@@ -159,6 +159,7 @@ namespace spartan
             Mesh* source_mesh,
             const std::vector<RHI_Vertex_PosTexNorTan>& bind_vertices,
             const std::vector<Render*>& eyebrow_renders,
+            const std::vector<Render*>& head_skin_renders,
             const math::Matrix& inv_head_bind,
             const math::Vector3& eye_mid_bind,
             const math::Vector3& eye_right_bind,
