@@ -169,7 +169,7 @@ namespace spartan
         );
         void  UpdateEyebrowRibbons(const math::Vector3& cam_head, const BrowExpressionPose& brow_pose);
         float SampleHeadSkinRadiusOct(float ax, float ay, float az) const;
-        bool  PushOutOfHeadLocal(math::Vector3& p_head, float extra_margin, math::Vector3* out_normal_head = nullptr) const;
+        bool  PushOutOfHeadLocal(math::Vector3& p_head, float extra_margin, math::Vector3* out_normal_head = nullptr, float max_min_radius = 1e9f) const;
         void  CreateStrandMaterial();
         void  CreateDynamicMesh();
         void  CreateBrowDynamicMesh();

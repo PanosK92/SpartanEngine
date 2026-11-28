@@ -186,6 +186,7 @@ Editor::~Editor()
 {
     game_build::shutdown();
     editor_mcp::Unregister();
+    MenuBar::Shutdown();
     if (!spartan::Engine::IsStartupSmokeTest())
     {
         AssetThumbnails::Shutdown();

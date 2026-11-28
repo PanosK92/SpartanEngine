@@ -19,37 +19,50 @@ namespace spartan
 {
     namespace
     {
-        static array<map<subscription_handle, subscriber>, static_cast<uint32_t>(EventType::Max)> event_subscribers;
-        static subscription_handle next_subscription_id = 1;
-        // guards subscribe/unsubscribe/fire so components created on worker threads can subscribe safely
-        static mutex event_mutex;
+        struct EventState
+        {
+            array<map<subscription_handle, subscriber>, static_cast<uint32_t>(EventType::Max)> subscribers;
+            subscription_handle next_subscription_id = 1;
+            // guards subscribe/unsubscribe/fire so components created on worker threads can subscribe safely
+            mutex event_mutex;
+        };
+
+        EventState& get_event_state()
+        {
+            // intentionally immortal so late static destructors can unsubscribe safely during process exit
+            static EventState* state = new EventState();
+            return *state;
+        }
     }
 
     void Event::Shutdown()
     {
-        lock_guard<mutex> lock(event_mutex);
+        EventState& state = get_event_state();
+        lock_guard<mutex> lock(state.event_mutex);
 
-        for (map<subscription_handle, subscriber>& subscribers : event_subscribers)
+        for (map<subscription_handle, subscriber>& subscribers : state.subscribers)
         {
             subscribers.clear();
         }
-        next_subscription_id = 1;
+        state.next_subscription_id = 1;
     }
 
     subscription_handle Event::Subscribe(const EventType event_type, subscriber&& function)
     {
-        lock_guard<mutex> lock(event_mutex);
+        EventState& state = get_event_state();
+        lock_guard<mutex> lock(state.event_mutex);
 
-        subscription_handle handle = next_subscription_id++;
-        event_subscribers[static_cast<uint32_t>(event_type)][handle] = std::forward<subscriber>(function);
+        subscription_handle handle = state.next_subscription_id++;
+        state.subscribers[static_cast<uint32_t>(event_type)][handle] = std::forward<subscriber>(function);
         return handle;
     }
 
     void Event::Unsubscribe(const EventType event_type, subscription_handle handle)
     {
-        lock_guard<mutex> lock(event_mutex);
+        EventState& state = get_event_state();
+        lock_guard<mutex> lock(state.event_mutex);
 
-        auto& subscribers = event_subscribers[static_cast<uint32_t>(event_type)];
+        auto& subscribers = state.subscribers[static_cast<uint32_t>(event_type)];
         subscribers.erase(handle);
     }
 
@@ -58,8 +71,9 @@ namespace spartan
         // copy under lock so handlers can subscribe/unsubscribe during fire without deadlocking
         map<subscription_handle, subscriber> subscribers_copy;
         {
-            lock_guard<mutex> lock(event_mutex);
-            subscribers_copy = event_subscribers[static_cast<uint32_t>(event_type)];
+            EventState& state = get_event_state();
+            lock_guard<mutex> lock(state.event_mutex);
+            subscribers_copy = state.subscribers[static_cast<uint32_t>(event_type)];
         }
 
         for (const auto& [handle, subscriber_func] : subscribers_copy)

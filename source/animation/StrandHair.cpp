@@ -1133,7 +1133,7 @@ namespace spartan
                 // Fine anatomical brow hair lengths: 3.0-4.6mm at inner head & outer tail, 4.4-6.8mm across central arch
                 const float body_len = 0.60f + 0.40f * smoothstep_f(0.0f, 0.22f, u_brow) * (1.0f - 0.45f * smoothstep_f(0.60f, 0.86f, u_brow));
                 const float hair_len = (0.0044f + 0.0024f * r_len) * body_len * face_scale;
-                const float arch_h   = (0.00018f + 0.00022f * r_loft) * face_scale;
+                const float arch_h   = (0.00010f + 0.00014f * r_loft) * face_scale;
 
                 BrowStrand bs;
                 bs.width_root  = (0.000090f + 0.000050f * r_w) * face_scale; // razor-fine 0.09-0.14mm real human brow hairs!
@@ -1154,10 +1154,10 @@ namespace spartan
                 for (uint32_t k = 0; k < k_nodes_per_brow; ++k)
                 {
                     const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_brow - 1);
-                    // Root embedded -0.15mm inside skin pore; shaft hugs brow bone tightly at 0.16-0.38mm above actual forehead skin!
+                    // Root embedded -0.15mm inside skin pore; shaft hugs brow bone tightly at 0.10-0.28mm above actual forehead skin!
                     const float skin_offset = (k == 0)
                         ? (-0.00015f * face_scale)
-                        : ((0.00016f * face_scale) + arch_h * sinf(t * 2.65f));
+                        : ((0.00010f * face_scale) + arch_h * sinf(t * 2.65f));
                     const Vector3 raw_p = root_bind + grow_bind * (hair_len * t) - eye_up_bind * (0.00015f * t * t * face_scale);
                     Vector3 node_n = n_bind;
                     const Vector3 p_bind = (k == 0) ? root_bind : snap_to_brow_skin(raw_p, skin_offset, node_n);
@@ -1565,8 +1565,16 @@ namespace spartan
                     }
                 }
 
-                // Seat any outer-layer card roots that start floating above the scalp directly into the head skin (-0.7mm),
-                // fading smoothly off along the strand with (1-t)^2 so top pompadour volume & silhouette stay 100% intact!
+                const Vector3 rel_eye = rings.back().center - eye_mid_bind;
+                const float fx = Vector3::Dot(rel_eye, eye_right_bind) / max(face_scale, 0.1f);
+                const float fz = Vector3::Dot(rel_eye, eye_forward_bind) / max(face_scale, 0.1f);
+                const float fy = Vector3::Dot(rel_eye, eye_up_bind) / max(face_scale, 0.1f);
+                strip.is_bang     = (fz > 0.002f && fy > 0.010f && fy < 0.125f);
+                strip.is_sideburn = (fy < 0.022f && fabsf(fx) > 0.048f && fz > -0.055f);
+                strip.is_outer    = strip.is_bang || (Vector3::Distance(rings.back().center, skull_center_bind) > 0.104f * face_scale);
+
+                // Seat any outer-layer card roots that start floating above the scalp directly into the head skin (-0.35mm),
+                // fading smoothly off along the strand with (1-t)^2 so top pompadour volume stays 100% intact and temple shafts never dip under skin!
                 if (m_has_skin_map)
                 {
                     const Vector3 root_rel = strip.center_head[0] - m_head_center_local;
@@ -1578,29 +1586,43 @@ namespace spartan
                         const float ray = Vector3::Dot(rdir, m_head_up_local);
                         const float raz = Vector3::Dot(rdir, m_head_fwd_local);
                         const float skin_r   = SampleHeadSkinRadiusOct(rax, ray, raz);
-                        const float target_r = skin_r - 0.0007f;
+                        const float target_r = skin_r - 0.00035f;
                         const float gap      = root_r - target_r;
                         if (gap > 0.0f)
                         {
-                            const float max_pull = strip.is_sideburn ? 0.010f : 0.009f;
+                            const float max_pull = strip.is_sideburn ? 0.009f : 0.008f;
                             const float pull     = min(gap, max_pull);
                             for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
                             {
                                 const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_strand - 1);
-                                const float w = strip.is_sideburn ? (1.0f - 0.32f * t) : ((1.0f - t) * (1.0f - t));
-                                strip.center_head[k] -= rdir * (pull * w);
+                                const float w = strip.is_sideburn ? ((1.0f - t) * (1.0f - 0.35f * t)) : ((1.0f - t) * (1.0f - t));
+                                Vector3 shifted = strip.center_head[k] - rdir * (pull * w);
+                                if (k > 0)
+                                {
+                                    // Never push a mid/tip shaft underneath the curved temple skin (prevents stepped skin poke-through)
+                                    const Vector3 srel = shifted - m_head_center_local;
+                                    const float   sr_d = srel.Length();
+                                    if (sr_d > 1e-4f)
+                                    {
+                                        const Vector3 sdir = srel * (1.0f / sr_d);
+                                        const float local_skin = SampleHeadSkinRadiusOct(
+                                            Vector3::Dot(sdir, m_head_right_local),
+                                            Vector3::Dot(sdir, m_head_up_local),
+                                            Vector3::Dot(sdir, m_head_fwd_local)
+                                        );
+                                        const float orig_r = (strip.center_head[k] - m_head_center_local).Length();
+                                        const float floor_r = min(orig_r, local_skin + 0.00020f);
+                                        if (sr_d < floor_r)
+                                        {
+                                            shifted = m_head_center_local + sdir * floor_r;
+                                        }
+                                    }
+                                }
+                                strip.center_head[k] = shifted;
                             }
                         }
                     }
                 }
-
-                const Vector3 rel_eye = rings.back().center - eye_mid_bind;
-                const float fx = Vector3::Dot(rel_eye, eye_right_bind) / max(face_scale, 0.1f);
-                const float fz = Vector3::Dot(rel_eye, eye_forward_bind) / max(face_scale, 0.1f);
-                const float fy = Vector3::Dot(rel_eye, eye_up_bind) / max(face_scale, 0.1f);
-                strip.is_bang     = (fz > 0.002f && fy > 0.010f && fy < 0.125f);
-                strip.is_sideburn = (fy < 0.022f && fabsf(fx) > 0.048f && fz > -0.055f);
-                strip.is_outer    = strip.is_bang || (Vector3::Distance(rings.back().center, skull_center_bind) > 0.104f * face_scale);
 
                 Vector3 flow = strip.center_head[k_nodes_per_strand - 1] - strip.center_head[0];
                 strip.flow_dir = flow.LengthSquared() > 1e-8f ? flow.Normalized() : -m_head_up_local;
@@ -1817,13 +1839,13 @@ namespace spartan
                             Vector3::Dot(rdir, m_head_up_local),
                             Vector3::Dot(rdir, m_head_fwd_local)
                         );
-                        const float rgap = rr - (sr - 0.0006f);
-                        if (rgap > 0.0f && rgap < 0.010f)
+                        const float rgap = rr - (sr - 0.00030f);
+                        if (rgap > 0.0f && rgap < 0.009f)
                         {
                             for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
                             {
                                 const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_strand - 1);
-                                const float w = s.is_sideburn ? (1.0f - 0.35f * t) : ((1.0f - t) * (1.0f - t));
+                                const float w = (1.0f - t) * (1.0f - t);
                                 cs.rest_head[k] -= rdir * (rgap * w);
                             }
                         }
@@ -2197,10 +2219,11 @@ namespace spartan
                             }
 
                             const float frac   = static_cast<float>(k) / static_cast<float>(k_nodes_per_strand - 1);
-                            const float margin = 0.0006f + 0.0010f * frac;
+                            const float margin = 0.00025f + 0.00045f * frac;
+                            const float rest_r = (g.rest_head[k] - m_head_center_local).Length();
                             Vector3 p_local = inv_aff.Point(g.pos[k]);
                             Vector3 n_local = Vector3::Up;
-                            if (PushOutOfHeadLocal(p_local, margin, &n_local))
+                            if (PushOutOfHeadLocal(p_local, margin, &n_local, rest_r))
                             {
                                 g.pos[k]    = fwd_aff.Point(p_local);
                                 hit_skin[k] = true;
@@ -2338,7 +2361,8 @@ namespace spartan
 
                     if (check_skin_active && (d2 > 1e-8f || clump_t > 0.02f))
                     {
-                        PushOutOfHeadLocal(p, 0.0006f + 0.0010f * t);
+                        const float rest_r = (cs.rest_head[k] - head_center_l).Length();
+                        PushOutOfHeadLocal(p, 0.00025f + 0.00045f * t, nullptr, rest_r);
                     }
 
                     pts[k] = p;
@@ -2351,7 +2375,8 @@ namespace spartan
                     for (uint32_t k = 1; k + 1 < k_nodes_per_strand; ++k)
                     {
                         Vector3 sp = pts[k] * 0.64f + (pts[k - 1] + pts[k + 1]) * 0.18f;
-                        PushOutOfHeadLocal(sp, 0.0006f + 0.0010f * k_t_node[k]);
+                        const float rest_r = (cs.rest_head[k] - head_center_l).Length();
+                        PushOutOfHeadLocal(sp, 0.00025f + 0.00045f * k_t_node[k], nullptr, rest_r);
                         smooth_pts[k] = sp;
                     }
                     for (uint32_t k = 1; k + 1 < k_nodes_per_strand; ++k)

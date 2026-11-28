@@ -15,6 +15,7 @@ class MenuBar
 {
 public:
     static void Initialize(Editor* editor);
+    static void Shutdown();
     static void Tick();
 
     static void ShowWorldSaveDialog();

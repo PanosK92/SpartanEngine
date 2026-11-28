@@ -1140,6 +1140,13 @@ Properties::Properties(Editor* editor) : Widget(editor)
     file_selection::initialize(editor);
 }
 
+Properties::~Properties()
+{
+    file_selection::dialog.reset();
+    file_selection::callback = nullptr;
+    file_selection::owner    = nullptr;
+}
+
 void Properties::OnTickVisible()
 {
     bool is_in_game_mode = spartan::Engine::IsFlagSet(spartan::EngineMode::Playing);

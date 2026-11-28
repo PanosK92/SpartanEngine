@@ -1180,6 +1180,13 @@ void MenuBar::Initialize(Editor* _editor)
     spartan::Engine::SetFlag(spartan::EngineMode::Playing, false);
 }
 
+void MenuBar::Shutdown()
+{
+    file_dialog.reset();
+    buttons_toolbar::widgets.clear();
+    editor = nullptr;
+}
+
 void MenuBar::Tick()
 {
     // Global history shortcuts also work when the hierarchy window is closed.

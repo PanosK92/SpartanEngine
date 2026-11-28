@@ -41,6 +41,7 @@ class Properties : public Widget
 {
 public:
     Properties(Editor* editor);
+    ~Properties() override;
 
     void OnTickVisible() override;
 

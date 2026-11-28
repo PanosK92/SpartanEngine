@@ -256,6 +256,12 @@ AssetBrowser::AssetBrowser(Editor* editor) : Widget(editor)
     file_dialog_view->SetToolbarAction("Import Model", []() { show_file_dialog_load = true; });
 }
 
+AssetBrowser::~AssetBrowser()
+{
+    file_dialog_view.reset();
+    file_dialog_load.reset();
+}
+
 void AssetBrowser::OnTickVisible()
 {
     // view
