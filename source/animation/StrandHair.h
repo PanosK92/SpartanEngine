@@ -24,6 +24,15 @@ namespace spartan
     class Render;
     class RHI_Texture;
 
+    struct StrandBrowExpressionPose
+    {
+        float inner_l = 0.0f;
+        float inner_r = 0.0f;
+        float outer_l = 0.0f;
+        float outer_r = 0.0f;
+        float knit    = 0.0f;
+    };
+
     // High-performance strand-based hair & eyebrow groom system:
     // - Extracts root-to-tip curves from authored hair submeshes into ~400 XPBD guide strands + ~12k interpolated child strands
     // - Generates ~1,200 high-resolution individual 3D tapered eyebrow hairs following natural anatomical brow herringbone flow
@@ -37,14 +46,7 @@ namespace spartan
         static constexpr uint32_t k_nodes_per_strand = 6;
         static constexpr uint32_t k_nodes_per_brow   = 4;
 
-        struct BrowExpressionPose
-        {
-            float inner_l = 0.0f;
-            float inner_r = 0.0f;
-            float outer_l = 0.0f;
-            float outer_r = 0.0f;
-            float knit    = 0.0f;
-        };
+        using BrowExpressionPose = StrandBrowExpressionPose;
 
         StrandHair() = default;
         ~StrandHair();
@@ -185,6 +187,7 @@ namespace spartan
         math::Vector3 m_head_right_local    = math::Vector3::Right;
         math::Vector3 m_head_up_local       = math::Vector3::Up;
         math::Vector3 m_head_fwd_local      = math::Vector3::Forward;
+        math::Vector3 m_rest_up_local       = math::Vector3::Up;
         math::Vector3 m_prev_head_pos_world = math::Vector3::Zero;
         math::Vector3 m_last_bounds_center  = math::Vector3::Zero;
         math::Vector3 m_last_cam_head       = math::Vector3::Zero;

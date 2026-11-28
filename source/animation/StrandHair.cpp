@@ -40,7 +40,7 @@ namespace spartan
     namespace
     {
         constexpr uint32_t k_max_guides  = 400;
-        constexpr uint32_t k_max_strands = 12200;
+        constexpr uint32_t k_max_strands = 13600;
         constexpr float    k_two_pi      = 6.28318530718f;
 
         inline float smoothstep_f(float e0, float e1, float x)
@@ -124,13 +124,13 @@ namespace spartan
         {
             out_bytes.resize(static_cast<size_t>(width) * height * 4);
 
-            // Very dark natural espresso-brunette fiber shades (sRGB)
+            // Very dark natural espresso-brown fiber shades (sRGB, cool-neutral dark brunette — never reddish/light brown!)
             const float col_rgb[4][3] =
             {
-                { 0.118f, 0.084f, 0.062f }, // deep dark espresso
-                { 0.146f, 0.104f, 0.075f }, // very dark brunette
-                { 0.176f, 0.125f, 0.089f }, // subtle dark chestnut highlight fiber
-                { 0.132f, 0.094f, 0.068f }  // rich dark umber
+                { 0.048f, 0.039f, 0.033f }, // very dark espresso
+                { 0.058f, 0.047f, 0.040f }, // deep dark brown
+                { 0.068f, 0.055f, 0.046f }, // subtle dark brunette fiber
+                { 0.052f, 0.042f, 0.036f }  // rich dark umber
             };
 
             auto to_u8 = [](float v) -> uint8_t
@@ -142,9 +142,8 @@ namespace spartan
             {
                 const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height); // 0 = root, 1 = tip
 
-                // Deeper melanin near scalp root, subtle natural warmth toward tips
-                const float root_shade = 0.80f + 0.24f * smoothstep_f(0.0f, 0.42f, v);
-                const float tip_warm   = 1.0f + 0.12f * smoothstep_f(0.50f, 1.0f, v);
+                // Deeper root occlusion near scalp for natural volume depth without noisy RT self-shadows
+                const float root_shade = 0.68f + 0.30f * smoothstep_f(0.0f, 0.50f, v);
 
                 for (uint32_t x = 0; x < width; ++x)
                 {
@@ -154,12 +153,12 @@ namespace spartan
 
                     const float edge_dist  = fabsf(u_local - 0.5f) * 2.0f;
                     const float fiber_wave = 0.5f + 0.5f * cosf((u_local * 2.0f + 0.08f * sinf(v * k_two_pi + static_cast<float>(col) * 1.7f)) * k_two_pi);
-                    const float core_shade = 0.90f + 0.16f * fiber_wave;
+                    const float core_shade = 0.88f + 0.14f * fiber_wave;
                     const float cyl_shade  = 0.84f + 0.16f * sqrtf(max(0.0f, 1.0f - edge_dist * edge_dist));
 
                     const float shade = root_shade * core_shade * cyl_shade;
-                    const float r     = col_rgb[col][0] * shade * tip_warm;
-                    const float g     = col_rgb[col][1] * shade * (0.98f + 0.02f * tip_warm);
+                    const float r     = col_rgb[col][0] * shade;
+                    const float g     = col_rgb[col][1] * shade;
                     const float b     = col_rgb[col][2] * shade;
 
                     const size_t idx = (static_cast<size_t>(y) * width + x) * 4;
@@ -719,11 +718,10 @@ namespace spartan
         m_strand_render = m_strand_entity->AddComponent<Render>();
         m_strand_render->SetMesh(m_strand_mesh.get(), 0);
         m_strand_render->SetMaterial(m_strand_material);
-        m_strand_render->SetFlag(RenderFlags::CastsShadows, true);
-        m_strand_render->SetFlag(RenderFlags::ExcludeFromRayTracing, false);
+        // Exclude sub-millimeter needle strands from 1-spp RT shadows (prevents noisy salt-and-pepper forehead shadow speckle & skips per-frame BLAS refits!)
+        m_strand_render->SetFlag(RenderFlags::CastsShadows, false);
+        m_strand_render->SetFlag(RenderFlags::ExcludeFromRayTracing, true);
         m_strand_render->SetFlag(RenderFlags::ExcludeFromTerrainBlend, true);
-        m_strand_render->SetAllowBlasUpdate(true);
-        m_strand_render->InvalidateAccelerationStructure();
 
         m_global_vertex_offset = m_strand_render->GetVertexOffset();
     }
@@ -780,11 +778,11 @@ namespace spartan
 
         CreateStrandMaterial();
 
-        // Dedicated soft dark-espresso eyebrow material so individual 0.1mm brow hairs show fiber detail over warm SSS skin
+        // Dedicated very dark espresso eyebrow material matching scalp hair (no warm/red brightening)
         m_brow_material = make_shared<Material>();
         m_brow_material->SetPersistent(false);
         m_brow_material->SetResourceName("strand_eyebrows_groom" + string(EXTENSION_MATERIAL));
-        m_brow_material->SetColor(Color(1.26f, 1.18f, 1.10f, 1.0f));
+        m_brow_material->SetColor(Color(0.92f, 0.90f, 0.88f, 1.0f));
         m_brow_material->SetProperty(MaterialProperty::Roughness, 0.56f);
         m_brow_material->SetProperty(MaterialProperty::Metalness, 0.0f);
         m_brow_material->SetProperty(MaterialProperty::Clearcoat, 0.0f);
@@ -1260,6 +1258,10 @@ namespace spartan
         m_head_right_local = Vector3::Cross(m_head_up_local, m_head_fwd_local);
         m_head_right_local = m_head_right_local.LengthSquared() > 1e-8f ? m_head_right_local.Normalized() : Vector3::Right;
 
+        // True world-vertical axis in bind pose so upright standing has EXACTLY 0 phantom forward/downward gravity!
+        Vector3 rest_up = inv_aff.Dir(Vector3::Up);
+        m_rest_up_local = rest_up.LengthSquared() > 1e-8f ? rest_up.Normalized() : m_head_up_local;
+
         // 0. Build trig-free 64x64 octahedral head/forehead skin surface collider
         BuildHeadSkinHeightmap(source_mesh, bind_vertices, head_skin_renders, inv_head_bind, eye_mid_bind, eye_up_bind, face_scale);
         m_neck_colliders.clear();
@@ -1563,8 +1565,10 @@ namespace spartan
                 GuideStrand g;
                 g.total_length = s.length;
                 g.is_bang      = s.is_bang;
-                const float len_flex = smoothstep_f(0.020f, 0.078f, s.length);
-                g.base_omega = 30.0f - 14.5f * len_flex - (s.is_bang ? 2.5f : 0.0f);
+                const float len_flex = smoothstep_f(0.018f, 0.075f, s.length);
+                // Fluid natural elasticity: because upright static gravity is 0, his haircut holds 100% at rest
+                // while wind gusts and head motion visibly sway, ripple, and toss locks with organic inertia!
+                g.base_omega = 21.0f - 9.5f * len_flex - (s.is_bang ? 1.8f : 0.0f);
 
                 for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
                 {
@@ -1672,8 +1676,8 @@ namespace spartan
                 const float wave_phase = r2 * k_two_pi;
                 const float loft_off   = 0.0002f + 0.0010f * r3;
                 float len_scale = s.is_sideburn
-                    ? (0.48f + 0.34f * hash01(seed + 5u))
-                    : (0.74f + 0.26f * hash01(seed + 5u));
+                    ? (0.78f + 0.22f * hash01(seed + 5u))
+                    : (0.76f + 0.24f * hash01(seed + 5u));
                 if (s.is_bang)
                 {
                     len_scale *= (1.0f - 0.14f * fabsf(u_pos));
@@ -1685,7 +1689,7 @@ namespace spartan
                 cs.guide_w[0]   = g_w[0];
                 cs.guide_w[1]   = g_w[1];
                 const float width_boost = (sub_count == 2u && !s.is_bang) ? 1.18f : 1.0f;
-                const float sideburn_w  = s.is_sideburn ? 0.58f : 1.0f;
+                const float sideburn_w  = s.is_sideburn ? 0.90f : 1.0f;
                 const float base_w      = clamp((s.width_root / static_cast<float>(sub_count)) * 0.86f * width_boost * sideburn_w, 0.00078f, 0.00185f);
                 cs.width_root   = base_w * (0.86f + 0.28f * r0);
                 cs.clump_weight = 0.28f + 0.38f * r1;
@@ -1877,9 +1881,11 @@ namespace spartan
             m_last_bounds_center = head_center_world;
         }
 
-        // Exact anatomical world-space head-up axis
+        // Exact anatomical world-space head-up axis & true bind-vertical axis (0 phantom tilt when standing upright!)
         Vector3 head_up_w = fwd_aff.Dir(m_head_up_local);
         head_up_w = head_up_w.LengthSquared() > 1e-6f ? head_up_w.Normalized() : Vector3::Up;
+        Vector3 rest_up_w = fwd_aff.Dir(m_rest_up_local);
+        rest_up_w = rest_up_w.LengthSquared() > 1e-6f ? rest_up_w.Normalized() : Vector3::Up;
 
         // Live environment wind + realistic organic gust-and-lull envelope (NEVER steady frozen horizontal hold!)
         const Vector3 env_wind_raw = Environment::GetWind();
@@ -1896,14 +1902,16 @@ namespace spartan
             + 0.14f * sinf(m_clock * 5.20f + 2.7f);
         const float gust_scalar = clamp(global_gust, 0.16f, 1.32f);
 
-        // Real physical gravity that NEVER collapses his sculpted upright hairstyle:
-        // - Upright dry hair has 0 static downward sag (100% preserves his original styled part & volume!)
-        // - Tilting/nodding his head swings hair naturally under real-world gravity (-9.81 m/s^2)
-        // - Whenever wind lifts strands upward or blows them sideways out of rest, gravity pulls them back down
-        //   (computed from upward lift + horizontal displacement ONLY — never downward sag — so zero collapse feedback!)
-        // - Wet hair in Rainstorm adds moderate damp water weight (-2.2 m/s^2)
-        const Vector3 base_tilt_gravity = Vector3(0.0f, -9.81f, 0.0f) + head_up_w * 9.81f;
-        const Vector3 wet_droop         = Vector3(0.0f, -2.20f * m_wetness, 0.0f);
+        // Realistic, non-excessive hair gravity that 100% preserves his sculpted haircut:
+        // - Upright standing (including subtle idle breathing/posture up to ~10 deg): EXACTLY 0 static sag!
+        // - Deliberate head tilt/nod (> 10 deg): gentle, styled-hair gravity shift (capped at 0.38G so hair keeps its haircut!)
+        // - When wind lifts hair ABOVE rest height, gravity pulls lifted strands back down (ZERO horizontal feedback loop!)
+        // - Wet hair in Rainstorm adds moderate damp weight (-1.1 m/s^2)
+        const Vector3 tilt_delta        = Vector3(0.0f, -1.0f, 0.0f) + rest_up_w;
+        const float   tilt_sin          = tilt_delta.Length();
+        const float   tilt_weight       = smoothstep_f(0.18f, 0.55f, tilt_sin) * 0.38f; // deadzone < ~10 deg, max 0.38G on full tilt
+        const Vector3 base_tilt_gravity = (tilt_sin > 1e-5f) ? (tilt_delta * (9.81f * tilt_weight / tilt_sin)) : Vector3::Zero;
+        const Vector3 wet_droop         = Vector3(0.0f, -1.10f * m_wetness, 0.0f);
         const Vector3 base_gravity      = (base_tilt_gravity + wet_droop) * m_gravity_scale;
         const float   dynamic_grav_mag  = 9.81f * m_gravity_scale;
 
@@ -1916,8 +1924,8 @@ namespace spartan
         const float stiff_scale   = clamp(m_stiffness / 0.42f, 0.25f, 2.2f);
         const float wet_omega_s   = 1.0f - 0.24f * m_wetness;
         const float wet_wind_damp = 1.0f - 0.36f * m_wetness;
-        // Weighted underdamped-to-critical ratio (0.76 dry gives real heavy pendulum follow-through & gust/lull bounce without ringing; 0.96 wet hangs heavy)
-        const float zeta          = 0.76f + 0.22f * m_wetness;
+        // Weighted underdamped ratio (0.64 dry gives lively inertial sway, wind ripple & gust/lull bounce; 0.90 wet hangs heavy)
+        const float zeta          = 0.64f + 0.26f * m_wetness;
         const float skin_friction = 0.26f + 0.24f * m_wetness;
 
         // 1. Parallel XPBD world-space physics across all ~400 guides
@@ -1982,12 +1990,10 @@ namespace spartan
                     {
                         const float frac = static_cast<float>(k) / static_cast<float>(k_nodes_per_strand - 1);
 
-                        // Dynamic real-world gravity: activates ONLY when wind/motion lifts hair UPWARD or blows it SIDEWAYS
-                        // (ignores downward sag so his original hairstyle NEVER collapses, yet wind can NEVER hold hair floating horizontal/up!)
-                        const Vector3 rel_rest      = g.pos[k] - rest_step[k];
-                        const float horiz_disp      = sqrtf(rel_rest.x * rel_rest.x + rel_rest.z * rel_rest.z);
-                        const float lift_above_rest = max(0.0f, rel_rest.y);
-                        const float dyn_grav_w      = clamp(lift_above_rest * 65.0f + horiz_disp * 22.0f, 0.0f, 0.60f);
+                        // Dynamic gravity ONLY pulls back hair actively lifted ABOVE its sculpted rest height
+                        // (zero horizontal-displacement feedback so his hairstyle NEVER collapses!)
+                        const float lift_above_rest = max(0.0f, g.pos[k].y - rest_step[k].y);
+                        const float dyn_grav_w      = clamp(lift_above_rest * 52.0f, 0.0f, 0.55f);
                         Vector3 a_ext = (base_gravity + Vector3(0.0f, -dynamic_grav_mag * dyn_grav_w, 0.0f)) * (0.25f + 0.75f * frac);
 
                         if (env_speed > 0.05f && m_wind_response > 0.001f)
@@ -1996,17 +2002,15 @@ namespace spartan
                             const float proj_cross = Vector3::Dot(g.pos[k], wind_perp);
                             const float proj_up    = g.pos[k].y;
 
-                            // Spatially coherent traveling gusts + organic cross-turbulence + soft tip aerodynamic flutter during gust surges
-                            const float wave_a     = sinf(proj_along * 4.5f - t_sim * (2.0f + env_speed * 0.14f));
-                            const float wave_b     = sinf((proj_along * 0.65f + proj_cross * 0.76f) * 7.2f - t_sim * (3.4f + env_speed * 0.20f));
-                            const float swirl_lat  = sinf(proj_up * 8.0f + proj_along * 5.0f - t_sim * (2.8f + env_speed * 0.15f));
-                            // Natural tip flutter ONLY during active wind gusts (coherent across lock, ~2.8-3.8 Hz)
-                            const float tip_flutter = sinf(proj_cross * 16.0f + proj_along * 9.0f - t_sim * (12.0f + env_speed * 0.35f)) * frac * frac * gust_scalar;
+                            // Spatially coherent traveling gusts + organic cross-turbulence + lively tip aerodynamic flutter during gust surges
+                            const float wave_a      = sinf(proj_along * 5.0f - t_sim * (2.2f + env_speed * 0.16f));
+                            const float wave_b      = sinf((proj_along * 0.65f + proj_cross * 0.76f) * 8.0f - t_sim * (3.8f + env_speed * 0.22f));
+                            const float swirl_lat   = sinf(proj_up * 8.5f + proj_along * 5.5f - t_sim * (3.1f + env_speed * 0.16f));
+                            const float tip_flutter = sinf(proj_cross * 18.0f + proj_along * 10.0f - t_sim * (13.0f + env_speed * 0.38f)) * frac * frac * gust_scalar;
 
-                            const float local_gust = clamp(gust_scalar * (0.78f + 0.26f * wave_a + 0.16f * wave_b), 0.12f, 1.40f);
-                            const float eddy_lat   = (swirl_lat * (0.20f + 0.16f * (1.0f - shelter)) + tip_flutter * 0.22f) * env_speed;
-                            // Zero constant upward lift! Only subtle +/- turbulent vertical ripple while gravity always pulls downward
-                            const float turb_vert  = (wave_b * 0.10f + tip_flutter * 0.12f - 0.06f) * env_speed * shelter * (1.0f - 0.70f * m_wetness);
+                            const float local_gust = clamp(gust_scalar * (0.78f + 0.28f * wave_a + 0.18f * wave_b), 0.12f, 1.45f);
+                            const float eddy_lat   = (swirl_lat * (0.24f + 0.18f * (1.0f - shelter)) + tip_flutter * 0.28f) * env_speed;
+                            const float turb_vert  = (wave_b * 0.14f + tip_flutter * 0.16f - 0.04f) * env_speed * shelter * (1.0f - 0.70f * m_wetness);
 
                             const Vector3 local_wind =
                                 env_wind_raw * (shelter * local_gust) +
@@ -2020,30 +2024,30 @@ namespace spartan
                             const Vector3 v_par  = seg_t * Vector3::Dot(v_rel_air, seg_t);
                             const Vector3 v_perp = v_rel_air - v_par;
 
-                            const float v_perp_len = min(v_perp.Length(), 26.0f);
-                            const float v_par_len  = min(v_par.Length(), 26.0f);
-                            const float expose     = (0.14f + 0.92f * frac * frac) * m_wind_response * bang_boost * wet_wind_damp;
+                            const float v_perp_len = min(v_perp.Length(), 28.0f);
+                            const float v_par_len  = min(v_par.Length(), 28.0f);
+                            const float expose     = (0.18f + 0.96f * frac * frac) * m_wind_response * bang_boost * wet_wind_damp;
                             const Vector3 drag =
-                                v_perp * ((0.72f + 0.095f * v_perp_len) * expose) +
-                                v_par  * ((0.18f + 0.024f * v_par_len) * expose);
+                                v_perp * ((1.10f + 0.135f * v_perp_len) * expose) +
+                                v_par  * ((0.26f + 0.032f * v_par_len) * expose);
                             a_ext += drag;
                         }
 
                         const float a_len = a_ext.Length();
-                        if (a_len > 80.0f)
+                        if (a_len > 95.0f)
                         {
-                            a_ext *= (80.0f / a_len);
+                            a_ext *= (95.0f / a_len);
                         }
 
                         // Local-chain rest curvature target
                         const Vector3 rest_seg_w   = rest_step[k] - rest_step[k - 1];
                         const Vector3 local_target = g.pos[k - 1] + rest_seg_w;
-                        const float   global_mix   = (k == 1) ? 0.80f : (0.30f + 0.36f * (1.0f - frac) * (1.0f - frac));
+                        const float   global_mix   = (k == 1) ? 0.75f : (0.22f + 0.34f * (1.0f - frac) * (1.0f - frac));
                         const Vector3 x_target     = Vector3::Lerp(local_target, rest_step[k], global_mix);
 
                         // Unconditionally-stable implicit Euler damped spring relative to live head velocity
-                        const float root_stiff = (k == 1) ? 1.48f : (1.10f - 0.44f * frac);
-                        const float omega      = max(5.5f, g.base_omega * root_stiff * stiff_scale * wet_omega_s);
+                        const float root_stiff = (k == 1) ? 1.35f : (1.02f - 0.48f * frac);
+                        const float omega      = max(4.2f, g.base_omega * root_stiff * stiff_scale * wet_omega_s);
                         const float k_s        = omega * omega;
                         const float c_d        = 2.0f * zeta * omega;
                         const float denom      = 1.0f + c_d * sub_dt + k_s * sub_dt2;
@@ -2154,7 +2158,7 @@ namespace spartan
         // If hair is completely settled in calm air and camera hasn't shifted significantly relative to the head,
         // skip ribbon expansion & GPU upload completely (m_strand_entity transform still tracks head breathing/motion at 0.00ms!)
         const bool cam_moved = Vector3::DistanceSquared(cam_head, m_last_cam_head) > 0.0004f; // ~2 cm relative shift
-        if (!m_ribbons_dirty && !any_guide_active.load(memory_order_relaxed) && !cam_moved)
+        if (!m_ribbons_dirty && env_speed < 0.05f && !any_guide_active.load(memory_order_relaxed) && !cam_moved)
         {
             SP_PROFILE_CPU_END();
             return;
@@ -2319,7 +2323,6 @@ namespace spartan
         // 3. Single lean GPU vertex upload (hardware entity transform handles rigid-head TAA motion vectors -> 0 duplicate history copy!)
         SP_PROFILE_CPU_START("strand_hair_upload");
         GeometryBuffer::UpdateVertices(m_vertices.data(), m_global_vertex_offset, static_cast<uint32_t>(m_vertices.size()), false);
-        m_strand_render->SetNeedsBlasRefit(true);
         SP_PROFILE_CPU_END();
 
         SP_PROFILE_CPU_END();

@@ -621,11 +621,9 @@ namespace spartan
             nrd::Resource resource = {};
             resource.d3d12.resource = static_cast<ID3D12Resource*>(texture->GetRhiResource());
             resource.d3d12.format   = static_cast<DXGIFormat>(d3d12_format[rhi_format_to_index(texture->GetFormat())]);
-            // prebuilt NRI_D3D12.lib emits legacy ResourceBarrier; inputs match NRDIntegration's GENERAL SRV state (zero barriers),
-            // while outputs enter/exit through COMMON as required by the D3D12 enhanced <-> legacy barrier interop spec
-            resource.state = storage
-                ? nri::AccessLayoutStage{ nri::AccessBits::NONE, nri::Layout::PRESENT, nri::StageBits::NONE }
-                : nri::AccessLayoutStage{ nri::AccessBits::SHADER_RESOURCE, nri::Layout::GENERAL, nri::StageBits::COMPUTE_SHADER };
+            // prebuilt NRI_D3D12.lib emits legacy ResourceBarrier; every resource enters and exits through COMMON
+            // as required by the D3D12 enhanced <-> legacy barrier interop spec
+            resource.state          = nri::AccessLayoutStage{ nri::AccessBits::NONE, nri::Layout::PRESENT, nri::StageBits::NONE };
             resource.userArg        = texture;
             return resource;
         }
@@ -1466,24 +1464,24 @@ namespace spartan
             pool.reset_history = true;
         }
 
-        // make_resource declares read-only inputs in SHADER_RESOURCE (NRD never transitions them) and outputs in COMMON
-        // so prebuilt NRI_D3D12.lib's legacy ResourceBarrier obeys the enhanced <-> legacy COMMON handover rule
+        // prebuilt NRI_D3D12.lib emits legacy ResourceBarrier, so all inputs and outputs enter/exit through COMMON
+        // to obey the D3D12 enhanced <-> legacy barrier interop spec
         const bool include_pixel_stage = static_cast<ID3D12GraphicsCommandList*>(cmd_list->GetRhiResource())->GetType() != D3D12_COMMAND_LIST_TYPE_COMPUTE;
         if (preset == Nrd_Preset::Gi)
         {
             if (!tex_specular_in || !tex_specular_out)
                 return false;
-            cmd_list->EnsureComputeShaderResource(tex_specular_in, include_pixel_stage);
+            d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_specular_in);
             cmd_list->PrepareForExternalWrite(tex_specular_out);
             d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_specular_out);
         }
-        cmd_list->EnsureComputeShaderResource(tex_mv, include_pixel_stage);
-        cmd_list->EnsureComputeShaderResource(tex_normal_roughness, include_pixel_stage);
-        cmd_list->EnsureComputeShaderResource(tex_view_z, include_pixel_stage);
-        cmd_list->EnsureComputeShaderResource(tex_signal_in, include_pixel_stage);
+        d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_mv);
+        d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_normal_roughness);
+        d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_view_z);
+        d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_signal_in);
         if (preset == Nrd_Preset::Shadows)
         {
-            cmd_list->EnsureComputeShaderResource(tex_translucency, include_pixel_stage);
+            d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_translucency);
         }
         cmd_list->PrepareForExternalWrite(tex_signal_out);
         d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_signal_out);
@@ -1604,7 +1602,7 @@ namespace spartan
         const nrd::Identifier denoisers[] = { denoiser_id };
         pool.integration.DenoiseD3D12(denoisers, 1, cmd_desc, snapshot);
 
-        // inputs remained in SHADER_RESOURCE; return legacy-touched outputs back to COMMON before enhanced barriers resume
+        // return all legacy-touched NRD inputs and outputs back to COMMON before enhanced barriers resume
         cmd_list->AdoptComputeShaderResource(tex_mv, include_pixel_stage);
         cmd_list->AdoptComputeShaderResource(tex_normal_roughness, include_pixel_stage);
         cmd_list->AdoptComputeShaderResource(tex_view_z, include_pixel_stage);
@@ -1620,7 +1618,7 @@ namespace spartan
         }
         cmd_list->AdoptUnorderedAccess(tex_signal_out);
 
-        auto nri_access_to_legacy_state = [](nri::AccessBits access) -> D3D12_RESOURCE_STATES
+        auto nri_access_to_legacy_state = [include_pixel_stage](nri::AccessBits access) -> D3D12_RESOURCE_STATES
         {
             if (access == nri::AccessBits::SHADER_RESOURCE_STORAGE)
             {
@@ -1628,42 +1626,25 @@ namespace spartan
             }
             if (access == nri::AccessBits::SHADER_RESOURCE)
             {
-                return D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                return include_pixel_stage
+                    ? (D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
             }
             return D3D12_RESOURCE_STATE_COMMON;
         };
 
-        RHI_Texture* out_textures[2] = {};
-        D3D12_RESOURCE_STATES out_states[2] = {};
-        uint32_t out_count = 0;
-
-        auto collect_output = [&](nrd::ResourceType slot_type, RHI_Texture* tex)
+        RHI_Texture* interop_textures[8]        = {};
+        D3D12_RESOURCE_STATES interop_states[8] = {};
+        uint32_t interop_count                  = 0;
+        for (size_t i = 0; i < snapshot.uniqueNum && interop_count < 8; i++)
         {
-            const nrd::Resource* res = snapshot.slots[static_cast<uint32_t>(slot_type)];
-            out_textures[out_count]  = tex;
-            out_states[out_count]    = res ? nri_access_to_legacy_state(res->state.access) : D3D12_RESOURCE_STATE_COMMON;
-            out_count++;
-        };
-
-        if (preset == Nrd_Preset::Gi)
-        {
-            collect_output(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, tex_signal_out);
-            collect_output(nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, tex_specular_out);
-        }
-        else if (preset == Nrd_Preset::Reference)
-        {
-            collect_output(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, tex_signal_out);
-        }
-        else if (preset == Nrd_Preset::Reflections)
-        {
-            collect_output(nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, tex_signal_out);
-        }
-        else
-        {
-            collect_output(nrd::ResourceType::OUT_SHADOW_TRANSLUCENCY, tex_signal_out);
+            const nrd::Resource& res        = snapshot.unique[i];
+            interop_textures[interop_count] = static_cast<RHI_Texture*>(res.userArg);
+            interop_states[interop_count]   = nri_access_to_legacy_state(res.state.access);
+            interop_count++;
         }
 
-        d3d12_legacy_interop::ReturnToCommonLayout(cmd_list, out_textures, out_states, out_count);
+        d3d12_legacy_interop::ReturnToCommonLayout(cmd_list, interop_textures, interop_states, interop_count);
         cmd_list->restore_after_external_pass();
         return true;
     #else

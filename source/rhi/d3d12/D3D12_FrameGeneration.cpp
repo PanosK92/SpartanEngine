@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_CommandList.h"
 #include "../RHI_SwapChain.h"
 #include "../RHI_Texture.h"
+#include "D3D12_Internal.h"
 #include "../../display/Display.h"
 #include "../../rendering/Renderer_Internal.h"
 #include "../../world/World.h"
@@ -166,7 +167,8 @@ namespace spartan
             config.frameGenerationCallbackUserContext  = enabled ? &context_fg : nullptr;
             config.frameGenerationEnabled              = enabled;
             config.allowAsyncWorkloads                 = false;
-            config.HUDLessColor                        = hudless ? to_ffx_resource(hudless, FFX_API_RESOURCE_STATE_COMPUTE_READ) : FfxApiResource{};
+            // amd_fidelityfx_dx12.dll uses legacy ResourceBarrier on HUDLessColor, so it must enter and exit in COMMON for enhanced <-> legacy interop
+            config.HUDLessColor                        = hudless ? to_ffx_resource(hudless, FFX_API_RESOURCE_STATE_COMMON) : FfxApiResource{};
             config.generationRect.left                 = static_cast<int32_t>(rect.x);
             config.generationRect.top                  = static_cast<int32_t>(rect.y);
             config.generationRect.width                = static_cast<int32_t>(rect.width);
@@ -438,7 +440,7 @@ namespace spartan
         RHI_Texture* hudless = ConsumeHudlessRecorded();
         if (hudless)
         {
-            cmd_list->EnsureComputeShaderResource(hudless);
+            d3d12_legacy_interop::PrepareCommonLayout(cmd_list, hudless);
             cmd_list->FlushBarriers();
         }
 
