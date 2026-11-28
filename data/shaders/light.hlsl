@@ -450,6 +450,12 @@ void evaluate_light(
                 L_shadow_primary = lerp(L_shadow_primary, max(L_shadow_primary, 0.06f), scattering_fraction * 0.30f);
             }
         }
+        if (has_hair)
+        {
+            // Dense 0.5mm hair ribbons are semi-translucent fibers, not solid concrete blocks:
+            // relax 1-pixel screen-space self-contact crushing while preserving real macro RT shadows from head/scene.
+            L_shadow_contact = lerp(L_shadow_contact, 1.0f, 0.78f);
+        }
         if (surface.is_grass_blade())
             L_shadow_contact = grass_canopy_visibility(L_shadow_contact);
         if (light.is_directional() && surface.is_foliage() && surface.foliage_sun_shadow > 0.0f)
@@ -457,8 +463,11 @@ void evaluate_light(
             L_shadow_primary *= 1.0f - surface.foliage_sun_shadow;
         }
         L_shadow = min(L_shadow_primary, L_shadow_contact);
-        if (!has_transmission && !any(L_shadow > 0.0f))
+        if (!has_transmission && !has_hair && !any(L_shadow > 0.0f))
             return;
+
+        // Keep raw unshadowed radiance for Zinke dual-scattering transmittance through thin self-shadowed hair bundles
+        float3 light_radiance_unshadowed = light_radiance_raw;
 
         // Transmission still needs a clear path to the light. Contact shadows also
         // contain the vegetation that is absent from the ray tracing structure.
@@ -503,23 +512,26 @@ void evaluate_light(
         if (has_hair)
         {
             // Sample the real G-buffer hair albedo because light.hlsl builds Surface with replace_color_with_one=true.
-            // out_diffuse remains demodulated (light_composition multiplies by albedo once), while out_specular uses
-            // the true melanin albedo for TRT and backlit TT so dark hair/eyebrows/eyelashes never frost white.
+            // Direct specular (R/TRT/TT) obeys exact L_shadow (strictly energy-conserving on lit outer fibers), while
+            // Zinke dual-scattering multiple scatter lets a realistic melanin-attenuated fraction transmit through self-shadowed fibers.
             float3 hair_albedo = tex_albedo.SampleLevel(samplers[sampler_point_clamp], surface.uv, 0).rgb;
             float3 hair_diffuse;
             float3 hair_specular;
             BRDF_Hair(surface, angular_info, hair_albedo, hair_diffuse, hair_specular);
-            float hair_occ = lerp(0.35f, 1.0f, micro_shadow);
-            out_diffuse  += hair_diffuse * light_radiance_raw * diffuse_precomputed * hair_occ;
+            float3 hair_dual_trans = lerp(float3(0.08f, 0.06f, 0.05f) + hair_albedo * 0.32f, float3(1.0f, 1.0f, 1.0f), L_shadow);
+            float  hair_occ        = lerp(0.68f, 1.0f, micro_shadow);
+            out_diffuse  += hair_diffuse * (light_radiance_unshadowed * hair_dual_trans) * diffuse_precomputed * hair_occ;
             out_specular += hair_specular * light_radiance_raw * specular_precomputed * hair_occ;
         }
         else if (has_brdf)
         {
             if (is_eye_surface)
             {
-                // Eye cornea owns the razor-sharp convex catchlight; suppress dull matte base specular so iris stays crystal clear
-                L_specular_lobes += BRDF_Specular_Isotropic(surface, angular_info) * 0.12f;
-                L_specular_lobes += BRDF_Specular_Clearcoat(surface, angular_info);
+                // Eye cornea owns the razor-sharp liquid catchlight; subtle lower-lid tear meniscus glint adds living wetness
+                L_specular_lobes += BRDF_Specular_Isotropic(surface, angular_info) * 0.10f;
+                L_specular_lobes += BRDF_Specular_Clearcoat(surface, angular_info) * 1.45f;
+                float tear_line   = smoothstep(-0.22f, -0.58f, surface.normal.y) * saturate(angular_info.n_dot_l);
+                L_specular_lobes += float3(1.0f, 0.98f, 0.96f) * (tear_line * 0.14f);
             }
             else
             {
@@ -581,8 +593,24 @@ void evaluate_light(
             float3 diffuse_lobe = BRDF_Diffuse(surface, angular_info) * reflected_fraction;
             if (is_eye_surface)
             {
-                float3 eye_albedo = tex_albedo.SampleLevel(samplers[sampler_point_clamp], surface.uv, 0).rgb;
-                diffuse_lobe *= BRDF_Eye_Iris_Caustic(surface, angular_info, eye_albedo);
+                float3 eye_albedo     = tex_albedo.SampleLevel(samplers[sampler_point_clamp], surface.uv, 0).rgb;
+                // Soft upper-eyelid & eyelash cast shadow over the top of the sclera and iris (kills flat "doll eye" stare without darkening mid-iris)
+                float  eye_lid_shadow = lerp(1.0f, 0.46f, smoothstep(0.14f, 0.56f, surface.normal.y));
+                diffuse_lobe         *= BRDF_Eye_Iris_Caustic(surface, angular_info, eye_albedo) * eye_lid_shadow;
+            }
+            else if (is_skin_surface)
+            {
+                // Dermis-vs-epidermis normal separation (UE5 MetaHuman): micro-pores drive crisp specular via surface.normal,
+                // while diffuse light scatters 2-4mm beneath the pores and follows the smoother geometric dermis normal
+                float3 geo_normal     = get_geometric_normal(surface.uv);
+                float3 dermis_normal  = normalize(lerp(surface.normal, geo_normal, 0.50f));
+                float  dermis_ndotl   = saturate(dot(dermis_normal, angular_info.l));
+                float  ndotl_ratio    = dermis_ndotl / max(angular_info.n_dot_l, 0.04f);
+                diffuse_lobe         *= clamp(ndotl_ratio, 0.65f, 1.35f);
+
+                // Subtle hemoglobin terminator warmth complementing real 3.6mm Burley screen-space diffusion
+                float term_band = exp(-pow((dermis_ndotl - 0.14f) * 3.6f, 2.0f));
+                diffuse_lobe   *= lerp(float3(1.0f, 1.0f, 1.0f), float3(1.09f, 0.96f, 0.90f), term_band * 0.24f);
             }
             L_diffuse_term += diffuse_lobe;
         }
@@ -593,7 +621,11 @@ void evaluate_light(
     // Share the dielectric/coat diffuse budget instead of adding an unbounded glow.
     // Backlit surfaces skip the specular BRDF, so explicitly retain its metal/Fresnel rejection.
     float3 scattering_energy = has_brdf ? surface.diffuse_energy : (1.0f - surface.metallic) * (1.0f - surface.F0);
-    out_diffuse  += (L_diffuse_term * light.radiance * diffuse_precomputed * surface.diffuse_energy) * micro_shadow
+    const bool is_skin_cavity = !has_hair && !is_transparent && has_profile && surface.clearcoat <= 0.05f;
+    float3 diffuse_micro_shadow = is_skin_cavity
+        ? pow(max(micro_shadow, 0.05f), float3(0.58f, 0.86f, 1.08f))
+        : float3(micro_shadow, micro_shadow, micro_shadow);
+    out_diffuse  += (L_diffuse_term * light.radiance * diffuse_precomputed * surface.diffuse_energy) * diffuse_micro_shadow
                  + L_subsurface * scattering_energy * surface.alpha;
     out_specular += (L_specular_sum * light.radiance * specular_precomputed) * micro_shadow;
 }

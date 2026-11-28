@@ -173,14 +173,16 @@ float3 BRDF_Specular_Isotropic(inout Surface surface, AngularInfo angular_info)
     SPECULAR - DUAL-LOBE SKIN (Unreal Engine 5 DualSpecularGGX)
 ------------------------------------------------------------------------------*/
 
-// Human skin exhibits two specular micro-lobes sharing one lipid Fresnel (F0 ~= 0.028):
-// - Lobe 0 (92%): velvety epidermal roughness following the pore micro-geometry
-// - Lobe 1 (8%):  soft dry sebum micro-lobe (~0.72x roughness, >=0.30) — natural living skin, NEVER sweaty/oily
+// Human skin exhibits two specular micro-lobes sharing one lipid Fresnel (F0 ~= 0.028) plus microscopic
+// translucent vellus ("peach fuzz") hairs that catch grazing rim light along cheekbones, jaw, and ears:
+// - Lobe 0 (84%): velvety epidermal roughness following the pore micro-geometry
+// - Lobe 1 (16%): crisp sebum lipid micro-lobe (~0.54x roughness) for realistic T-zone & pore sparkle
+// - Vellus rim:   soft warm grazing velvet sheen that breaks the waxy/silicone CG silhouette
 float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_info)
 {
-    const float lobe0_rough = clamp(surface.roughness, 0.42f, 0.95f);
-    const float lobe1_rough = max(lobe0_rough * 0.72f, 0.30f);
-    const float lobe_mix    = 0.08f;
+    const float lobe0_rough = clamp(surface.roughness, 0.44f, 0.94f);
+    const float lobe1_rough = clamp(surface.roughness * 0.68f, 0.31f, 0.52f);
+    const float lobe_mix    = 0.10f;
 
     const float a0  = D_GGX_Alpha(lobe0_rough);
     const float a1  = D_GGX_Alpha(lobe1_rough);
@@ -197,6 +199,11 @@ float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_in
     Fr                     *= compute_multiscatter_energy(surface.F0, angular_info.n_dot_v, lobe0_rough);
     surface.diffuse_energy *= compute_diffuse_energy(F, surface.metallic);
 
+    // Translucent vellus peach-fuzz grazing rim sheen (strongest on cheeks, jaw, ears under rim/key wrap)
+    const float vellus_edge = pow(1.0f - saturate(angular_info.n_dot_v), 3.6f);
+    const float vellus_wrap = saturate(angular_info.n_dot_l * 1.15f + 0.25f);
+    Fr += float3(1.0f, 0.91f, 0.83f) * (vellus_edge * vellus_wrap * 0.042f);
+
     return Fr;
 }
 
@@ -205,22 +212,23 @@ float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_in
 ------------------------------------------------------------------------------*/
 
 // Models light refracted through the convex cornea onto the concave inner iris cup:
-// creates a luminous opposite-side caustic crescent on the colored iris while leaving the sclera & pupil untouched.
-float BRDF_Eye_Iris_Caustic(Surface surface, AngularInfo angular_info, float3 real_albedo)
+// creates a luminous warm opposite-side caustic crescent on the colored iris while leaving sclera & pupil crisp.
+float3 BRDF_Eye_Iris_Caustic(Surface surface, AngularInfo angular_info, float3 real_albedo)
 {
     const float luma      = dot(real_albedo, float3(0.2126f, 0.7152f, 0.0722f));
-    const float iris_mask = smoothstep(0.020f, 0.075f, luma) * (1.0f - smoothstep(0.30f, 0.56f, luma));
+    const float iris_mask = smoothstep(0.015f, 0.070f, luma) * (1.0f - smoothstep(0.30f, 0.56f, luma));
     if (iris_mask <= 0.001f)
     {
-        return 1.0f;
+        return float3(1.0f, 1.0f, 1.0f);
     }
 
     // Concave iris cup bends the effective refraction normal opposite the outer corneal curvature
-    const float3 caustic_normal = normalize(lerp(surface.normal, -angular_info.v, 0.48f));
+    const float3 caustic_normal = normalize(lerp(surface.normal, -angular_info.v, 0.52f));
     const float  iris_nol       = saturate(angular_info.n_dot_l);
-    const float  power          = lerp(12.0f, 1.0f, iris_nol);
-    const float  caustic        = 0.80f + 0.24f * (power + 1.0f) * pow(saturate(dot(caustic_normal, angular_info.l)), power);
-    return lerp(1.0f, caustic, iris_mask);
+    const float  power          = lerp(10.0f, 1.2f, iris_nol);
+    const float  caustic_peak   = (power + 1.0f) * pow(saturate(dot(caustic_normal, angular_info.l)), power);
+    const float3 caustic_rgb    = float3(0.74f, 0.74f, 0.74f) + float3(0.58f, 0.48f, 0.34f) * caustic_peak;
+    return lerp(float3(1.0f, 1.0f, 1.0f), caustic_rgb, iris_mask);
 }
 
 /*------------------------------------------------------------------------------
@@ -365,22 +373,21 @@ float3 BRDF_Specular_Sheen(inout Surface surface, AngularInfo angular_info)
 }
 
 /*------------------------------------------------------------------------------
-    HAIR - MARSCHNER / KAJIYA-KAY DUAL-LOBE SHADING
+    HAIR - ENERGY-CONSERVING MARSCHNER / KARIS 2016 + ZINKE DUAL SCATTERING
 ------------------------------------------------------------------------------*/
 
-// Physically-based hair shading (Marschner 2003 / Karis 2016):
-// Models cylindrical keratin fibers (IOR 1.55) with tilted cuticles:
-// - R:   primary cuticle highlight shifted toward the root (dielectric keratin F0 = 0.046)
-// - TRT: true melanin-tinted secondary internal reflection shifted toward the tip
-// - TT:  warm forward-scattered backlit rim transmission tinted by true melanin albedo
-// - MS:  demodulated Kajiya-Kay cylindrical multiple-scattering diffuse (multiplied by albedo in composition)
+// Physically energy-conserving cylindrical keratin fiber BSDF (Marschner 2003 / Karis 2016 / Zinke 2008):
+// - R:   dielectric cuticle reflection (IOR = 1.55 -> F0 = 0.0465), shifted toward root
+// - TT:  melanin-absorbed forward transmission (1 - F)^2 * T, narrow azimuthal forward peak
+// - TRT: internal reflection (1 - F)^2 * F * T^2, shifted toward tip (strictly energy-bounded!)
+// - MS:  Zinke dual-scattering cylindrical multiple scattering, strictly bounded by remaining (1 - F) budget
 void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, out float3 out_diffuse, out float3 out_specular)
 {
     float3 n = surface.normal;
     float3 v = angular_info.v;
     float3 l = angular_info.l;
 
-    // Use true 3D per-strand root-to-tip tangent when packed by strand hair grooms; fall back to scalp flow for legacy cards/brows/lashes
+    // Use true 3D per-strand root-to-tip tangent when packed by strand hair grooms; fall back to scalp flow for cards/brows/lashes
     bool   has_strand_tangent = false;
     float3 t                  = gbuffer_unpack_hair_tangent(n, surface.hair_tangent_packed, has_strand_tangent);
     if (!has_strand_tangent)
@@ -392,54 +399,72 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
         t               = normalize(flow_ref - n * dot(flow_ref, n));
     }
 
-    float sin_theta_l = clamp(dot(t, l), -0.999f, 0.999f);
-    float sin_theta_v = clamp(dot(t, v), -0.999f, 0.999f);
-    float cos_theta_l = sqrt(saturate(1.0f - sin_theta_l * sin_theta_l));
-    float cos_theta_d = cos(0.5f * abs(asin(sin_theta_v) - asin(sin_theta_l)));
+    const float sin_theta_l = clamp(dot(t, l), -0.999f, 0.999f);
+    const float sin_theta_v = clamp(dot(t, v), -0.999f, 0.999f);
+    const float theta_l     = asin(sin_theta_l);
+    const float theta_v     = asin(sin_theta_v);
+    const float cos_theta_l = sqrt(saturate(1.0f - sin_theta_l * sin_theta_l));
+    const float theta_h     = 0.5f * (theta_l + theta_v);
+    const float theta_d     = 0.5f * abs(theta_v - theta_l);
+    const float cos_theta_d = max(cos(theta_d), 0.15f);
 
     // Azimuthal cosine between view and light projected onto the fiber cross-section
-    float3 l_perp   = l - t * sin_theta_l;
-    float3 v_perp   = v - t * sin_theta_v;
-    float  perp_len = sqrt(max(dot(l_perp, l_perp) * dot(v_perp, v_perp), 1e-6f));
-    float  cos_phi  = clamp(dot(l_perp, v_perp) / perp_len, -1.0f, 1.0f);
+    const float3 l_perp   = l - t * sin_theta_l;
+    const float3 v_perp   = v - t * sin_theta_v;
+    const float  perp_len = sqrt(max(dot(l_perp, l_perp) * dot(v_perp, v_perp), 1e-6f));
+    const float  cos_phi  = clamp(dot(l_perp, v_perp) / perp_len, -1.0f, 1.0f);
+    const float  cos_half_phi = sqrt(saturate(0.5f + 0.5f * cos_phi));
 
-    float rough   = clamp(surface.roughness, 0.28f, 0.88f);
-    float beta_r  = max(rough * rough * 0.85f, 0.075f);
-    float beta_tr = min(beta_r * 2.0f, 0.70f);
+    // Perceptual roughness -> normalized longitudinal widths (Karis 2016)
+    const float rough    = clamp(surface.roughness, 0.24f, 0.88f);
+    const float beta_r   = max(rough * rough, 0.065f);
+    const float beta_tt  = max(beta_r * 0.55f, 0.055f);
+    const float beta_trt = min(beta_r * 2.0f, 0.72f);
 
-    // Cuticle tilt shifts R toward root (-5.5 deg) and TRT toward tip (+9 deg)
-    float theta_h = 0.5f * (asin(sin_theta_l) + asin(sin_theta_v));
-    float m_r     = exp(-0.5f * ((theta_h + 0.096f) * (theta_h + 0.096f)) / (beta_r * beta_r)) / (sqrt(PI2) * beta_r);
-    float m_trt   = exp(-0.5f * ((theta_h - 0.157f) * (theta_h - 0.157f)) / (beta_tr * beta_tr)) / (sqrt(PI2) * beta_tr);
+    // Cuticle tilt (~2.5 deg = 0.044 rad): with root-to-tip tangent t, +shift shifts R toward root, -shift shifts TT/TRT toward tip.
+    // Note the 0.5 Jacobian factor (d(theta_l) = 2 d(theta_h)) so M_p integrates strictly to 1 over incident elevation!
+    const float shift = 0.044f;
+    const float m_r   = 0.5f * exp(-0.5f * pow(theta_h + shift, 2.0f) / (beta_r * beta_r))       / (sqrt(PI2) * beta_r);
+    const float m_tt  = 0.5f * exp(-0.5f * pow(theta_h - 0.5f * shift, 2.0f) / (beta_tt * beta_tt)) / (sqrt(PI2) * beta_tt);
+    const float m_trt = 0.5f * exp(-0.5f * pow(theta_h - 1.5f * shift, 2.0f) / (beta_trt * beta_trt)) / (sqrt(PI2) * beta_trt);
 
-    // Physical keratin Fresnel (IOR = 1.55 -> F0 = 0.046) normalized by INV_PI so dark strands keep silky sheen without frosting white
-    float f_r = F_Schlick(0.046f, 0.55f, saturate(cos_theta_d * sqrt(saturate(0.5f + 0.5f * cos_phi))));
-    float n_r = 0.25f * sqrt(saturate(0.5f + 0.5f * cos_phi));
+    // Physical dielectric keratin Fresnel (IOR = 1.55 -> F0 = 0.0465) and single-fiber Beer-Lambert transmittance T
+    const float  f_r    = F_Schlick(0.0465f, 0.92f, saturate(cos_theta_d * cos_half_phi));
+    const float  one_mf = 1.0f - f_r;
+    const float3 base_c = clamp(hair_albedo, 0.002f, 0.92f);
+    const float3 trans  = pow(base_c, 0.72f / max(cos_theta_d, 0.30f));
 
-    // Scale cuticle specular gently with fiber luminance so coarse dark brows/eyelashes stay rich and velvety
-    float  albedo_luma  = max(dot(hair_albedo, float3(0.2126f, 0.7152f, 0.0722f)), 0.002f);
-    float  cuticle_fade = lerp(0.45f, 1.0f, saturate(sqrt(albedo_luma) * 3.0f));
-    float3 melanin_trt  = hair_albedo * pow(max(hair_albedo, float3(0.002f, 0.0015f, 0.001f)), 0.35f) * float3(1.35f, 1.05f, 0.85f);
-    float  front_wrap   = saturate(dot(n, l) * 0.78f + 0.22f);
-    float  front_spec   = saturate(dot(n, l) * 0.90f + 0.10f);
+    // Strictly energy-conserving Marschner lobe attenuations: A_R + A_TT + A_TRT <= 1 for every albedo!
+    const float3 a_r   = float3(f_r, f_r, f_r);
+    const float3 a_tt  = (one_mf * one_mf) * trans;
+    const float3 a_trt = (one_mf * one_mf * f_r) * (trans * trans);
 
-    // Primary silky cuticle highlight (R) + warm melanin-absorbed secondary highlight (TRT)
-    float strand_r_gain   = has_strand_tangent ? 0.56f : 0.42f;
-    float strand_trt_gain = has_strand_tangent ? 0.72f : 0.55f;
-    float strand_tt_gain  = has_strand_tangent ? 0.78f : 0.40f;
-    float3 lobe_r         = (m_r * n_r * f_r * INV_PI * strand_r_gain * cuticle_fade) * front_spec;
-    float3 lobe_trt       = (m_trt * (1.0f - f_r) * INV_PI * strand_trt_gain) * melanin_trt * front_wrap;
+    // Normalized azimuthal distributions (each integrates <= 1 over [-pi, pi])
+    const float n_r   = 0.25f * cos_half_phi;
+    const float n_tt  = exp(-3.65f * cos_phi - 3.98f);
+    const float n_trt = lerp(0.5f * INV_PI, 0.25f * cos_half_phi, 0.45f);
 
-    // Subtle warm backlit rim transmission (TT) along backlit hair edges
-    float  backlit = pow(saturate(dot(-v, l)), 3.2f) * pow(saturate(0.5f - 0.5f * cos_phi), 1.8f);
-    float3 lobe_tt = hair_albedo * float3(1.55f, 0.98f, 0.62f) * (backlit * INV_PI * strand_tt_gain);
+    // Zinke dual-scattering cylindrical energy budget (single occlusion only via surface.occlusion; no double/triple crushing):
+    // - 1 / max(cos_theta_d^2, 0.25) is the physical Marschner cylindrical solid-angle Jacobian
+    // - Single scattering (R, TRT) lives on outer light-facing fibers; TT illuminates backlit silhouette rims
+    const float ndotl        = dot(n, l);
+    const float macro_front  = saturate(ndotl * 0.85f + 0.15f);
+    const float volume_vis   = lerp(0.48f, 1.0f, saturate(surface.occlusion));
+    const float card_scale   = has_strand_tangent ? 1.0f : 0.70f;
+    const float inv_cos2_d   = 1.0f / max(cos_theta_d * cos_theta_d, 0.25f);
+    const float cyl_irrad    = cos_theta_l * min(inv_cos2_d, 2.2f) * volume_vis * card_scale;
 
-    // Demodulated cylindrical Kajiya-Kay multiple-scattering diffuse (light_composition multiplies by albedo once)
-    float kajiya_sin = lerp(0.24f, 1.0f, cos_theta_l);
-    float wrap_ndotl = saturate((dot(n, l) + 0.32f) / 1.32f);
-    float ms_scatter = lerp(wrap_ndotl, kajiya_sin, 0.45f);
+    const float3 lobe_r   = (m_r   * n_r   * a_r)   * (macro_front * cyl_irrad);
+    const float3 lobe_trt = (m_trt * n_trt * a_trt) * (macro_front * cyl_irrad);
+    const float  back_rim = saturate(0.65f - 0.55f * ndotl) * pow(saturate(dot(-v, l) * 0.5f + 0.5f), 1.8f);
+    const float3 lobe_tt  = (m_tt  * n_tt  * a_tt)  * (back_rim * cos_theta_l * min(inv_cos2_d, 2.2f) * card_scale);
 
-    out_diffuse  = float3(ms_scatter, ms_scatter, ms_scatter) * INV_PI;
+    // Zinke multiple scattering (demodulated: light_composition multiplies out_diffuse by hair_albedo once).
+    // Strictly bounded by (1 - F) and macro hemisphere irradiance so hair is NEVER brighter than skin of equal albedo!
+    const float  ndotl_wrap = saturate((ndotl + 0.22f) / 1.22f);
+    const float  ms_energy  = one_mf * lerp(0.58f, 0.88f, volume_vis) * ndotl_wrap * lerp(0.72f, 1.0f, cos_theta_l);
+
+    out_diffuse  = float3(ms_energy, ms_energy, ms_energy) * INV_PI;
     out_specular = lobe_r + lobe_trt + lobe_tt;
 }
 

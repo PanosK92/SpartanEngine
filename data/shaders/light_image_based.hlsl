@@ -121,10 +121,27 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     else if (surface.is_hair())
     {
-        // Soften isotropic sky specular glare on hair fibers and keep true dark melanin depth
-        float3 melanin_tint = surface.albedo.rgb * float3(1.25f, 1.0f, 0.85f);
-        specular_ibl        = specular_ibl * 0.14f + diffuse_skysphere * INV_PI * melanin_tint * 0.05f * ibl_visibility;
-        diffuse_ibl        *= 1.08f;
+        // Strictly energy-conserving hair IBL: hair bundles trap & self-shadow incident sky light rather than boosting it,
+        // and cylindrical specular stays subtle so bright outdoor sky never tints dark hair navy blue
+        specular_ibl *= 0.12f * ibl_visibility;
+        diffuse_ibl  *= lerp(0.55f, 0.78f, ibl_visibility);
+    }
+    else if (!surface.is_transparent() && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f)
+    {
+        // Living eye: soft upper-eyelid ambient shadow on top of sclera/iris + crisp liquid corneal environment catchlight
+        float eye_lid_shadow = lerp(1.0f, 0.50f, smoothstep(0.14f, 0.56f, surface.normal.y));
+        diffuse_ibl         *= eye_lid_shadow;
+        specular_ibl        *= 1.45f;
+    }
+    else if (!surface.is_transparent() && surface.has_subsurface_profile() && surface.clearcoat <= 0.05f)
+    {
+        // Multi-bounce colored hemoglobin occlusion lifts dead coal-black inner ears & nostrils into warm living skin cavities,
+        // paired with a soft grazing vellus peach-fuzz IBL rim
+        float  occ_safe     = max(surface.occlusion, 0.06f);
+        float3 skin_occ_rgb = pow(occ_safe, float3(0.56f, 0.85f, 1.06f)) / occ_safe;
+        diffuse_ibl        *= min(skin_occ_rgb, float3(2.8f, 1.45f, 1.05f));
+        float  vellus_rim   = pow(1.0f - saturate(n_dot_v), 3.8f) * 0.045f * ibl_visibility;
+        specular_ibl       += diffuse_skysphere * INV_PI * float3(1.0f, 0.91f, 0.83f) * vellus_rim;
     }
 
     // transparents have no diffuse lobe, transmission is composited in reflections_apply, a sky

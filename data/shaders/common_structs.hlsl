@@ -115,8 +115,12 @@ struct Surface
         // glass is always dielectric, force metallic 0 so f0 stays at the 0.04 dielectric value
         bool alpha_transparent = (alpha > 0.0f && alpha < 1.0f);
         metallic               = alpha_transparent ? 0.0f : metallic;
-        // the lit passes demodulate albedo out of diffuse only, a metal's reflectance is its albedo
-        F0                     = lerp(is_water() ? 0.02037f : 0.04f, sample_albedo.rgb, metallic);
+        // the lit passes demodulate albedo out of diffuse only, a metal's reflectance is its albedo.
+        // Honor authored dielectric IOR (e.g. skin IOR 1.40 -> F0 0.0278, eyes 1.38 -> 0.0255, fabric 1.35 -> 0.0222, default glass 1.5 -> 0.04)
+        float ior_safe         = max(material.ior, 1.001f);
+        float f0_from_ior      = (ior_safe - 1.0f) / (ior_safe + 1.0f);
+        float f0_dielectric    = is_water() ? 0.02037f : clamp(f0_from_ior * f0_from_ior, 0.015f, 0.08f);
+        F0                     = lerp(f0_dielectric, sample_albedo.rgb, metallic);
         foliage_sun_shadow     = is_foliage() ? sample_material.b : 0.0f;
         hair_tangent_packed    = is_hair() ? sample_material.b : 0.0f;
         float decal_coverage   = (is_foliage() || is_hair()) ? 0.0f : gbuffer_decal_coverage(sample_material.b, material);

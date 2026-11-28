@@ -123,11 +123,13 @@ namespace spartan
         void ClearLookAtTarget();
         float GetLookAtWeight() const { return m_look_at_target_weight; }
 
-        // facial emotion presets ("neutral", "happy", "focused", "surprised", "stern", "skeptical")
+        // facial emotion presets ("neutral", "happy", "focused", "surprised", "stern", "skeptical") + procedural talking
         void SetEmotion(const std::string& emotion_name, float intensity = 1.0f);
         const std::string& GetEmotion() const { return m_emotion_name; }
         void SetEmotionWeight(float intensity);
         float GetEmotionWeight() const { return m_emotion_intensity; }
+        void SetTalking(bool enabled) { m_talking_enabled = enabled; }
+        bool IsTalking() const { return m_talking_enabled; }
 
         // strand-based hair groom simulation (guide strands + XPBD physics + parallel camera-facing ribbons)
         void SetStrandHairEnabled(bool enabled) { m_strand_hair.SetEnabled(enabled); }
@@ -140,6 +142,8 @@ namespace spartan
         float GetHairStiffness() const { return m_strand_hair.GetStiffness(); }
         void SetHairWetness(float wetness) { m_strand_hair.SetWetness(wetness); }
         float GetHairWetness() const { return m_strand_hair.GetWetness(); }
+        void SetHairColor(const math::Vector3& linear_color) { m_strand_hair.SetHairColor(linear_color); }
+        const math::Vector3& GetHairColor() const { return m_strand_hair.GetHairColor(); }
         uint32_t GetHairStrandCount() const { return m_strand_hair.GetStrandCount(); }
         uint32_t GetHairGuideCount() const { return m_strand_hair.GetGuideCount(); }
 
@@ -310,20 +314,28 @@ namespace spartan
         struct FacialVertex
         {
             uint32_t vertex_index = 0;
-            float brow_inner_l   = 0.0f;
-            float brow_inner_r   = 0.0f;
-            float brow_outer_l   = 0.0f;
-            float brow_outer_r   = 0.0f;
-            float cheek_l        = 0.0f;
-            float cheek_r        = 0.0f;
-            float mouth_corner_l = 0.0f;
-            float mouth_corner_r = 0.0f;
-            float upper_lip      = 0.0f;
-            float lower_lip      = 0.0f;
-            float jaw            = 0.0f;
-            float nose_flare     = 0.0f;
-            float side_sign      = 0.0f; // -1 left side, +1 right side along eye_right
-            uint8_t is_teeth     = 0;
+            float brow_inner_l     = 0.0f;
+            float brow_inner_r     = 0.0f;
+            float brow_outer_l     = 0.0f;
+            float brow_outer_r     = 0.0f;
+            float cheek_l          = 0.0f;
+            float cheek_r          = 0.0f;
+            float mouth_corner_l   = 0.0f;
+            float mouth_corner_r   = 0.0f;
+            float upper_lip        = 0.0f;
+            float lower_lip        = 0.0f;
+            float jaw              = 0.0f;
+            float nose_flare       = 0.0f;
+            float side_sign        = 0.0f; // -1 left side, +1 right side along eye_right
+            // Precomputed anatomical dynamic wrinkle fields (displacement + normal crease slopes)
+            float forehead_ridge   = 0.0f; // horizontal brow-raise forehead lines
+            float forehead_slope   = 0.0f;
+            float glabella_ridge   = 0.0f; // vertical "11" frown lines between brows
+            float glabella_slope   = 0.0f;
+            float crows_feet_slope = 0.0f; // outer-eye squint/smile crinkles
+            float nasolabial_ridge = 0.0f; // diagonal nostril-to-mouth smile fold
+            float nasolabial_slope = 0.0f;
+            uint8_t is_teeth       = 0;
         };
 
         struct HairWindVertex
@@ -346,6 +358,7 @@ namespace spartan
             float smile_l      = 0.0f; // +up/out smile, -down frown
             float smile_r      = 0.0f;
             float lip_press    = 0.0f; // firms/compresses lips
+            float lip_round    = 0.0f; // narrows & protrudes lips forward for "oo"/"oh" vowels
             float jaw_open     = 0.0f; // lowers jaw & lower lip
             float nose_scrunch = 0.0f; // subtle bridge/nostril tension
             float head_tilt    = 0.0f; // subtle expressive head roll (radians)
@@ -489,6 +502,7 @@ namespace spartan
         math::Matrix m_cached_world_matrix = math::Matrix::Identity;
         std::string m_emotion_name = "neutral";
         float m_emotion_intensity = 1.0f;
+        bool m_talking_enabled = false;
         StrandHair m_strand_hair;
     };
 }

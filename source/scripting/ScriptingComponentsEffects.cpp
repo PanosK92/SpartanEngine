@@ -73,7 +73,10 @@ namespace spartan::scripting
                 sol::base_classes,              sol::bases<Component>(),
                 "SetTemperature",               &Light::SetTemperature,
                 "GetTemperature",               &Light::GetTemperature,
-                "SetColor",                     &Light::SetColor,
+                "SetColor",                     sol::overload(
+                    [](Light& Self, const Color& c) { Self.SetColor(c); },
+                    [](Light& Self, float r, float g, float b) { Self.SetColor(Color(r, g, b, 1.0f)); }
+                ),
                 "GetColor",                     &Light::GetColor,
                 "GetIntensityPhotometric",      &Light::GetIntensityPhotometric,
                 "GetIntensityLumens",           &Light::GetIntensityLumens,

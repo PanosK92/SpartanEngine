@@ -1296,10 +1296,11 @@ namespace spartan
             p.brow_inner_r =  0.22f * w;
             p.brow_outer_l =  0.18f * w;
             p.brow_outer_r =  0.18f * w;
-            p.eye_squint   =  0.42f * w; // warm Duchenne lower-lid crinkle
-            p.cheek_raise  =  0.90f * w;
+            p.eye_squint   =  0.46f * w; // warm Duchenne lower-lid crinkle + crow's feet
+            p.cheek_raise  =  0.95f * w;
             p.smile_l      =  1.00f * w;
             p.smile_r      =  1.00f * w;
+            p.jaw_open     =  0.24f * w; // subtle warm parted smile letting upper teeth catch light naturally
             p.head_tilt    =  0.035f * w;
             p.head_pitch   = -0.025f * w;
         }
@@ -1320,8 +1321,9 @@ namespace spartan
             p.brow_inner_r =  1.05f * w;
             p.brow_outer_l =  0.85f * w;
             p.brow_outer_r =  0.85f * w;
-            p.eye_widen    =  1.00f * w;
-            p.jaw_open     =  0.85f * w;
+            p.eye_widen    =  0.90f * w;
+            p.jaw_open     =  0.95f * w;
+            p.lip_round    =  0.42f * w;
             p.head_pitch   = -0.055f * w;
         }
         else if (emotion_name == "stern" || emotion_name == "angry")
@@ -1404,12 +1406,21 @@ namespace spartan
         m_look_at_blend += (m_look_at_target_weight - m_look_at_blend) * blend_alpha;
 
         const FacialRigPose target_face = EvaluateEmotionPreset(m_emotion_name, m_emotion_intensity);
-        float desired_yaw   = 0.0f;
-        float desired_pitch = target_face.head_pitch;
-        float desired_roll  = target_face.head_tilt;
+        const float tc = m_eye_state.clock;
+        // Subtle organic resting head poise (gentle 2 deg editorial cant + slight relaxed chin lift + slow living micro-sway)
+        // Breaks the rigid dead-level mannequin "Kubrick stare" while staying completely natural across all expressions.
+        float desired_yaw   = sinf(tc * 0.34f + 0.5f) * 0.014f;
+        float desired_pitch = target_face.head_pitch - 0.022f + sinf(tc * 0.46f) * 0.008f;
+        float desired_roll  = target_face.head_tilt  + 0.036f + cosf(tc * 0.28f + 0.9f) * 0.010f;
+        if (m_talking_enabled)
+        {
+            desired_pitch += sinf(tc * 2.4f) * 0.028f + sinf(tc * 4.7f + 0.8f) * 0.014f;
+            desired_roll  += sinf(tc * 1.15f + 0.4f) * 0.032f;
+            desired_yaw   += sinf(tc * 0.85f + 1.1f) * 0.035f;
+        }
 
         const bool has_look_at = m_look_at_blend > 0.001f;
-        const bool has_motion  = has_look_at || fabsf(desired_pitch) > 1e-4f || fabsf(desired_roll) > 1e-4f ||
+        const bool has_motion  = has_look_at || fabsf(desired_yaw) > 1e-4f || fabsf(desired_pitch) > 1e-4f || fabsf(desired_roll) > 1e-4f ||
             fabsf(m_look_at_head_yaw) > 1e-4f || fabsf(m_look_at_head_pitch) > 1e-4f || fabsf(m_look_at_head_roll) > 1e-4f;
         if (!has_motion)
         {
@@ -1451,7 +1462,7 @@ namespace spartan
                 const float raw_pitch = atan2f(-ty, sqrtf(tx * tx + max(tz, 0.18f) * max(tz, 0.18f)));
 
                 // Head follows ~72% of total gaze angle (eyes naturally take the lead and carry the rest!)
-                desired_yaw   = clamp(raw_yaw * 0.72f, -0.66f, 0.66f) * m_look_at_blend * front_factor;
+                desired_yaw   += clamp(raw_yaw * 0.72f, -0.66f, 0.66f) * m_look_at_blend * front_factor;
                 desired_pitch += clamp(raw_pitch * 0.68f, -0.34f, 0.38f) * m_look_at_blend * front_factor;
                 // Subtle natural head roll into side glances
                 desired_roll  += clamp(desired_yaw * 0.12f, -0.07f, 0.07f);
@@ -3696,12 +3707,54 @@ namespace spartan
                             const float nose_side = smoothstep(0.004f, 0.012f, fabsf(fx));
                             fv.nose_flare = mouth_front * nose_side * gauss2(fabsf(fx) - 0.015f, 0.009f, fy + 0.036f, 0.011f);
                         }
+
+                        // Precompute dynamic anatomical wrinkle fields on head skin (forehead, glabella "11", crow's feet, nasolabial folds)
+                        const float ax = fabsf(fx);
+                        // 1. Forehead horizontal expression furrows (3 arched lines above brows)
+                        const float fh_env = front_mask * smoothstep(0.022f, 0.030f, fy) * smoothstep(0.068f, 0.052f, fy) * smoothstep(0.058f, 0.036f, ax);
+                        if (fh_env > 0.01f)
+                        {
+                            const float fh_arch  = fy - 0.0045f * (1.0f - clamp((ax - 0.024f) / 0.028f, 0.0f, 1.0f));
+                            const float fh_phase = (fh_arch - 0.030f) * 520.0f; // ~3 natural horizontal furrows across forehead
+                            fv.forehead_ridge = fh_env * sinf(fh_phase);
+                            fv.forehead_slope = fh_env * cosf(fh_phase);
+                        }
+
+                        // 2. Glabella "11" vertical frown creases between the inner brows
+                        const float gl_env = front_mask * smoothstep(0.006f, 0.013f, fy) * smoothstep(0.036f, 0.026f, fy) * smoothstep(0.024f, 0.013f, ax);
+                        if (gl_env > 0.01f)
+                        {
+                            const float gl_phase = ax * 420.0f; // valleys near |fx| = 7.5mm, central pinch ridge at fx = 0
+                            fv.glabella_ridge = gl_env * cosf(gl_phase);
+                            fv.glabella_slope = gl_env * sinf(gl_phase) * fv.side_sign;
+                        }
+
+                        // 3. Lateral canthus crow's feet radiating at outer eye corners during Duchenne smile / squint
+                        const float cf_env = front_mask * gauss2(ax - 0.054f, 0.011f, fy + 0.002f, 0.011f);
+                        if (cf_env > 0.01f)
+                        {
+                            const float cf_ang = (fy + 0.002f) * 480.0f - (ax - 0.054f) * 140.0f;
+                            fv.crows_feet_slope = cf_env * cosf(cf_ang);
+                        }
+
+                        // 4. Nasolabial smile fold curving from nostril wing down past mouth corner
+                        const float nl_t = clamp((-0.034f - fy) / 0.044f, 0.0f, 1.0f);
+                        const float nl_x = 0.018f + 0.020f * nl_t;
+                        const float nl_d = ax - nl_x;
+                        const float nl_env = front_mask * smoothstep(-0.084f, -0.072f, fy) * smoothstep(-0.026f, -0.038f, fy) * expf(-0.5f * (nl_d / 0.0068f) * (nl_d / 0.0068f));
+                        if (nl_env > 0.01f)
+                        {
+                            const float u_nl = clamp(nl_d / 0.0068f, -2.5f, 2.5f);
+                            fv.nasolabial_ridge = nl_env * (u_nl > 0.0f ? 0.85f : -0.75f) * expf(-0.35f * u_nl * u_nl);
+                            fv.nasolabial_slope = nl_env * (1.0f - 0.35f * u_nl * u_nl) * fv.side_sign;
+                        }
                     }
 
                     const float max_w = max({
                         fv.brow_inner_l, fv.brow_inner_r, fv.brow_outer_l, fv.brow_outer_r,
                         fv.cheek_l, fv.cheek_r, fv.mouth_corner_l, fv.mouth_corner_r,
-                        fv.upper_lip, fv.lower_lip, fv.jaw, fv.nose_flare
+                        fv.upper_lip, fv.lower_lip, fv.jaw, fv.nose_flare,
+                        fabsf(fv.forehead_slope), fabsf(fv.glabella_slope), fabsf(fv.crows_feet_slope), fabsf(fv.nasolabial_slope)
                     });
                     if (max_w > 0.015f)
                     {
@@ -3845,9 +3898,49 @@ namespace spartan
         const float micro_yaw   = sinf(m_eye_state.clock * 1.7f) * 0.0055f + sinf(m_eye_state.clock * 4.3f) * 0.0025f;
         const float micro_pitch = cosf(m_eye_state.clock * 1.3f) * 0.0038f + sinf(m_eye_state.clock * 3.1f) * 0.0018f;
 
-        // 1b. Smoothly blend active emotion preset
-        const FacialRigPose target_face = EvaluateEmotionPreset(m_emotion_name, m_emotion_intensity);
-        const float face_alpha = 1.0f - expf(-dt * 7.5f);
+        // 1b. Smoothly blend active emotion preset + living idle micro-expressions + optional conversational talking visemes
+        FacialRigPose target_face = EvaluateEmotionPreset(m_emotion_name, m_emotion_intensity);
+        if (m_talking_enabled)
+        {
+            // Natural multi-syllable conversational viseme stream with realistic breath pauses and brow emphasis
+            const float tc = m_eye_state.clock;
+            const float phrase_gate = clamp((sinf(tc * 0.92f) + 0.42f) * 2.2f, 0.0f, 1.0f);
+            const float syl_a       = max(0.0f, sinf(tc * 7.8f + sinf(tc * 2.1f) * 1.4f));
+            const float syl_b       = max(0.0f, sinf(tc * 11.4f + 1.3f)) * 0.55f;
+            const float bilabial    = clamp((sinf(tc * 5.3f + 2.4f) - 0.68f) * 3.8f, 0.0f, 1.0f);
+            const float jaw_viseme  = clamp((syl_a * 0.72f + syl_b * 0.35f) * (1.0f - bilabial * 0.92f), 0.0f, 1.0f) * phrase_gate;
+            const float round_v     = max(0.0f, sinf(tc * 4.1f + 0.7f)) * phrase_gate * (1.0f - bilabial * 0.7f);
+            const float wide_v      = max(0.0f, -sinf(tc * 3.6f + 1.9f)) * phrase_gate;
+            const float brow_accent = max(0.0f, sinf(tc * 1.85f + 0.4f)) * phrase_gate * 0.36f;
+
+            target_face.jaw_open      = max(target_face.jaw_open, jaw_viseme * 0.68f);
+            target_face.lip_press     = max(target_face.lip_press, bilabial * phrase_gate * 0.58f);
+            target_face.lip_round     = clamp(target_face.lip_round + round_v * 0.65f, 0.0f, 1.0f);
+            target_face.smile_l      += wide_v * 0.24f;
+            target_face.smile_r      += wide_v * 0.24f;
+            target_face.brow_inner_l += brow_accent;
+            target_face.brow_inner_r += brow_accent;
+            target_face.brow_outer_l += brow_accent * 0.75f;
+            target_face.brow_outer_r += brow_accent * 0.75f;
+        }
+        else if (m_emotion_name == "neutral")
+        {
+            // Subtle organic living micro-expressions + permanent human facial asymmetry (no Photoshop-mirrored wax bust!)
+            const float tc = m_eye_state.clock;
+            const float micro_brow  = sinf(tc * 0.42f) * 0.055f + sinf(tc * 1.05f + 1.2f) * 0.025f;
+            const float micro_smile = 0.06f + max(0.0f, sinf(tc * 0.29f + 0.8f)) * 0.09f;
+            target_face.brow_inner_l +=  0.045f + micro_brow;
+            target_face.brow_inner_r += -0.020f + micro_brow * 0.88f;
+            target_face.brow_outer_l +=  0.030f + micro_brow * 0.65f;
+            target_face.brow_outer_r += -0.012f + micro_brow * 0.58f;
+            target_face.eye_squint   +=  0.14f; // subtle relaxed lower-lid "squinch" (kills blank mannequin stare!)
+            target_face.smile_l      += micro_smile * 1.08f;
+            target_face.smile_r      += micro_smile * 0.86f;
+            target_face.cheek_raise  += micro_smile * 0.48f;
+        }
+
+        const float face_speed = m_talking_enabled ? 18.0f : 7.5f;
+        const float face_alpha = 1.0f - expf(-dt * face_speed);
         auto damp_f = [&](float& cur, float dst) { cur += (dst - cur) * face_alpha; };
         FacialRigPose& fp = m_eye_state.current_face;
         damp_f(fp.brow_inner_l, target_face.brow_inner_l);
@@ -3861,6 +3954,7 @@ namespace spartan
         damp_f(fp.smile_l,      target_face.smile_l);
         damp_f(fp.smile_r,      target_face.smile_r);
         damp_f(fp.lip_press,    target_face.lip_press);
+        damp_f(fp.lip_round,    target_face.lip_round);
         damp_f(fp.jaw_open,     target_face.jaw_open);
         damp_f(fp.nose_scrunch, target_face.nose_scrunch);
         damp_f(fp.head_tilt,    target_face.head_tilt);
@@ -4048,13 +4142,15 @@ namespace spartan
         apply_eyeball_rotation(m_eye_state.left_eye_vertices, center_l);
         apply_eyeball_rotation(m_eye_state.right_eye_vertices, center_r);
 
-        // 5. Spherical eyelid blinking + subtle natural upper-eyelid gaze tracking + emotion squint/widen
+        // 5. Spherical eyelid blinking + subtle natural upper-eyelid gaze tracking + relaxed human lid tone & subtle L/R asymmetry
         const float lid_gaze_follow = clamp(live_pitch * 0.45f, -0.06f, 0.09f);
-        const float emo_upper = fp.eye_squint * 0.14f - fp.eye_widen * 0.16f;
-        const float emo_lower = -fp.eye_squint * 0.16f;
+        // Clamp eye_widen gently so upper lid lifts cleanly without ever exposing the reddish inner conjunctival margin
+        const float emo_upper = 0.032f + fp.eye_squint * 0.14f - fp.eye_widen * 0.088f;
+        const float emo_lower = -0.018f - fp.eye_squint * 0.16f + fp.eye_widen * 0.025f;
         const float upper_angle = blink_amount * 0.78f + (lid_gaze_follow + emo_upper) * (1.0f - blink_amount);
         const float lower_angle = -blink_amount * 0.14f + emo_lower * (1.0f - blink_amount);
         const float corneal_clearance = sinf(blink_amount * 3.14159265f) * 0.00140f;
+        const float widen_tuck        = max(0.0f, -upper_angle) * 0.0055f;
 
         if (fabsf(upper_angle) > 1e-4f || fabsf(lower_angle) > 1e-4f)
         {
@@ -4064,7 +4160,8 @@ namespace spartan
                 {
                     continue;
                 }
-                const float angle = upper_angle * ev.upper_weight + lower_angle * ev.lower_weight;
+                const float side_asym = (ev.eye_side == 0 ? 0.007f : -0.007f) * (1.0f - blink_amount);
+                const float angle = (upper_angle + side_asym) * ev.upper_weight + lower_angle * ev.lower_weight;
                 if (fabsf(angle) < 1e-5f)
                 {
                     continue;
@@ -4082,6 +4179,11 @@ namespace spartan
                 {
                     rot_rel += e_fwd * (corneal_clearance * ev.upper_weight);
                 }
+                // Subtle inward crease tuck on wide eyes so the red inner lid rim stays neatly hidden behind the lashes
+                if (ev.upper_weight > 0.0f && widen_tuck > 0.0f)
+                {
+                    rot_rel -= e_fwd * (widen_tuck * ev.upper_weight);
+                }
 
                 const Vector3 p_new = center + rot_rel;
                 v.pos[0] = p_new.x;
@@ -4091,15 +4193,19 @@ namespace spartan
             }
         }
 
-        // 6. Anatomical facial expression deformation (skin + eyebrows + beard stubble + lower teeth in lockstep)
+        // 6. Anatomical facial expression deformation + dynamic expression wrinkles (skin + eyebrows + beard stubble + lower teeth in lockstep)
         const float face_energy =
             fabsf(fp.brow_inner_l) + fabsf(fp.brow_inner_r) + fabsf(fp.brow_outer_l) + fabsf(fp.brow_outer_r) +
             fabsf(fp.brow_knit) + fabsf(fp.cheek_raise) + fabsf(fp.smile_l) + fabsf(fp.smile_r) +
-            fabsf(fp.lip_press) + fabsf(fp.jaw_open) + fabsf(fp.nose_scrunch);
+            fabsf(fp.lip_press) + fabsf(fp.lip_round) + fabsf(fp.jaw_open) + fabsf(fp.nose_scrunch) + fabsf(fp.eye_squint);
         if (face_energy > 1e-4f && !m_eye_state.facial_vertices.empty())
         {
             const float s = m_eye_state.half_ipd / 0.0315f;
             const float avg_smile = (fp.smile_l + fp.smile_r) * 0.5f;
+            const float w_forehead   = clamp((max(0.0f, fp.brow_inner_l) + max(0.0f, fp.brow_inner_r) + max(0.0f, fp.brow_outer_l) + max(0.0f, fp.brow_outer_r)) * 0.30f, 0.0f, 1.2f);
+            const float w_glabella   = clamp(fp.brow_knit, 0.0f, 1.2f);
+            const float w_crows_feet = clamp(fp.eye_squint * 0.72f + fp.cheek_raise * 0.45f, 0.0f, 1.2f);
+            const float w_nasolabial = clamp(fp.cheek_raise * 0.65f + max(0.0f, avg_smile) * 0.55f, 0.0f, 1.2f);
 
             for (const FacialVertex& fv : m_eye_state.facial_vertices)
             {
@@ -4137,39 +4243,39 @@ namespace spartan
                     dz += cheek_w * fp.cheek_raise * 0.0028f;
                     dx += fv.side_sign * cheek_w * fp.cheek_raise * 0.0020f;
 
-                    // Mouth corners: lift, widen outward, and wrap slightly back along the jawline
+                    // Mouth corners: lift, widen outward, or narrow inward on rounded vowels ("oo"/"oh")
                     if (fv.mouth_corner_l > 0.0f)
                     {
                         const float sl = fp.smile_l;
                         dy += fv.mouth_corner_l * sl * 0.0078f;
-                        dx -= fv.mouth_corner_l * max(0.0f, sl) * 0.0056f; // left corner moves -e_right
-                        dz -= fv.mouth_corner_l * max(0.0f, sl) * 0.0034f;
+                        dx -= fv.mouth_corner_l * (max(0.0f, sl) * 0.0056f - fp.lip_round * 0.0044f);
+                        dz -= fv.mouth_corner_l * (max(0.0f, sl) * 0.0034f - fp.lip_round * 0.0022f);
                     }
                     if (fv.mouth_corner_r > 0.0f)
                     {
                         const float sr = fp.smile_r;
                         dy += fv.mouth_corner_r * sr * 0.0078f;
-                        dx += fv.mouth_corner_r * max(0.0f, sr) * 0.0056f; // right corner moves +e_right
-                        dz -= fv.mouth_corner_r * max(0.0f, sr) * 0.0034f;
+                        dx += fv.mouth_corner_r * (max(0.0f, sr) * 0.0056f - fp.lip_round * 0.0044f);
+                        dz -= fv.mouth_corner_r * (max(0.0f, sr) * 0.0034f - fp.lip_round * 0.0022f);
                     }
 
-                    // Upper & lower lips: gentle smile curve, firm lip press, or surprised parting
+                    // Upper & lower lips: gentle smile parting, firm lip press, rounded vowel protrusion, or surprised parting
                     if (fv.upper_lip > 0.0f)
                     {
-                        dy += fv.upper_lip * (max(0.0f, avg_smile) * 0.0018f - fp.lip_press * 0.0015f + fp.jaw_open * 0.0014f);
-                        dz += fv.upper_lip * (-fp.lip_press * 0.0016f + fp.jaw_open * 0.0012f);
+                        dy += fv.upper_lip * (max(0.0f, avg_smile) * 0.0026f - fp.lip_press * 0.0015f + fp.jaw_open * 0.0016f);
+                        dz += fv.upper_lip * (-fp.lip_press * 0.0016f + fp.jaw_open * 0.0012f + fp.lip_round * 0.0032f);
                     }
                     if (fv.lower_lip > 0.0f)
                     {
-                        dy += fv.lower_lip * (max(0.0f, avg_smile) * 0.0012f + fp.lip_press * 0.0016f - fp.jaw_open * 0.0028f);
-                        dz += fv.lower_lip * (-fp.lip_press * 0.0014f - fp.jaw_open * 0.0014f);
+                        dy += fv.lower_lip * (max(0.0f, avg_smile) * 0.0005f + fp.lip_press * 0.0016f - fp.jaw_open * 0.0034f);
+                        dz += fv.lower_lip * (-fp.lip_press * 0.0014f - fp.jaw_open * 0.0014f + fp.lip_round * 0.0030f);
                     }
 
-                    // Jaw & chin drop on surprise
+                    // Jaw & chin drop on surprise, warm parted smile, and speech vowels
                     if (fv.jaw > 0.0f)
                     {
-                        dy -= fv.jaw * fp.jaw_open * 0.0062f;
-                        dz -= fv.jaw * fp.jaw_open * 0.0020f;
+                        dy -= fv.jaw * fp.jaw_open * 0.0068f;
+                        dz -= fv.jaw * fp.jaw_open * 0.0022f;
                     }
 
                     // Subtle nose/nostril flare on stern
@@ -4178,9 +4284,26 @@ namespace spartan
                         dy += fv.nose_flare * fp.nose_scrunch * 0.0018f;
                         dx += fv.side_sign * fv.nose_flare * fp.nose_scrunch * 0.0016f;
                     }
+
+                    // Dynamic anatomical wrinkle ridge displacement along facial surface normal (sub-millimeter 3D relief)
+                    dz += fv.forehead_ridge   * w_forehead   * 0.00038f;
+                    dz += fv.glabella_ridge   * w_glabella   * 0.00048f;
+                    dz += fv.nasolabial_ridge * w_nasolabial * 0.00055f;
                 }
 
-                if (fabsf(dx) > 1e-6f || fabsf(dy) > 1e-6f || fabsf(dz) > 1e-6f)
+                const float n_tilt_x = fv.is_teeth ? 0.0f : (
+                    fv.glabella_slope   * w_glabella   * 0.34f +
+                    fv.nasolabial_slope * w_nasolabial * 0.28f
+                );
+                const float n_tilt_y = fv.is_teeth ? 0.0f : (
+                    (fv.cheek_l + fv.cheek_r) * fp.cheek_raise * 0.14f -
+                    (fv.brow_inner_l + fv.brow_inner_r) * fp.brow_knit * 0.18f +
+                    fv.forehead_slope   * w_forehead   * 0.28f +
+                    fv.crows_feet_slope * w_crows_feet * 0.24f -
+                    fv.nasolabial_slope * w_nasolabial * 0.14f * fv.side_sign
+                );
+
+                if (fabsf(dx) > 1e-6f || fabsf(dy) > 1e-6f || fabsf(dz) > 1e-6f || fabsf(n_tilt_x) > 1e-4f || fabsf(n_tilt_y) > 1e-4f)
                 {
                     RHI_Vertex_PosTexNorTan& v = m_skinned_vertices[fv.vertex_index];
                     const Vector3 delta = (e_right * dx + e_up * dy + e_fwd * dz) * s;
@@ -4188,15 +4311,10 @@ namespace spartan
                     v.pos[1] += delta.y;
                     v.pos[2] += delta.z;
 
-                    // Subtle normal pitch/yaw tilt so specular highlights sculpt smiling cheeks and furrowed brows
-                    if (!fv.is_teeth)
+                    // Dynamic wrinkle & muscle normal sculpting so 4K pores and specular highlights bend cleanly across live creases
+                    if (!fv.is_teeth && (fabsf(n_tilt_x) > 1e-4f || fabsf(n_tilt_y) > 1e-4f))
                     {
-                        const float n_tilt_y = (fv.cheek_l + fv.cheek_r) * fp.cheek_raise * 0.14f -
-                            (fv.brow_inner_l + fv.brow_inner_r) * fp.brow_knit * 0.18f;
-                        if (fabsf(n_tilt_y) > 1e-4f)
-                        {
-                            v.set_normal((v.get_normal() + e_up * n_tilt_y).Normalized());
-                        }
+                        v.set_normal((v.get_normal() + e_right * n_tilt_x + e_up * n_tilt_y).Normalized());
                     }
                 }
             }

@@ -1339,6 +1339,48 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             albedo_sample.rgb = srgb_to_linear(albedo_sample.rgb);
         }
         albedo *= albedo_sample;
+
+        // UE5 EyeBxDF corneal refraction parallax + dark limbal ring + luminous warm ivory sclera:
+        // Refracts the view ray through the convex aqueous cornea (IOR 1.336) onto the recessed iris plane for true 3D liquid lens depth.
+        const bool is_eye_mat = !surface.is_hair() && material.clearcoat >= 0.95f && material.clearcoat_roughness <= 0.03f && material.subsurface_scattering > 0.20f;
+        if (is_eye_mat)
+        {
+            const float base_luma   = dot(albedo.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+            const float iris_region = 1.0f - smoothstep(0.26f, 0.50f, base_luma);
+            if (iris_region > 0.01f)
+            {
+                const float3 eye_n   = normalize(vertex.normal);
+                const float3 view_ws = -camera_to_pixel / max(distance, 1e-4f);
+                const float3 refr_ws = refract(-view_ws, eye_n, 1.0f / 1.336f);
+                const float3x3 w2t   = make_world_to_tangent_matrix(eye_n, vertex.tangent);
+                float3 refr_t        = mul(refr_ws, w2t);
+#ifdef VISIBILITY_RESOLVE
+                float2 eye_dx = vis_duv_dx;
+                float2 eye_dy = vis_duv_dy;
+#else
+                float2 eye_dx = ddx(vertex.uv_misc.xy);
+                float2 eye_dy = ddy(vertex.uv_misc.xy);
+#endif
+                refr_t.y            *= uv_handedness(eye_n, vertex.tangent, dpdx_world, dpdy_world, eye_dx, eye_dy);
+                const float2 uv_off  = (refr_t.xy / max(abs(refr_t.z), 0.35f)) * (0.022f * iris_region);
+                gbuffer_vertex eye_v = vertex;
+                eye_v.uv_misc.xy    += uv_off;
+                float3 refr_sample   = sample_texture(eye_v, material_texture_index_albedo).rgb;
+                if (material.is_albedo_srgb())
+                {
+                    refr_sample = srgb_to_linear(refr_sample);
+                }
+                const float3 refr_col = material.color.rgb * refr_sample;
+                albedo.rgb            = lerp(albedo.rgb, refr_col, iris_region * 0.85f);
+            }
+
+            // Crisp dark limbal ring framing the iris + slightly lifted warm pearl-ivory sclera
+            const float new_luma   = dot(albedo.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+            const float limbus     = smoothstep(0.14f, 0.25f, new_luma) * (1.0f - smoothstep(0.27f, 0.42f, new_luma));
+            const float sclera     = smoothstep(0.42f, 0.62f, new_luma);
+            albedo.rgb            *= lerp(1.0f, 0.72f, limbus);
+            albedo.rgb            *= lerp(float3(1.0f, 1.0f, 1.0f), float3(1.10f, 1.08f, 1.05f), sclera);
+        }
     }
 
     // vegetation coloring
@@ -1494,6 +1536,34 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         roughness    *= lerp(1.0f, packed.g, (float)material.has_texture_roughness());
         metalness    *= lerp(1.0f, packed.b, (float)material.has_texture_metalness());
         height_map    = surface.has_texture_height() ? packed.a : height_map;
+    }
+
+    // Procedural fine-gauge combed cotton jersey knit micro-weave for fabric materials (sheen > 0.15)
+    // Adds subtle stitch normal relief, yarn-valley AO, and matte fiber roughness variation up close with zero aliasing at distance
+    if (!terrain_shaded && !is_impostor && !surface.is_hair() && !surface.is_foliage() && !surface.is_grass_blade() && !surface.is_flower() && !is_road_material && material.sheen > 0.15f)
+    {
+        float2 knit_uv = vertex.uv_misc.xy * float2(640.0f, 840.0f);
+#ifdef VISIBILITY_RESOLVE
+        float knit_fw = max(length(vis_duv_dx * float2(640.0f, 840.0f)), length(vis_duv_dy * float2(640.0f, 840.0f)));
+#else
+        float knit_fw = max(length(ddx(knit_uv)), length(ddy(knit_uv)));
+#endif
+        float knit_fade = (1.0f - smoothstep(0.16f, 0.68f, knit_fw)) * saturate((material.sheen - 0.12f) * 3.5f);
+        if (knit_fade > 0.005f)
+        {
+            float2 st       = knit_uv * PI2;
+            float  wale_x   = st.x;
+            float  course_y = st.y + 0.50f * abs(sin(st.x * 0.5f));
+            float  h_u      = cos(wale_x) * (0.60f + 0.40f * sin(course_y));
+            float  h_v      = sin(course_y) * (0.55f + 0.45f * cos(wale_x));
+            float  yarn_h   = 0.5f + 0.25f * sin(wale_x) * cos(course_y) + 0.20f * cos(course_y);
+
+            float3x3 fabric_tbn = make_tangent_to_world_matrix(normal, vertex.tangent);
+            float    relief     = 0.11f * knit_fade;
+            normal              = normalize(normal + fabric_tbn[0] * (h_u * relief) + fabric_tbn[1] * (h_v * relief));
+            occlusion          *= lerp(1.0f, lerp(0.94f, 1.01f, yarn_h), knit_fade);
+            roughness           = saturate(roughness + lerp(0.04f, -0.015f, yarn_h) * knit_fade);
+        }
     }
 
     // aaa road surface: contact-refinement parallax occlusion mapping, 4k scanned micro-aggregate,
@@ -1882,7 +1952,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         if (material.anisotropic > 0.5f)
         {
             const float strand_v = saturate(vertex.uv_misc.y);
-            occlusion           *= lerp(0.48f, 1.0f, smoothstep(0.0f, 0.45f, strand_v));
+            occlusion           *= lerp(0.26f, 1.0f, smoothstep(0.0f, 0.56f, strand_v));
             hair_tangent_code    = gbuffer_pack_hair_tangent(normal, strand_tangent_world);
         }
     }

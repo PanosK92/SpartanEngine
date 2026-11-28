@@ -146,6 +146,8 @@ namespace spartan::scripting
                 "GetEmotion",             &Animator::GetEmotion,
                 "SetEmotionWeight",       &Animator::SetEmotionWeight,
                 "GetEmotionWeight",       &Animator::GetEmotionWeight,
+                "SetTalking",             &Animator::SetTalking,
+                "IsTalking",              &Animator::IsTalking,
                 "SetStrandHairEnabled",   &Animator::SetStrandHairEnabled,
                 "GetStrandHairEnabled",   &Animator::GetStrandHairEnabled,
                 "SetHairGravity",         &Animator::SetHairGravity,
@@ -156,6 +158,11 @@ namespace spartan::scripting
                 "GetHairStiffness",       &Animator::GetHairStiffness,
                 "SetHairWetness",         &Animator::SetHairWetness,
                 "GetHairWetness",         &Animator::GetHairWetness,
+                "SetHairColor", sol::overload(
+                    [](Animator& self, const Vector3& c) { self.SetHairColor(c); },
+                    [](Animator& self, float r, float g, float b) { self.SetHairColor(Vector3(r, g, b)); }
+                ),
+                "GetHairColor",           &Animator::GetHairColor,
                 "GetHairStrandCount",     &Animator::GetHairStrandCount,
                 "GetHairGuideCount",      &Animator::GetHairGuideCount
             );

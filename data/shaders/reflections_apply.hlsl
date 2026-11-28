@@ -404,7 +404,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
 #endif
         float3 albedo              = sample_albedo.rgb;
         float  metallic            = sample_material.g;
-        float3 F0                  = lerp(0.04f, albedo, metallic);
+        float  ior_safe            = max(mat.ior, 1.001f);
+        float  f0_from_ior         = (ior_safe - 1.0f) / (ior_safe + 1.0f);
+        float  f0_dielectric       = clamp(f0_from_ior * f0_from_ior, 0.015f, 0.08f);
+        float3 F0                  = lerp(f0_dielectric, albedo, metallic);
 
         // one traced ray lights both lobes, the lobe it was not aimed at sees the same surroundings
         float2 base_brdf           = reflection_env_brdf(sample_material.r, n_dot_v);
@@ -426,8 +429,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         }
         else if (mat.is_hair())
         {
-            // Hair strands scatter environment reflections softly instead of acting like a solid plastic shell
-            specular_reflection *= 0.22f;
+            // Cylindrical hair scatters anisotropically along fiber tangents rather than mirroring the sky hemisphere
+            specular_reflection *= 0.07f;
         }
         tex_uav[thread_id.xy]     += float4(specular_reflection, 0.0f);
         return;
@@ -648,7 +651,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     }
     else if (surface.is_hair())
     {
-        specular_reflection *= 0.22f;
+        specular_reflection *= 0.07f;
     }
 
     if (surface.is_alpha_blended())

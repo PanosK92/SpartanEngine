@@ -97,15 +97,23 @@ void write_local_shadow(uint2 pixel, uint slice, float3 visibility, float blocke
 // and SIGMA's spatiotemporal filter integrates all 4 strata across neighbouring pixels.
 static const uint AREA_SHADOW_SAMPLES = 4u;
 
-float2 area_shadow_rect_uv(uint sample_index, float width, float height)
+float2 area_shadow_rect_uv(uint sample_index, float width, float height, uint2 launch_id)
 {
-    uint nx = width >= height ? 4u : 2u;
-    if (width >= height * 3.0f)
+    // Use a 2x2 grid for square/near-square softboxes so penumbras never split into 4 vertical stripes;
+    // keep 4x1 / 1x4 only for genuinely elongated showroom tubes.
+    uint nx = 2u;
+    if (width >= height * 2.2f)
         nx = AREA_SHADOW_SAMPLES;
-    else if (height >= width * 3.0f)
+    else if (height >= width * 2.2f)
         nx = 1u;
     uint ny = AREA_SHADOW_SAMPLES / nx;
-    return (float2(sample_index % nx, sample_index / nx) + 0.5f) / float2(nx, ny) - 0.5f;
+
+    // Interleaved-gradient intra-stratum jitter (temporally rotated) turns discrete sample bands into smooth softbox penumbras
+    float2 cell_center = float2(sample_index % nx, sample_index / nx) + 0.5f;
+    float  t_frame     = float(buffer_frame.frame & 15u);
+    float2 jitter_seed = float2(launch_id) + float2(sample_index * 13.7f, t_frame * 5.3f);
+    float2 jitter      = float2(noise_interleaved_gradient(jitter_seed), noise_interleaved_gradient(jitter_seed + float2(37.1f, 17.9f))) - 0.5f;
+    return (cell_center + jitter * 0.82f) / float2(nx, ny) - 0.5f;
 }
 
 void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light, float3 ray_origin, float camera_distance, bool checkerboard)
@@ -152,7 +160,7 @@ void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light
         float3 target = light.position;
         if (is_area)
         {
-            float2 rect_uv = area_shadow_rect_uv(s * stride + phase, light.area_width, light.area_height);
+            float2 rect_uv = area_shadow_rect_uv(s * stride + phase, light.area_width, light.area_height, launch_id);
             target += area_right * rect_uv.x * light.area_width + area_up * rect_uv.y * light.area_height;
         }
         float3 to_sample = target - ray_origin;

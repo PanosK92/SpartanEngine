@@ -1312,23 +1312,23 @@ namespace spartan
             // tearline, hair, lash and fabric parameters applied after glTF defaults.
             if (name.find("mh_face") != string::npos)
             {
-                // Preserve crisp pore micro-contrast (62% Burley hemoglobin scatter, 38% sharp core) + UE5 DualSpecularGGX (Clearcoat=0, Sheen=0)
-                material->SetProperty(MaterialProperty::SubsurfaceScattering, 0.62f);
-                material->SetProperty(MaterialProperty::SubsurfaceRadius, 0.0018f);
+                // Real Christensen-Burley 2015 human dermis diffusion (d ~= 3.6mm R, 1.35mm G, 0.68mm B) + IOR 1.40 (F0 = 0.028)
+                material->SetProperty(MaterialProperty::SubsurfaceScattering, 0.78f);
+                material->SetProperty(MaterialProperty::SubsurfaceRadius, 0.0036f);
                 material->SetProperty(MaterialProperty::SubsurfaceColorR, 1.00f);
-                material->SetProperty(MaterialProperty::SubsurfaceColorG, 0.28f);
-                material->SetProperty(MaterialProperty::SubsurfaceColorB, 0.13f);
+                material->SetProperty(MaterialProperty::SubsurfaceColorG, 0.37f);
+                material->SetProperty(MaterialProperty::SubsurfaceColorB, 0.19f);
                 material->SetProperty(MaterialProperty::Ior, 1.40f);
                 material->SetProperty(MaterialProperty::Clearcoat, 0.0f);
                 material->SetProperty(MaterialProperty::Sheen, 0.0f);
             }
             else if (name.find("mh_skin") != string::npos || name.find("_skin") != string::npos || name.find("skin_") != string::npos)
             {
-                material->SetProperty(MaterialProperty::SubsurfaceScattering, 0.56f);
-                material->SetProperty(MaterialProperty::SubsurfaceRadius, 0.0015f);
+                material->SetProperty(MaterialProperty::SubsurfaceScattering, 0.72f);
+                material->SetProperty(MaterialProperty::SubsurfaceRadius, 0.0032f);
                 material->SetProperty(MaterialProperty::SubsurfaceColorR, 1.00f);
-                material->SetProperty(MaterialProperty::SubsurfaceColorG, 0.29f);
-                material->SetProperty(MaterialProperty::SubsurfaceColorB, 0.14f);
+                material->SetProperty(MaterialProperty::SubsurfaceColorG, 0.37f);
+                material->SetProperty(MaterialProperty::SubsurfaceColorB, 0.19f);
                 material->SetProperty(MaterialProperty::Ior, 1.40f);
                 material->SetProperty(MaterialProperty::Clearcoat, 0.0f);
                 material->SetProperty(MaterialProperty::Sheen, 0.0f);
@@ -1367,15 +1367,15 @@ namespace spartan
             }
             else if (name.find("mh_eyelashes") != string::npos)
             {
-                // Smooth forward alpha-blended dark lashes with near-zero Fresnel (Ior=1.02 -> F0~=0.0001) so strands never turn white or reflective
-                material->SetProperty(MaterialProperty::ColorR, 1.0f);
-                material->SetProperty(MaterialProperty::ColorG, 1.0f);
-                material->SetProperty(MaterialProperty::ColorB, 1.0f);
+                // Smooth forward alpha-blended dark espresso lashes with near-zero Fresnel so they frame the upper eyelid cleanly
+                material->SetProperty(MaterialProperty::ColorR, 0.16f);
+                material->SetProperty(MaterialProperty::ColorG, 0.12f);
+                material->SetProperty(MaterialProperty::ColorB, 0.10f);
                 material->SetProperty(MaterialProperty::ColorA, 0.999f);
                 material->SetProperty(MaterialProperty::AlphaBlend, 1.0f);
                 material->SetProperty(MaterialProperty::AlphaCutoff, 0.0f);
                 material->SetProperty(MaterialProperty::Ior, 1.02f);
-                material->SetProperty(MaterialProperty::Roughness, 0.96f);
+                material->SetProperty(MaterialProperty::Roughness, 0.88f);
                 material->SetProperty(MaterialProperty::Metalness, 0.0f);
                 material->SetProperty(MaterialProperty::Clearcoat, 0.0f);
                 material->SetProperty(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
@@ -1384,9 +1384,9 @@ namespace spartan
             {
                 material->SetProperty(MaterialProperty::Ior, 1.38f);
                 material->SetProperty(MaterialProperty::Clearcoat, 1.00f);
-                material->SetProperty(MaterialProperty::Clearcoat_Roughness, 0.015f);
-                material->SetProperty(MaterialProperty::SubsurfaceScattering, 0.36f);
-                material->SetProperty(MaterialProperty::SubsurfaceRadius, 0.0009f);
+                material->SetProperty(MaterialProperty::Clearcoat_Roughness, 0.012f);
+                material->SetProperty(MaterialProperty::SubsurfaceScattering, 0.38f);
+                material->SetProperty(MaterialProperty::SubsurfaceRadius, 0.0014f);
                 material->SetProperty(MaterialProperty::SubsurfaceColorR, 1.00f);
                 material->SetProperty(MaterialProperty::SubsurfaceColorG, 0.48f);
                 material->SetProperty(MaterialProperty::SubsurfaceColorB, 0.36f);

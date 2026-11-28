@@ -2,11 +2,16 @@
 <World name="human_example" description="A real-time MetaHuman in a dark studio, showcasing Christensen-Burley subsurface scattering, 4K micro-pore skin, Marschner hair, and living eyes.">
  <OwnedResources>
   <Resource file="materials/material_ground.xml" />
+  <Resource file="materials/outdoor_metal_mat.xml" />
+  <Resource file="materials/outdoor_stone_mat.xml" />
+  <Resource file="materials/outdoor_terrace_mat.xml" />
   <Resource file="materials/pedestal_black.xml" />
   <Resource file="materials/studio_charcoal.xml" />
+  <Resource file="materials/studio_cyclorama_mat.xml" />
+  <Resource file="meshes/studio_cyclorama_mesh.mesh" />
   <Resource file="textures/material_ground_packed_slot0.tex_packed.texture" />
  </OwnedResources>
- <Environment utc_days="9664.5" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="0" wind_y="0" wind_z="0" puddliness="0" rain="0" cloud_coverage="0.800000012" />
+ <Environment utc_days="9664.5" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="-0" wind_y="0" wind_z="-0" puddliness="0" rain="0" cloud_coverage="0.25" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="0.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -24,11 +29,11 @@
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="-0.0205791 0.876472 1.22695" rotation="0 -0.992115 0 0.125333" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <Entity name="component_camera" id="1001000000000000002" active="true" position="-0.0166872 0.913528 -0.0177577" rotation="-0.0119987 0.125324 -0.00151579 -0.992042" scale="1 1 1">
-    <camera flags="1" preset="0" exposure_mode="0" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="0.52359879" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+    <camera flags="0" preset="0" exposure_mode="0" auto_exposure_adaptation_speed="6" auto_exposure_compensation="0" aperture="2.4000001" shutter_speed="0.00101999997" iso="400" fov_horizontal="0.52359879" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="false" position="0 2 0" rotation="-0.0401059 -0.959192 -0.215762 0.178295" scale="1 1 1">
-   <light flags="3" light_type="0" color_r="0.760870039" color_g="1.00591183" color_b="1.64558065" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
+   <light flags="3" light_type="0" color_r="0.760870039" color_g="1.00591183" color_b="1.64558065" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="1" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -37,47 +42,69 @@
   <Entity name="studio_floor" id="9764435880472533560" active="true" position="0 0.11 0" rotation="0 0 0 1" scale="8 0.02 8">
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="studio_charcoal" material_path="project/human_example_resources/materials/studio_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
-  <Entity name="studio_wall_back" id="9764804370016756330" active="true" position="0 2 -3" rotation="0 0 0 1" scale="8 4 0.1">
-   <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+  <Entity name="studio_wall_back" id="9764804370016756330" active="false" position="0 2 -3" rotation="0 0 0 1" scale="8 4 0.1">
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="studio_charcoal" material_path="project/human_example_resources/materials/studio_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="studio_wall_front" id="9769399329485865891" active="true" position="0 2 3" rotation="0 0 0 1" scale="8 4 0.1">
-   <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="studio_charcoal" material_path="project/human_example_resources/materials/studio_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="studio_wall_left" id="9769584055762778248" active="true" position="-4 2 0" rotation="0 0 0 1" scale="0.1 4 6">
-   <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="studio_charcoal" material_path="project/human_example_resources/materials/studio_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="studio_wall_right" id="9769203323383591466" active="true" position="4 2 0" rotation="0 0 0 1" scale="0.1 4 6">
-   <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="studio_charcoal" material_path="project/human_example_resources/materials/studio_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="studio_ceiling" id="9769506102670113351" active="true" position="0 4 0" rotation="0 0 0 1" scale="8 0.1 6">
-   <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="studio_charcoal" material_path="project/human_example_resources/materials/studio_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="pedestal" id="9768510451623741010" active="false" position="0 0.7125 0" rotation="0 0 0 1" scale="0.34 1.205 0.3">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pedestal_black" material_path="project/human_example_resources/materials/pedestal_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
-  <Entity name="light_key_softbox" id="11045378371802866757" active="true" position="-0.9 2.1 1" rotation="0.064665 0.914558 -0.162084 0.364872" scale="1 1 1">
-   <light flags="1" light_type="3" color_r="1.08470094" color_g="0.985640407" color_b="0.892833471" temperature="5900" intensity="8" intensity_photometric="30000" range="8" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
+  <Entity name="light_key_softbox" id="11045378371802866757" active="true" position="-0.92 2.12 1.02" rotation="0.0494674 0.924511 -0.128702 0.355342" scale="1 1 1">
+   <light flags="1" light_type="3" color_r="1.09881485" color_g="0.982774794" color_b="0.879659474" temperature="5800" intensity="8" intensity_photometric="32000" range="8" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
   </Entity>
-  <Entity name="light_fill" id="11045479156147042128" active="true" position="1.3 1.6 1.1" rotation="-0.00263464 -0.902192 -0.00551125 0.431291" scale="1 1 1">
-   <light flags="0" light_type="3" color_r="1.00889552" color_g="1.00090468" color_b="0.964844942" temperature="6500" intensity="8" intensity_photometric="4000" range="8" angle="0.52359879" preset="5" area_width="1.39999998" area_height="1" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
+  <Entity name="light_fill" id="11045479156147042128" active="true" position="1.28 1.62 1.12" rotation="-0.0133414 -0.910158 -0.0294013 0.413001" scale="1 1 1">
+   <light flags="0" light_type="3" color_r="1.00157821" color_g="1.00157821" color_b="0.979718745" temperature="6600" intensity="8" intensity_photometric="4800" range="8" angle="0.52359879" preset="5" area_width="1.39999998" area_height="1" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
   </Entity>
-  <Entity name="light_rim_right" id="11045722931907212058" active="true" position="0.55 1.95 -1.15" rotation="0.148716 -0.208022 0.0320177 0.966222" scale="1 1 1">
-   <light flags="1" light_type="3" color_r="1.00889552" color_g="1.00090468" color_b="0.964844942" temperature="6500" intensity="8" intensity_photometric="40000" range="6" angle="0.52359879" preset="5" area_width="0.400000006" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
+  <Entity name="light_rim_right" id="11045722931907212058" active="true" position="0.62 2.02 -1.1" rotation="0.108948 -0.252203 0.0285893 0.961096" scale="1 1 1">
+   <light flags="1" light_type="3" color_r="1.00889552" color_g="1.00090468" color_b="0.964844942" temperature="6500" intensity="8" intensity_photometric="44000" range="6" angle="0.52359879" preset="5" area_width="0.449999988" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
   </Entity>
-  <Entity name="light_rim_left" id="11045706398884217816" active="true" position="-0.8 2 -1" rotation="0.132684 0.316635 -0.044782 0.938153" scale="1 1 1">
-   <light flags="1" light_type="3" color_r="1.00889552" color_g="1.00090468" color_b="0.964844942" temperature="6500" intensity="8" intensity_photometric="25000" range="6" angle="0.52359879" preset="5" area_width="0.400000006" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
+  <Entity name="light_rim_left" id="11045706398884217816" active="true" position="-0.82 2.04 -1" rotation="0.110513 0.334372 -0.0395169 0.935105" scale="1 1 1">
+   <light flags="1" light_type="3" color_r="1.02057099" color_g="0.998567522" color_b="0.953616321" temperature="6400" intensity="8" intensity_photometric="28000" range="6" angle="0.52359879" preset="5" area_width="0.449999988" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
   </Entity>
-  <Entity name="light_backdrop" id="16968760922103838509" active="true" position="0 1 -1.3" rotation="1.32715e-08 0.977046 0.21303 -6.08685e-08" scale="1 1 1">
-   <light flags="0" light_type="2" color_r="1.04501748" color_g="0.993657589" color_b="0.930267513" temperature="6200" intensity="8" intensity_photometric="14000" range="6" angle="1.30899692" preset="5" area_width="1" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
+  <Entity name="light_backdrop" id="16968760922103838509" active="true" position="0 1.45 -1.25" rotation="0 0.990405 0.138198 0" scale="1 1 1">
+   <light flags="0" light_type="2" color_r="1.04501748" color_g="0.993657589" color_b="0.930267513" temperature="6200" intensity="8" intensity_photometric="18000" range="6" angle="1.30899692" preset="5" area_width="1" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
   </Entity>
   <Entity name="builder" id="14249157585201287771" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-   <script file_path="project/human_example_resources/scripts/human_example.lua" Initialize="" Tick="" />
+   <script file_path="project/human_example_resources/scripts/human_example.lua" Tick="" Initialize="" />
+  </Entity>
+  <Entity name="studio_cyclorama" id="11765840163065745532" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <render mesh_name="studio_cyclorama_mesh" mesh_path="project/human_example_resources/meshes/studio_cyclorama_mesh.mesh" sub_mesh_index="0" material_name="studio_cyclorama_mat" material_path="project/human_example_resources/materials/studio_cyclorama_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  </Entity>
+  <Entity name="outdoor_terrace_floor" id="9996790114835837762" active="false" position="0 -0.03 -1.6" rotation="0 0 0 1" scale="18 0.3 12">
+   <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="outdoor_terrace_mat" material_path="project/human_example_resources/materials/outdoor_terrace_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  </Entity>
+  <Entity name="outdoor_parapet" id="9998341842124634528" active="false" position="0 0.56 -4.4" rotation="0 0 0 1" scale="16 0.88 0.34">
+   <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  </Entity>
+  <Entity name="outdoor_handrail" id="9998529452943913893" active="false" position="0 1.12 -4.4" rotation="0 0 0 1" scale="16 0.055 0.07">
+   <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="outdoor_metal_mat" material_path="project/human_example_resources/materials/outdoor_metal_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  </Entity>
+  <Entity name="outdoor_pillar_l1" id="9998463832012004442" active="false" position="-3.4 2.35 -9.8" rotation="0 0 0 1" scale="0.52 4.5 0.52">
+   <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  </Entity>
+  <Entity name="outdoor_pillar_r1" id="9998469516090300263" active="false" position="3.4 2.35 -9.8" rotation="0 0 0 1" scale="0.52 4.5 0.52">
+   <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  </Entity>
+  <Entity name="outdoor_pillar_l2" id="9999095624201789796" active="false" position="-5.8 2.35 -14.8" rotation="0 0 0 1" scale="0.58 4.5 0.58">
+   <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  </Entity>
+  <Entity name="outdoor_pillar_r2" id="9998998337914835607" active="false" position="5.8 2.35 -14.8" rotation="0 0 0 1" scale="0.58 4.5 0.58">
+   <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  </Entity>
+  <Entity name="outdoor_arch_beam" id="9998601439017110809" active="false" position="0 4.55 -9.8" rotation="0 0 0 1" scale="7.8 0.36 0.58">
+   <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
  </Entities>
 </World>

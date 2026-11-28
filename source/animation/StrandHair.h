@@ -92,6 +92,9 @@ namespace spartan
         void SetWetness(float wetness);
         float GetWetness() const { return m_wetness; }
 
+        void SetHairColor(const math::Vector3& linear_color);
+        const math::Vector3& GetHairColor() const { return m_hair_color; }
+
         int32_t GetHeadJoint() const { return m_head_joint; }
         uint32_t GetGuideCount() const { return static_cast<uint32_t>(m_guides.size()); }
         uint32_t GetStrandCount() const { return static_cast<uint32_t>(m_strands.size()); }
@@ -112,7 +115,10 @@ namespace spartan
             float seg_len[k_nodes_per_strand - 1] = {};
             float total_length = 0.03f;
             float base_omega   = 18.0f;
+            float wind_scale   = 1.0f;
+            float phase_offset = 0.0f;
             bool  is_bang      = false;
+            bool  is_outer     = false;
         };
 
         struct ChildStrand
@@ -125,6 +131,7 @@ namespace spartan
             float    clump_weight = 0.35f;
             uint8_t  melanin_col  = 0;
             uint8_t  is_flyaway   = 0;
+            uint8_t  is_sideburn  = 0;
         };
 
         struct BrowStrand
@@ -169,7 +176,7 @@ namespace spartan
         );
         void  UpdateEyebrowRibbons(const math::Vector3& cam_head, const BrowExpressionPose& brow_pose);
         float SampleHeadSkinRadiusOct(float ax, float ay, float az) const;
-        bool  PushOutOfHeadLocal(math::Vector3& p_head, float extra_margin, math::Vector3* out_normal_head = nullptr, float max_min_radius = 1e9f) const;
+        bool  PushOutOfHeadLocal(math::Vector3& p_head, float extra_margin, math::Vector3* out_normal_head = nullptr) const;
         void  CreateStrandMaterial();
         void  CreateDynamicMesh();
         void  CreateBrowDynamicMesh();
@@ -197,11 +204,12 @@ namespace spartan
         float         m_skin_max_radius     = 0.12f;
 
         // Simulation parameters
-        float m_gravity_scale = 1.0f;
-        float m_wind_response = 1.0f;
-        float m_stiffness     = 0.42f;
-        float m_wetness       = 0.0f;
-        float m_clock         = 0.0f;
+        float         m_gravity_scale = 1.0f;
+        float         m_wind_response = 1.0f;
+        float         m_stiffness     = 0.42f;
+        float         m_wetness       = 0.0f;
+        float         m_clock         = 0.0f;
+        math::Vector3 m_hair_color    = math::Vector3(0.052f, 0.034f, 0.022f); // rich natural dark espresso (linear)
 
         // Trig-free 64x64 octahedral radial heightmap of the head/forehead skin surface in anatomical head space
         std::vector<float>              m_skin_radii;
