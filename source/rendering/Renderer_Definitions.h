@@ -548,6 +548,8 @@ namespace spartan
         visibility_alpha_p,
         visibility_classify_c,
         visibility_resolve_opaque_c,
+        visibility_resolve_opaque_standard_c,
+        visibility_resolve_opaque_terrain_c,
         visibility_resolve_alpha_c,
         visibility_resolve_impostor_c,
         meshlet_visualize_m,

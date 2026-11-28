@@ -739,6 +739,15 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
     // material setup
     MaterialParameters material = GetMaterial();
+#if defined(MATERIAL_BIN_STANDARD)
+    // the classify pass only routes materials without these paths here, clearing them lets the compiler drop the code
+    material.flags          &= ~(VIS_MATERIAL_FULL_FLAGS | VIS_MATERIAL_FLAG_TERRAIN | VIS_MATERIAL_FLAG_HEIGHT);
+    material.flake_strength  = 0.0f;
+#elif defined(MATERIAL_BIN_TERRAIN)
+    // terrain only, the flag is known to be set, which also drops the height parallax path terrain never takes
+    material.flags           = (material.flags & ~VIS_MATERIAL_FULL_FLAGS) | VIS_MATERIAL_FLAG_TERRAIN;
+    material.flake_strength  = 0.0f;
+#endif
     Surface surface;
 #ifdef GRASS_SPECIALIZED
     // Grass cannot enter the terrain, water or prop-coating paths. Keep authored

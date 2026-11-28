@@ -1438,6 +1438,30 @@ bool material_has_flakes(MaterialParameters mat)
     return mat.flake_strength > 0.0f;
 }
 
+// the visibility resolve bins opaque pixels by material, each bin runs a shader without the paths it can't take
+// height parallax is skipped on terrain, so a terrain material with a height map still fits the terrain bin
+uint material_resolve_bin(MaterialParameters mat)
+{
+    bool is_terrain = (mat.flags & VIS_MATERIAL_FLAG_TERRAIN) != 0u;
+    bool has_height = (mat.flags & VIS_MATERIAL_FLAG_HEIGHT) != 0u;
+    if ((mat.flags & VIS_MATERIAL_FULL_FLAGS) != 0u || material_has_flakes(mat))
+    {
+        return VIS_CATEGORY_OPAQUE;
+    }
+
+    if (is_terrain)
+    {
+        return VIS_CATEGORY_OPAQUE_TERRAIN;
+    }
+
+    if (has_height)
+    {
+        return VIS_CATEGORY_OPAQUE;
+    }
+
+    return VIS_CATEGORY_OPAQUE_STANDARD;
+}
+
 float gbuffer_pack_paint(uint flake_code, float decal_coverage)
 {
     uint code = decal_coverage > 0.0f ? paint_flake_decal_base + (uint)round(saturate(decal_coverage) * 31.0f) : flake_code;

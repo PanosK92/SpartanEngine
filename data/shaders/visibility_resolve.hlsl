@@ -423,6 +423,20 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     }
 
     MaterialParameters material = material_parameters[draw.material_index];
+#if !defined(ALPHA_SPECIALIZED)
+    // tiles mix the opaque bins, each resolve takes only the pixels classify gave it
+#if defined(MATERIAL_BIN_STANDARD)
+    const uint resolve_bin = VIS_CATEGORY_OPAQUE_STANDARD;
+#elif defined(MATERIAL_BIN_TERRAIN)
+    const uint resolve_bin = VIS_CATEGORY_OPAQUE_TERRAIN;
+#else
+    const uint resolve_bin = VIS_CATEGORY_OPAQUE;
+#endif
+    if (material_resolve_bin(material) != resolve_bin)
+    {
+        return;
+    }
+#endif
     Surface surface;
     surface.flags = material.flags;
     const bool has_wind = surface.has_wind_animation();

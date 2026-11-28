@@ -1190,7 +1190,14 @@ struct SurvivingInstance
 #define VIS_CATEGORY_OPAQUE             0u
 #define VIS_CATEGORY_ALPHA              1u
 #define VIS_CATEGORY_IMPOSTOR           2u
-#define VIS_CATEGORY_COUNT              3u
+#define VIS_CATEGORY_OPAQUE_STANDARD    3u
+#define VIS_CATEGORY_OPAQUE_TERRAIN     4u
+#define VIS_CATEGORY_COUNT              5u
+// material flags behind the heavy g-buffer paths
+#define VIS_MATERIAL_FLAG_HEIGHT        (1u << 0)
+#define VIS_MATERIAL_FLAG_TERRAIN       (1u << 8)
+// water, road, road paint, car paint, these always need the full resolve
+#define VIS_MATERIAL_FULL_FLAGS         ((1u << 13) | (1u << 22) | (1u << 23) | (1u << 25))
 #define TRIANGLE_DISPATCH_ARGS_COUNT    12u
 
 // gpu-driven shadow maps, one record per shadow casting draw, culled per (atlas slice, instance) by shadow_cull.hlsl

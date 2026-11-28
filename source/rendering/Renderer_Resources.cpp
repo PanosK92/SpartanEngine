@@ -1666,6 +1666,8 @@ namespace spartan
             { Renderer_Shader::visibility_alpha_p,                    RHI_Shader_Type::Pixel,         "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_ALPHA", true, false, nullptr, true },
             { Renderer_Shader::visibility_classify_c,                 RHI_Shader_Type::Compute,       "visibility_classify.hlsl",                   RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_c,           RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
+            { Renderer_Shader::visibility_resolve_opaque_standard_c,  RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, nullptr, true },
+            { Renderer_Shader::visibility_resolve_opaque_terrain_c,   RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_TERRAIN", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_alpha_c,            RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "ALPHA_SPECIALIZED", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_impostor_c,         RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "IMPOSTOR_SPECIALIZED", true, false, nullptr, true },
             { Renderer_Shader::meshlet_visualize_m,                   RHI_Shader_Type::MeshShader, "meshlet_mesh.hlsl", RHI_Vertex_Type::Max, "MESHLET_VISUALIZE", true, false, nullptr, true },

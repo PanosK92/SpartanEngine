@@ -12,7 +12,8 @@ Commercial use requires written permission and negotiated payment terms.
 // 8x8 tile classification for the visibility buffer material resolve:
 //   - masks out pixels already shaded by gpu scatter (when scatter ran first)
 //   - clears sky/empty g-buffer pixels when scatter did not clear the g-buffer
-//   - compacts tiles containing opaque, alpha-tested, or impostor pixels into 3 indirect dispatch lists
+//   - compacts tiles containing opaque, alpha-tested, or impostor pixels into indirect dispatch lists
+//   - splits opaque pixels by material, standard materials go to a resolve without the heavy g-buffer paths
 
 [[vk::image_format("unknown")]] RWTexture2D<float4> rw_gbuffer_albedo   : register(u80);
 [[vk::image_format("rg32ui")]]  RWTexture2D<uint2>  rw_gbuffer_normal   : register(u81);
@@ -72,7 +73,33 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupI
         {
             uint mi_idx   = (vis_id >> VIS_TRI_BITS) & VIS_MESHLET_MASK;
             bool is_alpha = mi_idx >= meshlet_half;
-            cat_bit       = 1u << (is_alpha ? VIS_CATEGORY_ALPHA : VIS_CATEGORY_OPAQUE);
+            if (is_alpha)
+            {
+                cat_bit = 1u << VIS_CATEGORY_ALPHA;
+            }
+            else
+            {
+                // the full resolve handles anything, ids that don't resolve to a live draw and material stay there
+                cat_bit = 1u << VIS_CATEGORY_OPAQUE;
+
+                // the classify pass also runs while no draws exist, a stale id must not index past the buffers
+                uint meshlet_count, meshlet_stride, draw_count, draw_stride, material_count, material_stride;
+                meshlet_instances.GetDimensions(meshlet_count, meshlet_stride);
+                indirect_draw_data.GetDimensions(draw_count, draw_stride);
+                material_parameters.GetDimensions(material_count, material_stride);
+                if (mi_idx < meshlet_count)
+                {
+                    uint draw_index = meshlet_instance_draw_index(meshlet_instances[mi_idx]);
+                    if (draw_index < draw_count)
+                    {
+                        uint material_index = indirect_draw_data[draw_index].material_index;
+                        if (material_index < material_count)
+                        {
+                            cat_bit = 1u << material_resolve_bin(material_parameters[material_index]);
+                        }
+                    }
+                }
+            }
         }
     }
 

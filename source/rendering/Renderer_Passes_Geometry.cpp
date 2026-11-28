@@ -264,6 +264,8 @@ namespace spartan
                 Renderer_Shader::visibility_alpha_p,
                 Renderer_Shader::visibility_classify_c,
                 Renderer_Shader::visibility_resolve_opaque_c,
+                Renderer_Shader::visibility_resolve_opaque_standard_c,
+                Renderer_Shader::visibility_resolve_opaque_terrain_c,
                 Renderer_Shader::visibility_resolve_alpha_c,
                 Renderer_Shader::visibility_resolve_impostor_c
             };
@@ -1969,6 +1971,8 @@ namespace spartan
         {
             { 0u, 1u, 1u },
             { 0u, 1u, 1u },
+            { 0u, 1u, 1u },
+            { 0u, 1u, 1u },
             { 0u, 1u, 1u }
         };
         RHI_CommandList::UpdateBuffer(buf_tile_args, 0, sizeof(zero_args), zero_args, false);
@@ -1976,10 +1980,11 @@ namespace spartan
         const uint32_t meshlet_half_cap = GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount() >> 1u;
         RenderPass outer_pass("material_resolve");
 
-        // 1) Classify 8x8 tiles into opaque / alpha / impostor compact lists, mask scatter_first pixels,
+        // 1) Classify 8x8 tiles into opaque / opaque standard / opaque terrain / alpha / impostor compact lists, mask scatter_first pixels,
         //    and clear sky/empty G-buffer pixels when no earlier pass cleared them.
         {
             RenderPass pass("visibility_classify", Renderer_Shader::visibility_classify_c);
+            bind_mesh_shader_geometry(pass);
             pass.Write(80u, tex_albedo);
             pass.Write(81u, tex_normal);
             pass.Write(82u, tex_material);
@@ -2000,19 +2005,25 @@ namespace spartan
         {
             Renderer_Shader::visibility_resolve_opaque_c,
             Renderer_Shader::visibility_resolve_alpha_c,
-            Renderer_Shader::visibility_resolve_impostor_c
+            Renderer_Shader::visibility_resolve_impostor_c,
+            Renderer_Shader::visibility_resolve_opaque_standard_c,
+            Renderer_Shader::visibility_resolve_opaque_terrain_c
         };
         const char* resolve_names[VIS_CATEGORY_COUNT] =
         {
             "material_resolve_opaque",
             "material_resolve_alpha",
-            "material_resolve_impostor"
+            "material_resolve_impostor",
+            "material_resolve_opaque_standard",
+            "material_resolve_opaque_terrain"
         };
         const bool category_active[VIS_CATEGORY_COUNT] =
         {
             m_indirect_draw_count > 0,
             m_has_alpha_indirect,
-            m_has_impostor_indirect
+            m_has_impostor_indirect,
+            m_indirect_draw_count > 0,
+            m_indirect_draw_count > 0
         };
 
         for (uint32_t cat = 0u; cat < VIS_CATEGORY_COUNT; cat++)
