@@ -60,7 +60,8 @@ float radiance_cache_cell_size(float3 position)
 }
 
 // jitter is a per pixel offset in cell units, it dithers the cell boundaries the denoiser then resolves
-RadianceCacheKey radiance_cache_key(float3 position, float3 normal, float3 jitter)
+// a cell keeps one entry per signed axis (+x -x +y -y +z -z), face picks which, axis * 2 + (negative ? 1 : 0)
+RadianceCacheKey radiance_cache_key_face(float3 position, float3 normal, float3 jitter, uint face)
 {
     float distance = length(position - get_camera_position());
     uint  level    = radiance_cache_level(distance);
@@ -69,10 +70,7 @@ RadianceCacheKey radiance_cache_key(float3 position, float3 normal, float3 jitte
     // tangential jitter only, pushing a sample off its surface would read the cell of the air in front
     jitter        -= normal * dot(jitter, normal);
     int3 cell      = int3(floor(position / size + jitter));
-    float3 a       = abs(normal);
-    uint axis      = a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u);
-    uint side      = normal[axis] < 0.0f ? 1u : 0u;
-    uint tag       = level | ((axis * 2u + side) << 4u);
+    uint tag       = level | (face << 4u);
 
     uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
     RadianceCacheKey key;
@@ -81,19 +79,27 @@ RadianceCacheKey radiance_cache_key(float3 position, float3 normal, float3 jitte
     return key;
 }
 
+// the face of the axis the normal leans on the most, samples are written there
+RadianceCacheKey radiance_cache_key(float3 position, float3 normal, float3 jitter)
+{
+    float3 a  = abs(normal);
+    uint axis = a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u);
+    uint side = normal[axis] < 0.0f ? 1u : 0u;
+    return radiance_cache_key_face(position, normal, jitter, axis * 2u + side);
+}
+
 bool radiance_cache_fresh(uint base)
 {
     return (buffer_frame.frame - radiance_cache[base + 1u]) <= radiance_cache_max_age;
 }
 
-// returns the bounced light, direct is what the lights deliver, both as the radiance a lambert surface multiplies its albedo with
-// confidence ramps from 0 for an empty cell to 1 once it holds radiance_cache_trusted samples
-float3 radiance_cache_lookup(float3 position, float3 normal, float3 jitter, out float confidence, out float sky_openness, out float3 direct)
+// reads one face entry, false when the cell holds nothing fresh for it
+bool radiance_cache_read(RadianceCacheKey key, out float3 bounced, out float confidence, out float sky_openness, out float3 direct)
 {
-    confidence           = 0.0f;
-    sky_openness         = 1.0f;
-    direct               = 0.0f;
-    RadianceCacheKey key = radiance_cache_key(position, normal, jitter);
+    bounced      = 0.0f;
+    confidence   = 0.0f;
+    sky_openness = 1.0f;
+    direct       = 0.0f;
     [loop]
     for (uint i = 0; i < radiance_cache_probes; i++)
     {
@@ -105,16 +111,33 @@ float3 radiance_cache_lookup(float3 position, float3 normal, float3 jitter, out 
         {
             if (!radiance_cache_fresh(base))
                 break;
-            uint rg    = radiance_cache[base + 2u];
-            uint bn    = radiance_cache[base + 3u];
+            uint rg      = radiance_cache[base + 2u];
+            uint bn      = radiance_cache[base + 3u];
             confidence   = saturate(float((bn >> 16u) & 63u) / radiance_cache_trusted);
             sky_openness = float(bn >> 22u) / 1023.0f;
             uint d_rg    = radiance_cache[base + 4u];
             direct       = float3(f16tof32(d_rg), f16tof32(d_rg >> 16u), f16tof32(radiance_cache[base + 5u]));
-            return float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(bn));
+            bounced      = float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(bn));
+            return true;
         }
     }
-    return 0.0f;
+    return false;
+}
+
+// returns the bounced light, direct is what the lights deliver, both as the radiance a lambert surface multiplies its albedo with
+// confidence ramps from 0 for an empty cell to 1 once it holds radiance_cache_trusted samples
+// the face is picked from the jittered normal so the seam between faces dithers and the denoiser blends it
+static const float radiance_cache_face_band = 0.3f;
+float3 radiance_cache_lookup(float3 position, float3 normal, float3 jitter, out float confidence, out float sky_openness, out float3 direct)
+{
+    float3 nudged = normal + jitter * (2.0f * radiance_cache_face_band);
+    float3 a      = abs(nudged);
+    uint   axis   = a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u);
+    uint   face   = axis * 2u + (normal[axis] < 0.0f ? 1u : 0u);
+
+    float3 bounced;
+    radiance_cache_read(radiance_cache_key_face(position, normal, jitter, face), bounced, confidence, sky_openness, direct);
+    return bounced;
 }
 
 // folds one sample into the entry at base, an entry that was just claimed starts from nothing
