@@ -102,7 +102,9 @@ namespace spartan
                 ThreadPool::Initialize();
                 ResourceCache::Initialize();
                 Profiler::Initialize();
+                SP_LOG_INFO("Startup smoke test: core CPU subsystems ready, initializing PhysicsWorld");
                 ThreadPool::AddTask([] { PhysicsWorld::Initialize(); }).get();
+                SP_LOG_INFO("Startup smoke test: PhysicsWorld ready, initializing World/Scripting");
                 World::Initialize();
                 SP_LOG_INFO("Startup smoke test: engine initialized");
                 return;
@@ -198,13 +200,17 @@ namespace spartan
         {
             SP_LOG_INFO("Startup smoke test: shutting down");
             ThreadPool::Flush();
+            SP_LOG_INFO("Startup smoke test: World::Shutdown");
             World::Shutdown();
+            SP_LOG_INFO("Startup smoke test: ThreadPool::Shutdown");
             ThreadPool::Shutdown();
+            SP_LOG_INFO("Startup smoke test: PhysicsWorld::Shutdown");
             PhysicsWorld::Shutdown();
             Profiler::Shutdown();
             Event::Shutdown();
             ImageImporter::Shutdown();
             FontImporter::Shutdown();
+            SP_LOG_INFO("Startup smoke test: engine shut down");
             return;
         }
         Network::Shutdown();

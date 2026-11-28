@@ -1046,6 +1046,48 @@ float4 gbuffer_unpack_material(uint packed)
     );
 }
 
+// orthonormal tangent basis around a unit normal (Duff et al. 2017) for packing 3d strand tangents into 8 bits
+void hair_tangent_basis(float3 n, out float3 b1, out float3 b2)
+{
+    float s = n.z >= 0.0f ? 1.0f : -1.0f;
+    float a = -1.0f / (s + n.z);
+    float b = n.x * n.y * a;
+    b1      = float3(1.0f + s * n.x * n.x * a, s * b, -s * n.x);
+    b2      = float3(b, s + n.y * n.y * a, -n.y);
+}
+
+// packs a world-space root-to-tip hair strand tangent into [1/255..1], reserving 0 for legacy hair cards
+float gbuffer_pack_hair_tangent(float3 n, float3 t)
+{
+    float3 proj = t - n * dot(t, n);
+    float len2  = dot(proj, proj);
+    if (len2 < 1e-6f)
+    {
+        return 0.0f;
+    }
+    proj *= rsqrt(len2);
+    float3 b1, b2;
+    hair_tangent_basis(n, b1, b2);
+    float angle = atan2(dot(proj, b2), dot(proj, b1));
+    float u     = frac(angle * (0.5f / PI) + 1.0f);
+    return (1.0f + floor(u * 254.0f + 0.5f)) / 255.0f;
+}
+
+float3 gbuffer_unpack_hair_tangent(float3 n, float packed_b, out bool has_tangent)
+{
+    if (packed_b <= (0.5f / 255.0f))
+    {
+        has_tangent = false;
+        return float3(0.0f, -1.0f, 0.0f);
+    }
+    has_tangent = true;
+    float u     = saturate((packed_b * 255.0f - 1.0f) / 254.0f);
+    float angle = u * PI2;
+    float3 b1, b2;
+    hair_tangent_basis(n, b1, b2);
+    return normalize(b1 * cos(angle) + b2 * sin(angle));
+}
+
 uint gbuffer_unpack_material_index(uint normal_packed, uint material_packed)
 {
     return (normal_packed >> 24u) | ((material_packed >> 26u) << 8u);

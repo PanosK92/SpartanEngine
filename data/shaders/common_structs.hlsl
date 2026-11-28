@@ -46,6 +46,7 @@ struct Surface
     bool   thin_walled;
     float  occlusion;
     float  foliage_sun_shadow;
+    float  hair_tangent_packed;
     float3 emissive;
     float3 F0;
     uint2  pos;
@@ -117,7 +118,8 @@ struct Surface
         // the lit passes demodulate albedo out of diffuse only, a metal's reflectance is its albedo
         F0                     = lerp(is_water() ? 0.02037f : 0.04f, sample_albedo.rgb, metallic);
         foliage_sun_shadow     = is_foliage() ? sample_material.b : 0.0f;
-        float decal_coverage   = is_foliage() ? 0.0f : gbuffer_decal_coverage(sample_material.b, material);
+        hair_tangent_packed    = is_hair() ? sample_material.b : 0.0f;
+        float decal_coverage   = (is_foliage() || is_hair()) ? 0.0f : gbuffer_decal_coverage(sample_material.b, material);
         anisotropic           = material.anisotropic;
         anisotropic_rotation  = material.anisotropic_rotation;
         clearcoat             = material.clearcoat * (1.0f - decal_coverage);

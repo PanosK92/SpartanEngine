@@ -758,6 +758,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 #else
     const bool is_impostor = false;
 #endif
+    // Preserve root-to-tip strand direction before any double-sided backface flip so Marschner cuticle tilt stays consistent
+    const float3 strand_tangent_world = vertex.tangent;
     if (!is_front_face && !is_impostor && !surface.is_grass_blade() && !surface.is_flower() &&
         (pass_is_transparent() || material.is_alpha_tested() || surface.is_foliage() || surface.is_hair() || material.subsurface_scattering > 0.0f || (vertex.draw_flags & 8u) != 0u))
     {
@@ -1861,17 +1863,26 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         roughness       = fast_sqrt(saturate(roughness * roughness + kernel));
     }
 
+    float hair_tangent_code = 0.0f;
     if (surface.is_hair())
     {
         // Prevent mirror-like plastic specular on fine hair fibers while keeping silky strand sheen.
         roughness = max(roughness, 0.30f);
+
+        // Strand-based hair grooms flag anisotropic > 0.5 to pack true 3D root-to-tip strand tangents and root-to-tip AO
+        if (material.anisotropic > 0.5f)
+        {
+            const float strand_v = saturate(vertex.uv_misc.y);
+            occlusion           *= lerp(0.48f, 1.0f, smoothstep(0.0f, 0.45f, strand_v));
+            hair_tangent_code    = gbuffer_pack_hair_tangent(normal, strand_tangent_world);
+        }
     }
 
     // output
     gbuffer g_buffer;
     g_buffer.albedo   = albedo;
     uint  material_index = pass_get_material_index();
-    float paint          = surface.is_foliage() ? saturate(foliage_sun_shadow) : (material_has_flakes(material) ? gbuffer_pack_paint(flake_code, decal_coverage) : decal_coverage);
+    float paint          = surface.is_foliage() ? saturate(foliage_sun_shadow) : (hair_tangent_code > 0.0f ? hair_tangent_code : (material_has_flakes(material) ? gbuffer_pack_paint(flake_code, decal_coverage) : decal_coverage));
     g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, 0u));
     g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_interleaved_gradient(vertex.position.xy));
     // previous surface depth lets temporal reconstruction validate object motion along the view axis.

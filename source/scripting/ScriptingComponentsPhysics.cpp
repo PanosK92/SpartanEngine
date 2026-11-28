@@ -145,7 +145,19 @@ namespace spartan::scripting
                 ),
                 "GetEmotion",             &Animator::GetEmotion,
                 "SetEmotionWeight",       &Animator::SetEmotionWeight,
-                "GetEmotionWeight",       &Animator::GetEmotionWeight
+                "GetEmotionWeight",       &Animator::GetEmotionWeight,
+                "SetStrandHairEnabled",   &Animator::SetStrandHairEnabled,
+                "GetStrandHairEnabled",   &Animator::GetStrandHairEnabled,
+                "SetHairGravity",         &Animator::SetHairGravity,
+                "GetHairGravity",         &Animator::GetHairGravity,
+                "SetHairWindResponse",    &Animator::SetHairWindResponse,
+                "GetHairWindResponse",    &Animator::GetHairWindResponse,
+                "SetHairStiffness",       &Animator::SetHairStiffness,
+                "GetHairStiffness",       &Animator::GetHairStiffness,
+                "SetHairWetness",         &Animator::SetHairWetness,
+                "GetHairWetness",         &Animator::GetHairWetness,
+                "GetHairStrandCount",     &Animator::GetHairStrandCount,
+                "GetHairGuideCount",      &Animator::GetHairGuideCount
             );
         }
 

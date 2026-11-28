@@ -380,12 +380,17 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
     float3 v = angular_info.v;
     float3 l = angular_info.l;
 
-    // Smooth continuous scalp-to-tip tangent flow with no crown discontinuity
-    float3 ref_a    = normalize(float3(0.0f, -1.0f, -0.15f));
-    float3 ref_b    = float3(0.0f, 0.0f, 1.0f);
-    float  pole     = smoothstep(0.85f, 0.98f, abs(dot(n, ref_a)));
-    float3 flow_ref = normalize(lerp(ref_a, ref_b, pole));
-    float3 t        = normalize(flow_ref - n * dot(flow_ref, n));
+    // Use true 3D per-strand root-to-tip tangent when packed by strand hair grooms; fall back to scalp flow for legacy cards/brows/lashes
+    bool   has_strand_tangent = false;
+    float3 t                  = gbuffer_unpack_hair_tangent(n, surface.hair_tangent_packed, has_strand_tangent);
+    if (!has_strand_tangent)
+    {
+        float3 ref_a    = normalize(float3(0.0f, -1.0f, -0.15f));
+        float3 ref_b    = float3(0.0f, 0.0f, 1.0f);
+        float  pole     = smoothstep(0.85f, 0.98f, abs(dot(n, ref_a)));
+        float3 flow_ref = normalize(lerp(ref_a, ref_b, pole));
+        t               = normalize(flow_ref - n * dot(flow_ref, n));
+    }
 
     float sin_theta_l = clamp(dot(t, l), -0.999f, 0.999f);
     float sin_theta_v = clamp(dot(t, v), -0.999f, 0.999f);
@@ -419,12 +424,15 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
     float  front_spec   = saturate(dot(n, l) * 0.90f + 0.10f);
 
     // Primary silky cuticle highlight (R) + warm melanin-absorbed secondary highlight (TRT)
-    float3 lobe_r   = (m_r * n_r * f_r * INV_PI * 0.42f * cuticle_fade) * front_spec;
-    float3 lobe_trt = (m_trt * (1.0f - f_r) * INV_PI * 0.55f) * melanin_trt * front_wrap;
+    float strand_r_gain   = has_strand_tangent ? 0.56f : 0.42f;
+    float strand_trt_gain = has_strand_tangent ? 0.72f : 0.55f;
+    float strand_tt_gain  = has_strand_tangent ? 0.78f : 0.40f;
+    float3 lobe_r         = (m_r * n_r * f_r * INV_PI * strand_r_gain * cuticle_fade) * front_spec;
+    float3 lobe_trt       = (m_trt * (1.0f - f_r) * INV_PI * strand_trt_gain) * melanin_trt * front_wrap;
 
     // Subtle warm backlit rim transmission (TT) along backlit hair edges
-    float  backlit = pow(saturate(dot(-v, l)), 3.5f) * pow(saturate(0.5f - 0.5f * cos_phi), 2.0f);
-    float3 lobe_tt = hair_albedo * float3(1.45f, 0.95f, 0.62f) * (backlit * INV_PI * 0.40f);
+    float  backlit = pow(saturate(dot(-v, l)), 3.2f) * pow(saturate(0.5f - 0.5f * cos_phi), 1.8f);
+    float3 lobe_tt = hair_albedo * float3(1.55f, 0.98f, 0.62f) * (backlit * INV_PI * strand_tt_gain);
 
     // Demodulated cylindrical Kajiya-Kay multiple-scattering diffuse (light_composition multiplies by albedo once)
     float kajiya_sin = lerp(0.24f, 1.0f, cos_theta_l);

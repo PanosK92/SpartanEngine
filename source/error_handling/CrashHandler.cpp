@@ -10,6 +10,14 @@ Commercial use requires written permission and negotiated payment terms.
 #include <exception>
 #include <csignal>
 #include <cstdlib>
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <execinfo.h>
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #if defined(_WIN32)
 #include <Windows.h>
@@ -326,6 +334,113 @@ namespace spartan
         return saved ? 0 : 1;
     }
 }
+#elif !defined(__EMSCRIPTEN__)
+namespace spartan
+{
+    namespace
+    {
+        std::atomic_flag crash_handler_dumping = ATOMIC_FLAG_INIT;
+
+        void crash_handler_write_str(const char* text)
+        {
+            if (!text)
+            {
+                return;
+            }
+            const ssize_t ignored = write(STDERR_FILENO, text, strlen(text));
+            (void)ignored;
+        }
+
+        const char* crash_handler_signal_name(int sig)
+        {
+            switch (sig)
+            {
+                case SIGABRT: return "SIGABRT";
+                case SIGSEGV: return "SIGSEGV";
+                case SIGBUS:  return "SIGBUS";
+                case SIGILL:  return "SIGILL";
+                case SIGFPE:  return "SIGFPE";
+                case SIGTRAP: return "SIGTRAP";
+                default:      return "UNKNOWN";
+            }
+        }
+
+        void crash_handler_dump_backtrace()
+        {
+            void* frames[64];
+            const int count = backtrace(frames, 64);
+            crash_handler_write_str("--- Native backtrace ---\n");
+            if (count > 0)
+            {
+                backtrace_symbols_fd(frames, count, STDERR_FILENO);
+            }
+            crash_handler_write_str("--- End backtrace ---\n");
+        }
+
+        void crash_handler_on_signal(int sig)
+        {
+            if (!crash_handler_dumping.test_and_set())
+            {
+                crash_handler_write_str("Engine received fatal signal: ");
+                crash_handler_write_str(crash_handler_signal_name(sig));
+                crash_handler_write_str("\n");
+                crash_handler_dump_backtrace();
+            }
+            // SA_RESETHAND restored the default disposition; re-raising preserves the OS crash report and signal exit code.
+            raise(sig);
+        }
+
+        void crash_handler_on_terminate()
+        {
+            if (std::exception_ptr ex = std::current_exception())
+            {
+                try
+                {
+                    std::rethrow_exception(ex);
+                }
+                catch (const std::exception& error)
+                {
+                    CrashHandler::Terminate(error.what());
+                }
+                catch (...)
+                {
+                    CrashHandler::Terminate("Unhandled non-std C++ exception");
+                }
+            }
+            CrashHandler::Terminate("std::terminate() called without active exception");
+        }
+    }
+
+    void CrashHandler::Initialize()
+    {
+        std::set_terminate(crash_handler_on_terminate);
+
+        struct sigaction action = {};
+        action.sa_handler = crash_handler_on_signal;
+        sigemptyset(&action.sa_mask);
+        action.sa_flags = SA_RESETHAND;
+        for (int sig : { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP })
+        {
+            sigaction(sig, &action, nullptr);
+        }
+    }
+
+    void CrashHandler::InitializeThread() {}
+    void CrashHandler::SetInteractive(bool) {}
+    int CrashHandler::RunReporterIfRequested(const char*) { return -1; }
+
+    void CrashHandler::Terminate(const char* reason)
+    {
+        if (!crash_handler_dumping.test_and_set())
+        {
+            fprintf(stderr, "Engine crashed: %s\n", reason ? reason : "unknown reason");
+            fflush(stderr);
+            crash_handler_dump_backtrace();
+        }
+        std::signal(SIGABRT, SIG_DFL);
+        std::abort();
+    }
+}
 #else
 namespace spartan
 {
@@ -335,7 +450,6 @@ namespace spartan
     int CrashHandler::RunReporterIfRequested(const char*) { return -1; }
     void CrashHandler::Terminate(const char* reason)
     {
-        // Leave fatal signals to the OS core-dump facility; no engine work is safe in a signal handler.
         fprintf(stderr, "Engine crashed: %s\n", reason ? reason : "unknown reason");
         std::abort();
     }

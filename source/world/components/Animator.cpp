@@ -310,6 +310,7 @@ namespace spartan
             }
             animator->MarkBlasNeedsRefit(job.mesh.get());
             animator->PublishPoseBounds(job.mesh.get());
+            animator->StepStrandHair();
         }
         skinning_jobs.clear();
         SP_PROFILE_CPU_END();
@@ -2209,6 +2210,7 @@ namespace spartan
         m_foot_ik_r.has_smooth = false;
         m_foot_ik_l.smooth_plant = 0.0f;
         m_foot_ik_r.smooth_plant = 0.0f;
+        m_strand_hair.Destroy();
         // bind pose after clearing clip state
         ApplyBindPose();
     }
@@ -2422,6 +2424,7 @@ namespace spartan
 
             MarkBlasNeedsRefit(mesh);
             PublishPoseBounds(mesh);
+            StepStrandHair();
         }
         SP_PROFILE_CPU_END();
     }
@@ -3151,6 +3154,7 @@ namespace spartan
     void Animator::ResetProceduralEyes()
     {
         m_eye_state = {};
+        m_strand_hair.Destroy();
     }
 
     void Animator::ResolveProceduralEyes(Mesh* mesh, const Skeleton& skeleton)
@@ -3712,7 +3716,27 @@ namespace spartan
         add_facial_renders(beard_renders,     false, false);
         add_facial_renders(teeth_renders,     false, true);
 
-        // 4. Collect loose hair tips & forehead bangs for live wind flutter (roots anchored to scalp!)
+        // 4. Build true GTA-style strand-based hair & individual-hair 3D eyebrow groom
+        if (!hair_renders.empty())
+        {
+            m_strand_hair.BuildFromHairRenders(
+                GetEntity(),
+                mesh,
+                m_bind_vertices,
+                hair_renders,
+                head_skin_renders,
+                eyebrow_renders,
+                m_eye_state.head_joint,
+                head_bind,
+                head_pos,
+                eye_mid,
+                eye_up,
+                eye_forward,
+                face_scale
+            );
+        }
+
+        // Fallback: collect loose hair tips & forehead bangs for card wind flutter if strand hair is disabled
         const Vector3 skull_center = head_pos + eye_up * (0.045f * face_scale) - eye_forward * (0.010f * face_scale);
         for (Render* r : hair_renders)
         {
@@ -4178,8 +4202,8 @@ namespace spartan
             }
         }
 
-        // 7. Live wind hair flutter on forehead bangs & outer hair silhouette (zero motion in calm studio air)
-        if (!m_eye_state.hair_wind_vertices.empty())
+        // 7. Live wind hair flutter on forehead bangs & outer hair silhouette (only when using legacy hair cards)
+        if (!m_eye_state.hair_wind_vertices.empty() && !(m_strand_hair.IsBuilt() && m_strand_hair.IsEnabled()))
         {
             const Vector3 world_head = m_cached_world_matrix.GetTranslation() + Vector3(0.0f, 1.72f, 0.0f);
             const Vector3 wind_world = Environment::SampleWind(world_head, m_eye_state.clock);
@@ -4216,6 +4240,35 @@ namespace spartan
                 }
             }
         }
+    }
+
+    void Animator::StepStrandHair()
+    {
+        if (!m_strand_hair.IsBuilt() || !m_strand_hair.IsEnabled())
+        {
+            return;
+        }
+        const int32_t head_joint = m_strand_hair.GetHeadJoint();
+        if (head_joint < 0 || head_joint >= static_cast<int32_t>(m_global_matrices.size()))
+        {
+            return;
+        }
+
+        // head_to_world transforms head-joint local coordinates -> model space -> world space (Spartan row-vector matrix order).
+        // Always read live GetEntity()->GetMatrix() so scripts that rotate/move the character during logic tick stay 0-frame-synced with the scalp.
+        const Matrix world_matrix  = GetEntity() ? GetEntity()->GetMatrix() : m_cached_world_matrix;
+        const Matrix head_to_world = m_global_matrices[head_joint] * world_matrix;
+
+        StrandHair::BrowExpressionPose brow_pose;
+        if (m_eye_state.valid)
+        {
+            brow_pose.inner_l = m_eye_state.current_face.brow_inner_l;
+            brow_pose.inner_r = m_eye_state.current_face.brow_inner_r;
+            brow_pose.outer_l = m_eye_state.current_face.brow_outer_l;
+            brow_pose.outer_r = m_eye_state.current_face.brow_outer_r;
+            brow_pose.knit    = m_eye_state.current_face.brow_knit;
+        }
+        m_strand_hair.StepAndUpload(head_to_world, m_cloth_dt, brow_pose);
     }
 
     void Animator::Tick()

@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ==================
 #include "Component.h"
 #include "../../animation/AnimationEvaluate.h"
+#include "../../animation/StrandHair.h"
 #include "../../math/Matrix.h"
 #include "../../math/Quaternion.h"
 #include "../../math/Vector3.h"
@@ -127,6 +128,20 @@ namespace spartan
         const std::string& GetEmotion() const { return m_emotion_name; }
         void SetEmotionWeight(float intensity);
         float GetEmotionWeight() const { return m_emotion_intensity; }
+
+        // strand-based hair groom simulation (guide strands + XPBD physics + parallel camera-facing ribbons)
+        void SetStrandHairEnabled(bool enabled) { m_strand_hair.SetEnabled(enabled); }
+        bool GetStrandHairEnabled() const { return m_strand_hair.IsEnabled(); }
+        void SetHairGravity(float scale) { m_strand_hair.SetGravityScale(scale); }
+        float GetHairGravity() const { return m_strand_hair.GetGravityScale(); }
+        void SetHairWindResponse(float response) { m_strand_hair.SetWindResponse(response); }
+        float GetHairWindResponse() const { return m_strand_hair.GetWindResponse(); }
+        void SetHairStiffness(float stiffness) { m_strand_hair.SetStiffness(stiffness); }
+        float GetHairStiffness() const { return m_strand_hair.GetStiffness(); }
+        void SetHairWetness(float wetness) { m_strand_hair.SetWetness(wetness); }
+        float GetHairWetness() const { return m_strand_hair.GetWetness(); }
+        uint32_t GetHairStrandCount() const { return m_strand_hair.GetStrandCount(); }
+        uint32_t GetHairGuideCount() const { return m_strand_hair.GetGuideCount(); }
 
     private:
         struct FootIkLeg
@@ -386,6 +401,7 @@ namespace spartan
         void ResolveProceduralEyes(Mesh* mesh, const Skeleton& skeleton);
         void StepProceduralEyes(Mesh* mesh, const Skeleton& skeleton, float delta_time);
         void ResetProceduralEyes();
+        void StepStrandHair();
         void UpdateActiveSections(Mesh* mesh, const SkeletalMeshBinding& binding);
         bool IsSubMeshActive(const SkeletalMeshBinding& binding, uint32_t sub_mesh_index) const;
         bool ResolveJointGlobal(const std::string& name, math::Matrix& out_global);
@@ -473,5 +489,6 @@ namespace spartan
         math::Matrix m_cached_world_matrix = math::Matrix::Identity;
         std::string m_emotion_name = "neutral";
         float m_emotion_intensity = 1.0f;
+        StrandHair m_strand_hair;
     };
 }
