@@ -98,6 +98,12 @@ namespace spartan
             IRObject* input           = IRObjectCreateFromDXIL(static_cast<const uint8_t*>(dxil->GetBufferPointer()), dxil->GetBufferSize(), IRBytecodeOwnershipNone);
             IRError* error            = nullptr;
             IRCompiler* compiler      = is_ray_tracing(type) ? get_compiler_ray_tracing() : get_compiler();
+            if (type == RHI_Shader_Type::Pixel)
+            {
+                // the setting resets after every compilation, pipelines that blend with the second output
+                // enable it through the dualSourceBlendingEnabled function constant, see Metal_Pipeline.cpp
+                IRCompilerSetDualSourceBlendingConfiguration(compiler, IRDualSourceBlendingConfigurationDecideAtRuntime);
+            }
             IRObject* output          = IRCompilerAllocCompileAndLink(compiler, is_ray_tracing(type) ? entry_point : nullptr, input, &error);
             IRObjectDestroy(input);
             if (!output)

@@ -134,6 +134,57 @@ namespace spartan
             return state.name && strcmp(state.name, "imgui") == 0;
         }
 
+        bool uses_dual_source_blending(const RHI_PipelineState& state)
+        {
+            const RHI_BlendDesc blend = rhi_blend_desc(state.blend_mode);
+            if (!blend.enabled)
+            {
+                return false;
+            }
+
+            auto is_dual_source = [](const RHI_Blend factor)
+            {
+                return factor == RHI_Blend::Src1_Color || factor == RHI_Blend::Inv_Src1_Color || factor == RHI_Blend::Src1_Alpha || factor == RHI_Blend::Inv_Src1_Alpha;
+            };
+
+            return is_dual_source(blend.src_color) || is_dual_source(blend.dst_color) || is_dual_source(blend.src_alpha) || is_dual_source(blend.dst_alpha);
+        }
+
+        // the shader converter leaves dual source blending to a function constant it reads at pipeline creation,
+        // without it a pixel shader's SV_Target1 is not routed to color(0) index(1) and the pipeline is rejected
+        // returns a retained function the caller releases, or null when the pipeline can't be built
+        MTL::Function* create_fragment_function(metal_shader::Shader* shader_pixel, const RHI_PipelineState& state)
+        {
+            if (!shader_pixel || !shader_pixel->function)
+            {
+                return nullptr;
+            }
+
+            if (!uses_dual_source_blending(state) || !shader_pixel->library)
+            {
+                return shader_pixel->function->retain();
+            }
+
+            const bool enabled                       = true;
+            MTL::FunctionConstantValues* constants   = MTL::FunctionConstantValues::alloc()->init();
+            NS::String* constant_name                = metal_utility::ns_string("dualSourceBlendingEnabled");
+            constants->setConstantValue(&enabled, MTL::DataTypeBool, constant_name);
+            constant_name->release();
+
+            NS::Error* error         = nullptr;
+            MTL::Function* function  = shader_pixel->library->newFunction(shader_pixel->function->name(), constants, &error);
+            constants->release();
+            if (!function)
+            {
+                // metal aborts on a dual source pipeline whose fragment function doesn't write index 1, so no pipeline is made
+                SP_LOG_ERROR("Failed to specialize the fragment function of '%s' for dual source blending: %s", state.name,
+                    error ? error->localizedDescription()->utf8String() : "unknown error");
+                return nullptr;
+            }
+
+            return function;
+        }
+
         // vertex and mesh pipeline descriptors describe their attachments the same way
         template<typename T>
         void set_attachments(T* descriptor, const RHI_PipelineState& state)
@@ -192,9 +243,19 @@ namespace spartan
             if (!shader_vertex)
                 return nullptr;
 
+            MTL::Function* fragment_function = create_fragment_function(shader_pixel, state);
+            if (shader_pixel && !fragment_function)
+            {
+                return nullptr;
+            }
+
             MTL::RenderPipelineDescriptor* descriptor = MTL::RenderPipelineDescriptor::alloc()->init();
             descriptor->setVertexFunction(shader_vertex->function);
-            descriptor->setFragmentFunction(shader_pixel ? shader_pixel->function : nullptr);
+            descriptor->setFragmentFunction(fragment_function);
+            if (fragment_function)
+            {
+                fragment_function->release();
+            }
             descriptor->setInputPrimitiveTopology(state.primitive_topology == RHI_PrimitiveTopology::LineList ? MTL::PrimitiveTopologyClassLine :
                                                   state.primitive_topology == RHI_PrimitiveTopology::PointList ? MTL::PrimitiveTopologyClassPoint : MTL::PrimitiveTopologyClassTriangle);
 
@@ -218,9 +279,19 @@ namespace spartan
             if (!shader_mesh)
                 return nullptr;
 
+            MTL::Function* fragment_function = create_fragment_function(shader_pixel, state);
+            if (shader_pixel && !fragment_function)
+            {
+                return nullptr;
+            }
+
             MTL::MeshRenderPipelineDescriptor* descriptor = MTL::MeshRenderPipelineDescriptor::alloc()->init();
             descriptor->setMeshFunction(shader_mesh->function);
-            descriptor->setFragmentFunction(shader_pixel ? shader_pixel->function : nullptr);
+            descriptor->setFragmentFunction(fragment_function);
+            if (fragment_function)
+            {
+                fragment_function->release();
+            }
 
             set_attachments(descriptor, state);
             MTL::RenderPipelineState* render_state = RHI_Context::device->newRenderPipelineState(descriptor, MTL::PipelineOptionNone, nullptr, error);
