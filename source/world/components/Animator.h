@@ -117,6 +117,17 @@ namespace spartan
         void SetBoneEntitiesEnabled(bool enabled);
         bool GetBoneEntitiesEnabled() const { return m_bone_entities_enabled; }
 
+        // eye + head/neck look-at tracking (world-space target; eyes lead fast, head follows smoothly)
+        void SetLookAtTarget(const math::Vector3& world_target, float weight = 1.0f);
+        void ClearLookAtTarget();
+        float GetLookAtWeight() const { return m_look_at_target_weight; }
+
+        // facial emotion presets ("neutral", "happy", "focused", "surprised", "stern", "skeptical")
+        void SetEmotion(const std::string& emotion_name, float intensity = 1.0f);
+        const std::string& GetEmotion() const { return m_emotion_name; }
+        void SetEmotionWeight(float intensity);
+        float GetEmotionWeight() const { return m_emotion_intensity; }
+
     private:
         struct FootIkLeg
         {
@@ -281,6 +292,51 @@ namespace spartan
             float lower_weight = 0.0f;
         };
 
+        struct FacialVertex
+        {
+            uint32_t vertex_index = 0;
+            float brow_inner_l   = 0.0f;
+            float brow_inner_r   = 0.0f;
+            float brow_outer_l   = 0.0f;
+            float brow_outer_r   = 0.0f;
+            float cheek_l        = 0.0f;
+            float cheek_r        = 0.0f;
+            float mouth_corner_l = 0.0f;
+            float mouth_corner_r = 0.0f;
+            float upper_lip      = 0.0f;
+            float lower_lip      = 0.0f;
+            float jaw            = 0.0f;
+            float nose_flare     = 0.0f;
+            float side_sign      = 0.0f; // -1 left side, +1 right side along eye_right
+            uint8_t is_teeth     = 0;
+        };
+
+        struct HairWindVertex
+        {
+            uint32_t vertex_index = 0;
+            float sway_weight     = 0.0f;
+            float phase           = 0.0f;
+        };
+
+        struct FacialRigPose
+        {
+            float brow_inner_l = 0.0f; // +up, -down/furrow
+            float brow_inner_r = 0.0f;
+            float brow_outer_l = 0.0f;
+            float brow_outer_r = 0.0f;
+            float brow_knit    = 0.0f; // pulls inner brows together toward glabella
+            float eye_squint   = 0.0f; // narrows lids / Duchenne lower-lid crinkle
+            float eye_widen    = 0.0f; // lifts upper lid wide
+            float cheek_raise  = 0.0f; // lifts & plumps cheeks
+            float smile_l      = 0.0f; // +up/out smile, -down frown
+            float smile_r      = 0.0f;
+            float lip_press    = 0.0f; // firms/compresses lips
+            float jaw_open     = 0.0f; // lowers jaw & lower lip
+            float nose_scrunch = 0.0f; // subtle bridge/nostril tension
+            float head_tilt    = 0.0f; // subtle expressive head roll (radians)
+            float head_pitch   = 0.0f; // subtle expressive chin lift/tuck (radians)
+        };
+
         struct ProceduralEyeState
         {
             const Mesh* built_mesh = nullptr;
@@ -291,12 +347,15 @@ namespace spartan
             math::Vector3 eye_up = math::Vector3::Up;
             math::Vector3 eye_forward = math::Vector3::Forward;
             float eye_radius = 0.012f;
+            float half_ipd = 0.0315f;
             std::vector<uint32_t> left_eye_vertices;
             std::vector<uint32_t> right_eye_vertices;
             std::vector<EyelidVertex> eyelid_vertices;
+            std::vector<FacialVertex> facial_vertices;
+            std::vector<HairWindVertex> hair_wind_vertices;
             bool valid = false;
 
-            // Live animation state (organic blink + natural human saccades)
+            // Live animation state (organic blink + natural human saccades + look-at + emotion blend)
             float blink_timer = 1.6f;
             float blink_phase = -1.0f; // < 0 means eyes open; [0..duration] means blinking
             float blink_duration = 0.185f;
@@ -310,10 +369,17 @@ namespace spartan
             float gaze_target_pitch = 0.0f;
             float gaze_move_t = 1.0f;
             float gaze_move_duration = 0.075f;
+            float look_eye_yaw = 0.0f;
+            float look_eye_pitch = 0.0f;
+            float prev_look_eye_yaw = 0.0f;
+            FacialRigPose current_face;
             uint32_t rng_state = 0x5A17E3u;
             float clock = 0.0f;
         };
 
+        void ResolveLookAtJoints(const Skeleton& skeleton);
+        void ApplyLookAt(const Skeleton& skeleton, std::vector<math::Matrix>& local_matrices, float delta_time);
+        static FacialRigPose EvaluateEmotionPreset(const std::string& emotion_name, float intensity);
         void ResolveSkinnedCloth(Mesh* mesh, const Skeleton& skeleton);
         void StepSkinnedCloth(Mesh* mesh, const Skeleton& skeleton, float delta_time);
         void ResetSkinnedCloth();
@@ -392,5 +458,20 @@ namespace spartan
         bool m_procedural_eyes_enabled = true;
         std::vector<uint8_t> m_active_sections;
         bool m_eyes_active = true;
+
+        // look-at + emotion state
+        bool m_look_at_resolved = false;
+        int32_t m_look_at_head_joint = -1;
+        int32_t m_look_at_neck_joint = -1;
+        int32_t m_look_at_spine_joint = -1;
+        math::Vector3 m_look_at_target = math::Vector3::Zero;
+        float m_look_at_target_weight = 0.0f;
+        float m_look_at_blend = 0.0f;
+        float m_look_at_head_yaw = 0.0f;
+        float m_look_at_head_pitch = 0.0f;
+        float m_look_at_head_roll = 0.0f;
+        math::Matrix m_cached_world_matrix = math::Matrix::Identity;
+        std::string m_emotion_name = "neutral";
+        float m_emotion_intensity = 1.0f;
     };
 }

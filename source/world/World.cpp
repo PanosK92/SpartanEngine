@@ -489,7 +489,26 @@ namespace spartan
         string generated_resource_directory;
         // asset viewer library cache (cache/mcp/library)
         string library_resource_directory;
-        vector<string> world_console_variables; // cvar names overridden by this world (preserved across save/load)
+        // world-scoped console variables: overridden on load and restored on ClearScene/Shutdown so presets never leak across worlds or into spartan.xml
+        mutex world_cvar_mutex;
+        vector<string> world_console_variables;
+        vector<pair<string, string>> world_console_variable_restore;
+
+        void restore_world_console_variables()
+        {
+            vector<pair<string, string>> to_restore;
+            {
+                lock_guard lock(world_cvar_mutex);
+                to_restore.swap(world_console_variable_restore);
+                world_console_variables.clear();
+            }
+
+            // restore in reverse order in case any cvar callback depends on another
+            for (auto it = to_restore.rbegin(); it != to_restore.rend(); ++it)
+            {
+                ConsoleRegistry::Get().SetValueFromString(it->first, it->second);
+            }
+        }
         mutex entity_access_mutex;
         // entities created by workers but not yet drained into the live entities vector, the main thread drains this every tick
         // worker model imports enter this queue only when their EntityBatch is complete
@@ -945,6 +964,7 @@ namespace spartan
         if (callbacks.after_entities_destroyed) callbacks.after_entities_destroyed();
         WorldHelpers::Clear();
         SP_FIRE_EVENT(EventType::WorldUnloading);    // editor drops thumbnail pointers before the cache frees them
+        restore_world_console_variables();
         Weather::Reset();
         Renderer::ResetSceneChanges();
         resolve = true;
@@ -2477,22 +2497,25 @@ namespace spartan
         Environment::Save(environment_node);
 
         // console variables (only those explicitly overridden by this world are persisted)
-        if (!world_console_variables.empty())
         {
-            pugi::xml_node cvars_node = world_node.append_child("ConsoleVariables");
-            for (const string& cvar_name : world_console_variables)
+            lock_guard lock(world_cvar_mutex);
+            if (!world_console_variables.empty())
             {
-                if (cvar_name == "r.fog.debug")
-                    continue;
-                optional<string> value = ConsoleRegistry::Get().GetValueAsString(cvar_name);
-                if (!value.has_value())
+                pugi::xml_node cvars_node = world_node.append_child("ConsoleVariables");
+                for (const string& cvar_name : world_console_variables)
                 {
-                    continue;
-                }
+                    if (cvar_name == "r.fog.debug")
+                        continue;
+                    optional<string> value = ConsoleRegistry::Get().GetValueAsString(cvar_name);
+                    if (!value.has_value())
+                    {
+                        continue;
+                    }
 
-                pugi::xml_node var_node = cvars_node.append_child("Variable");
-                var_node.append_attribute("name")  = cvar_name.c_str();
-                var_node.append_attribute("value") = value->c_str();
+                    pugi::xml_node var_node = cvars_node.append_child("Variable");
+                    var_node.append_attribute("name")  = cvar_name.c_str();
+                    var_node.append_attribute("value") = value->c_str();
+                }
             }
         }
 
@@ -2931,16 +2954,39 @@ namespace spartan
                 if (callbacks.load) callbacks.load(world_node);
                 Environment::Load(world_node);
 
-                // console variables: apply any cvars defined by the world
+                // console variables: apply any cvars defined by the world, snapshotting previous values
+                // so leaving the world restores the user's preset from spartan.xml (unless the next world defines its own)
                 // format:
                 //   <ConsoleVariables>
                 //     <Variable name="r.restir_pt" value="1" />
                 //   </ConsoleVariables>
-                world_console_variables.clear();
+                restore_world_console_variables();
                 // A transport inspection view must not leak into another world.
                 cvar_fog_debug.SetValue(0.0f);
                 // The watermark protects Plan's material only, its companion script turns it back on.
                 cvar_watermark.SetValue(0.0f);
+
+                auto record_restore_value = [&](const string& canonical_name)
+                {
+                    lock_guard lock(world_cvar_mutex);
+                    const bool already_recorded = any_of(
+                        world_console_variable_restore.begin(),
+                        world_console_variable_restore.end(),
+                        [&canonical_name](const pair<string, string>& entry) { return entry.first == canonical_name; }
+                    );
+                    if (!already_recorded)
+                    {
+                        if (optional<string> previous = ConsoleRegistry::Get().GetValueAsString(canonical_name))
+                        {
+                            world_console_variable_restore.emplace_back(canonical_name, *previous);
+                        }
+                    }
+                    if (find(world_console_variables.begin(), world_console_variables.end(), canonical_name) == world_console_variables.end())
+                    {
+                        world_console_variables.emplace_back(canonical_name);
+                    }
+                };
+
                 // Atmosphere density belongs to the world, not the last scene or
                 // the editor's saved graphics settings. Persist these controls even
                 // when the source world predates them, so UI edits survive saving.
@@ -2949,8 +2995,8 @@ namespace spartan
                 {
                     if (ConsoleVariable* cvar = ConsoleRegistry::Get().Find(name))
                     {
+                        record_restore_value(string(cvar->m_name));
                         *cvar->m_value_ptr = cvar->m_default_value;
-                        world_console_variables.emplace_back(name);
                     }
                 }
                 if (pugi::xml_node cvars_node = world_node.child("ConsoleVariables"))
@@ -2964,13 +3010,12 @@ namespace spartan
                             continue;
                         if (name && name[0] != '\0')
                         {
-                            ConsoleRegistry::Get().SetValueFromString(name, value);
                             // Canonicalize legacy fog names; old worlds keep their
                             // exact mist values and save with the human-facing names.
                             const ConsoleVariable* cvar = ConsoleRegistry::Get().Find(name);
                             const string canonical_name = cvar ? string(cvar->m_name) : string(name);
-                            if (find(world_console_variables.begin(), world_console_variables.end(), canonical_name) == world_console_variables.end())
-                                world_console_variables.emplace_back(canonical_name);
+                            record_restore_value(canonical_name);
+                            ConsoleRegistry::Get().SetValueFromString(name, value);
                         }
                     }
                 }

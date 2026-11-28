@@ -5258,6 +5258,17 @@ namespace spartan
                 }
             }
         }
+
+        // shaders and local shadow/cluster passes reserve slot 0 for the directional sun and iterate local lights from slot 1
+        if (!first_directional && !light_entities().empty())
+        {
+            Sb_Light& sun         = m_bindless_lights[0];
+            sun                   = Sb_Light();
+            sun.direction         = Vector3(0.0f, -1.0f, 0.0f);
+            sun.direction_right   = Vector3(1.0f, 0.0f, 0.0f);
+            sun.flags             = 1 << 0; // directional, zero intensity
+            m_count_active_lights = 1;
+        }
     
         // remaining lights
         Camera* camera = Renderer::GetViewCamera();

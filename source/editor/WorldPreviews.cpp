@@ -28,6 +28,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "resource/ResourceCache.h"
 #include "resource/import/ImageImporter.h"
 #include "rhi/RHI_Device.h"
+#include "rhi/RHI_Shader.h"
 #include "rhi/RHI_Texture.h"
 #include "world/World.h"
 
@@ -46,8 +47,10 @@ namespace
         preview_request_type type = preview_request_type::none;
         string world_file_path;
         string preview_path;
-        bool waiting_for_load_start = false;
-        bool waiting_for_load_finish = false;
+        bool overwrite                   = false;
+        bool waiting_for_load_start      = false;
+        bool waiting_for_load_finish     = false;
+        bool waiting_for_screenshot_save = false;
         double capture_delay_remaining_sec = 0.0;
     };
 
@@ -90,6 +93,7 @@ namespace
 
     constexpr uint32_t preview_max_dimension      = 512;
     constexpr double preview_capture_delay_sec    = 1.0;
+    constexpr auto preview_refresh_max_age        = chrono::hours(24 * 7);
     constexpr uint32_t max_concurrent_loads       = 8;
     constexpr uint32_t max_gpu_uploads_per_frame  = 4;
     constexpr const char* preview_cache_directory = "cache/generated_cache/world_previews";
@@ -180,12 +184,57 @@ namespace
 
     void clear_request()
     {
-        preview_request.type                  = preview_request_type::none;
+        preview_request.type                        = preview_request_type::none;
         preview_request.world_file_path.clear();
         preview_request.preview_path.clear();
-        preview_request.waiting_for_load_start  = false;
-        preview_request.waiting_for_load_finish = false;
+        preview_request.overwrite                   = false;
+        preview_request.waiting_for_load_start      = false;
+        preview_request.waiting_for_load_finish     = false;
+        preview_request.waiting_for_screenshot_save = false;
         preview_request.capture_delay_remaining_sec = 0.0;
+    }
+
+    bool is_preview_stale(const string& preview_path, const string& world_file_path)
+    {
+        error_code ec_preview;
+        const auto preview_time = filesystem::last_write_time(preview_path, ec_preview);
+        if (ec_preview)
+        {
+            return true;
+        }
+
+        // refresh immediately if the world file was modified after its preview was captured
+        if (!world_file_path.empty())
+        {
+            error_code ec_world;
+            const auto world_time = filesystem::last_write_time(world_file_path, ec_world);
+            if (!ec_world && world_time > preview_time)
+            {
+                return true;
+            }
+        }
+
+        // refresh periodically so renderer and lighting improvements are reflected even when the world xml did not change
+        const auto now = filesystem::file_time_type::clock::now();
+        return now > preview_time && (now - preview_time) >= preview_refresh_max_age;
+    }
+
+    bool are_shaders_or_pipelines_compiling()
+    {
+        if (spartan::RHI_Device::GetPipelineCompilingCount() > 0)
+        {
+            return true;
+        }
+
+        for (const shared_ptr<spartan::RHI_Shader>& shader : spartan::Renderer::GetShaders())
+        {
+            if (shader && (shader->GetCompilationState() == spartan::RHI_ShaderCompilationState::Compiling || shader->IsReloading()))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     string normalize_path(string path)
@@ -547,7 +596,8 @@ namespace
     {
         clear_request();
 
-        if (spartan::FileSystem::Exists(preview_path))
+        const bool exists = spartan::FileSystem::Exists(preview_path);
+        if (exists && !is_preview_stale(preview_path, world_file_path))
         {
             return;
         }
@@ -557,11 +607,13 @@ namespace
             return;
         }
 
-        preview_request.type                  = type;
-        preview_request.preview_path          = preview_path;
-        preview_request.world_file_path       = world_file_path;
-        preview_request.waiting_for_load_start  = !spartan::ProgressTracker::IsLoading();
-        preview_request.waiting_for_load_finish = !preview_request.waiting_for_load_start;
+        preview_request.type                        = type;
+        preview_request.preview_path                = preview_path;
+        preview_request.world_file_path             = normalize_path(world_file_path);
+        preview_request.overwrite                   = exists;
+        preview_request.waiting_for_load_start      = !spartan::ProgressTracker::IsLoading();
+        preview_request.waiting_for_load_finish     = !preview_request.waiting_for_load_start;
+        preview_request.waiting_for_screenshot_save = false;
         preview_request.capture_delay_remaining_sec = 0.0;
     }
 }
@@ -576,7 +628,18 @@ void WorldPreviews::Tick()
         return;
     }
 
-    if (spartan::FileSystem::Exists(preview_request.preview_path))
+    if (preview_request.waiting_for_screenshot_save)
+    {
+        if (spartan::Renderer::GetScreenshotSavesInFlight() == 0)
+        {
+            preview_entries.erase(preview_request.preview_path);
+            resolved_preview_paths.erase(preview_request.world_file_path);
+            clear_request();
+        }
+        return;
+    }
+
+    if (!preview_request.overwrite && spartan::FileSystem::Exists(preview_request.preview_path))
     {
         clear_request();
         return;
@@ -596,7 +659,7 @@ void WorldPreviews::Tick()
         // very fast loads can complete between ticks, so fall back to the requested world identity
         if (is_current_request_world_loaded())
         {
-            preview_request.waiting_for_load_start = false;
+            preview_request.waiting_for_load_start      = false;
             preview_request.capture_delay_remaining_sec = preview_capture_delay_sec;
         }
         else
@@ -630,7 +693,14 @@ void WorldPreviews::Tick()
     if (is_loading)
     {
         preview_request.capture_delay_remaining_sec = 0.0;
-        preview_request.waiting_for_load_finish = true;
+        preview_request.waiting_for_load_finish     = true;
+        return;
+    }
+
+    // wait for shaders and pipelines to finish compiling before counting down so we never overwrite a good preview with an unfinished frame
+    if (are_shaders_or_pipelines_compiling())
+    {
+        preview_request.capture_delay_remaining_sec = preview_capture_delay_sec;
         return;
     }
 
@@ -646,11 +716,10 @@ void WorldPreviews::Tick()
         return;
     }
 
-    if (ensure_preview_directory_exists())
+    if (ensure_preview_directory_exists() && spartan::Renderer::Screenshot(preview_request.preview_path))
     {
-        spartan::Renderer::Screenshot(preview_request.preview_path);
-        preview_entries.erase(preview_request.preview_path);
-        resolved_preview_paths.erase(preview_request.world_file_path);
+        preview_request.waiting_for_screenshot_save = true;
+        return;
     }
 
     clear_request();
@@ -725,8 +794,7 @@ void WorldPreviews::InvalidateAll()
 
 void WorldPreviews::RequestGeneration(const string& world_file_path)
 {
-    Invalidate(world_file_path);
-    begin_request(preview_request_type::world_file, GetPreviewPath(world_file_path), normalize_path(world_file_path));
+    begin_request(preview_request_type::world_file, GetPreviewPath(world_file_path), world_file_path);
 }
 
 string WorldPreviews::GetPreviewPath(const string& world_file_path)

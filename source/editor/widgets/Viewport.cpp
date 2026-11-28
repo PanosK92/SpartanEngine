@@ -23,6 +23,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world/Prefab.h"
 #include "world/components/Render.h"
 #include "world/components/Camera.h"
+#include "world/components/Script.h"
 #include "math/Ray.h"
 #include "../GeneralWindows.h"
 #include "../WorldPreviews.h"
@@ -1553,6 +1554,128 @@ namespace
             }
         }
     }
+
+    // cached check for whether the loaded world has any active script component (O(1) per frame)
+    bool world_has_active_scripts()
+    {
+        static string cached_world_path;
+        static size_t cached_entity_count = 0;
+        static bool cached_result           = false;
+
+        const string& current_path = World::GetFilePath();
+        const size_t current_count = World::GetEntities().size();
+        if (current_path != cached_world_path || current_count != cached_entity_count)
+        {
+            cached_world_path   = current_path;
+            cached_entity_count = current_count;
+            cached_result       = false;
+            for (Entity* entity : World::GetEntities())
+            {
+                if (entity && entity->GetActive() && entity->GetComponent<Script>())
+                {
+                    cached_result = true;
+                    break;
+                }
+            }
+        }
+
+        return cached_result;
+    }
+
+    struct PlayHintOverlay
+    {
+        bool visible = false;
+        bool hovered = false;
+        ImVec2 min   = ImVec2(0.0f, 0.0f);
+        ImVec2 max   = ImVec2(0.0f, 0.0f);
+    };
+
+    PlayHintOverlay play_hint_overlay_compute(const ImVec2& image_min, const ImVec2& image_max, const bool is_playing, const Camera* camera)
+    {
+        PlayHintOverlay hint;
+        if (is_playing || !camera || ProgressTracker::IsLoading() || !world_has_active_scripts())
+        {
+            return hint;
+        }
+
+        const float view_w = image_max.x - image_min.x;
+        const float view_h = image_max.y - image_min.y;
+        if (view_w < 320.0f || view_h < 180.0f)
+        {
+            return hint;
+        }
+
+        namespace ui = ImGui::EditorUi;
+        const char* primary_text   = "Press Play to interact";
+        const char* secondary_text = "  \xE2\x80\xA2  scripts & controls run in Play Mode";
+        const ImVec2 primary_sz    = ImGui::CalcTextSize(primary_text);
+        const ImVec2 secondary_sz  = ImGui::CalcTextSize(secondary_text);
+
+        const float icon_sz = ui::scaled(10.0f);
+        const float gap     = ui::scaled(8.0f);
+        const float pad_x   = ui::scaled(16.0f);
+        const float pad_y   = ui::scaled(9.0f);
+        const float pill_w  = pad_x * 2.0f + icon_sz + gap + primary_sz.x + secondary_sz.x;
+        const float pill_h  = max(primary_sz.y, secondary_sz.y) + pad_y * 2.0f;
+        const float margin  = ui::scaled(22.0f);
+
+        hint.visible = true;
+        hint.min     = ImVec2(IM_ROUND((image_min.x + image_max.x - pill_w) * 0.5f), IM_ROUND(image_max.y - margin - pill_h));
+        hint.max     = ImVec2(hint.min.x + pill_w, hint.min.y + pill_h);
+        hint.hovered = ImGui::IsMouseHoveringRect(hint.min, hint.max, false);
+        return hint;
+    }
+
+    void play_hint_overlay_draw(const PlayHintOverlay& hint)
+    {
+        if (!hint.visible)
+        {
+            return;
+        }
+
+        namespace ui    = ImGui::EditorUi;
+        namespace style = ImGui::Style;
+
+        ImDrawList* draw     = ImGui::GetWindowDrawList();
+        const float pill_h   = hint.max.y - hint.min.y;
+        const float rounding = pill_h * 0.5f;
+
+        const ImVec4 bg_col     = hint.hovered ? ui::alpha(style::color_surface_hover, 0.88f) : ui::alpha(style::color_panel, 0.78f);
+        const ImVec4 border_col = hint.hovered ? ui::alpha(style::color_accent_1, 0.90f) : ui::alpha(style::color_border, 0.75f);
+        draw->AddRectFilled(hint.min, hint.max, ui::color(bg_col), rounding);
+        draw->AddRect(hint.min, hint.max, ui::color(border_col), rounding);
+
+        const float icon_sz = ui::scaled(10.0f);
+        const float gap     = ui::scaled(8.0f);
+        const float pad_x   = ui::scaled(16.0f);
+        const float mid_y   = (hint.min.y + hint.max.y) * 0.5f;
+        const float icon_x  = hint.min.x + pad_x;
+
+        // crisp play triangle icon
+        const ImVec2 p0(icon_x, mid_y - icon_sz * 0.5f);
+        const ImVec2 p1(icon_x + icon_sz * 0.88f, mid_y);
+        const ImVec2 p2(icon_x, mid_y + icon_sz * 0.5f);
+        draw->AddTriangleFilled(p0, p1, p2, ui::color(style::color_accent_1));
+
+        const char* primary_text   = "Press Play to interact";
+        const char* secondary_text = "  \xE2\x80\xA2  scripts & controls run in Play Mode";
+        const ImVec2 primary_sz    = ImGui::CalcTextSize(primary_text);
+        const float text_x         = icon_x + icon_sz + gap;
+        const float text_y         = IM_ROUND(mid_y - primary_sz.y * 0.5f);
+
+        draw->AddText(ImVec2(text_x, text_y), ui::color(style::color_text), primary_text);
+        draw->AddText(ImVec2(text_x + primary_sz.x, text_y), ui::color(style::color_text_muted), secondary_text);
+
+        if (hint.hovered)
+        {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            {
+                Engine::SetFlag(EngineMode::Playing, true);
+                ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+            }
+        }
+    }
 }
 
 void Viewport::TogglePerformanceOverlay()
@@ -1769,9 +1892,11 @@ void Viewport::OnTickVisible()
     }
 
     Camera* camera = World::GetCamera();
+    const PlayHintOverlay play_hint = play_hint_overlay_compute(image_rect_min, image_rect_max, is_playing, camera);
+    const bool ui_overlay_hovered   = overlay_controls.hovered || play_hint.hovered;
 
     // double-click to focus on entity
-    if (!is_playing && camera && ImGui::IsMouseDoubleClicked(0) && ImGui::IsItemHovered() && !overlay_controls.hovered && ImGui::TransformGizmo::allow_picking() && !TerrainEditor::IsSculptActive())
+    if (!is_playing && camera && ImGui::IsMouseDoubleClicked(0) && ImGui::IsItemHovered() && !ui_overlay_hovered && ImGui::TransformGizmo::allow_picking() && !TerrainEditor::IsSculptActive())
     {
         spartan::Selection::Pick(*camera);
         m_editor->GetWidget<WorldViewer>()->SetSelectedEntity(spartan::Selection::GetSelectedEntity());
@@ -1781,7 +1906,7 @@ void Viewport::OnTickVisible()
         }
     }
     // mouse picking (with multi-select via Ctrl handled in Pick())
-    else if (!is_playing && camera && ImGui::IsMouseClicked(0) && ImGui::IsItemHovered() && !overlay_controls.hovered && ImGui::TransformGizmo::allow_picking() && !TerrainEditor::IsSculptActive())
+    else if (!is_playing && camera && ImGui::IsMouseClicked(0) && ImGui::IsItemHovered() && !ui_overlay_hovered && ImGui::TransformGizmo::allow_picking() && !TerrainEditor::IsSculptActive())
     {
         spartan::Selection::Pick(*camera);
 
@@ -1847,6 +1972,7 @@ void Viewport::OnTickVisible()
 
     // drawn last, the tooltip would otherwise become the item the hover tests above read
     performance_overlay_controls_draw(overlay_controls);
+    play_hint_overlay_draw(play_hint);
 
     // check if the engine wants cursor control
     if (camera && camera->GetFlag(spartan::CameraFlags::IsControlled))

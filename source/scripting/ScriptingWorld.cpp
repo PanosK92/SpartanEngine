@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "visual/VisualApiReflection.h"
 #include "../world/World.h"
 #include "../world/Entity.h"
+#include "../world/Weather.h"
 #include "../world/WorldSystems.h"
 #include "../world/components/Camera.h"
 #include "../world/components/Light.h"
@@ -191,6 +192,8 @@ namespace spartan::scripting
         WorldTable["SetPuddliness"]             = &World::SetPuddliness;
         WorldTable["SetRain"] = &Environment::SetRain;
         WorldTable["GetRain"] = &Environment::GetRain;
+        WorldTable["GetWetness"] = &Weather::GetWetness;
+        WorldTable["SetWetness"] = &Weather::SetWetness;
         WorldTable["SetCloudCoverage"] = &Environment::SetCloudCoverage;
         WorldTable["GetCloudCoverage"] = &Environment::GetCloudCoverage;
         WorldTable["SetDateUtc"] = &Environment::SetDate;

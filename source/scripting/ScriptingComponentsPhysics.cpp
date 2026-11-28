@@ -132,7 +132,20 @@ namespace spartan::scripting
                 "SetBoneEntitiesEnabled", &Animator::SetBoneEntitiesEnabled,
                 "GetFootIkGroundOffset",  &Animator::GetFootIkGroundOffset,
                 "HasFootIkSupportGround", &Animator::HasFootIkSupportGround,
-                "GetFootIkSupportGroundY", &Animator::GetFootIkSupportGroundY
+                "GetFootIkSupportGroundY", &Animator::GetFootIkSupportGroundY,
+                "SetLookAtTarget", sol::overload(
+                    [](Animator& self, const Vector3& target) { self.SetLookAtTarget(target, 1.0f); },
+                    [](Animator& self, const Vector3& target, float weight) { self.SetLookAtTarget(target, weight); }
+                ),
+                "ClearLookAtTarget",      &Animator::ClearLookAtTarget,
+                "GetLookAtWeight",        &Animator::GetLookAtWeight,
+                "SetEmotion", sol::overload(
+                    [](Animator& self, const std::string& name) { self.SetEmotion(name, 1.0f); },
+                    [](Animator& self, const std::string& name, float intensity) { self.SetEmotion(name, intensity); }
+                ),
+                "GetEmotion",             &Animator::GetEmotion,
+                "SetEmotionWeight",       &Animator::SetEmotionWeight,
+                "GetEmotionWeight",       &Animator::GetEmotionWeight
             );
         }
 

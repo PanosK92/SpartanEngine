@@ -222,6 +222,8 @@ namespace spartan::scripting
             "LengthSquared", [](const Vector3& V) { return V.LengthSquared(); },
             "Normalize", [](Vector3& V) { return V.Normalize(); },
             "Normalized", [](const Vector3& V) { return V.Normalized(); },
+            "Dot", [](const Vector3& V, const Vector3& Other) { return V.Dot(Other); },
+            "Cross", [](const Vector3& V, const Vector3& Other) { return Vector3::Cross(V, Other); },
             "Distance", [](const Vector3& V, const Vector3& Other) { return Vector3::Distance(V, Other); },
             "DistanceSquared", [](const Vector3& V, const Vector3& Other) { return Vector3::DistanceSquared(V, Other); }
         );

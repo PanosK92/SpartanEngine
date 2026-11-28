@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "Camera.h"
 #include "Render.h"
 #include "../Entity.h"
+#include "../Environment.h"
 #include "../World.h"
 #include "../../animation/AnimationClip.h"
 #include "../../animation/AnimationEvaluate.h"
@@ -1252,6 +1253,258 @@ namespace spartan
         }
     }
 
+    void Animator::SetLookAtTarget(const Vector3& world_target, float weight)
+    {
+        m_look_at_target        = world_target;
+        m_look_at_target_weight = clamp(weight, 0.0f, 1.0f);
+    }
+
+    void Animator::ClearLookAtTarget()
+    {
+        m_look_at_target_weight = 0.0f;
+    }
+
+    void Animator::SetEmotion(const string& emotion_name, float intensity)
+    {
+        string lower = emotion_name;
+        for (char& ch : lower)
+        {
+            ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        }
+        m_emotion_name      = lower.empty() ? "neutral" : lower;
+        m_emotion_intensity = clamp(intensity, 0.0f, 1.5f);
+    }
+
+    void Animator::SetEmotionWeight(float intensity)
+    {
+        m_emotion_intensity = clamp(intensity, 0.0f, 1.5f);
+    }
+
+    Animator::FacialRigPose Animator::EvaluateEmotionPreset(const string& emotion_name, float intensity)
+    {
+        FacialRigPose p;
+        const float w = clamp(intensity, 0.0f, 1.5f);
+        if (w <= 0.0001f || emotion_name == "neutral")
+        {
+            return p;
+        }
+
+        if (emotion_name == "happy" || emotion_name == "smile")
+        {
+            p.brow_inner_l =  0.22f * w;
+            p.brow_inner_r =  0.22f * w;
+            p.brow_outer_l =  0.18f * w;
+            p.brow_outer_r =  0.18f * w;
+            p.eye_squint   =  0.42f * w; // warm Duchenne lower-lid crinkle
+            p.cheek_raise  =  0.90f * w;
+            p.smile_l      =  1.00f * w;
+            p.smile_r      =  1.00f * w;
+            p.head_tilt    =  0.035f * w;
+            p.head_pitch   = -0.025f * w;
+        }
+        else if (emotion_name == "focused" || emotion_name == "intense")
+        {
+            p.brow_inner_l = -0.55f * w;
+            p.brow_inner_r = -0.55f * w;
+            p.brow_outer_l = -0.25f * w;
+            p.brow_outer_r = -0.25f * w;
+            p.brow_knit    =  0.55f * w;
+            p.eye_squint   =  0.55f * w;
+            p.lip_press    =  0.55f * w;
+            p.head_pitch   =  0.045f * w;
+        }
+        else if (emotion_name == "surprised" || emotion_name == "surprise")
+        {
+            p.brow_inner_l =  1.05f * w;
+            p.brow_inner_r =  1.05f * w;
+            p.brow_outer_l =  0.85f * w;
+            p.brow_outer_r =  0.85f * w;
+            p.eye_widen    =  1.00f * w;
+            p.jaw_open     =  0.85f * w;
+            p.head_pitch   = -0.055f * w;
+        }
+        else if (emotion_name == "stern" || emotion_name == "angry")
+        {
+            p.brow_inner_l = -1.00f * w;
+            p.brow_inner_r = -1.00f * w;
+            p.brow_outer_l =  0.12f * w;
+            p.brow_outer_r =  0.12f * w;
+            p.brow_knit    =  0.95f * w;
+            p.eye_squint   =  0.65f * w;
+            p.smile_l      = -0.55f * w;
+            p.smile_r      = -0.55f * w;
+            p.lip_press    =  0.70f * w;
+            p.nose_scrunch =  0.70f * w;
+            p.head_pitch   =  0.065f * w;
+        }
+        else if (emotion_name == "skeptical" || emotion_name == "smirk")
+        {
+            p.brow_inner_l =  0.75f * w;
+            p.brow_outer_l =  0.95f * w;
+            p.brow_inner_r = -0.60f * w;
+            p.brow_outer_r = -0.35f * w;
+            p.brow_knit    =  0.25f * w;
+            p.eye_squint   =  0.28f * w;
+            p.cheek_raise  =  0.30f * w;
+            p.smile_l      =  0.68f * w;
+            p.smile_r      = -0.22f * w;
+            p.head_tilt    = -0.075f * w;
+            p.head_pitch   = -0.025f * w;
+        }
+
+        return p;
+    }
+
+    void Animator::ResolveLookAtJoints(const Skeleton& skeleton)
+    {
+        m_look_at_resolved = true;
+        m_look_at_head_joint  = -1;
+        m_look_at_neck_joint  = -1;
+        m_look_at_spine_joint = -1;
+
+        const char* head_candidates[]  = { "head", "Head", "mixamorig:Head" };
+        const char* neck_candidates[]  = { "neck_01", "neck_02", "neck", "Neck", "mixamorig:Neck" };
+        const char* spine_candidates[] = { "spine_03", "spine_02", "spine_01", "Spine2", "Spine1", "mixamorig:Spine2" };
+
+        for (const char* c : head_candidates)
+        {
+            int32_t idx = FindJointIndex(skeleton, c);
+            if (idx >= 0) { m_look_at_head_joint = idx; break; }
+        }
+        for (const char* c : neck_candidates)
+        {
+            int32_t idx = FindJointIndex(skeleton, c);
+            if (idx >= 0) { m_look_at_neck_joint = idx; break; }
+        }
+        for (const char* c : spine_candidates)
+        {
+            int32_t idx = FindJointIndex(skeleton, c);
+            if (idx >= 0) { m_look_at_spine_joint = idx; break; }
+        }
+    }
+
+    void Animator::ApplyLookAt(const Skeleton& skeleton, vector<Matrix>& local_matrices, float delta_time)
+    {
+        if (local_matrices.size() != skeleton.joint_count)
+        {
+            return;
+        }
+        if (!m_look_at_resolved)
+        {
+            ResolveLookAtJoints(skeleton);
+        }
+        if (m_look_at_head_joint < 0)
+        {
+            return;
+        }
+
+        const float dt = clamp(delta_time > 0.0f ? delta_time : (1.0f / 60.0f), 0.001f, 0.05f);
+        const float blend_alpha = 1.0f - expf(-dt * 6.5f);
+        m_look_at_blend += (m_look_at_target_weight - m_look_at_blend) * blend_alpha;
+
+        const FacialRigPose target_face = EvaluateEmotionPreset(m_emotion_name, m_emotion_intensity);
+        float desired_yaw   = 0.0f;
+        float desired_pitch = target_face.head_pitch;
+        float desired_roll  = target_face.head_tilt;
+
+        const bool has_look_at = m_look_at_blend > 0.001f;
+        const bool has_motion  = has_look_at || fabsf(desired_pitch) > 1e-4f || fabsf(desired_roll) > 1e-4f ||
+            fabsf(m_look_at_head_yaw) > 1e-4f || fabsf(m_look_at_head_pitch) > 1e-4f || fabsf(m_look_at_head_roll) > 1e-4f;
+        if (!has_motion)
+        {
+            return;
+        }
+
+        m_ik_globals.resize(skeleton.joint_count);
+        skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
+
+        // Compute character-local head basis from bind eye basis transformed by the current un-rotated clip pose
+        const Matrix head_skin      = skeleton.bind_inverse_global_matrices[m_look_at_head_joint] * m_ik_globals[m_look_at_head_joint];
+        const Matrix head_rot_delta = m_ik_globals[m_look_at_head_joint] * skeleton.bind_inverse_global_matrices[m_look_at_head_joint];
+        Vector3 head_fwd   = m_eye_state.valid ? (head_rot_delta.GetRotation() * m_eye_state.eye_forward) : Vector3::Forward;
+        Vector3 head_up    = m_eye_state.valid ? (head_rot_delta.GetRotation() * m_eye_state.eye_up)      : Vector3::Up;
+        Vector3 head_right = m_eye_state.valid ? (head_rot_delta.GetRotation() * m_eye_state.eye_right)   : -Vector3::Right;
+        head_fwd   = head_fwd.Normalized();
+        head_right = (head_right - head_fwd * Vector3::Dot(head_right, head_fwd)).Normalized();
+        head_up    = (head_up - head_fwd * Vector3::Dot(head_up, head_fwd) - head_right * Vector3::Dot(head_up, head_right)).Normalized();
+
+        if (has_look_at && GetEntity())
+        {
+            const Matrix world_to_model = GetEntity()->GetMatrix().Inverted();
+            const Vector3 target_local  = m_look_at_target * world_to_model;
+            const Vector3 eye_anchor    = m_eye_state.valid
+                ? (((m_eye_state.eye_center_l + m_eye_state.eye_center_r) * 0.5f) * head_skin)
+                : m_ik_globals[m_look_at_head_joint].GetTranslation();
+
+            Vector3 to_target = target_local - eye_anchor;
+            if (to_target.LengthSquared() > 1e-5f)
+            {
+                to_target = to_target.Normalized();
+                const float tx = Vector3::Dot(to_target, head_right);
+                const float ty = Vector3::Dot(to_target, head_up);
+                const float tz = Vector3::Dot(to_target, head_fwd);
+
+                // Smoothly release look-at if target goes far behind the character's head
+                const float front_factor = clamp((tz + 0.15f) / 0.50f, 0.0f, 1.0f);
+                const float raw_yaw   = atan2f(tx, max(tz, 0.18f));
+                const float raw_pitch = atan2f(-ty, sqrtf(tx * tx + max(tz, 0.18f) * max(tz, 0.18f)));
+
+                // Head follows ~72% of total gaze angle (eyes naturally take the lead and carry the rest!)
+                desired_yaw   = clamp(raw_yaw * 0.72f, -0.66f, 0.66f) * m_look_at_blend * front_factor;
+                desired_pitch += clamp(raw_pitch * 0.68f, -0.34f, 0.38f) * m_look_at_blend * front_factor;
+                // Subtle natural head roll into side glances
+                desired_roll  += clamp(desired_yaw * 0.12f, -0.07f, 0.07f);
+            }
+        }
+
+        // Smooth inertial damping so eyes snap first and head + neck catch up organically
+        const float head_alpha = 1.0f - expf(-dt * 6.0f);
+        m_look_at_head_yaw   += (desired_yaw - m_look_at_head_yaw) * head_alpha;
+        m_look_at_head_pitch += (desired_pitch - m_look_at_head_pitch) * head_alpha;
+        m_look_at_head_roll  += (desired_roll - m_look_at_head_roll) * head_alpha;
+
+        if (fabsf(m_look_at_head_yaw) < 1e-4f && fabsf(m_look_at_head_pitch) < 1e-4f && fabsf(m_look_at_head_roll) < 1e-4f)
+        {
+            return;
+        }
+
+        // Handedness-independent rotation axes: rotating head_fwd by +angle around Cross(a, b) moves a toward +b
+        const Vector3 yaw_axis   = Vector3::Cross(head_fwd, head_right).Normalized();
+        const Vector3 pitch_axis = Vector3::Cross(head_fwd, -head_up).Normalized();
+        const Vector3 roll_axis  = head_fwd;
+
+        auto rotate_joint = [&](int32_t joint_idx, float weight_yaw, float weight_pitch, float weight_roll)
+        {
+            if (joint_idx < 0 || joint_idx >= static_cast<int32_t>(skeleton.joint_count))
+            {
+                return;
+            }
+            skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
+            const Quaternion q_yaw   = Quaternion::FromAxisAngle(yaw_axis, m_look_at_head_yaw * weight_yaw);
+            const Quaternion q_pitch = Quaternion::FromAxisAngle(pitch_axis, m_look_at_head_pitch * weight_pitch);
+            const Quaternion q_roll  = Quaternion::FromAxisAngle(roll_axis, m_look_at_head_roll * weight_roll);
+            const Quaternion q_delta = (q_yaw * q_pitch * q_roll).Normalized();
+
+            const Matrix& cur_global    = m_ik_globals[joint_idx];
+            const Quaternion new_rot    = (q_delta * cur_global.GetRotation()).Normalized();
+            const Matrix new_global     = Matrix(cur_global.GetTranslation(), new_rot, cur_global.GetScale());
+            const int16_t parent        = skeleton.parent_indices[joint_idx];
+            const Matrix parent_global  = parent < 0 ? Matrix::Identity : m_ik_globals[static_cast<uint32_t>(parent)];
+            local_matrices[joint_idx]   = new_global * parent_global.Inverted();
+        };
+
+        // Distribute turn across upper spine -> neck -> head for natural posture
+        if (m_look_at_spine_joint >= 0)
+        {
+            rotate_joint(m_look_at_spine_joint, 0.16f, 0.12f, 0.10f);
+        }
+        if (m_look_at_neck_joint >= 0)
+        {
+            rotate_joint(m_look_at_neck_joint, 0.34f, 0.33f, 0.30f);
+        }
+        rotate_joint(m_look_at_head_joint, 0.50f, 0.55f, 0.60f);
+    }
+
     bool Animator::ResolveJointGlobal(const string& name, Matrix& out_global)
     {
         Mesh* mesh = ResolveMesh();
@@ -2092,12 +2345,16 @@ namespace spartan
         }
         EnsureDynamicBlas(mesh);
 
+        if (GetEntity())
+        {
+            m_cached_world_matrix = GetEntity()->GetMatrix();
+        }
         if (m_cloth_enabled)
         {
             ResolveSkinnedCloth(mesh, skeleton);
             if (!m_cloth_state.surfaces.empty() && GetEntity())
             {
-                m_cloth_state.cached_world = GetEntity()->GetMatrix();
+                m_cloth_state.cached_world = m_cached_world_matrix;
             }
         }
         if (m_procedural_eyes_enabled)
@@ -2610,9 +2867,15 @@ namespace spartan
             };
         }
 
-        // Transform world gravity (-9.81 Y) into character-local space and compute inertial frame carry
-        const Quaternion world_rot = m_cloth_state.cached_world.GetRotation().Normalized();
-        const Vector3 gravity_local = world_rot.Conjugate() * Vector3(0.0f, -9.81f, 0.0f);
+        // Transform world gravity (-9.81 Y) and live environment wind into character-local space
+        const Quaternion world_rot  = m_cloth_state.cached_world.GetRotation().Normalized();
+        const Quaternion inv_rot    = world_rot.Conjugate();
+        const Vector3 gravity_local = inv_rot * Vector3(0.0f, -9.81f, 0.0f);
+        const Vector3 world_pos     = m_cloth_state.cached_world.GetTranslation() + Vector3(0.0f, 1.3f, 0.0f);
+        const Vector3 wind_world    = Environment::SampleWind(world_pos, m_cloth_state.time);
+        const Vector3 wind_local    = inv_rot * wind_world;
+        const float wind_speed      = wind_local.Length();
+        const Vector3 wind_dir      = wind_speed > 1e-4f ? (wind_local / wind_speed) : Vector3::Zero;
 
         Matrix frame_carry = Matrix::Identity;
         bool use_carry = false;
@@ -2714,8 +2977,21 @@ namespace spartan
 
                     Vector3 next_pos = cur + vel + gravity_local * (0.95f * sub_dt2);
 
+                    // Live environment wind billowing across loose cloth (zero force in calm studio air)
+                    if (!warm_start && wind_speed > 0.15f)
+                    {
+                        const float phase = cur.x * 11.0f + cur.y * 9.0f + cur.z * 10.0f;
+                        const float gust  = 0.65f + 0.35f * sinf(m_cloth_state.time * (3.2f + wind_speed * 0.25f) + phase);
+                        const float flutter = sinf(m_cloth_state.time * (8.5f + wind_speed * 0.45f) + phase * 1.7f);
+                        const float n_dot_w = Vector3::Dot(surf.skinned_normals[p], wind_dir);
+                        const float loose_w = clamp((surf.max_distance[p] - 0.006f) / 0.024f, 0.0f, 1.0f);
+                        const Vector3 aero  = wind_dir * (wind_speed * 0.50f * gust) +
+                            surf.skinned_normals[p] * (wind_speed * (0.28f * n_dot_w + 0.18f * flutter));
+                        next_pos += aero * (surf.inv_mass[p] * loose_w * sub_dt2 * 1.0f);
+                    }
+
                     // Smooth animation drive keeps garment following torso & breathing motion with calm gravity drape
-                    const float drive = surf.anim_drive[p] * (warm_start ? 0.28f : 0.38f);
+                    const float drive = surf.anim_drive[p] * (warm_start ? 0.28f : 0.36f);
                     next_pos = Vector3::Lerp(next_pos, surf.skinned_positions[p], drive);
 
                     surf.positions[p] = next_pos;
@@ -2933,6 +3209,10 @@ namespace spartan
         vector<Render*> upper_lash_renders;
         vector<Render*> lower_lash_renders;
         vector<Render*> eyeshell_renders;
+        vector<Render*> eyebrow_renders;
+        vector<Render*> beard_renders;
+        vector<Render*> teeth_renders;
+        vector<Render*> hair_renders;
 
         for (Render* render : renders)
         {
@@ -2959,6 +3239,22 @@ namespace spartan
             else if (mname.find("eyelashes_lower") != string::npos)
             {
                 lower_lash_renders.push_back(render);
+            }
+            else if (mname.find("eyebrow") != string::npos || mname.find("brow") != string::npos)
+            {
+                eyebrow_renders.push_back(render);
+            }
+            else if (mname.find("beard") != string::npos || mname.find("stubble") != string::npos || mname.find("mustache") != string::npos)
+            {
+                beard_renders.push_back(render);
+            }
+            else if (mname.find("teeth") != string::npos)
+            {
+                teeth_renders.push_back(render);
+            }
+            else if (mname.find("mh_hair") != string::npos || (mname.find("hair") != string::npos && mname.find("brow") == string::npos && mname.find("lash") == string::npos && mname.find("beard") == string::npos))
+            {
+                hair_renders.push_back(render);
             }
             else if (mname.find("mh_eyes") != string::npos || mname.find("cornea") != string::npos || (mname.find("eye") != string::npos && mname.find("brow") == string::npos && mname.find("lash") == string::npos && mname.find("shell") == string::npos))
             {
@@ -3107,6 +3403,7 @@ namespace spartan
         m_eye_state.eye_up       = eye_up;
         m_eye_state.eye_forward  = eye_forward;
         m_eye_state.eye_radius   = eye_radius;
+        m_eye_state.half_ipd     = clamp((center_r - center_l).Length() * 0.5f, 0.022f, 0.045f);
 
         // 2. Sculpt smooth anatomical eyelid weights on head skin, upper/lower eyelashes, and eyeshell
         auto classify_eye_side = [&](const Vector3& p, uint8_t& out_side, Vector3& out_center)
@@ -3285,6 +3582,168 @@ namespace spartan
             }
         }
 
+        // 3. Sculpt smooth anatomical facial expression rig across head skin, eyebrows, beard stubble, and lower teeth
+        const float face_scale = m_eye_state.half_ipd / 0.0315f;
+        const float inv_s      = 1.0f / max(face_scale, 0.25f);
+        auto gauss2 = [](float dx, float sx, float dy, float sy) -> float
+        {
+            const float u  = dx / sx;
+            const float v  = dy / sy;
+            const float r2 = u * u + v * v;
+            return r2 < 9.0f ? expf(-0.5f * r2) : 0.0f;
+        };
+        auto smoothstep = [](float edge0, float edge1, float x) -> float
+        {
+            const float t = clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+            return t * t * (3.0f - 2.0f * t);
+        };
+
+        auto add_facial_renders = [&](const vector<Render*>& list, bool is_brow_mesh, bool is_teeth_mesh)
+        {
+            for (Render* r : list)
+            {
+                uint32_t v_off = 0;
+                uint32_t v_cnt = 0;
+                if (!get_submesh_range(r, v_off, v_cnt))
+                {
+                    continue;
+                }
+                for (uint32_t v = 0; v < v_cnt; ++v)
+                {
+                    const uint32_t gidx = v_off + v;
+                    const RHI_Vertex_PosTexNorTan& bv = m_bind_vertices[gidx];
+                    const Vector3 p(bv.pos[0], bv.pos[1], bv.pos[2]);
+                    const Vector3 rel = p - eye_mid;
+
+                    // Normalized anatomical face coordinates (meters at standard IPD = 63mm)
+                    const float fx = Vector3::Dot(rel, eye_right) * inv_s;
+                    const float fy = Vector3::Dot(rel, eye_up) * inv_s;
+                    const float fz = Vector3::Dot(rel, eye_forward) * inv_s;
+
+                    if (is_teeth_mesh)
+                    {
+                        // Lower teeth track subtle jaw opening cleanly while upper teeth stay anchored
+                        if (fy < -0.0715f)
+                        {
+                            FacialVertex fv;
+                            fv.vertex_index = gidx;
+                            fv.jaw          = 0.85f;
+                            fv.is_teeth     = 1;
+                            m_eye_state.facial_vertices.push_back(fv);
+                        }
+                        continue;
+                    }
+
+                    // Keep ears and back of cranium completely untouched
+                    const float front_mask = smoothstep(-0.025f, 0.012f, fz);
+                    if (front_mask <= 0.005f)
+                    {
+                        continue;
+                    }
+
+                    FacialVertex fv;
+                    fv.vertex_index = gidx;
+                    // Smooth signed ramp across centerline so inward brow knit never pinches at fx == 0
+                    fv.side_sign    = clamp(fx / 0.012f, -1.0f, 1.0f);
+
+                    // Brows: inner & outer regions (protect eye sockets below fy = +0.009 so upper lids never tear)
+                    const float above_eye = is_brow_mesh ? 1.0f : smoothstep(0.009f, 0.016f, fy);
+                    const float below_hairline = smoothstep(0.056f, 0.032f, fy);
+                    const float brow_env = front_mask * above_eye * below_hairline;
+                    if (brow_env > 0.005f)
+                    {
+                        fv.brow_inner_l = brow_env * gauss2(fx + 0.016f, 0.014f, fy - 0.021f, 0.013f);
+                        fv.brow_inner_r = brow_env * gauss2(fx - 0.016f, 0.014f, fy - 0.021f, 0.013f);
+                        fv.brow_outer_l = brow_env * gauss2(fx + 0.045f, 0.017f, fy - 0.020f, 0.013f);
+                        fv.brow_outer_r = brow_env * gauss2(fx - 0.045f, 0.017f, fy - 0.020f, 0.013f);
+                    }
+
+                    if (!is_brow_mesh)
+                    {
+                        // Cheeks (zygomatic apple): stay outside nose bridge and below lower eye socket
+                        const float off_nose = smoothstep(0.015f, 0.026f, fabsf(fx));
+                        const float cheek_env = front_mask * off_nose;
+                        if (cheek_env > 0.005f)
+                        {
+                            fv.cheek_l = cheek_env * gauss2(fx + 0.044f, 0.021f, fy + 0.034f, 0.022f);
+                            fv.cheek_r = cheek_env * gauss2(fx - 0.044f, 0.021f, fy + 0.034f, 0.022f);
+                        }
+
+                        // Mouth corners (left = -fx, right = +fx, crease at fy = -0.075m)
+                        const float mouth_front = smoothstep(-0.008f, 0.018f, fz);
+                        if (mouth_front > 0.005f)
+                        {
+                            fv.mouth_corner_l = mouth_front * gauss2(fx + 0.030f, 0.016f, fy + 0.074f, 0.014f);
+                            fv.mouth_corner_r = mouth_front * gauss2(fx - 0.030f, 0.016f, fy + 0.074f, 0.014f);
+
+                            // Upper & lower lips split cleanly across mouth parting line (fy = -0.075m)
+                            const float upper_split = smoothstep(-0.0765f, -0.0725f, fy);
+                            const float lower_split = smoothstep(-0.0730f, -0.0775f, fy);
+                            fv.upper_lip = mouth_front * upper_split * gauss2(fx, 0.023f, fy + 0.068f, 0.0085f);
+                            fv.lower_lip = mouth_front * lower_split * gauss2(fx, 0.023f, fy + 0.082f, 0.0105f);
+
+                            // Jaw & chin drop smoothly below the mouth parting crease, tapering before the neck
+                            const float jaw_top    = smoothstep(-0.0730f, -0.0860f, fy);
+                            const float jaw_bottom = smoothstep(-0.1450f, -0.1160f, fy);
+                            const float jaw_side   = smoothstep(0.0720f, 0.0380f, fabsf(fx));
+                            fv.jaw = mouth_front * jaw_top * jaw_bottom * jaw_side;
+
+                            // Subtle nasalis / nostril flare for stern expression
+                            const float nose_side = smoothstep(0.004f, 0.012f, fabsf(fx));
+                            fv.nose_flare = mouth_front * nose_side * gauss2(fabsf(fx) - 0.015f, 0.009f, fy + 0.036f, 0.011f);
+                        }
+                    }
+
+                    const float max_w = max({
+                        fv.brow_inner_l, fv.brow_inner_r, fv.brow_outer_l, fv.brow_outer_r,
+                        fv.cheek_l, fv.cheek_r, fv.mouth_corner_l, fv.mouth_corner_r,
+                        fv.upper_lip, fv.lower_lip, fv.jaw, fv.nose_flare
+                    });
+                    if (max_w > 0.015f)
+                    {
+                        m_eye_state.facial_vertices.push_back(fv);
+                    }
+                }
+            }
+        };
+
+        add_facial_renders(head_skin_renders, false, false);
+        add_facial_renders(eyebrow_renders,   true,  false);
+        add_facial_renders(beard_renders,     false, false);
+        add_facial_renders(teeth_renders,     false, true);
+
+        // 4. Collect loose hair tips & forehead bangs for live wind flutter (roots anchored to scalp!)
+        const Vector3 skull_center = head_pos + eye_up * (0.045f * face_scale) - eye_forward * (0.010f * face_scale);
+        for (Render* r : hair_renders)
+        {
+            uint32_t v_off = 0;
+            uint32_t v_cnt = 0;
+            if (!get_submesh_range(r, v_off, v_cnt))
+            {
+                continue;
+            }
+            for (uint32_t v = 0; v < v_cnt; ++v)
+            {
+                const uint32_t gidx = v_off + v;
+                const RHI_Vertex_PosTexNorTan& bv = m_bind_vertices[gidx];
+                const Vector3 p(bv.pos[0], bv.pos[1], bv.pos[2]);
+                const Vector3 rel_eye = p - eye_mid;
+                const float fy = Vector3::Dot(rel_eye, eye_up) * inv_s;
+                const float fz = Vector3::Dot(rel_eye, eye_forward) * inv_s;
+
+                // Forehead bangs & outer hair silhouette get smooth flutter weight; inner scalp stays pinned
+                const float rad = (p - skull_center).Length() * inv_s;
+                const float outer_w = smoothstep(0.092f, 0.125f, rad);
+                const float bang_w  = smoothstep(0.005f, 0.032f, fz) * smoothstep(0.095f, 0.040f, fy) * smoothstep(-0.010f, 0.025f, fy);
+                const float sway_w  = clamp(max(outer_w * 0.75f, bang_w * 1.15f), 0.0f, 1.0f);
+                if (sway_w > 0.05f)
+                {
+                    const float phase = p.x * 37.0f + p.y * 23.0f + p.z * 29.0f;
+                    m_eye_state.hair_wind_vertices.push_back({ gidx, sway_w, phase });
+                }
+            }
+        }
+
         m_eye_state.valid = true;
     }
 
@@ -3361,8 +3820,27 @@ namespace spartan
         // Tiny physiological fixation micro-saccade drift so eyes feel genuinely alive even while fixating
         const float micro_yaw   = sinf(m_eye_state.clock * 1.7f) * 0.0055f + sinf(m_eye_state.clock * 4.3f) * 0.0025f;
         const float micro_pitch = cosf(m_eye_state.clock * 1.3f) * 0.0038f + sinf(m_eye_state.clock * 3.1f) * 0.0018f;
-        const float live_yaw    = m_eye_state.gaze_yaw + micro_yaw;
-        const float live_pitch  = m_eye_state.gaze_pitch + micro_pitch;
+
+        // 1b. Smoothly blend active emotion preset
+        const FacialRigPose target_face = EvaluateEmotionPreset(m_emotion_name, m_emotion_intensity);
+        const float face_alpha = 1.0f - expf(-dt * 7.5f);
+        auto damp_f = [&](float& cur, float dst) { cur += (dst - cur) * face_alpha; };
+        FacialRigPose& fp = m_eye_state.current_face;
+        damp_f(fp.brow_inner_l, target_face.brow_inner_l);
+        damp_f(fp.brow_inner_r, target_face.brow_inner_r);
+        damp_f(fp.brow_outer_l, target_face.brow_outer_l);
+        damp_f(fp.brow_outer_r, target_face.brow_outer_r);
+        damp_f(fp.brow_knit,    target_face.brow_knit);
+        damp_f(fp.eye_squint,   target_face.eye_squint);
+        damp_f(fp.eye_widen,    target_face.eye_widen);
+        damp_f(fp.cheek_raise,  target_face.cheek_raise);
+        damp_f(fp.smile_l,      target_face.smile_l);
+        damp_f(fp.smile_r,      target_face.smile_r);
+        damp_f(fp.lip_press,    target_face.lip_press);
+        damp_f(fp.jaw_open,     target_face.jaw_open);
+        damp_f(fp.nose_scrunch, target_face.nose_scrunch);
+        damp_f(fp.head_tilt,    target_face.head_tilt);
+        damp_f(fp.head_pitch,   target_face.head_pitch);
 
         // 2. Update organic human eyelid blinking (fast 55ms close, 20ms hold, silky 110ms open, occasional double blink!)
         float blink_amount = 0.0f;
@@ -3482,7 +3960,44 @@ namespace spartan
             return e_right * rx2 + e_up * ry1 + e_fwd * rz2;
         };
 
-        // 4. Rotate left and right eyeballs around their exact anatomical centers
+        // 4. Compute live eye look-at residual angle (eyes lead fast while head+neck catch up!) & rotate eyeballs
+        if (m_look_at_blend > 0.001f)
+        {
+            const Matrix world_to_model = m_cached_world_matrix.Inverted();
+            const Vector3 target_local  = m_look_at_target * world_to_model;
+            Vector3 to_target = target_local - eye_mid;
+            if (to_target.LengthSquared() > 1e-5f)
+            {
+                to_target = to_target.Normalized();
+                const float tx = Vector3::Dot(to_target, e_right);
+                const float ty = Vector3::Dot(to_target, e_up);
+                const float tz = Vector3::Dot(to_target, e_fwd);
+                const float front_factor = clamp((tz + 0.15f) / 0.45f, 0.0f, 1.0f);
+                const float desired_ey = clamp(atan2f(tx, max(tz, 0.20f)), -0.38f, 0.38f) * front_factor;
+                const float desired_ep = clamp(atan2f(-ty, sqrtf(tx * tx + max(tz, 0.20f) * max(tz, 0.20f))), -0.24f, 0.24f) * front_factor;
+
+                const float eye_alpha = 1.0f - expf(-dt * 22.0f);
+                m_eye_state.look_eye_yaw   += (desired_ey - m_eye_state.look_eye_yaw) * eye_alpha;
+                m_eye_state.look_eye_pitch += (desired_ep - m_eye_state.look_eye_pitch) * eye_alpha;
+
+                // Subtle natural blink on rapid wide gaze shifts
+                if (fabsf(desired_ey - m_eye_state.prev_look_eye_yaw) > 0.22f && m_eye_state.blink_phase < 0.0f && m_eye_state.blink_timer > 0.4f)
+                {
+                    m_eye_state.blink_timer = 0.0f;
+                }
+                m_eye_state.prev_look_eye_yaw = m_eye_state.look_eye_yaw;
+            }
+        }
+        else
+        {
+            const float decay = 1.0f - expf(-dt * 8.0f);
+            m_eye_state.look_eye_yaw   *= (1.0f - decay);
+            m_eye_state.look_eye_pitch *= (1.0f - decay);
+        }
+
+        const float live_yaw   = (m_eye_state.gaze_yaw * (1.0f - m_look_at_blend) + m_eye_state.look_eye_yaw * m_look_at_blend) + micro_yaw;
+        const float live_pitch = (m_eye_state.gaze_pitch * (1.0f - m_look_at_blend) + m_eye_state.look_eye_pitch * m_look_at_blend) + micro_pitch;
+
         const float cos_ep = cosf(live_pitch);
         const float sin_ep = sinf(live_pitch);
         const float cos_ey = cosf(live_yaw);
@@ -3509,10 +4024,12 @@ namespace spartan
         apply_eyeball_rotation(m_eye_state.left_eye_vertices, center_l);
         apply_eyeball_rotation(m_eye_state.right_eye_vertices, center_r);
 
-        // 5. Spherical eyelid blinking + subtle natural upper-eyelid gaze tracking (hugs eyeball curvature cleanly!)
+        // 5. Spherical eyelid blinking + subtle natural upper-eyelid gaze tracking + emotion squint/widen
         const float lid_gaze_follow = clamp(live_pitch * 0.45f, -0.06f, 0.09f);
-        const float upper_angle = blink_amount * 0.78f + lid_gaze_follow * (1.0f - blink_amount);
-        const float lower_angle = -blink_amount * 0.14f;
+        const float emo_upper = fp.eye_squint * 0.14f - fp.eye_widen * 0.16f;
+        const float emo_lower = -fp.eye_squint * 0.16f;
+        const float upper_angle = blink_amount * 0.78f + (lid_gaze_follow + emo_upper) * (1.0f - blink_amount);
+        const float lower_angle = -blink_amount * 0.14f + emo_lower * (1.0f - blink_amount);
         const float corneal_clearance = sinf(blink_amount * 3.14159265f) * 0.00140f;
 
         if (fabsf(upper_angle) > 1e-4f || fabsf(lower_angle) > 1e-4f)
@@ -3547,6 +4064,156 @@ namespace spartan
                 v.pos[1] = p_new.y;
                 v.pos[2] = p_new.z;
                 v.set_normal(rotate_in_eye_basis(v.get_normal(), cp, sp, 1.0f, 0.0f).Normalized());
+            }
+        }
+
+        // 6. Anatomical facial expression deformation (skin + eyebrows + beard stubble + lower teeth in lockstep)
+        const float face_energy =
+            fabsf(fp.brow_inner_l) + fabsf(fp.brow_inner_r) + fabsf(fp.brow_outer_l) + fabsf(fp.brow_outer_r) +
+            fabsf(fp.brow_knit) + fabsf(fp.cheek_raise) + fabsf(fp.smile_l) + fabsf(fp.smile_r) +
+            fabsf(fp.lip_press) + fabsf(fp.jaw_open) + fabsf(fp.nose_scrunch);
+        if (face_energy > 1e-4f && !m_eye_state.facial_vertices.empty())
+        {
+            const float s = m_eye_state.half_ipd / 0.0315f;
+            const float avg_smile = (fp.smile_l + fp.smile_r) * 0.5f;
+
+            for (const FacialVertex& fv : m_eye_state.facial_vertices)
+            {
+                if (fv.vertex_index >= m_skinned_vertices.size())
+                {
+                    continue;
+                }
+
+                float dx = 0.0f; // along e_right (+right, -left)
+                float dy = 0.0f; // along e_up (+up, -down)
+                float dz = 0.0f; // along e_fwd (+forward, -back)
+
+                if (fv.is_teeth)
+                {
+                    dy -= fv.jaw * fp.jaw_open * 0.0085f;
+                    dz -= fv.jaw * fp.jaw_open * 0.0025f;
+                }
+                else
+                {
+                    // Brows: vertical arch/furrow + inward glabella knit + subtle forward brow ridge protrusion on frown
+                    const float brow_y =
+                        fv.brow_inner_l * fp.brow_inner_l * 0.0068f +
+                        fv.brow_inner_r * fp.brow_inner_r * 0.0068f +
+                        fv.brow_outer_l * fp.brow_outer_l * 0.0072f +
+                        fv.brow_outer_r * fp.brow_outer_r * 0.0072f;
+                    dy += brow_y;
+                    // Pull inner brows inward toward centerline (-side_sign) on knit/furrow
+                    const float brow_in = (fv.brow_inner_l + fv.brow_inner_r);
+                    dx -= fv.side_sign * brow_in * fp.brow_knit * 0.0042f;
+                    dz += brow_in * fp.brow_knit * 0.0018f - max(0.0f, brow_y) * 0.14f;
+
+                    // Cheeks: zygomatic lift & plump during warm smile
+                    const float cheek_w = fv.cheek_l + fv.cheek_r;
+                    dy += cheek_w * fp.cheek_raise * 0.0046f;
+                    dz += cheek_w * fp.cheek_raise * 0.0028f;
+                    dx += fv.side_sign * cheek_w * fp.cheek_raise * 0.0020f;
+
+                    // Mouth corners: lift, widen outward, and wrap slightly back along the jawline
+                    if (fv.mouth_corner_l > 0.0f)
+                    {
+                        const float sl = fp.smile_l;
+                        dy += fv.mouth_corner_l * sl * 0.0078f;
+                        dx -= fv.mouth_corner_l * max(0.0f, sl) * 0.0056f; // left corner moves -e_right
+                        dz -= fv.mouth_corner_l * max(0.0f, sl) * 0.0034f;
+                    }
+                    if (fv.mouth_corner_r > 0.0f)
+                    {
+                        const float sr = fp.smile_r;
+                        dy += fv.mouth_corner_r * sr * 0.0078f;
+                        dx += fv.mouth_corner_r * max(0.0f, sr) * 0.0056f; // right corner moves +e_right
+                        dz -= fv.mouth_corner_r * max(0.0f, sr) * 0.0034f;
+                    }
+
+                    // Upper & lower lips: gentle smile curve, firm lip press, or surprised parting
+                    if (fv.upper_lip > 0.0f)
+                    {
+                        dy += fv.upper_lip * (max(0.0f, avg_smile) * 0.0018f - fp.lip_press * 0.0015f + fp.jaw_open * 0.0014f);
+                        dz += fv.upper_lip * (-fp.lip_press * 0.0016f + fp.jaw_open * 0.0012f);
+                    }
+                    if (fv.lower_lip > 0.0f)
+                    {
+                        dy += fv.lower_lip * (max(0.0f, avg_smile) * 0.0012f + fp.lip_press * 0.0016f - fp.jaw_open * 0.0028f);
+                        dz += fv.lower_lip * (-fp.lip_press * 0.0014f - fp.jaw_open * 0.0014f);
+                    }
+
+                    // Jaw & chin drop on surprise
+                    if (fv.jaw > 0.0f)
+                    {
+                        dy -= fv.jaw * fp.jaw_open * 0.0062f;
+                        dz -= fv.jaw * fp.jaw_open * 0.0020f;
+                    }
+
+                    // Subtle nose/nostril flare on stern
+                    if (fv.nose_flare > 0.0f)
+                    {
+                        dy += fv.nose_flare * fp.nose_scrunch * 0.0018f;
+                        dx += fv.side_sign * fv.nose_flare * fp.nose_scrunch * 0.0016f;
+                    }
+                }
+
+                if (fabsf(dx) > 1e-6f || fabsf(dy) > 1e-6f || fabsf(dz) > 1e-6f)
+                {
+                    RHI_Vertex_PosTexNorTan& v = m_skinned_vertices[fv.vertex_index];
+                    const Vector3 delta = (e_right * dx + e_up * dy + e_fwd * dz) * s;
+                    v.pos[0] += delta.x;
+                    v.pos[1] += delta.y;
+                    v.pos[2] += delta.z;
+
+                    // Subtle normal pitch/yaw tilt so specular highlights sculpt smiling cheeks and furrowed brows
+                    if (!fv.is_teeth)
+                    {
+                        const float n_tilt_y = (fv.cheek_l + fv.cheek_r) * fp.cheek_raise * 0.14f -
+                            (fv.brow_inner_l + fv.brow_inner_r) * fp.brow_knit * 0.18f;
+                        if (fabsf(n_tilt_y) > 1e-4f)
+                        {
+                            v.set_normal((v.get_normal() + e_up * n_tilt_y).Normalized());
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Live wind hair flutter on forehead bangs & outer hair silhouette (zero motion in calm studio air)
+        if (!m_eye_state.hair_wind_vertices.empty())
+        {
+            const Vector3 world_head = m_cached_world_matrix.GetTranslation() + Vector3(0.0f, 1.72f, 0.0f);
+            const Vector3 wind_world = Environment::SampleWind(world_head, m_eye_state.clock);
+            const Quaternion inv_rot = m_cached_world_matrix.GetRotation().Normalized().Conjugate();
+            const Vector3 wind_local = inv_rot * wind_world;
+            const float wind_speed   = wind_local.Length();
+            if (wind_speed > 0.25f)
+            {
+                const Vector3 wind_dir = wind_local / wind_speed;
+                const Vector3 wind_perp = Vector3::Cross(e_up, wind_dir).LengthSquared() > 1e-4f
+                    ? Vector3::Cross(e_up, wind_dir).Normalized()
+                    : e_right;
+                const float strength = clamp((wind_speed - 0.25f) / 14.0f, 0.0f, 1.0f);
+                const float base_amp = (0.0045f + 0.0110f * strength) * (m_eye_state.half_ipd / 0.0315f);
+                const float freq     = 4.5f + wind_speed * 0.55f;
+
+                for (const HairWindVertex& hv : m_eye_state.hair_wind_vertices)
+                {
+                    if (hv.vertex_index >= m_skinned_vertices.size())
+                    {
+                        continue;
+                    }
+                    const float gust   = 0.55f + 0.45f * sinf(m_eye_state.clock * (freq * 0.45f) + hv.phase * 0.35f);
+                    const float ripple = sinf(m_eye_state.clock * freq + hv.phase);
+                    const float lift   = 0.30f + 0.30f * cosf(m_eye_state.clock * (freq * 0.72f) + hv.phase * 0.6f);
+                    const Vector3 disp =
+                        wind_dir  * (base_amp * hv.sway_weight * gust) +
+                        wind_perp * (base_amp * 0.42f * hv.sway_weight * ripple) +
+                        e_up      * (base_amp * 0.28f * hv.sway_weight * lift);
+                    RHI_Vertex_PosTexNorTan& v = m_skinned_vertices[hv.vertex_index];
+                    v.pos[0] += disp.x;
+                    v.pos[1] += disp.y;
+                    v.pos[2] += disp.z;
+                }
             }
         }
     }
@@ -3690,8 +4357,13 @@ namespace spartan
             ApplyFootIk(*skeleton, local_matrices);
         }
         ApplyLimbIk(*skeleton, local_matrices);
+        ApplyLookAt(*skeleton, local_matrices, dt_real);
         m_last_local_matrices = local_matrices;
-        const bool unmodified_clip = m_loop && !run_foot_ik && !m_inertializer.IsActive() &&
+        const bool look_at_or_emotion_active =
+            m_look_at_blend > 0.001f || m_look_at_target_weight > 0.001f ||
+            fabsf(m_look_at_head_yaw) > 1e-4f || fabsf(m_look_at_head_pitch) > 1e-4f || fabsf(m_look_at_head_roll) > 1e-4f ||
+            (m_emotion_name != "neutral" && m_emotion_intensity > 0.001f);
+        const bool unmodified_clip = m_loop && !run_foot_ik && !m_inertializer.IsActive() && !look_at_or_emotion_active &&
             none_of(begin(m_limb_ik), end(m_limb_ik), [](const LimbIk& limb) { return limb.weight > 0.0f; });
         SkinFromLocalPose(mesh, *skeleton, local_matrices, unmodified_clip);
     }

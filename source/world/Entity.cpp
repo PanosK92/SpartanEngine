@@ -754,6 +754,7 @@ namespace spartan
         if (Render* render = GetComponent<Render>()) render->SetEntityActive(active);
         if (Physics* physics = GetComponent<Physics>()) physics->SetEntityActive(active);
         if (active) m_last_transform_time_sec = Timer::GetTimeSec();
+        World::InvalidateEntityViews();
         if (!HasChildren()) return;
         const auto traversal = GetHierarchyTraversal();
         for (Entity* entity : traversal->descendants)

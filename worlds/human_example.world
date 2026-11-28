@@ -12,6 +12,12 @@
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
   <Variable name="r.atmosphere.ground_mist" value="1.000000" />
   <Variable name="r.atmosphere.mist_variation" value="0.650000" />
+  <Variable name="r.restir_pt" value="0.000000" />
+  <Variable name="r.ray_traced_shadows" value="1.000000" />
+  <Variable name="r.ray_traced_reflections" value="1.000000" />
+  <Variable name="r.subsurface_scattering" value="1.000000" />
+  <Variable name="r.depth_of_field" value="1.000000" />
+  <Variable name="r.dithering" value="1.000000" />
   <Variable name="r.grid" value="0.000000" />
  </ConsoleVariables>
  <Entities>
