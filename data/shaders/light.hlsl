@@ -453,9 +453,8 @@ void evaluate_light(
         }
         if (has_hair)
         {
-            // Dense 0.5mm hair ribbons are semi-translucent fibers, not solid concrete blocks:
-            // relax 1-pixel screen-space self-contact crushing while preserving real macro RT shadows from head/scene.
-            L_shadow_contact = lerp(L_shadow_contact, 1.0f, 0.78f);
+            // Mildly relax 1-pixel screen-space self-contact shadow on sub-mm temple strands while keeping macro RT shadows 100% strict.
+            L_shadow_contact = lerp(L_shadow_contact, 1.0f, 0.28f);
         }
         if (surface.is_grass_blade())
             L_shadow_contact = grass_canopy_visibility(L_shadow_contact);
@@ -464,11 +463,8 @@ void evaluate_light(
             L_shadow_primary *= 1.0f - surface.foliage_sun_shadow;
         }
         L_shadow = min(L_shadow_primary, L_shadow_contact);
-        if (!has_transmission && !has_hair && !any(L_shadow > 0.0f))
+        if (!has_transmission && !any(L_shadow > 0.0f))
             return;
-
-        // Keep raw unshadowed radiance for Zinke dual-scattering transmittance through thin self-shadowed hair bundles
-        float3 light_radiance_unshadowed = light_radiance_raw;
 
         // Transmission still needs a clear path to the light. Contact shadows also
         // contain the vegetation that is absent from the ray tracing structure.
@@ -512,15 +508,13 @@ void evaluate_light(
         if (has_hair)
         {
             // Sample the real G-buffer hair albedo because light.hlsl builds Surface with replace_color_with_one=true.
-            // Direct specular (R/TRT/TT) obeys exact L_shadow (strictly energy-conserving on lit outer fibers), while
-            // Zinke dual-scattering multiple scatter lets a realistic melanin-attenuated fraction transmit through self-shadowed fibers.
+            // Both diffuse and specular strictly obey real macro shadows (L_shadow) and microshadowing so hair matches scene lighting everywhere.
             float3 hair_albedo = tex_albedo.SampleLevel(samplers[sampler_point_clamp], surface.uv, 0).rgb;
             float3 hair_diffuse;
             float3 hair_specular;
             BRDF_Hair(surface, angular_info, hair_albedo, hair_diffuse, hair_specular);
-            float3 hair_dual_trans = lerp(float3(0.08f, 0.06f, 0.05f) + hair_albedo * 0.32f, float3(1.0f, 1.0f, 1.0f), L_shadow);
-            float  hair_occ        = lerp(0.68f, 1.0f, micro_shadow);
-            out_diffuse  += hair_diffuse * (light_radiance_unshadowed * hair_dual_trans) * diffuse_precomputed * hair_occ;
+            float  hair_occ = lerp(0.32f, 1.0f, micro_shadow);
+            out_diffuse  += hair_diffuse  * light_radiance_raw * diffuse_precomputed  * hair_occ;
             out_specular += hair_specular * light_radiance_raw * specular_precomputed * hair_occ;
         }
         else if (has_brdf)

@@ -1115,6 +1115,26 @@ namespace spartan
                 #endif
                 ProcessPendingAdditions();
 
+                // resolve the loaded camera and directional light before Script::Initialize() so scripts can frame/configure them on load
+                for (Entity* entity : entities)
+                {
+                    if (!entity->GetActive())
+                    {
+                        continue;
+                    }
+                    if (entity->GetComponent<Camera>())
+                    {
+                        camera = pick_default_camera(camera, entity);
+                    }
+                    if (!light)
+                    {
+                        if (Light* light_comp = entity->GetComponent<Light>(); light_comp && light_comp->GetLightType() == LightType::Directional)
+                        {
+                            light = entity;
+                        }
+                    }
+                }
+
                 io.defer_scripts.store(false, memory_order_release);
                 {
                     vector<pair<int, function<void()>>> inits;

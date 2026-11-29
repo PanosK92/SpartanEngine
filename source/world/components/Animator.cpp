@@ -318,6 +318,7 @@ namespace spartan
 
     void Animator::Remove()
     {
+        m_initial_clip.clear();
         Stop();
         // Stop can queue the bind pose while a world animation batch is open.
         skinning_jobs.erase(remove_if(skinning_jobs.begin(), skinning_jobs.end(),
@@ -1147,8 +1148,9 @@ namespace spartan
             duration = mesh->GetAnimationClips()[m_clip_index].duration_seconds;
         }
         // a one shot stops when it reaches its end, a scrubbed clip has to stay alive on its last frame
-        const float last = m_loop ? duration : max(duration - 1.0e-4f, 0.0f);
-        m_time           = duration > 0.0f ? clamp(seconds, 0.0f, last) : max(seconds, 0.0f);
+        const float last    = m_loop ? duration : max(duration - 1.0e-4f, 0.0f);
+        m_time              = duration > 0.0f ? clamp(seconds, 0.0f, last) : max(seconds, 0.0f);
+        m_edit_pose_applied = false;
     }
 
     void Animator::SetLimbIkPole(IkLimb limb, const Vector3& pole)
@@ -2192,7 +2194,12 @@ namespace spartan
         }
 
         ClearExternalPose();
-        m_playing = true;
+        m_playing           = true;
+        m_edit_pose_applied = false;
+        if (!Engine::IsFlagSet(EngineMode::Playing))
+        {
+            m_initial_clip = m_current_clip;
+        }
         EnsureDynamicBlas(mesh);
 
         if (m_joints_resolved && !m_hands_attached)
@@ -2209,8 +2216,9 @@ namespace spartan
         ClearExternalPose();
         m_inertializer.Reset();
         m_anim_pose_previous.clear();
-        m_playing         = false;
-        m_time            = 0.0f;
+        m_playing           = false;
+        m_edit_pose_applied = false;
+        m_time              = 0.0f;
         m_clip_index      = -1;
         m_current_clip.clear();
         m_foot_ik_blend   = 0.0f;
@@ -2221,6 +2229,11 @@ namespace spartan
         m_foot_ik_r.has_smooth = false;
         m_foot_ik_l.smooth_plant = 0.0f;
         m_foot_ik_r.smooth_plant = 0.0f;
+        if (!m_initial_clip.empty())
+        {
+            Play(m_initial_clip);
+            return;
+        }
         m_strand_hair.Destroy();
         // bind pose after clearing clip state
         ApplyBindPose();
@@ -4397,9 +4410,17 @@ namespace spartan
             return;
         }
 
-        if (!Engine::IsFlagSet(EngineMode::Playing))
+        const bool is_playing_mode = Engine::IsFlagSet(EngineMode::Playing);
+        if (!is_playing_mode)
         {
-            return;
+            if (m_edit_pose_applied)
+            {
+                return;
+            }
+        }
+        else
+        {
+            m_edit_pose_applied = false;
         }
 
         // paused pedestrians skip mesh resolve and bind work entirely
@@ -4429,13 +4450,17 @@ namespace spartan
             return;
         }
 
-        m_cloth_dt = static_cast<float>(Timer::GetDeltaTimeSec());
+        m_cloth_dt = is_playing_mode ? static_cast<float>(Timer::GetDeltaTimeSec()) : 0.0f;
 
         if (m_external_pose_active)
         {
-            if (!batch_skinning || IsSkinDue(mesh))
+            if (!is_playing_mode || !batch_skinning || IsSkinDue(mesh))
             {
                 SkinFromLocalPose(mesh, *skeleton, m_external_local_matrices);
+                if (!is_playing_mode)
+                {
+                    m_edit_pose_applied = true;
+                }
             }
             return;
         }
@@ -4458,8 +4483,8 @@ namespace spartan
             ResolveJointEntities(*skeleton);
         }
 
-        const float dt_real = static_cast<float>(Timer::GetDeltaTimeSec());
-        const float dt = dt_real * m_speed;
+        const float dt_real = is_playing_mode ? static_cast<float>(Timer::GetDeltaTimeSec()) : 0.0f;
+        const float dt      = dt_real * m_speed;
         m_time += dt;
 
         if (!m_loop && clip.duration_seconds > 0.0f && m_time >= clip.duration_seconds)
@@ -4479,7 +4504,7 @@ namespace spartan
 
         // Skip clip sampling, IK raycasts, and pose copies completely on frames when this
         // character is not due for skinning (unless an inertial transition is still decaying).
-        const bool skin_due = !batch_skinning || IsSkinDue(mesh);
+        const bool skin_due = !is_playing_mode || !batch_skinning || IsSkinDue(mesh);
         if (!skin_due && !m_inertializer.IsActive())
         {
             return;
@@ -4494,11 +4519,14 @@ namespace spartan
 
         // the transition offset decays on top of the live clip, blend duration is wall clock so it
         // uses real dt, not the clip scaled one
-        m_inertializer.Apply(
-            local_matrices,
-            dt_real,
-            max(0.01f, m_blend_duration * 0.25f)
-        );
+        if (is_playing_mode)
+        {
+            m_inertializer.Apply(
+                local_matrices,
+                dt_real,
+                max(0.01f, m_blend_duration * 0.25f)
+            );
+        }
 
         if (!skin_due)
         {
@@ -4515,7 +4543,7 @@ namespace spartan
         m_anim_pose.swap(m_anim_pose_previous);
         m_anim_pose = local_matrices;
 
-        bool run_foot_ik = m_foot_ik_enabled;
+        bool run_foot_ik = is_playing_mode && m_foot_ik_enabled;
         if (run_foot_ik)
         {
             if (Camera* camera = World::GetCamera())
@@ -4537,6 +4565,10 @@ namespace spartan
         const bool unmodified_clip = m_loop && !run_foot_ik && !m_inertializer.IsActive() && !look_at_or_emotion_active &&
             none_of(begin(m_limb_ik), end(m_limb_ik), [](const LimbIk& limb) { return limb.weight > 0.0f; });
         SkinFromLocalPose(mesh, *skeleton, local_matrices, unmodified_clip);
+        if (!is_playing_mode)
+        {
+            m_edit_pose_applied = true;
+        }
     }
 
     float Animator::GetFootIkGroundOffset()

@@ -261,6 +261,82 @@ namespace spartan
         SyncSourceHairVisibility();
     }
 
+    namespace
+    {
+        Color compute_brow_color(const Vector3& hair_color)
+        {
+            // Keep brows naturally slightly deeper & cooler than scalp hair so they match beard stubble & lashes cleanly
+            const float luma       = hair_color.x * 0.2126f + hair_color.y * 0.7152f + hair_color.z * 0.0722f;
+            const float brow_scale = luma > 0.18f ? 0.45f : 0.78f;
+            const float r          = (hair_color.x * 0.80f + luma * 0.20f) * brow_scale;
+            const float g          = (hair_color.y * 0.80f + luma * 0.20f) * brow_scale;
+            const float b          = (hair_color.z * 0.80f + luma * 0.20f) * brow_scale;
+            return Color(r, g, b, 1.0f);
+        }
+
+        Vector3 closest_point_on_triangle(const Vector3& p, const Vector3& a, const Vector3& b, const Vector3& c, float& out_wa, float& out_wb, float& out_wc)
+        {
+            const Vector3 ab = b - a;
+            const Vector3 ac = c - a;
+            const Vector3 ap = p - a;
+            const float d1 = Vector3::Dot(ab, ap);
+            const float d2 = Vector3::Dot(ac, ap);
+            if (d1 <= 0.0f && d2 <= 0.0f)
+            {
+                out_wa = 1.0f; out_wb = 0.0f; out_wc = 0.0f;
+                return a;
+            }
+
+            const Vector3 bp = p - b;
+            const float d3 = Vector3::Dot(ab, bp);
+            const float d4 = Vector3::Dot(ac, bp);
+            if (d3 >= 0.0f && d4 <= d3)
+            {
+                out_wa = 0.0f; out_wb = 1.0f; out_wc = 0.0f;
+                return b;
+            }
+
+            const float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f)
+            {
+                const float v = d1 / max(d1 - d3, 1e-12f);
+                out_wa = 1.0f - v; out_wb = v; out_wc = 0.0f;
+                return a + ab * v;
+            }
+
+            const Vector3 cp = p - c;
+            const float d5 = Vector3::Dot(ab, cp);
+            const float d6 = Vector3::Dot(ac, cp);
+            if (d6 >= 0.0f && d5 <= d6)
+            {
+                out_wa = 0.0f; out_wb = 0.0f; out_wc = 1.0f;
+                return c;
+            }
+
+            const float vb = d5 * d2 - d1 * d6;
+            if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f)
+            {
+                const float w = d2 / max(d2 - d6, 1e-12f);
+                out_wa = 1.0f - w; out_wb = 0.0f; out_wc = w;
+                return a + ac * w;
+            }
+
+            const float va = d3 * d6 - d5 * d4;
+            if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f)
+            {
+                const float w = (d4 - d3) / max((d4 - d3) + (d5 - d6), 1e-12f);
+                out_wa = 0.0f; out_wb = 1.0f - w; out_wc = w;
+                return b + (c - b) * w;
+            }
+
+            const float denom = 1.0f / max(va + vb + vc, 1e-12f);
+            out_wb = vb * denom;
+            out_wc = vc * denom;
+            out_wa = 1.0f - out_wb - out_wc;
+            return a + ab * out_wb + ac * out_wc;
+        }
+    }
+
     void StrandHair::SetWetness(float wetness)
     {
         const float clamped = clamp(wetness, 0.0f, 1.0f);
@@ -273,7 +349,7 @@ namespace spartan
         {
             m_strand_material->SetProperty(MaterialProperty::Clearcoat, 0.24f * m_wetness);
             m_strand_material->SetProperty(MaterialProperty::Clearcoat_Roughness, 0.24f - 0.10f * m_wetness);
-            m_strand_material->SetProperty(MaterialProperty::Roughness, 0.36f - 0.06f * m_wetness);
+            m_strand_material->SetProperty(MaterialProperty::Roughness, 0.42f - 0.12f * m_wetness);
         }
     }
 
@@ -290,10 +366,7 @@ namespace spartan
         }
         if (m_brow_material)
         {
-            // Keep brows naturally deeper than scalp hair (especially on blonde/silver so they frame the eyes cleanly)
-            const float luma = m_hair_color.x * 0.2126f + m_hair_color.y * 0.7152f + m_hair_color.z * 0.0722f;
-            const float brow_scale = luma > 0.18f ? 0.34f : 0.62f;
-            m_brow_material->SetColor(Color(m_hair_color.x * brow_scale, m_hair_color.y * brow_scale, m_hair_color.z * brow_scale, 1.0f));
+            m_brow_material->SetColor(compute_brow_color(m_hair_color));
         }
     }
 
@@ -661,8 +734,8 @@ namespace spartan
         m_strand_material->SetPersistent(false);
         m_strand_material->SetResourceName("strand_hair_groom" + string(EXTENSION_MATERIAL));
         m_strand_material->SetColor(Color(m_hair_color.x, m_hair_color.y, m_hair_color.z, 1.0f));
-        // Roughness 0.36 + 0.0 Clearcoat + 0.0 AlphaCutoff delivers silky anisotropic Marschner highlights with zero flicker
-        m_strand_material->SetProperty(MaterialProperty::Roughness, 0.36f);
+        // Roughness 0.42 + 0.0 Clearcoat delivers natural soft-satin dry hair without plastic glare
+        m_strand_material->SetProperty(MaterialProperty::Roughness, 0.42f);
         m_strand_material->SetProperty(MaterialProperty::Metalness, 0.0f);
         m_strand_material->SetProperty(MaterialProperty::Clearcoat, 0.0f);
         m_strand_material->SetProperty(MaterialProperty::Clearcoat_Roughness, 0.24f);
@@ -708,12 +781,13 @@ namespace spartan
                 const uint32_t r0 = v_base + seg * 2;
                 const uint32_t r1 = r0 + 2;
                 const uint32_t o  = i_base + seg * 6;
+                // Clockwise front-facing winding (FrontCounterClockwise = false) so g_buffer never flips strand normals inward!
                 indices[o + 0] = r0 + 0;
-                indices[o + 1] = r1 + 0;
-                indices[o + 2] = r0 + 1;
+                indices[o + 1] = r0 + 1;
+                indices[o + 2] = r1 + 0;
                 indices[o + 3] = r0 + 1;
-                indices[o + 4] = r1 + 0;
-                indices[o + 5] = r1 + 1;
+                indices[o + 4] = r1 + 1;
+                indices[o + 5] = r1 + 0;
             }
         }
 
@@ -778,12 +852,13 @@ namespace spartan
                 const uint32_t r0 = v_base + seg * 2;
                 const uint32_t r1 = r0 + 2;
                 const uint32_t o  = i_base + seg * 6;
+                // Clockwise front-facing winding (FrontCounterClockwise = false) so g_buffer never flips brow normals inward!
                 indices[o + 0] = r0 + 0;
-                indices[o + 1] = r1 + 0;
-                indices[o + 2] = r0 + 1;
+                indices[o + 1] = r0 + 1;
+                indices[o + 2] = r1 + 0;
                 indices[o + 3] = r0 + 1;
-                indices[o + 4] = r1 + 0;
-                indices[o + 5] = r1 + 1;
+                indices[o + 4] = r1 + 1;
+                indices[o + 5] = r1 + 0;
             }
         }
 
@@ -797,14 +872,12 @@ namespace spartan
 
         CreateStrandMaterial();
 
-        // Dedicated deep espresso eyebrow material harmonizing with active hair color
+        // Dedicated deep matte eyebrow material harmonizing with active hair color
         m_brow_material = make_shared<Material>();
         m_brow_material->SetPersistent(false);
         m_brow_material->SetResourceName("strand_eyebrows_groom" + string(EXTENSION_MATERIAL));
-        const float brow_luma  = m_hair_color.x * 0.2126f + m_hair_color.y * 0.7152f + m_hair_color.z * 0.0722f;
-        const float brow_scale = brow_luma > 0.18f ? 0.34f : 0.62f;
-        m_brow_material->SetColor(Color(m_hair_color.x * brow_scale, m_hair_color.y * brow_scale, m_hair_color.z * brow_scale, 1.0f));
-        m_brow_material->SetProperty(MaterialProperty::Roughness, 0.56f);
+        m_brow_material->SetColor(compute_brow_color(m_hair_color));
+        m_brow_material->SetProperty(MaterialProperty::Roughness, 0.68f);
         m_brow_material->SetProperty(MaterialProperty::Metalness, 0.0f);
         m_brow_material->SetProperty(MaterialProperty::Clearcoat, 0.0f);
         m_brow_material->SetProperty(MaterialProperty::Anisotropic, 1.0f);
@@ -859,15 +932,15 @@ namespace spartan
         const FastAffine inv_aff = FastAffine::FromMatrix(inv_head_bind);
         const float inv_s = 1.0f / max(face_scale, 0.25f);
 
-        // Collect actual forehead/brow-ridge skin vertices from head_skin_renders so every single 3D eyebrow hair
-        // is snapped directly onto the real skin surface (the source MetaHuman brow card shell hovers 2-6mm off skin!).
-        struct SkinSample
+        // Collect actual forehead/brow-ridge skin triangles from head_skin_renders so every single 3D eyebrow hair
+        // snaps onto the exact interpolated skin triangle surface (never buried underneath curved brow triangles!).
+        struct SkinTri
         {
-            Vector3 pos;
-            Vector3 nor;
+            Vector3 pa, pb, pc;
+            Vector3 na, nb, nc;
         };
-        vector<SkinSample> brow_skin_samples;
-        brow_skin_samples.reserve(1024);
+        vector<SkinTri> brow_skin_tris;
+        brow_skin_tris.reserve(512);
         for (Render* render : head_skin_renders)
         {
             if (!render)
@@ -880,53 +953,73 @@ namespace spartan
                 continue;
             }
             const GeometryRange& range = source_mesh->GetSubMesh(sub_idx).root;
-            if (range.vertex_count == 0 || range.vertex_offset + range.vertex_count > bind_vertices.size())
+            if (range.vertex_count == 0 || range.index_count < 3 ||
+                range.vertex_offset + range.vertex_count > bind_vertices.size() ||
+                range.index_offset + range.index_count > mesh_indices.size())
             {
                 continue;
             }
-            for (uint32_t v = 0; v < range.vertex_count; ++v)
+            auto in_brow_box = [&](const Vector3& p) -> bool
             {
-                const RHI_Vertex_PosTexNorTan& bv = bind_vertices[range.vertex_offset + v];
-                const Vector3 p = bv.get_position();
                 const Vector3 rel = p - eye_mid_bind;
                 const float fx = Vector3::Dot(rel, eye_right_bind) * inv_s;
                 const float fy = Vector3::Dot(rel, eye_up_bind) * inv_s;
                 const float fz = Vector3::Dot(rel, eye_forward_bind) * inv_s;
-                if (fabsf(fx) < 0.085f && fy > 0.002f && fy < 0.055f && fz > 0.025f)
+                return fabsf(fx) < 0.115f && fy > -0.005f && fy < 0.068f && fz > -0.030f;
+            };
+            auto sanitize_n = [&](Vector3 n) -> Vector3
+            {
+                if (Vector3::Dot(n, eye_forward_bind) < 0.0f)
                 {
-                    Vector3 n = bv.get_normal();
-                    if (Vector3::Dot(n, eye_forward_bind) < 0.0f)
-                    {
-                        n = -n;
-                    }
-                    n = n.LengthSquared() > 1e-8f ? n.Normalized() : eye_forward_bind;
-                    brow_skin_samples.push_back({ p, n });
+                    n = -n;
+                }
+                return n.LengthSquared() > 1e-8f ? n.Normalized() : eye_forward_bind;
+            };
+            for (uint32_t i = 0; i + 2 < range.index_count; i += 3)
+            {
+                const uint32_t ia = mesh_indices[range.index_offset + i + 0];
+                const uint32_t ib = mesh_indices[range.index_offset + i + 1];
+                const uint32_t ic = mesh_indices[range.index_offset + i + 2];
+                if (ia >= range.vertex_count || ib >= range.vertex_count || ic >= range.vertex_count)
+                {
+                    continue;
+                }
+                const RHI_Vertex_PosTexNorTan& va = bind_vertices[range.vertex_offset + ia];
+                const RHI_Vertex_PosTexNorTan& vb = bind_vertices[range.vertex_offset + ib];
+                const RHI_Vertex_PosTexNorTan& vc = bind_vertices[range.vertex_offset + ic];
+                const Vector3 pa = va.get_position();
+                const Vector3 pb = vb.get_position();
+                const Vector3 pc = vc.get_position();
+                if (in_brow_box(pa) || in_brow_box(pb) || in_brow_box(pc))
+                {
+                    brow_skin_tris.push_back({ pa, pb, pc, sanitize_n(va.get_normal()), sanitize_n(vb.get_normal()), sanitize_n(vc.get_normal()) });
                 }
             }
         }
 
         auto snap_to_brow_skin = [&](const Vector3& p_bind, float offset_above_skin, Vector3& out_skin_n) -> Vector3
         {
-            if (brow_skin_samples.empty())
+            if (brow_skin_tris.empty())
             {
                 return p_bind;
             }
-            float best_d2 = 1e9f;
-            size_t best_i = 0;
-            for (size_t i = 0; i < brow_skin_samples.size(); ++i)
+            float best_d2    = 1e9f;
+            Vector3 best_pos = p_bind;
+            Vector3 best_n   = out_skin_n;
+            for (const SkinTri& st : brow_skin_tris)
             {
-                const float d2 = Vector3::DistanceSquared(p_bind, brow_skin_samples[i].pos);
+                float wa, wb, wc;
+                const Vector3 q = closest_point_on_triangle(p_bind, st.pa, st.pb, st.pc, wa, wb, wc);
+                const float d2  = Vector3::DistanceSquared(p_bind, q);
                 if (d2 < best_d2)
                 {
-                    best_d2 = d2;
-                    best_i  = i;
+                    best_d2  = d2;
+                    best_pos = q;
+                    best_n   = st.na * wa + st.nb * wb + st.nc * wc;
                 }
             }
-            const SkinSample& s = brow_skin_samples[best_i];
-            out_skin_n = s.nor;
-            // Project p_bind orthogonally onto the local forehead skin tangent plane, then place at exact offset_above_skin
-            const float signed_h = Vector3::Dot(p_bind - s.pos, s.nor);
-            return p_bind + s.nor * (offset_above_skin - signed_h);
+            out_skin_n = best_n.LengthSquared() > 1e-8f ? best_n.Normalized() : eye_forward_bind;
+            return best_pos + out_skin_n * offset_above_skin;
         };
 
         struct BrowTri
@@ -1034,8 +1127,15 @@ namespace spartan
                 accum += bt.cdf_area;
                 bt.cdf_area = accum;
 
-                const Vector3 pts[3] = { bt.pa, bt.pb, bt.pc };
-                for (int k = 0; k < 3; ++k)
+                const Vector3 pts[7] =
+                {
+                    bt.pa, bt.pb, bt.pc,
+                    (bt.pa + bt.pb) * 0.5f,
+                    (bt.pb + bt.pc) * 0.5f,
+                    (bt.pc + bt.pa) * 0.5f,
+                    (bt.pa + bt.pb + bt.pc) * (1.0f / 3.0f)
+                };
+                for (int k = 0; k < 7; ++k)
                 {
                     const Vector3 rel = pts[k] - eye_mid_bind;
                     const float ax = fabsf(Vector3::Dot(rel, eye_right_bind) * inv_s);
@@ -1044,6 +1144,41 @@ namespace spartan
                     const int bin  = static_cast<int>(u * static_cast<float>(k_bins));
                     bin_ymin[side][bin] = min(bin_ymin[side][bin], fy);
                     bin_ymax[side][bin] = max(bin_ymax[side][bin], fy);
+                }
+            }
+
+            // Fill any sparse/empty bin by interpolating from nearest valid neighbors so there is never a vertical gap
+            for (int b = 0; b < k_bins; ++b)
+            {
+                if (bin_ymin[side][b] <= bin_ymax[side][b])
+                {
+                    continue;
+                }
+                int bl = b - 1;
+                while (bl >= 0 && bin_ymin[side][bl] > bin_ymax[side][bl])
+                {
+                    --bl;
+                }
+                int br = b + 1;
+                while (br < k_bins && bin_ymin[side][br] > bin_ymax[side][br])
+                {
+                    ++br;
+                }
+                if (bl >= 0 && br < k_bins)
+                {
+                    const float t = static_cast<float>(b - bl) / static_cast<float>(br - bl);
+                    bin_ymin[side][b] = bin_ymin[side][bl] + (bin_ymin[side][br] - bin_ymin[side][bl]) * t;
+                    bin_ymax[side][b] = bin_ymax[side][bl] + (bin_ymax[side][br] - bin_ymax[side][bl]) * t;
+                }
+                else if (bl >= 0)
+                {
+                    bin_ymin[side][b] = bin_ymin[side][bl];
+                    bin_ymax[side][b] = bin_ymax[side][bl];
+                }
+                else if (br < k_bins)
+                {
+                    bin_ymin[side][b] = bin_ymin[side][br];
+                    bin_ymax[side][b] = bin_ymax[side][br];
                 }
             }
         }
@@ -1056,8 +1191,8 @@ namespace spartan
             return r2 < 9.0f ? expf(-0.5f * r2) : 0.0f;
         };
 
-        // Generate ~440 razor-fine individual 3D hairs per eyebrow (~880 total) so warm SSS skin peeks naturally between hairs!
-        constexpr uint32_t k_hairs_per_brow = 440;
+        // Generate ~1,400 fine layered 3D hairs per eyebrow (~2,800 total) snapped to the exact forehead skin triangles
+        constexpr uint32_t k_hairs_per_brow = 1400;
         m_brow_strands.reserve(k_hairs_per_brow * 2);
 
         for (int side = 0; side < 2; ++side)
@@ -1073,7 +1208,7 @@ namespace spartan
 
             uint32_t placed   = 0;
             uint32_t attempts = 0;
-            while (placed < k_hairs_per_brow && attempts < k_hairs_per_brow * 12)
+            while (placed < k_hairs_per_brow && attempts < k_hairs_per_brow * 14)
             {
                 const uint32_t seed = static_cast<uint32_t>(side) * 918723u + attempts * 1664525u + 1013904223u;
                 ++attempts;
@@ -1101,8 +1236,8 @@ namespace spartan
                     n_bind = -n_bind;
                 }
                 n_bind = n_bind.LengthSquared() > 1e-8f ? n_bind.Normalized() : eye_forward_bind;
-                // Snap root directly onto the real forehead skin surface (embedded -0.15mm into pore so ZERO floating from any angle!)
-                const Vector3 root_bind = snap_to_brow_skin(raw_root_bind, -0.00015f * face_scale, n_bind);
+                // Snap root directly onto the real forehead skin triangle surface (just 0.02mm proud so the root segment is never clipped underground)
+                const Vector3 root_bind = snap_to_brow_skin(raw_root_bind, 0.00002f * face_scale, n_bind);
 
                 const Vector3 rel = root_bind - eye_mid_bind;
                 const float fx = Vector3::Dot(rel, eye_right_bind) * inv_s;
@@ -1110,8 +1245,7 @@ namespace spartan
                 const float fz = Vector3::Dot(rel, eye_forward_bind) * inv_s;
                 const float ax = fabsf(fx);
                 const float u_brow = clamp((ax - fx_min[side]) / span, 0.0f, 1.0f);
-                // Inset roots slightly inside outer brow tail so hair tips finish cleanly on the brow bone (never overhang!)
-                if (u_brow > 0.86f)
+                if (u_brow > 0.89f)
                 {
                     continue;
                 }
@@ -1122,43 +1256,42 @@ namespace spartan
                 const float h    = max(ymax - ymin, 0.002f);
                 const float v_brow = clamp(((fy - ymin) / h) * 2.0f - 1.0f, -1.0f, 1.0f); // -1 bottom, +1 top
 
-                // Sculpted slim natural brow silhouette: denser along central arch spine, softly feathered inner head & outer tail
-                const float rim_limit  = 0.64f - 0.34f * smoothstep_f(0.55f, 0.86f, u_brow);
-                const float edge_prob  = 1.0f - smoothstep_f(rim_limit * 0.45f, rim_limit, fabsf(v_brow));
-                const float inner_prob = 0.22f + 0.78f * smoothstep_f(0.0f, 0.24f, u_brow);
-                const float tail_prob  = 1.0f - 0.50f * smoothstep_f(0.64f, 0.86f, u_brow);
+                // Natural full masculine brow silhouette: rich central arch spine with softly feathered inner head, borders & outer tail
+                const float rim_limit  = 0.80f - 0.34f * smoothstep_f(0.55f, 0.89f, u_brow);
+                const float edge_fall  = 1.0f - smoothstep_f(rim_limit * 0.32f, rim_limit, fabsf(v_brow));
+                const float edge_prob  = edge_fall * sqrtf(max(edge_fall, 0.0f));
+                const float inner_prob = 0.24f + 0.76f * smoothstep_f(0.0f, 0.24f, u_brow);
+                const float tail_prob  = 1.0f - 0.55f * smoothstep_f(0.62f, 0.89f, u_brow);
                 if (hash01(seed + 4u) > edge_prob * inner_prob * tail_prob)
                 {
                     continue;
                 }
 
-                // Authentic anatomical herringbone eyebrow growth converging cleanly INTO the central brow spine:
-                // - Inner head (u < 0.22): hairs sweep gently upward & outward (not spiky!)
-                // - Lower rim (v < 0): hairs sweep upward & outward toward brow spine
-                // - Upper rim (v > 0): hairs ALWAYS sweep downward & outward into brow spine (zero spiky upper halo!)
-                // - Outer tail (u > 0.58): hairs lie sleekly outward & downward along the brow ridge
-                const float r_ang  = (hash01(seed + 5u) - 0.5f) * 0.22f;
-                const float r_len  = hash01(seed + 6u);
-                const float r_w    = hash01(seed + 7u);
-                const float r_loft = hash01(seed + 8u);
+                // Two-layer anatomical groom: 60% short fine under-hairs building natural follicular density,
+                // 40% longer sculpted guard hairs carrying fine directional herringbone texture
+                const bool is_guard = hash01(seed + 10u) > 0.60f;
+                const float r_ang   = (hash01(seed + 5u) - 0.5f) * (is_guard ? 0.22f : 0.30f);
+                const float r_len   = hash01(seed + 6u);
+                const float r_w     = hash01(seed + 7u);
+                const float r_loft  = hash01(seed + 8u);
 
-                const float inner_up = smoothstep_f(0.24f, 0.0f, u_brow) * (1.0f - smoothstep_f(0.05f, 0.55f, v_brow));
-                const float tail_dn  = smoothstep_f(0.56f, 0.86f, u_brow);
-                const float rim_conv = (v_brow > 0.0f) ? (-v_brow * 0.68f) : (-v_brow * 0.42f);
-                float up_bias  = inner_up * 0.65f + rim_conv * (1.0f - tail_dn * 0.50f) - tail_dn * 0.44f + r_ang;
-                float out_bias = 0.58f + 0.42f * (1.0f - inner_up * 0.45f);
+                const float inner_up = smoothstep_f(0.24f, 0.0f, u_brow) * (1.0f - smoothstep_f(0.05f, 0.58f, v_brow));
+                const float tail_dn  = smoothstep_f(0.56f, 0.89f, u_brow);
+                const float rim_conv = (v_brow > 0.0f) ? (-v_brow * 0.68f) : (-v_brow * 0.44f);
+                float up_bias  = inner_up * 0.65f + rim_conv * (1.0f - tail_dn * 0.45f) - tail_dn * 0.42f + r_ang;
+                float out_bias = 0.56f + 0.44f * (1.0f - inner_up * 0.45f);
 
                 Vector3 grow_bind = out_axis * out_bias + eye_up_bind * up_bias;
                 grow_bind -= n_bind * Vector3::Dot(grow_bind, n_bind);
                 grow_bind = grow_bind.LengthSquared() > 1e-8f ? grow_bind.Normalized() : out_axis;
 
-                // Fine anatomical brow hair lengths: 3.0-4.6mm at inner head & outer tail, 4.4-6.8mm across central arch
-                const float body_len = 0.60f + 0.40f * smoothstep_f(0.0f, 0.22f, u_brow) * (1.0f - 0.45f * smoothstep_f(0.60f, 0.86f, u_brow));
-                const float hair_len = (0.0044f + 0.0024f * r_len) * body_len * face_scale;
-                const float arch_h   = (0.00010f + 0.00014f * r_loft) * face_scale;
+                const float body_len = 0.60f + 0.40f * smoothstep_f(0.0f, 0.22f, u_brow) * (1.0f - 0.50f * smoothstep_f(0.58f, 0.89f, u_brow));
+                const float hair_len = (is_guard ? (0.0042f + 0.0024f * r_len) : (0.0026f + 0.0017f * r_len)) * body_len * face_scale;
+                const float base_off = (is_guard ? 0.00016f : 0.00010f) * face_scale;
+                const float arch_h   = (is_guard ? (0.00009f + 0.00010f * r_loft) : (0.00004f + 0.00006f * r_loft)) * face_scale;
 
                 BrowStrand bs;
-                bs.width_root  = (0.000072f + 0.000038f * r_w) * face_scale; // fine individual real human brow hairs (no heavy caterpillar edge)
+                bs.width_root  = (is_guard ? (0.000078f + 0.000034f * r_w) : (0.000090f + 0.000038f * r_w)) * face_scale;
                 bs.melanin_col = static_cast<uint8_t>(hash_u32(seed + 9u) & 3u);
                 bs.normal_head = inv_aff.Dir(n_bind);
                 bs.normal_head = bs.normal_head.LengthSquared() > 1e-8f ? bs.normal_head.Normalized() : m_head_fwd_local;
@@ -1176,11 +1309,10 @@ namespace spartan
                 for (uint32_t k = 0; k < k_nodes_per_brow; ++k)
                 {
                     const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_brow - 1);
-                    // Root embedded -0.15mm inside skin pore; shaft hugs brow bone tightly at 0.10-0.28mm above actual forehead skin!
                     const float skin_offset = (k == 0)
-                        ? (-0.00015f * face_scale)
-                        : ((0.00010f * face_scale) + arch_h * sinf(t * 2.65f));
-                    const Vector3 raw_p = root_bind + grow_bind * (hair_len * t) - eye_up_bind * (0.00015f * t * t * face_scale);
+                        ? (0.00002f * face_scale)
+                        : (base_off + arch_h * sinf(t * 2.55f));
+                    const Vector3 raw_p = root_bind + grow_bind * (hair_len * t) - eye_up_bind * (0.00018f * t * t * face_scale);
                     Vector3 node_n = n_bind;
                     const Vector3 p_bind = (k == 0) ? root_bind : snap_to_brow_skin(raw_p, skin_offset, node_n);
                     bs.rest_head[k] = inv_aff.Point(p_bind);
@@ -1225,7 +1357,8 @@ namespace spartan
         m_last_brow_cam_head = cam_head;
         m_brow_dirty         = false;
 
-        constexpr float k_brow_taper[k_nodes_per_brow] = { 0.0f, 0.25f, 0.62f, 1.0f };
+        constexpr float k_brow_width[k_nodes_per_brow]   = { 0.78f, 1.00f, 0.54f, 0.0f };
+        constexpr float k_brow_aa_fade[k_nodes_per_brow] = { 0.85f, 1.00f, 0.52f, 0.0f };
         constexpr float k_inv_edge_n = 0.962964f;
 
         const uint32_t brow_count = static_cast<uint32_t>(m_brow_strands.size());
@@ -1256,7 +1389,7 @@ namespace spartan
             const Vector3 to_cam = cam_head - pts[1];
             const float cam_dist = max(to_cam.Length(), 0.05f);
             const Vector3 view_dir = to_cam * (1.0f / cam_dist);
-            const float aa_floor_base = cam_dist * 0.000090f; // ultra-fine crisp individual hairs with warm skin visible between them
+            const float aa_floor_base = cam_dist * 0.000112f; // continuous fine individual hairs without sub-pixel stair-step dropout
 
             const uint32_t v_base = i * (k_nodes_per_brow * 2);
 
@@ -1282,8 +1415,8 @@ namespace spartan
                 float half_w = 0.0f;
                 if (k + 1 < k_nodes_per_brow)
                 {
-                    const float geom_hw = bs.width_root * (1.0f - k_brow_taper[k]) * 0.5f;
-                    const float floor_w = aa_floor_base * (1.0f - k_brow_taper[k] * 0.85f);
+                    const float geom_hw = bs.width_root * k_brow_width[k] * 0.5f;
+                    const float floor_w = aa_floor_base * k_brow_aa_fade[k];
                     half_w = max(geom_hw, floor_w);
                 }
 

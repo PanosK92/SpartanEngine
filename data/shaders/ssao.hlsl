@@ -11,7 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 // cortao (circular occluder ray traced ambient occlusion), see cortao/LICENSE
 // cortao view space is right handed (camera looks down -z), spartan view space looks down +z, so z flips at the callbacks
-// main pass -> plane-aware spatiotemporal accumulation & variance -> 3-pass variance-guided a-trous denoise (steps 1, 2, 4)
+// main pass -> plane-aware spatiotemporal accumulation & variance -> 3-pass variance-guided a-trous denoise (3x3 LDS + axial +/-2 + diagonal +/-3)
 // raw and history targets hold (world-space bent normal offset * visibility, visibility)
 #define CORTAO_HLSL                    1
 #define CORTAO_PERSPECTIVE_PROJECTION  1
@@ -75,17 +75,37 @@ uint2 ssao_active_resolution()
     return max(uint2(floor(float2(tex_size) * buffer_frame.resolution_scale)), uint2(1u, 1u));
 }
 
-uint2 ssao_to_gbuffer_pixel(uint2 ssao_pixel)
+struct ssao_gb_map
+{
+    float2 scale;
+    uint2  max_px;
+    bool   same_size;
+};
+
+ssao_gb_map ssao_make_gb_map()
 {
     uint2 ssao_size = ssao_texture_size();
     uint2 gb_size;
     tex_depth.GetDimensions(gb_size.x, gb_size.y);
-    if (all(ssao_size == gb_size))
+    ssao_gb_map m;
+    m.scale     = float2(gb_size) / float2(ssao_size);
+    m.max_px    = gb_size - 1u;
+    m.same_size = all(ssao_size == gb_size);
+    return m;
+}
+
+uint2 ssao_to_gbuffer_fast(uint2 ssao_pixel, ssao_gb_map m)
+{
+    if (m.same_size)
     {
         return ssao_pixel;
     }
-    float2 uv = (float2(ssao_pixel) + 0.5f) / float2(ssao_size);
-    return min(uint2(uv * float2(gb_size)), gb_size - 1u);
+    return min(uint2((float2(ssao_pixel) + 0.5f) * m.scale), m.max_px);
+}
+
+uint2 ssao_to_gbuffer_pixel(uint2 ssao_pixel)
+{
+    return ssao_to_gbuffer_fast(ssao_pixel, ssao_make_gb_map());
 }
 
 uint cortao_packed_resolution()
@@ -172,11 +192,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
 Texture2D<uint2> tex_normal_previous : register(t87);
 
-float3 ssao_previous_guide_normal(int2 ssao_prev_pixel, float2 prev_size, float2 texture_size, uint2 gb_size)
+float3 ssao_previous_guide_normal(int2 ssao_prev_pixel, ssao_gb_map gb_map)
 {
-    // map previous ssao texel into previous gbuffer coordinates
-    float2 uv_tex  = (float2(ssao_prev_pixel) + 0.5f) / texture_size;
-    uint2  gb_prev = min(uint2(uv_tex * float2(gb_size)), gb_size - 1u);
+    uint2  gb_prev = ssao_to_gbuffer_fast(uint2(ssao_prev_pixel), gb_map);
     uint2  packed  = tex_normal_previous[gb_prev];
     float3 geo_n   = gbuffer_unpack_geometric_normal(packed);
     return dot(geo_n, geo_n) > 0.25f ? geo_n : gbuffer_unpack_normal(packed);
@@ -192,29 +210,30 @@ float3 camera_previous(float2 uv, float depth_raw)
 }
 
 // velocity buffer as a uv offset from this frame's jittered sample to the previous frame's jittered sample
-float2 velocity_buffer_uv(uint2 pixel)
+float2 velocity_buffer_uv(uint2 gb_pixel)
 {
-    float2 velocity_ndc = get_velocity_uv(ssao_to_gbuffer_pixel(pixel));
+    float2 velocity_ndc = get_velocity_uv(gb_pixel);
     return (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current - velocity_ndc) * float2(0.5f, -0.5f);
 }
 
 // 16 taps (2 rings of 8) spread around the tile centre to detect moving occluders (cars, wheels)
 // within reach of the ao kernel so departing occluders do not drag dark trails across static roads
-float4 moving_occluder_tap(int2 center, uint index, int2 out_size, float view_depth)
+float4 moving_occluder_tap(int2 center, uint index, int2 out_size, float view_depth, ssao_gb_map gb_map)
 {
     const float radius_px = min(g_ao_radius * get_projection()[0][0] * float(out_size.x) / max(view_depth, 1e-4f), 0.25f * float(out_size.y));
     const uint  ring      = index >> 3u;
     const float angle     = float(index & 7u) * (PI / 4.0f) + float(ring) * (PI / 8.0f);
     const float dist      = radius_px * (ring == 0u ? 0.70f : 1.55f) + 4.0f;
     const int2  tap       = clamp(center + int2(round(float2(cos(angle), sin(angle)) * dist)), int2(0, 0), out_size - 1);
-    const float tap_depth = get_depth(ssao_to_gbuffer_pixel(uint2(tap)));
+    const uint2 gb_tap    = ssao_to_gbuffer_fast(uint2(tap), gb_map);
+    const float tap_depth = get_depth(gb_tap);
     if (tap_depth == 0.0f)
     {
         return float4(0.0f, 0.0f, 0.0f, 4.0f);
     }
     const float2 tap_uv      = (float2(tap) + 0.5f) / float2(out_size);
     const float2 tap_cam_vel = camera_previous(tap_uv, tap_depth).xy - tap_uv;
-    const float2 tap_vel     = velocity_buffer_uv(uint2(tap));
+    const float2 tap_vel     = velocity_buffer_uv(gb_tap);
     const float  mover       = smoothstep(0.4f, 0.8f, length((tap_vel - tap_cam_vel) * float2(out_size)));
     return float4(tap_vel * mover, mover, mover > 0.5f ? float(ring) : 4.0f);
 }
@@ -235,16 +254,16 @@ struct history_tap
 // and verifies previous geometric normal agreement, so sloped walls/vaults/floors keep full temporal history
 // while silhouettes and 90-degree corners reject cleanly without ghosting
 history_tap fetch_history(
-    float2 prev_uv,
-    float2 prev_size,
-    float2 texture_size,
-    uint2  gb_size,
-    float  expected_z,
-    float  gx,
-    float  gy,
-    float3 normal_geo,
-    float  gate_lo,
-    float  gate_hi)
+    float2      prev_uv,
+    float2      prev_size,
+    float2      texture_size,
+    ssao_gb_map gb_map,
+    float       expected_z,
+    float       gx,
+    float       gy,
+    float3      normal_geo,
+    float       gate_lo,
+    float       gate_hi)
 {
     history_tap h = (history_tap)0;
     if (any(prev_uv < 0.0f) || any(prev_uv > 1.0f))
@@ -273,23 +292,35 @@ history_tap fetch_history(
     const float4 ph4       = float4(ph_g.w,  ph_g.z,  ph_g.x,  ph_g.y);
 
     // predict each corner's depth on the local tangent plane so grazing slopes never fail the depth gate
-    const float4 dx4       = float4(-prev_frac.x, 1.0f - prev_frac.x, -prev_frac.x, 1.0f - prev_frac.x);
-    const float4 dy4       = float4(-prev_frac.y, -prev_frac.y, 1.0f - prev_frac.y, 1.0f - prev_frac.y);
-    const float4 ez4       = expected_z + gx * dx4 + gy * dy4;
-    const float4 r4        = abs(pv4 - ez4) / max(expected_z, 1e-3f);
-    const float4 depth_w4  = (1.0f - smoothstep(gate_lo.xxxx, gate_hi.xxxx, r4)) * float4(pv4 < 64999.0f);
+    const float4 dx4      = float4(-prev_frac.x, 1.0f - prev_frac.x, -prev_frac.x, 1.0f - prev_frac.x);
+    const float4 dy4      = float4(-prev_frac.y, -prev_frac.y, 1.0f - prev_frac.y, 1.0f - prev_frac.y);
+    const float4 ez4      = expected_z + gx * dx4 + gy * dy4;
+    const float4 r4       = abs(pv4 - ez4) / max(expected_z, 1e-3f);
+    const float4 depth_w4 = (1.0f - smoothstep(gate_lo.xxxx, gate_hi.xxxx, r4)) * float4(pv4 < 64999.0f);
 
-    // verify previous geometric normal on depth-valid corners to block history bleeding across 90-degree creases
-    const int2   max_prev  = int2(prev_size) - 1;
-    float4       normal_w4 = 0.0f;
-    [unroll]
-    for (uint tap = 0u; tap < 4u; ++tap)
+    if (dot(depth_w4, 1.0f.xxxx) <= 0.0f)
     {
-        if (depth_w4[tap] > 0.0f)
+        return h;
+    }
+
+    // fast-path: check previous geometric normal at the nearest corner first (1 load on ~95% of pixels);
+    // only check all 4 corners near 90-degree creases or depth discontinuities
+    const int2   max_prev    = int2(prev_size) - 1;
+    const int2   nearest_px  = clamp(int2(round(prev_px)), int2(0, 0), max_prev);
+    const float  nearest_dot = dot(ssao_previous_guide_normal(nearest_px, gb_map), normal_geo);
+    float4       normal_w4   = 1.0f.xxxx;
+    if (nearest_dot < 0.90f)
+    {
+        normal_w4 = 0.0f;
+        [unroll]
+        for (uint tap = 0u; tap < 4u; ++tap)
         {
-            int2   p      = clamp(prev_base + int2(tap & 1u, tap >> 1u), int2(0, 0), max_prev);
-            float3 prev_n = ssao_previous_guide_normal(p, prev_size, texture_size, gb_size);
-            normal_w4[tap] = smoothstep(0.60f, 0.88f, dot(prev_n, normal_geo));
+            if (depth_w4[tap] > 0.0f)
+            {
+                int2   p      = clamp(prev_base + int2(tap & 1u, tap >> 1u), int2(0, 0), max_prev);
+                float3 prev_n = ssao_previous_guide_normal(p, gb_map);
+                normal_w4[tap] = smoothstep(0.60f, 0.88f, dot(prev_n, normal_geo));
+            }
         }
     }
 
@@ -322,10 +353,11 @@ groupshared uint   gs_tile_has_geo;
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_GroupThreadID)
 {
-    const int2  out_size    = int2(ssao_active_resolution());
-    const uint2 group_base  = thread_id.xy - group_thread_id.xy;
-    const int2  tile_origin = int2(group_base) - 1;
-    const uint  tile_index  = group_thread_id.y * THREAD_GROUP_COUNT_X + group_thread_id.x;
+    const int2        out_size    = int2(ssao_active_resolution());
+    const uint2       group_base  = thread_id.xy - group_thread_id.xy;
+    const int2        tile_origin = int2(group_base) - 1;
+    const uint        tile_index  = group_thread_id.y * THREAD_GROUP_COUNT_X + group_thread_id.x;
+    const ssao_gb_map gb_map      = ssao_make_gb_map();
 
 #if !defined(API_WEBGPU)
     // pure-sky tiles skip the LDS gather and moving-occluder taps
@@ -335,7 +367,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 pixel_clamped = uint2(min(int2(thread_id.xy), out_size - 1));
-    const float depth_self    = get_depth(ssao_to_gbuffer_pixel(pixel_clamped));
+    const uint2 gb_self       = ssao_to_gbuffer_fast(pixel_clamped, gb_map);
+    const float depth_self    = get_depth(gb_self);
     if (WaveActiveAnyTrue(depth_self > 0.0f) && WaveIsFirstLane())
     {
         InterlockedOr(gs_tile_has_geo, 1u);
@@ -352,13 +385,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     }
 #else
     const uint2 pixel_clamped = uint2(min(int2(thread_id.xy), out_size - 1));
-    const float depth_self    = get_depth(ssao_to_gbuffer_pixel(pixel_clamped));
+    const uint2 gb_self       = ssao_to_gbuffer_fast(pixel_clamped, gb_map);
+    const float depth_self    = get_depth(gb_self);
 #endif
 
     for (uint i = tile_index; i < TILE_N; i += THREAD_GROUP_COUNT_X * THREAD_GROUP_COUNT_Y)
     {
         const int2   tile_pixel = clamp(tile_origin + int2(i % TILE_DIM, i / TILE_DIM), int2(0, 0), out_size - 1);
-        const uint2  gb_pixel   = ssao_to_gbuffer_pixel(uint2(tile_pixel));
+        const uint2  gb_pixel   = ssao_to_gbuffer_fast(uint2(tile_pixel), gb_map);
         const float4 tile_ao    = tex.Load(int3(tile_pixel, 0));
         g_tile_visibility[i]    = tile_ao.w;
         g_tile_bent[i]          = tile_ao.xyz;
@@ -368,9 +402,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     if (tile_index < 16u)
     {
         const int2  mover_center = min(int2(group_base) + 4, out_size - 1);
-        const float center_depth = get_depth(ssao_to_gbuffer_pixel(uint2(mover_center)));
+        const float center_depth = get_depth(ssao_to_gbuffer_fast(uint2(mover_center), gb_map));
         const float mover_depth  = center_depth > 0.0f ? center_depth : depth_self;
-        g_tile_mover[tile_index] = moving_occluder_tap(mover_center, tile_index, out_size, ssao_view_depth(mover_depth));
+        g_tile_mover[tile_index] = moving_occluder_tap(mover_center, tile_index, out_size, ssao_view_depth(mover_depth), gb_map);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -470,14 +504,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const float3 spatial_bent  = cur_wsum > 1e-4f ? bent_sum * inv_wsum : raw_bent;
 
     const float3 prev_camera      = camera_previous(uv, depth_raw);
-    const uint2  gb_pixel         = ssao_to_gbuffer_pixel(pixel);
-    const float  object_prev_z    = abs(tex_velocity[gb_pixel].w);
+    const float  object_prev_z    = abs(tex_velocity[gb_self].w);
     const bool   has_object_depth = object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U;
     const float  prev_expected_z  = has_object_depth ? min(object_prev_z, 65000.0f) : ssao_view_depth(prev_camera.z);
     const float2 velocity_matrix  = prev_camera.xy - uv;
 
     // matrix reprojection is exact for world-static surfaces; velocity buffer carries true per-object motion where they disagree
-    const float2 velocity_raw    = velocity_buffer_uv(pixel);
+    const float2 velocity_raw    = velocity_buffer_uv(gb_self);
     const float  vel_disagree_px = length((velocity_raw - velocity_matrix) * float2(out_size));
     const float  dyn_blend       = smoothstep(0.4f, 0.8f, vel_disagree_px);
     const float2 surface_vel     = lerp(velocity_matrix, velocity_raw, dyn_blend);
@@ -496,8 +529,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
     float2 texture_size;
     tex2.GetDimensions(texture_size.x, texture_size.y);
-    uint2 gb_size;
-    tex_depth.GetDimensions(gb_size.x, gb_size.y);
     const float2 prev_size = max(floor(texture_size * buffer_frame.resolution_scale_previous), float2(1.0f, 1.0f));
 
     // grazing factor adds tiny curvature slack to the plane-predicted depth gate
@@ -517,10 +548,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         const float gate_lo   = 0.008f + grazing_slack + vel_slack;
         const float gate_hi   = 0.032f + grazing_slack * 3.0f + vel_slack * 4.0f;
 
-        history_tap history = fetch_history(prev_uv, prev_size, texture_size, gb_size, prev_expected_z, gx, gy, normal_geo, gate_lo, gate_hi);
+        history_tap history = fetch_history(prev_uv, prev_size, texture_size, gb_map, prev_expected_z, gx, gy, normal_geo, gate_lo, gate_hi);
         if (mover_near > 0.0f)
         {
-            const history_tap surface_history = fetch_history(uv + surface_vel, prev_size, texture_size, gb_size, prev_expected_z, gx, gy, normal_geo, gate_lo, gate_hi);
+            const history_tap surface_history = fetch_history(uv + surface_vel, prev_size, texture_size, gb_map, prev_expected_z, gx, gy, normal_geo, gate_lo, gate_hi);
             const float       trail_margin    = surface_history.vis < history.vis ? (spatial_sigma + 0.02f) * mover_close : 0.0f;
             if (surface_history.accept > 0.0f && (history.accept <= 0.0f || abs(surface_history.vis - spatial_vis) + trail_margin < abs(history.vis - spatial_vis)))
             {
@@ -572,7 +603,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
                 int2 p = clamp(history.base + int2(tap & 1u, tap >> 1u), int2(0, 0), max_prev);
                 previous_bent += tex2.Load(int3(p, 0)).xyz * history.weights[tap];
             }
-            const float3 bent_margin = lerp(0.18f, 0.05f, aabb_strength);
+            const float bent_margin = lerp(0.18f, 0.05f, aabb_strength);
             hist_bent = clamp(previous_bent, bent_min - bent_margin, bent_max + bent_margin);
 
             blend_current = rcp(new_age);
@@ -600,19 +631,29 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
 #elif defined(SSAO_DENOISE)
 
-// variance-guided, tangent-plane edge-stopping a-trous wavelet denoiser (steps 1 -> 2 -> 4)
-// tex  = input (bent offset * visibility, visibility)
-// tex2 = meta  (view depth, age / max frames, second moment, variance)
+// variance-guided, tangent-plane edge-stopping a-trous wavelet denoiser:
+//   pass 0 (step = 1): full 3x3 cached in 10x10 LDS (1.56 loads/thread) -> cancels 1px blue noise
+//   pass 1 (step = 2): 5-tap axial cross (+/-2, 0), (0, +/-2)           -> 7x7 coverage in 4 taps
+//   pass 2 (step = 4): 5-tap diagonal (+/-3, +/-3) + bent normal resolve -> seamless 13x13 disk in 4 taps
+// tex     = input (bent offset * visibility, visibility)
+// tex2    = meta  (view depth, age / max frames, second moment, variance)
 // tex_uav = intermediate (bent offset * vis, vis) or final (bent normal, visibility)
-groupshared uint gs_denoise_has_geo;
+#define DENOISE_LDS_W (THREAD_GROUP_COUNT_X + 2)
+#define DENOISE_LDS_H (THREAD_GROUP_COUNT_Y + 2)
+#define DENOISE_LDS_N (DENOISE_LDS_W * DENOISE_LDS_H)
+groupshared float4 g_lds_ao[DENOISE_LDS_N];
+groupshared float4 g_lds_normal_depth[DENOISE_LDS_N];
+groupshared uint   gs_denoise_has_geo;
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_GroupThreadID)
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_GroupThreadID, uint3 group_id : SV_GroupID)
 {
-    const int2 out_size   = int2(ssao_active_resolution());
-    const int2 max_coord  = out_size - 1;
-    const uint thread_idx = group_thread_id.y * THREAD_GROUP_COUNT_X + group_thread_id.x;
-    const bool is_final   = pass_bool(pass_ssao::final_pass);
+    const int2        out_size   = int2(ssao_active_resolution());
+    const int2        max_coord  = out_size - 1;
+    const uint        thread_idx = group_thread_id.y * THREAD_GROUP_COUNT_X + group_thread_id.x;
+    const int         step       = max(int(pass_uint(pass_ssao::step_size)), 1);
+    const bool        is_final   = pass_bool(pass_ssao::final_pass);
+    const ssao_gb_map gb_map     = ssao_make_gb_map();
 
 #if !defined(API_WEBGPU)
     if (thread_idx == 0u)
@@ -642,26 +683,39 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const bool   is_geo_self = meta_self.r < 64999.0f;
 #endif
 
+    // pass 0 (step == 1) caches the 10x10 neighborhood in LDS (1.56 loads/thread vs 9 loads/thread)
+    if (step == 1)
+    {
+        const int2 tile_origin = int2(group_id.xy) * int2(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y) - 1;
+        for (uint i = thread_idx; i < DENOISE_LDS_N; i += THREAD_GROUP_COUNT_X * THREAD_GROUP_COUNT_Y)
+        {
+            const int2 scoord      = clamp(tile_origin + int2(i % DENOISE_LDS_W, i / DENOISE_LDS_W), int2(0, 0), max_coord);
+            g_lds_ao[i]            = tex.Load(int3(scoord, 0));
+            g_lds_normal_depth[i]  = float4(ssao_guide_normal(ssao_to_gbuffer_fast(uint2(scoord), gb_map)), tex2.Load(int3(scoord, 0)).r);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
     const int2 c = int2(thread_id.xy);
     if (any(c > max_coord))
     {
         return;
     }
 
-    const uint2 gb_c = ssao_to_gbuffer_pixel(uint2(c));
+    const uint2 gb_c = ssao_to_gbuffer_fast(uint2(c), gb_map);
     if (!is_geo_self)
     {
         tex_uav[c] = is_final ? float4(get_normal(gb_c), 1.0f) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
     }
 
-    const int    step       = max(int(pass_uint(pass_ssao::step_size)), 1);
-    const float4 ao_c       = tex.Load(int3(c, 0));
-    const float  z_c        = meta_self.r;
-    const float  age_norm   = meta_self.g;
-    const float  var_c      = meta_self.a;
-    const float3 n_geo_c    = ssao_guide_normal(gb_c);
-    const float3 nv_c       = normalize(mul(float4(n_geo_c, 0.0f), get_view()).xyz);
+    const int    lds_center_idx = (int(group_thread_id.y) + 1) * DENOISE_LDS_W + (int(group_thread_id.x) + 1);
+    const float4 ao_c           = step == 1 ? g_lds_ao[lds_center_idx] : tex.Load(int3(c, 0));
+    const float  z_c            = meta_self.r;
+    const float  age_norm       = meta_self.g;
+    const float  var_c          = meta_self.a;
+    const float3 n_geo_c        = step == 1 ? g_lds_normal_depth[lds_center_idx].xyz : ssao_guide_normal(gb_c);
+    const float3 nv_c           = normalize(mul(float4(n_geo_c, 0.0f), get_view()).xyz);
 
     const float2 inv_size   = 1.0f / float2(out_size);
     const float4 unproj     = ssao_unproject_terms();
@@ -671,63 +725,100 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     // adaptive plane-distance tolerance scales with world pixel footprint * wavelet step, immune to grazing slopes
     const float noisy           = saturate(1.0f - age_norm);
     const float pixel_world     = z_c * abs(unproj.y) * inv_size.y;
-    const float sigma_plane     = max(pixel_world * float(step) * 2.5f, 0.012f * z_c);
+    const float effective_step  = step == 4 ? 3.5f : float(step);
+    const float sigma_plane     = max(pixel_world * effective_step * 2.5f, 0.012f * z_c);
     const float inv_sigma_plane = rcp(max(sigma_plane, 1e-4f));
 
     // geometric normal stopping stays razor-sharp across 90-degree corners while passing smoothly over curved vaults/columns
     const float sigma_n         = lerp(16.0f, 9.0f, noisy);
 
     // variance-guided visibility stopping: averages aggressively in noisy/disoccluded regions, preserves crisp settled crevices
-    const float step_decay      = step == 1 ? 1.0f : (step == 2 ? 0.75f : 0.55f);
+    const float step_decay      = step == 1 ? 1.0f : (step == 2 ? 0.80f : 0.60f);
     const float sigma_v         = sqrt(max(var_c, 1e-6f));
     const float phi_v           = lerp(2.6f, 5.0f, noisy) * step_decay;
     const float vis_floor       = lerp(0.045f, 0.14f, noisy) * step_decay;
     const float inv_phi_v       = rcp(max(phi_v * sigma_v + vis_floor, 1e-4f));
 
-    // soften center weight on young/high-variance pixels so step 1-4 average out fresh-frame grain immediately
-    const float center_w        = lerp(3.5f, 1.5f, saturate(noisy + sigma_v * 2.0f));
+    const float center_w        = step == 1
+        ? lerp(3.5f, 1.5f, saturate(noisy + sigma_v * 2.0f))
+        : lerp(2.5f, 1.2f, saturate(noisy + sigma_v * 2.0f));
     float4      sum             = ao_c * center_w;
     float       wsum            = center_w;
 
-    static const int2 offsets8[8] =
+    if (step == 1)
     {
-        int2(-1, -1), int2(0, -1), int2(1, -1),
-        int2(-1,  0),              int2(1,  0),
-        int2(-1,  1), int2(0,  1), int2(1,  1)
-    };
-    static const float weights8[8] =
-    {
-        1.0f, 2.0f, 1.0f,
-        2.0f,       2.0f,
-        1.0f, 2.0f, 1.0f
-    };
-
-    [unroll]
-    for (int j = 0; j < 8; ++j)
-    {
-        const int2  q   = clamp(c + offsets8[j] * step, int2(0, 0), max_coord);
-        const float z_q = tex2.Load(int3(q, 0)).r;
-        if (z_q >= 64999.0f)
+        static const int2 offsets8[8] =
         {
-            continue;
+            int2(-1, -1), int2(0, -1), int2(1, -1),
+            int2(-1,  0),              int2(1,  0),
+            int2(-1,  1), int2(0,  1), int2(1,  1)
+        };
+        static const float weights8[8] =
+        {
+            1.0f, 2.0f, 1.0f,
+            2.0f,       2.0f,
+            1.0f, 2.0f, 1.0f
+        };
+
+        const int2 lds_c = int2(group_thread_id.xy) + 1;
+        [unroll]
+        for (int j = 0; j < 8; ++j)
+        {
+            const int2   off     = offsets8[j];
+            const int    p_idx   = (lds_c.y + off.y) * DENOISE_LDS_W + (lds_c.x + off.x);
+            const float4 n_z     = g_lds_normal_depth[p_idx];
+            if (n_z.w >= 64999.0f)
+            {
+                continue;
+            }
+
+            const float4 ao_q    = g_lds_ao[p_idx];
+            const int2   q       = clamp(c + off, int2(0, 0), max_coord);
+            const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
+            const float3 pos_v_q = ssao_view_position(uv_q, n_z.w, unproj);
+            const float  plane_d = abs(dot(pos_v_q - pos_v_c, nv_c));
+
+            const float  e_z     = plane_d * inv_sigma_plane;
+            const float  e_n     = sigma_n * (1.0f - saturate(dot(n_z.xyz, n_geo_c)));
+            const float  e_v     = abs(ao_q.w - ao_c.w) * inv_phi_v;
+            const float  w       = weights8[j] * exp2(-(e_z * e_z * 1.442695f + e_n + e_v));
+            sum  += ao_q * w;
+            wsum += w;
         }
+    }
+    else
+    {
+        // pass 1 (step == 2): 4 axial taps (+/-2, 0), (0, +/-2)
+        // pass 2 (step == 4): 4 diagonal taps (+/-3, +/-3) -> combined with pass 0+1 covers a full 13x13 disk seamlessly
+        static const int2 offsets_axial[4]    = { int2(-2,  0), int2(2,  0), int2( 0, -2), int2(0, 2) };
+        static const int2 offsets_diagonal[4] = { int2(-3, -3), int2(3, -3), int2(-3,  3), int2(3, 3) };
+        const float tap_weight                = step == 2 ? 2.0f : 1.5f;
 
-        const float4 ao_q    = tex.Load(int3(q, 0));
-        const float3 n_geo_q = ssao_guide_normal(ssao_to_gbuffer_pixel(uint2(q)));
+        [unroll]
+        for (int j = 0; j < 4; ++j)
+        {
+            const int2  off = step == 2 ? offsets_axial[j] : offsets_diagonal[j];
+            const int2  q   = clamp(c + off, int2(0, 0), max_coord);
+            const float z_q = tex2.Load(int3(q, 0)).r;
+            if (z_q >= 64999.0f)
+            {
+                continue;
+            }
 
-        // exact 3d tangent-plane distance in view space (2 FMAs + dot), zero depth-rejection artifacts on steep slopes
-        const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
-        const float3 pos_v_q = ssao_view_position(uv_q, z_q, unproj);
-        const float  plane_d = abs(dot(pos_v_q - pos_v_c, nv_c));
+            const float4 ao_q    = tex.Load(int3(q, 0));
+            const float3 n_geo_q = ssao_guide_normal(ssao_to_gbuffer_fast(uint2(q), gb_map));
 
-        const float  e_z     = plane_d * inv_sigma_plane;
-        const float  e_n     = sigma_n * (1.0f - saturate(dot(n_geo_q, n_geo_c)));
-        const float  e_v     = abs(ao_q.w - ao_c.w) * inv_phi_v;
+            const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
+            const float3 pos_v_q = ssao_view_position(uv_q, z_q, unproj);
+            const float  plane_d = abs(dot(pos_v_q - pos_v_c, nv_c));
 
-        // single exp2 combines gaussian plane-distance, exponential normal, and variance-guided visibility stopping
-        const float  w       = weights8[j] * exp2(-(e_z * e_z * 1.442695f + e_n + e_v));
-        sum  += ao_q * w;
-        wsum += w;
+            const float  e_z     = plane_d * inv_sigma_plane;
+            const float  e_n     = sigma_n * (1.0f - saturate(dot(n_geo_q, n_geo_c)));
+            const float  e_v     = abs(ao_q.w - ao_c.w) * inv_phi_v;
+            const float  w       = tap_weight * exp2(-(e_z * e_z * 1.442695f + e_n + e_v));
+            sum  += ao_q * w;
+            wsum += w;
+        }
     }
 
     const float4 filtered = sum / max(wsum, 1e-4f);

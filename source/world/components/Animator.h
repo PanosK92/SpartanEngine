@@ -434,12 +434,14 @@ namespace spartan
         HandAttach m_hand_l;
         HandAttach m_hand_r;
         std::string m_current_clip;
+        std::string m_initial_clip;
         int32_t m_clip_index = -1;
         float m_time              = 0.0f;
         float m_blend_duration    = 0.2f;
         float m_speed             = 1.0f;
         bool m_playing            = false;
         bool m_loop               = true;
+        bool m_edit_pose_applied  = false;
         bool m_bind_captured = false;
         bool m_bone_entities_enabled = true;
         bool m_joints_resolved = false;

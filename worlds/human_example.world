@@ -1,14 +1,31 @@
 <?xml version="1.0"?>
 <World name="human_example" description="A real-time MetaHuman in a dark studio, showcasing Christensen-Burley subsurface scattering, 4K micro-pore skin, Marschner hair, and living eyes.">
  <OwnedResources>
+  <Resource file="materials/courtyard_brass_inlay.xml" />
+  <Resource file="materials/courtyard_limestone_block.xml" />
+  <Resource file="materials/courtyard_slate_track.xml" />
+  <Resource file="materials/courtyard_travertine.xml" />
+  <Resource file="materials/courtyard_walnut_wood.xml" />
   <Resource file="materials/material_ground.xml" />
-  <Resource file="materials/outdoor_metal_mat.xml" />
-  <Resource file="materials/outdoor_stone_mat.xml" />
-  <Resource file="materials/outdoor_terrace_mat.xml" />
   <Resource file="materials/pedestal_black.xml" />
   <Resource file="materials/studio_charcoal.xml" />
   <Resource file="materials/studio_cyclorama_mat.xml" />
   <Resource file="meshes/studio_cyclorama_mesh.mesh" />
+  <Resource file="textures/courtyard_brass_inlay_2.texture" />
+  <Resource file="textures/courtyard_brass_inlay_2_normal.texture" />
+  <Resource file="textures/courtyard_brass_inlay_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/courtyard_limestone_block_2.texture" />
+  <Resource file="textures/courtyard_limestone_block_2_normal.texture" />
+  <Resource file="textures/courtyard_limestone_block_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/courtyard_slate_track_2.texture" />
+  <Resource file="textures/courtyard_slate_track_2_normal.texture" />
+  <Resource file="textures/courtyard_slate_track_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/courtyard_travertine_2.texture" />
+  <Resource file="textures/courtyard_travertine_2_normal.texture" />
+  <Resource file="textures/courtyard_travertine_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/courtyard_walnut_wood.texture" />
+  <Resource file="textures/courtyard_walnut_wood_normal.texture" />
+  <Resource file="textures/courtyard_walnut_wood_packed_slot0.tex_packed.texture" />
   <Resource file="textures/material_ground_packed_slot0.tex_packed.texture" />
  </OwnedResources>
  <Environment utc_days="9664.5" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="-0" wind_y="0" wind_z="-0" puddliness="0" rain="0" cloud_coverage="0.25" />
@@ -28,12 +45,12 @@
  <Entities>
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="-0.0205791 0.876472 1.22695" rotation="0 -0.992115 0 0.125333" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="-0.0166872 0.913528 -0.0177577" rotation="-0.0119987 0.125324 -0.00151579 -0.992042" scale="1 1 1">
-    <camera flags="0" preset="0" exposure_mode="0" auto_exposure_adaptation_speed="6" auto_exposure_compensation="0" aperture="2.4000001" shutter_speed="0.00101999997" iso="400" fov_horizontal="0.52359879" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0.0628933 0.873528 -0.327704" rotation="-0.00635931 0.12533 -0.000803366 -0.992094" scale="1 1 1">
+    <camera flags="0" preset="0" exposure_mode="0" auto_exposure_adaptation_speed="4.5" auto_exposure_compensation="0" aperture="4.5" shutter_speed="0.00426756218" iso="400" fov_horizontal="0.418879032" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="false" position="0 2 0" rotation="-0.0401059 -0.959192 -0.215762 0.178295" scale="1 1 1">
-   <light flags="3" light_type="0" color_r="0.760870039" color_g="1.00591183" color_b="1.64558065" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="1" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
+   <light flags="3" light_type="0" color_r="0.760870039" color_g="1.00591183" color_b="1.64558065" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="4" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -61,50 +78,753 @@
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pedestal_black" material_path="project/human_example_resources/materials/pedestal_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
-  <Entity name="light_key_softbox" id="11045378371802866757" active="true" position="-0.92 2.12 1.02" rotation="0.0494674 0.924511 -0.128702 0.355342" scale="1 1 1">
-   <light flags="1" light_type="3" color_r="1.09881485" color_g="0.982774794" color_b="0.879659474" temperature="5800" intensity="8" intensity_photometric="32000" range="8" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
+  <Entity name="light_key_softbox" id="11045378371802866757" active="true" position="-0.96 2.08 1.12" rotation="0.0403209 0.93153 -0.108998 0.344595" scale="1 1 1">
+   <light flags="1" light_type="3" color_r="1.14414608" color_g="0.973521233" color_b="0.83784169" temperature="5500" intensity="8" intensity_photometric="38000" range="8" angle="0.52359879" preset="5" area_width="1.85000002" area_height="1.64999998" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
   </Entity>
-  <Entity name="light_fill" id="11045479156147042128" active="true" position="1.28 1.62 1.12" rotation="-0.0133414 -0.910158 -0.0294013 0.413001" scale="1 1 1">
-   <light flags="0" light_type="3" color_r="1.00157821" color_g="1.00157821" color_b="0.979718745" temperature="6600" intensity="8" intensity_photometric="4800" range="8" angle="0.52359879" preset="5" area_width="1.39999998" area_height="1" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
+  <Entity name="light_fill" id="11045479156147042128" active="true" position="1.24 1.48 1.24" rotation="-0.0270728 -0.921565 -0.0653596 0.381725" scale="1 1 1">
+   <light flags="0" light_type="3" color_r="1.0710448" color_g="0.988405883" color_b="0.905650556" temperature="6000" intensity="8" intensity_photometric="8200" range="8" angle="0.52359879" preset="5" area_width="2" area_height="1.35000002" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
   </Entity>
-  <Entity name="light_rim_right" id="11045722931907212058" active="true" position="0.62 2.02 -1.1" rotation="0.108948 -0.252203 0.0285893 0.961096" scale="1 1 1">
-   <light flags="1" light_type="3" color_r="1.00889552" color_g="1.00090468" color_b="0.964844942" temperature="6500" intensity="8" intensity_photometric="44000" range="6" angle="0.52359879" preset="5" area_width="0.449999988" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
+  <Entity name="light_rim_right" id="11045722931907212058" active="true" position="0.66 2.04 -1.08" rotation="0.115331 -0.268898 0.0324501 0.955688" scale="1 1 1">
+   <light flags="1" light_type="3" color_r="1.02057099" color_g="0.998567522" color_b="0.953616321" temperature="6400" intensity="8" intensity_photometric="48000" range="6" angle="0.52359879" preset="5" area_width="0.550000012" area_height="1.14999998" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
   </Entity>
-  <Entity name="light_rim_left" id="11045706398884217816" active="true" position="-0.82 2.04 -1" rotation="0.110513 0.334372 -0.0395169 0.935105" scale="1 1 1">
-   <light flags="1" light_type="3" color_r="1.02057099" color_g="0.998567522" color_b="0.953616321" temperature="6400" intensity="8" intensity_photometric="28000" range="6" angle="0.52359879" preset="5" area_width="0.449999988" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
+  <Entity name="light_rim_left" id="11045706398884217816" active="true" position="-0.84 2.04 -1.02" rotation="0.108211 0.335451 -0.0388225 0.935016" scale="1 1 1">
+   <light flags="1" light_type="3" color_r="1.05782413" color_g="0.991076648" color_b="0.918123841" temperature="6100" intensity="8" intensity_photometric="30000" range="6" angle="0.52359879" preset="5" area_width="0.550000012" area_height="1.14999998" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
   </Entity>
-  <Entity name="light_backdrop" id="16968760922103838509" active="true" position="0 1.45 -1.25" rotation="0 0.990405 0.138198 0" scale="1 1 1">
-   <light flags="0" light_type="2" color_r="1.04501748" color_g="0.993657589" color_b="0.930267513" temperature="6200" intensity="8" intensity_photometric="18000" range="6" angle="1.30899692" preset="5" area_width="1" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
+  <Entity name="light_backdrop" id="16968760922103838509" active="true" position="0 1.48 -1.25" rotation="0 0.991831 0.127556 0" scale="1 1 1">
+   <light flags="0" light_type="2" color_r="1.04501748" color_g="0.993657589" color_b="0.930267513" temperature="6200" intensity="8" intensity_photometric="20000" range="6" angle="1.30899692" preset="5" area_width="1" area_height="1" draw_distance="70" distance_shadows="50" distance_volumetric="32" />
   </Entity>
   <Entity name="builder" id="14249157585201287771" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-   <script file_path="project/human_example_resources/scripts/human_example.lua" Tick="" Initialize="" />
+   <script file_path="project/human_example_resources/scripts/human_example.lua" Initialize="" Stop="" Start="" Tick="" />
   </Entity>
   <Entity name="studio_cyclorama" id="11765840163065745532" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <render mesh_name="studio_cyclorama_mesh" mesh_path="project/human_example_resources/meshes/studio_cyclorama_mesh.mesh" sub_mesh_index="0" material_name="studio_cyclorama_mat" material_path="project/human_example_resources/materials/studio_cyclorama_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
-  <Entity name="outdoor_terrace_floor" id="9996790114835837762" active="false" position="0 -0.03 -1.6" rotation="0 0 0 1" scale="18 0.3 12">
-   <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="outdoor_terrace_mat" material_path="project/human_example_resources/materials/outdoor_terrace_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-  </Entity>
-  <Entity name="outdoor_parapet" id="9998341842124634528" active="false" position="0 0.56 -4.4" rotation="0 0 0 1" scale="16 0.88 0.34">
-   <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-  </Entity>
-  <Entity name="outdoor_handrail" id="9998529452943913893" active="false" position="0 1.12 -4.4" rotation="0 0 0 1" scale="16 0.055 0.07">
-   <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="outdoor_metal_mat" material_path="project/human_example_resources/materials/outdoor_metal_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-  </Entity>
-  <Entity name="outdoor_pillar_l1" id="9998463832012004442" active="false" position="-3.4 2.35 -9.8" rotation="0 0 0 1" scale="0.52 4.5 0.52">
-   <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-  </Entity>
-  <Entity name="outdoor_pillar_r1" id="9998469516090300263" active="false" position="3.4 2.35 -9.8" rotation="0 0 0 1" scale="0.52 4.5 0.52">
-   <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-  </Entity>
-  <Entity name="outdoor_pillar_l2" id="9999095624201789796" active="false" position="-5.8 2.35 -14.8" rotation="0 0 0 1" scale="0.58 4.5 0.58">
-   <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-  </Entity>
-  <Entity name="outdoor_pillar_r2" id="9998998337914835607" active="false" position="5.8 2.35 -14.8" rotation="0 0 0 1" scale="0.58 4.5 0.58">
-   <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-  </Entity>
-  <Entity name="outdoor_arch_beam" id="9998601439017110809" active="false" position="0 4.55 -9.8" rotation="0 0 0 1" scale="7.8 0.36 0.58">
-   <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="outdoor_stone_mat" material_path="project/human_example_resources/materials/outdoor_stone_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+  <Entity name="outdoor_courtyard" id="8488554652898449650" active="false" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="courtyard_floor" id="9601581725041528053" active="true" position="0 -0.03 2" rotation="0 0 0 1" scale="28 0.3 32">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_travertine" material_path="project/human_example_resources/materials/courtyard_travertine.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_1" id="9558381057084045202" active="true" position="5.8 0.21 1.225" rotation="0 0 0 1" scale="3.2 0.18 0.45">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_2" id="9509728743379635666" active="true" position="5.8 0.3 1.675" rotation="0 0 0 1" scale="3.2 0.36 0.45">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_3" id="9509407691648664251" active="true" position="5.8 0.39 2.125" rotation="0 0 0 1" scale="3.2 0.54 0.45">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_4" id="9507447521795212146" active="true" position="5.8 0.48 2.575" rotation="0 0 0 1" scale="3.2 0.72 0.45">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_5" id="9507190751440195401" active="true" position="5.8 0.57 3.025" rotation="0 0 0 1" scale="3.2 0.9 0.45">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_6" id="9507210020497242765" active="true" position="5.8 0.66 3.475" rotation="0 0 0 1" scale="3.2 1.08 0.45">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony" id="9508421532586902469" active="true" position="7.8 0.66 6.2" rotation="0 0 0 1" scale="7.2 1.08 5">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_travertine" material_path="project/human_example_resources/materials/courtyard_travertine.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_ramp" id="9507746823794659639" active="true" position="9.5 0.542 1.024" rotation="-0.0985382 0 0 0.995133" scale="3 0.24 5.51">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_ramp_base_fill" id="9500805530906303747" active="true" position="9.5 0.34 2.6" rotation="0 0 0 1" scale="2.96 0.44 2.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_ramp_pier_upper" id="9500695969546218117" active="true" position="9.5 0.52 3.1" rotation="0 0 0 1" scale="2.94 0.8 1.15">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony_wall_back" id="9500168229135388005" active="true" position="7.8 1.56 8.55" rotation="0 0 0 1" scale="7.2 0.72 0.3">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony_wall_right" id="9500617619379751433" active="true" position="11.25 1.56 6.2" rotation="0 0 0 1" scale="0.3 0.72 5">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony_rail_back" id="9500582415413206372" active="true" position="7.8 2.08 8.55" rotation="0 0 0 1" scale="7.2 0.055 0.065">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony_rail_right" id="9455478911302325715" active="true" position="11.25 2.08 6.2" rotation="0 0 0 1" scale="0.065 0.055 5">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_plinth_low" id="9455388016667322833" active="true" position="-5.5 0.25 2.5" rotation="0 0 0 1" scale="2.2 0.26 2.2">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_plinth_mid" id="9455120198785763905" active="true" position="-5.5 0.33 5.4" rotation="0 0 0 1" scale="2.2 0.42 2.2">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_plinth_high" id="9458761331433196234" active="true" position="-5.5 0.52 8.6" rotation="0 0 0 1" scale="2.6 0.8 2.6">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_paver_1" id="9459241482747926495" active="true" position="-8.8 0.165 -0.5" rotation="0 0 0 1" scale="1.2 0.09 1">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_slate_track" material_path="project/human_example_resources/materials/courtyard_slate_track.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_paver_2" id="9401916488850394101" active="true" position="-8.2 0.21 0.55" rotation="0 0 0 1" scale="1.2 0.18 1">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_paver_3" id="9401606430189148510" active="true" position="-8.8 0.24 1.6" rotation="0 0 0 1" scale="1.2 0.24 1">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_slate_track" material_path="project/human_example_resources/materials/courtyard_slate_track.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_paver_4" id="9402398805326109744" active="true" position="-8.2 0.19 2.65" rotation="0 0 0 1" scale="1.2 0.14 1">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_paver_5" id="9402332495851671196" active="true" position="-8.8 0.23 3.7" rotation="0 0 0 1" scale="1.2 0.22 1">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_slate_track" material_path="project/human_example_resources/materials/courtyard_slate_track.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_paver_6" id="9402583077551712324" active="true" position="-8.2 0.175 4.75" rotation="0 0 0 1" scale="1.2 0.11 1">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_paver_7" id="9395004723558155280" active="true" position="-8.8 0.215 5.8" rotation="0 0 0 1" scale="1.2 0.19 1">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_slate_track" material_path="project/human_example_resources/materials/courtyard_slate_track.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_paver_8" id="9394881150584349755" active="true" position="-8.2 0.165 6.85" rotation="0 0 0 1" scale="1.2 0.09 1">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_parapet_north" id="9394572419872904111" active="true" position="0 0.56 -13.7" rotation="0 0 0 1" scale="28 0.88 0.4">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_parapet_south" id="9395445201106410278" active="true" position="0 0.56 17.7" rotation="0 0 0 1" scale="28 0.88 0.4">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_parapet_west" id="9395670379093398512" active="true" position="-13.8 0.56 2" rotation="0 0 0 1" scale="0.4 0.88 31.8">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_parapet_east" id="9395150508548090772" active="true" position="13.8 0.56 2" rotation="0 0 0 1" scale="0.4 0.88 31.8">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_north" id="9395193175518571509" active="true" position="0 1.16 -13.7" rotation="0 0 0 1" scale="28 0.055 0.07">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_south" id="9393592078178362007" active="true" position="0 1.16 17.7" rotation="0 0 0 1" scale="28 0.055 0.07">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_west" id="9393467129354651359" active="true" position="-13.8 1.16 2" rotation="0 0 0 1" scale="0.07 0.055 31.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_east" id="9393303450262011966" active="true" position="13.8 1.16 2" rotation="0 0 0 1" scale="0.07 0.055 31.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_col_l1" id="9393258998966788857" active="true" position="-4.2 2.42 -9.2" rotation="0 0 0 1" scale="0.54 4.6 0.54">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_col_r1" id="9394401658431468182" active="true" position="4.2 2.42 -9.2" rotation="0 0 0 1" scale="0.54 4.6 0.54">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_col_l2" id="9394278106522288332" active="true" position="-8.4 2.42 -9.2" rotation="0 0 0 1" scale="0.54 4.6 0.54">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_col_r2" id="9393903795897551664" active="true" position="8.4 2.42 -9.2" rotation="0 0 0 1" scale="0.54 4.6 0.54">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_colonnade_beam" id="9397846243685625220" active="true" position="0 4.82 -9.2" rotation="0 0 0 1" scale="18.2 0.44 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony_post_1" id="9397737336265220236" active="true" position="4.35 1.98 8.55" rotation="0 0 0 1" scale="0.05 0.2 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony_post_2" id="9397693087899305528" active="true" position="7.8 1.98 8.55" rotation="0 0 0 1" scale="0.05 0.2 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony_post_3" id="9397132393461656735" active="true" position="11.25 1.98 8.55" rotation="0 0 0 1" scale="0.05 0.2 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_balcony_post_4" id="9397423092050434373" active="true" position="11.25 1.98 3.85" rotation="0 0 0 1" scale="0.05 0.2 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_post_n1" id="9398299067590936000" active="true" position="-8 1.08 -13.7" rotation="0 0 0 1" scale="0.05 0.18 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_post_n2" id="9398686375471814973" active="true" position="0 1.08 -13.7" rotation="0 0 0 1" scale="0.05 0.18 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_post_n3" id="9398666764030758004" active="true" position="8 1.08 -13.7" rotation="0 0 0 1" scale="0.05 0.18 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_post_w1" id="9398093120156004574" active="true" position="-13.8 1.08 -4" rotation="0 0 0 1" scale="0.05 0.18 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_post_w2" id="9398113655333727861" active="true" position="-13.8 1.08 8" rotation="0 0 0 1" scale="0.05 0.18 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_post_e1" id="9398418063307235952" active="true" position="13.8 1.08 -4" rotation="0 0 0 1" scale="0.05 0.18 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_rail_post_e2" id="9397977368504692722" active="true" position="13.8 1.08 8" rotation="0 0 0 1" scale="0.05 0.18 0.05">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_door_hinge" id="9328437021333518721" active="true" position="-0.52 0.12 12.6" rotation="0 0 0 1" scale="1 1 1">
+    <Entity name="sculpt_door_mesh" id="6477250930919757966" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 0.94 1">
+     <Entity name="brass_inlay_b" id="6477235965526874872" active="true" position="0.911 1.23 0.029" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="0" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="brass_inlay_f" id="6477294912894894875" active="true" position="0.911 1.23 -0.029" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="1" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="door_core" id="6477299429424023452" active="true" position="0.52 1.19 -0" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="2" material_name="prop_walnut_dk" material_path="project/human_example_resources/meshes/prop_walnut_dk.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="hinge_barrel_0" id="6477238062472547080" active="true" position="0 0.34 -0.0252" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="3" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="hinge_barrel_1" id="6477023235879313414" active="true" position="0 1.19 -0.0252" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="4" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="hinge_barrel_2" id="6477028350195884463" active="true" position="0 2.04 -0.0252" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="5" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="keyhole_b" id="6477036703724242825" active="true" position="0.92 0.915 0.033" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="6" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="keyhole_f" id="6477021106505258246" active="true" position="0.92 0.915 -0.033" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="7" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="kickplate_b" id="6477090155869126584" active="true" position="0.52 0.095 0.03" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="8" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="kickplate_f" id="6477083919593417520" active="true" position="0.52 0.095 -0.03" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="9" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="panel_lower" id="6477084523146502706" active="true" position="0.52 0.58 -0" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="10" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="panel_upper" id="6477081478026658636" active="true" position="0.52 1.65 -0" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="11" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="rail_bottom" id="6477065621026562120" active="true" position="0.52 0.12 -0" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="12" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="rail_mid" id="6477082012715112261" active="true" position="0.52 0.99 -0" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="13" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="rail_top" id="6477059093926599299" active="true" position="0.52 2.31 -0" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="14" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="rosette_b" id="6477069704307166775" active="true" position="0.92 1 0.033" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="15" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="rosette_f" id="6477069102118805360" active="true" position="0.92 1 -0.033" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="16" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="stile_hinge" id="6476649768820777122" active="true" position="0.0675 1.19 -0" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="17" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="stile_latch" id="6476635589009512601" active="true" position="0.9725 1.19 -0" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="pavilion_door" mesh_path="project/human_example_resources/meshes/pavilion_door.glb" sub_mesh_index="18" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+    </Entity>
+    <Entity name="courtyard_door_lever_front" id="6575186604611340950" active="true" position="0.92 0.94 -0.028" rotation="0 0 0 1" scale="1 1 1">
+     <Entity name="lever_collar" id="6575238231144055778" active="true" position="0 0 -0.028" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="door_lever_handle" mesh_path="project/human_example_resources/meshes/door_lever_handle.glb" sub_mesh_index="0" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="lever_elbow" id="6575232166055412662" active="true" position="0 0 -0.056" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="door_lever_handle" mesh_path="project/human_example_resources/meshes/door_lever_handle.glb" sub_mesh_index="1" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="lever_grip" id="6575245233244564615" active="true" position="-0.068 0 -0.06" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="door_lever_handle" mesh_path="project/human_example_resources/meshes/door_lever_handle.glb" sub_mesh_index="2" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+    </Entity>
+    <Entity name="courtyard_door_panel" id="6512685105768691965" active="true" position="0.52 1.11 0" rotation="0 0 0 1" scale="1.02 2.2 0.06">
+     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    </Entity>
+    <Entity name="courtyard_door_lever_back" id="16331239551681700852" active="true" position="0.92 0.94 0.028" rotation="1 -0 -0 -6.22985e-08" scale="1 1 1">
+     <Entity name="lever_collar" id="16331511640478870448" active="true" position="0 0 -0.028" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="door_lever_handle" mesh_path="project/human_example_resources/meshes/door_lever_handle.glb" sub_mesh_index="0" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="lever_elbow" id="16331548775243902364" active="true" position="0 0 -0.056" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="door_lever_handle" mesh_path="project/human_example_resources/meshes/door_lever_handle.glb" sub_mesh_index="1" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+     <Entity name="lever_grip" id="16331496453628069155" active="true" position="-0.068 0 -0.06" rotation="0 0 0 1" scale="1 1 1">
+      <render mesh_name="door_lever_handle" mesh_path="project/human_example_resources/meshes/door_lever_handle.glb" sub_mesh_index="2" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     </Entity>
+    </Entity>
+   </Entity>
+   <Entity name="courtyard_stride_track" id="14471493776094771244" active="true" position="0 0.123 2.5" rotation="0 0 0 1" scale="3.4 0.008 20">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_slate_track" material_path="project/human_example_resources/materials/courtyard_slate_track.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_track_edge_l" id="14471463667387432229" active="true" position="-1.72 0.124 2.5" rotation="0 0 0 1" scale="0.05 0.008 20">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_track_edge_r" id="14471238307171746882" active="true" position="1.72 0.124 2.5" rotation="0 0 0 1" scale="0.05 0.008 20">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_m6_l" id="14472052742573790068" active="true" position="-1.45 0.126 -6" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_m6_r" id="14472526251570450809" active="true" position="1.45 0.126 -6" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_m4_l" id="14472596024458554138" active="true" position="-1.45 0.126 -4" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_m4_r" id="14472030049138361906" active="true" position="1.45 0.126 -4" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_m2_l" id="14472305363669694656" active="true" position="-1.45 0.126 -2" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_m2_r" id="14470146523934674270" active="true" position="1.45 0.126 -2" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_0_l" id="14470558961864381417" active="true" position="-1.45 0.126 0" rotation="0 0 0 1" scale="0.42 0.008 0.075">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_0_r" id="14470021402011205402" active="true" position="1.45 0.126 0" rotation="0 0 0 1" scale="0.42 0.008 0.075">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_2_l" id="14469789569905490974" active="true" position="-1.45 0.126 2" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_2_r" id="14469873059690546292" active="true" position="1.45 0.126 2" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_4_l" id="14470712520077713839" active="true" position="-1.45 0.126 4" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_4_r" id="14471076278944581541" active="true" position="1.45 0.126 4" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_6_l" id="14471189221927595975" active="true" position="-1.45 0.126 6" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_6_r" id="14470622153554901454" active="true" position="1.45 0.126 6" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_8_l" id="14470881858291251223" active="true" position="-1.45 0.126 8" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_8_r" id="14470847597010985633" active="true" position="1.45 0.126 8" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_10_l" id="14463059802867394228" active="true" position="-1.45 0.126 10" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_mark_10_r" id="14463467654297431815" active="true" position="1.45 0.126 10" rotation="0 0 0 1" scale="0.42 0.008 0.055">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_nosing_1" id="14463096891343577450" active="true" position="5.8 0.3 1.02" rotation="0 0 0 1" scale="3.2 0.014 0.045">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_nosing_2" id="14463521339207902474" active="true" position="5.8 0.48 1.47" rotation="0 0 0 1" scale="3.2 0.014 0.045">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_nosing_3" id="14462847215241342853" active="true" position="5.8 0.66 1.92" rotation="0 0 0 1" scale="3.2 0.014 0.045">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_nosing_4" id="14462975043443452411" active="true" position="5.8 0.84 2.37" rotation="0 0 0 1" scale="3.2 0.014 0.045">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_nosing_5" id="14463027020454358322" active="true" position="5.8 1.02 2.82" rotation="0 0 0 1" scale="3.2 0.014 0.045">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="courtyard_step_nosing_6" id="14462867267935455931" active="true" position="5.8 1.2 3.27" rotation="0 0 0 1" scale="3.2 0.014 0.045">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_brass_inlay" material_path="project/human_example_resources/materials/courtyard_brass_inlay.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_wall_front_l" id="14464016400323448186" active="true" position="-2.2 1.67 12.6" rotation="0 0 0 1" scale="3.2 3.1 0.28">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_wall_front_r" id="14464077757188989256" active="true" position="2.2 1.67 12.6" rotation="0 0 0 1" scale="3.2 3.1 0.28">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_lintel" id="14463408558049884435" active="true" position="0 2.795 12.6" rotation="0 0 0 1" scale="1.2 0.85 0.28">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_jamb_l" id="14463858473076644242" active="true" position="-0.57 1.24 12.6" rotation="0 0 0 1" scale="0.08 2.26 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_walnut_wood" material_path="project/human_example_resources/materials/courtyard_walnut_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_jamb_r" id="15725520824530954367" active="true" position="0.57 1.24 12.6" rotation="0 0 0 1" scale="0.08 2.26 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_walnut_wood" material_path="project/human_example_resources/materials/courtyard_walnut_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_jamb_top" id="15724962524538526610" active="true" position="0 2.37 12.6" rotation="0 0 0 1" scale="1.22 0.08 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_walnut_wood" material_path="project/human_example_resources/materials/courtyard_walnut_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_wall_left" id="15725259884879612480" active="true" position="-3.66 1.67 14.8" rotation="0 0 0 1" scale="0.28 3.1 4.6">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_wall_right" id="15726558863332188754" active="true" position="3.66 1.67 14.8" rotation="0 0 0 1" scale="0.28 3.1 4.6">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="pavilion_roof" id="15725922228116603848" active="true" position="0 3.36 14.8" rotation="0 0 0 1" scale="8.4 0.28 5.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="courtyard_limestone_block" material_path="project/human_example_resources/materials/courtyard_limestone_block.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="sculpt_bench_west" id="6876502438125772858" active="true" position="-3.45 0.12 -2.2" rotation="0 -0.707107 0 0.707107" scale="1 1 1">
+    <Entity name="back_bracket_arm_0" id="6876497919836972374" active="true" position="-0.82 0.615 0.355" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="0" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_arm_1" id="6876239035770665349" active="true" position="0 0.615 0.355" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="1" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_arm_2" id="6876015052707343618" active="true" position="0.82 0.615 0.355" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="2" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_base_0" id="6876081414378787107" active="true" position="-0.82 0.388 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="3" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_base_1" id="6876142002340391048" active="true" position="0 0.388 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="4" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_base_2" id="6876126225474669696" active="true" position="0.82 0.388 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="5" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_0" id="6876046462038562448" active="true" position="0 0.58 0.323526" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="6" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_1" id="6876039483131853700" active="true" position="0 0.7 0.349103" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="7" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_2" id="6876102831704961104" active="true" position="0 0.82 0.37468" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="8" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="bench_cushion" id="6876090988182784764" active="true" position="0 0.435 -0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="9" material_name="prop_leather" material_path="project/human_example_resources/meshes/prop_leather.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="bench_deck" id="6876088248034967840" active="true" position="0 0.398 0.01" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="10" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="bench_edge_brass" id="6876376204946414695" active="true" position="0 0.396 -0.298" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="11" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="brass_collar_l" id="6876365223952470085" active="true" position="-0.88 0.362 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="12" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="brass_collar_r" id="6876423708131920040" active="true" position="0.88 0.362 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="13" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="pedestal_l" id="6876414835769388059" active="true" position="-0.88 0.188 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="14" material_name="prop_travertine" material_path="project/human_example_resources/meshes/prop_travertine.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="pedestal_r" id="6876194921251780330" active="true" position="0.88 0.188 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="15" material_name="prop_travertine" material_path="project/human_example_resources/meshes/prop_travertine.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plinth_foot_l" id="6876393072025923702" active="true" position="-0.88 0.0125 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="16" material_name="prop_bronze" material_path="project/human_example_resources/meshes/prop_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plinth_foot_r" id="6876381254322627354" active="true" position="0.88 0.0125 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="17" material_name="prop_bronze" material_path="project/human_example_resources/meshes/prop_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="under_beam_b" id="6876174467847449470" active="true" position="0 0.36 0.22" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="18" material_name="prop_bronze" material_path="project/human_example_resources/meshes/prop_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="under_beam_f" id="6876172156317228032" active="true" position="0 0.36 -0.18" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="19" material_name="prop_bronze" material_path="project/human_example_resources/meshes/prop_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="sculpt_chair_pavilion" id="6882657028452211432" active="true" position="0 0.12 15.2" rotation="0 0 0 1" scale="1 1 1">
+    <Entity name="arm_pin_l" id="6882734368836266510" active="true" position="-0.385 0.595 -0.285" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="0" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_pin_r" id="6882731003891568759" active="true" position="0.385 0.595 -0.285" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="1" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_post_b_l" id="6882523821327483375" active="true" position="-0.385 0.565 0.345" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="2" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_post_b_r" id="6882721182863740241" active="true" position="0.385 0.565 0.345" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="3" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_post_f_l" id="6882726465431890658" active="true" position="-0.385 0.455 -0.295" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="4" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_post_f_r" id="6882710799161976598" active="true" position="0.385 0.455 -0.295" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="5" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="armrest_l" id="6882709541100320813" active="true" position="-0.385 0.602 0.025" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="6" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="armrest_r" id="6882714521160190813" active="true" position="0.385 0.602 0.025" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="7" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_cushion" id="6882713256099433444" active="true" position="0 0.645 0.255" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="8" material_name="prop_leather" material_path="project/human_example_resources/meshes/prop_leather.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_0" id="6882766549325946570" active="true" position="0 0.46 0.338945" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="9" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_1" id="6882701588347551568" active="true" position="0 0.58 0.365779" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="10" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_2" id="6882990370223110630" active="true" position="0 0.7 0.392613" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="11" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_3" id="6882988326978236073" active="true" position="0 0.8 0.414975" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="12" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="ferrule_0" id="6882979324801283524" active="true" position="-0.378521 0.028 -0.350841" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="13" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="ferrule_1" id="6882984584626924687" active="true" position="0.378521 0.028 -0.350841" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="14" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="ferrule_2" id="6882982704624181452" active="true" position="-0.378521 0.028 0.354703" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="15" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="ferrule_3" id="6883039190059335273" active="true" position="0.378521 0.028 0.354703" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="16" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="leg_0" id="6883035861929463059" active="true" position="-0.37 0.195 -0.34" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="17" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="leg_1" id="6883043975338610493" active="true" position="0.37 0.195 -0.34" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="18" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="leg_2" id="6883042492309195154" active="true" position="-0.37 0.195 0.34" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="19" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="leg_3" id="6883025290668541945" active="true" position="0.37 0.195 0.34" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="20" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="rail_back" id="6883033114576907976" active="true" position="0 0.295 0.31" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="21" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="rail_front" id="6883031351879878367" active="true" position="0 0.31 -0.31" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="22" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="rail_left" id="6882823966583389757" active="true" position="-0.375 0.305 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="23" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="rail_right" id="6882829916780864872" active="true" position="0.375 0.305 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="24" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="seat_cushion" id="6882827160512784307" active="true" position="0 0.382 -0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="25" material_name="prop_leather" material_path="project/human_example_resources/meshes/prop_leather.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="seat_deck" id="6882813375356247090" active="true" position="0 0.315 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="26" material_name="prop_walnut_dk" material_path="project/human_example_resources/meshes/prop_walnut_dk.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="seat_piping" id="6882810705933644556" active="true" position="0 0.332 -0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="27" material_name="prop_leather_pip" material_path="project/human_example_resources/meshes/prop_leather_pip.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="sculpt_coffee_table" id="6391669456389890867" active="true" position="1.55 0.12 14.95" rotation="0 0 0 1" scale="1 1 1">
+    <Entity name="table_apron" id="6391721907895186986" active="true" position="0 0.314 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="0" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="table_collar" id="6391699244000516570" active="true" position="0 0.348 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="1" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="table_top" id="6391708599214674328" active="true" position="0 0.384 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="2" material_name="prop_travertine" material_path="project/human_example_resources/meshes/prop_travertine.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tferrule_0" id="6391709707033424082" active="true" position="-0.46 0.02 -0.19" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="3" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tferrule_1" id="6391512846231274696" active="true" position="0.46 0.02 -0.19" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="4" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tferrule_2" id="6391500035042437165" active="true" position="-0.46 0.02 0.19" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="5" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tferrule_3" id="6391508148734111356" active="true" position="0.46 0.02 0.19" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="6" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tleg_0" id="6391511471829810789" active="true" position="-0.46 0.158 -0.19" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="7" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tleg_1" id="6391511801450302548" active="true" position="0.46 0.158 -0.19" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="8" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tleg_2" id="6391492378545045676" active="true" position="-0.46 0.158 0.19" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="9" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tleg_3" id="6391502415943705742" active="true" position="0.46 0.158 0.19" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_coffee_table" mesh_path="project/human_example_resources/meshes/lounge_coffee_table.glb" sub_mesh_index="10" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="col_bench_west" id="6512627628834840915" active="true" position="-3.45 0.35 -2.2" rotation="0 0 0 1" scale="0.62 0.46 2.26">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+   </Entity>
+   <Entity name="col_bench_east" id="6512705703961230009" active="true" position="3.45 0.35 -2.2" rotation="0 0 0 1" scale="0.62 0.46 2.26">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+   </Entity>
+   <Entity name="col_chair_pav" id="6512756090756672273" active="true" position="0 0.35 15.2" rotation="0 0 0 1" scale="0.84 0.46 0.8">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+   </Entity>
+   <Entity name="col_chair_bal" id="6512521930593948219" active="true" position="7.8 1.43 7.2" rotation="0 0 0 1" scale="0.84 0.46 0.8">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+   </Entity>
+   <Entity name="col_table_pav" id="6512527721284861453" active="true" position="1.55 0.32 14.95" rotation="0 0 0 1" scale="1.24 0.42 0.66">
+    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+   </Entity>
+   <Entity name="sculpt_bench_east" id="4567197101862750848" active="true" position="3.45 0.12 -2.2" rotation="0 0.707107 0 0.707107" scale="1 1 1">
+    <Entity name="back_bracket_arm_0" id="4567114679268618916" active="true" position="-0.82 0.615 0.355" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="0" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_arm_1" id="4567012735320786188" active="true" position="0 0.615 0.355" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="1" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_arm_2" id="4567134953522008680" active="true" position="0.82 0.615 0.355" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="2" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_base_0" id="4567053008966405312" active="true" position="-0.82 0.388 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="3" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_base_1" id="4567048458370524694" active="true" position="0 0.388 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="4" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_bracket_base_2" id="4567022417480514011" active="true" position="0.82 0.388 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="5" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_0" id="4567312594945956922" active="true" position="0 0.58 0.323526" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="6" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_1" id="4567297708247249571" active="true" position="0 0.7 0.349103" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="7" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_2" id="4567296449938712753" active="true" position="0 0.82 0.37468" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="8" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="bench_cushion" id="4567422696982919213" active="true" position="0 0.435 -0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="9" material_name="prop_leather" material_path="project/human_example_resources/meshes/prop_leather.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="bench_deck" id="4567343503778008853" active="true" position="0 0.398 0.01" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="10" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="bench_edge_brass" id="4567341378933901439" active="true" position="0 0.396 -0.298" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="11" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="brass_collar_l" id="4567327638177723191" active="true" position="-0.88 0.362 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="12" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="brass_collar_r" id="4567260804208584892" active="true" position="0.88 0.362 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="13" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="pedestal_l" id="4567234144532784158" active="true" position="-0.88 0.188 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="14" material_name="prop_travertine" material_path="project/human_example_resources/meshes/prop_travertine.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="pedestal_r" id="4567231104146077642" active="true" position="0.88 0.188 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="15" material_name="prop_travertine" material_path="project/human_example_resources/meshes/prop_travertine.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plinth_foot_l" id="4567165967605316904" active="true" position="-0.88 0.0125 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="16" material_name="prop_bronze" material_path="project/human_example_resources/meshes/prop_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plinth_foot_r" id="4567153187065824623" active="true" position="0.88 0.0125 0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="17" material_name="prop_bronze" material_path="project/human_example_resources/meshes/prop_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="under_beam_b" id="4567268060241319655" active="true" position="0 0.36 0.22" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="18" material_name="prop_bronze" material_path="project/human_example_resources/meshes/prop_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="under_beam_f" id="4566844761460373511" active="true" position="0 0.36 -0.18" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="courtyard_bench" mesh_path="project/human_example_resources/meshes/courtyard_bench.glb" sub_mesh_index="19" material_name="prop_bronze" material_path="project/human_example_resources/meshes/prop_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="sculpt_chair_balcony" id="17543472180646233556" active="true" position="7.8 1.2 7.2" rotation="0 0 0 1" scale="1 1 1">
+    <Entity name="arm_pin_l" id="17543429801733068799" active="true" position="-0.385 0.595 -0.285" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="0" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_pin_r" id="17543742857691932868" active="true" position="0.385 0.595 -0.285" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="1" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_post_b_l" id="17543729591510109955" active="true" position="-0.385 0.565 0.345" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="2" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_post_b_r" id="17543239975187874748" active="true" position="0.385 0.565 0.345" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="3" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_post_f_l" id="17543243945011204663" active="true" position="-0.385 0.455 -0.295" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="4" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="arm_post_f_r" id="17543763481115209939" active="true" position="0.385 0.455 -0.295" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="5" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="armrest_l" id="17543291894392691025" active="true" position="-0.385 0.602 0.025" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="6" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="armrest_r" id="17543246687114680603" active="true" position="0.385 0.602 0.025" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="7" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_cushion" id="17543258191279689802" active="true" position="0 0.645 0.255" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="8" material_name="prop_leather" material_path="project/human_example_resources/meshes/prop_leather.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_0" id="17543328686547076936" active="true" position="0 0.46 0.338945" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="9" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_1" id="17543284783940632878" active="true" position="0 0.58 0.365779" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="10" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_2" id="17543179092248097019" active="true" position="0 0.7 0.392613" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="11" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="back_slat_3" id="17543169608502988577" active="true" position="0 0.8 0.414975" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="12" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="ferrule_0" id="17542680581211019830" active="true" position="-0.378521 0.028 -0.350841" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="13" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="ferrule_1" id="17542656533636866332" active="true" position="0.378521 0.028 -0.350841" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="14" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="ferrule_2" id="17542731581415787221" active="true" position="-0.378521 0.028 0.354703" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="15" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="ferrule_3" id="17542702044703638896" active="true" position="0.378521 0.028 0.354703" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="16" material_name="prop_brass" material_path="project/human_example_resources/meshes/prop_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="leg_0" id="17542689073017288426" active="true" position="-0.37 0.195 -0.34" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="17" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="leg_1" id="17542972631943769160" active="true" position="0.37 0.195 -0.34" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="18" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="leg_2" id="17542947379068302864" active="true" position="-0.37 0.195 0.34" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="19" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="leg_3" id="17543025640940566462" active="true" position="0.37 0.195 0.34" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="20" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="rail_back" id="17543001317850007573" active="true" position="0 0.295 0.31" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="21" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="rail_front" id="17542986165301258546" active="true" position="0 0.31 -0.31" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="22" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="rail_left" id="17543082177712508116" active="true" position="-0.375 0.305 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="23" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="rail_right" id="17543037462163073419" active="true" position="0.375 0.305 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="24" material_name="prop_walnut" material_path="project/human_example_resources/meshes/prop_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="seat_cushion" id="17543050441829913671" active="true" position="0 0.382 -0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="25" material_name="prop_leather" material_path="project/human_example_resources/meshes/prop_leather.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="seat_deck" id="17543081589931109230" active="true" position="0 0.315 -0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="26" material_name="prop_walnut_dk" material_path="project/human_example_resources/meshes/prop_walnut_dk.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="seat_piping" id="17542376885383233388" active="true" position="0 0.332 -0.02" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lounge_armchair" mesh_path="project/human_example_resources/meshes/lounge_armchair.glb" sub_mesh_index="27" material_name="prop_leather_pip" material_path="project/human_example_resources/meshes/prop_leather_pip.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
   </Entity>
  </Entities>
 </World>

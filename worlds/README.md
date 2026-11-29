@@ -24,12 +24,11 @@ publish the package. Read it before touching assets.
 | `sponza_example.world` | The Sponza atrium, a rendering reference |
 | `lighting_example.world` | ReSTIR path-traced exhibits on penumbra, Cornell-box colour bleed and metal roughness. E switches the shadow source size |
 | `pbr_materials_example.world` | Material models side by side; also the WebGPU test world |
-| `human_example.world` | A real-time studio human showcase with Christensen-Burley subsurface scattering, 4K micro-pore skin, Marschner hair, refractive eyes with procedural blinking/saccades and real-time XPBD cloth |
+| `human_example.world` | Studio portrait + playable courtyard character showcase: Christensen-Burley SSS, 4K micro-pore skin, Marschner strand hair, refractive eyes, XPBD cloth, 3rd/1st-Person/Free Cam locomotion (WASD/Shift/Space), stairs/ramp/paver Foot IK, and interactive hinged door & sittable benches/lounge chairs (F) |
 | `ferrari_showroom_example.world` | A studio showroom with a car on a turntable and emissive light tubes |
 | `car_playground_example.world` | A test pad for driving and tuning cars; loads in seconds |
 | `physics_example.world` | One station per physics feature: bodies, joints, cloth, ragdolls, buttons that replay each experiment |
 | `destruction_example.world` | Real-time 3D Voronoi destruction proving ground: radial spiderweb glass pavilion, anchored siege breach walls, progressive-collapse marble colonnade, wrecking-ball demolition yard, explosive barrel bunker and secondary-fracture obsidian monolith. LMB/G fires (1–4 switch weapons), T toggles slow-motion, R resets all |
-| `character_animation_example.world` | A measured movement court for walk/run blending, jump landings and stair foot placement. F toggles the tracking camera |
 | `navigation_example.world` | Navmesh, crowd agents, path queries and doors that trigger a rebuild |
 | `multiplayer_example.world` | A UDP server and client in one script, run two instances |
 | `visual_scripting_example.world` | The visual scripting tutorial, four stations with commented graphs |

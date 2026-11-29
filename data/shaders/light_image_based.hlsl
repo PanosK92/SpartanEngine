@@ -121,10 +121,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     else if (surface.is_hair())
     {
-        // Strictly energy-conserving hair IBL: hair bundles trap & self-shadow incident sky light rather than boosting it,
-        // and cylindrical specular stays subtle so bright outdoor sky never tints dark hair navy blue
-        specular_ibl *= 0.12f * ibl_visibility;
-        diffuse_ibl  *= lerp(0.55f, 0.78f, ibl_visibility);
+        // Strictly energy-conserving hair IBL: deep fiber trapping absorbs most indirect sky light
+        // so hair matches shadowed environments instead of floating brighter than skin and clothing
+        specular_ibl *= 0.03f * ibl_visibility;
+        diffuse_ibl  *= lerp(0.24f, 0.52f, ibl_visibility);
     }
     else if (!surface.is_transparent() && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f)
     {

@@ -413,10 +413,10 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
     const float  cos_half_phi = sqrt(saturate(0.5f + 0.5f * cos_phi));
 
     // Perceptual roughness -> normalized longitudinal widths (Karis 2016)
-    const float rough    = clamp(surface.roughness, 0.24f, 0.88f);
-    const float beta_r   = max(rough * rough, 0.065f);
-    const float beta_tt  = max(beta_r * 0.55f, 0.055f);
-    const float beta_trt = min(beta_r * 2.0f, 0.72f);
+    const float rough    = clamp(surface.roughness, 0.32f, 0.88f);
+    const float beta_r   = max(rough * rough, 0.105f);
+    const float beta_tt  = max(beta_r * 0.55f, 0.072f);
+    const float beta_trt = min(beta_r * 2.0f, 0.74f);
 
     // Cuticle tilt (~2.5 deg = 0.044 rad): with root-to-tip tangent t, +shift shifts R toward root, -shift shifts TT/TRT toward tip.
     // Note the 0.5 Jacobian factor (d(theta_l) = 2 d(theta_h)) so M_p integrates strictly to 1 over incident elevation!
@@ -425,11 +425,12 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
     const float m_tt  = 0.5f * exp(-0.5f * pow(theta_h - 0.5f * shift, 2.0f) / (beta_tt * beta_tt)) / (sqrt(PI2) * beta_tt);
     const float m_trt = 0.5f * exp(-0.5f * pow(theta_h - 1.5f * shift, 2.0f) / (beta_trt * beta_trt)) / (sqrt(PI2) * beta_trt);
 
-    // Physical dielectric keratin Fresnel (IOR = 1.55 -> F0 = 0.0465) and single-fiber Beer-Lambert transmittance T
-    const float  f_r    = F_Schlick(0.0465f, 0.92f, saturate(cos_theta_d * cos_half_phi));
+    // Physical dielectric keratin Fresnel (IOR = 1.55 -> F0 = 0.0465) with restrained grazing cap (0.36) so rim lights never turn hair chrome/white,
+    // and physical Beer-Lambert melanin absorption (exponent ~0.95 keeps warm brown depth without turning dark brows orange)
+    const float  f_r    = F_Schlick(0.0465f, 0.36f, saturate(cos_theta_d * cos_half_phi));
     const float  one_mf = 1.0f - f_r;
-    const float3 base_c = clamp(hair_albedo, 0.002f, 0.92f);
-    const float3 trans  = pow(base_c, 0.72f / max(cos_theta_d, 0.30f));
+    const float3 base_c = clamp(hair_albedo, 0.004f, 0.92f);
+    const float3 trans  = pow(base_c, 0.95f / max(cos_theta_d, 0.38f));
 
     // Strictly energy-conserving Marschner lobe attenuations: A_R + A_TT + A_TRT <= 1 for every albedo!
     const float3 a_r   = float3(f_r, f_r, f_r);
@@ -441,25 +442,27 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
     const float n_tt  = exp(-3.65f * cos_phi - 3.98f);
     const float n_trt = lerp(0.5f * INV_PI, 0.25f * cos_half_phi, 0.45f);
 
-    // Zinke dual-scattering cylindrical energy budget (single occlusion only via surface.occlusion; no double/triple crushing):
-    // - 1 / max(cos_theta_d^2, 0.25) is the physical Marschner cylindrical solid-angle Jacobian
-    // - Single scattering (R, TRT) lives on outer light-facing fibers; TT illuminates backlit silhouette rims
-    const float ndotl        = dot(n, l);
-    const float macro_front  = saturate(ndotl * 0.85f + 0.15f);
-    const float volume_vis   = lerp(0.48f, 1.0f, saturate(surface.occlusion));
-    const float card_scale   = has_strand_tangent ? 1.0f : 0.70f;
-    const float inv_cos2_d   = 1.0f / max(cos_theta_d * cos_theta_d, 0.25f);
-    const float cyl_irrad    = cos_theta_l * min(inv_cos2_d, 2.2f) * volume_vis * card_scale;
+    // Zinke dual-scattering cylindrical energy budget:
+    // - Single scattering (R, TRT) obeys macro front-facing illumination with clean shadow-terminator falloff
+    // - TT only appears on true backlit silhouette rims proportional to real melanin transmission
+    const float ndotl       = dot(n, l);
+    const float ndotv       = saturate(dot(n, v));
+    const float macro_front = smoothstep(-0.04f, 0.22f, ndotl) * saturate(ndotl + 0.04f);
+    const float volume_vis  = lerp(0.24f, 1.0f, saturate(surface.occlusion));
+    const float card_scale  = has_strand_tangent ? 1.0f : 0.70f;
+    const float inv_cos2_d  = 1.0f / max(cos_theta_d * cos_theta_d, 0.36f);
+    const float cyl_irrad   = cos_theta_l * min(inv_cos2_d, 1.35f) * volume_vis * card_scale;
 
-    const float3 lobe_r   = (m_r   * n_r   * a_r)   * (macro_front * cyl_irrad);
-    const float3 lobe_trt = (m_trt * n_trt * a_trt) * (macro_front * cyl_irrad);
-    const float  back_rim = saturate(0.65f - 0.55f * ndotl) * pow(saturate(dot(-v, l) * 0.5f + 0.5f), 1.8f);
-    const float3 lobe_tt  = (m_tt  * n_tt  * a_tt)  * (back_rim * cos_theta_l * min(inv_cos2_d, 2.2f) * card_scale);
+    const float3 lobe_r   = (m_r   * n_r   * a_r)   * (macro_front * cyl_irrad * 0.58f);
+    const float3 lobe_trt = (m_trt * n_trt * a_trt) * (macro_front * cyl_irrad * 0.90f);
+    const float  rim_graz = pow(1.0f - ndotv, 2.2f);
+    const float  back_rim = smoothstep(-0.25f, 0.35f, -ndotl) * rim_graz * pow(saturate(dot(-v, l)), 3.0f);
+    const float3 lobe_tt  = (m_tt  * n_tt  * a_tt)  * (back_rim * cos_theta_l * min(inv_cos2_d, 1.35f) * card_scale * 0.42f);
 
     // Zinke multiple scattering (demodulated: light_composition multiplies out_diffuse by hair_albedo once).
-    // Strictly bounded by (1 - F) and macro hemisphere irradiance so hair is NEVER brighter than skin of equal albedo!
-    const float  ndotl_wrap = saturate((ndotl + 0.22f) / 1.22f);
-    const float  ms_energy  = one_mf * lerp(0.58f, 0.88f, volume_vis) * ndotl_wrap * lerp(0.72f, 1.0f, cos_theta_l);
+    // Grounded terminator falloff matches surrounding skin/fabric contrast instead of lifting dark hair in shadow.
+    const float ndotl_wrap = saturate((ndotl + 0.06f) / 1.06f);
+    const float ms_energy  = one_mf * lerp(0.32f, 0.92f, volume_vis) * ndotl_wrap * lerp(0.70f, 1.0f, cos_theta_l);
 
     out_diffuse  = float3(ms_energy, ms_energy, ms_energy) * INV_PI;
     out_specular = lobe_r + lobe_trt + lobe_tt;
