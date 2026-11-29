@@ -1374,12 +1374,10 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
                 albedo.rgb            = lerp(albedo.rgb, refr_col, iris_region * 0.85f);
             }
 
-            // Crisp dark limbal ring framing the iris + slightly lifted warm pearl-ivory sclera
-            const float new_luma   = dot(albedo.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-            const float limbus     = smoothstep(0.14f, 0.25f, new_luma) * (1.0f - smoothstep(0.27f, 0.42f, new_luma));
-            const float sclera     = smoothstep(0.42f, 0.62f, new_luma);
-            albedo.rgb            *= lerp(1.0f, 0.72f, limbus);
-            albedo.rgb            *= lerp(float3(1.0f, 1.0f, 1.0f), float3(1.10f, 1.08f, 1.05f), sclera);
+            // Subtle limbal ring framing without over-brightening the authored sclera albedo
+            const float new_luma = dot(albedo.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+            const float limbus   = smoothstep(0.14f, 0.25f, new_luma) * (1.0f - smoothstep(0.27f, 0.42f, new_luma));
+            albedo.rgb          *= lerp(1.0f, 0.84f, limbus);
         }
     }
 

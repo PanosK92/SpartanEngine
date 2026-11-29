@@ -659,14 +659,14 @@ namespace spartan
                     flags,
                     "ssao_history_1"
                 );
-                // view depth and accumulated frame count of the history
+                // view depth, accumulated frame count, second moment and variance of the history
                 at(view_targets(), Renderer_RenderTarget::ssao_history_meta_0) = make_shared<RHI_Texture>(
                     RHI_Texture_Type::Type2D,
                     ssao_width,
                     ssao_height,
                     1,
                     1,
-                    RHI_Format::R16G16_Float,
+                    RHI_Format::R16G16B16A16_Float,
                     flags,
                     "ssao_history_meta_0"
                 );
@@ -676,7 +676,7 @@ namespace spartan
                     ssao_height,
                     1,
                     1,
-                    RHI_Format::R16G16_Float,
+                    RHI_Format::R16G16B16A16_Float,
                     flags,
                     "ssao_history_meta_1"
                 );

@@ -211,23 +211,20 @@ float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_in
     EYE - CONCAVE REFRACTIVE IRIS CAUSTIC (Unreal Engine 5 EyeBxDF)
 ------------------------------------------------------------------------------*/
 
-// Models light refracted through the convex cornea onto the concave inner iris cup:
-// creates a luminous warm opposite-side caustic crescent on the colored iris while leaving sclera & pupil crisp.
+// Models light refracted through the convex cornea (IOR 1.336) onto the recessed iris:
+// energy-bounded warm iris translucency without singularities or over-brightening.
 float3 BRDF_Eye_Iris_Caustic(Surface surface, AngularInfo angular_info, float3 real_albedo)
 {
     const float luma      = dot(real_albedo, float3(0.2126f, 0.7152f, 0.0722f));
-    const float iris_mask = smoothstep(0.015f, 0.070f, luma) * (1.0f - smoothstep(0.30f, 0.56f, luma));
+    const float iris_mask = smoothstep(0.015f, 0.070f, luma) * (1.0f - smoothstep(0.26f, 0.48f, luma));
     if (iris_mask <= 0.001f)
     {
         return float3(1.0f, 1.0f, 1.0f);
     }
 
-    // Concave iris cup bends the effective refraction normal opposite the outer corneal curvature
-    const float3 caustic_normal = normalize(lerp(surface.normal, -angular_info.v, 0.52f));
-    const float  iris_nol       = saturate(angular_info.n_dot_l);
-    const float  power          = lerp(10.0f, 1.2f, iris_nol);
-    const float  caustic_peak   = (power + 1.0f) * pow(saturate(dot(caustic_normal, angular_info.l)), power);
-    const float3 caustic_rgb    = float3(0.74f, 0.74f, 0.74f) + float3(0.58f, 0.48f, 0.34f) * caustic_peak;
+    const float3 refr_l        = -refract(-angular_info.l, surface.normal, 1.0f / 1.336f);
+    const float  caustic_focus = pow(saturate(dot(refr_l, angular_info.v)), 2.5f) * (1.0f - saturate(angular_info.n_dot_l) * 0.5f);
+    const float3 caustic_rgb   = float3(0.86f, 0.86f, 0.86f) + float3(0.34f, 0.26f, 0.16f) * caustic_focus;
     return lerp(float3(1.0f, 1.0f, 1.0f), caustic_rgb, iris_mask);
 }
 

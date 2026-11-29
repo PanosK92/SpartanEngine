@@ -645,6 +645,8 @@ namespace pass_ssao
 {
     static const SHARED_UINT reset_history = 0; // bool
     static const SHARED_UINT mip_count     = 1; // uint, packed depth and normal mips the cortao prepass writes
+    static const SHARED_UINT step_size     = 2; // uint, a-trous wavelet step (1, 2, 4)
+    static const SHARED_UINT final_pass    = 3; // bool, final a-trous pass resolves bent normal
 }
 
 namespace pass_depth_of_field

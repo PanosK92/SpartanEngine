@@ -342,11 +342,12 @@ void evaluate_light(
     // cull the inverse square tail clustering cannot, skip when the exposed contribution is sub perceptual
     bool light_can_contribute       = light.can_contribute();
     bool has_hair                   = surface.is_hair() && !is_transparent;
+    bool is_eye_surface             = !has_hair && !is_transparent && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f;
     bool has_brdf                   = any(light.radiance > 0.0f);
     bool has_sss                    = scattering_fraction > 0.0f && surface.metallic < 1.0f;
     // back lit thin parts measure the solid with rays, without a tlas the shadow slices of a local light stand in for them
     bool transmission_ray_traced    = is_ray_traced_shadows_enabled();
-    bool has_transmission           = has_profile && !is_transparent && (transmission_ray_traced || (light.has_shadows() && !light.is_directional()));
+    bool has_transmission           = has_profile && !is_transparent && !is_eye_surface && (transmission_ray_traced || (light.has_shadows() && !light.is_directional()));
 
     if (!surface.is_sky() && light_can_contribute && (has_brdf || has_sss || has_transmission || has_hair))
     {
@@ -507,7 +508,6 @@ void evaluate_light(
         }
 
         float3 L_specular_lobes = 0.0f;
-        const bool is_eye_surface  = !has_hair && !is_transparent && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f;
         const bool is_skin_surface = !has_hair && !is_transparent && !is_eye_surface && has_profile && surface.clearcoat <= 0.05f;
         if (has_hair)
         {
@@ -527,11 +527,8 @@ void evaluate_light(
         {
             if (is_eye_surface)
             {
-                // Eye cornea owns the razor-sharp liquid catchlight; subtle lower-lid tear meniscus glint adds living wetness
-                L_specular_lobes += BRDF_Specular_Isotropic(surface, angular_info) * 0.10f;
-                L_specular_lobes += BRDF_Specular_Clearcoat(surface, angular_info) * 1.45f;
-                float tear_line   = smoothstep(-0.22f, -0.58f, surface.normal.y) * saturate(angular_info.n_dot_l);
-                L_specular_lobes += float3(1.0f, 0.98f, 0.96f) * (tear_line * 0.14f);
+                // Physically calibrated corneal catchlight (human cornea IOR ~1.376 -> F0 ~= 0.025 vs clearcoat's 0.04)
+                L_specular_lobes += BRDF_Specular_Clearcoat(surface, angular_info) * 0.72f;
             }
             else
             {
@@ -594,22 +591,14 @@ void evaluate_light(
             if (is_eye_surface)
             {
                 float3 eye_albedo     = tex_albedo.SampleLevel(samplers[sampler_point_clamp], surface.uv, 0).rgb;
-                // Soft upper-eyelid & eyelash cast shadow over the top of the sclera and iris (kills flat "doll eye" stare without darkening mid-iris)
-                float  eye_lid_shadow = lerp(1.0f, 0.46f, smoothstep(0.14f, 0.56f, surface.normal.y));
+                // Natural upper-eyelid & eyelash cast shadow over the upper sclera and iris
+                float  eye_lid_shadow = lerp(1.0f, 0.34f, smoothstep(0.04f, 0.52f, surface.normal.y));
                 diffuse_lobe         *= BRDF_Eye_Iris_Caustic(surface, angular_info, eye_albedo) * eye_lid_shadow;
             }
             else if (is_skin_surface)
             {
-                // Dermis-vs-epidermis normal separation (UE5 MetaHuman): micro-pores drive crisp specular via surface.normal,
-                // while diffuse light scatters 2-4mm beneath the pores and follows the smoother geometric dermis normal
-                float3 geo_normal     = get_geometric_normal(surface.uv);
-                float3 dermis_normal  = normalize(lerp(surface.normal, geo_normal, 0.50f));
-                float  dermis_ndotl   = saturate(dot(dermis_normal, angular_info.l));
-                float  ndotl_ratio    = dermis_ndotl / max(angular_info.n_dot_l, 0.04f);
-                diffuse_lobe         *= clamp(ndotl_ratio, 0.65f, 1.35f);
-
                 // Subtle hemoglobin terminator warmth complementing real 3.6mm Burley screen-space diffusion
-                float term_band = exp(-pow((dermis_ndotl - 0.14f) * 3.6f, 2.0f));
+                float term_band = exp(-pow((angular_info.n_dot_l - 0.14f) * 3.6f, 2.0f));
                 diffuse_lobe   *= lerp(float3(1.0f, 1.0f, 1.0f), float3(1.09f, 0.96f, 0.90f), term_band * 0.24f);
             }
             L_diffuse_term += diffuse_lobe;

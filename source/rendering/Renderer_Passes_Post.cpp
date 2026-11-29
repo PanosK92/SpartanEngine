@@ -116,11 +116,15 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::tex,   tex_raw);
         pass.Dispatch(tex_raw, GetResolutionScale());
 
-        // temporal accumulation into the history
+        // temporal accumulation into the history with variance estimation
         pass.Shader(Renderer_Shader::ssao_temporal_c);
         pass.Bind(Renderer_BindingsSrv::tex,  tex_raw);
         pass.Bind(Renderer_BindingsSrv::tex2, tex_history_read);
         pass.Bind(Renderer_BindingsSrv::tex3, tex_meta_read);
+        if (RHI_Texture* tex_normal_prev = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous))
+        {
+            pass.Bind(Renderer_BindingsSrv::gbuffer_normal_previous, tex_normal_prev);
+        }
         pass.Bind(Renderer_BindingsUav::tex,  tex_history_write);
         pass.Bind(Renderer_BindingsUav::tex2, tex_meta_write);
         // history resets on the first frame or after rt recreate, a secondary view has none of its own,
@@ -129,11 +133,27 @@ namespace spartan
         pass.Set(pass_ssao::reset_history, !m_pass_state.ssao_history.valid || secondary_view);
         pass.Dispatch(tex_history_write, GetResolutionScale());
 
-        // cross bilateral denoise of the accumulated result
+        // 3-pass variance-guided edge-stopping a-trous wavelet denoise (step 1 -> 2 -> 4, 15x15 effective support)
+        // ping-pongs through tex_ssao and tex_raw without disturbing tex_history_write for next frame
         pass.Shader(Renderer_Shader::ssao_denoise_c);
-        pass.Bind(Renderer_BindingsSrv::tex,  tex_history_write);
         pass.Bind(Renderer_BindingsSrv::tex2, tex_meta_write);
-        pass.Bind(Renderer_BindingsUav::tex,  tex_ssao);
+
+        pass.Bind(Renderer_BindingsSrv::tex, tex_history_write);
+        pass.Bind(Renderer_BindingsUav::tex, tex_ssao);
+        pass.Set(pass_ssao::step_size,  1u);
+        pass.Set(pass_ssao::final_pass, false);
+        pass.Dispatch(tex_ssao, GetResolutionScale());
+
+        pass.Bind(Renderer_BindingsSrv::tex, tex_ssao);
+        pass.Bind(Renderer_BindingsUav::tex, tex_raw);
+        pass.Set(pass_ssao::step_size,  2u);
+        pass.Set(pass_ssao::final_pass, false);
+        pass.Dispatch(tex_raw, GetResolutionScale());
+
+        pass.Bind(Renderer_BindingsSrv::tex, tex_raw);
+        pass.Bind(Renderer_BindingsUav::tex, tex_ssao);
+        pass.Set(pass_ssao::step_size,  4u);
+        pass.Set(pass_ssao::final_pass, true);
         pass.Dispatch(tex_ssao, GetResolutionScale());
 
         if (!secondary_view)

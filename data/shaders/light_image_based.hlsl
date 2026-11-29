@@ -128,10 +128,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     else if (!surface.is_transparent() && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f)
     {
-        // Living eye: soft upper-eyelid ambient shadow on top of sclera/iris + crisp liquid corneal environment catchlight
-        float eye_lid_shadow = lerp(1.0f, 0.50f, smoothstep(0.14f, 0.56f, surface.normal.y));
+        // Living eye: natural upper-eyelid & orbital-socket ambient shadow over the eyeball
+        float eye_lid_shadow = lerp(1.0f, 0.38f, smoothstep(0.04f, 0.52f, surface.normal.y));
         diffuse_ibl         *= eye_lid_shadow;
-        specular_ibl        *= 1.45f;
+        specular_ibl        *= 0.72f;
     }
     else if (!surface.is_transparent() && surface.has_subsurface_profile() && surface.clearcoat <= 0.05f)
     {

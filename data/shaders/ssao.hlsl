@@ -11,7 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 // cortao (circular occluder ray traced ambient occlusion), see cortao/LICENSE
 // cortao view space is right handed (camera looks down -z), spartan view space looks down +z, so z flips at the callbacks
-// main pass -> temporal accumulation (32 frame history) -> cross bilateral denoise
+// main pass -> plane-aware spatiotemporal accumulation & variance -> 3-pass variance-guided a-trous denoise (steps 1, 2, 4)
 // raw and history targets hold (world-space bent normal offset * visibility, visibility)
 #define CORTAO_HLSL                    1
 #define CORTAO_PERSPECTIVE_PROJECTION  1
@@ -34,6 +34,21 @@ float4 cortao_projection_terms()
 {
     matrix projection = get_projection();
     return float4(projection[0][0], projection[1][1], projection[2][0], projection[2][1]);
+}
+
+// fast view-space unprojection terms for spartan left-handed view space (+z forward)
+float4 ssao_unproject_terms()
+{
+    float4 p     = cortao_projection_terms();
+    float  inv_x = 1.0f / p.x;
+    float  inv_y = 1.0f / p.y;
+    return float4(2.0f * inv_x, -2.0f * inv_y, (-1.0f - p.z) * inv_x, (1.0f - p.w) * inv_y);
+}
+
+float3 ssao_view_position(float2 uv, float view_z, float4 unproj)
+{
+    float2 ray = uv * unproj.xy + unproj.zw;
+    return float3(ray * view_z, view_z);
 }
 
 uint cortao_frame_seed()
@@ -85,21 +100,19 @@ float3 cortao_load_view_normal(int2 pixel)
     return float3(normal.x, normal.y, -normal.z);
 }
 
+// geometric triangle normal for bilateral edge-stopping: immune to normal-map bump noise while staying crisp at real 3d creases
+float3 ssao_guide_normal(uint2 gb_pixel)
+{
+    uint2  packed = tex_normal[gb_pixel];
+    float3 geo_n  = gbuffer_unpack_geometric_normal(packed);
+    return dot(geo_n, geo_n) > 0.25f ? geo_n : gbuffer_unpack_normal(packed);
+}
+
 // reverse z, d = p22 + p32 / z, sky is kept finite so the bilateral weights stay defined
 float ssao_view_depth(float depth_raw)
 {
     matrix projection = get_projection();
     return min(abs(projection[3][2] / (depth_raw - projection[2][2])), 65000.0f);
-}
-
-// cosine to the 16th, keeps the directional field on its own surface across creases
-float ssao_normal_weight(float cosine)
-{
-    float x = saturate(cosine);
-    x *= x;
-    x *= x;
-    x *= x;
-    return x * x;
 }
 
 #if defined(SSAO_PREPASS)
@@ -157,6 +170,18 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
 #elif defined(SSAO_TEMPORAL)
 
+Texture2D<uint2> tex_normal_previous : register(t87);
+
+float3 ssao_previous_guide_normal(int2 ssao_prev_pixel, float2 prev_size, float2 texture_size, uint2 gb_size)
+{
+    // map previous ssao texel into previous gbuffer coordinates
+    float2 uv_tex  = (float2(ssao_prev_pixel) + 0.5f) / texture_size;
+    uint2  gb_prev = min(uint2(uv_tex * float2(gb_size)), gb_size - 1u);
+    uint2  packed  = tex_normal_previous[gb_prev];
+    float3 geo_n   = gbuffer_unpack_geometric_normal(packed);
+    return dot(geo_n, geo_n) > 0.25f ? geo_n : gbuffer_unpack_normal(packed);
+}
+
 // previous frame uv and ndc depth of a world static surface, camera motion only, jittered like the history
 float3 camera_previous(float2 uv, float depth_raw)
 {
@@ -173,19 +198,14 @@ float2 velocity_buffer_uv(uint2 pixel)
     return (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current - velocity_ndc) * float2(0.5f, -0.5f);
 }
 
-// one of the 32 taps a group spreads around its centre to find surfaces moving through the world (a car,
-// its wheels) within reach of the ao kernel, the only case where the ao of a world static receiver changes
-// from frame to frame. 4 rings of 8 out to twice the ao radius plus the group half extent, so every pixel
-// of the group is still covered on the frames right after the occluder has left its kernel, when the
-// darkening is still in the history. the radius cap is relative to the screen so the reach does not
-// depend on the render resolution. returns (velocity * weight, weight, ring of the tap when it hit a mover
-// else 4), the first two rings lie within the ao radius, where the occluder's own darkening lives
+// 16 taps (2 rings of 8) spread around the tile centre to detect moving occluders (cars, wheels)
+// within reach of the ao kernel so departing occluders do not drag dark trails across static roads
 float4 moving_occluder_tap(int2 center, uint index, int2 out_size, float view_depth)
 {
     const float radius_px = min(g_ao_radius * get_projection()[0][0] * float(out_size.x) / max(view_depth, 1e-4f), 0.25f * float(out_size.y));
     const uint  ring      = index >> 3u;
-    const float angle     = float(index) * (PI / 4.0f) + float(ring) * (PI / 16.0f);
-    const float dist      = radius_px * 0.5f * float(ring + 1u) + 4.0f;
+    const float angle     = float(index & 7u) * (PI / 4.0f) + float(ring) * (PI / 8.0f);
+    const float dist      = radius_px * (ring == 0u ? 0.70f : 1.55f) + 4.0f;
     const int2  tap       = clamp(center + int2(round(float2(cos(angle), sin(angle)) * dist)), int2(0, 0), out_size - 1);
     const float tap_depth = get_depth(ssao_to_gbuffer_pixel(uint2(tap)));
     if (tap_depth == 0.0f)
@@ -202,26 +222,40 @@ float4 moving_occluder_tap(int2 center, uint index, int2 out_size, float view_de
 struct history_tap
 {
     float  vis;
+    float  m2;
     float  age;
     float  accept;
     int2   base;
     float4 weights;
 };
 
-// tex2 = history (bent offset * visibility, visibility), tex3 = history (view depth, age / max frames)
-// bilateral history: weight each of 4 prev neighbors by depth match instead of trusting bilinear; kills sub-pixel ghosting where neighbors straddle a depth discontinuity
-// weights are normalized so they sum to 1 over the accepted neighbors
-history_tap fetch_history(float2 prev_uv, float2 prev_size, float2 texture_size, float expected_z, float gate_lo, float gate_hi)
+// tex2 = history (bent offset * visibility, visibility)
+// tex3 = history meta (view depth, age / max frames, second moment, variance)
+// plane-aware bilateral history fetch: predicts each bilinear corner's depth along the current tangent plane
+// and verifies previous geometric normal agreement, so sloped walls/vaults/floors keep full temporal history
+// while silhouettes and 90-degree corners reject cleanly without ghosting
+history_tap fetch_history(
+    float2 prev_uv,
+    float2 prev_size,
+    float2 texture_size,
+    uint2  gb_size,
+    float  expected_z,
+    float  gx,
+    float  gy,
+    float3 normal_geo,
+    float  gate_lo,
+    float  gate_hi)
 {
     history_tap h = (history_tap)0;
     if (any(prev_uv < 0.0f) || any(prev_uv > 1.0f))
     {
         return h;
     }
-    const float2 prev_px    = clamp(prev_uv * prev_size - 0.5f, 0.0f, prev_size - 1.0f);
-    const int2   prev_base  = int2(floor(prev_px));
-    const float2 prev_frac  = prev_px - float2(prev_base);
-    const float4 spatial4   = float4(
+
+    const float2 prev_px   = clamp(prev_uv * prev_size - 0.5f, 0.0f, prev_size - 1.0f);
+    const int2   prev_base = int2(floor(prev_px));
+    const float2 prev_frac = prev_px - float2(prev_base);
+    const float4 spatial4  = float4(
         (1.0f - prev_frac.x) * (1.0f - prev_frac.y),
         prev_frac.x          * (1.0f - prev_frac.y),
         (1.0f - prev_frac.x) * prev_frac.y,
@@ -231,50 +265,70 @@ history_tap fetch_history(float2 prev_uv, float2 prev_size, float2 texture_size,
     const float2 gather_uv = (float2(prev_base) + 1.0f) / texture_size;
     const float4 pv_g      = tex3.GatherRed(samplers[sampler_point_clamp], gather_uv);
     const float4 pa_g      = tex3.GatherGreen(samplers[sampler_point_clamp], gather_uv);
+    const float4 pm2_g     = tex3.GatherBlue(samplers[sampler_point_clamp], gather_uv);
     const float4 ph_g      = tex2.GatherAlpha(samplers[sampler_point_clamp], gather_uv);
-    const float4 pv4       = float4(pv_g.w, pv_g.z, pv_g.x, pv_g.y);
-    const float4 pa4       = float4(pa_g.w, pa_g.z, pa_g.x, pa_g.y);
-    const float4 ph4       = float4(ph_g.w, ph_g.z, ph_g.x, ph_g.y);
+    const float4 pv4       = float4(pv_g.w,  pv_g.z,  pv_g.x,  pv_g.y);
+    const float4 pa4       = float4(pa_g.w,  pa_g.z,  pa_g.x,  pa_g.y);
+    const float4 pm2_4     = float4(pm2_g.w, pm2_g.z, pm2_g.x, pm2_g.y);
+    const float4 ph4       = float4(ph_g.w,  ph_g.z,  ph_g.x,  ph_g.y);
 
-    const float4 r4 = abs(pv4 - expected_z) / max(expected_z, 1e-3f);
-    const float4 depth_w4    = 1.0f - smoothstep(gate_lo.xxxx, gate_hi.xxxx, r4);
-    const float4 w4          = spatial4 * depth_w4;
-    const float  weight_sum  = dot(w4, 1.0f.xxxx);
+    // predict each corner's depth on the local tangent plane so grazing slopes never fail the depth gate
+    const float4 dx4       = float4(-prev_frac.x, 1.0f - prev_frac.x, -prev_frac.x, 1.0f - prev_frac.x);
+    const float4 dy4       = float4(-prev_frac.y, -prev_frac.y, 1.0f - prev_frac.y, 1.0f - prev_frac.y);
+    const float4 ez4       = expected_z + gx * dx4 + gy * dy4;
+    const float4 r4        = abs(pv4 - ez4) / max(expected_z, 1e-3f);
+    const float4 depth_w4  = (1.0f - smoothstep(gate_lo.xxxx, gate_hi.xxxx, r4)) * float4(pv4 < 64999.0f);
 
-    // the accept is the fraction of the bilinear footprint with valid depth, the bilateral weights already discard bad neighbors
-    h.accept = smoothstep(0.25f, 0.75f, weight_sum);
+    // verify previous geometric normal on depth-valid corners to block history bleeding across 90-degree creases
+    const int2   max_prev  = int2(prev_size) - 1;
+    float4       normal_w4 = 0.0f;
+    [unroll]
+    for (uint tap = 0u; tap < 4u; ++tap)
+    {
+        if (depth_w4[tap] > 0.0f)
+        {
+            int2   p      = clamp(prev_base + int2(tap & 1u, tap >> 1u), int2(0, 0), max_prev);
+            float3 prev_n = ssao_previous_guide_normal(p, prev_size, texture_size, gb_size);
+            normal_w4[tap] = smoothstep(0.60f, 0.88f, dot(prev_n, normal_geo));
+        }
+    }
+
+    const float4 w4         = spatial4 * depth_w4 * normal_w4;
+    const float  weight_sum = dot(w4, 1.0f.xxxx);
+
+    h.accept = smoothstep(0.15f, 0.65f, weight_sum);
     if (h.accept > 0.0f)
     {
         h.weights = w4 / weight_sum;
-        h.vis     = dot(ph4, h.weights);
-        h.age     = dot(pa4, h.weights) * g_history_max_frames;
+        h.vis     = dot(ph4,   h.weights);
+        h.m2      = dot(pm2_4, h.weights);
+        h.age     = dot(pa4,   h.weights) * g_history_max_frames;
         h.base    = prev_base;
     }
     return h;
 }
 
-// an 8x8 output group plus the 5x5 filter halo
-#define TILE_DIM 12
+// 8x8 output group plus a 1-pixel halo (10x10 = 100 entries) for fast plane-aware 3x3 moments & variance
+#define TILE_DIM 10
 #define TILE_N   (TILE_DIM * TILE_DIM)
 groupshared float  g_tile_visibility[TILE_N];
 groupshared float  g_tile_depth[TILE_N];
 groupshared float3 g_tile_normal[TILE_N];
 groupshared float3 g_tile_bent[TILE_N];
-groupshared float4 g_tile_mover[32];
+groupshared float4 g_tile_mover[16];
 groupshared uint   gs_tile_has_geo;
 
 // tex = this frame's raw cortao, tex2/tex3 = history read, tex_uav/tex_uav2 = history write
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_GroupThreadID)
 {
-    const int2  out_size   = int2(ssao_active_resolution());
-    const uint2 group_base = thread_id.xy - group_thread_id.xy;
-    const int2  tile_origin = int2(group_base) - 2;
+    const int2  out_size    = int2(ssao_active_resolution());
+    const uint2 group_base  = thread_id.xy - group_thread_id.xy;
+    const int2  tile_origin = int2(group_base) - 1;
     const uint  tile_index  = group_thread_id.y * THREAD_GROUP_COUNT_X + group_thread_id.x;
 
 #if !defined(API_WEBGPU)
-    // Pure-sky tiles skip the 12x12 LDS gather, 32 moving-occluder taps, and reduction barriers.
-    // Disabled on WebGPU because Tint forbids workgroupBarrier() after an early return gated on groupshared state.
+    // pure-sky tiles skip the LDS gather and moving-occluder taps
     if (tile_index == 0u)
     {
         gs_tile_has_geo = 0u;
@@ -291,8 +345,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     {
         if (all(int2(thread_id.xy) < out_size))
         {
-            tex_uav[thread_id.xy]  = float4(0, 0, 0, 1);
-            tex_uav2[thread_id.xy] = float4(ssao_view_depth(0.0f), 1.0f / g_history_max_frames, 0.0f, 0.0f);
+            tex_uav[thread_id.xy]  = float4(0.0f, 0.0f, 0.0f, 1.0f);
+            tex_uav2[thread_id.xy] = float4(ssao_view_depth(0.0f), 1.0f, 1.0f, 0.0f);
         }
         return;
     }
@@ -309,9 +363,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         g_tile_visibility[i]    = tile_ao.w;
         g_tile_bent[i]          = tile_ao.xyz;
         g_tile_depth[i]         = ssao_view_depth(get_depth(gb_pixel));
-        g_tile_normal[i]        = get_normal(gb_pixel);
+        g_tile_normal[i]        = ssao_guide_normal(gb_pixel);
     }
-    if (tile_index < 32u)
+    if (tile_index < 16u)
     {
         const int2  mover_center = min(int2(group_base) + 4, out_size - 1);
         const float center_depth = get_depth(ssao_to_gbuffer_pixel(uint2(mover_center)));
@@ -319,228 +373,256 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         g_tile_mover[tile_index] = moving_occluder_tap(mover_center, tile_index, out_size, ssao_view_depth(mover_depth));
     }
     GroupMemoryBarrierWithGroupSync();
-    [unroll]
-    for (uint stride = 16u; stride > 0u; stride >>= 1u)
+
+    // single-barrier reduction of the 16 moving-occluder taps
+    if (tile_index == 0u)
     {
-        if (tile_index < stride)
+        float4 acc = g_tile_mover[0];
+        [unroll]
+        for (uint k = 1u; k < 16u; ++k)
         {
-            const float4 other = g_tile_mover[tile_index + stride];
-            const float4 self  = g_tile_mover[tile_index];
-            g_tile_mover[tile_index] = float4(self.xyz + other.xyz, min(self.w, other.w));
+            float4 tap = g_tile_mover[k];
+            acc = float4(acc.xyz + tap.xyz, min(acc.w, tap.w));
         }
-        GroupMemoryBarrierWithGroupSync();
+        g_tile_mover[0] = acc;
     }
+    GroupMemoryBarrierWithGroupSync();
+
     const float4 mover = g_tile_mover[0];
     if (any(int2(thread_id.xy) >= out_size))
     {
         return;
     }
 
-    const uint2  pixel     = thread_id.xy;
-    const float2 uv        = (float2(pixel) + 0.5f) / float2(out_size);
-    const float  depth_raw = depth_self;
-    const float  view_z    = ssao_view_depth(depth_raw);
-    const int2   center    = int2(pixel) - tile_origin;
-    const float3 normal    = g_tile_normal[center.y * TILE_DIM + center.x];
+    const uint2  pixel      = thread_id.xy;
+    const float2 uv         = (float2(pixel) + 0.5f) / float2(out_size);
+    const float  depth_raw  = depth_self;
+    const float  view_z     = ssao_view_depth(depth_raw);
+    const int2   center     = int2(pixel) - tile_origin;
+    const int    center_idx = center.y * TILE_DIM + center.x;
+    const float3 normal_geo = g_tile_normal[center_idx];
 
     // sky does not receive ao or carry useful temporal history
     if (depth_raw == 0.0f)
     {
-        tex_uav[pixel]  = float4(0, 0, 0, 1);
-        tex_uav2[pixel] = float4(view_z, 1.0f / g_history_max_frames, 0.0f, 0.0f);
+        tex_uav[pixel]  = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        tex_uav2[pixel] = float4(view_z, 1.0f, 1.0f, 0.0f);
         return;
     }
 
     const float depth_scale = 1.0f / max(view_z, 1e-3f);
 
-    // A separable [1 2 3 2 1] spatial kernel reduces fresh-frame noise before reprojection.
-    // Only immediate neighbours on the same surface set the history bounds.
+    // min-slope screen-space depth gradient so the 3x3 neighborhood and history fetch stay locked onto sloped surfaces
+    const float zxp = g_tile_depth[center_idx + 1];
+    const float zxn = g_tile_depth[center_idx - 1];
+    const float zyp = g_tile_depth[center_idx + TILE_DIM];
+    const float zyn = g_tile_depth[center_idx - TILE_DIM];
+    const float gx  = abs(zxp - view_z) < abs(view_z - zxn) ? (zxp - view_z) : (view_z - zxn);
+    const float gy  = abs(zyp - view_z) < abs(view_z - zyn) ? (zyp - view_z) : (view_z - zyn);
+
+    const float  raw_vis  = g_tile_visibility[center_idx];
+    const float3 raw_bent = g_tile_bent[center_idx];
+
+    // plane-aware 3x3 spatial moments for variance estimation, history bounds and frame-1 disocclusion seed
     float  cur_sum   = 0.0f;
     float  cur_sum2  = 0.0f;
     float  cur_wsum  = 0.0f;
-    float  v_min     = g_tile_visibility[center.y * TILE_DIM + center.x];
-    float  v_max     = v_min;
+    float  v_min     = raw_vis;
+    float  v_max     = raw_vis;
     float3 bent_sum  = 0.0f;
-    float3 bent_min  = g_tile_bent[center.y * TILE_DIM + center.x];
-    float3 bent_max  = bent_min;
+    float3 bent_min  = raw_bent;
+    float3 bent_max  = raw_bent;
+
     [unroll]
-    for (int dy = -2; dy <= 2; ++dy)
+    for (int dy = -1; dy <= 1; ++dy)
     {
         [unroll]
-        for (int dx = -2; dx <= 2; ++dx)
+        for (int dx = -1; dx <= 1; ++dx)
         {
-            const uint  cache_index = (center.y + dy) * TILE_DIM + center.x + dx;
-            const float ao_n        = g_tile_visibility[cache_index];
-            const float r_n         = abs(g_tile_depth[cache_index] - view_z) * depth_scale;
-            const float surface_w   = (1.0f - smoothstep(0.01f, 0.08f, r_n)) * ssao_normal_weight(dot(normal, g_tile_normal[cache_index]));
-            const float w_n         = surface_w * (3 - abs(dx)) * (3 - abs(dy));
-            const float3 bent       = g_tile_bent[cache_index];
-            bent_sum += bent * w_n;
-            if (max(abs(dx), abs(dy)) <= 1 && surface_w > 0.05f)
+            const uint   cache_index = (center.y + dy) * TILE_DIM + center.x + dx;
+            const float  ao_n        = g_tile_visibility[cache_index];
+            const float  z_pred      = view_z + gx * float(dx) + gy * float(dy);
+            const float  r_n         = abs(g_tile_depth[cache_index] - z_pred) * depth_scale;
+            const float  n_dot       = saturate(dot(normal_geo, g_tile_normal[cache_index]));
+            const float  surface_w   = (1.0f - smoothstep(0.015f, 0.08f, r_n)) * exp2(-14.0f * (1.0f - n_dot));
+            const float  kernel_w    = float((2 - abs(dx)) * (2 - abs(dy)));
+            const float  w_n         = surface_w * kernel_w;
+            const float3 bent        = g_tile_bent[cache_index];
+            if (surface_w > 0.1f)
             {
-                v_min = min(v_min, ao_n);
-                v_max = max(v_max, ao_n);
+                v_min    = min(v_min, ao_n);
+                v_max    = max(v_max, ao_n);
                 bent_min = min(bent_min, bent);
                 bent_max = max(bent_max, bent);
             }
+            bent_sum += bent * w_n;
             cur_sum  += ao_n * w_n;
             cur_sum2 += ao_n * ao_n * w_n;
             cur_wsum += w_n;
         }
     }
-    const float cur_vis   = cur_wsum > 1e-4f ? cur_sum / cur_wsum : g_tile_visibility[center.y * TILE_DIM + center.x];
-    const float cur_sigma = cur_wsum > 1e-4f ? sqrt(max(cur_sum2 / cur_wsum - cur_vis * cur_vis, 0.0f)) : 0.0f;
-    const float3 cur_bent = cur_wsum > 1e-4f ? bent_sum / cur_wsum : g_tile_bent[center.y * TILE_DIM + center.x];
-    float3 hist_bent = cur_bent;
 
-    const float3 prev_camera     = camera_previous(uv, depth_raw);
-    // The velocity target stores the previous linear depth of this surface, including object motion.
-    const float object_prev_z = abs(tex_velocity[ssao_to_gbuffer_pixel(pixel)].w);
-    const bool has_object_depth = object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U;
-    const float prev_expected_z = has_object_depth ? min(object_prev_z, 65000.0f) : ssao_view_depth(prev_camera.z);
-    const float2 velocity_matrix = prev_camera.xy - uv;
+    const float  inv_wsum      = cur_wsum > 1e-4f ? rcp(cur_wsum) : 0.0f;
+    const float  spatial_vis   = cur_wsum > 1e-4f ? cur_sum  * inv_wsum : raw_vis;
+    const float  spatial_m2    = cur_wsum > 1e-4f ? cur_sum2 * inv_wsum : raw_vis * raw_vis;
+    const float  spatial_var   = max(spatial_m2 - spatial_vis * spatial_vis, 0.0f);
+    const float  spatial_sigma = sqrt(spatial_var);
+    const float3 spatial_bent  = cur_wsum > 1e-4f ? bent_sum * inv_wsum : raw_bent;
 
-    // the matrix reprojection is exact for world static pixels, the velocity buffer carries the true per-object motion where they disagree (the dashboard moving on its suspension, other cars)
+    const float3 prev_camera      = camera_previous(uv, depth_raw);
+    const uint2  gb_pixel         = ssao_to_gbuffer_pixel(pixel);
+    const float  object_prev_z    = abs(tex_velocity[gb_pixel].w);
+    const bool   has_object_depth = object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U;
+    const float  prev_expected_z  = has_object_depth ? min(object_prev_z, 65000.0f) : ssao_view_depth(prev_camera.z);
+    const float2 velocity_matrix  = prev_camera.xy - uv;
+
+    // matrix reprojection is exact for world-static surfaces; velocity buffer carries true per-object motion where they disagree
     const float2 velocity_raw    = velocity_buffer_uv(pixel);
     const float  vel_disagree_px = length((velocity_raw - velocity_matrix) * float2(out_size));
     const float  dyn_blend       = smoothstep(0.4f, 0.8f, vel_disagree_px);
     const float2 surface_vel     = lerp(velocity_matrix, velocity_raw, dyn_blend);
-    // near a moving occluder the ao it casts moves with it, so the history is fetched where the occluder's ao was last frame; the receiver's own reprojection would drag the darkening it cast behind it (the wheel trail)
-    // only receivers that move apart from the occluder, a surface of the moving object itself (the dashboard of a vibrating car) carries its own ao along and is reprojected exactly by its own velocity
-    const float2 mover_vel    = mover.z > 0.0f ? mover.xy / mover.z : 0.0f.xx;
-    const float  mover_apart  = smoothstep(0.4f, 0.8f, length((mover_vel - velocity_raw) * float2(out_size)));
-    const float  mover_near   = saturate(mover.z) * (1.0f - dyn_blend) * mover_apart;
-    const float2 velocity     = lerp(surface_vel, mover_vel, mover_near);
-    // within the ao radius of the occluder, where its own darkening lives
-    const float  mover_close  = mover.w < 1.5f ? mover_near : 0.0f;
-    const float2 prev_uv      = uv + velocity;
 
-    // velocity in pixels per frame; beyond ~96px reprojection is unreliable, bail to the current frame
+    // near a moving occluder, track its motion so departing cars/wheels do not leave dark trails
+    const float2 mover_vel   = mover.z > 0.0f ? mover.xy / mover.z : 0.0f.xx;
+    const float  mover_apart = smoothstep(0.4f, 0.8f, length((mover_vel - velocity_raw) * float2(out_size)));
+    const float  mover_near  = saturate(mover.z) * (1.0f - dyn_blend) * mover_apart;
+    const float2 velocity    = lerp(surface_vel, mover_vel, mover_near);
+    const float  mover_close = mover.w < 0.5f ? mover_near : 0.0f;
+    const float2 prev_uv     = uv + velocity;
+
     const float vel_px       = length(velocity * float2(out_size));
     const bool  too_fast     = vel_px > 96.0f;
     const bool  skip_history = pass_bool(pass_ssao::reset_history);
 
     float2 texture_size;
     tex2.GetDimensions(texture_size.x, texture_size.y);
+    uint2 gb_size;
+    tex_depth.GetDimensions(gb_size.x, gb_size.y);
     const float2 prev_size = max(floor(texture_size * buffer_frame.resolution_scale_previous), float2(1.0f, 1.0f));
 
-    float blend_current = 1.0f;
-    float hist_vis      = cur_vis;
-    float new_age       = 1.0f;
+    // grazing factor adds tiny curvature slack to the plane-predicted depth gate
+    const float3 view_dir      = normalize(get_camera_position() - get_position(depth_raw, uv));
+    const float  n_dot_v       = saturate(abs(dot(normal_geo, view_dir)));
+    const float  grazing_slack = (1.0f - n_dot_v) * 0.012f;
+
+    float  blend_current = 1.0f;
+    float  hist_vis      = spatial_vis;
+    float  hist_m2       = spatial_m2;
+    float3 hist_bent     = spatial_bent;
+    float  new_age       = 1.0f;
 
     if (!skip_history && !too_fast)
     {
-        // Allow extra depth error when only camera reprojection is available.
-        const float vel_slack = has_object_depth ? 0.0f : saturate(vel_px / 32.0f) * 0.012f;
-        const float gate_lo   = 0.002f + vel_slack;
-        const float gate_hi   = 0.01f  + vel_slack * 4.0f;
+        const float vel_slack = has_object_depth ? 0.0f : saturate(vel_px / 32.0f) * 0.015f;
+        const float gate_lo   = 0.008f + grazing_slack + vel_slack;
+        const float gate_hi   = 0.032f + grazing_slack * 3.0f + vel_slack * 4.0f;
 
-        // near a moving occluder the ao of a receiver is the sum of what the occluder casts, which moves with the occluder, and the static ao of the world, which moves with the receiver. the history is fetched along both and the one closer to the current frame wins, so the static ao (a kerb next to a turning car) is not dragged along with the occluder. a receiver history darker than the occluder's is what the trail of the occluder's darkening looks like, it has to beat the current noise to be taken
-        history_tap history = fetch_history(prev_uv, prev_size, texture_size, prev_expected_z, gate_lo, gate_hi);
+        history_tap history = fetch_history(prev_uv, prev_size, texture_size, gb_size, prev_expected_z, gx, gy, normal_geo, gate_lo, gate_hi);
         if (mover_near > 0.0f)
         {
-            const history_tap surface_history = fetch_history(uv + surface_vel, prev_size, texture_size, prev_expected_z, gate_lo, gate_hi);
-            const float       trail_margin    = surface_history.vis < history.vis ? (cur_sigma + 0.02f) * mover_close : 0.0f;
-            if (surface_history.accept > 0.0f && (history.accept <= 0.0f || abs(surface_history.vis - cur_vis) + trail_margin < abs(history.vis - cur_vis)))
+            const history_tap surface_history = fetch_history(uv + surface_vel, prev_size, texture_size, gb_size, prev_expected_z, gx, gy, normal_geo, gate_lo, gate_hi);
+            const float       trail_margin    = surface_history.vis < history.vis ? (spatial_sigma + 0.02f) * mover_close : 0.0f;
+            if (surface_history.accept > 0.0f && (history.accept <= 0.0f || abs(surface_history.vis - spatial_vis) + trail_margin < abs(history.vis - spatial_vis)))
             {
                 history = surface_history;
             }
         }
 
-        // per-pixel age ramps up to the max frames, alpha = 1 / age, an aabb clamp with an adaptive window keeps the history bounded by what the current frame can plausibly produce
         const float depth_accept = history.accept;
         if (depth_accept > 0.0f)
         {
             const float prev_age = history.age;
             const float raw_hist = history.vis;
 
-            // the aabb gate catches reprojection ghosts during motion, idle vibration (suspension, engine) stays below its velocity ramp and history that survived 8+ frames of depth and velocity gating is locked in
-            // fast_trust past ~44 px/frame is where the widened depth gate lets stale history slip through, the age cap below shortens the history there
-            const float motion_trust = smoothstep(2.0f, 8.0f, vel_px);
-            const float fast_trust   = smoothstep(10.0f, 44.0f, vel_px);
-            // a moving occluder nearby changes the ao of this pixel even when it is still on screen, so it gets the full moving treatment: no age immunity, tight clamp, unconditional occluder release and a shorter history
-            const float release_gate = max(motion_trust, mover_near);
+            const float motion_trust      = smoothstep(2.0f, 8.0f, vel_px);
+            const float fast_trust        = smoothstep(10.0f, 44.0f, vel_px);
+            const float release_gate      = max(motion_trust, mover_near);
+            const float aabb_strength_vel = max(smoothstep(6.0f, 28.0f, vel_px), mover_near);
+            const float age_conf          = saturate(prev_age / 8.0f) * (1.0f - max(fast_trust, mover_near));
+            const float aabb_strength     = aabb_strength_vel * (1.0f - age_conf);
 
-            const float aabb_half         = (v_max - v_min) * 0.5f;
-            const float aabb_strength_vel = max(smoothstep(8.0f, 32.0f, vel_px), mover_near);
-            // age grants immunity from the aabb clamp so a settled pixel cannot flicker, at speed that immunity would lock in moving occluder trails, so it fades out
-            const float age_conf      = saturate(prev_age / 8.0f) * (1.0f - max(fast_trust, mover_near));
-            const float aabb_strength = aabb_strength_vel * (1.0f - age_conf);
-
-            // adaptive clamp window, the margin widens by the local aabb extent as the gate relaxes so rest holds the true mean while full motion on young history keeps the tight anti ghost clamp
-            const float clamp_margin    = 0.025f + (1.0f - aabb_strength) * aabb_half;
-            // moving history darker than every current sample is a departed occluder (the wheel contact ao left on the road), the dark side stays tight while moving
+            // variance-guided soft clamp window: wide at rest so history converges without flicker, tight under motion/movers
+            const float var_half        = max(spatial_sigma * 2.0f, (v_max - v_min) * 0.5f);
+            const float clamp_lo_base   = min(v_min, spatial_vis - var_half);
+            const float clamp_hi_base   = max(v_max, spatial_vis + var_half);
+            const float clamp_margin    = 0.03f + (1.0f - aabb_strength) * (var_half + 0.06f);
             const float clamp_margin_lo = lerp(clamp_margin, 0.0f, release_gate);
-            const float clamped         = clamp(raw_hist, v_min - clamp_margin_lo, v_max + clamp_margin);
+            const float clamped         = clamp(raw_hist, clamp_lo_base - clamp_margin_lo, clamp_hi_base + clamp_margin);
 
-            // disocclusion via clip distance with a threshold scaled by the local aabb variance, tight on flat surfaces, loose in noisy pockets
-            const float clip_lo     = lerp(0.05f, 0.20f, saturate(aabb_half * 2.0f));
-            const float clip_hi     = clip_lo + 0.15f;
+            const float clip_lo     = lerp(0.06f, 0.22f, saturate(var_half * 2.0f));
+            const float clip_hi     = clip_lo + 0.16f;
             const float clip_amount = abs(raw_hist - clamped);
             const float trust       = 1.0f - smoothstep(clip_lo, clip_hi, clip_amount);
-            // speed only shortens the history, the history following the occluder lags the parts of it that move differently from its mean, so within its ao radius the history is kept short
-            const float fast_max_age = lerp(4.0f, 16.0f, has_object_depth ? depth_accept * trust : 0.0f);
-            const float max_age   = min(lerp(g_history_max_frames, fast_max_age, fast_trust), lerp(lerp(g_history_max_frames, 8.0f, mover_near), 2.0f, mover_close));
-            const float eff_trust = lerp(1.0f, trust, aabb_strength);
-            // occluder trail release, the brightening under a departing occluder is measured against the local aabb extent, history darker than every depth matched current sample is dropped outright while moving
-            const float occluder_release = release_gate * max(smoothstep(0.03f, 0.10f, cur_vis - raw_hist - aabb_half), smoothstep(0.01f, 0.04f, v_min - raw_hist));
+
+            const float fast_max_age     = lerp(6.0f, 18.0f, has_object_depth ? depth_accept * trust : 0.0f);
+            const float max_age          = min(lerp(g_history_max_frames, fast_max_age, fast_trust), lerp(lerp(g_history_max_frames, 8.0f, mover_near), 2.0f, mover_close));
+            const float eff_trust        = lerp(1.0f, trust, aabb_strength);
+            const float occluder_release = release_gate * max(smoothstep(0.03f, 0.10f, spatial_vis - raw_hist - var_half), smoothstep(0.01f, 0.04f, v_min - raw_hist));
             const float eff_accept       = depth_accept * eff_trust * (1.0f - occluder_release);
 
-            // Scale the retained sample count once, then add this frame as one sample.
             new_age  = 1.0f + min(prev_age, max_age - 1.0f) * eff_accept;
             hist_vis = clamped;
+            hist_m2  = history.m2;
 
             float3 previous_bent = 0.0f;
+            const int2 max_prev  = int2(prev_size) - 1;
             [unroll]
             for (uint tap = 0u; tap < 4u; ++tap)
             {
-                int2 p = clamp(history.base + int2(tap & 1u, tap >> 1u), int2(0, 0), int2(prev_size) - 1);
+                int2 p = clamp(history.base + int2(tap & 1u, tap >> 1u), int2(0, 0), max_prev);
                 previous_bent += tex2.Load(int3(p, 0)).xyz * history.weights[tap];
             }
-            hist_bent = clamp(previous_bent, bent_min - 0.04f, bent_max + 0.04f);
+            const float3 bent_margin = lerp(0.18f, 0.05f, aabb_strength);
+            hist_bent = clamp(previous_bent, bent_min - bent_margin, bent_max + bent_margin);
 
             blend_current = rcp(new_age);
         }
     }
 
-    // the directional history follows the ao history, bounded by the current neighbourhood
-    const float  resolved_ao   = saturate(lerp(hist_vis, cur_vis, blend_current));
+    // fresh disocclusions seed from the plane-aware 3x3 mean; settled pixels accumulate raw sharp samples so detail never blurs over time
+    const float  prefilter_w = saturate(1.0f - (new_age - 1.0f) / 3.0f);
+    const float  cur_vis     = lerp(raw_vis,  spatial_vis,  prefilter_w);
+    const float  cur_m2      = lerp(raw_vis * raw_vis, spatial_m2, prefilter_w);
+    const float3 cur_bent    = lerp(raw_bent, spatial_bent, prefilter_w);
+
+    const float  resolved_ao   = saturate(lerp(hist_vis,  cur_vis,  blend_current));
+    const float  resolved_m2   = saturate(lerp(hist_m2,   cur_m2,   blend_current));
     const float3 resolved_bent = lerp(hist_bent, cur_bent, blend_current);
+
+    // SVGF variance: blend spatial 3x3 variance into temporal variance while history length < 5 frames
+    const float temporal_var = max(resolved_m2 - resolved_ao * resolved_ao, 0.0f);
+    const float var_blend    = saturate((new_age - 1.0f) / 4.0f);
+    const float out_var      = lerp(max(spatial_var, temporal_var), temporal_var, var_blend);
+
     tex_uav[pixel]  = float4(resolved_bent, resolved_ao);
-    tex_uav2[pixel] = float4(view_z, new_age / g_history_max_frames, 0.0f, 0.0f);
+    tex_uav2[pixel] = float4(view_z, saturate(new_age / g_history_max_frames), resolved_m2, out_var);
 }
 
 #elif defined(SSAO_DENOISE)
 
-// cross bilateral denoise of the accumulated result, a 3x3 kernel widening to 5x5 where the history is young
-// tex = history (bent offset * visibility, visibility), tex2 = (view depth, age / max frames), tex_uav = (bent normal, visibility)
-#define TILE_W     THREAD_GROUP_COUNT_X
-#define TILE_H     THREAD_GROUP_COUNT_Y
-#define HALO       2
-#define LDS_W      (TILE_W + 2 * HALO)
-#define LDS_H      (TILE_H + 2 * HALO)
-#define LDS_N      (LDS_W * LDS_H)
-groupshared float4 g_lds_ao[LDS_N];
-groupshared float4 g_lds_normal_depth[LDS_N];
-groupshared uint   gs_denoise_has_geo;
+// variance-guided, tangent-plane edge-stopping a-trous wavelet denoiser (steps 1 -> 2 -> 4)
+// tex  = input (bent offset * visibility, visibility)
+// tex2 = meta  (view depth, age / max frames, second moment, variance)
+// tex_uav = intermediate (bent offset * vis, vis) or final (bent normal, visibility)
+groupshared uint gs_denoise_has_geo;
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_GroupThreadID, uint3 group_id : SV_GroupID)
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_GroupThreadID)
 {
     const int2 out_size   = int2(ssao_active_resolution());
     const int2 max_coord  = out_size - 1;
-    const uint thread_idx = group_thread_id.y * TILE_W + group_thread_id.x;
+    const uint thread_idx = group_thread_id.y * THREAD_GROUP_COUNT_X + group_thread_id.x;
+    const bool is_final   = pass_bool(pass_ssao::final_pass);
 
-    // Pure-sky tiles skip the 12x12 LDS gather and the 5x5 bilateral filter (sky has age = 1/32 so it previously hit the 25-tap branch).
 #if !defined(API_WEBGPU)
     if (thread_idx == 0u)
     {
         gs_denoise_has_geo = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    const int2   c_clamped      = min(int2(thread_id.xy), max_coord);
-    const float2 depth_age_self = tex2.Load(int3(c_clamped, 0)).rg;
-    const bool   is_geo_self    = depth_age_self.r < 64999.0f;
+    const int2   c_clamped   = min(int2(thread_id.xy), max_coord);
+    const float4 meta_self   = tex2.Load(int3(c_clamped, 0));
+    const bool   is_geo_self = meta_self.r < 64999.0f;
     if (WaveActiveAnyTrue(is_geo_self) && WaveIsFirstLane())
     {
         InterlockedOr(gs_denoise_has_geo, 1u);
@@ -550,24 +632,15 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     {
         if (all(int2(thread_id.xy) <= max_coord))
         {
-            tex_uav[thread_id.xy] = float4(0.0f, 0.0f, 1.0f, 1.0f);
+            tex_uav[thread_id.xy] = is_final ? float4(0.0f, 0.0f, 1.0f, 1.0f) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         }
         return;
     }
 #else
-    const int2   c_clamped      = min(int2(thread_id.xy), max_coord);
-    const float2 depth_age_self = tex2.Load(int3(c_clamped, 0)).rg;
-    const bool   is_geo_self    = depth_age_self.r < 64999.0f;
+    const int2   c_clamped   = min(int2(thread_id.xy), max_coord);
+    const float4 meta_self   = tex2.Load(int3(c_clamped, 0));
+    const bool   is_geo_self = meta_self.r < 64999.0f;
 #endif
-
-    const int2 tile_origin = int2(group_id.xy) * int2(TILE_W, TILE_H) - HALO;
-    for (uint i = thread_idx; i < LDS_N; i += TILE_W * TILE_H)
-    {
-        const int2 scoord     = clamp(tile_origin + int2(i % LDS_W, i / LDS_W), int2(0, 0), max_coord);
-        g_lds_ao[i]           = tex.Load(int3(scoord, 0));
-        g_lds_normal_depth[i] = float4(get_normal(ssao_to_gbuffer_pixel(uint2(scoord))), tex2.Load(int3(scoord, 0)).r);
-    }
-    GroupMemoryBarrierWithGroupSync();
 
     const int2 c = int2(thread_id.xy);
     if (any(c > max_coord))
@@ -575,37 +648,46 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         return;
     }
 
-    const int2   lds_center  = int2(group_thread_id.xy) + HALO;
-    const int    center_idx  = lds_center.y * LDS_W + lds_center.x;
-    const float3 n_c         = g_lds_normal_depth[center_idx].xyz;
+    const uint2 gb_c = ssao_to_gbuffer_pixel(uint2(c));
     if (!is_geo_self)
     {
-        tex_uav[c] = float4(n_c, 1.0f);
+        tex_uav[c] = is_final ? float4(get_normal(gb_c), 1.0f) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
     }
 
-    const float4 center_ao   = g_lds_ao[center_idx];
-    const float  z_c         = g_lds_normal_depth[center_idx].w;
-    const float  center_age  = depth_age_self.g;
-    const float  depth_scale = 1.0f / max(z_c, 1e-3f);
+    const int    step       = max(int(pass_uint(pass_ssao::step_size)), 1);
+    const float4 ao_c       = tex.Load(int3(c, 0));
+    const float  z_c        = meta_self.r;
+    const float  age_norm   = meta_self.g;
+    const float  var_c      = meta_self.a;
+    const float3 n_geo_c    = ssao_guide_normal(gb_c);
+    const float3 nv_c       = normalize(mul(float4(n_geo_c, 0.0f), get_view()).xyz);
 
-    // pixels that just lost their history under motion are the noisy ones, widen the depth gate, soften the normal weight and drop the center below a neighbor weight so the kernel actually averages, converged pixels keep the tight gates so static detail stays crisp
-    const float noisy         = saturate(1.0f - center_age);
-    const float depth_gate_hi = lerp(0.04f, 0.22f, noisy);
-    const float normal_pow    = lerp(8.0f, 1.0f, noisy);
-    const float center_w      = lerp(4.0f, 0.6f, noisy);
+    const float2 inv_size   = 1.0f / float2(out_size);
+    const float4 unproj     = ssao_unproject_terms();
+    const float2 uv_c       = (float2(c) + 0.5f) * inv_size;
+    const float3 pos_v_c    = ssao_view_position(uv_c, z_c, unproj);
 
-    // local linear depth model: predict each tap's depth from the center plus the screen space depth gradient, so coplanar taps on a sloped surface pass the gate at full weight regardless of view angle. the gradient takes the least varying side per axis so a depth edge among the axial taps biases toward the continuous surface instead of smearing across it
-    const float zxp = g_lds_normal_depth[center_idx + 1].w;
-    const float zxn = g_lds_normal_depth[center_idx - 1].w;
-    const float zyp = g_lds_normal_depth[center_idx + LDS_W].w;
-    const float zyn = g_lds_normal_depth[center_idx - LDS_W].w;
-    const float gx  = abs(zxp - z_c) < abs(z_c - zxn) ? (zxp - z_c) : (z_c - zxn);
-    const float gy  = abs(zyp - z_c) < abs(z_c - zyn) ? (zyp - z_c) : (z_c - zyn);
+    // adaptive plane-distance tolerance scales with world pixel footprint * wavelet step, immune to grazing slopes
+    const float noisy           = saturate(1.0f - age_norm);
+    const float pixel_world     = z_c * abs(unproj.y) * inv_size.y;
+    const float sigma_plane     = max(pixel_world * float(step) * 2.5f, 0.012f * z_c);
+    const float inv_sigma_plane = rcp(max(sigma_plane, 1e-4f));
 
-    float  sum       = center_w * center_ao.w;
-    float  wsum      = center_w;
-    float4 bent_sum  = center_ao * center_w;
+    // geometric normal stopping stays razor-sharp across 90-degree corners while passing smoothly over curved vaults/columns
+    const float sigma_n         = lerp(16.0f, 9.0f, noisy);
+
+    // variance-guided visibility stopping: averages aggressively in noisy/disoccluded regions, preserves crisp settled crevices
+    const float step_decay      = step == 1 ? 1.0f : (step == 2 ? 0.75f : 0.55f);
+    const float sigma_v         = sqrt(max(var_c, 1e-6f));
+    const float phi_v           = lerp(2.6f, 5.0f, noisy) * step_decay;
+    const float vis_floor       = lerp(0.045f, 0.14f, noisy) * step_decay;
+    const float inv_phi_v       = rcp(max(phi_v * sigma_v + vis_floor, 1e-4f));
+
+    // soften center weight on young/high-variance pixels so step 1-4 average out fresh-frame grain immediately
+    const float center_w        = lerp(3.5f, 1.5f, saturate(noisy + sigma_v * 2.0f));
+    float4      sum             = ao_c * center_w;
+    float       wsum            = center_w;
 
     static const int2 offsets8[8] =
     {
@@ -623,65 +705,44 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     [unroll]
     for (int j = 0; j < 8; ++j)
     {
-        const int2   koff     = offsets8[j];
-        const int    p_idx    = (lds_center.y + koff.y) * LDS_W + lds_center.x + koff.x;
-        const float4 ao       = g_lds_ao[p_idx];
-        const float4 n_z      = g_lds_normal_depth[p_idx];
-        // gate on the deviation from the local plane, not the raw depth delta
-        const float  z_pred   = z_c + gx * koff.x + gy * koff.y;
-        const float  r        = abs(n_z.w - z_pred) * depth_scale;
-        const float  depth_w  = 1.0f - smoothstep(0.005f, depth_gate_hi, r);
-        const float  normal_w = pow(saturate(dot(n_z.xyz, n_c)), normal_pow);
-        const float  w        = weights8[j] * depth_w * normal_w;
-        sum  += ao.w * w;
-        wsum += w;
-        // the directional field stays on its surface even while noisy ao uses a wider spatial gate
-        bent_sum += ao * weights8[j] * (1.0f - smoothstep(0.005f, 0.04f, r)) * ssao_normal_weight(dot(n_z.xyz, n_c));
-    }
-
-    // pixels that just lost their history (revealed behind the moving steering wheel, after a fast move) widen to the 5x5 ring, converged pixels keep the 3x3
-    static const int2 offsets16[16] =
-    {
-        int2(-2, -2), int2(-1, -2), int2(0, -2), int2(1, -2), int2(2, -2),
-        int2(-2, -1),                                         int2(2, -1),
-        int2(-2,  0),                                         int2(2,  0),
-        int2(-2,  1),                                         int2(2,  1),
-        int2(-2,  2), int2(-1,  2), int2(0,  2), int2(1,  2), int2(2,  2)
-    };
-    static const float weights16[16] =
-    {
-        0.25f, 0.5f, 1.0f, 0.5f, 0.25f,
-        0.5f,                    0.5f,
-        1.0f,                    1.0f,
-        0.5f,                    0.5f,
-        0.25f, 0.5f, 1.0f, 0.5f, 0.25f
-    };
-
-    const float outer_w = noisy * noisy;
-    [branch]
-    if (outer_w > 0.01f)
-    {
-        [unroll]
-        for (int k = 0; k < 16; ++k)
+        const int2  q   = clamp(c + offsets8[j] * step, int2(0, 0), max_coord);
+        const float z_q = tex2.Load(int3(q, 0)).r;
+        if (z_q >= 64999.0f)
         {
-            const int2   koff     = offsets16[k];
-            const int    p_idx    = (lds_center.y + koff.y) * LDS_W + lds_center.x + koff.x;
-            const float4 ao       = g_lds_ao[p_idx];
-            const float4 n_z      = g_lds_normal_depth[p_idx];
-            const float  z_pred   = z_c + gx * koff.x + gy * koff.y;
-            const float  r        = abs(n_z.w - z_pred) * depth_scale;
-            const float  depth_w  = 1.0f - smoothstep(0.005f, depth_gate_hi, r);
-            const float  normal_w = pow(saturate(dot(n_z.xyz, n_c)), normal_pow);
-            const float  w        = outer_w * weights16[k] * depth_w * normal_w;
-            sum  += ao.w * w;
-            wsum += w;
-            bent_sum += ao * outer_w * weights16[k] * (1.0f - smoothstep(0.005f, 0.04f, r)) * ssao_normal_weight(dot(n_z.xyz, n_c));
+            continue;
         }
+
+        const float4 ao_q    = tex.Load(int3(q, 0));
+        const float3 n_geo_q = ssao_guide_normal(ssao_to_gbuffer_pixel(uint2(q)));
+
+        // exact 3d tangent-plane distance in view space (2 FMAs + dot), zero depth-rejection artifacts on steep slopes
+        const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
+        const float3 pos_v_q = ssao_view_position(uv_q, z_q, unproj);
+        const float  plane_d = abs(dot(pos_v_q - pos_v_c, nv_c));
+
+        const float  e_z     = plane_d * inv_sigma_plane;
+        const float  e_n     = sigma_n * (1.0f - saturate(dot(n_geo_q, n_geo_c)));
+        const float  e_v     = abs(ao_q.w - ao_c.w) * inv_phi_v;
+
+        // single exp2 combines gaussian plane-distance, exponential normal, and variance-guided visibility stopping
+        const float  w       = weights8[j] * exp2(-(e_z * e_z * 1.442695f + e_n + e_v));
+        sum  += ao_q * w;
+        wsum += w;
     }
 
-    const float3 direction   = n_c * bent_sum.w + bent_sum.xyz;
-    const float3 bent_normal = dot(direction, n_c) > 1e-5f ? normalize(direction) : n_c;
-    tex_uav[c] = float4(bent_normal, saturate(sum / max(wsum, 1e-4f)));
+    const float4 filtered = sum / max(wsum, 1e-4f);
+    if (is_final)
+    {
+        // reconstruct bent normal against the shading normal (matching cortao_writeResult's offset basis)
+        const float3 n_shade     = get_normal(gb_c);
+        const float3 direction   = n_shade * filtered.w + filtered.xyz;
+        const float3 bent_normal = dot(direction, n_shade) > 1e-5f ? normalize(direction) : n_shade;
+        tex_uav[c] = float4(bent_normal, saturate(filtered.w));
+    }
+    else
+    {
+        tex_uav[c] = filtered;
+    }
 }
 
 #else
@@ -696,25 +757,23 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
 #include "cortao/CORTAOMainPass.h"
 
-// interleaved gradient noise (jimenez 2014): each 3x3 neighbourhood covers the [0, 1) range evenly, so the temporal prefilter and the denoiser cancel it
-float cortao_ign(float2 pixel)
+// spatio-temporal interleaved gradient noise (jimenez 2014 + golden temporal lattice shift)
+// gives all 4 channels high-frequency blue-noise-like spatial distribution so adjacent pixels cancel in the first a-trous pass
+float cortao_st_ign(float2 pixel, uint frame, float2 shift)
 {
-    return frac(52.9829189f * frac(dot(pixel, float2(0.06711056f, 0.00583715f))));
+    float2 p = pixel + shift + 5.588238f * float(frame & 63u);
+    return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
 }
 
-// R3 low-discrepancy sequence for spiral rotation, radius dither and ray rotation.
-// Advance in fixed point so large frame counters retain sub-turn precision.
 cortao_float4 cortao_customNoise(cortao_int2 pixelCoords)
 {
     const float2 pixel = float2(pixelCoords);
-    const uint frame = buffer_frame.frame;
-    const uint3 phase = frame * uint3(3518319155u, 2882110345u, 2360945575u);
-    const float3 rotation = float3(phase >> 8u) * (1.0f / 16777216.0f);
-    return frac(float4(
-        cortao_ign(pixel),
-        dot(pixel, float2(0.2202203f, 0.3591321f)),
-        dot(pixel, float2(0.1251447f, 0.6607579f)),
-        cortao_ign(float2(pixel.x, -pixel.y))) + float4(rotation, 0.5f * float(frame & 1u)));
+    const uint   frame = buffer_frame.frame;
+    return float4(
+        cortao_st_ign(pixel, frame, float2( 0.0f,  0.0f)),
+        cortao_st_ign(pixel, frame, float2(17.0f, 31.0f)),
+        cortao_st_ign(pixel, frame, float2(43.0f, 11.0f)),
+        cortao_st_ign(pixel, frame, float2(29.0f, 53.0f)));
 }
 
 // tex3 = packed depth and normal mips, tex4 = bent normal table, tex3d = occluder table
