@@ -28,6 +28,9 @@ static const float g_ao_max_slope_compensation  = 4.0f;
 static const float g_ao_backface_threshold      = 0.5f;
 static const float g_ao_backface_boost          = 0.5f;
 static const float g_history_max_frames         = 32.0f;
+static const float g_ssao_max_geo_depth         = 64000.0f; // fp16-exact cap for geometry view depth (ssao_history_meta is R16G16B16A16_Float)
+static const float g_ssao_sky_threshold         = 64512.0f; // fp16-exact midpoint between max geometry depth and sky sentinel
+static const float g_ssao_sky_depth             = 65504.0f; // fp16-exact sky sentinel (65000 rounds down to 64992 in fp16)
 
 // the packed buffer is r32 float, depth sits in the float bits with the normal in the low mantissa bits
 float4 cortao_projection_terms()
@@ -128,11 +131,15 @@ float3 ssao_guide_normal(uint2 gb_pixel)
     return dot(geo_n, geo_n) > 0.25f ? geo_n : gbuffer_unpack_normal(packed);
 }
 
-// reverse z, d = p22 + p32 / z, sky is kept finite so the bilateral weights stay defined
+// reverse z, d = p22 + p32 / z; sky returns an fp16-exact sentinel independent of camera_far
 float ssao_view_depth(float depth_raw)
 {
+    if (depth_raw <= 0.0f)
+    {
+        return g_ssao_sky_depth;
+    }
     matrix projection = get_projection();
-    return min(abs(projection[3][2] / (depth_raw - projection[2][2])), 65000.0f);
+    return min(abs(projection[3][2] / (depth_raw - projection[2][2])), g_ssao_max_geo_depth);
 }
 
 #if defined(SSAO_PREPASS)
@@ -296,7 +303,7 @@ history_tap fetch_history(
     const float4 dy4      = float4(-prev_frac.y, -prev_frac.y, 1.0f - prev_frac.y, 1.0f - prev_frac.y);
     const float4 ez4      = expected_z + gx * dx4 + gy * dy4;
     const float4 r4       = abs(pv4 - ez4) / max(expected_z, 1e-3f);
-    const float4 depth_w4 = (1.0f - smoothstep(gate_lo.xxxx, gate_hi.xxxx, r4)) * float4(pv4 < 64999.0f);
+    const float4 depth_w4 = (1.0f - smoothstep(gate_lo.xxxx, gate_hi.xxxx, r4)) * float4(pv4 < g_ssao_sky_threshold);
 
     if (dot(depth_w4, 1.0f.xxxx) <= 0.0f)
     {
@@ -506,7 +513,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const float3 prev_camera      = camera_previous(uv, depth_raw);
     const float  object_prev_z    = abs(tex_velocity[gb_self].w);
     const bool   has_object_depth = object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U;
-    const float  prev_expected_z  = has_object_depth ? min(object_prev_z, 65000.0f) : ssao_view_depth(prev_camera.z);
+    const float  prev_expected_z  = has_object_depth ? min(object_prev_z, g_ssao_max_geo_depth) : ssao_view_depth(prev_camera.z);
     const float2 velocity_matrix  = prev_camera.xy - uv;
 
     // matrix reprojection is exact for world-static surfaces; velocity buffer carries true per-object motion where they disagree
@@ -663,7 +670,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     GroupMemoryBarrierWithGroupSync();
     const int2   c_clamped   = min(int2(thread_id.xy), max_coord);
     const float4 meta_self   = tex2.Load(int3(c_clamped, 0));
-    const bool   is_geo_self = meta_self.r < 64999.0f;
+    const bool   is_geo_self = meta_self.r < g_ssao_sky_threshold;
     if (WaveActiveAnyTrue(is_geo_self) && WaveIsFirstLane())
     {
         InterlockedOr(gs_denoise_has_geo, 1u);
@@ -680,7 +687,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 #else
     const int2   c_clamped   = min(int2(thread_id.xy), max_coord);
     const float4 meta_self   = tex2.Load(int3(c_clamped, 0));
-    const bool   is_geo_self = meta_self.r < 64999.0f;
+    const bool   is_geo_self = meta_self.r < g_ssao_sky_threshold;
 #endif
 
     // pass 0 (step == 1) caches the 10x10 neighborhood in LDS (1.56 loads/thread vs 9 loads/thread)
@@ -715,7 +722,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const float  age_norm       = meta_self.g;
     const float  var_c          = meta_self.a;
     const float3 n_geo_c        = step == 1 ? g_lds_normal_depth[lds_center_idx].xyz : ssao_guide_normal(gb_c);
-    const float3 nv_c           = normalize(mul(float4(n_geo_c, 0.0f), get_view()).xyz);
+    const float3 nv_raw         = mul(float4(n_geo_c, 0.0f), get_view()).xyz;
+    const float  nv_len2        = dot(nv_raw, nv_raw);
+    const float3 nv_c           = nv_len2 > 1e-8f ? (nv_raw * rsqrt(nv_len2)) : float3(0.0f, 0.0f, -1.0f);
 
     const float2 inv_size   = 1.0f / float2(out_size);
     const float4 unproj     = ssao_unproject_terms();
@@ -767,7 +776,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
             const int2   off     = offsets8[j];
             const int    p_idx   = (lds_c.y + off.y) * DENOISE_LDS_W + (lds_c.x + off.x);
             const float4 n_z     = g_lds_normal_depth[p_idx];
-            if (n_z.w >= 64999.0f)
+            if (n_z.w >= g_ssao_sky_threshold)
             {
                 continue;
             }
@@ -800,7 +809,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
             const int2  off = step == 2 ? offsets_axial[j] : offsets_diagonal[j];
             const int2  q   = clamp(c + off, int2(0, 0), max_coord);
             const float z_q = tex2.Load(int3(q, 0)).r;
-            if (z_q >= 64999.0f)
+            if (z_q >= g_ssao_sky_threshold)
             {
                 continue;
             }

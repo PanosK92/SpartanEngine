@@ -36,16 +36,20 @@ static const float3 grass_straw          = float3(0.265f, 0.222f, 0.056f);
 static const float  grass_normal_lean    = 0.42f;
 static const float3 flower_stem_base    = float3(0.046f, 0.096f, 0.018f);
 static const float3 flower_stem_tip     = float3(0.106f, 0.192f, 0.028f);
-// contact refinement parallax mapping, a coarse march finds the slice the ray enters the relief in and a second
-// march walks that one slice in finer steps, so the surface is resolved at coarse times refine slices for the
-// price of coarse plus refine fetches
-static const uint  POM_MAX_STEPS    = 12;
-static const uint  POM_MIN_STEPS    = 4;
-static const uint  POM_REFINE_STEPS = 3;
-static const float POM_FADE_START   = 12.0f;
-static const float POM_FADE_END     = 25.0f;
-static const float POM_MIN_COSINE   = 0.16f;
-static const float POM_HEIGHT_SCALE = 0.065f;
+// curvature-aware contact refinement parallax mapping with directional relief self-shadowing:
+// a coarse march bends along local surface curvature to find the first slice entering the relief,
+// a fine contact-refinement march resolves that slice analytically, and a short sun-ray march casts
+// soft self-shadows from raised relief into recessed cavities
+static const uint  POM_MAX_STEPS       = 24;
+static const uint  POM_MIN_STEPS       = 6;
+static const uint  POM_REFINE_STEPS    = 4;
+static const float POM_FADE_START      = 12.0f;
+static const float POM_FADE_END        = 25.0f;
+static const float POM_MIN_COSINE      = 0.16f;
+static const float POM_HEIGHT_SCALE    = 0.065f;
+static const uint  POM_SHADOW_STEPS    = 4;
+static const float POM_SHADOW_HARDNESS = 3.2f;
+static const float POM_RELIEF_SHADOW   = 0.70f;
 
 // terrain relief, the depth is authored per layer in metres so a handful of steps resolves it
 static const float TERRAIN_POM_MAX_STEPS       = 10.0f;
@@ -108,88 +112,238 @@ float parallax_sample_height(uint texture_index, float2 uv, float2 dx, float2 dy
     return material_textures[NonUniformResourceIndex(texture_index)].SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv, dx, dy).a;
 }
 
-// contact refinement parallax march with an analytic final intersection, texture_index is
-// the absolute bindless index of the packed map whose alpha carries height
+// local normal curvature along the projected view direction expressed as the quadratic bend factor c
+// in h_ray(u) = 1 - u + 0.5 * c * u^2; flat surfaces give 0, convex cylinders/spheres bend upward (+),
+// and concave arches bend downward (-), automatically capturing anisotropic principal curvature
+float parallax_curvature_bend(
+    float3 n_raw,
+    float3 dndx,
+    float3 dndy,
+    float3 dpdx,
+    float3 dpdy,
+    float2 duvdx,
+    float2 duvdy,
+    float3 view_dir,
+    float  n_dot_v,
+    float  max_disp
+)
+{
+    float n_len = length(n_raw);
+    if (n_len < 1e-4f || max_disp <= 1e-5f)
+    {
+        return 0.0f;
+    }
+    float3 n = n_raw / n_len;
+
+    float3 v_tan    = view_dir - n * dot(view_dir, n);
+    float  v_tan_sq = dot(v_tan, v_tan);
+    if (v_tan_sq < 1e-5f)
+    {
+        return 0.0f;
+    }
+    float3 u = v_tan * rsqrt(v_tan_sq);
+
+    // solve alpha * px + beta * py = u in the tangent plane to map screen deltas to metres along u
+    float3 px    = dpdx - n * dot(dpdx, n);
+    float3 py    = dpdy - n * dot(dpdy, n);
+    float  g_xx  = dot(px, px);
+    float  g_xy  = dot(px, py);
+    float  g_yy  = dot(py, py);
+    float  det_g = g_xx * g_yy - g_xy * g_xy;
+    if (det_g <= 1e-12f)
+    {
+        return 0.0f;
+    }
+
+    float ux    = dot(px, u);
+    float uy    = dot(py, u);
+    float inv_g = 1.0f / det_g;
+    float alpha = (g_yy * ux - g_xy * uy) * inv_g;
+    float beta  = (g_xx * uy - g_xy * ux) * inv_g;
+
+    float3 dn_du = (alpha * dndx + beta * dndy) / n_len;
+    float  kappa = dot(u, dn_du);
+
+    float2 duv_ds = alpha * duvdx + beta * duvdy;
+    float  rho    = length(duv_ds);
+    if (rho <= 1e-4f)
+    {
+        return 0.0f;
+    }
+
+    // physical bound: relief depth cannot exceed half the local radius of curvature
+    float h_world = max_disp / rho;
+    float kappa_h = clamp(kappa * h_world, -0.45f, 0.45f);
+    float eff_cos = max(n_dot_v, POM_MIN_COSINE);
+    return clamp(kappa_h * (v_tan_sq / (eff_cos * eff_cos)), -2.5f, 3.5f);
+}
+
+// curvature-aware contact refinement parallax march with an analytic final intersection and
+// directional relief self-shadowing; texture_index is the bindless packed map whose alpha holds height
 float2 parallax_occlusion_uv(
     uint   texture_index,
     float2 uv,
     float2 dx,
     float2 dy,
     float3 v_tangent,
+    float3 l_tangent,
     float  n_dot_v,
     float  max_disp,
-    float2 position_screen
+    float  curvature_bend,
+    float  distance_lod,
+    float2 position_screen,
+    out float relief_shadow
 )
 {
-    uint num_steps = (uint)lerp(POM_MAX_STEPS, POM_MIN_STEPS, n_dot_v);
+    relief_shadow = 0.0f;
+    terrain_limit_aniso(dx, dy);
 
-    // Convert normal depth into lateral travel along the view ray.
-    float2 delta_uv  = v_tangent.xy / max(n_dot_v, POM_MIN_COSINE) * max_disp / num_steps;
-    float  layer_h   = 1.0f / num_steps;
-    float2 cur_uv    = uv;
-    float  cur_layer = 1.0f;
-    float  cur_samp  = parallax_sample_height(texture_index, cur_uv, dx, dy);
+    // weight step budget toward grazing angles where ray travel is longest, and scale down with distance
+    float grazing      = 1.0f - n_dot_v;
+    float angle_weight = grazing * (0.35f + 0.65f * grazing);
+    float max_steps    = lerp((float)POM_MAX_STEPS, (float)POM_MIN_STEPS, saturate(distance_lod) * 0.65f);
+    uint  num_steps    = max(POM_MIN_STEPS, (uint)round(lerp((float)POM_MIN_STEPS, max_steps, angle_weight)));
 
-    // track the previous straddling sample so we can solve the exact intersection at the end
-    float2 prev_uv    = cur_uv;
-    float  prev_layer = cur_layer;
-    float  prev_samp  = cur_samp;
-
-    // shift the layer grid by a fraction of a step, taa averages the moving slices away
-    if (is_taa_enabled())
+    // concentrate all steps inside the active curved arc [0, u_max]:
+    // convex rays exit back above h = 1 at u = 2 / c, concave rays hit h = 0 at u = 2 / (1 + sqrt(1 - 2c))
+    float u_max = 1.0f;
+    if (curvature_bend > 1.0f)
     {
-        float dither = noise_interleaved_gradient(position_screen, false);
-        cur_uv    -= delta_uv * dither;
-        cur_layer -= layer_h * dither;
-        cur_samp   = parallax_sample_height(texture_index, cur_uv, dx, dy);
+        u_max = min(1.0f, 2.0f / curvature_bend);
+    }
+    else if (curvature_bend < -1e-4f)
+    {
+        u_max = 2.0f / (1.0f + sqrt(1.0f - 2.0f * curvature_bend));
     }
 
-    // coarse search, stops at the first slice whose far side is under the surface
-    [loop]
-    while (cur_layer > cur_samp && cur_layer > 0.0f)
-    {
-        prev_uv    = cur_uv;
-        prev_layer = cur_layer;
-        prev_samp  = cur_samp;
+    float2 total_uv = v_tangent.xy / max(n_dot_v, POM_MIN_COSINE) * max_disp;
+    float  du       = u_max / (float)num_steps;
 
-        cur_uv    -= delta_uv;
-        cur_layer -= layer_h;
-        cur_samp   = parallax_sample_height(texture_index, cur_uv, dx, dy);
-    }
+    float prev_u     = 0.0f;
+    float prev_layer = 1.0f;
+    float prev_samp  = parallax_sample_height(texture_index, uv, dx, dy);
 
-    // contact refinement, step back to the last sample above the surface and walk the slice again in finer
-    // steps, unlike a binary search this stops at the first crossing, so a thin ridge inside the slice is hit
-    // on its near side instead of being skipped for whatever lies behind it
-    float2 fine_uv    = (cur_uv - prev_uv) / (float)POM_REFINE_STEPS;
-    float  fine_layer = (cur_layer - prev_layer) / (float)POM_REFINE_STEPS;
-    if (fine_layer < 0.0f)
+    float hit_u      = 0.0f;
+    float hit_height = prev_samp;
+
+    if (prev_samp < 1.0f)
     {
-        [loop]
-        for (uint i = 1; i < POM_REFINE_STEPS; i++)
+        float best_gap  = prev_layer - prev_samp;
+        float best_u    = 0.0f;
+        float best_samp = prev_samp;
+
+        // shift the layer grid by a fraction of a step when taa is active to dissolve slice banding
+        float dither    = is_taa_enabled() ? noise_interleaved_gradient(position_screen, false) : 1.0f;
+        float cur_u     = min(du * dither, u_max);
+        float cur_layer = 1.0f - cur_u + 0.5f * curvature_bend * cur_u * cur_u;
+        float cur_samp  = parallax_sample_height(texture_index, uv - total_uv * cur_u, dx, dy);
+
+        bool hit = cur_layer <= cur_samp;
+        if (!hit)
         {
-            float2 step_uv    = prev_uv + fine_uv;
-            float  step_layer = prev_layer + fine_layer;
-            float  step_samp  = parallax_sample_height(texture_index, step_uv, dx, dy);
-            if (step_layer <= step_samp)
+            float gap = cur_layer - cur_samp;
+            if (gap < best_gap)
             {
-                cur_uv    = step_uv;
-                cur_layer = step_layer;
-                cur_samp  = step_samp;
-                break;
+                best_gap  = gap;
+                best_u    = cur_u;
+                best_samp = cur_samp;
             }
 
-            prev_uv    = step_uv;
-            prev_layer = step_layer;
-            prev_samp  = step_samp;
+            // coarse search along the curved ray, stopping at the first slice that enters the relief
+            [loop]
+            for (uint step = 1; step <= num_steps; step++)
+            {
+                if (cur_u >= u_max)
+                {
+                    break;
+                }
+
+                prev_u     = cur_u;
+                prev_layer = cur_layer;
+                prev_samp  = cur_samp;
+
+                cur_u      = min(cur_u + du, u_max);
+                cur_layer  = 1.0f - cur_u + 0.5f * curvature_bend * cur_u * cur_u;
+                cur_samp   = parallax_sample_height(texture_index, uv - total_uv * cur_u, dx, dy);
+
+                if (cur_layer <= cur_samp)
+                {
+                    hit = true;
+                    break;
+                }
+
+                float step_gap = cur_layer - cur_samp;
+                if (step_gap < best_gap)
+                {
+                    best_gap  = step_gap;
+                    best_u    = cur_u;
+                    best_samp = cur_samp;
+                }
+            }
+        }
+
+        if (hit)
+        {
+            // contact refinement along the curved ray inside the straddled coarse interval
+            if (cur_u > prev_u)
+            {
+                float fine_du = (cur_u - prev_u) / (float)POM_REFINE_STEPS;
+                [loop]
+                for (uint r = 1; r < POM_REFINE_STEPS; r++)
+                {
+                    float step_u     = prev_u + fine_du;
+                    float step_layer = 1.0f - step_u + 0.5f * curvature_bend * step_u * step_u;
+                    float step_samp  = parallax_sample_height(texture_index, uv - total_uv * step_u, dx, dy);
+                    if (step_layer <= step_samp)
+                    {
+                        cur_u     = step_u;
+                        cur_layer = step_layer;
+                        cur_samp  = step_samp;
+                        break;
+                    }
+
+                    prev_u     = step_u;
+                    prev_layer = step_layer;
+                    prev_samp  = step_samp;
+                }
+            }
+
+            // analytical intersection between the ray and the linear segment connecting the two samples
+            float h_above_prev = max(prev_layer - prev_samp, 0.0f);
+            float h_below_cur  = max(cur_samp   - cur_layer, 0.0f);
+            float t            = h_above_prev / max(h_above_prev + h_below_cur, 1e-5f);
+            hit_u              = lerp(prev_u, cur_u, t);
+            hit_height         = lerp(prev_samp, cur_samp, t);
+        }
+        else
+        {
+            // ray grazed past a convex horizon without hitting; anchor at the closest grazed relief point
+            hit_u      = best_u;
+            hit_height = best_samp;
         }
     }
 
-    // analytical intersection between the ray and the linear segment connecting the two samples,
-    // this is what eliminates the staircase the fine steps would leave behind
-    float h_above_prev = max(prev_layer - prev_samp, 0.0f);
-    float h_below_cur  = max(cur_samp   - cur_layer, 0.0f);
-    float t            = h_above_prev / max(h_above_prev + h_below_cur, 1e-5f);
-    return lerp(prev_uv, cur_uv, t);
+    float2 hit_uv = uv - total_uv * hit_u;
+
+    // directional sun relief self-shadowing: walk from the displaced hit toward the sun and accumulate
+    // the steepest blocker angle for soft, depth-accurate micro-shadows in crevices and mortar joints
+    if (l_tangent.z > 0.02f && hit_height < 0.99f)
+    {
+        float2 light_uv = l_tangent.xy / max(l_tangent.z, POM_MIN_COSINE) * max_disp * (1.0f - hit_height);
+        float  s_dither = is_taa_enabled() ? noise_interleaved_gradient(position_screen, true) : 0.5f;
+        float  shadow   = 0.0f;
+        [unroll(POM_SHADOW_STEPS)]
+        for (uint i = 0; i < POM_SHADOW_STEPS; i++)
+        {
+            float s      = ((float)i + 0.25f + 0.75f * s_dither) / (float)POM_SHADOW_STEPS;
+            float ray_h  = lerp(hit_height, 1.0f, s);
+            float samp_h = parallax_sample_height(texture_index, hit_uv + light_uv * s, dx, dy);
+            shadow       = max(shadow, (samp_h - ray_h) / s);
+        }
+        relief_shadow = saturate(shadow * POM_SHADOW_HARDNESS) * saturate(l_tangent.z * 8.0f);
+    }
+
+    return hit_uv;
 }
 
 // terrain relief dies off a little later at grazing angles than a wall does, the ground is nearly always seen
@@ -774,6 +928,10 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     {
         vertex.normal  = -vertex.normal;
         vertex.tangent = -vertex.tangent;
+#ifdef VISIBILITY_RESOLVE
+        dndx_normal    = -dndx_normal;
+        dndy_normal    = -dndy_normal;
+#endif
     }
 
     float4 albedo   = material.color;
@@ -862,6 +1020,12 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         g_buffer.emissive    = 0.0f;
         return g_buffer;
     }
+#endif
+
+#ifndef VISIBILITY_RESOLVE
+    // geometric normal derivatives for curvature-aware POM (taken at top level outside dynamic branches)
+    float3 dndx_normal_geom = ddx(vertex.normal);
+    float3 dndy_normal_geom = ddy(vertex.normal);
 #endif
 
     // impostor texels carry pre-baked srgb rgb + volumetric cavity ao + micro-normal + depth_z
@@ -1275,35 +1439,59 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         puddle_relief = analysis.curvature * 0.06f + (analysis.flow - 0.35f) * 0.06f + (0.5f - terrain.height) * 0.05f - 0.035f;
     }
 
-    bool is_road_material = (material.flags & ((1u << 22) | (1u << 23))) != 0;
+    bool is_road_material  = (material.flags & ((1u << 22) | (1u << 23))) != 0;
+    float pom_relief_shadow = 0.0f;
     if (surface.has_texture_height() && material.height != 0.0f && !surface.is_terrain() && !surface.is_grass_blade() && !surface.is_flower() && !surface.is_water() && !is_road_material)
     {
+#ifdef VISIBILITY_RESOLVE
+        float2 dx = vis_duv_dx;
+        float2 dy = vis_duv_dy;
+#else
+        float2 dx = ddx(vertex.uv_misc.xy);
+        float2 dy = ddy(vertex.uv_misc.xy);
+#endif
+        float3 view_dir           = -camera_to_pixel / max(distance, 1e-4f);
         float3x3 world_to_tangent = make_world_to_tangent_matrix(vertex.normal, vertex.tangent);
-        float3 v_tangent          = normalize(mul(-camera_to_pixel, world_to_tangent));
+        float3 v_tangent          = normalize(mul(view_dir, world_to_tangent));
 
         float n_dot_v = saturate(v_tangent.z);
         float fade    = parallax_fade(distance, n_dot_v);
         if (fade > 0.0f)
         {
+            float handedness = uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, dx, dy);
+            v_tangent.y     *= handedness;
+
+            float3 l_tangent = 0.0f;
+            if (buffer_frame.cluster_light_count > 0u && (light_parameters[0].flags & (1u << 0)) != 0u && light_parameters[0].intensity > 0.0f)
+            {
+                float3 light_dir = normalize(-light_parameters[0].direction);
+                l_tangent        = normalize(mul(light_dir, world_to_tangent));
+                l_tangent.y     *= handedness;
+            }
+
+            float max_disp       = material.height * POM_HEIGHT_SCALE * fade;
+            float distance_lod   = saturate(distance / POM_FADE_END);
 #ifdef VISIBILITY_RESOLVE
-            float2 dx = vis_duv_dx;
-            float2 dy = vis_duv_dy;
+            float curvature_bend = parallax_curvature_bend(vertex.normal, dndx_normal, dndy_normal, dpdx_world, dpdy_world, dx, dy, view_dir, n_dot_v, max_disp);
 #else
-            float2 dx = ddx(vertex.uv_misc.xy);
-            float2 dy = ddy(vertex.uv_misc.xy);
+            float curvature_bend = parallax_curvature_bend(vertex.normal, dndx_normal_geom, dndy_normal_geom, dpdx_world, dpdy_world, dx, dy, view_dir, n_dot_v, max_disp);
 #endif
 
-            v_tangent.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, dx, dy);
             vertex.uv_misc.xy = parallax_occlusion_uv(
                 get_material_texture_index(pass_get_material_index(), material_texture_index_packed),
                 vertex.uv_misc.xy,
                 dx,
                 dy,
                 v_tangent,
+                l_tangent,
                 n_dot_v,
-                material.height * POM_HEIGHT_SCALE * fade,
-                vertex.position.xy
+                max_disp,
+                curvature_bend,
+                distance_lod,
+                vertex.position.xy,
+                pom_relief_shadow
             );
+            pom_relief_shadow *= fade;
         }
     }
 
@@ -1534,6 +1722,11 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         roughness    *= lerp(1.0f, packed.g, (float)material.has_texture_roughness());
         metalness    *= lerp(1.0f, packed.b, (float)material.has_texture_metalness());
         height_map    = surface.has_texture_height() ? packed.a : height_map;
+    }
+
+    if (pom_relief_shadow > 0.0f)
+    {
+        occlusion *= 1.0f - pom_relief_shadow * POM_RELIEF_SHADOW;
     }
 
     // Procedural fine-gauge combed cotton jersey knit micro-weave for fabric materials (sheen > 0.15)
