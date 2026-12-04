@@ -172,6 +172,7 @@ cortao_uint cortao_computeRayOcclusion(
 			cortao_half3 normal, 
 			cortao_half3 viewDirection, 
 			cortao_float maxRadius,
+			cortao_float coneRadiusScale,
 			CORTAOMainPassParameters params
 ) {
 	
@@ -202,7 +203,7 @@ cortao_uint cortao_computeRayOcclusion(
 		cortao_float inverseSampleCount = 1.0 / cortao_float(CORTAO_SAMPLE_COUNT);
 	
 		//The skew is how much we suck the sample distribution into the center.
-		cortao_float skew = 3.5;
+		cortao_float skew = 2.5;
 		
 		//Calculate an inner and outer radius for this sample. Dithering is used to choose a radius between these two values.
 		cortao_float innerRadius = pow((cortao_float(i) + 0.0) * inverseSampleCount, skew*0.5);
@@ -256,8 +257,13 @@ cortao_uint cortao_computeRayOcclusion(
 			cortao_half3 sampleNormal = cortao_decodeNormal(packedData);
 			
 			//Calculate the slope compensation weight and use it to calculate the normalized visual occluder radius.
-			cortao_half slopeCompensation = cortao_inverseSqrt(max(dot(sampleNormal, viewDirection), cortao_half(params.inverseMaxSlopeCompensation)));			
-			cortao_float occluderRadius = (maxRadius * sampleWeight) * (slopeCompensation * inverseLength);
+			cortao_half slopeCompensation = cortao_inverseSqrt(max(dot(sampleNormal, viewDirection), cortao_half(params.inverseMaxSlopeCompensation)));
+			#if CORTAO_PERSPECTIVE_PROJECTION
+				cortao_float coneRadius = coneRadiusScale * sampleDepth;
+			#else
+				cortao_float coneRadius = maxRadius;
+			#endif
+			cortao_float occluderRadius = (coneRadius * sampleWeight) * (slopeCompensation * inverseLength);
 			#ifdef CORTAO_OCCLUDER_RADIUS_SCALE
 				occluderRadius *= CORTAO_OCCLUDER_RADIUS_SCALE(direction, viewDirection, normal, lengthSqrd * inverseLength * inverseMaxRadius);
 			#endif
@@ -266,8 +272,7 @@ cortao_uint cortao_computeRayOcclusion(
 			cortao_half sampleDot = dot(sampleNormal, direction);
 			if(sampleDot < cortao_half(params.backfaceThreshold)) {
 				//Not a backface occluder. Apply a normal offset to prevent self-occlusion.
-				//This moves the occluder circle by 1 radius into the occluder object. As this is done after occluder normalization, 
-				//Re-normalize the direction after we apply the offset to get the new direction, but keep the occluder radius the same.
+				//Clamp the denominator so large close-range occluder radii do not blow up and flip direction to -sampleNormal.
 				cortao_half adjustedOffset = cortao_half(-occluderRadius) / cortao_half(max(1.0 - occluderRadius * occluderRadius * 0.5, 0.000001));
 				direction = normalize(cortao_fma(sampleNormal, cortao_half3(adjustedOffset, adjustedOffset, adjustedOffset), direction));
 			} else {
@@ -415,16 +420,18 @@ void cortao_mainPass(cortao_uint2 pixelCoords, CORTAOMainPassParameters params) 
 	
 	#if CORTAO_PERSPECTIVE_PROJECTION
 		
+		cortao_float viewDist = length(viewPosition);
+		cortao_float3 viewDirection = -viewPosition / viewDist;
+
 		//To enforce a maximum screenspace radius, we precompute the maximum radius as a linear function of depth.
-		cortao_float clampedRadius = min(params.radius, linearDepth * params.maxApparentCircleRadiusCoefficient);
+		cortao_float clampedRadius = min(params.radius, viewDist * params.maxApparentCircleRadiusCoefficient);
 		
 		//As we get closer to the sampling sphere, it starts to appear as a larger and larger surface due to the horizon.
-		//This code calculates the required expanded circle radius to sample the entire sphere.
-		cortao_float inverseCircleDistance = cortao_inverseSqrt(linearDepth*linearDepth - clampedRadius*clampedRadius);
+		//This code calculates the required expanded circle radius to sample the entire sphere using true Euclidean distance.
+		cortao_float inverseCircleDistance = cortao_inverseSqrt(viewDist*viewDist - clampedRadius*clampedRadius);
 		cortao_float apparentCircleRadius = clampedRadius * inverseCircleDistance;
-		cortao_float circleRadius = apparentCircleRadius * linearDepth;
-
-		cortao_float3 viewDirection = -normalize(viewPosition);
+		cortao_float circleRadius = apparentCircleRadius * viewDist;
+		cortao_float coneRadiusScale = apparentCircleRadius / viewDirection.z;
 
 		//Precompute the constant portion of the mip bias. 
 		//Due to our sample projection, the sample pattern becomes stretched closer to the edge of the screen. Increase the mip bias to compensate.
@@ -481,6 +488,7 @@ void cortao_mainPass(cortao_uint2 pixelCoords, CORTAOMainPassParameters params) 
 
 		//In ortho projections, many parameters end up as constants.
 		cortao_float clampedRadius = params.radius;
+		cortao_float coneRadiusScale = clampedRadius;
 		cortao_half3 viewDirection = cortao_half3(0, 0, 1);
 		cortao_float baseMipBias = params.mipBias;
 	
@@ -531,7 +539,7 @@ void cortao_mainPass(cortao_uint2 pixelCoords, CORTAOMainPassParameters params) 
 	
 	
 	
-	cortao_uint rayBits = cortao_computeRayOcclusion(offsetDither, offsetTransform, tangentSpaceTransform, baseMipBias, viewPosition, normal, cortao_half3(viewDirection), clampedRadius, params);
+	cortao_uint rayBits = cortao_computeRayOcclusion(offsetDither, offsetTransform, tangentSpaceTransform, baseMipBias, viewPosition, normal, cortao_half3(viewDirection), clampedRadius, coneRadiusScale, params);
 
 	
 	cortao_half occlusion = cortao_resolveOcclusion(rayBits);

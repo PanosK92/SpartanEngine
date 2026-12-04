@@ -49,6 +49,7 @@ import {
 } from "./world_resources.mjs";
 import {
   auto_register_world_asset,
+  has_pending_world_asset_revision_requests,
   resolve_world_resource_directory,
   world_asset_candidate_apply,
   world_asset_candidate_discard,
@@ -65,7 +66,6 @@ import {
 } from "./world_asset_catalog.mjs";
 
 const project_root = get_project_root();
-await ensure_advice();
 
 const defaults = {
   host: process.env.SPARTAN_ENGINE_HOST ?? "127.0.0.1",
@@ -243,6 +243,10 @@ async function resolve_active_resource_directory(world = null)
 }
 
 async function send_engine_command(command, args = {}) {
+  if (!scoped_target())
+  {
+    await ensure_headless_adopted();
+  }
   let path_rewrite = null;
   if (generated_resource_command(command))
   {
@@ -329,57 +333,70 @@ async function send_engine_command(command, args = {}) {
 }
 
 let revision_request_processing = false;
-const revision_request_timer = setInterval(
-  async () =>
+let revision_request_timer = null;
+
+function start_revision_request_timer()
+{
+  if (revision_request_timer || read_only_mode)
   {
-    if (revision_request_processing || read_only_mode)
+    return;
+  }
+  revision_request_timer = setInterval(
+    async () =>
     {
-      return;
-    }
-    revision_request_processing = true;
-    try
-    {
-      const receipt =
-        await world_asset_candidate_process_requests(
-          project_root,
-          await acquire_resource_directory(),
-        );
-      for (const processed of receipt.processed ?? [])
+      if (revision_request_processing || read_only_mode)
       {
-        if (!processed.ok)
-        {
-          await append_debug_log({
-            type: "asset_revision_request",
-            ...processed,
-          });
-          continue;
-        }
-        await send_engine_command(
-          "asset_viewer_refresh",
-          {},
-        );
-        await send_engine_command(
-          "asset_viewer_select",
-          { asset_id: processed.asset_id },
-        );
+        return;
       }
-    }
-    catch (error)
-    {
-      await append_debug_log({
-        type: "asset_revision_request",
-        ok: false,
-        error: error.message,
-      });
-    }
-    finally
-    {
-      revision_request_processing = false;
-    }
-  },
-  500,
-);
-revision_request_timer.unref?.();
+      revision_request_processing = true;
+      try
+      {
+        if (!(await has_pending_world_asset_revision_requests(project_root)))
+        {
+          return;
+        }
+        const receipt =
+          await world_asset_candidate_process_requests(
+            project_root,
+            await acquire_resource_directory(),
+          );
+        for (const processed of receipt.processed ?? [])
+        {
+          if (!processed.ok)
+          {
+            await append_debug_log({
+              type: "asset_revision_request",
+              ...processed,
+            });
+            continue;
+          }
+          await send_engine_command(
+            "asset_viewer_refresh",
+            {},
+          );
+          await send_engine_command(
+            "asset_viewer_select",
+            { asset_id: processed.asset_id },
+          );
+        }
+      }
+      catch (error)
+      {
+        await append_debug_log({
+          type: "asset_revision_request",
+          ok: false,
+          error: error.message,
+        });
+      }
+      finally
+      {
+        revision_request_processing = false;
+      }
+    },
+    2000,
+  );
+  revision_request_timer.unref?.();
+}
 
 function tool_result(result) {
   const normalized = normalize_result(result);
@@ -1809,6 +1826,20 @@ async function write_headless_state()
   }, null, 2)}\n`, "utf8");
 }
 
+let headless_adoption_promise = null;
+
+function ensure_headless_adopted()
+{
+  if (!headless_adoption_promise)
+  {
+    headless_adoption_promise = adopt_headless().catch(async (error) =>
+    {
+      await append_debug_log({ type: "headless_adopt_error", source: "server", error: error?.message ?? String(error) });
+    });
+  }
+  return headless_adoption_promise;
+}
+
 async function adopt_headless()
 {
   let state;
@@ -1821,8 +1852,13 @@ async function adopt_headless()
     return;
   }
   const child = adopt_engine_process(state.pid);
-  const status = child.exitCode === null ? await wait_for_bridge(engine_host, state.port, child, 3000) : { ok: false };
-  if (!status.ok)
+  if (child.exitCode !== null)
+  {
+    await fs.rm(headless_state_path, { force: true });
+    return;
+  }
+  const status = await wait_for_bridge(engine_host, state.port, child, 1500);
+  if (child.exitCode !== null)
   {
     await fs.rm(headless_state_path, { force: true });
     return;
@@ -1832,7 +1868,7 @@ async function adopt_headless()
   {
     set_engine_target(state.port);
   }
-  await append_debug_log({ type: "headless_adopted", source: "server", pid: state.pid, port: state.port });
+  await append_debug_log({ type: "headless_adopted", source: "server", pid: state.pid, port: state.port, bridge_ready: Boolean(status.ok) });
 }
 
 function headless_summary()
@@ -1904,8 +1940,6 @@ async function stop_headless(timeout_ms = 20000)
   return { ok: true, stopped: true, port, graceful, exit_code: child.exitCode, target_port: engine.port };
 }
 
-await adopt_headless();
-
 register_local_tool("headless_start", {
   title: "Headless Start",
   description: "Start a private headless Spartan instance (hidden window, no editor ui, no steam, no gamepads, real mouse and keyboard ignored, user settings and log.txt untouched) on a free port. By default every engine tool of this MCP server then targets it until headless_stop; this server is shared by every chat of the workspace, so pass retarget false to leave the shared target alone and address the instance with target_port (the returned port) on each call instead. It survives an MCP server restart: the next server process adopts it. Use it to run something quickly without the user's editor: load a world, set cvars, screenshot_take, input_inject, profiler_snapshot. world is an optional absolute .world path loaded before returning. The newest spartan executable in binaries/ is used unless executable is given. Only one per server; its log is binaries/logs/log_headless.txt.",
@@ -1919,6 +1953,7 @@ register_local_tool("headless_start", {
   outputSchema: output_schemas.generic,
   annotations: edit_tool,
 }, async ({ world, port, executable, timeout_s, retarget = true }) => {
+  await ensure_headless_adopted();
   if (headless && headless.child.exitCode === null)
   {
     return tool_result({ ok: false, error: "a headless instance is already running, call headless_stop first", headless: headless_summary() });
@@ -1985,6 +2020,7 @@ register_local_tool("headless_stop", {
   outputSchema: output_schemas.generic,
   annotations: edit_tool,
 }, async () => {
+  await ensure_headless_adopted();
   return tool_result(await stop_headless());
 });
 
@@ -1995,6 +2031,7 @@ register_local_tool("headless_status", {
   outputSchema: output_schemas.generic,
   annotations: read_only,
 }, async () => {
+  await ensure_headless_adopted();
   return tool_result({ ok: true, ...headless_summary() });
 });
 
@@ -7463,7 +7500,7 @@ async function handle_http_rpc(message) {
 
   if (method === "initialize") {
     return json_rpc_result(id, {
-      protocolVersion: "2025-06-18",
+      protocolVersion: typeof message.params?.protocolVersion === "string" ? message.params.protocolVersion : "2025-06-18",
       capabilities: {
         tools: {
           listChanged: false,
@@ -7560,30 +7597,51 @@ function send_http_json(response, status_code, payload) {
 
 function start_http_server() {
   const http_server = http.createServer((request, response) => {
+    const pathname = (request.url ?? "/").split("?")[0];
+
     if (request.method === "OPTIONS") {
       response.writeHead(204, {
         "access-control-allow-origin": "*",
-        "access-control-allow-methods": "GET,POST,OPTIONS",
-        "access-control-allow-headers": "content-type,authorization,mcp-session-id",
+        "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
+        "access-control-allow-headers": "content-type,authorization,mcp-session-id,mcp-protocol-version",
+        "access-control-expose-headers": "mcp-session-id",
       });
       response.end();
       return;
     }
 
-    if (request.method === "GET" && request.url === "/health") {
+    if (request.method === "GET" && pathname === "/health") {
       send_http_json(response, 200, {
         ok: true,
         server: "spartan-engine",
         endpoint: `http://127.0.0.1:${http_port}/mcp`,
         project_root,
         engine_host,
-        engine_port,
+        engine_port: engine.port,
+        default_engine_port: engine_port,
         codebase: codebase.status(),
       });
       return;
     }
 
-    if (request.method !== "POST" || request.url !== "/mcp") {
+    if (pathname === "/mcp" && request.method === "GET") {
+      response.writeHead(405, {
+        "allow": "POST, DELETE, OPTIONS",
+        "access-control-allow-origin": "*",
+      });
+      response.end();
+      return;
+    }
+
+    if (pathname === "/mcp" && request.method === "DELETE") {
+      response.writeHead(204, {
+        "access-control-allow-origin": "*",
+      });
+      response.end();
+      return;
+    }
+
+    if (request.method !== "POST" || pathname !== "/mcp") {
       send_http_json(response, 404, {
         ok: false,
         error: "not found",
@@ -7594,7 +7652,7 @@ function start_http_server() {
     let body = "";
     request.on("data", (chunk) => {
       body += chunk.toString("utf8");
-      if (body.length > 1024 * 1024) {
+      if (body.length > 8 * 1024 * 1024) {
         request.destroy();
       }
     });
@@ -7626,23 +7684,163 @@ function start_http_server() {
     });
   });
 
-  http_server.listen(http_port, "127.0.0.1", () => {
+  http_server.on("error", (error) =>
+  {
+    const message = error?.message ?? String(error);
+    console.error(`spartan MCP HTTP server error on 127.0.0.1:${http_port}: ${message}`);
+    void append_debug_log({
+      type: "http_server_error",
+      source: "server",
+      http_port,
+      code: error?.code ?? null,
+      error: message,
+    });
+    if (active_http_server === http_server)
+    {
+      active_http_server = null;
+    }
+    if (!stdio_enabled)
+    {
+      process.exitCode = 1;
+    }
+  });
+
+  http_server.listen(http_port, "127.0.0.1", () =>
+  {
     console.error(`spartan MCP HTTP listening on http://127.0.0.1:${http_port}/mcp`);
   });
   return http_server;
 }
 
-let http_server = null;
-if (http_enabled) {
-  http_server = start_http_server();
-}
+let active_http_server = null;
+let shutting_down = false;
 
-if (stdio_enabled) {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-}
-
-process.on("beforeExit", () => {
-  http_server?.close();
+function close_all_clients()
+{
   engine.close();
+  for (const client of target_clients.values())
+  {
+    client.close();
+  }
+}
+
+function shutdown(reason, exit_code = 0)
+{
+  if (shutting_down)
+  {
+    return;
+  }
+  shutting_down = true;
+  if (revision_request_timer)
+  {
+    clearInterval(revision_request_timer);
+    revision_request_timer = null;
+  }
+  const server_to_close = active_http_server;
+  active_http_server = null;
+  try
+  {
+    server_to_close?.close();
+  }
+  catch
+  {
+  }
+  close_all_clients();
+  void append_debug_log({
+    type: "server_stopping",
+    source: "server",
+    reason,
+    exit_code,
+    pid: process.pid,
+  }).finally(() =>
+  {
+    if (reason !== "beforeExit")
+    {
+      process.exit(exit_code);
+    }
+  });
+}
+
+process.on("uncaughtException", (error) =>
+{
+  const message = error?.stack ?? error?.message ?? String(error);
+  console.error(`spartan MCP uncaught exception: ${message}`);
+  void append_debug_log({
+    type: "server_uncaught_exception",
+    source: "server",
+    pid: process.pid,
+    code: error?.code ?? null,
+    error: message,
+  });
+  if (error?.code === "EPIPE")
+  {
+    shutdown("stdout_epipe", 0);
+  }
 });
+
+process.on("unhandledRejection", (reason) =>
+{
+  const message = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+  console.error(`spartan MCP unhandled rejection: ${message}`);
+  void append_debug_log({
+    type: "server_unhandled_rejection",
+    source: "server",
+    pid: process.pid,
+    error: message,
+  });
+});
+
+process.stdout.on("error", (error) =>
+{
+  if (error?.code === "EPIPE")
+  {
+    shutdown("stdout_epipe", 0);
+    return;
+  }
+  console.error(`spartan MCP stdout error: ${error?.message ?? String(error)}`);
+});
+
+server.server.onerror = (error) =>
+{
+  console.error(`spartan MCP protocol error: ${error?.message ?? String(error)}`);
+  void append_debug_log({
+    type: "server_protocol_error",
+    source: "server",
+    pid: process.pid,
+    error: error?.stack ?? error?.message ?? String(error),
+  });
+};
+
+if (stdio_enabled)
+{
+  const transport = new StdioServerTransport();
+  transport.onerror = (error) =>
+  {
+    console.error(`spartan MCP stdio transport error: ${error?.message ?? String(error)}`);
+    void append_debug_log({
+      type: "server_transport_error",
+      source: "server",
+      pid: process.pid,
+      error: error?.stack ?? error?.message ?? String(error),
+    });
+  };
+  await server.connect(transport);
+  process.stdin.once("end", () => shutdown("stdin_end", 0));
+  process.stdin.once("close", () => shutdown("stdin_close", 0));
+}
+
+if (http_enabled)
+{
+  active_http_server = start_http_server();
+}
+
+void ensure_advice().catch((error) =>
+{
+  console.error(`spartan MCP ensure_advice failed: ${error?.message ?? String(error)}`);
+});
+void ensure_headless_adopted();
+start_revision_request_timer();
+
+process.on("SIGINT", () => shutdown("SIGINT", 0));
+process.on("SIGTERM", () => shutdown("SIGTERM", 0));
+process.on("beforeExit", () => shutdown("beforeExit", 0));

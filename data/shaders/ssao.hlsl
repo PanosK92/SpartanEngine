@@ -22,11 +22,12 @@ Commercial use requires written permission and negotiated payment terms.
 
 // constants
 static const float g_ao_radius                  = 1.5f;  // world space, metres
-static const float g_ao_screen_radius_ratio     = 0.7f;  // max sampling radius as a fraction of the screen height
-static const float g_ao_mip_bias                = -4.0f;
+static const float g_ao_screen_radius_ratio     = 2.0f;  // max sampling radius as a fraction of the screen height
+static const float g_ao_mip_bias                = -6.5f;
 static const float g_ao_max_slope_compensation  = 4.0f;
-static const float g_ao_backface_threshold      = 0.5f;
-static const float g_ao_backface_boost          = 0.5f;
+static const float g_ao_backface_threshold      = 0.50f;
+static const float g_ao_backface_boost          = 0.0f;
+static const float g_ao_power                   = 1.40f; // compensates discrete disc-packing gaps and single-layer cavity truncation vs path-traced AO
 static const float g_history_max_frames         = 32.0f;
 static const float g_ssao_max_geo_depth         = 64000.0f; // fp16-exact cap for geometry view depth (ssao_history_meta is R16G16B16A16_Float)
 static const float g_ssao_sky_threshold         = 64512.0f; // fp16-exact midpoint between max geometry depth and sky sentinel
@@ -837,7 +838,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         const float3 n_shade     = get_normal(gb_c);
         const float3 direction   = n_shade * filtered.w + filtered.xyz;
         const float3 bent_normal = dot(direction, n_shade) > 1e-5f ? normalize(direction) : n_shade;
-        tex_uav[c] = float4(bent_normal, saturate(filtered.w));
+        const float  visibility  = pow(saturate(filtered.w), g_ao_power);
+        tex_uav[c] = float4(bent_normal, visibility);
     }
     else
     {
@@ -847,13 +849,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
 #else
 
-#define CORTAO_SAMPLE_COUNT             8
+#define CORTAO_SAMPLE_COUNT             32
 #define CORTAO_RAY_COUNT                16
 #define CORTAO_OCCLUDER_LOOKUP_TABLE    1
 #define CORTAO_BENT_NORMAL_LOOKUP_TABLE 1
 #define CORTAO_CUSTOM_NOISE             1
-// the depth buffer only holds the camera facing skin of an occluder. an occluder between the receiver and the camera that also rises above the receiver's surface (a bumper over the road, a table top over the floor) hides volume that extends over the receiver, so its disc is enlarged to stand in for it. the enlargement grows with the occluder's distance over the radius, which leaves close and thin occluders such as leaves as they are
-#define CORTAO_OCCLUDER_RADIUS_SCALE(direction, viewDirection, normal, distanceRatio) (1.0f + 1.5f * (distanceRatio) * saturate(dot(direction, viewDirection)) * saturate(dot(direction, normal)))
 
 #include "cortao/CORTAOMainPass.h"
 
@@ -881,10 +881,12 @@ cortao_uint cortao_samplePackedData(cortao_float2 texCoords, cortao_float mipmap
 {
     // Black border in active viewport coordinates. The prepass writes floor-sized mips.
     if (any(texCoords < 0.0f) || any(texCoords >= 1.0f))
+    {
         return 0u;
+    }
 
     uint2 size = ssao_active_resolution();
-    uint max_mip = min(7u, uint(firstbithigh(min(size.x, size.y))));
+    uint max_mip = min(1u, uint(firstbithigh(min(size.x, size.y))));
     uint mip = uint(clamp(floor(mipmap + 0.5f), 0.0f, float(max_mip)));
     uint2 mip_size = size >> mip;
     uint2 pixel = min(uint2(texCoords * size) >> mip, mip_size - 1u);

@@ -53,10 +53,17 @@ export async function resolve_readable_path(file_path)
   return raw;
 }
 
-export function get_shared_codebase() {
-  if (!shared_codebase) {
+export function get_shared_codebase({ eager = false } = {})
+{
+  if (!shared_codebase)
+  {
     shared_codebase = new CodebaseIndex(project_root);
-    void shared_codebase.ensure().catch((error) => {
+  }
+
+  if (eager && !shared_codebase.ready && !shared_codebase.indexing)
+  {
+    void shared_codebase.ensure().catch((error) =>
+    {
       console.error(`spartan codebase indexing failed: ${error.message}`);
     });
   }

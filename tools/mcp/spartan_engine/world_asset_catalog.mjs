@@ -453,6 +453,12 @@ async function recover_stale_catalog_lock(lock_path)
   }
 }
 
+function is_transient_lock_error(error)
+{
+  const code = error?.code;
+  return code === "EEXIST" || code === "EPERM" || code === "EACCES" || code === "EBUSY";
+}
+
 async function acquire_catalog_file_lock(catalog_path)
 {
   const lock_path = `${catalog_path}.lock`;
@@ -489,7 +495,7 @@ async function acquire_catalog_file_lock(catalog_path)
           );
           if (current.owner === owner)
           {
-            await fs.rm(lock_path);
+            await fs.rm(lock_path, { force: true });
           }
         }
         catch
@@ -501,14 +507,26 @@ async function acquire_catalog_file_lock(catalog_path)
     {
       if (handle)
       {
-        await handle.close();
-        await fs.rm(lock_path, { force: true });
+        try
+        {
+          await handle.close();
+        }
+        catch
+        {
+        }
+        try
+        {
+          await fs.rm(lock_path, { force: true });
+        }
+        catch
+        {
+        }
       }
-      if (error.code !== "EEXIST")
+      if (!is_transient_lock_error(error))
       {
         throw error;
       }
-      if (await recover_stale_catalog_lock(lock_path))
+      if (error.code === "EEXIST" && await recover_stale_catalog_lock(lock_path))
       {
         continue;
       }
@@ -516,7 +534,7 @@ async function acquire_catalog_file_lock(catalog_path)
       if (elapsed >= catalog_lock_timeout_ms)
       {
         throw new Error(
-          "timed out waiting for the world asset catalog lock",
+          `timed out waiting for the world asset catalog lock (${error.code ?? "locked"})`,
         );
       }
       await wait(
@@ -2210,11 +2228,52 @@ export async function world_asset_candidate_discard(
   );
 }
 
+export async function has_pending_world_asset_revision_requests(project_root)
+{
+  const paths = library_paths(project_root);
+  const candidates_local = local_path(project_root, `${paths.engine_root}/candidates`);
+  let entries;
+  try
+  {
+    entries = await fs.readdir(candidates_local, { withFileTypes: true });
+  }
+  catch
+  {
+    return false;
+  }
+
+  for (const entry of entries)
+  {
+    if (!entry.isDirectory() || entry.isSymbolicLink())
+    {
+      continue;
+    }
+    const asset_id = safe_name(entry.name);
+    if (asset_id !== entry.name)
+    {
+      continue;
+    }
+    const request_local = path.join(candidates_local, asset_id, "revision_request.json");
+    if (await path_exists(request_local))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function world_asset_candidate_process_requests(
   project_root,
   resource_directory,
 )
 {
+  if (!(await has_pending_world_asset_revision_requests(project_root)))
+  {
+    return {
+      ok: true,
+      processed: [],
+    };
+  }
   const paths = library_paths(project_root);
   return with_catalog_lock(
     paths.catalog_local_path,

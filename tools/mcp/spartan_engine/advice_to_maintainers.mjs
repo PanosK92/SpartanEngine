@@ -66,32 +66,40 @@ async function with_advice_lock(operation)
     }
     catch (error)
     {
-      if (error.code !== "EEXIST")
+      const code = error?.code;
+      if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
       {
         throw error;
       }
 
-      try
+      if (code === "EEXIST")
       {
-        const stats = await fs.stat(advice_lock_path);
-        if (Date.now() - stats.mtimeMs >= lock_stale_ms)
+        try
         {
-          await fs.rm(advice_lock_path, { recursive: true, force: true });
-          continue;
+          const stats = await fs.stat(advice_lock_path);
+          if (Date.now() - stats.mtimeMs >= lock_stale_ms)
+          {
+            await fs.rm(advice_lock_path, { recursive: true, force: true });
+            continue;
+          }
         }
-      }
-      catch (stat_error)
-      {
-        if (stat_error.code !== "ENOENT")
+        catch (stat_error)
         {
-          throw stat_error;
+          const stat_code = stat_error?.code;
+          if (stat_code !== "ENOENT" && stat_code !== "EPERM" && stat_code !== "EACCES" && stat_code !== "EBUSY")
+          {
+            throw stat_error;
+          }
+          if (stat_code === "ENOENT")
+          {
+            continue;
+          }
         }
-        continue;
       }
 
       if (Date.now() - started_at >= lock_timeout_ms)
       {
-        throw new Error("timed out waiting for the advice to maintainers lock");
+        throw new Error(`timed out waiting for the advice to maintainers lock (${code ?? "locked"})`);
       }
       await wait(lock_retry_ms);
     }
