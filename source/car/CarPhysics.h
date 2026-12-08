@@ -49,6 +49,10 @@ namespace spartan
         void SetChassisEntity(Entity* entity, const std::vector<Entity*>& entities_to_exclude = {});
         Entity* GetChassisEntity() const;
 
+        // multibody suspension visual parts driven directly by live physx actors
+        void ClearSuspensionVisuals();
+        void AddSuspensionVisual(Entity* entity, int role, int corner, int index);
+
         // vehicle methods target the single active car simulation
         void SetWheelRadius(float radius);
         float GetWheelRadius() const;
@@ -165,6 +169,7 @@ namespace spartan
         void StampTerrainDeformation(float dt);
         car::Simulation* EnsureVehicleSimulation();
         void UpdateWheelTransforms();
+        void UpdateSuspensionVisuals();
         void UpdateTireDeformation(int wheel_index, bool grounded, TireDeformationBatch* batch = nullptr);
         void UpdateCheapWheelTransforms();
         void CaptureCheapWheelRestPoses();

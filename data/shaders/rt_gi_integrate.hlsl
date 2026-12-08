@@ -55,7 +55,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         guide_n = -guide_n;
     }
 
-    // short-range gtao bent normal + crevice occlusion for details smaller than the 16px probe spacing
+    // short-range gtao bent normal + crevice occlusion for details smaller than the probe spacing
     float3 sample_n = shading_n;
     float  ao       = 1.0f;
     if (is_ssao_enabled())
@@ -63,15 +63,15 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float4 ssao_sample = tex_ssao.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0.0f);
         if (!any(isnan(ssao_sample.rgb)) && dot(ssao_sample.rgb, ssao_sample.rgb) > 1e-6f)
         {
-            sample_n = normalize(lerp(shading_n, normalize(ssao_sample.rgb), 0.5f));
+            sample_n = normalize(lerp(shading_n, normalize(ssao_sample.rgb), 0.70f));
         }
         ao = saturate(ssao_sample.a);
     }
 
-    // 1. gather from the surrounding 3x3 uniform probes with smooth gaussian spatial + bilateral weighting
-    // (3x3 avoids cell-boundary seams and eliminates curved-surface probe dropouts vs 2x2)
+    // 1. gather from enclosing 2x2 uniform probes with crisp bilinear bilateral weighting
     float2 probe_coord = (float2(thread_id.xy) + 0.5f) / float(rt_gi_tile_size) - 0.5f;
-    int2   center_tile = int2(round(probe_coord));
+    int2   base_tile   = int2(floor(probe_coord));
+    float2 frac_tile   = saturate(probe_coord - float2(base_tile));
 
     float3 irrad_sum     = 0.0f;
     float  weight_sum    = 0.0f;
@@ -80,21 +80,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float  best_weight   = 0.0f;
 
     [unroll]
-    for (int dy = -1; dy <= 1; dy++)
+    for (int dy = 0; dy <= 1; dy++)
     {
         [unroll]
-        for (int dx = -1; dx <= 1; dx++)
+        for (int dx = 0; dx <= 1; dx++)
         {
-            int2 tc = center_tile + int2(dx, dy);
-            if (tc.x < 0 || tc.y < 0 || tc.x >= int(grid_w) || tc.y >= int(grid_h))
-                continue;
-
+            int2 tc = clamp(base_tile + int2(dx, dy), int2(0, 0), int2(int(grid_w) - 1, int(grid_h) - 1));
             uint p_idx  = uint(tc.y) * grid_w + uint(tc.x);
             RtGiProbe p = rt_gi_probes[p_idx];
 
-            float2 dt     = float2(tc) - probe_coord;
-            float  w_spat = exp2(-dot(dt, dt) * 0.90f);
-            float  w      = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * w_spat;
+            float  w_bi = (dx == 0 ? (1.0f - frac_tile.x) : frac_tile.x) * (dy == 0 ? (1.0f - frac_tile.y) : frac_tile.y);
+            float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * max(w_bi, 0.05f);
             if (w > 1e-4f)
             {
                 float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, sample_n);
@@ -109,7 +105,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // 2. check enclosing 2x2 adaptive 8x8 sub-tiles (priority on discontinuities, corners and thin objects)
+    // 2. check enclosing 2x2 adaptive 4x4 sub-tiles (priority on discontinuities, corners and thin objects)
     uint   uniform_count = grid_w * grid_h;
     uint   sub_w         = grid_w * 2u;
     uint   sub_h         = grid_h * 2u;
@@ -129,7 +125,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
             uint p_idx  = uniform_count + (slot - 1u);
             RtGiProbe p = rt_gi_probes[p_idx];
-            float w     = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * 2.0f;
+            float w     = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * 4.0f;
             if (w > 1e-4f)
             {
                 float4 irr    = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, sample_n);
@@ -145,6 +141,39 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
+    // widen to 3x3 only when the tight 2x2 + adaptive gather missed (thin bevels / silhouettes)
+    if (weight_sum < 0.02f)
+    {
+        int2 center_tile = int2(round(probe_coord));
+        [unroll]
+        for (int dy = -1; dy <= 1; dy++)
+        {
+            [unroll]
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int2 tc = center_tile + int2(dx, dy);
+                if (tc.x < 0 || tc.y < 0 || tc.x >= int(grid_w) || tc.y >= int(grid_h))
+                    continue;
+
+                uint p_idx  = uint(tc.y) * grid_w + uint(tc.x);
+                RtGiProbe p = rt_gi_probes[p_idx];
+                float2 dt   = float2(tc) - probe_coord;
+                float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * exp2(-dot(dt, dt) * 1.25f);
+                if (w > 1e-4f)
+                {
+                    float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, sample_n);
+                    irrad_sum  += irr.rgb * w;
+                    weight_sum += w;
+                    if (w > best_weight)
+                    {
+                        best_weight = w;
+                        best_probe  = p_idx;
+                    }
+                }
+            }
+        }
+    }
+
     // 3. seamless world radiance cache + nearby-probe fallback for sub-pixel edges with no bilateral match
     float3 irradiance = 0.0f;
     float  confidence = saturate(weight_sum * 16.0f);
@@ -155,12 +184,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     if (confidence < 1.0f)
     {
-        uint   seed         = (thread_id.x * 1973u + thread_id.y * 9277u + buffer_frame.frame * 26699u) | 1u;
-        float3 cache_jitter = (float3(rt_gi_hash_float(seed), rt_gi_hash_float(seed), rt_gi_hash_float(seed)) - 0.5f) * 0.75f;
         float  cache_conf;
         float  cache_open;
         float3 cache_direct;
-        float3 cache_bounced = radiance_cache_lookup(pos, sample_n, cache_jitter, cache_conf, cache_open, cache_direct);
+        float3 cache_bounced = radiance_cache_lookup(pos, sample_n, 0.0f, cache_conf, cache_open, cache_direct);
 
         // try nearest-distance uniform probes (relaxed normal/plane check) before ever touching unoccluded sky sh
         // so thin indoor bevels, curtain folds and moldings inherit local indoor bounce instead of outdoor sky
@@ -197,7 +224,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 fallback;
         if (near_wsum > 1e-4f)
         {
-            fallback = lerp(near_irrad / near_wsum, cache_bounced, cache_conf);
+            fallback = lerp(near_irrad / near_wsum, cache_bounced, cache_conf * 0.5f);
         }
         else
         {
@@ -206,11 +233,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             float3 sky_fallback = sh_irradiance_l2(sample_n, sky_sh, max(ao, 0.1f)) * INV_PI * lerp(1.0f, cache_open, cache_conf);
             fallback            = lerp(sky_fallback, cache_bounced, cache_conf);
         }
+        fallback   = rt_gi_compress_radiance(max(fallback, 0.0f), 24.0f, 48.0f);
         irradiance = lerp(fallback, irradiance, confidence);
     }
 
-    // subtle short-range contact occlusion from gtao for crevices smaller than probe spacing
-    irradiance *= lerp(1.0f, ao, 0.55f);
+    // short-range contact occlusion from gtao for crevices and contact shadows smaller than probe spacing
+    irradiance *= lerp(1.0f, ao, 0.80f);
 
     // optional debug visualizations (r.ray_traced_gi_debug)
     if (debug_mode == 2u)

@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 #include "CarPhysicsTypes.h"
+#include "CarPresets.h"
 #include "CarWater.h"
 #include "../math/Vector3.h"
 #include "../math/Quaternion.h"
@@ -18,6 +19,32 @@ namespace spartan
 {
     class Entity;
     class Car;
+
+    struct SuspensionVisualInstance
+    {
+        uint64_t                    entity_id          = 0;
+        car::suspension_visual_role role               = car::suspension_visual_role::member;
+        int                         corner             = 0;
+        int                         index              = 0;
+        bool                        captured           = false;
+
+        // Design pose in chassis-local space captured once when the body is attached
+        math::Vector3               design_pos_chassis = math::Vector3::Zero;
+        math::Quaternion            design_rot_chassis = math::Quaternion::Identity;
+
+        // Rigid multibody actor offset: visual_pose_px = actor_pose_px * (offset_pos, offset_rot)
+        math::Vector3               offset_pos         = math::Vector3::Zero;
+        math::Quaternion            offset_rot         = math::Quaternion::Identity;
+        math::Vector3               rest_scale         = math::Vector3::One;
+
+        // Two-anchor segment data for coilover_spring & halfshaft (in chassis space at design pose)
+        math::Vector3               anchor_a_chassis   = math::Vector3::Zero;
+        math::Vector3               design_dir_chassis = math::Vector3::Up;
+        math::Vector3               rest_pos_from_a    = math::Vector3::Zero;
+        math::Quaternion            rest_rot_chassis   = math::Quaternion::Identity;
+        float                       design_length      = 1.0f;
+        int                         scale_axis         = 1;
+    };
     // Specialized state lives with the car implementation; no PhysX handles are cloned.
     struct VehiclePhysicsState
     {
@@ -69,5 +96,6 @@ namespace spartan
         float vehicle_simulation_accumulator = 0.0f;
 
         std::unique_ptr<TireVisualState> tire_visuals[4];
+        std::vector<SuspensionVisualInstance> suspension_visuals;
     };
 }

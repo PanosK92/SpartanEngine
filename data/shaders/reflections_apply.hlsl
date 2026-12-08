@@ -392,8 +392,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
                 // a lobe past the roughness cut was not traced, it is wide enough to see what the radiance cache cell under
                 // the pixel gathers from its surroundings over the hemisphere, the lights themselves are already in the frame
                 // as analytic highlights, the jitter dithers the cell edges and the temporal resolve smooths what is left
-                float2 dither = float2(thread_id.xy) + frac((float)(buffer_frame.frame & 63u) * 0.6180339f) * 97.0f;
-                float3 jitter = float3(hash(dither), hash(dither + 31.7f), hash(dither + 73.1f)) - 0.5f;
+                float2 dither = float2(thread_id.xy);
+                float3 jitter = (float3(noise_interleaved_gradient(dither), noise_interleaved_gradient(dither + float2(17.0f, 31.0f)), noise_interleaved_gradient(dither + float2(43.0f, 11.0f))) - 0.5f) * 0.5f;
                 float  cell_confidence;
                 float  cell_openness;
                 float3 cell_direct;

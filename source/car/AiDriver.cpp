@@ -740,7 +740,7 @@ namespace spartan
         m_blocker = Blocker();
         if (blocker)
         {
-            m_blocker = { true, max(blocker->along - car_length, 0.0f), blocker->speed };
+            m_blocker = { true, max(blocker->along - car_length, 0.0f), blocker->speed, blocker->car != nullptr };
         }
         m_stats.passing      = m_pass_target != 0.0f || fabsf(m_pass_offset) > 0.2f;
         m_stats.following    = m_blocker.found && m_blocker.gap < 60.0f;
@@ -1179,9 +1179,9 @@ namespace spartan
         }
 
         // recovery: put the car back on the line when it is stuck, upside down, far off the road or facing backwards
-        // A blocked road is not a broken car. Keep yielding rather than
-        // teleporting through a stationary queue after a timeout.
-        const bool queued = m_blocker.found && m_blocker.gap < 12.0f;
+        // A blocked road is not a broken car. Keep yielding behind traffic rather than
+        // teleporting through a stationary queue after a timeout, but still recover from static obstacles.
+        const bool queued = m_blocker.found && m_blocker.gap < 12.0f && m_blocker.is_car;
         m_stuck_time      = speed < 1.0f && !queued ? m_stuck_time + delta_time : 0.0f;
         m_upside_time     = vehicle->GetUp().y < 0.3f ? m_upside_time + delta_time : 0.0f;
         m_wrong_way_time  = flat_forward.Dot(m_line->DirectionAt(m_index)) < -0.2f ? m_wrong_way_time + delta_time : 0.0f;

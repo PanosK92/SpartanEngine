@@ -17,7 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 Texture2D<uint2> tex_normal_previous : register(t87);
 
-static const float k_max_history_frames = 128.0f;
+static const float k_max_history_frames = 256.0f;
 
 float2 rt_gi_velocity_uv(uint2 pixel)
 {
@@ -76,35 +76,26 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     float  n_dot_v       = saturate(dot(guide_n, view_dir));
 
-    // multi-scale bilateral edge-stopping spatial pre-filter:
-    // spans fine normal detail (+/-3px) out to full 16px probe scale (+/-9px, +/-16px) so frame-1
-    // disocclusions and probe-level variance are smoothed without crossing walls or furniture edges
-    float3 spatial_sum  = current_raw.rgb * 1.25f;
-    float  spatial_wsum = 1.25f;
-    float3 m1           = current_raw.rgb;
-    float3 m2           = current_raw.rgb * current_raw.rgb;
-    float  stat_count   = 1.0f;
+    // tight 3x3 bilateral neighborhood for variance/clamping (preserves crisp shadows and color bleed)
+    float3 fine_sum   = current_raw.rgb * 1.5f;
+    float  fine_wsum  = 1.5f;
+    float3 m1         = current_raw.rgb;
+    float3 m2         = current_raw.rgb * current_raw.rgb;
+    float  stat_count = 1.0f;
 
-    float plane_tol = max(0.05f, cam_dist * 0.025f);
+    float plane_tol = max(0.02f, cam_dist * 0.012f);
 
-    static const int2 k_spatial_taps[20] =
+    static const int2 k_fine_taps[8] =
     {
-        // fine ring (stride 3px)
-        int2(-3, -3), int2( 0, -3), int2( 3, -3),
-        int2(-3,  0),               int2( 3,  0),
-        int2(-3,  3), int2( 0,  3), int2( 3,  3),
-        // probe-scale ring (stride 9px)
-        int2(-9, -9), int2( 0, -9), int2( 9, -9),
-        int2(-9,  0),               int2( 9,  0),
-        int2(-9,  9), int2( 0,  9), int2( 9,  9),
-        // wide probe-tile bridge (stride 16px)
-        int2( 0, -16), int2(-16,  0), int2(16,  0), int2( 0, 16)
+        int2(-1, -1), int2( 0, -1), int2( 1, -1),
+        int2(-1,  0),               int2( 1,  0),
+        int2(-1,  1), int2( 0,  1), int2( 1,  1)
     };
 
     [unroll]
-    for (uint ti = 0u; ti < 20u; ti++)
+    for (uint ti = 0u; ti < 8u; ti++)
     {
-        int2  np = clamp(int2(thread_id.xy) + k_spatial_taps[ti], int2(0, 0), int2(active_res) - 1);
+        int2  np = clamp(int2(thread_id.xy) + k_fine_taps[ti], int2(0, 0), int2(active_res) - 1);
         float nd = tex_depth.Load(int3(np, 0)).r;
         if (nd <= 0.0f)
             continue;
@@ -116,37 +107,32 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         {
             nn = -nn;
         }
-        float  ndot  = dot(guide_n, nn);
-        if (ndot <= 0.50f)
+        float ndot = dot(guide_n, nn);
+        if (ndot <= 0.70f)
             continue;
 
         float2 nuv       = (float2(np) + 0.5f) / resolution;
         float3 npos      = get_position(nd, render_uv_to_screen_uv(nuv));
-        float  plane_err = abs(dot(npos - pos, guide_n));
+        float  plane_err = max(abs(dot(npos - pos, guide_n)), abs(dot(npos - pos, nn)));
         float  w_plane   = exp2(-plane_err * rcp(plane_tol));
-        float  w_normal  = pow(saturate(ndot), 6.0f);
-        float  w_ring    = ti < 8u ? 0.90f : (ti < 16u ? 0.65f : 0.45f);
-        float  w         = w_plane * w_normal * w_ring;
+        float  w_normal  = pow(saturate(ndot), 8.0f);
+        float  w         = w_plane * w_normal * 0.5f;
 
         if (w > 0.04f)
         {
             float3 c = tex[uint2(np)].rgb;
-            spatial_sum  += c * w;
-            spatial_wsum += w;
-
-            if (w > 0.12f)
-            {
-                m1         += c;
-                m2         += c * c;
-                stat_count += 1.0f;
-            }
+            fine_sum   += c * w;
+            fine_wsum  += w;
+            m1         += c;
+            m2         += c * c;
+            stat_count += 1.0f;
         }
     }
 
-    float3 smoothed = spatial_sum / max(spatial_wsum, 1e-4f);
-    float3 mean     = m1 / max(stat_count, 1.0f);
-    float3 variance = max(m2 / max(stat_count, 1.0f) - mean * mean, 0.0f);
-    float3 sigma    = sqrt(variance);
+    float3 fine_smoothed = fine_sum / max(fine_wsum, 1e-4f);
+    float3 mean          = m1 / max(stat_count, 1.0f);
+    float3 variance      = max(m2 / max(stat_count, 1.0f) - mean * mean, 0.0f);
+    float3 sigma         = sqrt(variance);
 
     // hybrid static-matrix + dynamic-velocity reprojection (exact for world-static geometry, tracks moving objects)
     float3 prev_cam        = rt_gi_camera_previous(pos);
@@ -156,17 +142,24 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float  dyn_blend       = smoothstep(0.5f, 1.2f, vel_disagree_px);
     float2 velocity        = lerp(vel_matrix, vel_buffer, dyn_blend);
     float2 prev_screen_uv  = screen_uv + velocity;
-    float  vel_px          = length(velocity * float2(active_res));
+    // subtract taa jitter delta so a stationary camera measures exact zero motion instead of 0.5-1.0 px jitter
+    float2 jitter_delta_uv = (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current) * float2(0.5f, -0.5f);
+    float  vel_px          = length((velocity - jitter_delta_uv) * float2(active_res));
 
-    // 2x2 bilinear bilateral history fetch: never drops history on taa jitter or grazing surfaces
+    // 2x2 bilinear bilateral history fetch: never drops history on taa jitter, screen borders, or grazing surfaces
     float3 hist_color = 0.0f;
     float  hist_age   = 0.0f;
     float  hist_wsum  = 0.0f;
 
-    if (history_valid && all(prev_screen_uv > 0.001f) && all(prev_screen_uv < 0.999f))
+    // allow border pixels to retain history when taa jitter nudges prev_screen_uv slightly past [0, 1] at rest
+    float  uv_margin      = vel_px < 0.25f ? 0.005f : 0.0f;
+    bool   in_prev_bounds = all(prev_screen_uv >= -uv_margin) && all(prev_screen_uv <= 1.0f + uv_margin);
+    float2 clamped_prev_uv = saturate(prev_screen_uv);
+
+    if (history_valid && in_prev_bounds)
     {
         float2 prev_active_res = max(floor(resolution * buffer_frame.resolution_scale_previous), float2(1.0f, 1.0f));
-        float2 prev_fpx        = prev_screen_uv * prev_active_res - 0.5f;
+        float2 prev_fpx        = clamped_prev_uv * prev_active_res - 0.5f;
         int2   prev_base       = int2(floor(prev_fpx));
         float2 frac_px         = saturate(prev_fpx - float2(prev_base));
 
@@ -184,9 +177,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             [unroll]
             for (int bx = 0; bx <= 1; bx++)
             {
-                int2 tap_px = prev_base + int2(bx, by);
-                if (tap_px.x < 0 || tap_px.y < 0 || tap_px.x >= int(prev_active_res.x) || tap_px.y >= int(prev_active_res.y))
-                    continue;
+                int2 tap_px = clamp(prev_base + int2(bx, by), int2(0, 0), int2(prev_active_res) - 1);
 
                 float pd = tex3.Load(int3(tap_px, 0)).r;
                 if (pd <= 0.0f)
@@ -236,13 +227,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         // - in motion: tighter bounds prevent ghosting while the dual-scale spatial filter keeps frame 1 smooth
         float motion_t = saturate((vel_px - 0.5f) / 12.0f);
 
-        // suppress isolated single-frame spikes in the current sample against converged history at rest
-        float3 cur_sample = smoothed;
-        if (prev_age >= 6.0f && motion_t < 0.25f)
+        // converge directly toward the unblurred raw pixel sample once history is warm so shadows stay razor sharp
+        float3 cur_sample = prev_age >= 6.0f ? current_raw.rgb : fine_smoothed;
+        if (prev_age >= 8.0f && motion_t < 0.15f)
         {
-            float3 cur_lo = prev_rgb * 0.45f - 0.03f;
-            float3 cur_hi = prev_rgb * 1.85f + 0.08f;
-            cur_sample    = lerp(cur_sample, clamp(cur_sample, max(cur_lo, 0.0f), cur_hi), 0.75f);
+            float3 cur_lo = prev_rgb * 0.55f - 0.02f;
+            float3 cur_hi = prev_rgb * 1.85f + 0.06f;
+            cur_sample    = lerp(cur_sample, clamp(cur_sample, max(cur_lo, 0.0f), cur_hi), 0.70f);
         }
 
         float3 wide_margin  = max(sigma * 6.0f, max(mean, prev_rgb) * 1.25f + 0.20f);
@@ -252,14 +243,49 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
         float max_age = lerp(k_max_history_frames, 24.0f, motion_t);
         history_len   = min(prev_age + 1.0f, max_age);
-        float alpha   = max(rcp(history_len), lerp(0.012f, 0.08f, motion_t));
+        float alpha   = max(rcp(history_len), lerp(0.008f, 0.10f, motion_t));
 
         result = lerp(clamped_prev, cur_sample, alpha);
     }
     else
     {
-        // freshly disoccluded pixel: dual-scale bilateral filter keeps it smooth on frame 1
-        result      = smoothed;
+        // freshly disoccluded pixel: compact bilateral clean so frame 1 is smooth without blurring across geometry
+        float3 disocc_sum  = fine_sum;
+        float  disocc_wsum = fine_wsum;
+        static const int2 k_disocc_taps[8] =
+        {
+            int2(-3, -3), int2( 0, -3), int2( 3, -3),
+            int2(-3,  0),               int2( 3,  0),
+            int2(-3,  3), int2( 0,  3), int2( 3,  3)
+        };
+        [unroll]
+        for (uint di = 0u; di < 8u; di++)
+        {
+            int2  np = clamp(int2(thread_id.xy) + k_disocc_taps[di], int2(0, 0), int2(active_res) - 1);
+            float nd = tex_depth.Load(int3(np, 0)).r;
+            if (nd <= 0.0f)
+                continue;
+            uint2  npack = tex_normal[uint2(np)];
+            float3 ng    = gbuffer_unpack_geometric_normal(npack);
+            float3 nn    = dot(ng, ng) > 0.25f ? ng : gbuffer_unpack_normal(npack);
+            if (dot(nn, view_dir) < 0.0f)
+            {
+                nn = -nn;
+            }
+            float ndot = dot(guide_n, nn);
+            if (ndot <= 0.70f)
+                continue;
+            float2 nuv       = (float2(np) + 0.5f) / resolution;
+            float3 npos      = get_position(nd, render_uv_to_screen_uv(nuv));
+            float  plane_err = max(abs(dot(npos - pos, guide_n)), abs(dot(npos - pos, nn)));
+            float  w         = exp2(-plane_err * rcp(plane_tol)) * pow(saturate(ndot), 8.0f) * 0.45f;
+            if (w > 0.04f)
+            {
+                disocc_sum  += tex[uint2(np)].rgb * w;
+                disocc_wsum += w;
+            }
+        }
+        result      = disocc_sum / max(disocc_wsum, 1e-4f);
         history_len = 1.0f;
     }
 

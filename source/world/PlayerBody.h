@@ -110,6 +110,9 @@ namespace spartan::player_body
             float wheel_angle             = 0.0f;
             float brake                   = 0.0f;
             float clutch                  = 0.0f;
+            int last_gear                 = -1;
+            float shift_hold              = 0.0f;
+            float shift                   = 0.0f;
             bool has_last_camera          = false;
             math::Vector3 last_camera     = math::Vector3::Zero;
             bool has_facing               = false;
@@ -616,7 +619,7 @@ namespace spartan::player_body
             return true;
         }
 
-        inline void tick_hand(Car* car, const ColumnFrame* column, const char* name, const BindFrame& bind, IkLimb limb, float weight)
+        inline void tick_hand(Car* car, const ColumnFrame* column, const char* name, const BindFrame& bind, IkLimb limb, float weight, const char* shift_anchor = nullptr, float shift_blend = 0.0f, const math::Vector3& arc_up = math::Vector3::Up)
         {
             Entity* anchor = car->GetDriverAnchor(name);
             if (!anchor || weight <= 0.0f)
@@ -637,6 +640,17 @@ namespace spartan::player_body
                 rotation = back * rotation;
             }
 
+            float blend = 0.0f;
+            if (shift_anchor && shift_blend > 0.001f)
+            {
+                if (Entity* shifter = car->GetDriverAnchor(shift_anchor))
+                {
+                    blend    = smoothstep(shift_blend);
+                    position = math::Vector3::Lerp(position, shifter->GetPosition(), blend) + arc_up * (0.045f * std::sin(math::pi * blend));
+                    rotation = math::Quaternion::Lerp(rotation, shifter->GetRotation(), blend);
+                }
+            }
+
             math::Vector3 joint;
             math::Quaternion turned;
             limb_target(bind, position, rotation, palm_along, palm_depth, joint, turned);
@@ -647,7 +661,7 @@ namespace spartan::player_body
             {
                 const math::Vector3 previous = it->second;
                 it->second = joint;
-                joint      = joint + (joint - previous);
+                joint      = joint + (joint - previous) * (1.0f - blend);
             }
             else
             {
@@ -706,6 +720,9 @@ namespace spartan::player_body
                 state.mode        = "in_car";
                 state.reach       = 0.0f;
                 state.wheel_angle = 0.0f;
+                state.last_gear   = -1;
+                state.shift_hold  = 0.0f;
+                state.shift       = 0.0f;
                 state.last_hands.clear();
                 animator->SetFootIkEnabled(false);
                 animator->SetBlendDuration(0.25f);
@@ -756,13 +773,37 @@ namespace spartan::player_body
                 {
                     clutch_target = (1.0f - simulation->get_clutch()) > 0.05f ? 1.0f : 0.0f;
                 }
+                const int current_gear = car_physics.GetCurrentGear();
+                const bool shifting    = car_physics.IsShifting();
+                if (!has_motion && state.reach >= 0.85f)
+                {
+                    if (state.last_gear >= 0 && current_gear != state.last_gear)
+                    {
+                        state.shift_hold = std::max(state.shift_hold, 0.36f);
+                    }
+                    if (shifting)
+                    {
+                        state.shift_hold = std::max(state.shift_hold, 0.22f);
+                    }
+                    state.last_gear = current_gear;
+                }
+                else
+                {
+                    state.last_gear  = current_gear;
+                    state.shift_hold = 0.0f;
+                }
             }
             const float ease = std::clamp(dt * 9.0f, 0.0f, 1.0f);
-            state.brake  += (brake_target - state.brake) * ease;
-            state.clutch += (clutch_target - state.clutch) * ease;
+            state.brake      += (brake_target - state.brake) * ease;
+            state.clutch     += (clutch_target - state.clutch) * ease;
+            state.shift_hold  = std::max(0.0f, state.shift_hold - dt);
+            state.shift       = state.shift_hold > 0.0f
+                ? std::min(1.0f, state.shift + dt / 0.12f)
+                : std::max(0.0f, state.shift - dt / 0.22f);
 
+            const math::Vector3 seat_up = seat->GetRotation() * math::Vector3::Up;
             tick_hand(car, has_column ? &column : nullptr, "hand_left",  state.bind_hand_left,  IkLimb::HandLeft,  weight);
-            tick_hand(car, has_column ? &column : nullptr, "hand_right", state.bind_hand_right, IkLimb::HandRight, weight);
+            tick_hand(car, has_column ? &column : nullptr, "hand_right", state.bind_hand_right, IkLimb::HandRight, weight, "hand_shifter", state.shift, seat_up);
             tick_foot(car, state.bind_foot_right, IkLimb::FootRight, "foot_throttle", "foot_brake",  smoothstep(state.brake),  weight);
             tick_foot(car, state.bind_foot_left,  IkLimb::FootLeft,  "foot_rest",     "foot_clutch", smoothstep(state.clutch), weight);
 
@@ -783,9 +824,12 @@ namespace spartan::player_body
             state.animator->Stop();
             show_body(false);
         }
-        state.started = false;
+        state.started    = false;
         state.clip.clear();
         state.mode.clear();
+        state.last_gear  = -1;
+        state.shift_hold = 0.0f;
+        state.shift      = 0.0f;
         state.last_hands.clear();
     }
 

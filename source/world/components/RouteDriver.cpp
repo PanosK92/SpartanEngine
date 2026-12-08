@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../car/CarPhysics.h"
 #include "RouteDriver.h"
 #include "../../world/components/Physics.h"
+#include "../../physics/PhysicsWorld.h"
 #include "../../world/Entity.h"
 #include "../../world/World.h"
 #include "../../world/RoadTrafficWorld.h"
@@ -305,12 +306,15 @@ namespace spartan
 
     void RouteDriver::Start()
     {
-        m_stats      = AiDriverStats();
-        m_launched   = false;
+        m_stats           = AiDriverStats();
+        m_launched        = false;
+        m_has_roam_target = false;
+        m_roam_target     = Vector3::Zero;
+        m_roam_index      = 0;
         m_line.reset();
-        m_car        = nullptr;
-        m_retry_time = 0.2f; // the car's own play start (spawn reset, physics) goes first
-        m_status     = "starting";
+        m_car             = nullptr;
+        m_retry_time      = 0.2f; // the car's own play start (spawn reset, physics) goes first
+        m_status          = "starting";
         EnsureNetwork(false);
     }
 
@@ -325,9 +329,12 @@ namespace spartan
             m_line->RestoreCollisionStreaming();
         }
         m_line.reset();
-        m_car      = nullptr;
-        m_launched = false;
-        m_status   = "idle";
+        m_car             = nullptr;
+        m_launched        = false;
+        m_has_roam_target = false;
+        m_roam_target     = Vector3::Zero;
+        m_roam_index      = 0;
+        m_status          = "idle";
     }
 
     void RouteDriver::Tick()
@@ -345,6 +352,13 @@ namespace spartan
 
         if (!m_launched)
         {
+            // stay parked while a menu or intro script holds the camera override
+            if (World::GetActiveCameraOverride() != nullptr)
+            {
+                m_status = "waiting for gameplay camera";
+                return;
+            }
+
             m_retry_time -= static_cast<float>(Timer::GetDeltaTimeSec());
             if (m_retry_time > 0.0f)
             {
@@ -366,14 +380,25 @@ namespace spartan
                 m_retry_time = 1.0f;
                 return;
             }
-            Launch(car);
+            Launch(car, m_start_delay);
             return;
         }
 
         const AiDriver* driver = car_alive(m_car) ? m_car->GetAiDriver() : nullptr;
         if (driver && driver->GetLine() == m_line)
         {
-            m_stats  = driver->GetStats();
+            m_stats = driver->GetStats();
+            if (m_stats.finished && !m_car->IsExternallyControlled())
+            {
+                Vector3 next_destination = Vector3::Zero;
+                if (PickRoamDestination(m_car, next_destination))
+                {
+                    m_roam_target     = next_destination;
+                    m_has_roam_target = true;
+                    Launch(m_car, 0.0f);
+                    return;
+                }
+            }
             m_status = m_stats.finished ? "finished" : (driver->IsHolding() ? "waiting to start" : "driving");
         }
         else
@@ -397,13 +422,87 @@ namespace spartan
         return !m_network->edges.empty();
     }
 
+    bool RouteDriver::PickRoamDestination(Car* car, Vector3& destination)
+    {
+        Entity* vehicle = car ? car->GetRootEntity() : nullptr;
+        if (!vehicle || !EnsureNetwork(false))
+        {
+            return false;
+        }
+
+        const Network& network    = *m_network;
+        const Vector3 origin      = vehicle->GetPosition();
+        const LanePoint start_pt  = nearest_lane(network, origin);
+        const vector<LanePoint> starts = both_directions(network, start_pt, origin);
+        if (starts.empty())
+        {
+            return false;
+        }
+
+        auto collect_candidates = [&](float min_distance)
+        {
+            vector<size_t> candidates;
+            const float min_sq = min_distance * min_distance;
+            for (size_t i = 0; i < network.edges.size(); i++)
+            {
+                const Edge& edge = network.edges[i];
+                if (edge.sidewalk || edge.lane.points.size() < 2 || edge.lane.Length() < 20.0f)
+                {
+                    continue;
+                }
+                const Vector3 midpoint = edge.lane.Sample(edge.lane.Length() * 0.5f).position;
+                Vector3 delta          = midpoint - origin;
+                delta.y                = 0.0f;
+                if (delta.LengthSquared() >= min_sq)
+                {
+                    candidates.push_back(i);
+                }
+            }
+            return candidates;
+        };
+
+        vector<size_t> candidates = collect_candidates(1500.0f);
+        if (candidates.empty())
+        {
+            candidates = collect_candidates(400.0f);
+        }
+        if (candidates.empty())
+        {
+            candidates = collect_candidates(50.0f);
+        }
+        if (candidates.empty())
+        {
+            return false;
+        }
+
+        const size_t tries = min<size_t>(candidates.size(), 16u);
+        for (size_t attempt = 0; attempt < tries; attempt++)
+        {
+            const size_t pick    = (static_cast<size_t>(m_roam_index++) * 17u + 7u) % candidates.size();
+            const Edge& target   = network.edges[candidates[pick]];
+            const Vector3 pos    = target.lane.Sample(target.lane.Length() * 0.5f).position;
+            const vector<LanePoint> finishes = both_directions(network, { candidates[pick], target.lane.Length() * 0.5f }, pos);
+            for (const LanePoint& start : starts)
+            {
+                vector<size_t> chain;
+                size_t finish = 0;
+                if (shortest_chain(network, start, finishes, chain, finish) < numeric_limits<float>::max())
+                {
+                    destination = pos;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     bool RouteDriver::BuildRoute(Car* car, Route& route)
     {
         route = Route();
         Entity* end_entity   = m_end_entity_id != 0 ? World::GetEntityById(m_end_entity_id) : nullptr;
-        Entity* start_entity = m_start_entity_id != 0 ? World::GetEntityById(m_start_entity_id) : nullptr;
+        Entity* start_entity = m_has_roam_target ? nullptr : (m_start_entity_id != 0 ? World::GetEntityById(m_start_entity_id) : nullptr);
         Entity* vehicle      = car ? car->GetRootEntity() : nullptr;
-        if (!end_entity)
+        if (!m_has_roam_target && !end_entity)
         {
             m_status = "no finish, set end_entity_id to an entity on a road";
             return false;
@@ -420,13 +519,14 @@ namespace spartan
         }
         const Network& network = *m_network;
 
-        const Vector3 end_position = end_entity->GetPosition();
+        const Vector3 end_position = m_has_roam_target ? m_roam_target : end_entity->GetPosition();
         const vector<LanePoint> finishes = both_directions(network, nearest_lane(network, end_position), end_position);
 
         // a parked car drives straight out the way it faces until it is close to the road, then merges into the lane a little further along
         route.from_car               = start_entity == nullptr;
         const Vector3 start_position = route.from_car ? vehicle->GetPosition() : start_entity->GetPosition();
         const Vector3 start_forward  = route.from_car ? planar_direction(vehicle->GetForward()) : Vector3::Zero;
+        const Vector3 start_right    = route.from_car ? planar_direction(Vector3::Cross(Vector3::Up, start_forward)) : Vector3::Zero;
         const LanePoint nearest      = nearest_lane(network, start_position);
         vector<LanePoint> starts     = both_directions(network, nearest, start_position);
         if (starts.empty() || finishes.empty())
@@ -434,13 +534,69 @@ namespace spartan
             m_status = "no road near the start or the finish";
             return false;
         }
-        Vector3 corner = start_position;
+        Vector3 corner             = start_position;
+        bool has_doorway_waypoint  = false;
+        Vector3 doorway_waypoint   = start_position;
         if (route.from_car)
         {
             const float ahead = (network.edges[nearest.edge].lane.Sample(nearest.distance).position - start_position).Dot(start_forward);
             if (ahead > pull_out_stop + 2.0f)
             {
                 corner = start_position + start_forward * (ahead - pull_out_stop);
+            }
+
+            // if a static obstacle (e.g. a garage doorway jamb) clips the straight pull-out corridor, steer smoothly through the clear opening
+            const float straight = Vector3::Distance(start_position, corner);
+            if (straight > 3.0f && start_right.LengthSquared() > 0.5f)
+            {
+                auto sweep_clear = [&](const Vector3& from_pt, const Vector3& to_pt, float& out_hit_dist) -> bool
+                {
+                    const Vector3 delta = to_pt - from_pt;
+                    const float length  = delta.Length();
+                    if (length < 0.25f)
+                    {
+                        out_hit_dist = 0.0f;
+                        return true;
+                    }
+                    PhysicsRaycastHit hit;
+                    if (PhysicsWorld::BoxCastStatic(from_pt + Vector3::Up * 0.75f, delta / length, Vector3(1.25f, 0.35f, 0.1f), length, hit) && hit.normal.y < 0.65f)
+                    {
+                        out_hit_dist = hit.distance;
+                        return false;
+                    }
+                    out_hit_dist = length;
+                    return true;
+                };
+
+                float initial_hit = straight;
+                const Vector3 probe_origin = start_position + start_forward * 2.4f;
+                if (!sweep_clear(probe_origin, corner, initial_hit))
+                {
+                    const float door_dist = clamp(2.4f + initial_hit + 2.5f, 5.5f, straight);
+                    const float shifts[]  = { 0.5f, -0.5f, 1.0f, -1.0f, 1.5f, -1.5f, 2.0f, -2.0f, 2.5f, -2.5f, 3.0f, -3.0f, 3.5f, -3.5f };
+                    float best_shift      = 0.0f;
+                    bool found_clear      = false;
+                    for (float shift : shifts)
+                    {
+                        const Vector3 candidate_door = start_position + start_forward * door_dist + start_right * shift;
+                        const Vector3 candidate_exit = corner + start_right * shift;
+                        float d1 = 0.0f;
+                        float d2 = 0.0f;
+                        if (sweep_clear(probe_origin + start_right * (shift * 0.2f), candidate_door, d1) &&
+                            (straight <= door_dist + 1.0f || sweep_clear(candidate_door, candidate_exit, d2)))
+                        {
+                            best_shift  = shift;
+                            found_clear = true;
+                            break;
+                        }
+                    }
+                    if (found_clear)
+                    {
+                        has_doorway_waypoint = true;
+                        doorway_waypoint     = start_position + start_forward * door_dist + start_right * best_shift;
+                        corner              += start_right * best_shift;
+                    }
+                }
             }
         }
 
@@ -508,10 +664,32 @@ namespace spartan
 
         if (route.from_car)
         {
-            const float straight = Vector3::Distance(start_position, corner);
-            for (float along = 0.0f; along < straight; along += 2.0f)
+            if (has_doorway_waypoint)
             {
-                add({ start_position + start_forward * along, lead_in_half_width, lead_in_half_width, lead_in_half_width });
+                const float door_reach = Vector3::Distance(start_position, doorway_waypoint);
+                const Vector3 a0       = start_position + start_forward * door_reach * 0.4f;
+                const Vector3 b0       = doorway_waypoint - start_forward * door_reach * 0.4f;
+                const uint32_t steps0  = max(6u, static_cast<uint32_t>(door_reach));
+                for (uint32_t i = 0; i < steps0; i++)
+                {
+                    const float t = static_cast<float>(i) / static_cast<float>(steps0);
+                    const float u = 1.0f - t;
+                    add({ start_position * (u * u * u) + a0 * (3.0f * u * u * t) + b0 * (3.0f * u * t * t) + doorway_waypoint * (t * t * t), lead_in_half_width, lead_in_half_width, lead_in_half_width });
+                }
+                const float after_door = Vector3::Distance(doorway_waypoint, corner);
+                for (float along = 0.0f; along < after_door; along += 2.0f)
+                {
+                    const Vector3 dir = after_door > 1e-3f ? (corner - doorway_waypoint) / after_door : start_forward;
+                    add({ doorway_waypoint + dir * along, lead_in_half_width, lead_in_half_width, lead_in_half_width });
+                }
+            }
+            else
+            {
+                const float straight = Vector3::Distance(start_position, corner);
+                for (float along = 0.0f; along < straight; along += 2.0f)
+                {
+                    add({ start_position + start_forward * along, lead_in_half_width, lead_in_half_width, lead_in_half_width });
+                }
             }
             const road_traffic::Pose join = network.edges[best_start.edge].lane.Sample(best_start.distance);
             const Vector3 tangent         = planar_direction(join.tangent);
@@ -620,7 +798,7 @@ namespace spartan
         return true;
     }
 
-    void RouteDriver::Launch(Car* car)
+    void RouteDriver::Launch(Car* car, float launch_delay)
     {
         Route route;
         m_line = BuildRoute(car, route) ? RacingLine::BuildOpen(route.samples, route.roads, m_edge_margin) : nullptr;
@@ -641,13 +819,13 @@ namespace spartan
         AiDriverSettings settings;
         settings.skill        = m_skill;
         settings.max_speed    = m_max_speed;
-        settings.launch_delay = m_start_delay;
+        settings.launch_delay = launch_delay;
         settings.learning     = true;
         settings.verbose      = m_verbose;
         car->SetAiDriver(make_unique<AiDriver>(m_line, settings));
         m_car      = car;
         m_launched = true;
-        m_status   = "waiting to start";
+        m_status   = launch_delay > 0.0f ? "waiting to start" : "driving";
         SP_LOG_INFO("route_driver: %s drives %.0f m over %zu roads%s", car->GetDisplayName().c_str(), m_route_length, route.roads.size(), route.from_car ? ", pulling out from where it is parked" : "");
     }
 

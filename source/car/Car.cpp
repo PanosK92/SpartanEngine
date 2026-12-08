@@ -571,6 +571,20 @@ namespace spartan
                 fit_body(car->m_body_entity, *definition, physics);
                 car->BindBodyParts();
 
+                CarPhysics::Get(*physics).ClearSuspensionVisuals();
+                for (const ::car::suspension_visual_binding& binding : definition->suspension_visuals)
+                {
+                    if (Entity* part = car->m_body_entity->GetDescendantByName(binding.part))
+                    {
+                        excluded_wheel_entities.push_back(part);
+                        CarPhysics::Get(*physics).AddSuspensionVisual(part, static_cast<int>(binding.role), binding.corner, binding.index);
+                    }
+                    else
+                    {
+                        SP_LOG_WARNING("suspension visual part '%s' not found on '%s'", binding.part.c_str(), definition->name.c_str());
+                    }
+                }
+
                 CarPhysics::Get(*physics).SetChassisEntity(car->m_body_entity, excluded_wheel_entities);
             }
 
@@ -901,6 +915,8 @@ namespace spartan
             World::RemoveEntity(m_body_entity);
         }
 
+        const std::string previous_wheel_model = m_definition ? m_definition->wheel_model : std::string();
+
         m_body_entity   = nullptr;
         m_window_entity = nullptr;
         m_definition    = definition;
@@ -915,10 +931,26 @@ namespace spartan
             mark_entity_tree_transient(m_body_entity);
             fit_body(m_body_entity, *definition, physics);
             BindBodyParts();
+
+            CarPhysics::Get(*physics).ClearSuspensionVisuals();
+            for (const ::car::suspension_visual_binding& binding : definition->suspension_visuals)
+            {
+                if (Entity* part = m_body_entity->GetDescendantByName(binding.part))
+                {
+                    excluded_wheel_entities.push_back(part);
+                    CarPhysics::Get(*physics).AddSuspensionVisual(part, static_cast<int>(binding.role), binding.corner, binding.index);
+                }
+                else
+                {
+                    SP_LOG_WARNING("suspension visual part '%s' not found on '%s'", binding.part.c_str(), definition->name.c_str());
+                }
+            }
+
             CarPhysics::Get(*physics).SetChassisEntity(m_body_entity, excluded_wheel_entities);
         }
 
-        if (m_dyno)
+        const bool wheel_model_changed = previous_wheel_model != definition->wheel_model;
+        if (m_dyno || wheel_model_changed)
         {
             // Recreate visuals and their mesh-centre offsets for the new wheel asset.
             // Resizing a previous car's wheels retains stale placement/centre data.
@@ -937,16 +969,18 @@ namespace spartan
                 if (auto* wheel = CarPhysics::Get(*physics).GetWheelEntity(static_cast<WheelIndex>(i))) mark_entity_tree_transient(wheel);
             CarPhysics::Get(*physics).SyncWheelOffsetsFromEntities();
         }
-
-        for (int i = 0; !m_dyno && i < 4; i++)
+        else
         {
-            const WheelIndex wheel_index = static_cast<WheelIndex>(i);
-            if (Entity* wheel_entity = CarPhysics::Get(*physics).GetWheelEntity(wheel_index))
+            for (int i = 0; i < 4; i++)
             {
-                const bool is_front = i == 0 || i == 1;
-                const float radius = is_front ? definition->performance.front_wheel_radius : definition->performance.rear_wheel_radius;
-                const float width  = is_front ? definition->performance.front_wheel_width : definition->performance.rear_wheel_width;
-                CarPhysics::Get(*physics).ScaleWheelEntityToDimensions(wheel_entity, radius, width);
+                const WheelIndex wheel_index = static_cast<WheelIndex>(i);
+                if (Entity* wheel_entity = CarPhysics::Get(*physics).GetWheelEntity(wheel_index))
+                {
+                    const bool is_front = i == 0 || i == 1;
+                    const float radius = is_front ? definition->performance.front_wheel_radius : definition->performance.rear_wheel_radius;
+                    const float width  = is_front ? definition->performance.front_wheel_width : definition->performance.rear_wheel_width;
+                    CarPhysics::Get(*physics).ScaleWheelEntityToDimensions(wheel_entity, radius, width);
+                }
             }
         }
 
@@ -3305,6 +3339,12 @@ namespace spartan
             return;
         }
 
+        // toggle telemetry hud even while scripted entry/exit or a non-typing ui widget is active
+        if (Input::GetKeyDownUnblocked(KeyCode::F3) || Input::GetKeyDown(KeyCode::Touchpad))
+        {
+            m_show_telemetry = !m_show_telemetry;
+        }
+
         // climbing in or out the car sits on its handbrake
         if (m_camera_scripted)
         {
@@ -3462,12 +3502,6 @@ namespace spartan
         if (driving && (Input::GetKeyDown(KeyCode::R) || Input::GetKeyDown(KeyCode::Button_South)))
         {
             ResetToSpawn();
-        }
-
-        // toggle telemetry hud
-        if (Input::GetKeyDown(KeyCode::F3) || Input::GetKeyDown(KeyCode::Touchpad))
-        {
-            m_show_telemetry = !m_show_telemetry;
         }
 
         // cycle the headlights off, low beam, high beam, a spectator can switch them too
@@ -4071,7 +4105,7 @@ namespace spartan
             {
                 return;
             }
-            if (Input::GetKeyDown(KeyCode::F3) || Input::GetKeyDown(KeyCode::Touchpad))
+            if (Input::GetKeyDownUnblocked(KeyCode::F3) || Input::GetKeyDown(KeyCode::Touchpad))
             {
                 s_car_picker_on_foot = !s_car_picker_on_foot;
             }

@@ -22,7 +22,7 @@ Commercial use requires written permission and negotiated payment terms.
 namespace spartan::car_hud::telemetry
 {
     inline constexpr float psi_per_bar = 14.503774f;
-    enum class control { none, abs, traction, stability, steering, automatic, drs, turbo };
+    enum class control { none, abs, traction, stability, steering, automatic, drs, turbo, hide };
     struct vehicle_options
     {
         std::vector<std::string> names;
@@ -364,9 +364,21 @@ namespace spartan::car_hud::telemetry
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             ImGui::SetTooltip("Car model, simulation mode, visualization, tire pressure and CSV recording.");
         }
-        p.right(1200, 8, 12, cyan, s.full_simulation ? "LIVE   /   F3 TO HIDE" : "CHEAP SIM   /   F3 TO HIDE");
 
-        const control result = draw_controls(p.at(0, 39), s);
+        const char* hide_label = s.full_simulation ? "LIVE   /   F3 TO HIDE" : "CHEAP SIM   /   F3 TO HIDE";
+        ImGui::SetCursorScreenPos(p.point(1010, 0));
+        const bool hide_clicked = ImGui::InvisibleButton("##telemetry_hide", ImVec2(190 * p.scale, 29 * p.scale));
+        const bool hide_hovered = ImGui::IsItemHovered();
+        ImGui::SetCursorScreenPos(saved_cursor);
+        if (hide_hovered)
+        {
+            p.rect(1010, 0, 190, 29, IM_COL32(40, 61, 77, 190), 5);
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("Hide telemetry HUD (F3).");
+        }
+        p.right(1196, 8, 12, hide_hovered ? ink : cyan, hide_label);
+
+        const control result = hide_clicked ? control::hide : draw_controls(p.at(0, 39), s);
         p.text(2, 84, 11, muted, "CLICK SWITCHES TO TOGGLE");
         p.right(1198, 84, 11, muted, "I/C/O: tread zones  |  Blue: cold  Green: target  Amber: hot  |  Inputs: %");
         return result;

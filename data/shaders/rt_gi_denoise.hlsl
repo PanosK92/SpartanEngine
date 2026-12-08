@@ -31,7 +31,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    int    step_size     = max(int(pass_uint(pass_rt_gi::phase)), 1);
+    int    step_size     = max(int(pass_uint(pass_rt_gi::phase)) / 2, 1);
     float4 center_sample = tex[thread_id.xy];
     float3 center_rgb    = center_sample.rgb;
     float  center_age    = center_sample.a;
@@ -49,11 +49,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     float center_luma = luminance(center_rgb);
-    float plane_tol   = max(0.03f, cam_dist * 0.016f);
-    // fresh/disoccluded pixels get wider luminance smoothing; converged pixels preserve subtle indoor light gradients
-    float age_t       = saturate((center_age - 4.0f) / 36.0f);
-    float luma_scale  = lerp(2.2f, 0.85f, age_t);
-    float phi_luma    = max(center_luma * luma_scale + 0.08f, 0.12f);
+    float plane_tol   = max(0.015f, cam_dist * 0.008f);
+    // fresh/disoccluded pixels get wider smoothing; converged pixels preserve crisp shadows and color bleed gradients
+    float age_t       = saturate((center_age - 4.0f) / 32.0f);
+    float color_scale = lerp(1.40f, 0.30f, age_t);
+    float phi_color   = max(center_luma * color_scale + 0.02f, 0.03f);
 
     float3 sum   = center_rgb;
     float  w_sum = 1.0f;
@@ -98,10 +98,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (w_plane < 0.02f)
             continue;
 
-        float3 nrgb   = tex[uint2(np)].rgb;
-        float  w_norm = pow(saturate(ndot), 8.0f);
-        float  w_luma = exp2(-abs(luminance(nrgb) - center_luma) * rcp(phi_luma));
-        float  w      = k_kernel[i] * w_plane * w_norm * w_luma;
+        float3 nrgb    = tex[uint2(np)].rgb;
+        float  w_norm  = pow(saturate(ndot), 10.0f);
+        float  w_color = exp2(-length(nrgb - center_rgb) * rcp(phi_color));
+        float  w       = k_kernel[i] * w_plane * w_norm * w_color;
 
         sum   += nrgb * w;
         w_sum += w;

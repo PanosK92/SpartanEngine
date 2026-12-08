@@ -76,19 +76,19 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         rt_gi_adaptive_grid[1u + (sub_base.y + 1u) * sub_w + (sub_base.x + 0u)] = 0u;
         rt_gi_adaptive_grid[1u + (sub_base.y + 1u) * sub_w + (sub_base.x + 1u)] = 0u;
 
-        // anchor probes near tile center with a tight 4-frame bayer offset (+/-2 px) so probes do not jump
-        // wildly across edges/crevices every frame while still breaking up any grid aliasing over time
-        static const uint2 k_uniform_offsets[4] = { uint2(6, 6), uint2(10, 10), uint2(10, 6), uint2(6, 10) };
-        uint   tile_index = thread_id.y * grid_w + thread_id.x;
-        uint   phase_idx  = (buffer_frame.frame + (thread_id.x & 1u) + ((thread_id.y & 1u) << 1u)) & 3u;
-        uint2  pixel      = min(thread_id.xy * rt_gi_tile_size + k_uniform_offsets[phase_idx], active_res - 1u);
+        // anchor probes deterministically at tile center so probe geometry never oscillates frame-to-frame
+        uint  tile_index = thread_id.y * grid_w + thread_id.x;
+        uint  half_tile  = rt_gi_tile_size / 2u;
+        uint  q1         = max(rt_gi_tile_size / 4u, 1u);
+        uint  q3         = min(rt_gi_tile_size - q1, rt_gi_tile_size - 1u);
+        uint2 pixel      = min(thread_id.xy * rt_gi_tile_size + uint2(half_tile, half_tile), active_res - 1u);
 
         RtGiProbe probe = rt_gi_make_probe_at_pixel(pixel, full_resolution);
 
-        // if the jittered pixel landed on sky, try tile center and corners so thin silhouettes still get a probe
+        // if tile center landed on sky, try deterministic corners so thin silhouettes still get a probe
         if (!rt_gi_probe_is_valid(probe))
         {
-            static const uint2 fallbacks[4] = { uint2(8, 8), uint2(4, 4), uint2(12, 12), uint2(4, 12) };
+            uint2 fallbacks[4] = { uint2(q1, q1), uint2(q3, q3), uint2(q1, q3), uint2(q3, q1) };
             [unroll]
             for (uint f = 0u; f < 4u; f++)
             {
@@ -103,7 +103,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    // phase 1: adaptive 8x8 probe placement
+    // phase 1: adaptive 4x4 probe placement
     uint sub_w = grid_w * 2u;
     uint sub_h = grid_h * 2u;
     if (thread_id.x >= sub_w || thread_id.y >= sub_h)
@@ -113,10 +113,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (any(sub_origin >= active_res))
         return;
 
-    static const uint2 k_adaptive_offsets[4] = { uint2(3, 3), uint2(5, 5), uint2(5, 3), uint2(3, 5) };
     uint  sub_index = thread_id.y * sub_w + thread_id.x;
-    uint  phase_idx = (buffer_frame.frame + (thread_id.x & 1u) + ((thread_id.y & 1u) << 1u)) & 3u;
-    uint2 pixel     = min(sub_origin + k_adaptive_offsets[phase_idx], active_res - 1u);
+    uint  half_sub  = rt_gi_adaptive_size / 2u;
+    uint2 pixel     = min(sub_origin + uint2(half_sub, half_sub), active_res - 1u);
 
     RtGiProbe candidate = rt_gi_make_probe_at_pixel(pixel, full_resolution);
     if (!rt_gi_probe_is_valid(candidate))
@@ -127,6 +126,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     int2   base_tile   = int2(floor(probe_coord));
     float  cam_dist    = length(candidate.position - get_camera_position());
     float  best_weight = 0.0f;
+    float  min_weight  = 1.0f;
 
     [unroll]
     for (int dy = 0; dy <= 1; dy++)
@@ -136,12 +136,23 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         {
             int2 tc = clamp(base_tile + int2(dx, dy), int2(0, 0), int2(int(grid_w) - 1, int(grid_h) - 1));
             RtGiProbe p = rt_gi_probes[uint(tc.y) * grid_w + uint(tc.x)];
-            best_weight = max(best_weight, rt_gi_probe_bilateral_weight(candidate.position, candidate.normal, cam_dist, p));
+            float w     = rt_gi_probe_bilateral_weight(candidate.position, candidate.normal, cam_dist, p);
+            best_weight = max(best_weight, w);
+            min_weight  = min(min_weight, w);
         }
     }
 
-    // only spend an adaptive probe when none of the 2x2 uniform probes is a strong bilateral match
-    if (best_weight < 0.25f)
+    // also allocate adaptive 8x8 probes in crevices and near contact edges where shadows and color bleed change rapidly
+    float ao = 1.0f;
+    if (is_ssao_enabled())
+    {
+        float2 uv = (float2(pixel) + 0.5f) / full_resolution;
+        ao = saturate(tex_ssao.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0.0f).a);
+    }
+
+    // spend an adaptive probe on discontinuities, corners/edges (some neighbor probe disagrees), or strong crevices
+    bool need_adaptive = (best_weight < 0.45f) || (min_weight < 0.08f) || (ao < 0.58f);
+    if (need_adaptive)
     {
         uint slot;
         InterlockedAdd(rt_gi_adaptive_grid[0], 1u, slot);

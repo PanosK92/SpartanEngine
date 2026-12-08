@@ -604,6 +604,33 @@ namespace car
         float       up[3]       = { 0.0f, 1.0f, 0.0f };
     };
 
+    enum class suspension_visual_role : int
+    {
+        member,
+        upright,
+        coilover_tube,
+        coilover_rod,
+        coilover_spring,
+        halfshaft,
+        rack,
+        front_arb_left,
+        front_arb_right,
+        front_arb_drop_left,
+        front_arb_drop_right,
+        rear_arb_left,
+        rear_arb_right,
+        rear_arb_drop_left,
+        rear_arb_drop_right
+    };
+
+    struct suspension_visual_binding
+    {
+        std::string            part;
+        suspension_visual_role role   = suspension_visual_role::member;
+        int                    corner = 0; // 0=FL, 1=FR, 2=RL, 3=RR
+        int                    index  = 0; // corner.members[index] when role == member
+    };
+
     // a complete car described by a .car xml file: visuals, geometry and performance
     struct car_definition
     {
@@ -628,6 +655,7 @@ namespace car
         std::vector<body_opening> body_openings;
         std::vector<driver_anchor> driver_anchors; // where the driver's body goes, each becomes a driver_<name> entity on the body
         std::vector<std::string>  body_scripts;    // lua that brings the body to life, each runs on its own child of the body
+        std::vector<suspension_visual_binding> suspension_visuals; // body meshes driven directly by live physx multibody actors
 
         // wheel visual
         std::string wheel_model;

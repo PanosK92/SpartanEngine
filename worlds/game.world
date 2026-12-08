@@ -10,8 +10,8 @@
   <Resource file="materials/exo_amber.xml" />
   <Resource file="materials/exo_bark.xml" />
   <Resource file="materials/exo_blue.xml" />
-  <Resource file="materials/exo_canvas_red.xml" />
   <Resource file="materials/exo_canvas.xml" />
+  <Resource file="materials/exo_canvas_red.xml" />
   <Resource file="materials/exo_cream.xml" />
   <Resource file="materials/exo_flowers.xml" />
   <Resource file="materials/exo_glass.xml" />
@@ -32,13 +32,13 @@
   <Resource file="materials/exo_terracotta.xml" />
   <Resource file="materials/exo_trim.xml" />
   <Resource file="materials/exo_wood.xml" />
+  <Resource file="materials/fern_fern_foliage.xml" />
   <Resource file="materials/fern_fern_foliage_2.xml" />
   <Resource file="materials/fern_fern_foliage_3.xml" />
   <Resource file="materials/fern_fern_foliage_4.xml" />
   <Resource file="materials/fern_fern_foliage_5.xml" />
-  <Resource file="materials/fern_fern_foliage_6_2.xml" />
   <Resource file="materials/fern_fern_foliage_6.xml" />
-  <Resource file="materials/fern_fern_foliage.xml" />
+  <Resource file="materials/fern_fern_foliage_6_2.xml" />
   <Resource file="materials/fern_foliage.xml" />
   <Resource file="materials/ferrari_laferrari_29.xml" />
   <Resource file="materials/gs_asphalt.xml" />
@@ -55,13 +55,13 @@
   <Resource file="materials/gs_rubber.xml" />
   <Resource file="materials/gs_screen_on.xml" />
   <Resource file="materials/herb_card_foliage.xml" />
+  <Resource file="materials/herb_herb_card_foliage.xml" />
   <Resource file="materials/herb_herb_card_foliage_2.xml" />
   <Resource file="materials/herb_herb_card_foliage_3.xml" />
   <Resource file="materials/herb_herb_card_foliage_4.xml" />
   <Resource file="materials/herb_herb_card_foliage_5.xml" />
-  <Resource file="materials/herb_herb_card_foliage_6_2.xml" />
   <Resource file="materials/herb_herb_card_foliage_6.xml" />
-  <Resource file="materials/herb_herb_card_foliage.xml" />
+  <Resource file="materials/herb_herb_card_foliage_6_2.xml" />
   <Resource file="materials/home_amber.xml" />
   <Resource file="materials/home_brass.xml" />
   <Resource file="materials/home_ceramic.xml" />
@@ -107,10 +107,11 @@
   <Resource file="materials/road.xml" />
   <Resource file="materials/seets_logo.xml" />
   <Resource file="materials/terrain_2.xml" />
+  <Resource file="materials/terrain_3.xml" />
   <Resource file="materials/town_amber.xml" />
   <Resource file="materials/town_blue.xml" />
-  <Resource file="materials/town_canvas_red.xml" />
   <Resource file="materials/town_canvas.xml" />
+  <Resource file="materials/town_canvas_red.xml" />
   <Resource file="materials/town_cream.xml" />
   <Resource file="materials/town_flowers.xml" />
   <Resource file="materials/town_glass.xml" />
@@ -687,6 +688,7 @@
   <Resource file="meshes/exo_working_details_terracotta_350dc0efa817.mesh" />
   <Resource file="meshes/exo_working_details_trim_b9b4be7ff4d6.mesh" />
   <Resource file="meshes/exo_working_details_wood_e6897ca088c2.mesh" />
+  <Resource file="meshes/fern_c.mesh" />
   <Resource file="meshes/fern_c_3.mesh" />
   <Resource file="meshes/fern_c_4.mesh" />
   <Resource file="meshes/fern_c_5.mesh" />
@@ -694,7 +696,7 @@
   <Resource file="meshes/fern_c_7.mesh" />
   <Resource file="meshes/fern_c_8.mesh" />
   <Resource file="meshes/fern_c_9.mesh" />
-  <Resource file="meshes/fern_c.mesh" />
+  <Resource file="meshes/fern_d.mesh" />
   <Resource file="meshes/fern_d_3.mesh" />
   <Resource file="meshes/fern_d_4.mesh" />
   <Resource file="meshes/fern_d_5.mesh" />
@@ -702,7 +704,6 @@
   <Resource file="meshes/fern_d_7.mesh" />
   <Resource file="meshes/fern_d_8.mesh" />
   <Resource file="meshes/fern_d_9.mesh" />
-  <Resource file="meshes/fern_d.mesh" />
   <Resource file="meshes/fuel_canopy_frame_frame_column_c76569e798db.mesh" />
   <Resource file="meshes/fuel_canopy_frame_frame_cross_beam_16eeab528a4b.mesh" />
   <Resource file="meshes/fuel_canopy_frame_frame_long_beam_5c58c648cd9d.mesh" />
@@ -712,10 +713,10 @@
   <Resource file="meshes/fuel_canopy_roof_3_brand_fascia_left_ce5bffeb.mesh" />
   <Resource file="meshes/fuel_canopy_roof_4_brand_fascia_right_ce5bffeb.mesh" />
   <Resource file="meshes/fuel_pump_island_1_complete_0_island_base_fd78d168.mesh" />
-  <Resource file="meshes/fuel_pump_island_1_complete_1_dispenser_body_e5ffd643.mesh" />
   <Resource file="meshes/fuel_pump_island_1_complete_10_bollard_fr_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_1_complete_11_bollard_bl_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_1_complete_12_bollard_br_c0d89032.mesh" />
+  <Resource file="meshes/fuel_pump_island_1_complete_1_dispenser_body_e5ffd643.mesh" />
   <Resource file="meshes/fuel_pump_island_1_complete_2_brand_crown_9fe9c470.mesh" />
   <Resource file="meshes/fuel_pump_island_1_complete_3_screen_front_b4dc88d2.mesh" />
   <Resource file="meshes/fuel_pump_island_1_complete_4_screen_back_b4dc88d2.mesh" />
@@ -725,10 +726,10 @@
   <Resource file="meshes/fuel_pump_island_1_complete_8_nozzle_right_852b809f.mesh" />
   <Resource file="meshes/fuel_pump_island_1_complete_9_bollard_fl_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_2_complete_0_island_base_fd78d168.mesh" />
-  <Resource file="meshes/fuel_pump_island_2_complete_1_dispenser_body_e5ffd643.mesh" />
   <Resource file="meshes/fuel_pump_island_2_complete_10_bollard_fr_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_2_complete_11_bollard_bl_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_2_complete_12_bollard_br_c0d89032.mesh" />
+  <Resource file="meshes/fuel_pump_island_2_complete_1_dispenser_body_e5ffd643.mesh" />
   <Resource file="meshes/fuel_pump_island_2_complete_2_brand_crown_9fe9c470.mesh" />
   <Resource file="meshes/fuel_pump_island_2_complete_3_screen_front_b4dc88d2.mesh" />
   <Resource file="meshes/fuel_pump_island_2_complete_4_screen_back_b4dc88d2.mesh" />
@@ -738,10 +739,10 @@
   <Resource file="meshes/fuel_pump_island_2_complete_8_nozzle_right_852b809f.mesh" />
   <Resource file="meshes/fuel_pump_island_2_complete_9_bollard_fl_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_3_complete_0_island_base_fd78d168.mesh" />
-  <Resource file="meshes/fuel_pump_island_3_complete_1_dispenser_body_e5ffd643.mesh" />
   <Resource file="meshes/fuel_pump_island_3_complete_10_bollard_fr_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_3_complete_11_bollard_bl_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_3_complete_12_bollard_br_c0d89032.mesh" />
+  <Resource file="meshes/fuel_pump_island_3_complete_1_dispenser_body_e5ffd643.mesh" />
   <Resource file="meshes/fuel_pump_island_3_complete_2_brand_crown_9fe9c470.mesh" />
   <Resource file="meshes/fuel_pump_island_3_complete_3_screen_front_b4dc88d2.mesh" />
   <Resource file="meshes/fuel_pump_island_3_complete_4_screen_back_b4dc88d2.mesh" />
@@ -751,10 +752,10 @@
   <Resource file="meshes/fuel_pump_island_3_complete_8_nozzle_right_852b809f.mesh" />
   <Resource file="meshes/fuel_pump_island_3_complete_9_bollard_fl_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_0_island_base_fd78d168.mesh" />
-  <Resource file="meshes/fuel_pump_island_4_complete_1_dispenser_body_e5ffd643.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_10_bollard_fr_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_11_bollard_bl_c0d89032.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_12_bollard_br_c0d89032.mesh" />
+  <Resource file="meshes/fuel_pump_island_4_complete_1_dispenser_body_e5ffd643.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_2_brand_crown_9fe9c470.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_3_screen_front_b4dc88d2.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_4_screen_back_b4dc88d2.mesh" />
@@ -763,6 +764,7 @@
   <Resource file="meshes/fuel_pump_island_4_complete_7_nozzle_left_852b809f.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_8_nozzle_right_852b809f.mesh" />
   <Resource file="meshes/fuel_pump_island_4_complete_9_bollard_fl_c0d89032.mesh" />
+  <Resource file="meshes/herb_a.mesh" />
   <Resource file="meshes/herb_a_3.mesh" />
   <Resource file="meshes/herb_a_4.mesh" />
   <Resource file="meshes/herb_a_5.mesh" />
@@ -770,7 +772,7 @@
   <Resource file="meshes/herb_a_7.mesh" />
   <Resource file="meshes/herb_a_8.mesh" />
   <Resource file="meshes/herb_a_9.mesh" />
-  <Resource file="meshes/herb_a.mesh" />
+  <Resource file="meshes/herb_b.mesh" />
   <Resource file="meshes/herb_b_3.mesh" />
   <Resource file="meshes/herb_b_4.mesh" />
   <Resource file="meshes/herb_b_5.mesh" />
@@ -778,7 +780,7 @@
   <Resource file="meshes/herb_b_7.mesh" />
   <Resource file="meshes/herb_b_8.mesh" />
   <Resource file="meshes/herb_b_9.mesh" />
-  <Resource file="meshes/herb_b.mesh" />
+  <Resource file="meshes/herb_c.mesh" />
   <Resource file="meshes/herb_c_3.mesh" />
   <Resource file="meshes/herb_c_4.mesh" />
   <Resource file="meshes/herb_c_5.mesh" />
@@ -786,7 +788,7 @@
   <Resource file="meshes/herb_c_7.mesh" />
   <Resource file="meshes/herb_c_8.mesh" />
   <Resource file="meshes/herb_c_9.mesh" />
-  <Resource file="meshes/herb_c.mesh" />
+  <Resource file="meshes/herb_d.mesh" />
   <Resource file="meshes/herb_d_3.mesh" />
   <Resource file="meshes/herb_d_4.mesh" />
   <Resource file="meshes/herb_d_5.mesh" />
@@ -794,7 +796,6 @@
   <Resource file="meshes/herb_d_7.mesh" />
   <Resource file="meshes/herb_d_8.mesh" />
   <Resource file="meshes/herb_d_9.mesh" />
-  <Resource file="meshes/herb_d.mesh" />
   <Resource file="meshes/jump_wedge.mesh" />
   <Resource file="meshes/olive_01.mesh" />
   <Resource file="meshes/price_sign_monument_sign_face_e94ed6852a2f.mesh" />
@@ -843,6 +844,24 @@
   <Resource file="meshes/storefront_glazing_bay_storefront_glass_8013ef992aa4.mesh" />
   <Resource file="meshes/storefront_glazing_bay_storefront_header_4321a17f7398.mesh" />
   <Resource file="meshes/tire.mesh" />
+  <Resource file="meshes/town_Sign_AGIOS_DIONYSIOS_4b6c38aeb754.mesh" />
+  <Resource file="meshes/town_Sign_BAKERY.001_688e23eb1852.mesh" />
+  <Resource file="meshes/town_Sign_BAKERY.002_db4aadad86bc.mesh" />
+  <Resource file="meshes/town_Sign_BAKERY.003_688e23eb1852.mesh" />
+  <Resource file="meshes/town_Sign_BAKERY_db4aadad86bc.mesh" />
+  <Resource file="meshes/town_Sign_CAFE.001_fbd98d0cdebc.mesh" />
+  <Resource file="meshes/town_Sign_CAFE.002_701056bd1a8f.mesh" />
+  <Resource file="meshes/town_Sign_CAFE.003_fbd98d0cdebc.mesh" />
+  <Resource file="meshes/town_Sign_CAFE_701056bd1a8f.mesh" />
+  <Resource file="meshes/town_Sign_MOTOR_CLUB.001_3a6b8d7a08c8.mesh" />
+  <Resource file="meshes/town_Sign_MOTOR_CLUB.002_63f9f5982320.mesh" />
+  <Resource file="meshes/town_Sign_MOTOR_CLUB.003_3a6b8d7a08c8.mesh" />
+  <Resource file="meshes/town_Sign_MOTOR_CLUB_63f9f5982320.mesh" />
+  <Resource file="meshes/town_Sign_RECORDS.001_cfd5aafc7d3c.mesh" />
+  <Resource file="meshes/town_Sign_RECORDS.002_af6514e8eb3f.mesh" />
+  <Resource file="meshes/town_Sign_RECORDS.003_cfd5aafc7d3c.mesh" />
+  <Resource file="meshes/town_Sign_RECORDS_af6514e8eb3f.mesh" />
+  <Resource file="meshes/town_Sign_ZAKYNTHOS_MUSEUM_d0cf81e34fcd.mesh" />
   <Resource file="meshes/town_block_00_amber_0ab5415b25c9.mesh" />
   <Resource file="meshes/town_block_00_blue_4bec92c676b9.mesh" />
   <Resource file="meshes/town_block_00_canvas_1fed00132c85.mesh" />
@@ -1238,8 +1257,8 @@
   <Resource file="meshes/town_civic_cream_492a8823454b.mesh" />
   <Resource file="meshes/town_civic_flowers_edb427fc90af.mesh" />
   <Resource file="meshes/town_civic_glass_1321c544330e.mesh" />
-  <Resource file="meshes/town_civic_green_17cb5b8ce89e.mesh" />
   <Resource file="meshes/town_civic_green.001_0b56ce182abb.mesh" />
+  <Resource file="meshes/town_civic_green_17cb5b8ce89e.mesh" />
   <Resource file="meshes/town_civic_leaves_9962bcfca160.mesh" />
   <Resource file="meshes/town_civic_lime_c07b24484d7b.mesh" />
   <Resource file="meshes/town_civic_metal_997bade5ceca.mesh" />
@@ -1265,26 +1284,7 @@
   <Resource file="meshes/town_market_terracotta_50dda22c297d.mesh" />
   <Resource file="meshes/town_market_trim_bfa169a56263.mesh" />
   <Resource file="meshes/town_market_wood_2e4d30f2d396.mesh" />
-  <Resource file="meshes/town_Sign_AGIOS_DIONYSIOS_4b6c38aeb754.mesh" />
-  <Resource file="meshes/town_Sign_BAKERY_db4aadad86bc.mesh" />
-  <Resource file="meshes/town_Sign_BAKERY.001_688e23eb1852.mesh" />
-  <Resource file="meshes/town_Sign_BAKERY.002_db4aadad86bc.mesh" />
-  <Resource file="meshes/town_Sign_BAKERY.003_688e23eb1852.mesh" />
-  <Resource file="meshes/town_Sign_CAFE_701056bd1a8f.mesh" />
-  <Resource file="meshes/town_Sign_CAFE.001_fbd98d0cdebc.mesh" />
-  <Resource file="meshes/town_Sign_CAFE.002_701056bd1a8f.mesh" />
-  <Resource file="meshes/town_Sign_CAFE.003_fbd98d0cdebc.mesh" />
-  <Resource file="meshes/town_Sign_MOTOR_CLUB_63f9f5982320.mesh" />
-  <Resource file="meshes/town_Sign_MOTOR_CLUB.001_3a6b8d7a08c8.mesh" />
-  <Resource file="meshes/town_Sign_MOTOR_CLUB.002_63f9f5982320.mesh" />
-  <Resource file="meshes/town_Sign_MOTOR_CLUB.003_3a6b8d7a08c8.mesh" />
-  <Resource file="meshes/town_Sign_RECORDS_af6514e8eb3f.mesh" />
-  <Resource file="meshes/town_Sign_RECORDS.001_cfd5aafc7d3c.mesh" />
-  <Resource file="meshes/town_Sign_RECORDS.002_af6514e8eb3f.mesh" />
-  <Resource file="meshes/town_Sign_RECORDS.003_cfd5aafc7d3c.mesh" />
-  <Resource file="meshes/town_Sign_ZAKYNTHOS_MUSEUM_d0cf81e34fcd.mesh" />
   <Resource file="meshes/ufo_disc_craft_0_main_hull_22cd1637.mesh" />
-  <Resource file="meshes/ufo_disc_craft_1_upper_crown_7fbf28aa.mesh" />
   <Resource file="meshes/ufo_disc_craft_10_rim_light_01_e9fd3eb3.mesh" />
   <Resource file="meshes/ufo_disc_craft_11_rim_light_02_e9fd3eb3.mesh" />
   <Resource file="meshes/ufo_disc_craft_12_rim_light_03_e9fd3eb3.mesh" />
@@ -1295,7 +1295,7 @@
   <Resource file="meshes/ufo_disc_craft_17_rim_light_08_e9fd3eb3.mesh" />
   <Resource file="meshes/ufo_disc_craft_18_rim_light_09_e9fd3eb3.mesh" />
   <Resource file="meshes/ufo_disc_craft_19_rim_light_10_e9fd3eb3.mesh" />
-  <Resource file="meshes/ufo_disc_craft_2_cockpit_dome_8129d6ac.mesh" />
+  <Resource file="meshes/ufo_disc_craft_1_upper_crown_7fbf28aa.mesh" />
   <Resource file="meshes/ufo_disc_craft_20_rim_light_11_e9fd3eb3.mesh" />
   <Resource file="meshes/ufo_disc_craft_21_vent_00_cf636f63.mesh" />
   <Resource file="meshes/ufo_disc_craft_22_vent_01_cf636f63.mesh" />
@@ -1306,8 +1306,9 @@
   <Resource file="meshes/ufo_disc_craft_27_vent_06_cf636f63.mesh" />
   <Resource file="meshes/ufo_disc_craft_28_vent_07_cf636f63.mesh" />
   <Resource file="meshes/ufo_disc_craft_29_antenna_cap_08d29e16.mesh" />
-  <Resource file="meshes/ufo_disc_craft_3_cockpit_frame_df0f65f0.mesh" />
+  <Resource file="meshes/ufo_disc_craft_2_cockpit_dome_8129d6ac.mesh" />
   <Resource file="meshes/ufo_disc_craft_30_antenna_beacon_1c329e0b.mesh" />
+  <Resource file="meshes/ufo_disc_craft_3_cockpit_frame_df0f65f0.mesh" />
   <Resource file="meshes/ufo_disc_craft_4_outer_rim_a2038f14.mesh" />
   <Resource file="meshes/ufo_disc_craft_5_energy_ring_6a7d054a.mesh" />
   <Resource file="meshes/ufo_disc_craft_6_underside_ring_47790f73.mesh" />
@@ -1315,29 +1316,39 @@
   <Resource file="meshes/ufo_disc_craft_8_reactor_guard_47915e32.mesh" />
   <Resource file="meshes/ufo_disc_craft_9_rim_light_00_e9fd3eb3.mesh" />
   <Resource file="meshes/zth_access_ramp_wall_v3.mesh" />
+  <Resource file="textures/albedo.texture" />
   <Resource file="textures/albedo_3.texture" />
   <Resource file="textures/albedo_5.texture" />
   <Resource file="textures/albedo_6.texture" />
-  <Resource file="textures/albedo.texture" />
+  <Resource file="textures/alu_billet_packed_slot0.tex_packed.texture" />
   <Resource file="textures/alu_brushed_packed_slot0.tex_packed.texture" />
   <Resource file="textures/alu_dark_packed_slot0.tex_packed.texture" />
   <Resource file="textures/alu_knurled_packed_slot0.tex_packed.texture" />
   <Resource file="textures/alu_satin_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/anodized_red_packed_slot0.tex_packed.texture" />
   <Resource file="textures/apex_game_caliper_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/apex_game_rim_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/apex_game_rotor_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/apex_game_rubber_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/asphalt_diff.texture" />
   <Resource file="textures/asphalt_nor_gl.texture" />
-  <Resource file="textures/asphalt_track_diff_4k_2.texture" />
   <Resource file="textures/asphalt_track_diff_4k.texture" />
-  <Resource file="textures/asphalt_track_nor_gl_4k_3.texture" />
+  <Resource file="textures/asphalt_track_diff_4k_2.texture" />
   <Resource file="textures/asphalt_track_nor_gl_4k.texture" />
+  <Resource file="textures/asphalt_track_nor_gl_4k_3.texture" />
   <Resource file="textures/bark_diff_5.texture" />
   <Resource file="textures/bark_diff_7.texture" />
   <Resource file="textures/bark_nor_gl_5.texture" />
   <Resource file="textures/bark_nor_gl_7.texture" />
   <Resource file="textures/belt_crimson_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/boot_rubber_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/cage_powder_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/can_am_maverick_r_x_rs_alu_dark_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/can_am_maverick_r_x_rs_anodized_gold_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/can_am_maverick_r_x_rs_black_trim_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/can_am_maverick_r_x_rs_carbon_weave_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/can_am_maverick_r_x_rs_grille_mesh_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/can_am_maverick_r_x_rs_steel_heat_packed_slot0.tex_packed.texture" />
   <Resource file="textures/car_playground_black_plastic_packed_slot0.tex_packed.texture" />
   <Resource file="textures/car_playground_chrome_packed_slot0.tex_packed.texture" />
   <Resource file="textures/car_playground_emissive_packed_slot0.tex_packed.texture" />
@@ -1345,15 +1356,16 @@
   <Resource file="textures/car_playground_paint_packed_slot0.tex_packed.texture" />
   <Resource file="textures/car_playground_painted_wall_packed_slot0.tex_packed.texture" />
   <Resource file="textures/carbon_weave_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/carbon_weave_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/carpet_noir_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/clay_roof_tiles_02_diff_2.texture" />
   <Resource file="textures/clay_roof_tiles_02_diff.texture" />
-  <Resource file="textures/clay_roof_tiles_02_nor_gl_2.texture" />
+  <Resource file="textures/clay_roof_tiles_02_diff_2.texture" />
   <Resource file="textures/clay_roof_tiles_02_nor_gl.texture" />
-  <Resource file="textures/cobblestone_floor_08_diff_2.texture" />
+  <Resource file="textures/clay_roof_tiles_02_nor_gl_2.texture" />
   <Resource file="textures/cobblestone_floor_08_diff.texture" />
-  <Resource file="textures/cobblestone_floor_08_nor_gl_2.texture" />
+  <Resource file="textures/cobblestone_floor_08_diff_2.texture" />
   <Resource file="textures/cobblestone_floor_08_nor_gl.texture" />
+  <Resource file="textures/cobblestone_floor_08_nor_gl_2.texture" />
   <Resource file="textures/crackle_crimson_packed_slot0.tex_packed.texture" />
   <Resource file="textures/exo_lime_packed_slot0.tex_packed.texture" />
   <Resource file="textures/exo_ochre_packed_slot0.tex_packed.texture" />
@@ -1364,6 +1376,7 @@
   <Resource file="textures/exo_soil_packed_slot0.tex_packed.texture" />
   <Resource file="textures/exo_stone_packed_slot0.tex_packed.texture" />
   <Resource file="textures/exo_trim_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/fern_02_color_2k.texture" />
   <Resource file="textures/fern_02_color_2k_3.texture" />
   <Resource file="textures/fern_02_color_2k_4.texture" />
   <Resource file="textures/fern_02_color_2k_5.texture" />
@@ -1371,7 +1384,7 @@
   <Resource file="textures/fern_02_color_2k_7.texture" />
   <Resource file="textures/fern_02_color_2k_8.texture" />
   <Resource file="textures/fern_02_color_2k_9.texture" />
-  <Resource file="textures/fern_02_color_2k.texture" />
+  <Resource file="textures/fern_02_nor_gl_2k.texture" />
   <Resource file="textures/fern_02_nor_gl_2k_3.texture" />
   <Resource file="textures/fern_02_nor_gl_2k_4.texture" />
   <Resource file="textures/fern_02_nor_gl_2k_5.texture" />
@@ -1379,15 +1392,22 @@
   <Resource file="textures/fern_02_nor_gl_2k_7.texture" />
   <Resource file="textures/fern_02_nor_gl_2k_8.texture" />
   <Resource file="textures/fern_02_nor_gl_2k_9.texture" />
-  <Resource file="textures/fern_02_nor_gl_2k.texture" />
   <Resource file="textures/fern_fern_foliage_2_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/fern_fern_foliage_2_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/fern_fern_foliage_3_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/fern_fern_foliage_3_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/fern_fern_foliage_4_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/fern_fern_foliage_4_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/fern_fern_foliage_5_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/fern_fern_foliage_6_packed_slot0.tex_packed_2.texture" />
+  <Resource file="textures/fern_fern_foliage_5_packed_slot0.tex_packed_2.texture" />
+  <Resource file="textures/fern_fern_foliage_6_2_packed_slot0.tex_packed.texture" />
   <Resource file="textures/fern_fern_foliage_6_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/fern_fern_foliage_6_packed_slot0.tex_packed_2.texture" />
+  <Resource file="textures/fern_fern_foliage_6_packed_slot0.tex_packed_3.texture" />
   <Resource file="textures/fern_fern_foliage_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/fern_fern_foliage_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/fern_foliage_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/fern_foliage_packed_slot0.tex_packed_3.texture" />
   <Resource file="textures/grille_mesh_packed_slot0.tex_packed.texture" />
   <Resource file="textures/gs_asphalt_packed_slot0.tex_packed.texture" />
   <Resource file="textures/gs_black_plastic_packed_slot0.tex_packed.texture" />
@@ -1403,9 +1423,15 @@
   <Resource file="textures/gs_rubber_packed_slot0.tex_packed.texture" />
   <Resource file="textures/gs_screen_on_packed_slot0.tex_packed.texture" />
   <Resource file="textures/gta_asphalt_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/gta_asphalt_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/gta_concrete_dark_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/gta_concrete_dark_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/gta_concrete_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/gta_concrete_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/gta_concrete_polished_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/gta_concrete_polished_packed_slot0.tex_packed_2.texture" />
+  <Resource file="textures/harness_web_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/herb_cards_color.texture" />
   <Resource file="textures/herb_cards_color_2.texture" />
   <Resource file="textures/herb_cards_color_3.texture" />
   <Resource file="textures/herb_cards_color_4.texture" />
@@ -1413,7 +1439,7 @@
   <Resource file="textures/herb_cards_color_6.texture" />
   <Resource file="textures/herb_cards_color_7.texture" />
   <Resource file="textures/herb_cards_color_8.texture" />
-  <Resource file="textures/herb_cards_color.texture" />
+  <Resource file="textures/herb_cards_normal.texture" />
   <Resource file="textures/herb_cards_normal_2.texture" />
   <Resource file="textures/herb_cards_normal_3.texture" />
   <Resource file="textures/herb_cards_normal_4.texture" />
@@ -1421,7 +1447,6 @@
   <Resource file="textures/herb_cards_normal_6.texture" />
   <Resource file="textures/herb_cards_normal_7.texture" />
   <Resource file="textures/herb_cards_normal_8.texture" />
-  <Resource file="textures/herb_cards_normal.texture" />
   <Resource file="textures/hide_cognac_packed_slot0.tex_packed.texture" />
   <Resource file="textures/hide_cognac_rib_packed_slot0.tex_packed.texture" />
   <Resource file="textures/hide_crimson_packed_slot0.tex_packed.texture" />
@@ -1437,6 +1462,7 @@
   <Resource file="textures/home_grille_packed_slot0.tex_packed.texture" />
   <Resource file="textures/home_kilim_rug_packed_slot0.tex_packed.texture" />
   <Resource file="textures/home_lawn_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/home_lawn_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/home_leather_packed_slot0.tex_packed.texture" />
   <Resource file="textures/home_limestone_carved_packed_slot0.tex_packed.texture" />
   <Resource file="textures/home_linen_packed_slot0.tex_packed.texture" />
@@ -1460,37 +1486,51 @@
   <Resource file="textures/home_wood_packed_slot0.tex_packed.texture" />
   <Resource file="textures/hose_rubber_packed_slot0.tex_packed.texture" />
   <Resource file="textures/island_asphalt_baked_packed_slot1.tex_packed.texture" />
+  <Resource file="textures/island_asphalt_baked_packed_slot1.tex_packed_2.texture" />
   <Resource file="textures/local_bark_diff.texture" />
   <Resource file="textures/local_bark_nor_gl.texture" />
-  <Resource file="textures/local_dirt_diff_2.texture" />
   <Resource file="textures/local_dirt_diff.texture" />
-  <Resource file="textures/local_dirt_nor_gl_2.texture" />
+  <Resource file="textures/local_dirt_diff_2.texture" />
   <Resource file="textures/local_dirt_nor_gl.texture" />
+  <Resource file="textures/local_dirt_nor_gl_2.texture" />
+  <Resource file="textures/normal.texture" />
   <Resource file="textures/normal_3.texture" />
   <Resource file="textures/normal_4.texture" />
   <Resource file="textures/normal_5.texture" />
   <Resource file="textures/normal_8.texture" />
-  <Resource file="textures/normal.texture" />
-  <Resource file="textures/painted_plaster_wall_diff_2.texture" />
   <Resource file="textures/painted_plaster_wall_diff.texture" />
-  <Resource file="textures/painted_plaster_wall_nor_gl_2.texture" />
+  <Resource file="textures/painted_plaster_wall_diff_2.texture" />
   <Resource file="textures/painted_plaster_wall_nor_gl.texture" />
+  <Resource file="textures/painted_plaster_wall_nor_gl_2.texture" />
   <Resource file="textures/plan_olive_3511_bark_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/plan_olive_3511_bark_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/plan_olive_3511_foliage_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/plan_olive_3511_foliage_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/plan_olive_3512_bark_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/plan_olive_3512_bark_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/plan_olive_3512_foliage_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/plan_olive_3512_foliage_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/plan_olive_3513_bark_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/plan_olive_3513_bark_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/plan_olive_3513_foliage_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/plastered_stone_wall_diff_2.texture" />
+  <Resource file="textures/plan_olive_3513_foliage_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/plastered_stone_wall_diff.texture" />
-  <Resource file="textures/plastered_stone_wall_nor_gl_2.texture" />
+  <Resource file="textures/plastered_stone_wall_diff_2.texture" />
   <Resource file="textures/plastered_stone_wall_nor_gl.texture" />
+  <Resource file="textures/plastered_stone_wall_nor_gl_2.texture" />
   <Resource file="textures/plastic_satin_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/radiator_fin_packed_slot0.tex_packed.texture" />
   <Resource file="textures/road_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/road_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/rubra_game_caliper_packed_slot0.tex_packed.texture" />
   <Resource file="textures/rubra_game_rim_packed_slot0.tex_packed.texture" />
   <Resource file="textures/rubra_game_rotor_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/rubra_game_rotor_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/rubra_game_rubber_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/seat_bolster_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/seat_fabric_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/spring_orange_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/steel_arm_packed_slot0.tex_packed.texture" />
   <Resource file="textures/suede_noir_packed_slot0.tex_packed.texture" />
   <Resource file="textures/town_lime_packed_slot0.tex_packed.texture" />
   <Resource file="textures/town_ochre_packed_slot0.tex_packed.texture" />
@@ -1501,24 +1541,38 @@
   <Resource file="textures/town_soil_packed_slot0.tex_packed.texture" />
   <Resource file="textures/town_stone_packed_slot0.tex_packed.texture" />
   <Resource file="textures/town_trim_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/tune_asphalt_packed_slot0.tex_packed.texture" />
   <Resource file="textures/tune_asphalt_packed_slot0.tex_packed_2.texture" />
+  <Resource file="textures/tune_concrete_dark_packed_slot0.tex_packed.texture" />
   <Resource file="textures/tune_concrete_dark_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/tune_concrete_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/tune_concrete_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/tune_concrete_polished_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/tune_concrete_polished_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/tune_gravel_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/tune_gravel_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/ufo_black_plastic_packed_slot0.tex_packed.texture" />
   <Resource file="textures/ufo_chrome_packed_slot0.tex_packed.texture" />
   <Resource file="textures/ufo_emissive_packed_slot0.tex_packed.texture" />
   <Resource file="textures/ufo_glass_packed_slot0.tex_packed.texture" />
   <Resource file="textures/ufo_metal_packed_slot0.tex_packed.texture" />
   <Resource file="textures/ufo_painted_metal_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/vagabond_game_bead_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/vagabond_game_caliper_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/vagabond_game_rim_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/vagabond_game_rotor_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/vagabond_game_rubber_packed_slot0.tex_packed.texture" />
   <Resource file="textures/zth_apron_concrete_packed_slot0.tex_packed.texture" />
   <Resource file="textures/zth_mown_grass_packed_slot0.tex_packed.texture" />
   <Resource file="textures/zth_parking_asphalt_packed_slot0.tex_packed.texture" />
   <Resource file="textures/zth_runway_asphalt_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/zth_runway_asphalt_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/zth_runway_paint_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/zth_runway_paint_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/zth_sign_airport_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/zth_sign_airport_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/zth_taxi_paint_packed_slot0.tex_packed.texture" />
+  <Resource file="textures/zth_taxi_paint_packed_slot0.tex_packed_2.texture" />
  </OwnedResources>
  <Environment utc_days="9664.9166670143604" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="0" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="2" wind_y="0" wind_z="1" puddliness="0" rain="0" cloud_coverage="0.280000001" />
  <ConsoleVariables>
@@ -1629,12 +1683,12 @@
       <platform entity_id="9046000000000000391" min_x="-10428.5615" min_z="904.832275" max_x="-10413.7256" max_z="919.66864" center_x="-10421.1436" center_z="912.250488" half_x="5.5" half_z="5.5" yaw="-3.62155819" height="334.359985" margin="16.7500305" anchor_x="-10435.2002" anchor_y="338.600006" anchor_z="1065" anchor_qx="0" anchor_qy="0.237685978" anchor_qz="0" anchor_qw="0.971342087" />
       <platform entity_id="9062000000000000003" min_x="6182.77832" min_z="-2924.12939" max_x="6220.2583" max_z="-2875.53638" center_x="6201.51807" center_z="-2899.83276" half_x="22" half_z="15.1499996" yaw="1.39626336" height="10.1999998" margin="16.1205082" anchor_x="6204.12988" anchor_y="12.3999996" anchor_z="-2900.29004" anchor_qx="0" anchor_qy="-0.642787993" anchor_qz="0" anchor_qw="0.76604414" />
       <platform entity_id="9061000000000000003" min_x="6176.09424" min_z="-2961.69702" max_x="6209.38232" max_z="-2926.05688" center_x="6192.73828" center_z="-2943.87695" half_x="15.6000004" half_z="14.1499996" yaw="1.39626336" height="11.6000004" margin="12.2601652" anchor_x="6196.58008" anchor_y="12.3000002" anchor_z="-2943.12988" anchor_qx="0" anchor_qy="-0.642787993" anchor_qz="0" anchor_qw="0.76604414" />
-      <platform entity_id="9057000000000000013" min_x="6189.604" min_z="-2878.09497" max_x="6230.08154" max_z="-2834.61987" center_x="6209.84277" center_z="-2856.35742" half_x="18.500061" half_z="16.5002441" yaw="1.34390247" height="12.60497" margin="6.28784418" anchor_x="6213.25342" anchor_y="12.9649696" anchor_z="-2857.14502" anchor_qx="0" anchor_qy="-0.622514188" anchor_qz="0" anchor_qw="0.782608509" />
+      <platform entity_id="9057000000000000013" min_x="6189.63135" min_z="-2878.09497" max_x="6230.10889" max_z="-2834.61987" center_x="6209.87012" center_z="-2856.35742" half_x="18.500061" half_z="16.5002441" yaw="1.34390247" height="12.60497" margin="11.3785667" anchor_x="6213.28076" anchor_y="12.9649696" anchor_z="-2857.14502" anchor_qx="0" anchor_qy="-0.622514188" anchor_qz="0" anchor_qw="0.782608509" />
      </platforms>
     </terrain>
    </Entity>
-   <Entity name="ocean" id="9001000000000000006" active="true" position="6184 0 -2835.5" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="water_fft" material_path="" material_default="false" flags="0" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="ocean" id="9001000000000000006" active="true" position="6208 0 -2854.25" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="water_fft" material_path="" material_default="false" flags="2" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <water>
      <water biome="1" species_mask="31" population="0.649999976" wave_size="1" surf_size="0.899999976" clarity="0.75" sea_level="0" />
     </water>
@@ -66545,9 +66599,12 @@
    </Entity>
    <Entity name="physics_body_camera" id="17520870369699484921" active="true" position="6184.18 18.3563 -2835.18" rotation="0 0 0 1" scale="1 1 1">
     <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <Entity name="component_camera" id="17524583551347340245" active="true" position="0 0.77 0" rotation="-0.02738 -0.941635 0.0790684 -0.326071" scale="1 1 1">
+    <Entity name="component_camera" id="17524583551347340245" active="true" position="23.8599 -3.18756 -18.9102" rotation="0.0255139 0.933134 -0.0675987 0.352194" scale="1 1 1">
      <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="0.699999988" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="100000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
     </Entity>
+   </Entity>
+   <Entity name="player_buggy" id="12770103023639544927" active="true" position="6210.86 14.42 -2864.28" rotation="0 -0.559193 0 0.829038" scale="1 1 1" tags="player_buggy,player_garage_hub_display">
+    <prefab file="project/game_resources/cars/can_am_maverick_r_x_rs/can_am_maverick_r_x_rs.prefab" telemetry="true" camera_follows="false" />
    </Entity>
   </Entity>
   <Entity name="Lighting" id="9027000000000000005" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="world_layer">
@@ -73587,7 +73644,7 @@
     </Entity>
    </Entity>
    <Entity name="ufo_disc_craft_zeta_reticuli" id="15374946806319271320" active="true" position="1847.36 795.925 -28332.9" rotation="0 0.626093 0 0.779748" scale="1 1 1">
-    <script file_path="project/game_resources/scripts/ufo_hover.lua" hover_height="2" altitude_clearance="350" watched_distance="2800" elapsed_time="16.6753207" rotation_speed="0" hover_time="1.91522028802179" Tick="" watch_time="0" anchor_x="4589.4775390625" anchor_y="663.426696777344" anchor_z="-2541.24755859375" minimum_distance="1100" bx="0" zap_duration="0" follow_distance="1700" Start="" Initialize="" bz="0" by="0.626092910766602" bw="0.779748439788818" hover_speed="0" side="1" follow_altitude="650" />
+    <script file_path="project/game_resources/scripts/ufo_hover.lua" anchor_x="6519.44873046875" start_radius="1728.61861174043" Initialize="" hover_time="15.9334085885246" side="-1" follow_distance="1700" angle_change="1.74708664163069" altitude_clearance="350" Tick="" minimum_distance="1100" Start="" bx="0" bz="0" end_y="665.899841308594" start_angle="3.14030897265811" start_y="664.2333984375" watched_distance="2800" zap_duration="0" anchor_z="-4585.19189453125" follow_altitude="650" elapsed_time="54.6840850999999" watch_time="0" bw="0.779748439788818" end_radius="1745.70377338043" by="0.626092910766602" hover_speed="0" anchor_y="665.899841308594" arc_clearance="665.899841308594" center_z="-2866.15307617188" hover_height="2" rotation_speed="0" center_x="6215.49609375" />
     <Entity name="main_hull" id="15092377769586295881" active="true" position="-1.52588e-05 0.0200195 1.52588e-05" rotation="0 0 0 1" scale="1 1 1">
      <physics mass="1" friction="0.5" friction_rolling="0.400000006" restitution="0" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="5" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="ufo_disc_craft_0_main_hull_22cd1637" mesh_path="./project/game_resources/meshes/ufo_disc_craft_0_main_hull_22cd1637.mesh" sub_mesh_index="0" material_name="ufo_painted_metal" material_path="./project/game_resources/materials/ufo_painted_metal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />

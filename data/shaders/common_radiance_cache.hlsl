@@ -67,9 +67,11 @@ RadianceCacheKey radiance_cache_key_face(float3 position, float3 normal, float3 
     uint  level    = radiance_cache_level(distance);
     float size     = radiance_cache_cell_near * exp2((float)level);
 
-    // tangential jitter only, pushing a sample off its surface would read the cell of the air in front
+    // offset along surface normal and by an irrational cell phase so architectural floors/walls at round world
+    // coordinates (e.g. exact 0.25m multiples) never straddle a cell boundary and flicker between adjacent cells
     jitter        -= normal * dot(jitter, normal);
-    int3 cell      = int3(floor(position / size + jitter));
+    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    int3 cell      = int3(floor(biased));
     uint tag       = level | (face << 4u);
 
     uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
@@ -162,20 +164,21 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
     float value_luminance = luminance(value);
     if (count >= radiance_cache_trusted)
     {
-        float limit = max(value_luminance * 12.0f, 1e-3f);
+        float limit = max(value_luminance * 32.0f, 32.0f);
         float l     = luminance(radiance);
         radiance   *= l > limit ? limit / l : 1.0f;
 
         float direct_luma  = luminance(lit);
-        float direct_limit = max(direct_luma * 8.0f, 0.25f);
+        float direct_limit = max(direct_luma * 4.0f, 0.50f);
         float dl           = luminance(direct);
         direct            *= dl > direct_limit ? direct_limit / dl : 1.0f;
     }
 
-    count = min(count + 1.0f, radiance_cache_window);
-    value = min(lerp(value, radiance, 1.0f / count), FLT_MAX_16U);
-    open  = saturate(lerp(open, sky_openness, 1.0f / count));
-    lit   = min(lerp(lit, direct, 1.0f / count), FLT_MAX_16U);
+    count        = min(count + 1.0f, radiance_cache_window);
+    float weight = count >= radiance_cache_window ? (1.0f / 128.0f) : (1.0f / count);
+    value        = min(lerp(value, radiance, weight), FLT_MAX_16U);
+    open         = saturate(lerp(open, sky_openness, weight));
+    lit          = min(lerp(lit, direct, weight), FLT_MAX_16U);
 
     radiance_cache[base + 1u] = buffer_frame.frame;
     radiance_cache[base + 2u] = f32tof16(value.r) | (f32tof16(value.g) << 16u);
@@ -242,26 +245,62 @@ void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3
     }
 }
 
-// updates bounced radiance and sky openness from a screen probe without overwriting existing direct light
+// updates bounced radiance and sky openness from a screen probe without overwriting existing direct light,
+// claiming an empty or expired cell so matte surfaces untouched by reflections also populate the cache
 void radiance_cache_update_bounced(float3 position, float3 normal, float3 jitter, float3 radiance, float sky_openness)
 {
     if (any(isnan(radiance)) || any(isinf(radiance)))
         return;
 
     RadianceCacheKey key = radiance_cache_key(position, normal, jitter);
+    uint frame           = buffer_frame.frame;
+    uint idle_base       = 0u;
+    uint idle_key        = 0u;
+    uint idle_age        = radiance_cache_idle_age;
     [loop]
     for (uint i = 0; i < radiance_cache_probes; i++)
     {
-        uint base   = ((key.slot + i) & (radiance_cache_capacity - 1u)) * radiance_cache_stride;
-        uint stored = radiance_cache[base];
-        if (stored == 0u)
-            return;
-        if (stored == key.checksum && radiance_cache_fresh(base))
+        uint base = ((key.slot + i) & (radiance_cache_capacity - 1u)) * radiance_cache_stride;
+        uint previous;
+        InterlockedCompareExchange(radiance_cache[base], 0u, key.checksum, previous);
+        bool claimed = previous == 0u;
+        if (!claimed && previous != key.checksum)
         {
-            uint d_rg     = radiance_cache[base + 4u];
-            float3 direct = float3(f16tof32(d_rg), f16tof32(d_rg >> 16u), f16tof32(radiance_cache[base + 5u]));
-            radiance_cache_write(base, false, radiance, sky_openness, direct);
-            return;
+            uint age = frame - radiance_cache[base + 1u];
+            if (age <= radiance_cache_max_age)
+            {
+                if (age > idle_age)
+                {
+                    idle_age  = age;
+                    idle_base = base;
+                    idle_key  = previous;
+                }
+                continue;
+            }
+            uint evicted;
+            InterlockedCompareExchange(radiance_cache[base], previous, key.checksum, evicted);
+            if (evicted != previous)
+                continue;
+            claimed = true;
+        }
+
+        float3 direct = 0.0f;
+        if (!claimed && radiance_cache_fresh(base))
+        {
+            uint d_rg = radiance_cache[base + 4u];
+            direct    = float3(f16tof32(d_rg), f16tof32(d_rg >> 16u), f16tof32(radiance_cache[base + 5u]));
+        }
+        radiance_cache_write(base, claimed, radiance, sky_openness, direct);
+        return;
+    }
+
+    if (idle_key != 0u)
+    {
+        uint evicted;
+        InterlockedCompareExchange(radiance_cache[idle_base], idle_key, key.checksum, evicted);
+        if (evicted == idle_key)
+        {
+            radiance_cache_write(idle_base, true, radiance, sky_openness, 0.0f);
         }
     }
 }

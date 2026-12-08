@@ -1034,6 +1034,7 @@ namespace spartan::car_hud
                     simulation->get_spec().assists.steering_speed_reduction = s.steering_enabled ? 0.0f :
                         storage->GetFloat(steering_key, car::assist_settings().steering_speed_reduction);
                     break;
+                case telemetry::control::hide: car_instance->SetShowTelemetry(false); break;
                 case telemetry::control::none: break;
             }
             if (setup_open)

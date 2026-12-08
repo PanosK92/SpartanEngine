@@ -1091,6 +1091,53 @@ namespace car
                     definition.body_scripts.push_back(file);
                 }
             }
+
+            if (pugi::xml_node susp_node = body.child("suspension_visuals"))
+            {
+                auto parse_corner = [](const std::string& text) -> int
+                {
+                    if (text == "fr" || text == "1") return 1;
+                    if (text == "rl" || text == "2") return 2;
+                    if (text == "rr" || text == "3") return 3;
+                    return 0;
+                };
+                auto parse_role = [](const std::string& text, suspension_visual_role& out) -> bool
+                {
+                    if (text == "member")               { out = suspension_visual_role::member;               return true; }
+                    if (text == "upright")              { out = suspension_visual_role::upright;              return true; }
+                    if (text == "coilover_tube")        { out = suspension_visual_role::coilover_tube;        return true; }
+                    if (text == "coilover_rod")         { out = suspension_visual_role::coilover_rod;         return true; }
+                    if (text == "coilover_spring")      { out = suspension_visual_role::coilover_spring;      return true; }
+                    if (text == "halfshaft")            { out = suspension_visual_role::halfshaft;            return true; }
+                    if (text == "rack")                 { out = suspension_visual_role::rack;                 return true; }
+                    if (text == "front_arb_left")       { out = suspension_visual_role::front_arb_left;       return true; }
+                    if (text == "front_arb_right")      { out = suspension_visual_role::front_arb_right;      return true; }
+                    if (text == "front_arb_drop_left")  { out = suspension_visual_role::front_arb_drop_left;  return true; }
+                    if (text == "front_arb_drop_right") { out = suspension_visual_role::front_arb_drop_right; return true; }
+                    if (text == "rear_arb_left")        { out = suspension_visual_role::rear_arb_left;        return true; }
+                    if (text == "rear_arb_right")       { out = suspension_visual_role::rear_arb_right;       return true; }
+                    if (text == "rear_arb_drop_left")   { out = suspension_visual_role::rear_arb_drop_left;   return true; }
+                    if (text == "rear_arb_drop_right")  { out = suspension_visual_role::rear_arb_drop_right;  return true; }
+                    return false;
+                };
+                for (pugi::xml_node part_node : susp_node.children("part"))
+                {
+                    suspension_visual_binding binding;
+                    binding.part = part_node.attribute("name").as_string("");
+                    if (binding.part.empty())
+                    {
+                        binding.part = part_node.attribute("part").as_string("");
+                    }
+                    const std::string role_text = part_node.attribute("role").as_string("");
+                    if (binding.part.empty() || !parse_role(role_text, binding.role))
+                    {
+                        continue;
+                    }
+                    binding.corner = parse_corner(part_node.attribute("corner").as_string("fl"));
+                    binding.index  = part_node.attribute("index").as_int(0);
+                    definition.suspension_visuals.push_back(binding);
+                }
+            }
         }
 
         if (definition.body_model.empty())

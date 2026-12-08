@@ -19,7 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 // a lobe narrower than this resolves each hit, so the two strongest shadowed local lights get their own shadow ray and
 // the rest share one sampled ray, a wider lobe averages hundreds of hits and samples one ray for all of them
-static const float k_exact_shadow_alpha     = 0.2f;
+static const float k_exact_shadow_alpha     = 0.35f;
 // a converged cache cell knows how open to the sky it is, a hit only traces its own sky visibility once the sky it
 // reflects weighs this much, metals and grazing gloss
 static const float k_sky_ray_weight         = 0.25f;
@@ -41,9 +41,9 @@ static const float k_coat_trace_fresnel     = 0.25f;
 // misses cross this much air before reaching the sky
 static const float k_fog_miss_distance      = 256.0f;
 // paper whites one ray may add to its pixel, and the ggx alpha range over which that bound sets in
-static const float k_ray_limit_whites       = 4.0f;
-static const float k_ray_limit_alpha_start  = 0.02f;
-static const float k_ray_limit_alpha_end    = 0.1f;
+static const float k_ray_limit_whites       = 1.8f;
+static const float k_ray_limit_alpha_start  = 0.002f;
+static const float k_ray_limit_alpha_end    = 0.04f;
 
 float3 reflections_compress_luminance(float3 color, float knee, float shoulder)
 {
@@ -75,7 +75,7 @@ float reflections_ray_limit(float2 uv, float3 position, float roughness, float c
     float2 brdf     = ray_env_brdf(roughness, n_dot_v);
     float  weight   = max(luminance(f0 * brdf.x + brdf.y), 0.01f);
     float  limit    = k_ray_limit_whites / (weight * LUMINOUS_EFFICACY_MAX * get_effective_exposure());
-    return min(limit / (sparse * sparse), FLT_MAX_16U);
+    return min(limit / max(sparse, 0.15f), FLT_MAX_16U);
 }
 
 float reflections_random(inout uint seed)
@@ -245,6 +245,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  sky_mip         = source_roughness * source_roughness * (mip_count - 1.0f);
         float3 sky_color       = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(ray_dir), sky_mip).rgb;
         sky_color              = reflections_fog_sky(sky_color, source_pos, ray_dir);
+        float  ray_limit       = reflections_ray_limit(uv_source, source_pos, source_roughness, source_coat, source_alpha);
+        sky_color              = reflections_compress_luminance(sky_color, ray_limit * 0.5f, ray_limit * 0.5f);
         tex_uav[thread_id.xy]  = validate_output(float4(sky_color, 1000.0f));
         return;
     }
@@ -284,7 +286,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 multiscatter    = compute_multiscatter_energy(F0, n_dot_v_brdf, roughness);
 
     // the radiance cache cell under the hit, the bounced and the direct light it has gathered there
-    float3 cache_jitter = float3(reflections_random(seed), reflections_random(seed), reflections_random(seed)) - 0.5f;
+    float3 cache_jitter = (float3(
+        noise_interleaved_gradient(float2(pixel)),
+        noise_interleaved_gradient(float2(pixel) + float2(17.0f, 31.0f)),
+        noise_interleaved_gradient(float2(pixel) + float2(43.0f, 11.0f))) - 0.5f) * 0.35f;
     float  cache_confidence;
     float  cache_openness;
     float3 cache_direct;
@@ -305,6 +310,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (shade_hit)
     {
         LightCandidate top0 = (LightCandidate)0;
+        LightCandidate top1 = (LightCandidate)0;
+        LightCandidate top2 = (LightCandidate)0;
         LightCandidate sampled = (LightCandidate)0;
         float sampled_total = 0.0f;
         Surface hit_surface  = (Surface)0;
@@ -396,7 +403,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 specular             += D_Charlie(sheen_rough, n_dot_h) * V_Neubelt(n_dot_v_brdf, n_dot_l) * sheen_f;
                 diffuse              *= 1.0f - sheen_weight * 0.5f;
             }
-            float specular_knee = lerp(4096.0f, 32.0f, rough_reflection);
+            float specular_knee = lerp(256.0f, 16.0f, rough_reflection);
             specular            = reflections_compress_luminance(specular * radiance, specular_knee, specular_knee * 0.5f);
 
             LightCandidate candidate;
@@ -412,12 +419,27 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             }
             else if (is_directional)
             {
-                out_direct += candidate.radiance * ray_trace_shadow(light_p, position, normal, float2(pixel));
+                out_direct += candidate.radiance * ray_trace_shadow_deterministic(light_p, position, normal);
             }
             else if (exact_shadows && candidate.weight > top0.weight)
             {
-                LightCandidate displaced = top0;
+                LightCandidate displaced = top2;
+                top2 = top1;
+                top1 = top0;
                 top0 = candidate;
+                reflections_stream_light(sampled, sampled_total, displaced, seed);
+            }
+            else if (exact_shadows && candidate.weight > top1.weight)
+            {
+                LightCandidate displaced = top2;
+                top2 = top1;
+                top1 = candidate;
+                reflections_stream_light(sampled, sampled_total, displaced, seed);
+            }
+            else if (exact_shadows && candidate.weight > top2.weight)
+            {
+                LightCandidate displaced = top2;
+                top2 = candidate;
                 reflections_stream_light(sampled, sampled_total, displaced, seed);
             }
             else
@@ -427,11 +449,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
         if (top0.weight > 0.0f)
         {
-            out_direct += top0.radiance * ray_trace_shadow(light_parameters[top0.index], position, normal, float2(pixel));
+            out_direct += top0.radiance * ray_trace_shadow_deterministic(light_parameters[top0.index], position, normal);
+        }
+        if (top1.weight > 0.0f)
+        {
+            out_direct += top1.radiance * ray_trace_shadow_deterministic(light_parameters[top1.index], position, normal);
+        }
+        if (top2.weight > 0.0f)
+        {
+            out_direct += top2.radiance * ray_trace_shadow_deterministic(light_parameters[top2.index], position, normal);
         }
         if (sampled_total > 0.0f)
         {
-            out_direct += sampled.radiance * (sampled_total / sampled.weight) * ray_trace_shadow(light_parameters[sampled.index], position, normal, float2(pixel));
+            float ris_scale = min(sampled_total / max(sampled.weight, FLT_MIN), 4.0f);
+            out_direct += sampled.radiance * ris_scale * ray_trace_shadow_deterministic(light_parameters[sampled.index], position, normal);
         }
     }
 
@@ -513,13 +544,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     // sampled at the actual hit uv, in the same units as primary emission
     float3 emission = gbuffer_emission.rgb;
-    // rough lobes undersample small bright emitters, soft compress before the denoiser sees them
-    float emission_knee = lerp(FLT_MAX_16U, 48.0f, rough_reflection);
+    // glossy and rough lobes undersample small bright emitters, soft compress before the denoiser sees them
+    float emission_knee = lerp(128.0f, 16.0f, rough_reflection);
     emission = reflections_compress_luminance(emission, emission_knee, emission_knee * 0.5f);
 
     float3 final_color = shaded + emission;
     final_color        = reflections_fog(final_color, source_pos, -view_dir, view_dist);
-    float  final_knee  = lerp(FLT_MAX_16U, 96.0f, rough_reflection);
+    float  final_knee  = lerp(256.0f, 32.0f, rough_reflection);
     final_color        = reflections_compress_luminance(final_color, final_knee, final_knee * 0.5f);
 
     // one ray per pixel finds a small light, or a wall right next to one, only a few times in a thousand

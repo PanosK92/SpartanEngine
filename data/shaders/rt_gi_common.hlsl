@@ -109,19 +109,19 @@ float rt_gi_probe_bilateral_weight(float3 pos, float3 normal, float cam_dist, Rt
         return 0.0f;
 
     float normal_dot = dot(normal, probe.normal);
-    if (normal_dot <= 0.15f)
+    if (normal_dot <= 0.35f)
         return 0.0f;
 
     // symmetric plane distance test: prevents light bleeding across thin walls and corners
     float3 diff       = pos - probe.position;
     float  dist       = length(diff);
     float  plane_err  = max(abs(dot(diff, normal)), abs(dot(diff, probe.normal)));
-    float  plane_tol  = max(0.05f, cam_dist * 0.03f);
-    float  dist_tol   = max(0.55f, cam_dist * 0.18f);
+    float  plane_tol  = max(0.03f, cam_dist * 0.015f);
+    float  dist_tol   = max(0.35f, cam_dist * 0.11f);
 
     float w_plane  = exp2(-plane_err * rcp(plane_tol));
     float w_dist   = exp2(-dist * rcp(dist_tol));
-    float w_normal = pow(saturate(normal_dot), 2.5f);
+    float w_normal = pow(saturate(normal_dot), 4.0f);
     return w_plane * w_dist * w_normal;
 }
 

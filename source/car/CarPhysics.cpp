@@ -960,6 +960,252 @@ namespace spartan
         }
     }
 
+    namespace
+    {
+        PxRigidDynamic* resolve_suspension_visual_actor(const ::car::multibody_state& multibody, ::car::suspension_visual_role role, int corner_index, int member_index)
+        {
+            const int c = std::clamp(corner_index, 0, ::car::wheel_count - 1);
+            const ::car::suspension_corner& corner = multibody.corners[c];
+            switch (role)
+            {
+                case ::car::suspension_visual_role::member:
+                    return (member_index >= 0 && member_index < corner.member_count) ? corner.members[member_index].actor : nullptr;
+                case ::car::suspension_visual_role::upright:              return corner.upright;
+                case ::car::suspension_visual_role::coilover_tube:        return corner.coilover_unit.tube;
+                case ::car::suspension_visual_role::coilover_rod:         return corner.coilover_unit.rod;
+                case ::car::suspension_visual_role::rack:                 return multibody.rack;
+                case ::car::suspension_visual_role::front_arb_left:       return multibody.front_arb.left_half;
+                case ::car::suspension_visual_role::front_arb_right:      return multibody.front_arb.right_half;
+                case ::car::suspension_visual_role::front_arb_drop_left:  return multibody.front_arb.left_drop;
+                case ::car::suspension_visual_role::front_arb_drop_right: return multibody.front_arb.right_drop;
+                case ::car::suspension_visual_role::rear_arb_left:        return multibody.rear_arb.left_half;
+                case ::car::suspension_visual_role::rear_arb_right:       return multibody.rear_arb.right_half;
+                case ::car::suspension_visual_role::rear_arb_drop_left:   return multibody.rear_arb.left_drop;
+                case ::car::suspension_visual_role::rear_arb_drop_right:  return multibody.rear_arb.right_drop;
+                default:                                                  return nullptr;
+            }
+        }
+    }
+
+    void CarPhysics::ClearSuspensionVisuals()
+    {
+        VehicleState().suspension_visuals.clear();
+    }
+
+    static void capture_suspension_visual_instance(
+        SuspensionVisualInstance& inst,
+        const PxTransform& chassis_px,
+        const ::car::multibody_state& multibody)
+    {
+        const ::car::suspension_corner& corner = multibody.corners[inst.corner];
+        const Vector3&    vis_pos_c = inst.design_pos_chassis;
+        const Quaternion& vis_rot_c = inst.design_rot_chassis;
+
+        if (inst.role == ::car::suspension_visual_role::coilover_spring)
+        {
+            if (corner.upright)
+            {
+                const Vector3 top_c = from_px_vec3(corner.chassis_shock_anchor);
+                const Vector3 bot_c = from_px_vec3(chassis_px.transformInv(corner.upright->getGlobalPose().transform(corner.upright_shock_anchor)));
+                const Vector3 vec   = bot_c - top_c;
+                const float   len   = vec.Length();
+                if (len > 1e-4f)
+                {
+                    inst.anchor_a_chassis   = top_c;
+                    inst.design_length      = len;
+                    inst.design_dir_chassis = vec / len;
+                    inst.rest_pos_from_a    = vis_pos_c - top_c;
+                    inst.rest_rot_chassis   = vis_rot_c;
+                    const Vector3 local_dir = vis_rot_c.Conjugate() * inst.design_dir_chassis;
+                    const float ax = fabsf(local_dir.x);
+                    const float ay = fabsf(local_dir.y);
+                    const float az = fabsf(local_dir.z);
+                    inst.scale_axis = (ax >= ay && ax >= az) ? 0 : (ay >= az ? 1 : 2);
+                    inst.captured = true;
+                }
+            }
+        }
+        else if (inst.role == ::car::suspension_visual_role::halfshaft)
+        {
+            if (corner.wheel_body)
+            {
+                const Vector3 hub_c = from_px_vec3(chassis_px.transformInv(corner.wheel_body->getGlobalPose().p));
+                const Vector3 vec   = hub_c - vis_pos_c;
+                const float   len   = vec.Length();
+                if (len > 1e-4f)
+                {
+                    inst.anchor_a_chassis   = vis_pos_c;
+                    inst.design_length      = len;
+                    inst.design_dir_chassis = vec / len;
+                    inst.rest_rot_chassis   = vis_rot_c;
+                    inst.captured           = true;
+                }
+            }
+        }
+        else
+        {
+            if (PxRigidDynamic* actor = resolve_suspension_visual_actor(multibody, inst.role, inst.corner, inst.index))
+            {
+                const PxTransform actor_local_px = chassis_px.transformInv(actor->getGlobalPose());
+                Vector3    act_pos_c;
+                Quaternion act_rot_c;
+                from_px_transform(actor_local_px, act_pos_c, act_rot_c);
+                inst.offset_pos = act_rot_c.Conjugate() * (vis_pos_c - act_pos_c);
+                inst.offset_rot = (act_rot_c.Conjugate() * vis_rot_c).Normalized();
+                inst.captured   = true;
+            }
+        }
+    }
+
+    void CarPhysics::AddSuspensionVisual(Entity* entity, int role_int, int corner_index, int member_index)
+    {
+        if (!entity || !GetEntity())
+        {
+            return;
+        }
+
+        SuspensionVisualInstance inst;
+        inst.entity_id  = entity->GetObjectId();
+        inst.role       = static_cast<::car::suspension_visual_role>(role_int);
+        inst.corner     = std::clamp(corner_index, 0, ::car::wheel_count - 1);
+        inst.index      = member_index;
+        inst.rest_scale = entity->GetScaleLocal();
+
+        // Capture visual entity's design pose in vehicle/chassis local coordinates right now while body is untouched.
+        const Vector3    veh_pos = GetEntity()->GetPosition();
+        const Quaternion veh_rot = GetEntity()->GetRotation();
+        const Vector3    vis_pos = entity->GetPosition();
+        const Quaternion vis_rot = entity->GetRotation();
+        inst.design_pos_chassis = veh_rot.Conjugate() * (vis_pos - veh_pos);
+        inst.design_rot_chassis = (veh_rot.Conjugate() * vis_rot).Normalized();
+
+        auto* sim = VehicleState().vehicle_simulation.get();
+        if (sim && sim->get_body() && sim->has_multibody())
+        {
+            lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
+            capture_suspension_visual_instance(inst, sim->get_body()->getGlobalPose(), sim->get_multibody_state());
+        }
+
+        VehicleState().suspension_visuals.push_back(inst);
+    }
+
+    void CarPhysics::UpdateSuspensionVisuals()
+    {
+        auto& visuals = VehicleState().suspension_visuals;
+        if (visuals.empty())
+        {
+            return;
+        }
+
+        auto* sim = VehicleState().vehicle_simulation.get();
+        if (!sim || !sim->get_body() || !sim->has_multibody())
+        {
+            return;
+        }
+
+        const PxTransform chassis_px = sim->get_body()->getGlobalPose();
+        Vector3    chassis_pos_px;
+        Quaternion chassis_rot_px;
+        from_px_transform(chassis_px, chassis_pos_px, chassis_rot_px);
+        const ::car::multibody_state& multibody = sim->get_multibody_state();
+
+        for (SuspensionVisualInstance& inst : visuals)
+        {
+            if (!inst.captured)
+            {
+                capture_suspension_visual_instance(inst, chassis_px, multibody);
+                if (!inst.captured)
+                {
+                    continue;
+                }
+            }
+            Entity* entity = World::GetEntityById(inst.entity_id);
+            if (!entity || !entity->IsActive())
+            {
+                continue;
+            }
+
+            const ::car::suspension_corner& corner = multibody.corners[inst.corner];
+            if (inst.role == ::car::suspension_visual_role::coilover_spring)
+            {
+                if (!corner.upright)
+                {
+                    continue;
+                }
+                const Vector3 live_top_c = from_px_vec3(corner.chassis_shock_anchor);
+                const Vector3 live_bot_c = from_px_vec3(chassis_px.transformInv(corner.upright->getGlobalPose().transform(corner.upright_shock_anchor)));
+                const Vector3 live_vec_c = live_bot_c - live_top_c;
+                const float   live_len   = live_vec_c.Length();
+                if (!std::isfinite(live_len) || live_len < 1e-4f)
+                {
+                    continue;
+                }
+                const Vector3    live_dir_c = live_vec_c / live_len;
+                const Quaternion delta_q_c  = Quaternion::FromRotation(inst.design_dir_chassis, live_dir_c);
+                const Vector3    vis_pos_c  = live_top_c + delta_q_c * inst.rest_pos_from_a;
+                const Quaternion vis_rot_c  = (delta_q_c * inst.rest_rot_chassis).Normalized();
+                const Vector3    vis_pos_px = chassis_pos_px + chassis_rot_px * vis_pos_c;
+                const Quaternion vis_rot_px = (chassis_rot_px * vis_rot_c).Normalized();
+                if (!vis_pos_px.IsFinite() || !vis_rot_px.IsFinite())
+                {
+                    continue;
+                }
+                entity->SetPositionAndRotation(TransformVehiclePointToRender(vis_pos_px), TransformVehicleRotationToRender(vis_rot_px));
+                const float ratio = std::clamp(live_len / inst.design_length, 0.25f, 1.85f);
+                Vector3 sc = inst.rest_scale;
+                if (inst.scale_axis == 0) sc.x *= ratio;
+                else if (inst.scale_axis == 1) sc.y *= ratio;
+                else sc.z *= ratio;
+                entity->SetScaleLocal(sc);
+            }
+            else if (inst.role == ::car::suspension_visual_role::halfshaft)
+            {
+                if (!corner.wheel_body)
+                {
+                    continue;
+                }
+                const Vector3 live_hub_c = from_px_vec3(chassis_px.transformInv(corner.wheel_body->getGlobalPose().p));
+                const Vector3 live_vec_c = live_hub_c - inst.anchor_a_chassis;
+                const float   live_len   = live_vec_c.Length();
+                if (!std::isfinite(live_len) || live_len < 1e-4f)
+                {
+                    continue;
+                }
+                const Vector3    live_dir_c = live_vec_c / live_len;
+                const Quaternion delta_q_c  = Quaternion::FromRotation(inst.design_dir_chassis, live_dir_c);
+                const float      spin_sign  = (inst.corner == 1 || inst.corner == 3) ? 1.0f : -1.0f;
+                const float      spin_angle = corner.wheel_joint ? corner.wheel_joint->getAngle() * spin_sign : 0.0f;
+                const Quaternion spin_q_c   = Quaternion::FromAxisAngle(live_dir_c, spin_angle);
+                const Quaternion vis_rot_c  = (spin_q_c * delta_q_c * inst.rest_rot_chassis).Normalized();
+                const Vector3    vis_pos_px = chassis_pos_px + chassis_rot_px * inst.anchor_a_chassis;
+                const Quaternion vis_rot_px = (chassis_rot_px * vis_rot_c).Normalized();
+                if (!vis_pos_px.IsFinite() || !vis_rot_px.IsFinite())
+                {
+                    continue;
+                }
+                entity->SetPositionAndRotation(TransformVehiclePointToRender(vis_pos_px), TransformVehicleRotationToRender(vis_rot_px));
+            }
+            else
+            {
+                PxRigidDynamic* actor = resolve_suspension_visual_actor(multibody, inst.role, inst.corner, inst.index);
+                if (!actor)
+                {
+                    continue;
+                }
+                Vector3    act_pos_px;
+                Quaternion act_rot_px;
+                from_px_transform(actor->getGlobalPose(), act_pos_px, act_rot_px);
+                const Vector3    vis_pos_px = act_pos_px + act_rot_px * inst.offset_pos;
+                const Quaternion vis_rot_px = (act_rot_px * inst.offset_rot).Normalized();
+                if (!vis_pos_px.IsFinite() || !vis_rot_px.IsFinite())
+                {
+                    continue;
+                }
+                entity->SetPositionAndRotation(TransformVehiclePointToRender(vis_pos_px), TransformVehicleRotationToRender(vis_rot_px));
+            }
+        }
+    }
+
     void CarPhysics::BuildChassisConvexShapes(Entity* chassis_entity, const vector<Entity*>& entities_to_exclude)
     {
         SP_PROFILE_CPU();
@@ -2017,6 +2263,7 @@ namespace spartan
                 caliper->SetRotation(TransformVehicleRotationToRender(upright_rotation));
             }
         }
+        UpdateSuspensionVisuals();
         if (!defer_tire_deformation) FlushTireDeformationBatch();
     }
 

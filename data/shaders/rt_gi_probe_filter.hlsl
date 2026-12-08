@@ -60,7 +60,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float4 center_sample = tex[atlas_px];
     float  center_dist   = abs(center_sample.a);
 
-    if (center_dist <= 0.0f || dot(dir, probe.normal) <= 0.01f)
+    if (center_dist <= 0.0f || dot(dir, probe.normal) <= -0.05f)
     {
         gs_rad[lane] = float4(0.0f, 0.0f, 0.0f, -1.0f);
     }
@@ -68,8 +68,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     {
         float3 hit_pos    = probe.position + dir * center_dist;
         float  cam_dist   = length(probe.position - get_camera_position());
-        float  plane_tol  = max(0.08f, cam_dist * 0.035f);
-        float  dist_tol   = max(1.00f, cam_dist * 0.28f);
+        float  plane_tol  = max(0.025f, cam_dist * 0.012f);
+        float  dist_tol   = max(0.20f, cam_dist * 0.045f);
 
         float3 neighbor_rad_sum  = 0.0f;
         float  neighbor_open_sum = 0.0f;
@@ -78,22 +78,15 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         uint2 probe_px   = rt_gi_unpack_pixel(probe.screen_packed);
         int2  probe_tile = int2(probe_px / rt_gi_tile_size);
 
-        static const int2 k_neighbor_offsets[24] =
+        static const int2 k_neighbor_offsets[8] =
         {
-            // inner 3x3 ring
             int2(-1, -1), int2( 0, -1), int2( 1, -1),
             int2(-1,  0),               int2( 1,  0),
-            int2(-1,  1), int2( 0,  1), int2( 1,  1),
-            // outer 5x5 ring
-            int2(-2, -2), int2(-1, -2), int2( 0, -2), int2( 1, -2), int2( 2, -2),
-            int2(-2, -1),                                           int2( 2, -1),
-            int2(-2,  0),                                           int2( 2,  0),
-            int2(-2,  1),                                           int2( 2,  1),
-            int2(-2,  2), int2(-1,  2), int2( 0,  2), int2( 1,  2), int2( 2,  2)
+            int2(-1,  1), int2( 0,  1), int2( 1,  1)
         };
 
         [loop]
-        for (uint ni = 0u; ni < 24u; ni++)
+        for (uint ni = 0u; ni < 8u; ni++)
         {
             int2 nt = probe_tile + k_neighbor_offsets[ni];
             if (nt.x < 0 || nt.y < 0 || nt.x >= int(grid_w) || nt.y >= int(grid_h))
@@ -108,12 +101,12 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 continue;
 
             float n_dot = dot(probe.normal, np.normal);
-            if (n_dot <= 0.35f)
+            if (n_dot <= 0.65f)
                 continue;
 
             float3 diff      = probe.position - np.position;
             float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, np.normal)));
-            float  w_geom    = exp2(-plane_err * rcp(plane_tol)) * exp2(-length(diff) * rcp(dist_tol)) * pow(saturate(n_dot), 2.0f);
+            float  w_geom    = exp2(-plane_err * rcp(plane_tol)) * exp2(-length(diff) * rcp(dist_tol)) * pow(saturate(n_dot), 4.0f);
             if (w_geom < 0.05f)
                 continue;
 
@@ -132,25 +125,26 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             if (n_dist <= 0.0f)
                 continue;
 
-            // reject neighbor rays that hit an occluder much closer than the reprojected distance
+            // strict occlusion preservation: never blend unoccluded distant hits into nearby shadowed probes
             float dist_ratio = min(n_dist, center_dist) / max(max(n_dist, center_dist), 0.05f);
-            float w_occ      = smoothstep(0.35f, 0.85f, dist_ratio);
-            float w_ring     = ni < 8u ? 1.0f : 0.55f;
-            float w          = w_geom * lerp(0.15f, 1.0f, w_occ) * w_ring;
+            float w_occ      = smoothstep(0.75f, 0.96f, dist_ratio);
+            float w          = w_geom * w_occ * 0.25f;
+            if (w < 0.005f)
+                continue;
 
             neighbor_rad_sum  += n_sample.rgb * w;
             neighbor_open_sum += (n_dist >= (rt_gi_max_trace_dist * 0.99f) ? 1.0f : 0.0f) * w;
             neighbor_w_sum    += w;
         }
 
-        // firefly clamp: if a single ray spiked far above its spatial probe neighborhood, clamp it softly
+        // soft firefly clamp: only suppress extreme isolated spikes without crushing genuine color bounce or emissives
         float3 center_rad = center_sample.rgb;
-        if (neighbor_w_sum > 0.5f)
+        if (neighbor_w_sum > 0.25f)
         {
             float3 neighbor_avg = neighbor_rad_sum / neighbor_w_sum;
             float  avg_luma     = luminance(neighbor_avg);
             float  center_luma  = luminance(center_rad);
-            float  max_luma     = max(avg_luma * 2.2f + 0.12f, 0.35f);
+            float  max_luma     = max(avg_luma * 16.0f + 4.0f, 160.0f);
             if (center_luma > max_luma)
             {
                 center_rad *= max_luma / max(center_luma, FLT_MIN);
@@ -221,13 +215,13 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     tex_uav[atlas_px] = validate_output(gs_irrad[local_id.y][local_id.x]);
 
-    // 4. amortized multi-bounce feedback: write this probe's true hemisphere irradiance back into the shared radiance cache
+    // 4. amortized multi-bounce feedback: write this probe's hemisphere irradiance back into the shared radiance cache
     if (local_id.x == 0u && local_id.y == 0u && ((probe_index + buffer_frame.frame) & 3u) == 0u)
     {
-        float2 p_oct = rt_gi_oct_encode(probe.normal);
-        uint2  p_idx = clamp(uint2(floor((p_oct * 0.5f + 0.5f) * float(rt_gi_irrad_inner))) + 1u, uint2(1u, 1u), uint2(6u, 6u));
-        float4 p_irr = gs_irrad[p_idx.y][p_idx.x];
+        float2 p_oct  = rt_gi_oct_encode(probe.normal);
+        uint2  p_idx  = clamp(uint2(floor((p_oct * 0.5f + 0.5f) * float(rt_gi_irrad_inner))) + 1u, uint2(1u, 1u), uint2(6u, 6u));
+        float4 p_irr  = gs_irrad[p_idx.y][p_idx.x];
         float3 jitter = float3(rt_gi_r2(buffer_frame.frame + probe_index), 0.5f) - 0.5f;
-        radiance_cache_update_bounced(probe.position, probe.normal, jitter, p_irr.rgb, p_irr.a);
+        radiance_cache_update_bounced(probe.position, probe.normal, jitter * 0.5f, p_irr.rgb, p_irr.a);
     }
 }

@@ -105,6 +105,7 @@ namespace spartan
 
         // event driven input
         static void OnEvent(sp_variant data);
+        static void OnEventKeyboard(void* event);
         static void OnEventMouse(void* event);
         static void OnEventGamepad(void* event);
         static void OnEventSteeringWheel(void* event);
@@ -113,6 +114,8 @@ namespace spartan
         static bool GetKey(const KeyCode key);
         // returns true during the frame the user pressed down the button
         static bool GetKeyDown(const KeyCode key);
+        // returns true during the frame the user pressed down the button, even when ui text input is active
+        static bool GetKeyDownUnblocked(const KeyCode key);
         // returns true during the frame the user releases the button
         static bool GetKeyUp(const KeyCode key);
         static void SetBlockedByUi(bool blocked);
@@ -176,6 +179,7 @@ namespace spartan
 
         // the polling lives in InputKeyboard, InputMouse, InputGamepad and InputSteeringWheel, so this state is shared
         static std::array<bool, key_count> m_keys;
+        static std::array<bool, key_count> m_keys_pressed_event;
         static bool m_blocked_by_ui;
     };
 }

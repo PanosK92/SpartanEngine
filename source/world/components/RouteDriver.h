@@ -53,8 +53,9 @@ namespace spartan
         };
 
         bool EnsureNetwork(bool rebuild);
+        bool PickRoamDestination(Car* car, math::Vector3& destination);
         bool BuildRoute(Car* car, Route& route);
-        void Launch(Car* car);
+        void Launch(Car* car, float launch_delay);
         void TickPreview();
 
         // settings
@@ -77,6 +78,9 @@ namespace spartan
         Car* m_car           = nullptr;
         bool m_launched      = false;
         float m_retry_time   = 0.0f;
+        bool m_has_roam_target      = false;
+        math::Vector3 m_roam_target = math::Vector3::Zero;
+        uint32_t m_roam_index       = 0;
 
         // edit mode preview of the route
         std::vector<math::Vector3> m_preview;

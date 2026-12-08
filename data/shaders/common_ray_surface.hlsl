@@ -441,11 +441,153 @@ float3 ray_sky_ambient(Texture2D sky, float sky_mip_count, float3 normal)
     return sky.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(normal), sky_mip_count - 1.0f).rgb * 0.3f;
 }
 
+// deterministic center-of-light shadow test for diffuse secondary bounces (zero penumbra boiling)
+float ray_trace_shadow_deterministic(LightParameters light_p, float3 hit_position, float3 hit_normal)
+{
+    bool is_directional = (light_p.flags & uint(1U << 0)) != 0;
+    bool is_area        = (light_p.flags & uint(1U << 6)) != 0;
+
+    float  bias            = 0.005f;
+    float3 origin          = hit_position + hit_normal * bias;
+    float3 to_light_center = light_p.position.xyz - origin;
+    float  center_dist     = length(to_light_center);
+    float3 direction       = is_directional ? normalize(-light_p.direction.xyz) : (center_dist > 0.0001f ? to_light_center / center_dist : float3(0.0f, 1.0f, 0.0f));
+    if (dot(hit_normal, direction) <= 0.0f)
+        return 1.0f;
+
+    float t_max = 10000.0f;
+    if (!is_directional)
+    {
+        if (center_dist < 0.0001f)
+            return 1.0f;
+        float safety = is_area ? (min(light_p.area_width, light_p.area_height) * 0.5f + 0.005f) : (bias * 2.0f);
+        t_max        = max(center_dist - safety, bias);
+    }
+
+    float visibility = rt_trace_occluder(origin, direction, 0.001f, max(t_max, 0.001f)) < 0.0f ? 1.0f : 0.0f;
+    if (is_directional && visibility > 0.0f)
+    {
+        visibility *= cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), hit_position, direction, get_camera_position());
+    }
+    return visibility;
+}
+
+// low-variance direct lighting for secondary diffuse gi bounces: evaluates the sun plus up to 4 strongest
+// shadowed local lights deterministically (eliminating multi-lamp reservoir boiling in indoor rooms)
+float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, uint light_count)
+{
+    float3 direct     = 0.0f;
+    uint   first_local = 0u;
+
+    if (light_count > 0u && (light_parameters[0].flags & 1u) != 0u)
+    {
+        float3 incoming = ray_light_irradiance(0u, position, normal);
+        if (any(incoming > 0.0f))
+        {
+            incoming *= ray_trace_shadow_deterministic(light_parameters[0], position, normal);
+        }
+        direct     += incoming;
+        first_local = 1u;
+    }
+
+    if (light_count > first_local)
+    {
+        float3 top_c[4] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
+        float  top_w[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        uint   top_i[4] = { 0u,   0u,   0u,   0u   };
+
+        float  random   = frac(ray_spatial_hash_unit(pixel + 17.0f) + (float)buffer_frame.frame * 0.7548777f);
+        float  total    = 0.0f;
+        float  chosen_w = 0.0f;
+        float3 chosen   = 0.0f;
+        uint   chosen_i = 0u;
+
+        for (uint i = first_local; i < light_count; i++)
+        {
+            LightParameters light_p = light_parameters[i];
+            if ((light_p.flags & (1u << 7)) != 0u)
+                continue;
+            bool   is_directional = (light_p.flags & 1u) != 0u;
+            float3 to_light       = is_directional ? -light_p.direction : light_p.position - position;
+            if (!is_directional && (light_p.range <= 0.0f || dot(to_light, to_light) > light_p.range * light_p.range))
+                continue;
+            if (dot(normal, to_light) <= 0.0f)
+                continue;
+
+            float3 incoming = ray_light_irradiance(i, position, normal);
+            float  weight   = luminance(incoming);
+            if (weight <= 0.0f || !light_energy_is_visible(incoming))
+                continue;
+
+            if ((light_p.flags & (1u << 3)) == 0u)
+            {
+                direct += incoming;
+                continue;
+            }
+
+            // insert into sorted top-4 exact slots; demote overflow into bounded reservoir
+            float3 cand_c = incoming;
+            float  cand_w = weight;
+            uint   cand_i = i;
+            [unroll]
+            for (uint k = 0u; k < 4u; k++)
+            {
+                if (cand_w > top_w[k])
+                {
+                    float3 prev_c = top_c[k];
+                    float  prev_w = top_w[k];
+                    uint   prev_i = top_i[k];
+                    top_c[k] = cand_c;
+                    top_w[k] = cand_w;
+                    top_i[k] = cand_i;
+                    cand_c   = prev_c;
+                    cand_w   = prev_w;
+                    cand_i   = prev_i;
+                }
+            }
+
+            if (cand_w > 0.0f)
+            {
+                total += cand_w;
+                float p = cand_w / total;
+                if (random < p)
+                {
+                    chosen   = cand_c;
+                    chosen_w = cand_w;
+                    chosen_i = cand_i;
+                    random   = random / p;
+                }
+                else
+                {
+                    random = (random - p) / (1.0f - p);
+                }
+            }
+        }
+
+        [unroll]
+        for (uint k = 0u; k < 4u; k++)
+        {
+            if (top_w[k] > 0.0f)
+            {
+                direct += top_c[k] * ray_trace_shadow_deterministic(light_parameters[top_i[k]], position, normal);
+            }
+        }
+        if (chosen_w > 0.0f)
+        {
+            chosen *= ray_trace_shadow_deterministic(light_parameters[chosen_i], position, normal);
+            direct += chosen * min(total / chosen_w, 4.0f);
+        }
+    }
+
+    return direct * INV_PI;
+}
+
 // what the analytic lights deliver to a lambert surface at a hit, as the radiance it multiplies its albedo
 // with, the sun and one sampled local light, each behind a shadow ray
 float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light_count)
 {
-    float3 direct = 0.0f;
+    float3 direct      = 0.0f;
+    uint   first_local = 0u;
 
     // the sun, then one local light picked in proportion to what it delivers here, a uniform pick
     // scaled by the light count turns a lamp next to the hit into a blotch hundreds of times too bright
@@ -456,22 +598,26 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
         {
             incoming *= ray_trace_shadow(light_parameters[0], position, normal, pixel);
         }
-        direct += incoming;
+        direct     += incoming;
+        first_local = 1u;
     }
-    if (light_count > 1u)
+    if (light_count > first_local)
     {
-        // unshadowed local lights are exact, the strongest shadowed local light is exact (eliminating
+        // unshadowed local lights are exact, the 2 strongest shadowed local lights are exact (eliminating
         // single-light sampling variance from dominant room lamps), and remaining shadowed lights stream
         // through one weighted reservoir with a bounded MIS multiplier
         float  random   = frac(ray_spatial_hash_unit(pixel + 17.0f) + (float)buffer_frame.frame * 0.7548777f);
         float3 top0     = 0.0f;
         float  top0_w   = 0.0f;
         uint   top0_idx = 0u;
+        float3 top1     = 0.0f;
+        float  top1_w   = 0.0f;
+        uint   top1_idx = 0u;
         float  total    = 0.0f;
         float  chosen_w = 0.0f;
         float3 chosen   = 0.0f;
         uint   index    = 0u;
-        for (uint i = 1u; i < light_count; i++)
+        for (uint i = first_local; i < light_count; i++)
         {
             LightParameters light_p = light_parameters[i];
             if ((light_p.flags & (1u << 7)) != 0u)
@@ -495,7 +641,7 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
                 continue;
             }
 
-            // promote the strongest shadowed local light to exact evaluation and demote any displaced one into the reservoir
+            // promote the 2 strongest shadowed local lights to exact evaluation and demote any displaced one into the reservoir
             float3 cand   = incoming;
             float  cand_w = weight;
             uint   cand_i = i;
@@ -507,6 +653,18 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
                 top0     = cand;
                 top0_w   = cand_w;
                 top0_idx = cand_i;
+                cand     = prev_c;
+                cand_w   = prev_w;
+                cand_i   = prev_i;
+            }
+            if (cand_w > top1_w)
+            {
+                float3 prev_c = top1;
+                float  prev_w = top1_w;
+                uint   prev_i = top1_idx;
+                top1     = cand;
+                top1_w   = cand_w;
+                top1_idx = cand_i;
                 cand     = prev_c;
                 cand_w   = prev_w;
                 cand_i   = prev_i;
@@ -535,10 +693,15 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
             top0 *= ray_trace_shadow(light_parameters[top0_idx], position, normal, pixel);
             direct += top0;
         }
+        if (top1_w > 0.0f)
+        {
+            top1 *= ray_trace_shadow(light_parameters[top1_idx], position, normal, pixel);
+            direct += top1;
+        }
         if (chosen_w > 0.0f)
         {
             chosen *= ray_trace_shadow(light_parameters[index], position, normal, pixel);
-            direct += chosen * min(total / chosen_w, 8.0f);
+            direct += chosen * min(total / chosen_w, 4.0f);
         }
     }
     return direct * INV_PI;
@@ -584,6 +747,30 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
     float  openness   = confidence * cell_openness;
     float3 sky_spec   = sky.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflected), s.roughness * s.roughness * (sky_mip_count - 1.0f)).rgb;
     radiance         += sky_spec * (F0 * env.x + env.y) * horizon * horizon * openness;
+    return radiance;
+}
+
+float3 ray_surface_shade_secondary_gi(RaySurface s, float3 view_dir, Texture2D sky, float sky_mip_count, float2 pixel, uint light_count)
+{
+    float3 diffuse  = s.albedo * (1.0f - s.metallic);
+    float3 radiance = s.emission;
+
+    // deterministic per-cell lookup avoids frame-to-frame voxel boundary flicker on secondary diffuse hits
+    float  confidence;
+    float  cell_openness;
+    float3 cell_direct;
+    float3 cached = radiance_cache_lookup(s.position, s.normal, 0.0f, confidence, cell_openness, cell_direct);
+
+    if (any(diffuse > 0.0f))
+    {
+        float3 direct = ray_direct_light_diffuse(s.position, s.normal, pixel, light_count);
+        radiance     += diffuse * direct;
+    }
+
+    float3 open_sky = ray_sky_ambient(sky, sky_mip_count, s.normal);
+    float3 indirect = lerp(open_sky, cached, confidence);
+    radiance       += diffuse * indirect;
+
     return radiance;
 }
 

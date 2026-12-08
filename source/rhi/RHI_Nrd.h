@@ -264,14 +264,15 @@ namespace spartan
             settings                                    = {};
             // the shaders trace the pixel where (x ^ y ^ frame) is even, nrd's black cells, frameIndex is the engine frame
             settings.checkerboardMode                   = checkerboard ? nrd::CheckerboardMode::BLACK : nrd::CheckerboardMode::OFF;
-            settings.specularPrepassBlurRadius          = 20.0f;
-            settings.specularMaxAccumulatedFrameNum     = get_accumulated_frame_num(1.0f, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
+            settings.specularPrepassBlurRadius          = 26.0f;
+            settings.specularMaxAccumulatedFrameNum     = get_accumulated_frame_num(1.25f, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
             settings.specularMaxFastAccumulatedFrameNum = (std::min)(settings.specularMaxAccumulatedFrameNum, (std::max)(4u, get_accumulated_frame_num(0.2f, settings.specularMaxAccumulatedFrameNum, delta_time)));
             settings.historyFixFrameNum                 = (std::min)(3u, settings.specularMaxFastAccumulatedFrameNum > 0u ? settings.specularMaxFastAccumulatedFrameNum - 1u : 0u);
-            settings.specularPhiLuminance               = 2.4f;
+            settings.specularPhiLuminance               = 3.0f;
+            settings.minHitDistanceWeight               = 0.05f;
             settings.atrousIterationNum                 = 5u;
             settings.lobeAngleFraction                  = 0.5f;
-            settings.specularLobeAngleSlack             = 0.10f;
+            settings.specularLobeAngleSlack             = 0.16f;
             settings.roughnessFraction                  = 0.15f;
             settings.hitDistanceReconstructionMode      = nrd::HitDistanceReconstructionMode::AREA_3X3;
             settings.enableAntiFirefly                  = true;

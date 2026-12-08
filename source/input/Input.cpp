@@ -23,6 +23,7 @@ using namespace spartan::math;
 namespace spartan
 {
     array<bool, Input::key_count> Input::m_keys;
+    array<bool, Input::key_count> Input::m_keys_pressed_event;
     bool Input::m_blocked_by_ui = false;
 
     namespace
@@ -64,6 +65,7 @@ namespace spartan
     void Input::Initialize()
     {
         m_keys.fill(false);
+        m_keys_pressed_event.fill(false);
         keys_previous_frame.fill(false);
         injected_active.fill(false);
         injected_ticked.fill(false);
@@ -81,6 +83,19 @@ namespace spartan
         PollKeyboard();
         PollGamepad();
         PollSteeringWheel();
+
+        // preserve quick key taps whose key-down and key-up arrived in the same event pump
+        for (uint32_t i = 0; i < key_index_mouse; i++)
+        {
+            if (m_keys_pressed_event[i])
+            {
+                if (!keys_previous_frame[i])
+                {
+                    m_keys[i] = true;
+                }
+                m_keys_pressed_event[i] = false;
+            }
+        }
 
         const double now = GetInjectionTime();
         for (uint32_t i = 0; i < key_count; i++)
@@ -187,6 +202,7 @@ namespace spartan
     {
         SDL_Event* event_sdl = static_cast<SDL_Event*>(get<void*>(data));
 
+        OnEventKeyboard(event_sdl);
         OnEventMouse(event_sdl);
         OnEventGamepad(event_sdl);
         OnEventSteeringWheel(event_sdl);
@@ -210,6 +226,12 @@ namespace spartan
         }
 
         return GetKey(key) && !keys_previous_frame[static_cast<uint32_t>(key)];
+    }
+
+    bool Input::GetKeyDownUnblocked(const KeyCode key)
+    {
+        const uint32_t index = static_cast<uint32_t>(key);
+        return m_keys[index] && !keys_previous_frame[index];
     }
 
     bool Input::GetKeyUp(const KeyCode key)

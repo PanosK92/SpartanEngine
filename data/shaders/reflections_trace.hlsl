@@ -63,11 +63,14 @@ void ray_gen()
     // capping the spread and handing them back to an unoccluded sky probe.
     float alpha = ggx_alpha_from_roughness(roughness);
 
-    // Accumulate the R2 rotation modulo one in fixed point. Adding pixel noise
-    // to a growing float frame index quantizes the ray directions in long sessions.
-    uint2 rotation = buffer_frame.frame * uint2(3242174889u, 2447445414u);
+    // Stratified blue-ish spatiotemporal sequence (IGN + R2) avoids white-noise clumping that turns into
+    // crawling A-trous blotches, and trims the extreme grazing VNDF tail on glossy/rough lobes.
+    uint2  rotation = buffer_frame.frame * uint2(3242174889u, 2447445414u);
     float2 temporal = float2(rotation >> 8u) * (1.0f / 16777216.0f);
-    float2 xi = frac(float2(hash(float2(pixel)), hash(float2(pixel) + 31.7f)) + temporal);
+    float  ign0     = noise_interleaved_gradient(float2(pixel));
+    float  ign1     = noise_interleaved_gradient(float2(pixel) + float2(17.0f, 31.0f));
+    float2 xi       = frac(float2(ign0, ign1) + temporal);
+    xi.x           *= lerp(1.0f, 0.82f, smoothstep(0.05f, 0.35f, roughness));
 
     // sample a microfacet normal and reflect about it to turn the mirror ray into a glossy lobe
     float3 tangent   = normalize(cross(abs(normal_ws.y) < 0.999f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), normal_ws));
