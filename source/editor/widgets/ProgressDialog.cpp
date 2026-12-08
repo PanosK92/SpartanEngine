@@ -233,12 +233,11 @@ void ProgressDialog::OnTick()
     }
     const float compile_overall_fraction = (weighted_submitted > 0.0f) ? std::clamp(weighted_completed / weighted_submitted, 0.0f, 1.0f) : -1.0f;
 
-    // 3. Poll ray-tracing BLAS builds, compaction, and sustained refits
+    // 3. Poll ray-tracing BLAS builds and compaction (ignore routine per-frame deformable refits)
     const Renderer::BlasStatus blas = Renderer::GetBlasStatus();
     const bool blas_building   = blas.built_this_frame > 0 || blas.remaining > 0;
     const bool blas_compacting = !blas_building && blas.compacting_pending > 0;
-    const bool blas_refitting  = !blas_building && !blas_compacting && blas.refit_this_frame > 0;
-    const bool blas_busy       = blas.active;
+    const bool blas_busy       = blas_building || blas_compacting;
 
     if (blas_busy)
     {
@@ -418,20 +417,9 @@ void ProgressDialog::OnTick()
                     e.detail = detail_buf;
                 }
             }
-            else if (blas_refitting)
-            {
-                e.step_id = 3;
-                e.title   = "Refitting BLAS";
-                e.step    = "Updating deformable ray-tracing meshes";
-                e.badge   = "RT BLAS";
-                e.signal  = ImGui::Style::color_accent_1;
-                char detail_buf[32];
-                snprintf(detail_buf, sizeof(detail_buf), "%u / frame", blas.refit_this_frame);
-                e.detail = detail_buf;
-            }
             else
             {
-                e.step_id  = 4;
+                e.step_id  = 3;
                 e.title    = "BLAS ready";
                 e.step     = "Ray-tracing acceleration structures are up to date";
                 e.badge    = "READY";
