@@ -151,6 +151,8 @@ namespace spartan
             "use grass-only shading, compact vertex exports and mesh bounds; disable for comparison");
         TConsoleVar<bool> cvar_gbuffer_scatter_first("r.gbuffer_scatter_first", true,
             "rasterize gpu scatter before the opaque g-buffer so the ground it hides is never shaded; disable for comparison");
+        TConsoleVar<float> cvar_grass_lod_distance("r.grass_lod_distance", 14.0f,
+            "metres past which grass blades in the near ring are built from half the vertices, 0 keeps the full blade");
         TConsoleVar<float> cvar_grass_thin_distance("r.grass_thin_distance", 18.0f,
             "distance in metres past which a grass blade ring thins out towards the density of the ring after it, every blade nearer than that is kept; 0 keeps every blade");
         TConsoleVar<float> cvar_scatter_blend_distance("r.scatter_blend_distance", 8.0f,
@@ -2982,6 +2984,23 @@ namespace spartan
             RHI_CommandList::UpdateBuffer(buf_mesh_geometry,
                 renderer_gpu_scatter_arg_index(slot, 0) * sizeof(ring_geometry[0]),
                 sizeof(ring_geometry), ring_geometry.data(), false);
+
+            // the mid distance blade a mesh shader group switches to past r.grass_lod_distance, only the near ring has it,
+            // the far rings already draw the coarse root, a zero entry means the ring has no mid blade
+            std::array<std::array<uint32_t, 4>, renderer_max_gpu_scatter_lods> ring_geometry_mid{};
+            if (state.mesh->GetSubMeshCount() > 1 && state.mesh->GetSubMesh(1).HasGeometry())
+            {
+                const GeometryRange& mid = state.mesh->GetSubMesh(1).root;
+                ring_geometry_mid[0] = {
+                    state.mesh->GetGlobalIndexOffset() + mid.index_offset,
+                    mid.index_count,
+                    state.mesh->GetGlobalVertexOffset() + mid.vertex_offset,
+                    mid.vertex_count
+                };
+            }
+            RHI_CommandList::UpdateBuffer(buf_mesh_geometry,
+                (renderer_max_gpu_scatter_args + renderer_gpu_scatter_arg_index(slot, 0)) * sizeof(ring_geometry_mid[0]),
+                sizeof(ring_geometry_mid), ring_geometry_mid.data(), false);
             state.args_baked = true;
         }
 
@@ -3629,6 +3648,7 @@ namespace spartan
                 pass.MaterialIndex(state.material->GetIndex());
                 pass.Set(pass_grass_draw::uv_patch, state.params.uv_patch);
                 pass.Set(pass_grass_draw::lod_base, lod_base);
+                pass.Set(pass_grass_draw::lod_distance, max(cvar_grass_lod_distance.GetValue(), 0.0f));
                 pass.Set(pass_grass_draw::blend_reach, max(cvar_scatter_blend_distance.GetValue(), 0.0f));
                 for (uint32_t frame = 0; frame < 2; ++frame)
                 {

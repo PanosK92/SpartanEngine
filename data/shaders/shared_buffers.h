@@ -372,6 +372,7 @@ namespace pass_grass_draw
     static const SHARED_UINT tracks          = 3;  // float4, origin xz, 1 / size, valid
     static const SHARED_UINT tracks_previous = 7;  // float4, same layout
     static const SHARED_UINT body            = 11; // float4, active, center xz, contact radius
+    static const SHARED_UINT lod_distance    = 15; // float, metres, a mesh shader group past it builds the mid distance blade, 0 never does
     static const SHARED_UINT blend_reach     = 17; // float, metres, detail past it sinks to its dirt line instead of blending with the ground, 0 blends all of it
 }
 

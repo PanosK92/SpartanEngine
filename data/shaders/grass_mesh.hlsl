@@ -46,10 +46,6 @@ void main_ms(
     uint  group_index      = group_id.y * MESH_GRID_WIDTH + group_id.x;
     uint  first_blade      = group_index * blades_per_group;
     uint  blade_count      = first_blade < section_blades ? min(blades_per_group, section_blades - first_blade) : 0u;
-    uint  blade_vertices   = geometry.w;
-    uint  blade_triangles  = geometry.y / 3u;
-
-    SetMeshOutputCounts(blade_count * blade_vertices, blade_count * blade_triangles);
 
     // identity draw data, the instance carries the world transform, the same as the instanced vertex shader
     _draw                    = (DrawData)0;
@@ -97,13 +93,29 @@ void main_ms(
     }
     GroupMemoryBarrierWithGroupSync();
 
+    // past lod_distance a group builds the mid blade, the blades of a group share one output count so its nearest blade decides
+    uint4 geometry_mid     = grass_mesh_geometry[grass_mesh_mid_offset + section];
+    float lod_distance     = pass_float(pass_grass_draw::lod_distance);
+    float nearest_distance = FLT_MAX_16U;
+    // todo: WaveActiveMin would be one instruction, not used since the group isn't guaranteed to be a single wave on every gpu
+    for (uint blade = 0; blade < blade_count; blade++)
+    {
+        nearest_distance = min(nearest_distance, length(blade_transforms[blade][3].xyz - buffer_frame.camera_position));
+    }
+    bool  use_mid          = lod_distance > 0.0f && geometry_mid.w > 0u && nearest_distance >= lod_distance;
+    uint4 blade_geometry   = use_mid ? geometry_mid : geometry;
+    uint  blade_vertices   = blade_geometry.w;
+    uint  blade_triangles  = blade_geometry.y / 3u;
+
+    SetMeshOutputCounts(blade_count * blade_vertices, blade_count * blade_triangles);
+
     for (uint vertex_index = thread_index; vertex_index < blade_count * blade_vertices; vertex_index += grass_mesh_threads)
     {
         uint blade        = vertex_index / blade_vertices;
         uint blade_vertex = vertex_index - blade * blade_vertices;
         uint instance_id  = first_blade + blade;
 
-        PulledVertex pulled = load_pulled_vertex(geometry.z + blade_vertex);
+        PulledVertex pulled = load_pulled_vertex(blade_geometry.z + blade_vertex);
         Vertex_PosUvNorTan input;
         input.position           = pulled.position;
         input.vertex_id          = blade_vertex;
@@ -133,7 +145,7 @@ void main_ms(
     {
         uint blade                = triangle_index / blade_triangles;
         uint blade_triangle       = triangle_index - blade * blade_triangles;
-        uint first_index          = geometry.x + blade_triangle * 3u;
+        uint first_index          = blade_geometry.x + blade_triangle * 3u;
         uint vertex_base          = blade * blade_vertices;
         triangles[triangle_index] = uint3(
             geometry_indices[first_index + 0u],

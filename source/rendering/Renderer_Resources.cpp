@@ -519,10 +519,11 @@ namespace spartan
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_IndirectDrawArgs)),
             renderer_max_gpu_scatter_args, nullptr, false, "grass_indirect_args"
         );
-        // the mesh shader grass draws, one entry per draw list like grass_indirect_args, see grass_mesh_layout.hlsl
+        // the mesh shader grass draws, one entry per draw list like grass_indirect_args, then the mid distance blade of every
+        // draw list after them, see grass_mesh_layout.hlsl
         at(buffers, Renderer_Buffer::GrassMeshGeometry) = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t) * 4),
-            renderer_max_gpu_scatter_args, nullptr, false, "grass_mesh_geometry"
+            renderer_max_gpu_scatter_args * 2, nullptr, false, "grass_mesh_geometry"
         );
         at(buffers, Renderer_Buffer::GrassMeshArgs) = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t) * 4),

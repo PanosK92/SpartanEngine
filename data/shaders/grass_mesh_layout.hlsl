@@ -23,6 +23,9 @@ StructuredBuffer<uint4> grass_mesh_args : register(t67);
 // Small export arrays keep several groups resident while their blades fetch wind and interaction fields.
 static const uint grass_mesh_max_blades    = 16;
 
+// the mid distance blade of every draw list follows the draw lists, has to match renderer_max_gpu_scatter_args
+static const uint grass_mesh_mid_offset    = 12;
+
 uint grass_mesh_blades_per_group(uint4 geometry)
 {
     uint blade_vertices  = max(geometry.w, 1u);

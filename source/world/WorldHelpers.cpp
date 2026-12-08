@@ -131,8 +131,15 @@ namespace spartan
             vector<RHI_Vertex_PosTexNorTan> vertices;
             vector<uint32_t> indices;
             geometry_generation::generate_foliage_grass_blade(&vertices, &indices, 6);
-            mesh->ReserveSubMeshes(1);
+            mesh->ReserveSubMeshes(2);
             mesh->AddVirtualGeometry(vertices, indices, 0, true);
+
+            // the mid distance blade, half the segments of the one above
+            // the grass mesh shader switches a group of blades to it past r.grass_lod_distance, see grass_mesh.hlsl
+            vector<RHI_Vertex_PosTexNorTan> vertices_mid;
+            vector<uint32_t> indices_mid;
+            geometry_generation::generate_foliage_grass_blade(&vertices_mid, &indices_mid, 3);
+            mesh->AddResidentGeometry(vertices_mid, indices_mid, 1);
             mesh->CreateGpuBuffers();
 
             return mesh;
