@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_CommandList.h"
 #include "../RHI_Queue.h"
 #include "../RHI_SyncPrimitive.h"
+#include "../../core/ThreadPool.h"
 #include <mutex>
 //=======================================
 
@@ -368,6 +369,297 @@ namespace spartan
         }
     }
 
+    void RHI_AccelerationStructure::BuildBottomLevelBatch(
+        const vector<RHI_BlasBuildItem>& items,
+        RHI_SyncPrimitive* wait_timeline,
+        uint64_t wait_value
+    )
+    {
+        BuildBottomLevelBatch(RHI_Device::Cmd(), items, wait_timeline, wait_value);
+    }
+
+    void RHI_AccelerationStructure::BuildBottomLevelBatch(
+        RHI_CommandList* cmd_list,
+        const vector<RHI_BlasBuildItem>& items,
+        RHI_SyncPrimitive* wait_timeline,
+        uint64_t wait_value
+    )
+    {
+        if (!cmd_list || items.empty())
+        {
+            return;
+        }
+
+        cmd_list->SynchronizeResources(false);
+
+        const uint32_t item_count = static_cast<uint32_t>(items.size());
+        for (uint32_t i = 0; i < item_count; ++i)
+        {
+            if (items[i].target)
+            {
+                items[i].target->Destroy();
+            }
+        }
+
+        VkDevice device     = static_cast<VkDevice>(RHI_Context::device);
+        VkCommandBuffer cmd = static_cast<VkCommandBuffer>(cmd_list->GetRhiResource());
+        const uint64_t alignment = max<uint64_t>(256ull, RHI_Device::Caps().min_acceleration_buffer_offset_alignment);
+
+        vector<VkAccelerationStructureGeometryKHR> vk_geometries(item_count);
+        vector<VkAccelerationStructureBuildGeometryInfoKHR> build_infos(item_count);
+        vector<VkAccelerationStructureBuildSizesInfoKHR> size_infos(item_count);
+        vector<uint64_t> scratch_sizes(item_count, 0);
+        vector<uint8_t> valid(item_count, 0);
+
+        auto prepare_range = [&](uint32_t first, uint32_t last)
+        {
+            for (uint32_t i = first; i < last; ++i)
+            {
+                const RHI_BlasBuildItem& item = items[i];
+                if (!item.target || item.target->m_type != RHI_AccelerationStructureType::Bottom || item.primitive_count == 0)
+                {
+                    continue;
+                }
+
+                const RHI_AccelerationStructureGeometry& geo = item.geometry;
+                VkAccelerationStructureGeometryTrianglesDataKHR triangles_data = {};
+                triangles_data.sType                    = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+                triangles_data.vertexFormat             = vulkan_format[static_cast<uint32_t>(geo.vertex_format)];
+                triangles_data.vertexData.deviceAddress = geo.vertex_buffer_address;
+                triangles_data.vertexStride             = geo.vertex_stride;
+                triangles_data.maxVertex                = geo.max_vertex;
+                triangles_data.indexType                = geo.index_format == RHI_Format::R32_Uint ? VK_INDEX_TYPE_UINT32 : (geo.index_format == RHI_Format::R16_Uint ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_NONE_KHR);
+                triangles_data.indexData.deviceAddress  = geo.index_buffer_address;
+                triangles_data.transformData.deviceAddress = 0;
+
+                VkAccelerationStructureGeometryKHR& geometry = vk_geometries[i];
+                geometry                    = {};
+                geometry.sType              = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+                geometry.flags              = geo.transparent ? 0 : VK_GEOMETRY_OPAQUE_BIT_KHR;
+                geometry.geometryType       = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+                geometry.geometry.triangles = triangles_data;
+
+                VkAccelerationStructureBuildGeometryInfoKHR& info = build_infos[i];
+                info               = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+                info.type          = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+                info.flags         = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+                if (item.allow_update)
+                {
+                    info.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+                }
+                info.mode          = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+                info.geometryCount = 1;
+                info.pGeometries   = &geometry;
+
+                size_infos[i] = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+                as_get_build_sizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &item.primitive_count, &size_infos[i]);
+                if (size_infos[i].accelerationStructureSize == 0)
+                {
+                    continue;
+                }
+
+                uint64_t scratch = max(size_infos[i].buildScratchSize, size_infos[i].updateScratchSize);
+                scratch_sizes[i] = ((max<uint64_t>(scratch, alignment) + alignment - 1) & ~(alignment - 1));
+                valid[i]         = 1;
+            }
+        };
+
+        if (item_count >= 16)
+        {
+            ThreadPool::ParallelLoop(prepare_range, item_count);
+        }
+        else
+        {
+            prepare_range(0, item_count);
+        }
+
+        // size shared static scratch arena up to 64 MB so each wave builds concurrently in one vkCmdBuildAccelerationStructuresKHR
+        constexpr uint64_t scratch_arena_target = 64ull * 1024ull * 1024ull;
+        uint64_t max_static_scratch             = 0;
+        uint64_t total_static_scratch           = 0;
+        for (uint32_t i = 0; i < item_count; ++i)
+        {
+            if (valid[i] && !items[i].allow_update)
+            {
+                max_static_scratch    = max(max_static_scratch, scratch_sizes[i]);
+                total_static_scratch += scratch_sizes[i];
+            }
+        }
+
+        if (total_static_scratch > 0)
+        {
+            const uint64_t desired_scratch = max(max_static_scratch, min(total_static_scratch, scratch_arena_target)) + alignment;
+            if (!s_blas_scratch_buffer || desired_scratch > s_blas_scratch_buffer_size)
+            {
+                if (s_blas_scratch_buffer)
+                {
+                    RHI_Device::DeletionQueueAdd(RHI_Resource_Type::Buffer, s_blas_scratch_buffer);
+                    s_blas_scratch_buffer      = nullptr;
+                    s_blas_scratch_buffer_size = 0;
+                }
+                VkBufferUsageFlags usage         = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+                VkMemoryPropertyFlags properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+                RHI_Device::MemoryBufferCreate(s_blas_scratch_buffer, desired_scratch, usage, properties, nullptr, "blas_shared_scratch_arena", true);
+                if (!s_blas_scratch_buffer)
+                {
+                    return;
+                }
+                s_blas_scratch_buffer_size = desired_scratch;
+            }
+        }
+
+        vector<uint32_t> allocated_indices;
+        allocated_indices.reserve(item_count);
+        for (uint32_t i = 0; i < item_count; ++i)
+        {
+            if (!valid[i])
+            {
+                continue;
+            }
+            RHI_AccelerationStructure* target = items[i].target;
+            target->m_allow_update            = items[i].allow_update;
+
+            VkBufferUsageFlags usage         = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+            VkMemoryPropertyFlags properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+            RHI_Device::MemoryBufferCreate(target->m_rhi_resource_results, size_infos[i].accelerationStructureSize, usage, properties, nullptr, target->m_object_name.c_str(), !items[i].allow_update);
+            if (!target->m_rhi_resource_results)
+            {
+                continue;
+            }
+
+            VkAccelerationStructureCreateInfoKHR create_info = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
+            create_info.buffer = static_cast<VkBuffer>(target->m_rhi_resource_results);
+            create_info.size   = size_infos[i].accelerationStructureSize;
+            create_info.type   = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+            as_create(device, &create_info, nullptr, reinterpret_cast<VkAccelerationStructureKHR*>(&target->m_rhi_resource));
+            target->m_device_address = 0;
+            RHI_Device::SetResourceName(target->m_rhi_resource, RHI_Resource_Type::AccelerationStructure, target->m_object_name.c_str());
+
+            if (items[i].allow_update)
+            {
+                const uint64_t req = scratch_sizes[i] + alignment;
+                VkBufferUsageFlags s_usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+                RHI_Device::MemoryBufferCreate(target->m_scratch_buffer, req, s_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, nullptr, (target->m_object_name + "_scratch").c_str(), true);
+                if (!target->m_scratch_buffer)
+                {
+                    target->Destroy();
+                    continue;
+                }
+                target->m_scratch_buffer_size = req;
+            }
+            else
+            {
+                target->m_scratch_buffer      = nullptr;
+                target->m_scratch_buffer_size = 0;
+            }
+
+            {
+                lock_guard lock(compaction::mutex);
+                target->m_size  = size_infos[i].accelerationStructureSize;
+                s_blas_bytes   += target->m_size;
+            }
+
+            build_infos[i].dstAccelerationStructure = static_cast<VkAccelerationStructureKHR>(target->m_rhi_resource);
+            target->GetDeviceAddress();
+            allocated_indices.push_back(i);
+        }
+
+        if (allocated_indices.empty())
+        {
+            return;
+        }
+
+        const VkDeviceAddress shared_scratch_base    = s_blas_scratch_buffer ? RHI_Device::GetBufferDeviceAddress(s_blas_scratch_buffer) : 0;
+        const VkDeviceAddress shared_scratch_aligned = (shared_scratch_base + alignment - 1) & ~(alignment - 1);
+        const uint64_t shared_scratch_usable         = s_blas_scratch_buffer_size > alignment ? (s_blas_scratch_buffer_size - alignment) : 0;
+
+        vector<VkAccelerationStructureBuildGeometryInfoKHR> wave_infos;
+        vector<VkAccelerationStructureBuildRangeInfoKHR> wave_ranges;
+        vector<VkAccelerationStructureBuildRangeInfoKHR*> wave_range_ptrs;
+        vector<uint32_t> wave_items;
+
+        auto flush_wave = [&]()
+        {
+            if (wave_infos.empty())
+            {
+                return;
+            }
+
+            wave_range_ptrs.resize(wave_ranges.size());
+            for (size_t k = 0; k < wave_ranges.size(); ++k)
+            {
+                wave_range_ptrs[k] = &wave_ranges[k];
+            }
+
+            as_build(cmd, static_cast<uint32_t>(wave_infos.size()), wave_infos.data(), wave_range_ptrs.data());
+
+            VkMemoryBarrier2 memory_barrier = {};
+            memory_barrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+            memory_barrier.srcStageMask  = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+            memory_barrier.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+            memory_barrier.dstStageMask  = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
+            memory_barrier.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT;
+
+            VkDependencyInfo dependency_info   = {};
+            dependency_info.sType              = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dependency_info.memoryBarrierCount = 1;
+            dependency_info.pMemoryBarriers    = &memory_barrier;
+            vkCmdPipelineBarrier2(cmd, &dependency_info);
+
+            if (as_write_properties && as_copy)
+            {
+                shared_ptr<const RHI_PendingWork> pending = RHI_CommandList::CapturePendingWork();
+                lock_guard lock(compaction::mutex);
+                for (uint32_t idx : wave_items)
+                {
+                    RHI_AccelerationStructure* target = items[idx].target;
+                    target->CancelCompaction();
+                    const uint32_t query = compaction::acquire_query();
+                    if (query != UINT32_MAX)
+                    {
+                        VkAccelerationStructureKHR as_handle = static_cast<VkAccelerationStructureKHR>(target->m_rhi_resource);
+                        vkCmdResetQueryPool(cmd, compaction::query_pool, query, 1);
+                        as_write_properties(cmd, 1, &as_handle, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, compaction::query_pool, query);
+                        target->m_compaction_query = query;
+                        target->m_compaction_ready = pending;
+                        s_compaction_pending.push_back(target);
+                    }
+                }
+            }
+
+            wave_infos.clear();
+            wave_ranges.clear();
+            wave_items.clear();
+        };
+
+        uint64_t wave_scratch_offset = 0;
+        for (uint32_t idx : allocated_indices)
+        {
+            if (!items[idx].allow_update)
+            {
+                if (wave_scratch_offset > 0 && wave_scratch_offset + scratch_sizes[idx] > shared_scratch_usable)
+                {
+                    flush_wave();
+                    wave_scratch_offset = 0;
+                }
+                build_infos[idx].scratchData.deviceAddress = shared_scratch_aligned + wave_scratch_offset;
+                wave_scratch_offset += scratch_sizes[idx];
+            }
+            else
+            {
+                VkDeviceAddress base = RHI_Device::GetBufferDeviceAddress(items[idx].target->m_scratch_buffer);
+                build_infos[idx].scratchData.deviceAddress = (base + alignment - 1) & ~(alignment - 1);
+            }
+
+            wave_infos.push_back(build_infos[idx]);
+            VkAccelerationStructureBuildRangeInfoKHR range = {};
+            range.primitiveCount = items[idx].primitive_count;
+            wave_ranges.push_back(range);
+            wave_items.push_back(idx);
+        }
+        flush_wave();
+    }
+
     void RHI_AccelerationStructure::CancelCompaction()
     {
         // caller holds compaction::mutex
@@ -382,7 +674,7 @@ namespace spartan
         erase(s_compaction_pending, this);
     }
 
-    bool RHI_AccelerationStructure::CompactBottomLevels()
+    bool RHI_AccelerationStructure::CompactBottomLevels(uint32_t max_copies)
     {
         lock_guard lock(compaction::mutex);
         RHI_CommandList* cmd_list = RHI_Device::Cmd();
@@ -398,7 +690,7 @@ namespace spartan
         for (size_t i = 0; i < s_compaction_pending.size(); i++)
         {
             RHI_AccelerationStructure* blas = s_compaction_pending[i];
-            if (copies >= compaction::copies_per_frame || !blas->m_compaction_ready || !blas->m_compaction_ready->IsComplete())
+            if (copies >= max_copies || !blas->m_compaction_ready || !blas->m_compaction_ready->IsComplete())
             {
                 s_compaction_pending[retained++] = blas;
                 continue;

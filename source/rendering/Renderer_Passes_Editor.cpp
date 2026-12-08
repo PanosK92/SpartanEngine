@@ -152,8 +152,8 @@ namespace spartan
 
         RenderPass pass("icons");
         {
-            // group by texture so each atlas/gizmo type is one draw
-            sort(m_icons.begin(), m_icons.end(), [](const tuple<RHI_Texture*, Vector3>& a, const tuple<RHI_Texture*, Vector3>& b)
+            // group by texture with stable order so overlapping icons stay deterministic across frames
+            stable_sort(m_icons.begin(), m_icons.end(), [](const tuple<RHI_Texture*, Vector3>& a, const tuple<RHI_Texture*, Vector3>& b)
             {
                 return get<0>(a) < get<0>(b);
             });
@@ -188,22 +188,30 @@ namespace spartan
                 return;
             }
 
-            const uint32_t vertex_count = static_cast<uint32_t>(m_icons_vertices.size());
-            if (!m_icons_vertex_buffer || vertex_count > m_icons_vertex_buffer->GetElementCount())
+            FrameResource& frame = m_frame_resources[m_frame_resource_index];
+            auto& vertex_buffer  = frame.icons_vertex_buffer;
+            if (!frame.icons_uploaded)
             {
-                m_icons_vertex_buffer = make_shared<RHI_Buffer>(
-                    RHI_Buffer_Type::Vertex,
-                    sizeof(m_icons_vertices[0]),
-                    vertex_count,
-                    static_cast<void*>(m_icons_vertices.data()),
-                    true,
-                    "icons"
+                // RotateFrameBuffers waited for this slot's previous GPU submission,
+                // so writing here never corrupts earlier in-flight frames.
+                frame.icons_vertex_count = static_cast<uint32_t>(m_icons_vertices.size());
+                if (!vertex_buffer || frame.icons_vertex_count > vertex_buffer->GetElementCount())
+                {
+                    vertex_buffer = make_shared<RHI_Buffer>(
+                        RHI_Buffer_Type::Vertex,
+                        sizeof(m_icons_vertices[0]),
+                        frame.icons_vertex_count,
+                        nullptr,
+                        true,
+                        "icons"
+                    );
+                }
+                memcpy(
+                    vertex_buffer->GetMappedData(),
+                    m_icons_vertices.data(),
+                    frame.icons_vertex_count * sizeof(RHI_Vertex_PosTex)
                 );
-            }
-            else
-            {
-                RHI_Vertex_PosTex* buffer = static_cast<RHI_Vertex_PosTex*>(m_icons_vertex_buffer->GetMappedData());
-                copy(m_icons_vertices.begin(), m_icons_vertices.end(), buffer);
+                frame.icons_uploaded = true;
             }
 
             pass.Shaders(Renderer_Shader::icon_v, Renderer_Shader::icon_p);
@@ -211,7 +219,7 @@ namespace spartan
             pass.ColorTarget(tex_out);
             pass.Set(pass_icon::icon_size, Vector2(static_cast<float>(renderer_editor_icon_size_px), static_cast<float>(renderer_editor_icon_size_px)));
             pass.Set(pass_icon::resolution, Vector2(static_cast<float>(tex_out->GetWidth()), static_cast<float>(tex_out->GetHeight())));
-            pass.VertexBuffer(m_icons_vertex_buffer.get());
+            pass.VertexBuffer(vertex_buffer.get());
             pass.CullMode(RHI_CullMode::None);
 
             uint32_t vertex_offset = 0;

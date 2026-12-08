@@ -64,6 +64,9 @@ namespace spartan
             std::shared_ptr<RHI_Buffer> debug_triangles_vertex_buffer;
             uint32_t debug_triangles_vertex_count = 0;
             bool debug_triangles_uploaded = false;
+            std::shared_ptr<RHI_Buffer> icons_vertex_buffer;
+            uint32_t icons_vertex_count = 0;
+            bool icons_uploaded = false;
             std::shared_ptr<RHI_Buffer> indirect_draw_args;
             std::shared_ptr<RHI_Buffer> cpu_indirect_draw_args;
             std::shared_ptr<RHI_Buffer> indirect_draw_data;
@@ -493,7 +496,6 @@ namespace spartan
             std::vector<RHI_Vertex_PosCol> m_lines_vertices;
             std::vector<RHI_Vertex_PosCol> m_debug_triangles_vertices;
             std::vector<PersistentLine> m_persistent_lines;
-            std::shared_ptr<RHI_Buffer> m_icons_vertex_buffer;
             std::vector<RHI_Vertex_PosTex> m_icons_vertices;
             std::vector<std::tuple<RHI_Texture*, math::Vector3>> m_icons;
             uint32_t m_frame_cb_ring_slot;
@@ -554,7 +556,6 @@ namespace spartan
         inline auto& m_lines_vertices = state().m_lines_vertices;
         inline auto& m_debug_triangles_vertices = state().m_debug_triangles_vertices;
         inline auto& m_persistent_lines = state().m_persistent_lines;
-        inline auto& m_icons_vertex_buffer = state().m_icons_vertex_buffer;
         inline auto& m_icons_vertices = state().m_icons_vertices;
         inline auto& m_icons = state().m_icons;
         inline auto& m_frame_cb_ring_slot = state().m_frame_cb_ring_slot;

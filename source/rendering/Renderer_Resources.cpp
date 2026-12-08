@@ -2391,6 +2391,8 @@ namespace spartan
             slot.lines_vertex_count           = 0;
             slot.debug_triangles_uploaded     = false;
             slot.debug_triangles_vertex_count = 0;
+            slot.icons_uploaded               = false;
+            slot.icons_vertex_count           = 0;
         }
 
         BindFrameResource(m_frame_resource_index);

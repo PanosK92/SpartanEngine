@@ -719,6 +719,42 @@ namespace spartan
         m_scene->mesh->BuildAccelerationStructure(m_scene->sub_mesh_index, m_allow_blas_update, finest);
     }
 
+    bool Render::PrepareBlasBuild(
+        bool finest,
+        uint64_t vertex_buffer_address,
+        uint32_t vertex_stride,
+        uint64_t index_buffer_address,
+        RHI_BlasBuildItem& out_item,
+        bool& out_used_detail
+    )
+    {
+        if (!m_scene->mesh)
+        {
+            return false;
+        }
+
+        return m_scene->mesh->PrepareBlasBuild(
+            m_scene->sub_mesh_index,
+            m_allow_blas_update,
+            finest,
+            vertex_buffer_address,
+            vertex_stride,
+            index_buffer_address,
+            out_item,
+            out_used_detail
+        );
+    }
+
+    void Render::FinalizeBlasBuild(bool used_detail)
+    {
+        if (!m_scene->mesh)
+        {
+            return;
+        }
+
+        m_scene->mesh->FinalizeBlasBuild(m_scene->sub_mesh_index, used_detail);
+    }
+
     void Render::RefitAccelerationStructure()
     {
         if (!m_scene->mesh)

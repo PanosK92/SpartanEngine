@@ -417,10 +417,13 @@ namespace spartan
                     }
                 }
 
-                // keep the background pipeline queue fed without starving live rendering or shader workers
-                constexpr uint32_t max_queued_pipelines = 4;
-                constexpr uint32_t max_per_frame        = 4;
-                uint32_t submitted_this_frame           = 0;
+                // scale background pipeline submission to the compiler worker pool, feeding aggressively during startup/load
+                const bool world_loaded          = World::GetCamera() != nullptr;
+                const bool high_throughput       = !world_loaded || ProgressTracker::IsLoading();
+                const uint32_t pipeline_workers  = max(1u, RHI_Compiler::Pipelines().GetWorkerCount());
+                const uint32_t max_queued_pipelines = high_throughput ? max(32u, pipeline_workers * 4u) : max(16u, pipeline_workers * 2u);
+                const uint32_t max_per_frame        = high_throughput ? 64u : max(8u, pipeline_workers * 2u);
+                uint32_t submitted_this_frame       = 0;
 
                 auto can_submit = [&]()
                 {
@@ -429,7 +432,6 @@ namespace spartan
 
                 // when no world is loaded yet, skip temporary pass-1 (-Od) PSOs so we go straight to
                 // final optimized PSOs as soon as pass-2 finishes (cached clean shaders prewarm immediately)
-                const bool world_loaded = World::GetCamera() != nullptr;
                 const auto& shaders     = Renderer::GetShaders();
                 const auto& rts         = Renderer::GetRenderTargets();
 
@@ -1606,7 +1608,6 @@ namespace spartan
             ies::shutdown();
             ocean_shore::shutdown();
             RHI_Device::DestroySwapChain();
-            m_icons_vertex_buffer = nullptr;
             m_tlas                = nullptr;
             secondary_view_output.reset();
             ReleaseSecondaryRenderTargets();
@@ -4916,15 +4917,16 @@ namespace spartan
                     material->GetProperty(MaterialProperty::IsWater) == 0.0f ? 1u : 0u;
                 properties[count].dielectric_flags |= material->GetProperty(MaterialProperty::Gltf) == 1.0f ? 2u : 0u;
 
-                // flags
-                properties[count].flags  = material->HasTextureOfType(MaterialTextureType::Height)             ? (1U << 0)  : 0;
-                properties[count].flags |= material->HasTextureOfType(MaterialTextureType::Normal)             ? (1U << 1)  : 0;
-                properties[count].flags |= material->HasTextureOfType(MaterialTextureType::Color)              ? (1U << 2)  : 0;
-                properties[count].flags |= material->HasTextureOfType(MaterialTextureType::Roughness)          ? (1U << 3)  : 0;
-                properties[count].flags |= material->HasTextureOfType(MaterialTextureType::Metalness)          ? (1U << 4)  : 0;
-                properties[count].flags |= material->HasTextureOfType(MaterialTextureType::AlphaMask)          ? (1U << 5)  : 0;
-                properties[count].flags |= material->HasTextureOfType(MaterialTextureType::Emission)           ? (1U << 6)  : 0;
-                properties[count].flags |= material->HasTextureOfType(MaterialTextureType::Occlusion)          ? (1U << 7)  : 0;
+                // flags describe slot 0 maps (detail/mask maps in slots 1..3 are indexed explicitly by shaders)
+                const bool has_packed_slot0 = material->GetTexture(MaterialTextureType::Packed, 0) != nullptr;
+                properties[count].flags  = (has_packed_slot0 && material->GetTexture(MaterialTextureType::Height,    0) != nullptr) ? (1U << 0)  : 0;
+                properties[count].flags |= (material->GetTexture(MaterialTextureType::Normal,    0) != nullptr) ? (1U << 1)  : 0;
+                properties[count].flags |= (material->GetTexture(MaterialTextureType::Color,     0) != nullptr) ? (1U << 2)  : 0;
+                properties[count].flags |= (has_packed_slot0 && material->GetTexture(MaterialTextureType::Roughness, 0) != nullptr) ? (1U << 3)  : 0;
+                properties[count].flags |= (has_packed_slot0 && material->GetTexture(MaterialTextureType::Metalness, 0) != nullptr) ? (1U << 4)  : 0;
+                properties[count].flags |= (material->GetTexture(MaterialTextureType::AlphaMask, 0) != nullptr) ? (1U << 5)  : 0;
+                properties[count].flags |= (material->GetTexture(MaterialTextureType::Emission,  0) != nullptr) ? (1U << 6)  : 0;
+                properties[count].flags |= (has_packed_slot0 && material->GetTexture(MaterialTextureType::Occlusion, 0) != nullptr) ? (1U << 7)  : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsTerrain)                  ? (1U << 8)  : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::WindAnimation)              ? (1U << 9)  : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::ColorVariationFromInstance) ? (1U << 10) : 0;
@@ -6540,7 +6542,7 @@ namespace spartan
         return s_blas_status;
     }
 
-    void Renderer::UpdateAccelerationStructures()
+    void Renderer::UpdateAccelerationStructures(RHI_SyncPrimitive* upload_timeline, uint64_t upload_value)
     {
         SP_PROFILE_CPU();
 
@@ -6578,7 +6580,7 @@ namespace spartan
         if (ray_tracing_prepared_at != Timer::GetTimeMs()) prepare_ray_tracing_renders();
 
         m_pass_state.skip_rt_trace = false;
-        // blas builds are capped per frame, recording thousands onto one command list hits driver tdr
+        // blas builds run in wave-batched parallel command lists; initial load uses large waves, runtime keeps small frame budgets
         bool blas_burst_done = true;
         bool blas_refit_done = false;
         bool blas_built_this_frame = false;
@@ -6591,36 +6593,73 @@ namespace spartan
             SP_PROFILE_CPU_START("rt_blas_update");
             RHI_CommandList::BeginMarker("blas_build");
 
-            constexpr uint32_t blas_builds_per_frame = 64;
-            constexpr uint32_t blas_triangles_per_frame = 250000;
-            // Finish initial preparation faster; runtime additions keep the small budget.
-            const double blas_cpu_budget_ms = m_tlas ? 2.0 : 8.0;
-            const auto blas_start = chrono::steady_clock::now();
-            uint64_t blas_triangles = 0;
+            const bool large_backlog              = (m_tlas == nullptr) || (ray_tracing_build_work.size() >= 256);
+            const uint32_t blas_builds_per_frame  = large_backlog ? 1024u : 128u;
+            const uint64_t blas_triangles_per_frame = large_backlog ? 4000000ull : 500000ull;
+            const double blas_cpu_budget_ms       = large_backlog ? 24.0 : 4.0;
+            const auto blas_start                 = chrono::steady_clock::now();
+            uint64_t blas_triangles               = 0;
+
+            static bool blas_was_backlogged                         = false;
+            static chrono::steady_clock::time_point burst_start     = {};
+            static uint32_t burst_built_total                       = 0;
+            static uint32_t burst_frames                            = 0;
 
             const bool reference = IsPathTracingActive();
-            uint32_t attempts = 0;
+            uint32_t attempts       = 0;
             uint32_t blas_built     = 0;
             uint32_t blas_remaining = 0;
             const uint32_t blas_total = frame_blas_total;
+
+            RHI_Buffer* vertex_buffer = GeometryBuffer::GetVertexBuffer();
+            RHI_Buffer* index_buffer  = GeometryBuffer::GetIndexBuffer();
+            const uint64_t vb_address = vertex_buffer ? RHI_Device::GetBufferDeviceAddress(vertex_buffer->GetRhiResource()) : 0;
+            const uint32_t vb_stride  = vertex_buffer ? vertex_buffer->GetStride() : 0;
+            const uint64_t ib_address = index_buffer ? RHI_Device::GetBufferDeviceAddress(index_buffer->GetRhiResource()) : 0;
+
+            struct PendingBlasEntry
+            {
+                Render* render  = nullptr;
+                bool used_detail = false;
+            };
+            static vector<RHI_BlasBuildItem> batch_items;
+            static vector<PendingBlasEntry> batch_entries;
+            batch_items.clear();
+            batch_entries.clear();
+
+            if (vb_address != 0 && ib_address != 0)
+            {
+                batch_items.reserve(min<size_t>(ray_tracing_build_work.size(), blas_builds_per_frame));
+                batch_entries.reserve(min<size_t>(ray_tracing_build_work.size(), blas_builds_per_frame));
+            }
+
             for (Render* render : ray_tracing_build_work)
             {
                 const bool finest = needs_finest_blas(reference);
                 if (!render->HasAccelerationStructure(finest))
                 {
-                    const uint32_t triangles = finest && render->GetMesh() && render->GetIndexCount() ?
-                        render->GetMesh()->GetBlasRange(render->GetSubMeshIndex(), true).index_count / 3 : render->GetIndexCount() / 3;
-                    const double elapsed_ms = chrono::duration<double, milli>(chrono::steady_clock::now() - blas_start).count();
-                    // Always allow one build to make progress, even for a large mesh.
-                    if ((!finest || attempts < blas_builds_per_frame) && (blas_built == 0 || (blas_built < blas_builds_per_frame &&
-                        blas_triangles + triangles <= blas_triangles_per_frame && elapsed_ms < blas_cpu_budget_ms)))
+                    if (vb_address != 0 && ib_address != 0)
                     {
-                        ++attempts;
-                        render->BuildAccelerationStructure(finest);
-                        if (render->HasAccelerationStructure(finest))
+                        const uint32_t triangles = finest && render->GetMesh() && render->GetIndexCount() ?
+                            render->GetMesh()->GetBlasRange(render->GetSubMeshIndex(), true).index_count / 3 : render->GetIndexCount() / 3;
+                        const double elapsed_ms = chrono::duration<double, milli>(chrono::steady_clock::now() - blas_start).count();
+                        // Always allow one build to make progress, even for a large mesh.
+                        if ((!finest || attempts < blas_builds_per_frame) && (batch_items.empty() || (batch_items.size() < blas_builds_per_frame &&
+                            blas_triangles + triangles <= blas_triangles_per_frame && elapsed_ms < blas_cpu_budget_ms)))
                         {
-                            blas_built++;
-                            blas_triangles += triangles;
+                            RHI_BlasBuildItem item = {};
+                            bool used_detail       = false;
+                            if (render->PrepareBlasBuild(finest, vb_address, vb_stride, ib_address, item, used_detail))
+                            {
+                                ++attempts;
+                                batch_items.push_back(item);
+                                batch_entries.push_back({ render, used_detail });
+                                blas_triangles += item.primitive_count;
+                            }
+                        }
+                        else
+                        {
+                            blas_remaining++;
                         }
                     }
                     else
@@ -6628,8 +6667,34 @@ namespace spartan
                         blas_remaining++;
                     }
                 }
+            }
 
-                // refit blas for deformable meshes (cloth, skinned, etc.)
+            if (!batch_items.empty())
+            {
+                if (burst_frames == 0)
+                {
+                    burst_start       = blas_start;
+                    burst_built_total = 0;
+                }
+
+                RHI_AccelerationStructure::BuildBottomLevelBatch(batch_items, upload_timeline, upload_value);
+
+                for (const PendingBlasEntry& entry : batch_entries)
+                {
+                    entry.render->FinalizeBlasBuild(entry.used_detail);
+                    if (entry.render->HasAccelerationStructure(needs_finest_blas(reference)))
+                    {
+                        blas_built++;
+                    }
+                }
+
+                burst_built_total += blas_built;
+                burst_frames++;
+            }
+
+            // refit blas for deformable meshes (cloth, skinned, etc.)
+            for (Render* render : ray_tracing_build_work)
+            {
                 if (render->NeedsBlasRefit() && render->HasAccelerationStructure())
                 {
                     render->RefitAccelerationStructure();
@@ -6639,7 +6704,6 @@ namespace spartan
                 }
             }
 
-            static bool blas_was_backlogged = false;
             if (blas_remaining > 0)
             {
                 blas_was_backlogged = true;
@@ -6662,11 +6726,15 @@ namespace spartan
             {
                 RHI_AccelerationStructure::FreeSharedBlasScratch();
                 // runtime additions (streamed terrain detail, spawned props) build in a frame or two, only a backlog is news
-                if (blas_was_backlogged)
+                if (blas_was_backlogged || burst_built_total >= 128)
                 {
-                    SP_LOG_INFO("Ray tracing: BLAS build burst complete (last frame built %u, total %u)", blas_built, blas_total);
+                    const double burst_ms = chrono::duration<double, milli>(chrono::steady_clock::now() - burst_start).count();
+                    SP_LOG_INFO("Ray tracing: BLAS build burst complete (%u BLAS built in %.1f ms across %u frames, last frame %u, total %u)",
+                        burst_built_total, burst_ms, burst_frames, blas_built, blas_total);
                 }
                 blas_was_backlogged = false;
+                burst_built_total   = 0;
+                burst_frames        = 0;
             }
 
             RHI_CommandList::EndMarker();
@@ -6698,11 +6766,12 @@ namespace spartan
         // Wait for the initial resident set, but keep an existing scene current while
         // newly spawned geometry is budgeted in. Never retain invalidated BLAS references.
         Terrain* preparing_terrain = Terrain::FindActive();
+        const uint32_t compact_budget = (!m_tlas || frame_blas_built >= 256u || frame_blas_remaining >= 256u) ? 1024u : 256u;
         // no tlas references the initial burst yet, compacting as builds retire keeps the whole scene from sitting uncompacted at once
         if (!m_tlas && !blas_burst_done)
         {
             RHI_CommandList::BeginMarker("blas_compact");
-            RHI_AccelerationStructure::CompactBottomLevels();
+            RHI_AccelerationStructure::CompactBottomLevels(compact_budget);
             RHI_CommandList::EndMarker();
         }
         if ((!blas_burst_done && !m_tlas) || Spline::HasPendingRoadWork() || (preparing_terrain && preparing_terrain->IsGenerating()))
@@ -6714,7 +6783,7 @@ namespace spartan
 
         // every path below rebuilds or drops the tlas, so it never keeps pointing at pre-compaction storage
         RHI_CommandList::BeginMarker("blas_compact");
-        const bool blas_compacted = RHI_AccelerationStructure::CompactBottomLevels();
+        const bool blas_compacted = RHI_AccelerationStructure::CompactBottomLevels(compact_budget);
         RHI_CommandList::EndMarker();
         publish_blas_status();
 
@@ -8173,7 +8242,9 @@ namespace spartan
     }
 
     void Renderer::Pass_ComputeBatchA(
-        bool update_skysphere
+        bool update_skysphere,
+        RHI_SyncPrimitive* upload_timeline,
+        uint64_t upload_value
     )
     {
         RHI_CommandList::BeginMarker("compute_batch_a");
@@ -8181,7 +8252,7 @@ namespace spartan
         m_pass_state.skip_rt_trace = false;
 
         // accel structures first so batch b's rt passes inherit the tlas via compute queue order
-        UpdateAccelerationStructures();
+        UpdateAccelerationStructures(upload_timeline, upload_value);
 
         // only needs the camera frustum and the light list, so it overlaps the gbuffer pass instead of waiting in batch b
         Pass_LightClusterAssign();
@@ -8842,7 +8913,7 @@ namespace spartan
         if (IsPathTracingActive())
         {
             RHI_Device::Bind(RHI_Frame_List::ComputeA);
-            Pass_ComputeBatchA(update_skysphere);
+            Pass_ComputeBatchA(update_skysphere, uploads.timeline.get(), uploads.value);
             RHI_Work batch_a = RHI_Device::Submit(
                 RHI_Frame_List::ComputeA,
                 nullptr,
@@ -8957,7 +9028,7 @@ namespace spartan
         // ComputeA only waits on uploads, so it executes concurrently with cull_early on Graphics
         // instead of stalling behind scatter_commands' wait on surface (cull_early).
         RHI_Device::Bind(RHI_Frame_List::ComputeA);
-        Pass_ComputeBatchA(update_skysphere);
+        Pass_ComputeBatchA(update_skysphere, uploads.timeline.get(), uploads.value);
         RHI_Work batch_a = RHI_Device::Submit(
             RHI_Frame_List::ComputeA,
             nullptr,

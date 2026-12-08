@@ -17,6 +17,7 @@ namespace spartan
 {
     enum class RHI_Queue_Type;
     class RHI_CommandList;
+    class RHI_Queue;
     class RHI_Texture;
 }
 
@@ -237,5 +238,19 @@ namespace spartan::d3d12_cmd
         uint32_t             height,
         uint32_t             row_pitch,
         D3D12_BARRIER_LAYOUT layout_after
+    );
+}
+
+// thread-safe multi-command-list submission on an RHI_Queue's native D3D12 queue
+namespace spartan::d3d12_queue
+{
+    void ExecuteCommandListsBatch(
+        RHI_Queue*                queue,
+        ID3D12CommandList* const* cmd_lists,
+        uint32_t                  count,
+        RHI_SyncPrimitive*        wait_timeline,
+        uint64_t                  wait_value,
+        ID3D12Fence*              signal_fence,
+        uint64_t                  signal_value
     );
 }

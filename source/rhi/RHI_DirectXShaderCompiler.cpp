@@ -81,6 +81,7 @@ namespace spartan
             *out_used_fast_pass = false;
         }
 
+        if (!compiler || !dxc_utils)
         {
             lock_guard<mutex> lock(dxc_mutex);
             if (!compiler && FAILED(DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler))))
@@ -140,8 +141,8 @@ namespace spartan
         vector<uint8_t> bytecode;
         if (generated_cache::Load(cache_path, hash.value, bytecode) && !bytecode.empty())
         {
+            // dxc_utils is thread_local, so cached bytecode blobs can be wrapped in parallel without taking dxc_mutex
             IDxcBlobEncoding* cached = nullptr;
-            lock_guard<mutex> lock(dxc_mutex);
             if (SUCCEEDED(dxc_utils->CreateBlob(bytecode.data(), static_cast<uint32_t>(bytecode.size()), DXC_CP_ACP, &cached)))
             {
                 return cached;

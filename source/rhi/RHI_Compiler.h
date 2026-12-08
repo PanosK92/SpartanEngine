@@ -26,16 +26,18 @@ namespace spartan
     class RHI_Compiler
     {
     public:
-        static RHI_Compiler& Shaders() { static RHI_Compiler queue(std::clamp(std::thread::hardware_concurrency() / 2u, 1u, 8u)); return queue; }
+        static RHI_Compiler& Shaders() { static RHI_Compiler queue(std::clamp(std::thread::hardware_concurrency() / 2u, 2u, 16u)); return queue; }
         static RHI_Compiler& Pipelines()
         {
 #if defined(API_GRAPHICS_D3D12)
-            static RHI_Compiler queue(std::clamp(std::thread::hardware_concurrency() / 4u, 2u, 4u));
+            static RHI_Compiler queue(std::clamp(std::thread::hardware_concurrency() / 2u, 2u, 12u));
 #else
             static RHI_Compiler queue(1);
 #endif
             return queue;
         }
+
+        uint32_t GetWorkerCount() const { return static_cast<uint32_t>(m_workers.size()); }
 
         // work submitted while the queue is busy joins the running batch, so the count only resets once it drains
         struct Progress

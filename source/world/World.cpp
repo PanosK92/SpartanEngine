@@ -1667,9 +1667,9 @@ namespace spartan
                                 batch.particles.push_back(entity);
                             }
 
-                            // editor icons, skip empty and render-only props
+                            // editor icons, skip transient runtime helpers, empty entities and render-only props
                             const uint32_t component_count = entity->GetComponentCount();
-                            if (component_count > 0 && !(component_count == 1 && has_render))
+                            if (!entity->IsTransient() && component_count > 0 && !(component_count == 1 && has_render))
                             {
                                 batch.icons.push_back(entity);
                             }

@@ -465,7 +465,9 @@ namespace spartan
         void ProduceFrame();
         bool UpdateSkysphereConvergenceState();
         void Pass_ComputeBatchA(
-            bool update_skysphere
+            bool update_skysphere,
+            RHI_SyncPrimitive* upload_timeline = nullptr,
+            uint64_t upload_value              = 0
         );
         void Pass_GraphicsPhase1_Geometry(bool cull_prepared_async, bool scatter_prepared_async);
         void Pass_ComputeBatchB(bool include_gi);
@@ -628,7 +630,7 @@ namespace spartan
         void UpdateDrawCalls_CollectAndSort();
         void UpdateDrawCalls_BuildPrepass();
         void UpdateDrawCalls_BuildIndirectAndCullTasks();
-        void UpdateAccelerationStructures();
+        void UpdateAccelerationStructures(RHI_SyncPrimitive* upload_timeline = nullptr, uint64_t upload_value = 0);
         // fills EmissiveTriangles from lod 0 of every emissive render, area weighted with a prefix sum so restir can sample in o(log n)
         void BuildEmissiveTriangleNeePool();
         void EnsureEmissiveTriangleCapacity(uint32_t count);

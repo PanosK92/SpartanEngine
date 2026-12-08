@@ -120,7 +120,7 @@ namespace spartan
     uint64_t RHI_AccelerationStructure::s_compaction_generation    = 0;
 
     // blas keep their worst case storage for now
-    bool RHI_AccelerationStructure::CompactBottomLevels()
+    bool RHI_AccelerationStructure::CompactBottomLevels(uint32_t max_copies)
     {
         return false;
     }
@@ -226,6 +226,24 @@ namespace spartan
 
         get_encoder(cmd_list)->buildAccelerationStructure(acceleration_structure, descriptor, MTL4::BufferRange::Make(get_address(scratch), scratch_size));
         descriptor->release();
+    }
+
+    void RHI_AccelerationStructure::BuildBottomLevelBatch(const vector<RHI_BlasBuildItem>& items, RHI_SyncPrimitive* wait_timeline, uint64_t wait_value)
+    {
+        BuildBottomLevelBatch(RHI_Device::Cmd(), items, wait_timeline, wait_value);
+    }
+
+    void RHI_AccelerationStructure::BuildBottomLevelBatch(RHI_CommandList* cmd_list, const vector<RHI_BlasBuildItem>& items, RHI_SyncPrimitive* wait_timeline, uint64_t wait_value)
+    {
+        for (const RHI_BlasBuildItem& item : items)
+        {
+            if (item.target)
+            {
+                vector<RHI_AccelerationStructureGeometry> geometries = { item.geometry };
+                vector<uint32_t> primitive_counts                    = { item.primitive_count };
+                item.target->BuildBottomLevel(cmd_list, geometries, primitive_counts, item.allow_update);
+            }
+        }
     }
 
     void RHI_AccelerationStructure::RefitBottomLevel(const vector<RHI_AccelerationStructureGeometry>& geometries, const vector<uint32_t>& primitive_counts)

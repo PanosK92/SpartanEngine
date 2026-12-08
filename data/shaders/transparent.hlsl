@@ -301,7 +301,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         normal                    = normalize(mul(tangent_normal, tangent_to_world).xyz);
     }
 
-    if (material.has_texture_occlusion() || material.has_texture_roughness() || material.has_texture_metalness())
+    if ((material.has_texture_occlusion() || material.has_texture_roughness() || material.has_texture_metalness()) && get_material_texture_index(pass_get_material_index(), material_texture_index_packed) > 0u)
     {
         float4 packed = sample_material_texture(vertex, material_texture_index_packed);
         occlusion     = lerp(occlusion, packed.r, (float)material.has_texture_occlusion());

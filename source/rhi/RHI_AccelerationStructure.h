@@ -47,6 +47,14 @@ namespace spartan
         uint64_t device_address                              = 0;
     };
 
+    struct RHI_BlasBuildItem
+    {
+        class RHI_AccelerationStructure* target    = nullptr;
+        RHI_AccelerationStructureGeometry geometry = {};
+        uint32_t primitive_count                   = 0;
+        bool allow_update                          = false;
+    };
+
     class RHI_AccelerationStructure : public SpartanObject
     {
     public:
@@ -55,6 +63,17 @@ namespace spartan
 
         void BuildBottomLevel(const std::vector<RHI_AccelerationStructureGeometry>& geometries, const std::vector<uint32_t>& primitive_counts, bool allow_update = false);
         void BuildBottomLevel(RHI_CommandList* cmd_list, const std::vector<RHI_AccelerationStructureGeometry>& geometries, const std::vector<uint32_t>& primitive_counts, bool allow_update = false);
+        static void BuildBottomLevelBatch(
+            const std::vector<RHI_BlasBuildItem>& items,
+            RHI_SyncPrimitive* wait_timeline = nullptr,
+            uint64_t wait_value              = 0
+        );
+        static void BuildBottomLevelBatch(
+            RHI_CommandList* cmd_list,
+            const std::vector<RHI_BlasBuildItem>& items,
+            RHI_SyncPrimitive* wait_timeline = nullptr,
+            uint64_t wait_value              = 0
+        );
         void RefitBottomLevel(const std::vector<RHI_AccelerationStructureGeometry>& geometries, const std::vector<uint32_t>& primitive_counts);
         void RefitBottomLevel(RHI_CommandList* cmd_list, const std::vector<RHI_AccelerationStructureGeometry>& geometries, const std::vector<uint32_t>& primitive_counts);
         void BuildTopLevel(const std::vector<RHI_AccelerationStructureInstance>& instances);
@@ -73,7 +92,7 @@ namespace spartan
         // blas are built with worst case storage, once the gpu has finished a build this copies it
         // into storage sized to the compacted result (roughly half), returns true when any blas device address
         // changed so the tlas has to be rebuilt against the new addresses
-        static bool CompactBottomLevels();
+        static bool CompactBottomLevels(uint32_t max_copies = 256);
         static void DestroyCompactionResources();
         static uint64_t GetBottomLevelBytes()         { return s_blas_bytes; }
         static uint32_t GetCompactionPendingCount()   { return static_cast<uint32_t>(s_compaction_pending.size()); }

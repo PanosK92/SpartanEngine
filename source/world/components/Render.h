@@ -136,6 +136,15 @@ namespace spartan
         RHI_Buffer* GetVertexBuffer() const;
         const std::string& GetMeshName() const;
         void BuildAccelerationStructure(bool finest = false);
+        bool PrepareBlasBuild(
+            bool finest,
+            uint64_t vertex_buffer_address,
+            uint32_t vertex_stride,
+            uint64_t index_buffer_address,
+            RHI_BlasBuildItem& out_item,
+            bool& out_used_detail
+        );
+        void FinalizeBlasBuild(bool used_detail);
         void RefitAccelerationStructure();
         bool HasAccelerationStructure(bool finest = false) const
         {

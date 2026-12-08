@@ -166,10 +166,14 @@ PathSurface reconstruct_path_surface(float ray_t, uint instance_index, uint prim
     }
     else if (mat.has_texture_roughness() || mat.has_texture_metalness())
     {
-        float4 packed = material_textures[NonUniformResourceIndex(get_material_texture_index(material_index, material_texture_index_packed))].SampleLevel(
-            GET_SAMPLER(sampler_bilinear_wrap), texcoord, mip_level);
-        roughness *= lerp(1.0f, packed.g, (float)mat.has_texture_roughness());
-        metallic  *= lerp(1.0f, packed.b, (float)mat.has_texture_metalness());
+        uint packed_texture_index = get_material_texture_index(material_index, material_texture_index_packed);
+        if (packed_texture_index > 0u)
+        {
+            float4 packed = material_textures[NonUniformResourceIndex(packed_texture_index)].SampleLevel(
+                GET_SAMPLER(sampler_bilinear_wrap), texcoord, mip_level);
+            roughness *= lerp(1.0f, packed.g, (float)mat.has_texture_roughness());
+            metallic  *= lerp(1.0f, packed.b, (float)mat.has_texture_metalness());
+        }
     }
     roughness = max(roughness, 0.04f);
 

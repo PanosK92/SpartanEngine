@@ -11,7 +11,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_Device.h"
 #include "../RHI_Implementation.h"
 #include "../RHI_CommandList.h"
+#include "../RHI_Queue.h"
 #include "D3D12_Internal.h"
+#include "../../core/ThreadPool.h"
 #include "../../profiling/Profiler.h"
 #include "../../memory/GpuMemory.h"
 #include <wrl/client.h>
@@ -387,10 +389,8 @@ namespace spartan
                 }
             }
 
-            Slice allocate(uint64_t raw_size, bool compacted)
+            Slice allocate_no_drain(uint64_t raw_size, bool compacted)
             {
-                drain_deferred_frees(false);
-
                 const uint64_t size = align_up(max<uint64_t>(raw_size, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT), D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
                 vector<unique_ptr<Page>>& pages = compacted ? pages_compacted : pages_uncompacted;
 
@@ -440,6 +440,12 @@ namespace spartan
                 return { raw_page, 0, size, compacted };
             }
 
+            Slice allocate(uint64_t raw_size, bool compacted)
+            {
+                drain_deferred_frees(false);
+                return allocate_no_drain(raw_size, compacted);
+            }
+
             void free_deferred(const Slice& slice)
             {
                 if (!slice.page || slice.size == 0)
@@ -475,8 +481,7 @@ namespace spartan
         // compaction postbuild query ring (uav -> persistently mapped readback)
         namespace compaction
         {
-            constexpr uint32_t query_capacity   = 16384;
-            constexpr uint32_t copies_per_frame = 256;
+            constexpr uint32_t query_capacity = 32768;
 
             mutex sync_mutex;
             ID3D12Resource* size_uav      = nullptr;
@@ -568,6 +573,173 @@ namespace spartan
                 not_smaller  = 0;
             }
         }
+
+        // per-queue pool of worker command lists for parallel BLAS build recording
+        namespace blas_workers
+        {
+            constexpr uint32_t max_workers = 16;
+            constexpr uint32_t frame_rings = 4;
+
+            struct QueueWorkers
+            {
+                D3D12_COMMAND_LIST_TYPE list_type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+                ID3D12Fence* fence                = nullptr;
+                HANDLE fence_event                = nullptr;
+                uint64_t fence_value              = 0;
+                uint32_t ring_index               = 0;
+                uint32_t worker_count             = 0;
+                bool initialized                  = false;
+
+                struct RingSlot
+                {
+                    uint64_t fence_wait_value = 0;
+                    array<ID3D12CommandAllocator*, max_workers> allocators = {};
+                    ID3D12CommandAllocator* tail_allocator                 = nullptr;
+                };
+
+                array<RingSlot, frame_rings> rings                        = {};
+                array<ID3D12GraphicsCommandList7*, max_workers> cmd_lists = {};
+                ID3D12GraphicsCommandList7* tail_cmd_list                 = nullptr;
+            };
+
+            QueueWorkers compute_workers;
+            QueueWorkers graphics_workers;
+
+            QueueWorkers& get_for_queue(RHI_Queue_Type type)
+            {
+                return type == RHI_Queue_Type::Graphics ? graphics_workers : compute_workers;
+            }
+
+            void destroy_one(QueueWorkers& w)
+            {
+                if (!w.initialized)
+                {
+                    return;
+                }
+
+                if (w.fence && w.fence_event && w.fence->GetCompletedValue() < w.fence_value)
+                {
+                    if (SUCCEEDED(w.fence->SetEventOnCompletion(w.fence_value, w.fence_event)))
+                    {
+                        WaitForSingleObject(w.fence_event, INFINITE);
+                    }
+                }
+
+                for (uint32_t i = 0; i < max_workers; ++i)
+                {
+                    if (w.cmd_lists[i])
+                    {
+                        w.cmd_lists[i]->Release();
+                        w.cmd_lists[i] = nullptr;
+                    }
+                }
+                if (w.tail_cmd_list)
+                {
+                    w.tail_cmd_list->Release();
+                    w.tail_cmd_list = nullptr;
+                }
+
+                for (auto& ring : w.rings)
+                {
+                    for (uint32_t i = 0; i < max_workers; ++i)
+                    {
+                        if (ring.allocators[i])
+                        {
+                            ring.allocators[i]->Release();
+                            ring.allocators[i] = nullptr;
+                        }
+                    }
+                    if (ring.tail_allocator)
+                    {
+                        ring.tail_allocator->Release();
+                        ring.tail_allocator = nullptr;
+                    }
+                    ring.fence_wait_value = 0;
+                }
+
+                if (w.fence)
+                {
+                    w.fence->Release();
+                    w.fence = nullptr;
+                }
+                if (w.fence_event)
+                {
+                    CloseHandle(w.fence_event);
+                    w.fence_event = nullptr;
+                }
+
+                w.fence_value  = 0;
+                w.ring_index   = 0;
+                w.worker_count = 0;
+                w.initialized  = false;
+            }
+
+            bool ensure(RHI_Queue_Type type)
+            {
+                QueueWorkers& w = get_for_queue(type);
+                if (w.initialized)
+                {
+                    return w.worker_count > 0;
+                }
+
+                w.list_type    = (type == RHI_Queue_Type::Graphics) ? D3D12_COMMAND_LIST_TYPE_DIRECT : D3D12_COMMAND_LIST_TYPE_COMPUTE;
+                w.worker_count = clamp(ThreadPool::GetThreadCount(), 2u, max_workers);
+
+                if (FAILED(RHI_Context::device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&w.fence))))
+                {
+                    destroy_one(w);
+                    return false;
+                }
+
+                w.fence_event = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+                if (!w.fence_event)
+                {
+                    destroy_one(w);
+                    return false;
+                }
+
+                w.initialized = true;
+
+                for (uint32_t r = 0; r < frame_rings; ++r)
+                {
+                    for (uint32_t i = 0; i < w.worker_count; ++i)
+                    {
+                        if (FAILED(RHI_Context::device->CreateCommandAllocator(w.list_type, IID_PPV_ARGS(&w.rings[r].allocators[i]))))
+                        {
+                            destroy_one(w);
+                            return false;
+                        }
+                    }
+                    if (FAILED(RHI_Context::device->CreateCommandAllocator(w.list_type, IID_PPV_ARGS(&w.rings[r].tail_allocator))))
+                    {
+                        destroy_one(w);
+                        return false;
+                    }
+                }
+
+                for (uint32_t i = 0; i < w.worker_count; ++i)
+                {
+                    if (FAILED(RHI_Context::device->CreateCommandList1(0, w.list_type, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&w.cmd_lists[i]))))
+                    {
+                        destroy_one(w);
+                        return false;
+                    }
+                }
+                if (FAILED(RHI_Context::device->CreateCommandList1(0, w.list_type, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&w.tail_cmd_list))))
+                {
+                    destroy_one(w);
+                    return false;
+                }
+
+                return true;
+            }
+
+            void destroy_all()
+            {
+                destroy_one(compute_workers);
+                destroy_one(graphics_workers);
+            }
+        }
     }
 
     void* RHI_AccelerationStructure::s_blas_scratch_buffer         = nullptr;
@@ -590,7 +762,7 @@ namespace spartan
         erase(s_compaction_pending, this);
     }
 
-    bool RHI_AccelerationStructure::CompactBottomLevels()
+    bool RHI_AccelerationStructure::CompactBottomLevels(uint32_t max_copies)
     {
         lock_guard<mutex> lock(compaction::sync_mutex);
         blas_pool::drain_deferred_frees(false);
@@ -612,7 +784,7 @@ namespace spartan
         for (size_t i = 0; i < s_compaction_pending.size(); i++)
         {
             RHI_AccelerationStructure* blas = s_compaction_pending[i];
-            if (copies >= compaction::copies_per_frame || !blas->m_compaction_ready || !blas->m_compaction_ready->IsComplete())
+            if (copies >= max_copies || !blas->m_compaction_ready || !blas->m_compaction_ready->IsComplete())
             {
                 s_compaction_pending[retained++] = blas;
                 continue;
@@ -704,6 +876,7 @@ namespace spartan
 
     void RHI_AccelerationStructure::DestroyCompactionResources()
     {
+        blas_workers::destroy_all();
         lock_guard<mutex> lock(compaction::sync_mutex);
         for (RHI_AccelerationStructure* blas : s_compaction_pending)
         {
@@ -741,18 +914,21 @@ namespace spartan
     {
         if (m_type == RHI_AccelerationStructureType::Bottom)
         {
-            lock_guard<mutex> lock(compaction::sync_mutex);
-            CancelCompaction();
-            auto it = blas_pool::slices.find(this);
-            if (it != blas_pool::slices.end())
+            if (m_rhi_resource || m_rhi_resource_results || m_compaction_query != UINT32_MAX || m_size != 0)
             {
-                blas_pool::free_deferred(it->second);
-                blas_pool::slices.erase(it);
+                lock_guard<mutex> lock(compaction::sync_mutex);
+                CancelCompaction();
+                auto it = blas_pool::slices.find(this);
+                if (it != blas_pool::slices.end())
+                {
+                    blas_pool::free_deferred(it->second);
+                    blas_pool::slices.erase(it);
+                }
+                s_blas_bytes -= min(s_blas_bytes, m_size);
+                m_rhi_resource_results = nullptr;
+                m_rhi_resource         = nullptr;
+                m_device_address       = 0;
             }
-            s_blas_bytes -= min(s_blas_bytes, m_size);
-            m_rhi_resource_results = nullptr;
-            m_rhi_resource         = nullptr;
-            m_device_address       = 0;
         }
         else
         {
@@ -985,6 +1161,468 @@ namespace spartan
             // static blas share the global scratch, do not retain a per-instance pointer
             m_scratch_buffer      = nullptr;
             m_scratch_buffer_size = 0;
+        }
+    }
+
+    void RHI_AccelerationStructure::BuildBottomLevelBatch(
+        const vector<RHI_BlasBuildItem>& items,
+        RHI_SyncPrimitive* wait_timeline,
+        uint64_t wait_value
+    )
+    {
+        BuildBottomLevelBatch(RHI_Device::Cmd(), items, wait_timeline, wait_value);
+    }
+
+    void RHI_AccelerationStructure::BuildBottomLevelBatch(
+        RHI_CommandList* cmd_list,
+        const vector<RHI_BlasBuildItem>& items,
+        RHI_SyncPrimitive* wait_timeline,
+        uint64_t wait_value
+    )
+    {
+        if (!cmd_list || items.empty())
+        {
+            return;
+        }
+
+        ID3D12GraphicsCommandList7* cmd7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
+        if (!cmd7)
+        {
+            return;
+        }
+
+        const uint32_t item_count = static_cast<uint32_t>(items.size());
+
+        // clear any prior storage on targets before parallel prep (no-op for fresh BLAS objects)
+        for (uint32_t i = 0; i < item_count; ++i)
+        {
+            if (items[i].target)
+            {
+                items[i].target->Destroy();
+            }
+        }
+
+        // phase 1: parallel CPU geometry descriptor setup and driver prebuild size queries
+        vector<D3D12_RAYTRACING_GEOMETRY_DESC> d3d_descs(item_count);
+        vector<D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS> d3d_inputs(item_count);
+        vector<D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO> prebuilds(item_count);
+        vector<uint64_t> scratch_sizes(item_count, 0);
+        vector<uint8_t> valid(item_count, 0);
+
+        constexpr uint64_t alignment = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
+        auto prepare_range = [&](uint32_t first, uint32_t last)
+        {
+            for (uint32_t i = first; i < last; ++i)
+            {
+                const RHI_BlasBuildItem& item = items[i];
+                if (!item.target || item.target->m_type != RHI_AccelerationStructureType::Bottom || item.primitive_count == 0)
+                {
+                    continue;
+                }
+
+                D3D12_RAYTRACING_GEOMETRY_DESC& desc = d3d_descs[i];
+                desc                                  = {};
+                desc.Type                             = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+                desc.Flags                            = item.geometry.transparent ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+                desc.Triangles.Transform3x4               = 0;
+                desc.Triangles.IndexFormat                = format_to_dxgi(item.geometry.index_format);
+                desc.Triangles.VertexFormat               = format_to_dxgi(item.geometry.vertex_format);
+                desc.Triangles.IndexCount                 = item.primitive_count * 3;
+                desc.Triangles.VertexCount                = item.geometry.max_vertex + 1;
+                desc.Triangles.IndexBuffer                = item.geometry.index_buffer_address;
+                desc.Triangles.VertexBuffer.StartAddress  = item.geometry.vertex_buffer_address;
+                desc.Triangles.VertexBuffer.StrideInBytes = item.geometry.vertex_stride;
+
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs = d3d_inputs[i];
+                inputs                = {};
+                inputs.Type           = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+                inputs.Flags          = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE
+                                      | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION;
+                if (item.allow_update)
+                {
+                    inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
+                }
+                inputs.DescsLayout    = D3D12_ELEMENTS_LAYOUT_ARRAY;
+                inputs.NumDescs       = 1;
+                inputs.pGeometryDescs = &desc;
+
+                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO& prebuild = prebuilds[i];
+                prebuild = {};
+                RHI_Context::device->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &prebuild);
+                if (prebuild.ResultDataMaxSizeInBytes == 0)
+                {
+                    continue;
+                }
+
+                uint64_t scratch = max(prebuild.ScratchDataSizeInBytes, prebuild.UpdateScratchDataSizeInBytes);
+                scratch_sizes[i] = align_up(max<uint64_t>(scratch, alignment), alignment);
+                valid[i]         = 1;
+            }
+        };
+
+        if (item_count >= 16)
+        {
+            ThreadPool::ParallelLoop(prepare_range, item_count);
+        }
+        else
+        {
+            prepare_range(0, item_count);
+        }
+
+        // phase 2: size shared static scratch arena (up to 64 MB so hundreds of BLAS build concurrently per wave)
+        constexpr uint64_t scratch_arena_target = 64ull * 1024ull * 1024ull;
+        uint64_t max_static_scratch             = 0;
+        uint64_t total_static_scratch           = 0;
+        for (uint32_t i = 0; i < item_count; ++i)
+        {
+            if (!valid[i])
+            {
+                continue;
+            }
+            if (!items[i].allow_update)
+            {
+                max_static_scratch    = max(max_static_scratch, scratch_sizes[i]);
+                total_static_scratch += scratch_sizes[i];
+            }
+        }
+
+        if (total_static_scratch > 0)
+        {
+            const uint64_t desired_scratch = max(max_static_scratch, min(total_static_scratch, scratch_arena_target));
+            if (!s_blas_scratch_buffer || desired_scratch > s_blas_scratch_buffer_size)
+            {
+                if (s_blas_scratch_buffer)
+                {
+                    RHI_Device::DeletionQueueAdd(RHI_Resource_Type::Buffer, s_blas_scratch_buffer);
+                    s_blas_scratch_buffer      = nullptr;
+                    s_blas_scratch_buffer_size = 0;
+                }
+                s_blas_scratch_buffer = create_buffer(desired_scratch, false, "blas_shared_scratch_arena");
+                if (!s_blas_scratch_buffer)
+                {
+                    SP_LOG_WARNING("BLAS scratch arena alloc failed (%llu bytes)", desired_scratch);
+                    return;
+                }
+                s_blas_scratch_buffer_size = desired_scratch;
+            }
+        }
+
+        // allocate per-instance scratch for updateable BLAS
+        for (uint32_t i = 0; i < item_count; ++i)
+        {
+            if (!valid[i] || !items[i].allow_update)
+            {
+                continue;
+            }
+            RHI_AccelerationStructure* target = items[i].target;
+            if (!target->m_scratch_buffer || scratch_sizes[i] > target->m_scratch_buffer_size)
+            {
+                if (target->m_scratch_buffer)
+                {
+                    RHI_Device::DeletionQueueAdd(RHI_Resource_Type::Buffer, target->m_scratch_buffer);
+                    target->m_scratch_buffer      = nullptr;
+                    target->m_scratch_buffer_size = 0;
+                }
+                target->m_scratch_buffer = create_buffer(scratch_sizes[i], false, (target->m_object_name + "_scratch").c_str());
+                if (!target->m_scratch_buffer)
+                {
+                    valid[i] = 0;
+                    continue;
+                }
+                target->m_scratch_buffer_size = scratch_sizes[i];
+            }
+        }
+
+        // phase 3: single-lock BLAS pool sub-allocation and compaction query acquisition
+        vector<uint32_t> query_slots(item_count, UINT32_MAX);
+        vector<uint32_t> allocated_indices;
+        allocated_indices.reserve(item_count);
+        {
+            lock_guard<mutex> lock(compaction::sync_mutex);
+            blas_pool::drain_deferred_frees(false);
+
+            for (uint32_t i = 0; i < item_count; ++i)
+            {
+                if (!valid[i])
+                {
+                    continue;
+                }
+
+                RHI_AccelerationStructure* target = items[i].target;
+                if (target->m_rhi_resource_results != nullptr)
+                {
+                    valid[i] = 0;
+                    continue;
+                }
+                blas_pool::Slice slice            = blas_pool::allocate_no_drain(prebuilds[i].ResultDataMaxSizeInBytes, false);
+                if (!slice.page)
+                {
+                    SP_LOG_WARNING("BLAS pool slice alloc failed (%llu bytes) for %s", prebuilds[i].ResultDataMaxSizeInBytes, target->m_object_name.c_str());
+                    valid[i] = 0;
+                    continue;
+                }
+
+                blas_pool::slices[target]      = slice;
+                target->m_allow_update         = items[i].allow_update;
+                target->m_rhi_resource_results = slice.page->resource;
+                target->m_rhi_resource         = slice.page->resource;
+                target->m_size                 = slice.size;
+                target->m_device_address       = slice.page->gpu_va + slice.offset;
+                s_blas_bytes                  += target->m_size;
+                if (!items[i].allow_update)
+                {
+                    target->m_scratch_buffer      = nullptr;
+                    target->m_scratch_buffer_size = 0;
+                }
+
+                query_slots[i] = compaction::acquire_query();
+                allocated_indices.push_back(i);
+            }
+        }
+
+        if (allocated_indices.empty())
+        {
+            return;
+        }
+
+        // phase 4: pack allocated BLAS into waves with disjoint scratch offsets for full GPU concurrency
+        const uint64_t shared_scratch_base_va = s_blas_scratch_buffer ? static_cast<ID3D12Resource*>(s_blas_scratch_buffer)->GetGPUVirtualAddress() : 0;
+        vector<uint64_t> item_scratch_va(item_count, 0);
+        struct Wave
+        {
+            uint32_t begin              = 0;
+            uint32_t end                = 0;
+            bool uses_static_scratch    = false;
+        };
+        vector<Wave> waves;
+        {
+            Wave current = {};
+            uint64_t wave_scratch_offset = 0;
+            for (uint32_t pos = 0; pos < static_cast<uint32_t>(allocated_indices.size()); ++pos)
+            {
+                const uint32_t idx = allocated_indices[pos];
+                if (!items[idx].allow_update)
+                {
+                    if (wave_scratch_offset > 0 && wave_scratch_offset + scratch_sizes[idx] > s_blas_scratch_buffer_size)
+                    {
+                        current.end = pos;
+                        waves.push_back(current);
+                        current             = {};
+                        current.begin       = pos;
+                        wave_scratch_offset = 0;
+                    }
+                    item_scratch_va[idx]         = shared_scratch_base_va + wave_scratch_offset;
+                    wave_scratch_offset         += scratch_sizes[idx];
+                    current.uses_static_scratch  = true;
+                }
+                else
+                {
+                    item_scratch_va[idx] = static_cast<ID3D12Resource*>(items[idx].target->m_scratch_buffer)->GetGPUVirtualAddress();
+                }
+            }
+            current.end = static_cast<uint32_t>(allocated_indices.size());
+            if (current.end > current.begin)
+            {
+                waves.push_back(current);
+            }
+        }
+
+        const uint64_t size_uav_va = compaction::size_uav ? compaction::size_uav->GetGPUVirtualAddress() : 0;
+
+        auto record_blas_slice = [&](ID3D12GraphicsCommandList7* target_cmd, uint32_t pos_begin, uint32_t pos_end)
+        {
+            for (uint32_t pos = pos_begin; pos < pos_end; ++pos)
+            {
+                const uint32_t idx = allocated_indices[pos];
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build_desc = {};
+                build_desc.Inputs                           = d3d_inputs[idx];
+                build_desc.DestAccelerationStructureData    = items[idx].target->m_device_address;
+                build_desc.SourceAccelerationStructureData  = 0;
+                build_desc.ScratchAccelerationStructureData = item_scratch_va[idx];
+
+                const uint32_t slot = query_slots[idx];
+                if (slot != UINT32_MAX && size_uav_va != 0)
+                {
+                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC postbuild_desc = {};
+                    postbuild_desc.DestBuffer = size_uav_va + static_cast<uint64_t>(slot) * sizeof(uint64_t);
+                    postbuild_desc.InfoType   = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
+                    target_cmd->BuildRaytracingAccelerationStructure(&build_desc, 1, &postbuild_desc);
+                }
+                else
+                {
+                    target_cmd->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);
+                }
+            }
+        };
+
+        auto emit_wave_barrier_and_copies = [&](ID3D12GraphicsCommandList7* tail_cmd, vector<uint32_t>& wave_queries, bool uses_static_scratch, bool more_waves)
+        {
+            D3D12_GLOBAL_BARRIER global_barrier = {};
+            global_barrier.SyncBefore   = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+            global_barrier.SyncAfter    = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE
+                                        | D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE
+                                        | D3D12_BARRIER_SYNC_RAYTRACING
+                                        | D3D12_BARRIER_SYNC_COMPUTE_SHADING;
+            global_barrier.AccessBefore = D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE;
+            global_barrier.AccessAfter  = D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ
+                                        | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE;
+
+            D3D12_BUFFER_BARRIER buf_barriers[2] = {};
+            uint32_t buf_barrier_count           = 0;
+
+            if (!wave_queries.empty() && compaction::size_uav)
+            {
+                D3D12_BUFFER_BARRIER& b = buf_barriers[buf_barrier_count++];
+                b.SyncBefore   = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+                b.SyncAfter    = D3D12_BARRIER_SYNC_COPY;
+                b.AccessBefore = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+                b.AccessAfter  = D3D12_BARRIER_ACCESS_COPY_SOURCE;
+                b.pResource    = compaction::size_uav;
+                b.Size         = UINT64_MAX;
+            }
+
+            if (uses_static_scratch && s_blas_scratch_buffer)
+            {
+                D3D12_BUFFER_BARRIER& b = buf_barriers[buf_barrier_count++];
+                b.SyncBefore   = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+                b.SyncAfter    = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+                b.AccessBefore = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+                b.AccessAfter  = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+                b.pResource    = static_cast<ID3D12Resource*>(s_blas_scratch_buffer);
+                b.Size         = UINT64_MAX;
+            }
+
+            d3d12_barriers::Submit(tail_cmd, &global_barrier, 1, buf_barriers, buf_barrier_count, nullptr, 0, tail_cmd);
+
+            if (!wave_queries.empty() && compaction::size_uav && compaction::size_readback)
+            {
+                // coalesce contiguous query slots into minimal CopyBufferRegion calls
+                sort(wave_queries.begin(), wave_queries.end());
+                size_t q = 0;
+                while (q < wave_queries.size())
+                {
+                    const uint32_t run_start = wave_queries[q];
+                    uint32_t run_end         = run_start;
+                    while (q + 1 < wave_queries.size() && wave_queries[q + 1] == run_end + 1)
+                    {
+                        run_end = wave_queries[++q];
+                    }
+                    const uint64_t byte_offset = static_cast<uint64_t>(run_start) * sizeof(uint64_t);
+                    const uint64_t byte_size   = static_cast<uint64_t>(run_end - run_start + 1) * sizeof(uint64_t);
+                    tail_cmd->CopyBufferRegion(compaction::size_readback, byte_offset, compaction::size_uav, byte_offset, byte_size);
+                    ++q;
+                }
+
+                if (more_waves)
+                {
+                    D3D12_BUFFER_BARRIER reset_uav = {};
+                    reset_uav.SyncBefore   = D3D12_BARRIER_SYNC_COPY;
+                    reset_uav.SyncAfter    = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+                    reset_uav.AccessBefore = D3D12_BARRIER_ACCESS_COPY_SOURCE;
+                    reset_uav.AccessAfter  = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+                    reset_uav.pResource    = compaction::size_uav;
+                    reset_uav.Size         = UINT64_MAX;
+                    d3d12_barriers::Submit(tail_cmd, nullptr, 0, &reset_uav, 1, nullptr, 0, tail_cmd);
+                }
+            }
+        };
+
+        // phase 5: parallel worker command list recording + batch submission per wave
+        RHI_Queue* queue = cmd_list->GetQueue();
+        vector<uint32_t> wave_queries;
+        bool waited_on_uploads = false;
+
+        for (size_t wave_idx = 0; wave_idx < waves.size(); ++wave_idx)
+        {
+            const Wave& wave        = waves[wave_idx];
+            const uint32_t count    = wave.end - wave.begin;
+            const bool more_waves   = (wave_idx + 1) < waves.size();
+
+            wave_queries.clear();
+            wave_queries.reserve(count);
+            for (uint32_t pos = wave.begin; pos < wave.end; ++pos)
+            {
+                const uint32_t slot = query_slots[allocated_indices[pos]];
+                if (slot != UINT32_MAX)
+                {
+                    wave_queries.push_back(slot);
+                }
+            }
+
+            if (count >= 16 && queue && blas_workers::ensure(queue->GetType()))
+            {
+                blas_workers::QueueWorkers& w    = blas_workers::get_for_queue(queue->GetType());
+                blas_workers::QueueWorkers::RingSlot& ring = w.rings[w.ring_index];
+                if (ring.fence_wait_value > 0 && w.fence->GetCompletedValue() < ring.fence_wait_value)
+                {
+                    if (SUCCEEDED(w.fence->SetEventOnCompletion(ring.fence_wait_value, w.fence_event)))
+                    {
+                        WaitForSingleObject(w.fence_event, INFINITE);
+                    }
+                }
+
+                const uint32_t active_workers = min(w.worker_count, max(1u, count / 8u));
+                ThreadPool::ParallelLoop([&](uint32_t first_worker, uint32_t last_worker)
+                {
+                    for (uint32_t worker = first_worker; worker < last_worker; ++worker)
+                    {
+                        const uint32_t slice_begin = wave.begin + static_cast<uint32_t>(static_cast<uint64_t>(count) * worker / active_workers);
+                        const uint32_t slice_end   = wave.begin + static_cast<uint32_t>(static_cast<uint64_t>(count) * (worker + 1) / active_workers);
+
+                        ring.allocators[worker]->Reset();
+                        w.cmd_lists[worker]->Reset(ring.allocators[worker], nullptr);
+                        record_blas_slice(w.cmd_lists[worker], slice_begin, slice_end);
+                        w.cmd_lists[worker]->Close();
+                    }
+                }, active_workers);
+
+                ring.tail_allocator->Reset();
+                w.tail_cmd_list->Reset(ring.tail_allocator, nullptr);
+                emit_wave_barrier_and_copies(w.tail_cmd_list, wave_queries, wave.uses_static_scratch, more_waves);
+                w.tail_cmd_list->Close();
+
+                ID3D12CommandList* submit_lists[blas_workers::max_workers + 1] = {};
+                for (uint32_t worker = 0; worker < active_workers; ++worker)
+                {
+                    submit_lists[worker] = w.cmd_lists[worker];
+                }
+                submit_lists[active_workers] = w.tail_cmd_list;
+
+                const uint64_t signal_value = ++w.fence_value;
+                d3d12_queue::ExecuteCommandListsBatch(
+                    queue,
+                    submit_lists,
+                    active_workers + 1,
+                    waited_on_uploads ? nullptr : wait_timeline,
+                    waited_on_uploads ? 0 : wait_value,
+                    w.fence,
+                    signal_value
+                );
+                waited_on_uploads     = true;
+                ring.fence_wait_value = signal_value;
+                w.ring_index          = (w.ring_index + 1) % blas_workers::frame_rings;
+            }
+            else
+            {
+                record_blas_slice(cmd7, wave.begin, wave.end);
+                emit_wave_barrier_and_copies(cmd7, wave_queries, wave.uses_static_scratch, more_waves);
+            }
+        }
+
+        // phase 6: register all postbuild compaction queries under one lock
+        {
+            shared_ptr<const RHI_PendingWork> pending = RHI_CommandList::CapturePendingWork();
+            lock_guard<mutex> lock(compaction::sync_mutex);
+            for (uint32_t idx : allocated_indices)
+            {
+                if (query_slots[idx] != UINT32_MAX)
+                {
+                    RHI_AccelerationStructure* target = items[idx].target;
+                    target->m_compaction_query        = query_slots[idx];
+                    target->m_compaction_ready        = pending;
+                    s_compaction_pending.push_back(target);
+                }
+            }
         }
     }
 

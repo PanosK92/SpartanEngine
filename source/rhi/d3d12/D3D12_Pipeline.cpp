@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cstring>
 #include <cmath>
 #include <mutex>
+#include <shared_mutex>
 //===================================
 
 using namespace std;
@@ -53,8 +54,8 @@ namespace spartan
         return supported;
     }
 
-    // ID3D12PipelineLibrary load/store calls are serialized across parallel pipeline workers
-    static std::mutex g_pipeline_library_mutex;
+    // ID3D12PipelineLibrary allows concurrent loads; unique_lock serializes stores across parallel pipeline workers
+    static std::shared_mutex g_pipeline_library_mutex;
 
     static bool is_fast_pass_pso(const RHI_PipelineState& state)
     {
@@ -168,7 +169,7 @@ namespace spartan
         ID3D12PipelineLibrary* lib = allow_library ? static_cast<ID3D12PipelineLibrary*>(RHI_Device::GetPipelineCache()) : nullptr;
         if (lib && d3d12_pipeline_library::can_load())
         {
-            std::lock_guard<std::mutex> lock(g_pipeline_library_mutex);
+            std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
             HRESULT hr_load = lib->LoadComputePipeline(pso_name, &desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)));
             if (SUCCEEDED(hr_load))
             {
@@ -184,7 +185,7 @@ namespace spartan
         }
         else if (lib && resource)
         {
-            std::lock_guard<std::mutex> lock(g_pipeline_library_mutex);
+            std::unique_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
             lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource));
         }
         pipeline->SetRhiResource(resource);
@@ -416,7 +417,7 @@ namespace spartan
             Microsoft::WRL::ComPtr<ID3D12PipelineLibrary1> lib1;
             if (lib && SUCCEEDED(lib->QueryInterface(IID_PPV_ARGS(&lib1))) && d3d12_pipeline_library::can_load())
             {
-                std::lock_guard<std::mutex> lock(g_pipeline_library_mutex);
+                std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
                 if (SUCCEEDED(lib1->LoadPipeline(pso_name, &stream_desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)))))
                 {
                     pipeline->SetRhiResource(resource);
@@ -431,7 +432,7 @@ namespace spartan
             }
             else if (lib && resource)
             {
-                std::lock_guard<std::mutex> lock(g_pipeline_library_mutex);
+                std::unique_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
                 lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource));
             }
             pipeline->SetRhiResource(resource);
@@ -474,7 +475,7 @@ namespace spartan
             Microsoft::WRL::ComPtr<ID3D12PipelineLibrary1> lib1;
             if (lib && SUCCEEDED(lib->QueryInterface(IID_PPV_ARGS(&lib1))) && d3d12_pipeline_library::can_load())
             {
-                std::lock_guard<std::mutex> lock(g_pipeline_library_mutex);
+                std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
                 if (SUCCEEDED(lib1->LoadPipeline(pso_name, &stream_desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)))))
                 {
                     pipeline->SetRhiResource(resource);
@@ -489,7 +490,7 @@ namespace spartan
             }
             else if (lib && resource)
             {
-                std::lock_guard<std::mutex> lock(g_pipeline_library_mutex);
+                std::unique_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
                 lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource));
             }
             pipeline->SetRhiResource(resource);
@@ -503,7 +504,7 @@ namespace spartan
 
         if (lib && d3d12_pipeline_library::can_load())
         {
-            std::lock_guard<std::mutex> lock(g_pipeline_library_mutex);
+            std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
             HRESULT hr_load = lib->LoadGraphicsPipeline(pso_name, &desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)));
             if (SUCCEEDED(hr_load))
             {
@@ -519,7 +520,7 @@ namespace spartan
         }
         else if (lib && resource)
         {
-            std::lock_guard<std::mutex> lock(g_pipeline_library_mutex);
+            std::unique_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
             lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource));
         }
         pipeline->SetRhiResource(resource);

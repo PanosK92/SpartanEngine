@@ -1143,7 +1143,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             }
         }
 
-        if (material.has_texture_occlusion() || material.has_texture_roughness() || material.has_texture_metalness())
+        if ((material.has_texture_occlusion() || material.has_texture_roughness() || material.has_texture_metalness()) && get_material_texture_index(pass_get_material_index(), material_texture_index_packed) > 0u)
         {
             float4 packed = sample_texture(vertex, material_texture_index_packed);
             occlusion     = lerp(occlusion, packed.r, (float)material.has_texture_occlusion());
@@ -1714,7 +1714,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             material.has_texture_occlusion() ||
             material.has_texture_roughness() ||
             material.has_texture_metalness()
-        )
+        ) &&
+        get_material_texture_index(pass_get_material_index(), material_texture_index_packed) > 0u
     )
     {
         float4 packed = sample_texture(vertex, material_texture_index_packed);

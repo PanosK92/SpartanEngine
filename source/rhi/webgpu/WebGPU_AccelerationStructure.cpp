@@ -53,6 +53,14 @@ namespace spartan
     {
     }
 
+    void RHI_AccelerationStructure::BuildBottomLevelBatch(const vector<RHI_BlasBuildItem>& items, RHI_SyncPrimitive* wait_timeline, uint64_t wait_value)
+    {
+    }
+
+    void RHI_AccelerationStructure::BuildBottomLevelBatch(RHI_CommandList* cmd_list, const vector<RHI_BlasBuildItem>& items, RHI_SyncPrimitive* wait_timeline, uint64_t wait_value)
+    {
+    }
+
     void RHI_AccelerationStructure::RefitBottomLevel(const vector<RHI_AccelerationStructureGeometry>& geometries, const vector<uint32_t>& primitive_counts)
     {
     }
@@ -78,7 +86,7 @@ namespace spartan
     {
     }
 
-    bool RHI_AccelerationStructure::CompactBottomLevels()
+    bool RHI_AccelerationStructure::CompactBottomLevels(uint32_t max_copies)
     {
         return false;
     }

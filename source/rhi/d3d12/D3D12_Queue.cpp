@@ -351,4 +351,48 @@ namespace spartan
         // the swapchain implementation calls IDXGISwapChain3::Present from RHI_SwapChain::Present, so just pass through
         return true;
     }
+
+    namespace d3d12_queue
+    {
+        void ExecuteCommandListsBatch(
+            RHI_Queue* queue,
+            ID3D12CommandList* const* cmd_lists,
+            uint32_t count,
+            RHI_SyncPrimitive* wait_timeline,
+            uint64_t wait_value,
+            ID3D12Fence* signal_fence,
+            uint64_t signal_value
+        )
+        {
+            if (!queue || !cmd_lists || count == 0)
+            {
+                return;
+            }
+
+            lock_guard<mutex> lock(get_mutex(queue));
+            ID3D12CommandQueue* d3d12_queue = static_cast<ID3D12CommandQueue*>(RHI_Device::GetQueueRhiResource(queue->GetType()));
+            if (!d3d12_queue)
+            {
+                return;
+            }
+
+            if (wait_timeline && wait_timeline->GetRhiResource() && wait_value > 0)
+            {
+                d3d12_queue->Wait(static_cast<ID3D12Fence*>(wait_timeline->GetRhiResource()), wait_value);
+            }
+
+            const RHI_Work upload = RHI_CommandList::GetPendingUpload();
+            if (queue->GetType() != RHI_Queue_Type::Graphics && upload.timeline)
+            {
+                d3d12_queue->Wait(static_cast<ID3D12Fence*>(upload.timeline->GetRhiResource()), upload.value);
+            }
+
+            d3d12_queue->ExecuteCommandLists(count, cmd_lists);
+
+            if (signal_fence && signal_value > 0)
+            {
+                d3d12_queue->Signal(signal_fence, signal_value);
+            }
+        }
+    }
 }

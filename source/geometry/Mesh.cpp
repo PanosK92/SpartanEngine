@@ -2908,6 +2908,104 @@ namespace spartan
         }
     }
 
+    bool Mesh::PrepareBlasBuild(
+        uint32_t sub_mesh_index,
+        bool allow_update,
+        bool finest,
+        uint64_t vertex_buffer_address,
+        uint32_t vertex_stride,
+        uint64_t index_buffer_address,
+        RHI_BlasBuildItem& out_item,
+        bool& out_used_detail
+    )
+    {
+        out_used_detail = false;
+
+        if (!m_ready_for_blas.load(std::memory_order_acquire) || sub_mesh_index >= m_sub_meshes.size())
+        {
+            return false;
+        }
+
+        if (m_blas.size() != m_sub_meshes.size())
+        {
+            m_blas.resize(m_sub_meshes.size());
+        }
+
+        if (HasBlas(sub_mesh_index, finest && !allow_update))
+        {
+            return false;
+        }
+
+        if (m_blas[sub_mesh_index] && !m_blas[sub_mesh_index]->GetRhiResource())
+        {
+            return false;
+        }
+
+        if (!m_sub_meshes[sub_mesh_index].HasGeometry())
+        {
+            return false;
+        }
+
+        const bool use_detail = finest && !allow_update && NeedsReferenceGeometry(sub_mesh_index) &&
+            (sub_mesh_index >= m_reference_geometry.size() || !m_reference_geometry[sub_mesh_index].failed);
+        if (use_detail && !PrepareReferenceGeometry(sub_mesh_index))
+        {
+            return false;
+        }
+
+        const GeometryRange range = use_detail ? m_reference_geometry[sub_mesh_index].range : GetBlasRange(sub_mesh_index);
+        if (range.vertex_count == 0 || range.index_count == 0 || (range.index_count % 3) != 0)
+        {
+            SP_LOG_WARNING("Skipping degenerate sub-mesh blas: mesh=%s sub=%u verts=%u indices=%u", m_object_name.c_str(), sub_mesh_index, range.vertex_count, range.index_count);
+            return false;
+        }
+
+        const uint32_t global_vertex_offset = range.vertex_offset;
+        const uint32_t global_index_offset  = range.index_offset;
+        if (!GeometryBuffer::IsResident(global_vertex_offset + range.vertex_count, global_index_offset + range.index_count))
+        {
+            return false;
+        }
+
+        string blas_name = m_object_name + "_blas_" + to_string(sub_mesh_index);
+        m_blas[sub_mesh_index] = make_unique<RHI_AccelerationStructure>(RHI_AccelerationStructureType::Bottom, blas_name.c_str());
+
+        RHI_AccelerationStructureGeometry geo = {};
+        geo.transparent                       = false;
+        geo.vertex_format                     = RHI_Format::R32G32B32_Float;
+        geo.vertex_buffer_address             = vertex_buffer_address + static_cast<uint64_t>(global_vertex_offset) * vertex_stride;
+        geo.vertex_stride                     = vertex_stride;
+        geo.max_vertex                        = range.vertex_count - 1;
+        geo.index_format                      = RHI_Format::R32_Uint;
+        geo.index_buffer_address              = index_buffer_address + static_cast<uint64_t>(global_index_offset) * sizeof(uint32_t);
+
+        out_item.target          = m_blas[sub_mesh_index].get();
+        out_item.geometry        = geo;
+        out_item.primitive_count = range.index_count / 3;
+        out_item.allow_update    = allow_update;
+        out_used_detail          = use_detail;
+        return true;
+    }
+
+    void Mesh::FinalizeBlasBuild(uint32_t sub_mesh_index, bool used_detail)
+    {
+        if (sub_mesh_index >= m_blas.size() || !m_blas[sub_mesh_index])
+        {
+            return;
+        }
+
+        if (!m_blas[sub_mesh_index]->GetRhiResource())
+        {
+            m_blas[sub_mesh_index].reset();
+            return;
+        }
+
+        if (used_detail && sub_mesh_index < m_reference_geometry.size())
+        {
+            m_reference_geometry[sub_mesh_index].built = true;
+        }
+    }
+
     bool Mesh::IsGpuResident() const
     {
         return GeometryBuffer::IsResident(m_global_vertex_offset + m_global_vertex_capacity, m_global_index_offset + m_global_index_capacity);

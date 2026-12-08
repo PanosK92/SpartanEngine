@@ -199,10 +199,13 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     else if (mat.has_texture_roughness() || mat.has_texture_metalness())
     {
         uint packed_texture_index = get_material_texture_index(material_index, material_texture_index_packed);
-        float4 packed = material_textures[NonUniformResourceIndex(packed_texture_index)].SampleLevel(
-            GET_SAMPLER(sampler_bilinear_wrap), texcoord, ray_cone_mip(cone_lod, packed_texture_index));
-        roughness *= lerp(1.0f, packed.g, (float)mat.has_texture_roughness());
-        metallic  *= lerp(1.0f, packed.b, (float)mat.has_texture_metalness());
+        if (packed_texture_index > 0u)
+        {
+            float4 packed = material_textures[NonUniformResourceIndex(packed_texture_index)].SampleLevel(
+                GET_SAMPLER(sampler_bilinear_wrap), texcoord, ray_cone_mip(cone_lod, packed_texture_index));
+            roughness *= lerp(1.0f, packed.g, (float)mat.has_texture_roughness());
+            metallic  *= lerp(1.0f, packed.b, (float)mat.has_texture_metalness());
+        }
     }
 
     // evaluate the same emitter at the ray hit as at a primary raster hit

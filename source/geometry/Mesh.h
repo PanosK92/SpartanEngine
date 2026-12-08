@@ -27,6 +27,7 @@ namespace spartan
     class Entity;
     class RHI_Buffer;
     class RHI_AccelerationStructure;
+    struct RHI_BlasBuildItem;
     class RHI_CommandList;
     struct Skeleton;
 
@@ -208,6 +209,17 @@ namespace spartan
         // the global geometry buffer was emptied, upload again so the offsets point into the new one
         void ReuploadGpuBuffers();
         void BuildAccelerationStructure(uint32_t sub_mesh_index, bool allow_update = false, bool finest = false);
+        bool PrepareBlasBuild(
+            uint32_t sub_mesh_index,
+            bool allow_update,
+            bool finest,
+            uint64_t vertex_buffer_address,
+            uint32_t vertex_stride,
+            uint64_t index_buffer_address,
+            RHI_BlasBuildItem& out_item,
+            bool& out_used_detail
+        );
+        void FinalizeBlasBuild(uint32_t sub_mesh_index, bool used_detail);
         RHI_Buffer* GetIndexBuffer();
         RHI_Buffer* GetVertexBuffer();
 
