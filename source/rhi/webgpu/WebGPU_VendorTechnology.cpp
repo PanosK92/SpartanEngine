@@ -73,6 +73,11 @@ namespace spartan
         return 0.0f;
     }
 
+    bool RHI_VendorTechnology::DLSS_SanitizeRenderResolution(uint32_t& width, uint32_t& height, uint32_t output_width, uint32_t output_height)
+    {
+        return false;
+    }
+
     void RHI_VendorTechnology::XeSS_GenerateJitterSample(float* x, float* y)
     {
         *x = 0.0f;
@@ -85,12 +90,14 @@ namespace spartan
         *y = 0.0f;
     }
 
-    void RHI_VendorTechnology::XeSS_Dispatch(RHI_Texture* tex_color, RHI_Texture* tex_depth, RHI_Texture* tex_velocity, RHI_Texture* tex_output, RHI_Texture* tex_reactive)
+    bool RHI_VendorTechnology::XeSS_Dispatch(RHI_Texture* tex_color, RHI_Texture* tex_depth, RHI_Texture* tex_velocity, RHI_Texture* tex_output, RHI_Texture* tex_reactive)
     {
+        return false;
     }
 
-    void RHI_VendorTechnology::DLSS_Dispatch(RHI_Texture* tex_color, RHI_Texture* tex_depth, RHI_Texture* tex_velocity, RHI_Texture* tex_output, RHI_Texture* tex_bias)
+    bool RHI_VendorTechnology::DLSS_Dispatch(RHI_Texture* tex_color, RHI_Texture* tex_depth, RHI_Texture* tex_velocity, RHI_Texture* tex_output, RHI_Texture* tex_bias)
     {
+        return false;
     }
 
     // metalfx is apple only
@@ -106,7 +113,7 @@ namespace spartan
 
     bool RHI_VendorTechnology::NRD_Dispatch(
         Nrd_Preset preset, RHI_Texture* tex_mv, RHI_Texture* tex_normal_roughness, RHI_Texture* tex_view_z, RHI_Texture* tex_signal_in, RHI_Texture* tex_signal_out,
-        const Vector3* light_direction, uint32_t shadow_denoiser_index, uint32_t eye, RHI_Texture* tex_specular_in, RHI_Texture* tex_specular_out, bool checkerboard, RHI_Texture* tex_translucency)
+        const Vector3* light_direction, uint32_t shadow_denoiser_index, uint32_t eye, RHI_Texture* tex_specular_in, RHI_Texture* tex_specular_out, bool checkerboard, RHI_Texture* tex_translucency, uint32_t reference_samples)
     {
         // a copied checkerboard signal stays packed, the renderer expands it itself when this fails
         if (checkerboard)

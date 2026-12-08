@@ -659,56 +659,65 @@ namespace spartan
             RenderPass pass("aa_upscale");
             SP_PROFILE_CPU_START("upscale_dispatch");
 
-            bool fsr_dispatched = false;
+            bool upscaled = false;
             if (method == Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr)
             {
-                fsr_dispatched = RHI_VendorTechnology::FSR_Dispatch(tex_in, tex_depth, tex_velocity, tex_out,
+                upscaled = RHI_VendorTechnology::FSR_Dispatch(tex_in, tex_depth, tex_velocity, tex_out,
                     GetRenderTarget(Renderer_RenderTarget::dlss_reactivity));
-                if (!fsr_dispatched)
+                if (!upscaled)
                 {
                     method = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
                     cvar_antialiasing_upsampling.SetValue(static_cast<float>(method));
                     m_taau_reset_history = true;
                 }
             }
-
-            bool metalfx_dispatched = false;
-            if (method == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx)
+            else if (method == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx)
             {
-                metalfx_dispatched = RHI_VendorTechnology::MetalFx_Dispatch(tex_in, tex_depth, tex_velocity, tex_out);
-                if (!metalfx_dispatched)
+                upscaled = RHI_VendorTechnology::MetalFx_Dispatch(tex_in, tex_depth, tex_velocity, tex_out);
+                if (!upscaled)
                 {
                     method = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
                     cvar_antialiasing_upsampling.SetValue(static_cast<float>(method));
                     m_taau_reset_history = true;
                 }
-            }
-
-            if (fsr_dispatched || metalfx_dispatched)
-            {
-                // FSR or MetalFX already wrote the output above.
             }
             else if (!is_stereo && method == Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess)
             {
-                RHI_VendorTechnology::XeSS_Dispatch(
+                upscaled = RHI_VendorTechnology::XeSS_Dispatch(
                     tex_in,
                     tex_depth,
                     tex_velocity,
                     tex_out,
                     GetRenderTarget(Renderer_RenderTarget::dlss_reactivity)
                 );
+                if (!upscaled)
+                {
+                    method               = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
+                    m_taau_reset_history = true;
+                }
             }
             else if (!is_stereo && method == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss)
             {
-                RHI_VendorTechnology::DLSS_Dispatch(
+                upscaled = RHI_VendorTechnology::DLSS_Dispatch(
                     tex_in,
                     tex_depth,
                     tex_velocity,
                     tex_out,
                     GetRenderTarget(Renderer_RenderTarget::dlss_reactivity)
                 );
+                if (!upscaled)
+                {
+                    method               = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
+                    m_taau_reset_history = true;
+                }
             }
-            else if (method == Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau)
+
+            if (upscaled)
+            {
+                // Vendor upscaler already wrote the output above.
+            }
+            else if (method == Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau &&
+                     GetShader(Renderer_Shader::taau_c) && GetShader(Renderer_Shader::taau_c)->IsCompiled())
             {
                 RHI_Texture* tex_history = GetRenderTarget(Renderer_RenderTarget::taau_history);
 

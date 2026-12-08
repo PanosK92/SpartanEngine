@@ -466,7 +466,7 @@ PathSample trace_path_from_primary(PathSurface camera_hit, float3 view, float3 c
 
         bool ocean_medium = restir_medium_is_ocean(medium);
         RestirLightSample light = sample_direct_lighting_at_vertex(current, -dir, seed,
-            replay, depth, dielectric, eta, medium.slots.x == 0u || ocean_medium, restir_surface_transmission_tint(current));
+            replay, depth, dielectric, eta, medium.slots.x == 0u || ocean_medium, restir_surface_transmission_tint(current), incoming_delta && depth <= 3u);
         float3 ocean_sun_attenuation = 1.0f;
         if (ocean_medium && light.direction.y > 0.0f)
         {

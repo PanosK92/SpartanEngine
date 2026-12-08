@@ -497,6 +497,7 @@ namespace spartan
         rt_gi_probe_filter_c,
         rt_gi_integrate_c,
         rt_gi_temporal_c,
+        rt_gi_denoise_c,
 
         // restir path tracing gi
         restir_pt_ray_generation_r,

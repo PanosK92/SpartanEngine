@@ -104,8 +104,8 @@ float3 restir_primary_position(float2 uv)
     return get_position(tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), sample_uv, 0).r, render_uv_to_screen_uv(sample_uv));
 }
 
-static const float RESTIR_C_CAP_DEFAULT      = 20.0f;
-static const float RESTIR_C_CAP_DUPLICATED   = 1.0f;
+static const float RESTIR_C_CAP_DEFAULT      = 40.0f;
+static const float RESTIR_C_CAP_DUPLICATED   = 4.0f;
 
 // paired spatial reuse, lin 2026 3, three tileable self inverting gaussian pairing tables
 // sizes are near coprime so the tiling periods never align within a screen
@@ -114,7 +114,7 @@ static const uint RESTIR_PAIRING_SIZES[3] = { 254u, 230u, 210u };
 static const uint RESTIR_PAIRING_BASES[3] = { 0u, 64516u, 117416u };
 
 // Section 5: decorrelation intentionally introduces a small, localized bias.
-static const float RESTIR_DUPLICATION_ALPHA = 0.1f;
+static const float RESTIR_DUPLICATION_ALPHA = 0.35f;
 float get_restir_m_cap() { return RESTIR_C_CAP_DEFAULT; }
 // duplication is the fraction of the 17x17 window carrying this pixel's replay seed
 float get_restir_m_cap_decorrelated(float duplication)
@@ -2009,8 +2009,9 @@ uint emtri_pick_index(float u, uint count)
     return min(lo, count - 1u);
 }
 
-// power proportional light pick weight, lin 2022 6.1, all four light types are eligible
-float light_pick_weight(LightParameters l)
+// power proportional light pick weight with anchor proximity for local lights so distant island lights
+// do not starve local room lights; keeps a positive floor so importance sampling stays strictly unbiased
+float light_pick_weight_raw(LightParameters l)
 {
     if (l.intensity <= 0.0f)
         return 0.0f;
@@ -2025,12 +2026,14 @@ float light_pick_weight(LightParameters l)
     {
         return l.intensity * lum;
     }
+
+    float base_weight = 0.0f;
     if (is_area)
     {
         float emitter_area = max(l.area_width * l.area_height, 0.0001f);
-        return l.intensity * lum * emitter_area;
+        base_weight = l.intensity * lum * emitter_area;
     }
-    if (is_point || is_spot)
+    else if (is_point || is_spot)
     {
         // dirac local light, weight by intensity, luminance and cone fraction
         float cone_factor = 1.0f;
@@ -2039,21 +2042,71 @@ float light_pick_weight(LightParameters l)
             float cos_outer = cos(l.angle);
             cone_factor     = max(1.0f - cos_outer, 0.05f);
         }
-        return l.intensity * lum * cone_factor;
+        base_weight = l.intensity * lum * cone_factor;
     }
-    return 0.0f;
+    else
+    {
+        return 0.0f;
+    }
+
+    float3 d_anchor = l.position - buffer_frame.restir_emissive_anchor.xyz;
+    float  dist     = length(d_anchor);
+    float  reach    = max(l.range, 8.0f) + 16.0f;
+    float  excess   = max(dist - reach, 0.0f);
+    float  prox     = 1.0f / (1.0f + (dist * dist) * 0.0025f + (excess * excess) * 0.25f);
+    return base_weight * max(prox, 1e-4f);
+}
+
+// returns float2(local_total, directional_total)
+float2 compute_light_weight_totals()
+{
+    uint light_count = (uint)buffer_frame.restir_pt_light_count;
+    float local_total = 0.0f;
+    float dir_total   = 0.0f;
+    for (uint i = 0; i < light_count; i++)
+    {
+        LightParameters l = light_parameters[i];
+        float w = light_pick_weight_raw(l);
+        if ((l.flags & (1u << 0)) != 0)
+        {
+            dir_total += w;
+        }
+        else
+        {
+            local_total += w;
+        }
+    }
+    return float2(local_total, dir_total);
+}
+
+// balance directional sun share against nearby local lights so the sun never eats 95% of analytic tile slots indoors
+float restir_directional_weight_scale(float local_total, float dir_total)
+{
+    if (dir_total <= 0.0f || local_total <= 0.0f)
+    {
+        return 1.0f;
+    }
+    float dir_cap = max(local_total * 0.35f, 1.0f);
+    return dir_total > dir_cap ? (dir_cap / dir_total) : 1.0f;
+}
+
+float light_pick_weight_balanced(LightParameters l, float dir_scale)
+{
+    float w = light_pick_weight_raw(l);
+    return ((l.flags & (1u << 0)) != 0) ? (w * dir_scale) : w;
+}
+
+float light_pick_weight(LightParameters l)
+{
+    return light_pick_weight_raw(l);
 }
 
 // total nee pick weight, the loop is o(light_count)
 float compute_total_light_weight()
 {
-    uint light_count = (uint)buffer_frame.restir_pt_light_count;
-    float total = 0.0f;
-    for (uint i = 0; i < light_count; i++)
-    {
-        total += light_pick_weight(light_parameters[i]);
-    }
-    return total;
+    float2 totals = compute_light_weight_totals();
+    float dir_scale = restir_directional_weight_scale(totals.x, totals.y);
+    return totals.x + totals.y * dir_scale;
 }
 
 #include "restir_bsdf.hlsl"
@@ -2136,7 +2189,7 @@ PathSample restir_light_endpoint_descriptor(RestirLightSample light, float3 orig
 // Selection uses a separate RNG stream; prefix replay consumes only its seed.
 RestirLightSample sample_direct_lighting_at_vertex(
     PathSurface surface, float3 view_dir, inout uint seed, bool replay, uint vertex,
-    bool dielectric, float eta, bool allow_reflection, float3 transmission_tint)
+    bool dielectric, float eta, bool allow_reflection, float3 transmission_tint, bool split_override = false)
 {
     RestirLightSample result = (RestirLightSample)0;
     float offset_xi = random_float(seed);
@@ -2148,11 +2201,13 @@ RestirLightSample sample_direct_lighting_at_vertex(
     float3 shading_pos = restir_ray_origin(surface_pos, geometric_normal);
     uint candidate_count = restir_nee_candidate_count(vertex);
     uint tile_offset = 0u;
-    bool split_kinds = vertex == 1u;
-    RestirLightSample kind_best[3];
+    bool split_kinds = vertex == 1u || split_override;
+    // 0: environment, 1: emissive, 2: directional sun, 3: local analytic lights
+    RestirLightSample kind_best[4];
     kind_best[0] = (RestirLightSample)0;
     kind_best[1] = (RestirLightSample)0;
     kind_best[2] = (RestirLightSample)0;
+    kind_best[3] = (RestirLightSample)0;
     [loop] for (uint proposal = 0u; proposal < candidate_count; ++proposal)
     {
         RestirLightTileEntry entry = restir_light_tile_entry(offset_xi, proposal, candidate_count, tile_offset);
@@ -2289,15 +2344,16 @@ RestirLightSample sample_direct_lighting_at_vertex(
         if (!(weight > 0.0f) || !isfinite(weight)) continue;
         if (split_kinds)
         {
-            float weight_sum = kind_best[kind].weight_sum + weight;
+            uint bucket = (kind == RESTIR_LIGHT_KIND_ANALYTIC) ? (candidate.endpoint_sky ? 2u : 3u) : kind;
+            float weight_sum = kind_best[bucket].weight_sum + weight;
             if (u * weight_sum < weight)
             {
-                kind_best[kind] = candidate;
-                kind_best[kind].radiance_sum = contribution;
-                kind_best[kind].selected_target = target;
-                kind_best[kind].endpoint_valid = true;
+                kind_best[bucket] = candidate;
+                kind_best[bucket].radiance_sum = contribution;
+                kind_best[bucket].selected_target = target;
+                kind_best[bucket].endpoint_valid = true;
             }
-            kind_best[kind].weight_sum = weight_sum;
+            kind_best[bucket].weight_sum = weight_sum;
         }
         else
         {
@@ -2315,12 +2371,13 @@ RestirLightSample sample_direct_lighting_at_vertex(
 
     if (split_kinds)
     {
-        // Primary vertex tests visibility per light kind so occluded outdoor sky or
-        // distant emitters never starve visible indoor lights; then combines visible
-        // per-kind unbiased estimates via standard RIS.
+        // Primary vertex (and first surface seen through glass/mirrors) tests visibility per
+        // disjoint light bucket (env, emissive, directional sun, local lights) so occluded outdoor
+        // sun/sky never starve indoor local lights or inflate their RIS weights; combines visible
+        // per-bucket unbiased estimates via standard RIS.
         float3 total_radiance = 0.0f;
         float combined_vis_weight = 0.0f;
-        [unroll] for (uint k = 0u; k < 3u; ++k)
+        [unroll] for (uint k = 0u; k < 4u; ++k)
         {
             if (!kind_best[k].endpoint_valid || !(kind_best[k].selected_target > 0.0f))
             {

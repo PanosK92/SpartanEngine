@@ -30,8 +30,8 @@ static const uint  radiance_cache_probes    = 8;
 static const uint  radiance_cache_max_age   = 300;   // frames a cell survives without being written
 static const uint  radiance_cache_idle_age  = 32;    // frames unwritten before a cell may give its slot to a new one in a full table
 static const float radiance_cache_cell_near = 0.25f; // metres, cell size up to 12.5 m from the camera
-static const float radiance_cache_window    = 32.0f; // moving average length in samples
-static const float radiance_cache_trusted   = 8.0f;  // samples before a cell fully replaces the fallback
+static const float radiance_cache_window    = 63.0f; // moving average length in samples (6-bit packed max = 63)
+static const float radiance_cache_trusted   = 16.0f; // samples before a cell fully replaces the fallback
 
 uint radiance_cache_hash(uint x)
 {
@@ -162,9 +162,14 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
     float value_luminance = luminance(value);
     if (count >= radiance_cache_trusted)
     {
-        float limit = max(value_luminance * 16.0f, 1e-3f);
+        float limit = max(value_luminance * 12.0f, 1e-3f);
         float l     = luminance(radiance);
         radiance   *= l > limit ? limit / l : 1.0f;
+
+        float direct_luma  = luminance(lit);
+        float direct_limit = max(direct_luma * 8.0f, 0.25f);
+        float dl           = luminance(direct);
+        direct            *= dl > direct_limit ? direct_limit / dl : 1.0f;
     }
 
     count = min(count + 1.0f, radiance_cache_window);

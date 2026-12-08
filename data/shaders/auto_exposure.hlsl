@@ -41,11 +41,16 @@ void main_cs(uint group_index : SV_GroupIndex)
     }
 
     // build a center weighted histogram of log2 luminance in nits
-    uint texel_count = w * h;
+    // stride across full-res single-mip targets (e.g. path tracing history) so metering stays <= 128x128 samples
+    uint step_x      = max((w + metering_max_dimension - 1) / metering_max_dimension, 1u);
+    uint step_y      = max((h + metering_max_dimension - 1) / metering_max_dimension, 1u);
+    uint sample_w    = (w + step_x - 1) / step_x;
+    uint sample_h    = (h + step_y - 1) / step_y;
+    uint texel_count = sample_w * sample_h;
     for (uint i = group_index; i < texel_count; i += thread_count)
     {
-        uint x = i % w;
-        uint y = i / w;
+        uint x = (i % sample_w) * step_x;
+        uint y = (i / sample_w) * step_y;
 
         float3 color   = tex.Load(int3(x, y, mip)).rgb;
         float lum_nits = dot(radiometric_to_photometric(color), float3(0.2126f, 0.7152f, 0.0722f));

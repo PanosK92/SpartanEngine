@@ -521,6 +521,77 @@ namespace spartan
             return scale_min == numeric_limits<float>::max() ? 0.0f : scale_min;
         }
 
+        // snaps a requested render resolution into the nearest ngx-accepted mode range for this output
+        bool sanitize_render_resolution(uint32_t& width, uint32_t& height, uint32_t output_width, uint32_t output_height)
+        {
+            query_mode_ranges(output_width, output_height);
+
+            bool any_valid = false;
+            for (const mode_range_t& range : mode_ranges)
+            {
+                if (!range.valid)
+                {
+                    continue;
+                }
+                any_valid = true;
+                if (mode_accepts(range, width, height))
+                {
+                    return true;
+                }
+            }
+            if (!any_valid)
+            {
+                return false;
+            }
+
+            auto align_even_in_range = [](uint32_t value, uint32_t min_v, uint32_t max_v) -> uint32_t
+            {
+                if ((value & 1u) == 0u)
+                {
+                    return value;
+                }
+                if (value + 1u <= max_v)
+                {
+                    return value + 1u;
+                }
+                if (value > min_v)
+                {
+                    return value - 1u;
+                }
+                return value;
+            };
+
+            uint32_t best_w    = width;
+            uint32_t best_h    = height;
+            uint64_t best_dist = numeric_limits<uint64_t>::max();
+            for (const mode_range_t& range : mode_ranges)
+            {
+                if (!range.valid)
+                {
+                    continue;
+                }
+
+                uint32_t cand_w = (std::clamp)(width,  range.min_width,  range.max_width);
+                uint32_t cand_h = (std::clamp)(height, range.min_height, range.max_height);
+                cand_w = align_even_in_range(cand_w, range.min_width,  range.max_width);
+                cand_h = align_even_in_range(cand_h, range.min_height, range.max_height);
+
+                const uint64_t dx   = cand_w > width  ? cand_w - width  : width  - cand_w;
+                const uint64_t dy   = cand_h > height ? cand_h - height : height - cand_h;
+                const uint64_t dist = dx + dy;
+                if (dist < best_dist)
+                {
+                    best_dist = dist;
+                    best_w    = cand_w;
+                    best_h    = cand_h;
+                }
+            }
+
+            width  = best_w;
+            height = best_h;
+            return true;
+        }
+
         void feature_create(ID3D12GraphicsCommandList* cmd_list)
         {
             if (!sdk_ready || handle || create_failed || !cmd_list || common::resolution_render_max_width == 0)
@@ -697,7 +768,7 @@ namespace spartan
             }
             else if (preset == Nrd_Preset::Reference)
             {
-                denoisers[0] = { nrd_common::id_gi, nrd::Denoiser::REBLUR_DIFFUSE };
+                denoisers[0] = { nrd_common::id_gi, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR };
                 pool_name = "NRD_Reference";
             }
             else if (preset == Nrd_Preset::Shadows)
@@ -1122,6 +1193,15 @@ namespace spartan
     #endif
     }
 
+    bool RHI_VendorTechnology::DLSS_SanitizeRenderResolution(uint32_t& width, uint32_t& height, uint32_t output_width, uint32_t output_height)
+    {
+    #ifdef _WIN32
+        return dlss::sanitize_render_resolution(width, height, output_width, output_height);
+    #else
+        return false;
+    #endif
+    }
+
     void RHI_VendorTechnology::XeSS_GenerateJitterSample(float* x, float* y)
     {
     #ifdef _WIN32
@@ -1178,7 +1258,7 @@ namespace spartan
     #endif
     }
 
-    void RHI_VendorTechnology::XeSS_Dispatch(
+    bool RHI_VendorTechnology::XeSS_Dispatch(
         RHI_Texture* tex_color,
         RHI_Texture* tex_depth,
         RHI_Texture* tex_velocity,
@@ -1193,7 +1273,7 @@ namespace spartan
             intel::context_create();
             if (!intel::context)
             {
-                return;
+                return false;
             }
         }
 
@@ -1205,7 +1285,7 @@ namespace spartan
         );
         if (range.valid && (common::resolution_render_width < range.min_width || common::resolution_render_height < range.min_height))
         {
-            return;
+            return false;
         }
 
         // d3d12 xess wants non_pixel_shader_resource for inputs and unordered_access for output,
@@ -1258,6 +1338,9 @@ namespace spartan
 
         // xess binds its own descriptor heap when pDescriptorHeap is null, restore engine heaps/root sig state
         cmd_list->restore_after_external_pass();
+        return result == XESS_RESULT_SUCCESS;
+    #else
+        return false;
     #endif
     }
 
@@ -1308,7 +1391,7 @@ namespace spartan
     #endif
     }
 
-    void RHI_VendorTechnology::DLSS_Dispatch(
+    bool RHI_VendorTechnology::DLSS_Dispatch(
         RHI_Texture* tex_color,
         RHI_Texture* tex_depth,
         RHI_Texture* tex_velocity,
@@ -1320,14 +1403,14 @@ namespace spartan
     #ifdef _WIN32
         if (!dlss::sdk_ready || !cmd_list)
         {
-            return;
+            return false;
         }
 
         ID3D12GraphicsCommandList* d3d12_cmd_list = static_cast<ID3D12GraphicsCommandList*>(cmd_list->GetRhiResource());
         dlss::feature_create(d3d12_cmd_list);
         if (!dlss::handle)
         {
-            return;
+            return false;
         }
 
         cmd_list->EnsureComputeShaderResource(tex_color);
@@ -1396,7 +1479,7 @@ namespace spartan
             }
             cmd_list->AdoptUnorderedAccess(tex_output);
             cmd_list->restore_after_external_pass();
-            return;
+            return false;
         }
 
         cmd_list->AdoptComputeShaderResource(tex_color);
@@ -1408,6 +1491,9 @@ namespace spartan
         }
         cmd_list->AdoptUnorderedAccess(tex_output);
         cmd_list->restore_after_external_pass();
+        return true;
+    #else
+        return false;
     #endif
     }
 
@@ -1435,7 +1521,8 @@ namespace spartan
         RHI_Texture* tex_specular_in,
         RHI_Texture* tex_specular_out,
         bool checkerboard,
-        RHI_Texture* tex_translucency
+        RHI_Texture* tex_translucency,
+        uint32_t reference_samples
     )
     {
         RHI_CommandList* cmd_list = RHI_Device::Cmd();
@@ -1449,6 +1536,8 @@ namespace spartan
         {
             return false;
         }
+
+        const bool has_specular = preset == Nrd_Preset::Gi || preset == Nrd_Preset::Reference;
 
         nvidia::nrd_pool& pool          = nvidia::pool_for_preset(preset, eye);
         const RHI_Queue_Type queue_type = cmd_list->GetQueue()->GetType();
@@ -1467,7 +1556,7 @@ namespace spartan
         // prebuilt NRI_D3D12.lib emits legacy ResourceBarrier, so all inputs and outputs enter/exit through COMMON
         // to obey the D3D12 enhanced <-> legacy barrier interop spec
         const bool include_pixel_stage = static_cast<ID3D12GraphicsCommandList*>(cmd_list->GetRhiResource())->GetType() != D3D12_COMMAND_LIST_TYPE_COMPUTE;
-        if (preset == Nrd_Preset::Gi)
+        if (has_specular)
         {
             if (!tex_specular_in || !tex_specular_out)
                 return false;
@@ -1494,12 +1583,18 @@ namespace spartan
             pool.last_frame_index = engine_frame;
         }
 
-        const bool already_set   = pool.last_settings_frame == engine_frame;
-        const bool reset_history = nrd_common::resolve_history_reset(pool.reset_history || preset == Nrd_Preset::Reference, engine_frame, pool.last_settings_frame);
+        const bool already_set = pool.last_settings_frame == engine_frame;
+        const bool reset_history = preset == Nrd_Preset::Reference
+            ? pool.reset_history
+            : nrd_common::resolve_history_reset(pool.reset_history, engine_frame, pool.last_settings_frame);
+        if (preset == Nrd_Preset::Reference)
+        {
+            pool.last_settings_frame = engine_frame;
+        }
         pool.reset_history = false;
 
         // setcommonsettings once per pool per frame, nrd integration asserts frameindex advances by 1
-        if (!already_set || reset_history)
+        if (!already_set || reset_history || preset == Nrd_Preset::Reference)
         {
             const uint32_t rect_width = preset == Nrd_Preset::Gi
                 ? nrd_common::get_gi_rect_dimension(width, common::cb_frame->resolution_render.x, common::cb_frame->resolution_scale)
@@ -1507,7 +1602,7 @@ namespace spartan
             const uint32_t rect_height = preset == Nrd_Preset::Gi
                 ? nrd_common::get_gi_rect_dimension(height, common::cb_frame->resolution_render.y, common::cb_frame->resolution_scale)
                 : preset == Nrd_Preset::Reference ? height : RHI_Device::ScaleDimension(height, common::resolution_scale);
-            const bool has_prev        = pool.rect_width_prev != 0 && pool.rect_height_prev != 0 && !reset_history;
+            const bool has_prev        = pool.rect_width_prev != 0 && pool.rect_height_prev != 0 && !reset_history && preset != Nrd_Preset::Reference;
 
             nrd::CommonSettings common_settings = {};
             nrd_common::fill_common_settings(
@@ -1556,11 +1651,17 @@ namespace spartan
         }
         else if (preset == Nrd_Preset::Reference)
         {
-            nrd::ReblurSettings reblur = nrd_common::reference_settings();
-            if (pool.integration.SetDenoiserSettings(denoiser_id, &reblur) != nrd::Result::SUCCESS)
+            denoiser_id = nrd_common::id_gi;
+            nrd::RelaxSettings relax = {};
+            nrd_common::fill_preset_reference(relax, reference_samples);
+            if (pool.integration.SetDenoiserSettings(denoiser_id, &relax) != nrd::Result::SUCCESS)
+            {
                 return false;
+            }
             snapshot.SetResource(nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, nvidia::make_resource(tex_signal_in, false));
             snapshot.SetResource(nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, nvidia::make_resource(tex_signal_out, true));
+            snapshot.SetResource(nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST, nvidia::make_resource(tex_specular_in, false));
+            snapshot.SetResource(nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, nvidia::make_resource(tex_specular_out, true));
         }
         else if (preset == Nrd_Preset::Reflections)
         {
@@ -1611,7 +1712,7 @@ namespace spartan
         {
             cmd_list->AdoptComputeShaderResource(tex_translucency, include_pixel_stage);
         }
-        if (preset == Nrd_Preset::Gi)
+        if (has_specular)
         {
             cmd_list->AdoptComputeShaderResource(tex_specular_in, include_pixel_stage);
             cmd_list->AdoptUnorderedAccess(tex_specular_out);

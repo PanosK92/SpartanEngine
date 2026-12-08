@@ -78,16 +78,22 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         uint2 probe_px   = rt_gi_unpack_pixel(probe.screen_packed);
         int2  probe_tile = int2(probe_px / rt_gi_tile_size);
 
-        static const int2 k_neighbor_offsets[12] =
+        static const int2 k_neighbor_offsets[24] =
         {
+            // inner 3x3 ring
             int2(-1, -1), int2( 0, -1), int2( 1, -1),
             int2(-1,  0),               int2( 1,  0),
             int2(-1,  1), int2( 0,  1), int2( 1,  1),
-            int2( 0, -2), int2(-2,  0), int2( 2,  0), int2( 0,  2)
+            // outer 5x5 ring
+            int2(-2, -2), int2(-1, -2), int2( 0, -2), int2( 1, -2), int2( 2, -2),
+            int2(-2, -1),                                           int2( 2, -1),
+            int2(-2,  0),                                           int2( 2,  0),
+            int2(-2,  1),                                           int2( 2,  1),
+            int2(-2,  2), int2(-1,  2), int2( 0,  2), int2( 1,  2), int2( 2,  2)
         };
 
         [loop]
-        for (uint ni = 0u; ni < 12u; ni++)
+        for (uint ni = 0u; ni < 24u; ni++)
         {
             int2 nt = probe_tile + k_neighbor_offsets[ni];
             if (nt.x < 0 || nt.y < 0 || nt.x >= int(grid_w) || nt.y >= int(grid_h))
@@ -129,7 +135,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // reject neighbor rays that hit an occluder much closer than the reprojected distance
             float dist_ratio = min(n_dist, center_dist) / max(max(n_dist, center_dist), 0.05f);
             float w_occ      = smoothstep(0.35f, 0.85f, dist_ratio);
-            float w          = w_geom * lerp(0.15f, 1.0f, w_occ) * (ni >= 8u ? 0.65f : 1.0f);
+            float w_ring     = ni < 8u ? 1.0f : 0.55f;
+            float w          = w_geom * lerp(0.15f, 1.0f, w_occ) * w_ring;
 
             neighbor_rad_sum  += n_sample.rgb * w;
             neighbor_open_sum += (n_dist >= (rt_gi_max_trace_dist * 0.99f) ? 1.0f : 0.0f) * w;
@@ -143,7 +150,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float3 neighbor_avg = neighbor_rad_sum / neighbor_w_sum;
             float  avg_luma     = luminance(neighbor_avg);
             float  center_luma  = luminance(center_rad);
-            float  max_luma     = max(avg_luma * 3.5f + 0.25f, 1.0f);
+            float  max_luma     = max(avg_luma * 2.2f + 0.12f, 0.35f);
             if (center_luma > max_luma)
             {
                 center_rad *= max_luma / max(center_luma, FLT_MIN);

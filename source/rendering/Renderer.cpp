@@ -1367,22 +1367,40 @@ namespace spartan
             const float out_aspect = static_cast<float>(out_w) / static_cast<float>(out_h);
             const float in_aspect  = static_cast<float>(in_w) / static_cast<float>(in_h);
             const float scale      = static_cast<float>(in_w) / static_cast<float>(out_w);
-            // dlss ultra performance is 1/3, ngx rejects lower scales and mismatched aspects
-            const float min_scale      = 0.33f;
+            // dlss ultra performance minimum is exact 1/3 (ceil), ngx rejects lower sizes and mismatched aspects
+            const float min_scale      = 1.0f / 3.0f;
             const float max_scale      = 1.0f;
+            const uint32_t min_w       = max((out_w + 2u) / 3u, 64u);
+            const uint32_t min_h       = max((out_h + 2u) / 3u, 64u);
             const float aspect_epsilon = 0.01f;
-            const bool aspect_bad = abs(in_aspect / out_aspect - 1.0f) > aspect_epsilon;
-            const bool scale_bad  = scale < min_scale || scale > max_scale;
-            if (!aspect_bad && !scale_bad)
+            const bool aspect_bad      = abs(in_aspect / out_aspect - 1.0f) > aspect_epsilon;
+            const bool scale_bad       = in_w < min_w || in_h < min_h || in_w > out_w || in_h > out_h;
+
+            uint32_t new_w = in_w;
+            uint32_t new_h = in_h;
+            if (aspect_bad || scale_bad)
             {
-                return;
+                const float fitted_scale = clamp(scale, min_scale, max_scale);
+                new_w = static_cast<uint32_t>(static_cast<float>(out_w) * fitted_scale + 0.5f);
+                new_h = static_cast<uint32_t>(static_cast<float>(out_h) * fitted_scale + 0.5f);
+                new_w = clamp(new_w, min_w, out_w);
+                new_h = clamp(new_h, min_h, out_h);
+                // keep even alignment without dropping below min_w/min_h or exceeding output
+                if ((new_w & 1u) != 0u)
+                {
+                    new_w = (new_w + 1u <= out_w) ? (new_w + 1u) : (new_w > min_w ? new_w - 1u : new_w);
+                }
+                if ((new_h & 1u) != 0u)
+                {
+                    new_h = (new_h + 1u <= out_h) ? (new_h + 1u) : (new_h > min_h ? new_h - 1u : new_h);
+                }
             }
 
-            const float fitted_scale = clamp(scale, min_scale, max_scale);
-            uint32_t new_w = static_cast<uint32_t>(static_cast<float>(out_w) * fitted_scale + 0.5f);
-            uint32_t new_h = static_cast<uint32_t>(static_cast<float>(out_h) * fitted_scale + 0.5f);
-            new_w = max(new_w, 64u) & ~1u;
-            new_h = max(new_h, 64u) & ~1u;
+            if (mode == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss)
+            {
+                RHI_VendorTechnology::DLSS_SanitizeRenderResolution(new_w, new_h, out_w, out_h);
+            }
+
             if (new_w == in_w && new_h == in_h)
             {
                 return;
@@ -2260,14 +2278,19 @@ namespace spartan
             HaveMaterialsChangedThisFrame();
         // terrain rules and the grass material are packed into the material buffer without touching
         // a Material, so the material revision cannot see them
-        const bool bindless_changed = m_pass_state.bindless_materials_dirty;
-        const bool update_materials = GetFrameNumber() == 0 || secondary_changed || world_changed || bindless_changed;
+        const bool bindless_changed        = m_pass_state.bindless_materials_dirty;
+        const bool scene_materials_changed = GetFrameNumber() == 0 || world_changed || bindless_changed;
+        const bool update_materials        = scene_materials_changed || secondary_changed;
         if (!update_materials && !bindless_textures_dirty)
         {
             return;
         }
 
-        ++m_pass_state.path_tracing.scene_revision;
+        // Secondary views (Asset Viewer) and background texture mip residency swaps do not change the primary scene.
+        if (scene_materials_changed)
+        {
+            ++m_pass_state.path_tracing.scene_revision;
+        }
 
         // a secondary view's materials are not part of the primary's scene, so they never cost it its gi history
         // a texture residency swap is the same image at another mip count and leaves gi alone, texture
@@ -2316,7 +2339,10 @@ namespace spartan
         {
             m_pass_state.bindless_materials_dirty = false;
             uploaded_secondary_signature = secondary_signature;
-            materials_uploaded_this_frame = true;
+            if (scene_materials_changed)
+            {
+                materials_uploaded_this_frame = true;
+            }
             UpdateMaterials();
             material_values_to_upload.clear();
         }
@@ -2406,7 +2432,10 @@ namespace spartan
         }
         if (lights_changed)
         {
-            ++m_pass_state.path_tracing.scene_revision;
+            if (HavePathTracingLightsChanged())
+            {
+                ++m_pass_state.path_tracing.scene_revision;
+            }
             RHI_Device::UpdateBindlessLights(GetBuffer(Renderer_Buffer::LightParameters));
         }
         SP_PROFILE_CPU_END();
@@ -6501,6 +6530,16 @@ namespace spartan
         }
     }
 
+    namespace
+    {
+        Renderer::BlasStatus s_blas_status;
+    }
+
+    Renderer::BlasStatus Renderer::GetBlasStatus()
+    {
+        return s_blas_status;
+    }
+
     void Renderer::UpdateAccelerationStructures()
     {
         SP_PROFILE_CPU();
@@ -6508,11 +6547,13 @@ namespace spartan
         bool ray_tracing_enabled = IsPathTracingActive() || cvar_ray_traced_reflections.GetValueAs<bool>() || cvar_ray_traced_shadows.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>() || cvar_restir_pt.GetValueAs<bool>();
         if (!ray_tracing_enabled)
         {
+            s_blas_status = {};
             return;
         }
 
         if (!RHI_Device::Caps().ray_tracing || !RHI_Device::IsRecording())
         {
+            s_blas_status = {};
             SP_LOG_WARNING("Ray tracing or command list invalid, skipping update");
             return;
         }
@@ -6541,6 +6582,10 @@ namespace spartan
         bool blas_burst_done = true;
         bool blas_refit_done = false;
         bool blas_built_this_frame = false;
+        uint32_t frame_blas_built     = 0;
+        uint32_t frame_blas_refit     = 0;
+        uint32_t frame_blas_remaining = 0;
+        const uint32_t frame_blas_total = static_cast<uint32_t>(ray_tracing_renders.size());
         if (!ray_tracing_build_work.empty())
         {
             SP_PROFILE_CPU_START("rt_blas_update");
@@ -6557,7 +6602,7 @@ namespace spartan
             uint32_t attempts = 0;
             uint32_t blas_built     = 0;
             uint32_t blas_remaining = 0;
-            const uint32_t blas_total = static_cast<uint32_t>(ray_tracing_renders.size());
+            const uint32_t blas_total = frame_blas_total;
             for (Render* render : ray_tracing_build_work)
             {
                 const bool finest = needs_finest_blas(reference);
@@ -6590,6 +6635,7 @@ namespace spartan
                     render->RefitAccelerationStructure();
                     render->SetNeedsBlasRefit(false);
                     blas_refit_done = true;
+                    frame_blas_refit++;
                 }
             }
 
@@ -6599,6 +6645,8 @@ namespace spartan
                 blas_was_backlogged = true;
             }
 
+            frame_blas_built     = blas_built;
+            frame_blas_remaining = blas_remaining;
             blas_burst_done = (blas_remaining == 0);
             blas_built_this_frame = blas_built > 0;
 
@@ -6625,6 +6673,28 @@ namespace spartan
             SP_PROFILE_CPU_END();
         }
 
+        auto publish_blas_status = [&]()
+        {
+            const uint32_t compacting_pending = RHI_AccelerationStructure::GetCompactionPendingCount();
+            s_blas_status.built_this_frame    = frame_blas_built;
+            s_blas_status.refit_this_frame    = frame_blas_refit;
+            s_blas_status.remaining           = frame_blas_remaining;
+            s_blas_status.total               = frame_blas_total;
+            s_blas_status.compacting_pending  = compacting_pending;
+            if (frame_blas_built > 0 || frame_blas_remaining > 0)
+            {
+                const uint32_t pending_total = frame_blas_built + frame_blas_remaining;
+                s_blas_status.session_total  = max(s_blas_status.session_total, pending_total);
+                s_blas_status.session_built  = s_blas_status.session_total > frame_blas_remaining ? (s_blas_status.session_total - frame_blas_remaining) : 0u;
+            }
+            else if (compacting_pending == 0)
+            {
+                s_blas_status.session_built = 0;
+                s_blas_status.session_total = 0;
+            }
+            s_blas_status.active = frame_blas_built > 0 || frame_blas_remaining > 0 || compacting_pending > 0;
+        };
+
         // Wait for the initial resident set, but keep an existing scene current while
         // newly spawned geometry is budgeted in. Never retain invalidated BLAS references.
         Terrain* preparing_terrain = Terrain::FindActive();
@@ -6637,6 +6707,7 @@ namespace spartan
         }
         if ((!blas_burst_done && !m_tlas) || Spline::HasPendingRoadWork() || (preparing_terrain && preparing_terrain->IsGenerating()))
         {
+            publish_blas_status();
             m_pass_state.skip_rt_trace = true;
             return;
         }
@@ -6645,23 +6716,25 @@ namespace spartan
         RHI_CommandList::BeginMarker("blas_compact");
         const bool blas_compacted = RHI_AccelerationStructure::CompactBottomLevels();
         RHI_CommandList::EndMarker();
+        publish_blas_status();
 
         RHI_Buffer* geometry_info_buffer = GetBuffer(Renderer_Buffer::GeometryInfo);
         const size_t geometry_capacity   = geometry_info_buffer ? (geometry_info_buffer->GetObjectSize() / sizeof(Sb_GeometryInfo)) : 0;
 
         // static scenes keep a valid tlas, only rebuild when transforms, materials, or blas move
+        bool tlas_scene_changed = false;
         {
-            const bool structural_tlas_rebuild =
+            const bool tlas_non_compact_rebuild =
                 !m_tlas ||
                 ray_tracing_membership_dirty ||
-                ray_tracing_pending_blas ||
                 materials_uploaded_this_frame ||
                 blas_refit_done ||
-                blas_built_this_frame ||
-                blas_compacted;
+                blas_built_this_frame;
+            const bool structural_tlas_rebuild = tlas_non_compact_rebuild || blas_compacted;
             materials_uploaded_this_frame = false;
 
             bool needs_tlas_rebuild = structural_tlas_rebuild;
+            tlas_scene_changed      = tlas_non_compact_rebuild;
 
             // instanced renders are culled around the camera, a stale set is as good as a moved entity
             {
@@ -6669,7 +6742,9 @@ namespace spartan
                 SP_PROFILE_CPU_START("rt_instanced_cache");
                 // Both lists follow the same stable render order. Identity checks
                 // invalidate shifted slots after membership changes or entity reuse.
-                needs_tlas_rebuild |= instanced_tlas_caches.size() != ray_tracing_instanced_renders.size();
+                const bool instanced_count_changed = instanced_tlas_caches.size() != ray_tracing_instanced_renders.size();
+                needs_tlas_rebuild |= instanced_count_changed;
+                tlas_scene_changed |= instanced_count_changed;
                 instanced_tlas_caches.resize(ray_tracing_instanced_renders.size());
                 static vector<InstancedTlasGroupWork> group_work;
                 static vector<pair<float, const Render::InstanceBoundsGroup*>> candidate_groups;
@@ -6683,7 +6758,9 @@ namespace spartan
                     Material* material = render->GetMaterial();
                     if (!material || render->GetAccelerationStructureDeviceAddress() == 0)
                     {
-                        needs_tlas_rebuild |= !cache.instances.empty();
+                        const bool cleared = !cache.instances.empty();
+                        needs_tlas_rebuild |= cleared;
+                        tlas_scene_changed |= cleared;
                         cache = {};
                         continue;
                     }
@@ -6693,6 +6770,7 @@ namespace spartan
                         continue;
                     }
                     needs_tlas_rebuild = true;
+                    tlas_scene_changed = true;
 
                     const float cull_radius    = cache.cull_radius + cull_margin;
                     const float cull_radius_sq = cull_radius * cull_radius;
@@ -6788,6 +6866,7 @@ namespace spartan
                         cache.transform_revision != entity->GetTransformRevision())
                     {
                         needs_tlas_rebuild = true;
+                        tlas_scene_changed = true;
                         break;
                     }
                 }
@@ -7155,7 +7234,10 @@ namespace spartan
                 SP_PROFILE_CPU_END();
                 SP_PROFILE_CPU_START("rt_tlas_build");
                 m_tlas->BuildTopLevel(instances);
-                ++m_pass_state.path_tracing.scene_revision;
+                if (tlas_scene_changed)
+                {
+                    ++m_pass_state.path_tracing.scene_revision;
+                }
 
                 // this is a full overwrite of the table, not a ring push, and the hit shaders read it at
                 // the offset it was bound with. without the rewind every rebuild walked the offset one
@@ -7859,7 +7941,7 @@ namespace spartan
         const Vector3 wind               = World::GetWind();
         const Vector2 cloud_seed_offset  = World::GetCloudSeedOffset();
         const double expected_time       = m_pass_state.cloud_environment.time + static_cast<double>(Renderer::view().frame.delta_time);
-        const bool time_discontinuous    = !m_pass_state.sky.first_frame && abs(Renderer::view().frame.time - expected_time) > 0.25;
+        const bool time_discontinuous    = !m_pass_state.sky.first_frame && !IsPathTracingActive() && abs(Renderer::view().frame.time - expected_time) > 0.25;
         const bool camera_teleported     = (Renderer::view().frame.camera_position - Renderer::view().frame.camera_position_previous).LengthSquared() > 250000.0f;
         // Normal daylight/weather animation is handled by the rolling panorama
         // and scheduled LUT updates. Exact rotation comparisons (and absolute
@@ -8388,10 +8470,13 @@ namespace spartan
 
     void Renderer::ResetPathTracing()
     {
-        m_pass_state.path_tracing.samples = 0;
-        m_pass_state.path_tracing.phase = 0;
-        m_pass_state.path_tracing.denoiser.preview_valid = false;
+        m_pass_state.path_tracing.samples                  = 0;
+        m_pass_state.path_tracing.phase                    = 0;
+        m_pass_state.path_tracing.slow_frames              = 0;
+        m_pass_state.path_tracing.denoiser.samples         = 0;
+        m_pass_state.path_tracing.denoiser.guides_valid    = false;
         m_pass_state.path_tracing.denoiser.complete_guides = false;
+        m_pass_state.path_tracing.denoiser.preview_valid   = false;
     }
 
     void Renderer::Pass_PathTracing(bool sky_changed)
@@ -8411,6 +8496,7 @@ namespace spartan
             history.accumulation->GetHeight() != output->GetHeight())
         {
             history.denoiser = {};
+            history.stride   = 1;
             history.accumulation = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,
                 output->GetWidth(), output->GetHeight(), 1, 1, RHI_Format::R32G32B32A32_Float,
                 RHI_Texture_Srv | RHI_Texture_Uav, "path_tracing_history");
@@ -8420,9 +8506,24 @@ namespace spartan
         const uint32_t bounces = static_cast<uint32_t>(std::isfinite(requested_bounces) ? std::clamp(requested_bounces, 1.0f, 32.0f) : 8.0f);
         const Matrix& camera = view().frame.view_projection_unjittered;
         const bool subsurface = cvar_subsurface_scattering.GetValueAs<bool>();
-        if (history.camera != camera || history.accumulated_revision != history.scene_revision ||
+        auto matrices_close = [](const Matrix& a, const Matrix& b) -> bool
+        {
+            const float* ea = a.Data();
+            const float* eb = b.Data();
+            for (uint32_t i = 0; i < 16; ++i)
+            {
+                if (abs(ea[i] - eb[i]) > 1e-6f)
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (!matrices_close(history.camera, camera) || history.accumulated_revision != history.scene_revision ||
             history.shader_hash != shader->GetHash() || history.bounces != bounces || history.subsurface != subsurface || sky_changed)
+        {
             ResetPathTracing();
+        }
         history.camera = camera;
         history.accumulated_revision = history.scene_revision;
         history.shader_hash = shader->GetHash();
@@ -8432,37 +8533,45 @@ namespace spartan
         auto& denoiser = history.denoiser;
         RHI_Shader* guided_shader = GetShader(Renderer_Shader::path_tracing_guided_c);
         RHI_Shader* resolve_shader = GetShader(Renderer_Shader::path_tracing_nrd_resolve_c);
-        RHI_Shader* diffuse_shader = GetShader(Renderer_Shader::path_tracing_diffuse_c);
-        bool track_diffuse = false;
+        constexpr uint32_t denoise_converged_samples = 512;
+        bool guided = false;
 #ifdef _WIN32
-        track_diffuse = has_scene && diffuse_shader && diffuse_shader->IsCompiled();
-#endif
-        const bool guided = track_diffuse && cvar_path_tracing_denoise.GetValueAs<bool>() &&
+        guided = has_scene && cvar_path_tracing_denoise.GetValueAs<bool>() &&
             guided_shader && guided_shader->IsCompiled() && resolve_shader && resolve_shader->IsCompiled();
+#endif
+        const bool use_denoiser = guided && denoiser.samples < denoise_converged_samples;
         auto texture = [&](RHI_Format format, const char* name, uint32_t flags = 0)
         {
             return make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, output->GetWidth(), output->GetHeight(),
                 1, 1, format, RHI_Texture_Srv | RHI_Texture_Uav | flags, name);
         };
-        // Retain the diffuse share of all camera samples so switching NRD on late filters the accumulated image.
-        if (track_diffuse && !denoiser.diffuse)
-        {
-            denoiser.diffuse = texture(RHI_Format::R32G32B32A32_Float, "reference_diffuse_history", RHI_Texture_ClearBlit);
-            RHI_CommandList::ClearTexture(denoiser.diffuse.get(), Color(0, 0, 0, 0));
-        }
         if (!guided)
         {
-            denoiser.preview_valid = false;
+            denoiser.samples         = 0;
+            denoiser.guides_valid    = false;
             denoiser.complete_guides = false;
+            denoiser.preview_valid   = false;
+        }
+        else if (!use_denoiser)
+        {
+            // Fully converged to the unbiased raw path-traced mean; skip NRD completely.
+            denoiser.preview_valid = false;
         }
         else if (!denoiser.preview)
         {
-            denoiser.motion  = texture(RHI_Format::R16G16_Float, "reference_nrd_motion", RHI_Texture_ClearBlit);
-            denoiser.normal  = texture(RHI_Format::R10G10B10A2_Unorm, "reference_nrd_normal");
-            denoiser.depth   = texture(RHI_Format::R32_Float, "reference_nrd_viewz");
-            denoiser.input   = texture(RHI_Format::R16G16B16A16_Float, "reference_nrd_input");
-            denoiser.output  = texture(RHI_Format::R16G16B16A16_Float, "reference_nrd_output");
-            denoiser.preview = texture(RHI_Format::R16G16B16A16_Float, "reference_nrd_preview");
+            denoiser.motion      = texture(RHI_Format::R16G16_Float, "reference_nrd_motion", RHI_Texture_ClearBlit);
+            denoiser.normal      = texture(RHI_Format::R10G10B10A2_Unorm, "reference_nrd_normal");
+            denoiser.depth       = texture(RHI_Format::R32_Float, "reference_nrd_viewz");
+            denoiser.diffuse     = texture(RHI_Format::R32G32B32A32_Float, "reference_diffuse_history");
+            denoiser.specular    = texture(RHI_Format::R32G32B32A32_Float, "reference_specular_history");
+            denoiser.emission    = texture(RHI_Format::R16G16B16A16_Float, "reference_emission_history");
+            denoiser.diff_factor = texture(RHI_Format::R16G16B16A16_Float, "reference_diffuse_factor");
+            denoiser.spec_factor = texture(RHI_Format::R16G16B16A16_Float, "reference_specular_factor");
+            denoiser.input       = texture(RHI_Format::R16G16B16A16_Float, "reference_nrd_input");
+            denoiser.output      = texture(RHI_Format::R16G16B16A16_Float, "reference_nrd_output");
+            denoiser.spec_input  = texture(RHI_Format::R16G16B16A16_Float, "reference_nrd_spec_input");
+            denoiser.spec_output = texture(RHI_Format::R16G16B16A16_Float, "reference_nrd_spec_output");
+            denoiser.preview     = texture(RHI_Format::R16G16B16A16_Float, "reference_nrd_preview");
             // Motion is zero in a static accumulation. A camera or scene edit starts a new sweep.
             RHI_CommandList::ClearTexture(denoiser.motion.get(), Color::standard_black);
         }
@@ -8470,29 +8579,56 @@ namespace spartan
         // Stop before the sample count loses integer precision in the FP32 running mean.
         if (history.samples < (1u << 24))
         {
-            // One pixel per block per frame. Keep the number of camera paths bounded even at 4K.
-            uint32_t stride = 1;
+            // Adapt spatial stride between sweeps so fast GPUs trace 1 full spp per frame (stride 1)
+            // while heavy scenes or slower GPUs stay responsive without hitting TDR.
+            if (history.phase == 0)
+            {
+                if (history.samples >= 2)
+                {
+                    const float frame_ms = static_cast<float>(Timer::GetDeltaTimeRealMs());
+                    if (frame_ms > 45.0f)
+                    {
+                        if (++history.slow_frames >= 3)
+                        {
+                            history.stride      = min(history.stride + 1u, 8u);
+                            history.slow_frames = 0;
+                        }
+                    }
+                    else
+                    {
+                        history.slow_frames = 0;
+                        if (frame_ms < 22.0f && history.stride > 1u)
+                        {
+                            --history.stride;
+                        }
+                    }
+                }
+                history.stride = clamp(history.stride, 1u, 8u);
+            }
+            const uint32_t stride = history.stride;
             auto blocks = [&](uint32_t pixels) { return (pixels + stride - 1) / stride; };
-            while (static_cast<uint64_t>(blocks(output->GetWidth())) * blocks(output->GetHeight()) > 65536)
-                ++stride;
 
             bool traced = false;
             {
-                RenderPass pass("path_tracing", guided ? guided_shader : track_diffuse ? diffuse_shader : shader);
-                if (track_diffuse)
+                RenderPass pass("path_tracing", use_denoiser ? guided_shader : shader);
+                if (use_denoiser)
                 {
-                    pass.Bind("pt_diffuse_history", denoiser.diffuse.get());
-                }
-                if (guided)
-                {
-                    pass.Set(pass_path_tracing::write_guides, !denoiser.preview_valid);
-                    if (history.phase == 0)
+                    const bool write_guides = !denoiser.guides_valid;
+                    pass.Set(pass_path_tracing::write_guides, write_guides);
+                    pass.Set(pass_path_tracing::denoiser_samples, denoiser.samples);
+                    if (history.phase == 0 && write_guides)
                     {
                         denoiser.complete_guides = true;
                     }
+                    pass.Bind("pt_diffuse_history", denoiser.diffuse.get());
+                    pass.Bind("pt_specular_history", denoiser.specular.get());
+                    pass.Bind("pt_diffuse_factor", denoiser.diff_factor.get());
+                    pass.Bind("pt_specular_factor", denoiser.spec_factor.get());
+                    pass.Bind("pt_emission_history", denoiser.emission.get());
                     pass.Bind(Renderer_BindingsUav::tex2, denoiser.normal.get());
                     pass.Bind(Renderer_BindingsUav::tex3, denoiser.depth.get());
                     pass.Bind(Renderer_BindingsUav::tex4, denoiser.input.get());
+                    pass.Bind(Renderer_BindingsUav::tex5, denoiser.spec_input.get());
                 }
                 if (has_scene)
                 {
@@ -8518,22 +8654,48 @@ namespace spartan
             {
                 history.phase = 0;
                 ++history.samples;
-                if (guided && denoiser.complete_guides)
+                if (use_denoiser)
                 {
-                    RenderPass pass("reference_nrd");
-                    denoiser.preview_valid = RHI_VendorTechnology::NRD_Dispatch(Nrd_Preset::Reference, denoiser.motion.get(),
-                        denoiser.normal.get(), denoiser.depth.get(), denoiser.input.get(), denoiser.output.get());
-                    if (denoiser.preview_valid)
+                    ++denoiser.samples;
+                    if (denoiser.complete_guides)
                     {
-                        pass.Shader(resolve_shader);
-                        pass.Bind(Renderer_BindingsSrv::tex,  target);
-                        pass.Bind(Renderer_BindingsSrv::tex2, denoiser.depth.get());
-                        pass.Bind(Renderer_BindingsSrv::tex3, denoiser.output.get());
-                        pass.Bind(Renderer_BindingsSrv::tex4, denoiser.diffuse.get());
-                        pass.Bind(Renderer_BindingsUav::tex,  denoiser.preview.get());
-                        pass.Set(pass_path_tracing::samples, history.samples);
-                        pass.Dispatch(denoiser.preview.get());
-                        denoiser.preview_valid = pass.Ready();
+                        denoiser.guides_valid = true;
+                    }
+                    const bool run_nrd = denoiser.guides_valid && (denoiser.samples <= 32 || (denoiser.samples % 4) == 0);
+                    if (run_nrd)
+                    {
+                        RenderPass pass("reference_nrd");
+                        denoiser.preview_valid = RHI_VendorTechnology::NRD_Dispatch(
+                            Nrd_Preset::Reference,
+                            denoiser.motion.get(),
+                            denoiser.normal.get(),
+                            denoiser.depth.get(),
+                            denoiser.input.get(),
+                            denoiser.output.get(),
+                            nullptr,
+                            0,
+                            0,
+                            denoiser.spec_input.get(),
+                            denoiser.spec_output.get(),
+                            false,
+                            nullptr,
+                            denoiser.samples
+                        );
+                        if (denoiser.preview_valid)
+                        {
+                            pass.Shader(resolve_shader);
+                            pass.Bind(Renderer_BindingsSrv::tex,  target);
+                            pass.Bind(Renderer_BindingsSrv::tex2, denoiser.depth.get());
+                            pass.Bind(Renderer_BindingsSrv::tex3, denoiser.output.get());
+                            pass.Bind(Renderer_BindingsSrv::tex4, denoiser.spec_output.get());
+                            pass.Bind(Renderer_BindingsSrv::tex5, denoiser.diff_factor.get());
+                            pass.Bind(Renderer_BindingsSrv::tex6, denoiser.spec_factor.get());
+                            pass.Bind("pt_emission_srv", denoiser.emission.get());
+                            pass.Bind(Renderer_BindingsUav::tex,  denoiser.preview.get());
+                            pass.Set(pass_path_tracing::denoiser_samples, denoiser.samples);
+                            pass.Dispatch(denoiser.preview.get());
+                            denoiser.preview_valid = pass.Ready();
+                        }
                     }
                 }
             }
@@ -8648,12 +8810,11 @@ namespace spartan
         }
 
         RHI_Texture* rt_output = GetRenderTarget(Renderer_RenderTarget::frame_output);
-        // Refresh the entire panorama on entering reference mode or editing the scene.
-        // A single rolling sky update would only replace one sixteenth of the previous environment.
-        if (IsPathTracingActive() && (!m_pass_state.path_tracing.accumulation ||
-            m_pass_state.path_tracing.accumulated_revision != m_pass_state.path_tracing.scene_revision ||
-            view().frame.camera_position != view().frame.camera_position_previous))
+        // Refresh the panorama once when entering reference mode; subsequent sky/sun changes are detected by UpdateSkysphereConvergenceState().
+        if (IsPathTracingActive() && !m_pass_state.path_tracing.accumulation)
+        {
             m_pass_state.sky.first_frame = true;
+        }
         const bool update_skysphere =
             secondary_render_root_active
                 ? false

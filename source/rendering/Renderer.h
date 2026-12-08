@@ -281,6 +281,7 @@ namespace spartan
         void ResetSceneChanges();
         bool HaveMaterialsChangedThisFrame();
         bool HaveLightsChanged();
+        bool HavePathTracingLightsChanged();
         uint64_t GetFrameNumber();
         RHI_Api_Type GetRhiApiType();
         bool Screenshot();
@@ -595,6 +596,20 @@ namespace spartan
         void SetCommonTextures(uint32_t eye_layer = rhi_all_mips, bool bind_ssao = true);
         void DestroyResources();
         void UpdateShadowAtlas();
+
+        // live ray-tracing blas update progress for the on-screen osd
+        struct BlasStatus
+        {
+            uint32_t built_this_frame   = 0;
+            uint32_t refit_this_frame   = 0;
+            uint32_t remaining          = 0;
+            uint32_t total              = 0;
+            uint32_t compacting_pending = 0;
+            uint32_t session_built      = 0;
+            uint32_t session_total      = 0;
+            bool active                 = false;
+        };
+        BlasStatus GetBlasStatus();
 
         // tick helpers
         void TickRecreateOptionalRenderTargetsIfNeeded();

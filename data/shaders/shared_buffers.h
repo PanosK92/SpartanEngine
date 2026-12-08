@@ -548,6 +548,7 @@ namespace pass_path_tracing
     static const SHARED_UINT stride = 2;
     static const SHARED_UINT phase = 3;
     static const SHARED_UINT write_guides = 4;
+    static const SHARED_UINT denoiser_samples = 5;
 }
 
 namespace pass_restir_temporal

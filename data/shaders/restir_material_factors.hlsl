@@ -80,9 +80,16 @@ void restir_nrd_material_factors_full(float2 uv, float3 albedo, float metallic, 
         float max_spec = max(total_specular.r, max(total_specular.g, total_specular.b));
         total_specular = max(total_specular, max_spec * (0.5f * clearcoat));
         float coat_weight = get_rt_reflection_coat(clearcoat, metallic);
-        // Match hybrid reflection NRD sharpness on smooth clearcoat surfaces.
+        // Clearcoat car paint combines a sharp coat with a broader rough/flaked base lobe inside
+        // NRD's single specular channel. Collapsing nrd_roughness all the way to coat_nrd_r causes
+        // NRD to skip prepass/A-Trous filtering on the noisy base coat.
         float coat_nrd_r = min(sqrt(coat_alpha), sqrt(ggx_alpha_from_roughness(mat.clearcoat_roughness)));
-        nrd_roughness = lerp(nrd_roughness, coat_nrd_r, coat_weight);
+        float base_nrd_r = nrd_roughness;
+        nrd_roughness = lerp(base_nrd_r, coat_nrd_r, coat_weight * 0.5f);
+        if (mat.flake_strength > 0.0f)
+        {
+            nrd_roughness = max(nrd_roughness, 0.20f);
+        }
         specular = max(0.01f, total_specular);
     }
     else

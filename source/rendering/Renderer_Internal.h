@@ -170,9 +170,11 @@ namespace spartan
                 std::shared_ptr<RHI_Texture> accumulation;
                 struct Denoiser
                 {
-                    std::shared_ptr<RHI_Texture> motion, normal, depth, diffuse, input, output, preview;
+                    std::shared_ptr<RHI_Texture> motion, normal, depth, diffuse, specular, emission, diff_factor, spec_factor, input, output, spec_input, spec_output, preview;
+                    uint32_t samples     = 0;
+                    bool guides_valid    = false;
                     bool complete_guides = false;
-                    bool preview_valid = false;
+                    bool preview_valid   = false;
                 } denoiser;
                 math::Matrix camera;
                 uint64_t scene_revision = 0;
@@ -181,6 +183,8 @@ namespace spartan
                 uint32_t samples = 0;
                 uint32_t bounces = 0;
                 uint32_t phase = 0;
+                uint32_t stride = 1;
+                uint32_t slow_frames = 0;
                 bool subsurface = false;
             } path_tracing;
 

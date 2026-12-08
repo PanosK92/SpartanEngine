@@ -75,7 +75,8 @@ namespace spartan
         // changed so the tlas has to be rebuilt against the new addresses
         static bool CompactBottomLevels();
         static void DestroyCompactionResources();
-        static uint64_t GetBottomLevelBytes() { return s_blas_bytes; }
+        static uint64_t GetBottomLevelBytes()         { return s_blas_bytes; }
+        static uint32_t GetCompactionPendingCount()   { return static_cast<uint32_t>(s_compaction_pending.size()); }
 
     private:
         void Destroy();

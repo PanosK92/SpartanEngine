@@ -1776,6 +1776,7 @@ namespace spartan
             { Renderer_Shader::rt_gi_probe_filter_c,                  RHI_Shader_Type::Compute,       "rt_gi_probe_filter.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_integrate_c,                     RHI_Shader_Type::Compute,       "rt_gi_integrate.hlsl",                 RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_temporal_c,                      RHI_Shader_Type::Compute,       "rt_gi_temporal.hlsl",                  RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::rt_gi_denoise_c,                       RHI_Shader_Type::Compute,       "rt_gi_denoise.hlsl",                   RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_ray_generation_r,            RHI_Shader_Type::RayGeneration, "restir_pt.hlsl",                       RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_ray_miss_r,                  RHI_Shader_Type::RayMiss,       "restir_pt.hlsl",                       RHI_Vertex_Type::Max, "MAIN_MISS",                   true,  true },
             { Renderer_Shader::restir_pt_ray_hit_r,                   RHI_Shader_Type::RayHit,        "restir_pt.hlsl",                       RHI_Vertex_Type::Max, "MAIN_HIT",                    true,  true },

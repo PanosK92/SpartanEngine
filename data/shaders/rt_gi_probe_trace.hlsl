@@ -182,7 +182,7 @@ bool rt_gi_screen_trace(float3 origin, float3 probe_normal, float3 dir, float ca
             return false;
 
         // compress extreme specular glints and thin emissives so one lucky ray does not firefly a probe
-        out_radiance = rt_gi_compress_radiance(max(lit, 0.0f), 8.0f, 16.0f);
+        out_radiance = rt_gi_compress_radiance(max(lit, 0.0f), 4.0f, 8.0f);
         out_dist     = hit_len;
         return true;
     }
@@ -221,16 +221,18 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         return;
     }
 
-    // world-space octahedral ray direction with spatially-stratified 8-frame low-discrepancy sub-texel jitter
-    // adjacent probes sample complementary directions on the same frame so spatial filtering averages cleanly
+    // world-space octahedral ray direction with spatially-stratified progressive low-discrepancy jitter
+    // covers the full octahedral cell over time so temporal accumulation converges smoothly instead of repeating 8 fixed angles
     uint2  probe_px    = rt_gi_unpack_pixel(probe.screen_packed);
     uint2  probe_tile  = probe_px / rt_gi_tile_size;
-    uint   spatial_idx = (probe_tile.x & 3u) + ((probe_tile.y & 3u) << 2u);
-    uint   seq_idx     = ((buffer_frame.frame & 7u) * 16u + spatial_idx + (local_id.y * 8u + local_id.x) * 7u);
-    uint   seed        = (probe_index * 1973u + (local_id.y * 8u + local_id.x) * 9277u + buffer_frame.frame * 26699u) | 1u;
+    uint   spatial_idx = (probe_tile.x & 7u) + ((probe_tile.y & 7u) << 3u);
+    uint   cell_idx    = local_id.y * 8u + local_id.x;
+    uint   seq_idx     = (buffer_frame.frame & 1023u) * 64u + spatial_idx + cell_idx * 17u;
+    uint   seed        = (probe_index * 1973u + cell_idx * 9277u + buffer_frame.frame * 26699u) | 1u;
     float2 jitter      = rt_gi_r2(seq_idx);
-    float2 oct_uv      = ((float2(local_id.xy) + lerp(0.20f, 0.80f, jitter)) / float(rt_gi_oct_res)) * 2.0f - 1.0f;
+    float2 oct_uv      = ((float2(local_id.xy) + lerp(0.03f, 0.97f, jitter)) / float(rt_gi_oct_res)) * 2.0f - 1.0f;
     float3 dir         = rt_gi_oct_decode(oct_uv);
+    float2 ray_seed_px = float2(probe_px) + float2(local_id.xy) * float2(13.0f, 29.0f);
 
     // skip lower-hemisphere rays; world-space octahedral mapping keeps all probes direction-aligned
     // and tracing only the upper hemisphere halves the ray count (~32 rays per probe = ~0.13 rays/pixel)
@@ -299,23 +301,22 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float3 cache_direct;
         float3 cache_bounced = radiance_cache_lookup(hit.position, hit.normal, lookup_jitter, cache_conf, cache_open, cache_direct);
 
-        if (cache_conf >= 0.85f && hit_dist > 6.0f)
+        if (cache_conf >= 0.95f && hit_dist > 8.0f)
         {
             float3 hit_diffuse = hit.albedo * (1.0f - hit.metallic);
             radiance           = hit.emission + hit_diffuse * (cache_direct + cache_bounced);
         }
         else
         {
-            radiance = ray_surface_shade_secondary(hit, -dir, tex, mip_count, float2(probe_px), light_count);
+            radiance = ray_surface_shade_secondary(hit, -dir, tex, mip_count, ray_seed_px, light_count);
 
-            // amortized true 2nd-bounce radiance cache update on off-screen / cold hits
-            // tracing one cosine bounce at the hit (matching reflections_feed_cache) feeds real multi-bounce
-            // energy into off-screen indoor walls behind the camera instead of poisoning them with zero sky
-            if (cache_conf < 0.75f && ((probe_index + local_id.x + local_id.y * 8u + buffer_frame.frame) % k_cache_feedback_divisor) == 0u)
+            // amortized true 2nd-bounce + fresh direct light radiance cache update
+            // keeps updating direct light even after warm-up (at lower cadence) so multi-light indoor cells
+            // continuously converge instead of freezing their first noisy samples forever
+            uint update_divisor = cache_conf < 0.85f ? k_cache_feedback_divisor : (k_cache_feedback_divisor * 4u);
+            if (((probe_index + local_id.x + local_id.y * 8u + buffer_frame.frame) % update_divisor) == 0u)
             {
-                float3 direct_at_hit = cache_conf >= 0.5f
-                    ? cache_direct
-                    : ray_direct_light(hit.position, hit.normal, float2(probe_px), light_count);
+                float3 direct_at_hit = ray_direct_light(hit.position, hit.normal, ray_seed_px, light_count);
 
                 float2 xi = float2(rt_gi_hash_float(seed), rt_gi_hash_float(seed));
                 float3 t_vec, b_vec;
@@ -332,16 +333,16 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
                 RaySurface far_end = ray_surface_trace(bounce_ray, float2(0.02f, 0.5f));
                 float3 incoming    = far_end.hit
-                    ? ray_surface_shade_secondary(far_end, -bounce_dir, tex, mip_count, float2(probe_px), light_count)
+                    ? ray_surface_shade_secondary(far_end, -bounce_dir, tex, mip_count, ray_seed_px + float2(31.0f, 47.0f), light_count)
                     : tex.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce_dir), mip_count * 0.5f).rgb;
-                incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 10.0f, 20.0f);
+                incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 5.0f, 10.0f);
 
                 float3 update_jitter = float3(rt_gi_hash_float(seed), rt_gi_hash_float(seed), rt_gi_hash_float(seed)) - 0.5f;
                 radiance_cache_update(hit.position, hit.normal, update_jitter, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
             }
         }
 
-        radiance = rt_gi_compress_radiance(max(radiance, 0.0f), 10.0f, 20.0f);
+        radiance = rt_gi_compress_radiance(max(radiance, 0.0f), 5.0f, 10.0f);
     }
 
     tex_uav[atlas_px] = validate_output(float4(radiance, hit_dist));

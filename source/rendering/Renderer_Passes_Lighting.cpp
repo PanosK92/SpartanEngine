@@ -762,11 +762,13 @@ namespace spartan
         RHI_Shader* shader_filter    = GetShader(Renderer_Shader::rt_gi_probe_filter_c);
         RHI_Shader* shader_integrate = GetShader(Renderer_Shader::rt_gi_integrate_c);
         RHI_Shader* shader_temporal  = GetShader(Renderer_Shader::rt_gi_temporal_c);
+        RHI_Shader* shader_denoise   = GetShader(Renderer_Shader::rt_gi_denoise_c);
         if (!shader_place || !shader_place->IsCompiled() ||
             !shader_trace || !shader_trace->IsCompiled() ||
             !shader_filter || !shader_filter->IsCompiled() ||
             !shader_integrate || !shader_integrate->IsCompiled() ||
-            !shader_temporal || !shader_temporal->IsCompiled())
+            !shader_temporal || !shader_temporal->IsCompiled() ||
+            !shader_denoise || !shader_denoise->IsCompiled())
             return;
 
         const uint32_t active_w        = GetScaledDimension(tex_raw->GetWidth());
@@ -871,10 +873,9 @@ namespace spartan
         }
 
         // 5. full-resolution motion-vector temporal accumulation + disocclusion bilateral clean
+        RHI_Texture* tex_hist_read  = m_pass_state.rt_gi_history.Read()  == 0 ? tex_hist_0 : tex_hist_1;
+        RHI_Texture* tex_hist_write = m_pass_state.rt_gi_history.Write() == 0 ? tex_hist_0 : tex_hist_1;
         {
-            RHI_Texture* tex_hist_read  = m_pass_state.rt_gi_history.Read()  == 0 ? tex_hist_0 : tex_hist_1;
-            RHI_Texture* tex_hist_write = m_pass_state.rt_gi_history.Write() == 0 ? tex_hist_0 : tex_hist_1;
-
             RenderPass pass("rt_gi_temporal", shader_temporal);
             pass.CommonTextures();
             pass.Bind(Renderer_BindingsSrv::tex, tex_raw);
@@ -889,6 +890,25 @@ namespace spartan
             pass.Set(pass_rt_gi::history_valid, m_pass_state.rt_gi_history.valid && tex_depth_prev != nullptr && tex_norm_prev != nullptr);
             pass.Dispatch(tex_hist_write, Renderer::GetResolutionScale());
             m_pass_state.rt_gi_history.Advance();
+        }
+
+        // 6. 3-pass post-temporal edge-stopping a-trous spatial denoiser
+        // keeps tex_hist_write untouched for next frame's temporal reprojection and writes final denoised gi into tex_raw
+        if (debug_mode <= 1u)
+        {
+            const uint32_t steps[3] = { 2u, 4u, 8u };
+            RHI_Texture* inputs[3]  = { tex_hist_write, tex_raw,       tex_hist_read };
+            RHI_Texture* outputs[3] = { tex_raw,        tex_hist_read, tex_raw };
+
+            for (uint32_t i = 0u; i < 3u; i++)
+            {
+                RenderPass pass("rt_gi_denoise", shader_denoise);
+                pass.CommonTextures();
+                pass.Bind(Renderer_BindingsSrv::tex, inputs[i]);
+                pass.Bind(Renderer_BindingsUav::tex, outputs[i]);
+                pass.Set(pass_rt_gi::phase, steps[i]);
+                pass.Dispatch(outputs[i], Renderer::GetResolutionScale());
+            }
         }
 
         RHI_CommandList::EndMarker();
@@ -1931,7 +1951,7 @@ namespace spartan
         RHI_Texture* tex_rt_gi = nullptr;
         if (!is_transparent_pass && IsRayTracedGiActive() && m_pass_state.rt_gi_history.valid)
         {
-            tex_rt_gi = GetRenderTarget(m_pass_state.rt_gi_history.Read() == 0 ? Renderer_RenderTarget::rt_gi_history_0 : Renderer_RenderTarget::rt_gi_history_1);
+            tex_rt_gi = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
         }
         pass.Bind(Renderer_BindingsSrv::tex6, tex_rt_gi ? tex_rt_gi : GetStandardTexture(Renderer_StandardTexture::Black));
         pass.Set(pass_light_image_based::environment_mip_count, static_cast<float>(GetRenderTarget(Renderer_RenderTarget::skysphere)->GetMipCount()));

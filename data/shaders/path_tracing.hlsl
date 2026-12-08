@@ -16,7 +16,44 @@ Commercial use requires written permission and negotiated payment terms.
 #if defined(PATH_TRACING_GUIDES) || defined(PATH_TRACING_DIFFUSE)
 #define PT_SPLIT_DIFFUSE
 #include "nrd/NRD.hlsli"
-[[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_diffuse_history : register(u68);
+#include "restir_material_factors.hlsl"
+[[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_diffuse_history  : register(u68);
+#ifdef PATH_TRACING_GUIDES
+[[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_specular_history : register(u71);
+[[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_diffuse_factor   : register(u72);
+[[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_specular_factor  : register(u73);
+[[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_emission_history : register(u74);
+#endif
+
+void pt_nrd_material_factors(RaySurface hit, MaterialParameters mat, float3 view_dir, out float3 diffuse_factor, out float3 specular_factor, out float nrd_roughness)
+{
+    float clamped_roughness = max(hit.roughness, 0.04f);
+    float alpha             = ggx_alpha_from_roughness(clamped_roughness);
+    nrd_roughness           = sqrt(alpha);
+    float no_v              = saturate(dot(hit.normal, view_dir));
+
+    diffuse_factor       = hit.albedo * (1.0f - hit.metallic);
+    float3 base_specular = restir_integrated_specular(lerp(0.04f, hit.albedo, hit.metallic), alpha, no_v);
+    float clearcoat      = saturate(mat.clearcoat);
+    if (clearcoat > 0.0f)
+    {
+        float coat_alpha     = max(mat.clearcoat_roughness, 0.004f);
+        float3 coat_specular = restir_integrated_specular(0.04f, coat_alpha, no_v) * clearcoat;
+        float coat_f         = saturate(coat_specular.x);
+        diffuse_factor      *= (1.0f - coat_f);
+        float3 total_spec    = base_specular * (1.0f - coat_f) + coat_specular;
+        float max_spec       = max(total_spec.r, max(total_spec.g, total_spec.b));
+        total_spec           = max(total_spec, max_spec * (0.5f * clearcoat));
+        float coat_weight    = get_rt_reflection_coat(clearcoat, hit.metallic);
+        float coat_nrd_r     = min(sqrt(coat_alpha), sqrt(ggx_alpha_from_roughness(mat.clearcoat_roughness)));
+        nrd_roughness        = lerp(nrd_roughness, coat_nrd_r, coat_weight);
+        specular_factor      = max(0.01f, total_spec);
+    }
+    else
+    {
+        specular_factor = max(0.01f, base_specular);
+    }
+}
 #endif
 
 // This pass always binds an RGBA32F history, including for typed UAV loads.
@@ -145,9 +182,10 @@ float3 pt_visibility(float3 origin, float3 direction, float distance)
     return 0.0f;
 }
 
-float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout uint seed, bool dielectric, float eta, RestirMediumState medium, bool split_diffuse, out float3 diffuse_light)
+float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout uint seed, bool dielectric, float eta, RestirMediumState medium, bool split_diffuse, out float3 diffuse_light, out float direct_dist)
 {
     diffuse_light = 0.0f;
+    direct_dist   = 0.0f;
     float3 shading_pos = surface.position;
     uint light_count = (uint)buffer_frame.restir_pt_light_count;
     if (light_count == 0)
@@ -261,6 +299,10 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
     float side = transmission ? -1.0f : 1.0f;
     float3 origin = shading_pos + side * surface.geometric_normal * compute_ray_offset(shading_pos);
     float3 visibility = pt_visibility(origin, light_dir, light_dist) * pt_medium_transmittance(medium, light_dist, dot(surface.geometric_normal, light_dir));
+    if (any(visibility > 0.0f))
+    {
+        direct_dist = is_directional ? 100.0f : light_dist;
+    }
 #ifdef PT_SPLIT_DIFFUSE
     if (split_diffuse)
         diffuse_light += restir_surface_evaluate(bsdf, view_dir, light_dir, pdf, 1.0f, false, 1.0f, 1.0f, 1u) * visibility * incoming;
@@ -302,31 +344,65 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     // A spatial filter needs a repeatable surface even at silhouettes and through alpha blending.
     if (pass_bool(pass_path_tracing::write_guides))
     {
-        RaySurface guide = pt_trace(pt_camera_ray((float2(pixel) + 0.5f) / float2(size)), cone);
-        bool diffuse_surface = false;
+        RayDesc guide_ray = pt_camera_ray((float2(pixel) + 0.5f) / float2(size));
+        RaySurface guide  = pt_trace(guide_ray, cone);
+        bool valid_guide  = false;
+        float3 guide_diff_factor = 0.0f;
+        float3 guide_spec_factor = 0.01f;
+        float guide_roughness    = 1.0f;
+        float3 guide_normal      = float3(0.0f, 0.0f, 1.0f);
+        float denoising_range    = max(buffer_frame.camera_far * 0.99f, 1.0f);
+        float guide_depth        = denoising_range * 2.0f;
+
         if (guide.hit)
-            diffuse_surface = !pt_is_dielectric(material_parameters[guide.material_index]) && guide.metallic < 1.0f;
-        float depth = diffuse_surface ? abs(mul(float4(guide.position, 1.0f), buffer_frame.view).z)
-                                : max(buffer_frame.camera_far, 1.0f) * 2.0f;
-        float3 normal = guide.hit ? guide.normal : float3(0, 0, 1);
-        float roughness = guide.hit ? sqrt(ggx_alpha_from_roughness(max(guide.roughness, 0.04f))) : 1.0f;
-        tex_uav2[pixel] = NRD_FrontEnd_PackNormalAndRoughness(normal, roughness, 0.0f);
-        tex_uav3[pixel] = float4(depth, 0, 0, 0);
+        {
+            MaterialParameters guide_mat = material_parameters[guide.material_index];
+            if (!pt_is_dielectric(guide_mat))
+            {
+                valid_guide  = true;
+                guide_normal = guide.normal;
+                guide_depth  = max(abs(mul(float4(guide.position, 1.0f), buffer_frame.view).z), 1e-3f);
+                pt_nrd_material_factors(guide, guide_mat, -guide_ray.Direction, guide_diff_factor, guide_spec_factor, guide_roughness);
+            }
+        }
+
+        tex_uav2[pixel]           = NRD_FrontEnd_PackNormalAndRoughness(guide_normal, guide_roughness, 0.0f);
+        tex_uav3[pixel]           = float4(guide_depth, 0.0f, 0.0f, 0.0f);
+        pt_diffuse_factor[pixel]  = float4(guide_diff_factor, valid_guide ? 1.0f : 0.0f);
+        pt_specular_factor[pixel] = float4(guide_spec_factor, 1.0f);
     }
 #endif
-    float3 primary_diffuse = 0.0f;
-    float3 primary_radiance = 0.0f;
-    float3 diffuse_share = 0.0f;
+    float3 primary_diffuse     = 0.0f;
+    float3 primary_specular    = 0.0f;
+    float3 primary_emission    = 0.0f;
+    float3 primary_radiance    = 0.0f;
+    float3 diffuse_share       = 0.0f;
+    float3 sample_diff_factor  = 0.0f;
+    float3 sample_spec_factor  = 0.01f;
+    float direct_hit_dist      = 0.0f;
+    float bounce1_dist         = 100.0f;
+    bool has_bounce1           = false;
+    bool primary_opaque        = false;
+    bool primary_is_dielectric = false;
     uint bounce = 0;
     uint transparent_hits = 0;
     while (bounce <= max_bounces)
     {
         RaySurface surface = pt_trace(ray, cone);
+        if (bounce == 1)
+        {
+            bounce1_dist = surface.hit ? surface.hit_distance : 100.0f;
+            has_bounce1  = true;
+        }
         if (!surface.hit)
         {
             // The camera sees the visible sun disc. Its lighting at scattering vertices is sampled analytically.
             float3 sky = bounce == 0 ? tex3.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(ray.Direction), 0).rgb
                                      : sample_sky(ray.Direction);
+            if (bounce == 0)
+            {
+                primary_emission = throughput * sky;
+            }
             radiance += throughput * sky;
             break;
         }
@@ -341,15 +417,24 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
             ray.Origin = surface.position - surface.geometric_normal * compute_ray_offset(surface.position);
             continue;
         }
+        if (bounce == 0)
+        {
+            primary_emission = throughput * surface.emission;
+        }
         radiance += throughput * surface.emission;
         PathSurface bsdf = pt_bsdf_surface(surface, mat);
         float3 direction;
         float3 diffuse_light;
+        float  direct_dist;
         float3 exit_offset = 0.0f;
         if (is_dielectric)
         {
+            if (bounce == 0)
+            {
+                primary_is_dielectric = true;
+            }
             float eta = restir_surface_eta(bsdf, medium);
-            radiance += throughput * pt_direct(surface, bsdf, -ray.Direction, seed, true, eta, medium, false, diffuse_light);
+            radiance += throughput * pt_direct(surface, bsdf, -ray.Direction, seed, true, eta, medium, false, diffuse_light, direct_dist);
             if (bounce == max_bounces) break;
             RestirSurfaceSample scatter = restir_surface_sample(bsdf, -ray.Direction, random_float3(seed), 1.0f, true, eta, restir_surface_transmission_tint(bsdf));
             if (!scatter.valid) break;
@@ -364,12 +449,18 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         }
         else
         {
-            radiance += throughput * pt_direct(surface, bsdf, -ray.Direction, seed, false, 1.0f, medium, bounce == 0, diffuse_light);
+            float3 direct_total = pt_direct(surface, bsdf, -ray.Direction, seed, false, 1.0f, medium, bounce == 0, diffuse_light, direct_dist);
+            radiance += throughput * direct_total;
 #ifdef PT_SPLIT_DIFFUSE
             if (bounce == 0)
             {
-                primary_diffuse = throughput * diffuse_light;
+                primary_opaque   = true;
+                primary_diffuse  = throughput * diffuse_light;
+                primary_specular = max(throughput * direct_total - primary_diffuse, 0.0f);
                 primary_radiance = radiance;
+                direct_hit_dist  = direct_dist;
+                float unused_r;
+                pt_nrd_material_factors(surface, mat, -ray.Direction, sample_diff_factor, sample_spec_factor, unused_r);
             }
 #endif
             if (bounce == max_bounces) break;
@@ -404,21 +495,64 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     }
     if (any(isnan(radiance)) || any(isinf(radiance))) radiance = 0.0f;
 #ifdef PT_SPLIT_DIFFUSE
-    // Partition this very same camera sample by its first scattering event. Glossy,
-    // clearcoat, emission and transmission stay in the unfiltered remainder.
-    float3 diffuse = clamp(primary_diffuse + diffuse_share * (radiance - primary_radiance), 0.0f, radiance);
-    float variance = 0.0f;
-    if (samples > 0)
+    uint denoiser_samples = pass_uint(pass_path_tracing::denoiser_samples);
+    float3 diff_irrad     = 0.0f;
+    float3 spec_irrad     = 0.0f;
+    float  diff_hit_dist  = 10.0f;
+    float  spec_hit_dist  = 10.0f;
+    float3 emit_sample    = primary_is_dielectric ? radiance : primary_emission;
+    if (any(isnan(emit_sample)) || any(isinf(emit_sample))) emit_sample = 0.0f;
+
+    if (primary_opaque)
     {
-        float4 previous = pt_diffuse_history[pixel];
-        float weight = rcp(float(samples) + 1.0f);
-        float3 delta = diffuse - previous.rgb;
-        diffuse = lerp(previous.rgb, diffuse, weight);
-        variance = (1.0f - weight) * (previous.a + weight * dot(delta, delta));
+        float3 indirect      = max(radiance - primary_radiance, 0.0f);
+        float3 diff_indirect = diffuse_share * indirect;
+        float3 spec_indirect = (1.0f - diffuse_share) * indirect;
+        float3 diff_rad      = max(primary_diffuse + diff_indirect, 0.0f);
+        float3 spec_rad      = max(primary_specular + spec_indirect, 0.0f);
+
+        diff_irrad = float3(
+            sample_diff_factor.x > 1e-4f ? diff_rad.x / sample_diff_factor.x : 0.0f,
+            sample_diff_factor.y > 1e-4f ? diff_rad.y / sample_diff_factor.y : 0.0f,
+            sample_diff_factor.z > 1e-4f ? diff_rad.z / sample_diff_factor.z : 0.0f
+        );
+        spec_irrad = spec_rad / sample_spec_factor;
+
+        float bounce_dist = has_bounce1 ? clamp(bounce1_dist, 0.01f, 100.0f) : 10.0f;
+        float direct_d    = direct_hit_dist > 0.0f ? clamp(direct_hit_dist, 0.01f, 100.0f) : bounce_dist;
+        float d_dir_lum   = luminance(primary_diffuse);
+        float d_ind_lum   = luminance(diff_indirect);
+        diff_hit_dist     = (d_dir_lum + d_ind_lum) > 1e-6f
+            ? (d_dir_lum * direct_d + d_ind_lum * bounce_dist) / (d_dir_lum + d_ind_lum)
+            : bounce_dist;
+        float s_dir_lum   = luminance(primary_specular);
+        float s_ind_lum   = luminance(spec_indirect);
+        spec_hit_dist     = (s_dir_lum + s_ind_lum) > 1e-6f
+            ? (s_dir_lum * direct_d + s_ind_lum * bounce_dist) / (s_dir_lum + s_ind_lum)
+            : bounce_dist;
     }
-    pt_diffuse_history[pixel] = float4(diffuse, variance);
+
+    if (any(isnan(diff_irrad)) || any(isinf(diff_irrad))) diff_irrad = 0.0f;
+    if (any(isnan(spec_irrad)) || any(isinf(spec_irrad))) spec_irrad = 0.0f;
+
+    float4 diff_accum = float4(diff_irrad, diff_hit_dist);
+    float4 spec_accum = float4(spec_irrad, spec_hit_dist);
+    float3 emit_accum = emit_sample;
+    if (denoiser_samples > 0)
+    {
+        float weight = rcp(float(denoiser_samples) + 1.0f);
+        diff_accum   = lerp(pt_diffuse_history[pixel], diff_accum, weight);
 #ifdef PATH_TRACING_GUIDES
-    tex_uav4[pixel] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(diffuse, 1.0f, true);
+        spec_accum   = lerp(pt_specular_history[pixel], spec_accum, weight);
+        emit_accum   = lerp(pt_emission_history[pixel].rgb, emit_accum, weight);
+#endif
+    }
+    pt_diffuse_history[pixel] = diff_accum;
+#ifdef PATH_TRACING_GUIDES
+    pt_specular_history[pixel] = spec_accum;
+    pt_emission_history[pixel] = float4(emit_accum, 1.0f);
+    tex_uav4[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(diff_accum.rgb, diff_accum.a, true);
+    tex_uav5[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(spec_accum.rgb, spec_accum.a, true);
 #endif
 #endif
     if (samples == 0 && phase == 0)

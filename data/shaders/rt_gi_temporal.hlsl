@@ -17,7 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 Texture2D<uint2> tex_normal_previous : register(t87);
 
-static const float k_max_history_frames = 48.0f;
+static const float k_max_history_frames = 128.0f;
 
 float2 rt_gi_velocity_uv(uint2 pixel)
 {
@@ -76,31 +76,33 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     float  n_dot_v       = saturate(dot(guide_n, view_dir));
 
-    // dual-scale bilateral edge-stopping spatial filter:
-    // - 3x3 fine ring removes pixel-level normal/gtao noise
-    // - wider probe-scale ring (+/-4px and +/-8px) removes 16x16 probe variance on frame 1 and during camera motion
-    float3 spatial_sum  = current_raw.rgb * 1.5f;
-    float  spatial_wsum = 1.5f;
+    // multi-scale bilateral edge-stopping spatial pre-filter:
+    // spans fine normal detail (+/-3px) out to full 16px probe scale (+/-9px, +/-16px) so frame-1
+    // disocclusions and probe-level variance are smoothed without crossing walls or furniture edges
+    float3 spatial_sum  = current_raw.rgb * 1.25f;
+    float  spatial_wsum = 1.25f;
     float3 m1           = current_raw.rgb;
     float3 m2           = current_raw.rgb * current_raw.rgb;
     float  stat_count   = 1.0f;
 
     float plane_tol = max(0.05f, cam_dist * 0.025f);
 
-    static const int2 k_spatial_taps[16] =
+    static const int2 k_spatial_taps[20] =
     {
-        // 3x3 fine ring (stride 2px)
-        int2(-2, -2), int2( 0, -2), int2( 2, -2),
-        int2(-2,  0),               int2( 2,  0),
-        int2(-2,  2), int2( 0,  2), int2( 2,  2),
-        // wide probe-scale ring (stride 6px & 10px)
-        int2(-6, -6), int2( 0, -6), int2( 6, -6),
-        int2(-6,  0),               int2( 6,  0),
-        int2(-6,  6), int2( 0,  6), int2( 6,  6)
+        // fine ring (stride 3px)
+        int2(-3, -3), int2( 0, -3), int2( 3, -3),
+        int2(-3,  0),               int2( 3,  0),
+        int2(-3,  3), int2( 0,  3), int2( 3,  3),
+        // probe-scale ring (stride 9px)
+        int2(-9, -9), int2( 0, -9), int2( 9, -9),
+        int2(-9,  0),               int2( 9,  0),
+        int2(-9,  9), int2( 0,  9), int2( 9,  9),
+        // wide probe-tile bridge (stride 16px)
+        int2( 0, -16), int2(-16,  0), int2(16,  0), int2( 0, 16)
     };
 
     [unroll]
-    for (uint ti = 0u; ti < 16u; ti++)
+    for (uint ti = 0u; ti < 20u; ti++)
     {
         int2  np = clamp(int2(thread_id.xy) + k_spatial_taps[ti], int2(0, 0), int2(active_res) - 1);
         float nd = tex_depth.Load(int3(np, 0)).r;
@@ -123,7 +125,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  plane_err = abs(dot(npos - pos, guide_n));
         float  w_plane   = exp2(-plane_err * rcp(plane_tol));
         float  w_normal  = pow(saturate(ndot), 6.0f);
-        float  w_ring    = ti < 8u ? 0.85f : 0.45f;
+        float  w_ring    = ti < 8u ? 0.90f : (ti < 16u ? 0.65f : 0.45f);
         float  w         = w_plane * w_normal * w_ring;
 
         if (w > 0.04f)
@@ -238,19 +240,19 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 cur_sample = smoothed;
         if (prev_age >= 6.0f && motion_t < 0.25f)
         {
-            float3 cur_lo = prev_rgb * 0.35f - 0.04f;
-            float3 cur_hi = prev_rgb * 2.20f + 0.12f;
-            cur_sample    = lerp(cur_sample, clamp(cur_sample, max(cur_lo, 0.0f), cur_hi), 0.65f);
+            float3 cur_lo = prev_rgb * 0.45f - 0.03f;
+            float3 cur_hi = prev_rgb * 1.85f + 0.08f;
+            cur_sample    = lerp(cur_sample, clamp(cur_sample, max(cur_lo, 0.0f), cur_hi), 0.75f);
         }
 
-        float3 wide_margin  = max(sigma * 4.5f, mean * 0.85f + 0.15f);
-        float3 tight_margin = max(sigma * 2.2f, mean * 0.35f + 0.04f);
+        float3 wide_margin  = max(sigma * 6.0f, max(mean, prev_rgb) * 1.25f + 0.20f);
+        float3 tight_margin = max(sigma * 2.5f, mean * 0.45f + 0.05f);
         float3 clamp_margin = lerp(wide_margin, tight_margin, motion_t);
         float3 clamped_prev = clamp(prev_rgb, max(mean - clamp_margin, 0.0f), mean + clamp_margin);
 
-        float max_age = lerp(k_max_history_frames, 16.0f, motion_t);
+        float max_age = lerp(k_max_history_frames, 24.0f, motion_t);
         history_len   = min(prev_age + 1.0f, max_age);
-        float alpha   = max(rcp(history_len), lerp(0.03f, 0.09f, motion_t));
+        float alpha   = max(rcp(history_len), lerp(0.012f, 0.08f, motion_t));
 
         result = lerp(clamped_prev, cur_sample, alpha);
     }

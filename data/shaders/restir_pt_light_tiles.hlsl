@@ -48,12 +48,14 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID)
     }
     else
     {
-        float total = compute_total_light_weight();
+        float2 totals = compute_light_weight_totals();
+        float dir_scale = restir_directional_weight_scale(totals.x, totals.y);
+        float total = totals.x + totals.y * dir_scale;
         float target = min(xi, 0.99999994f) * total;
         float cdf = 0.0f;
         for (uint i = 0u; i < (uint)buffer_frame.restir_pt_light_count; ++i)
         {
-            float weight = light_pick_weight(light_parameters[i]);
+            float weight = light_pick_weight_balanced(light_parameters[i], dir_scale);
             cdf += weight;
             if (weight > 0.0f && target < cdf)
             {

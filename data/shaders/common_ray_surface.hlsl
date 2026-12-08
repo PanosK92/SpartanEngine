@@ -457,7 +457,13 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
     }
     if (light_count > 1u)
     {
+        // unshadowed local lights are exact, the strongest shadowed local light is exact (eliminating
+        // single-light sampling variance from dominant room lamps), and remaining shadowed lights stream
+        // through one weighted reservoir with a bounded MIS multiplier
         float  random   = frac(ray_spatial_hash_unit(pixel + 17.0f) + (float)buffer_frame.frame * 0.7548777f);
+        float3 top0     = 0.0f;
+        float  top0_w   = 0.0f;
+        uint   top0_idx = 0u;
         float  total    = 0.0f;
         float  chosen_w = 0.0f;
         float3 chosen   = 0.0f;
@@ -480,29 +486,56 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
             if (weight <= 0.0f || !light_energy_is_visible(incoming))
                 continue;
 
-            // one uniform number drives the whole stream, rescaled into the part of it each step leaves
-            total += weight;
-            float p = weight / total;
-            if (random < p)
+            if ((light_p.flags & (1u << 3)) == 0u)
             {
-                chosen   = incoming;
-                chosen_w = weight;
-                index    = i;
-                random   = random / p;
+                direct += incoming;
+                continue;
             }
-            else
+
+            // promote the strongest shadowed local light to exact evaluation and demote any displaced one into the reservoir
+            float3 cand   = incoming;
+            float  cand_w = weight;
+            uint   cand_i = i;
+            if (cand_w > top0_w)
             {
-                random = (random - p) / (1.0f - p);
+                float3 prev_c = top0;
+                float  prev_w = top0_w;
+                uint   prev_i = top0_idx;
+                top0     = cand;
+                top0_w   = cand_w;
+                top0_idx = cand_i;
+                cand     = prev_c;
+                cand_w   = prev_w;
+                cand_i   = prev_i;
             }
+
+            if (cand_w > 0.0f)
+            {
+                // one uniform number drives the whole stream, rescaled into the part of it each step leaves
+                total += cand_w;
+                float p = cand_w / total;
+                if (random < p)
+                {
+                    chosen   = cand;
+                    chosen_w = cand_w;
+                    index    = cand_i;
+                    random   = random / p;
+                }
+                else
+                {
+                    random = (random - p) / (1.0f - p);
+                }
+            }
+        }
+        if (top0_w > 0.0f)
+        {
+            top0 *= ray_trace_shadow(light_parameters[top0_idx], position, normal, pixel);
+            direct += top0;
         }
         if (chosen_w > 0.0f)
         {
-            LightParameters light_p = light_parameters[index];
-            if ((light_p.flags & (1u << 3)) != 0u)
-            {
-                chosen *= ray_trace_shadow(light_p, position, normal, pixel);
-            }
-            direct += chosen * (total / chosen_w);
+            chosen *= ray_trace_shadow(light_parameters[index], position, normal, pixel);
+            direct += chosen * min(total / chosen_w, 8.0f);
         }
     }
     return direct * INV_PI;
@@ -516,14 +549,20 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
     float3 diffuse  = s.albedo * (1.0f - s.metallic);
     float3 radiance = s.emission;
 
+    // tangential cell jitter breaks up 0.25m world-space voxel boundaries on secondary hits
+    float j0 = ray_spatial_hash_unit(pixel + float2(11.0f, 23.0f) + float(buffer_frame.frame & 255u) * 0.618034f);
+    float j1 = ray_spatial_hash_unit(pixel + float2(37.0f, 59.0f) + float(buffer_frame.frame & 255u) * 0.754877f);
+    float j2 = ray_spatial_hash_unit(pixel + float2(71.0f, 13.0f) + float(buffer_frame.frame & 255u) * 0.569840f);
+    float3 cache_jitter = (float3(j0, j1, j2) - 0.5f) * 0.65f;
+
     float confidence;
     float cell_openness;
     float3 cell_direct;
-    float3 cached     = radiance_cache_lookup(s.position, s.normal, 0.0f, confidence, cell_openness, cell_direct);
+    float3 cached     = radiance_cache_lookup(s.position, s.normal, cache_jitter, confidence, cell_openness, cell_direct);
 
     if (any(diffuse > 0.0f))
     {
-        float3 direct = confidence >= 0.5f
+        float3 direct = confidence >= 0.85f
             ? cell_direct
             : ray_direct_light(s.position, s.normal, pixel, light_count);
         radiance += diffuse * direct;
@@ -538,7 +577,8 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
     float2 env        = ray_env_brdf(s.roughness, n_dot_v);
     float3 reflected  = reflect(-view_dir, s.normal);
     float  horizon    = saturate(1.0f + dot(reflected, s.geometric_normal));
-    float  openness   = lerp(1.0f, cell_openness, confidence);
+    // only trust sky specular on secondary bounces once cache openness has been measured so indoor glossy hits never fire sky glints
+    float  openness   = confidence * cell_openness;
     float3 sky_spec   = sky.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflected), s.roughness * s.roughness * (sky_mip_count - 1.0f)).rgb;
     radiance         += sky_spec * (F0 * env.x + env.y) * horizon * horizon * openness;
     return radiance;

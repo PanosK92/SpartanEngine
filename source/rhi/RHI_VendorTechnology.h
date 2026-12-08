@@ -49,7 +49,7 @@ namespace spartan
         // smallest resolution scale the upscaler accepts for this render and output size, 0 when it is not known yet
         static float XeSS_GetResolutionScaleMin(const math::Vector2& resolution_render, const math::Vector2& resolution_output);
         static void XeSS_GenerateJitterSample(float* x, float* y);
-        static void XeSS_Dispatch(
+        static bool XeSS_Dispatch(
             RHI_Texture* tex_color,
             RHI_Texture* tex_depth,
             RHI_Texture* tex_velocity,
@@ -65,8 +65,9 @@ namespace spartan
         // false while the sdk is still initializing in the background, callers fall back instead of waiting
         static bool DLSS_IsReady();
         static float DLSS_GetResolutionScaleMin(const math::Vector2& resolution_render, const math::Vector2& resolution_output);
+        static bool DLSS_SanitizeRenderResolution(uint32_t& width, uint32_t& height, uint32_t output_width, uint32_t output_height);
         static void DLSS_GenerateJitterSample(float* x, float* y);
-        static void DLSS_Dispatch(
+        static bool DLSS_Dispatch(
             RHI_Texture* tex_color,
             RHI_Texture* tex_depth,
             RHI_Texture* tex_velocity,
@@ -100,7 +101,8 @@ namespace spartan
             RHI_Texture* tex_specular_in = nullptr,
             RHI_Texture* tex_specular_out = nullptr,
             bool checkerboard = false,
-            RHI_Texture* tex_translucency = nullptr
+            RHI_Texture* tex_translucency = nullptr,
+            uint32_t reference_samples = 1
         );
     };
 }

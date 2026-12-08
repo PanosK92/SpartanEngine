@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../imgui/source/imgui_internal.h"
 #include "../imgui/ImGui_EditorUi.h"
 #include "../imgui/ImGui_Style.h"
+#include "rendering/Renderer.h"
 #include "rhi/RHI_Compiler.h"
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,7 @@ using namespace spartan::math;
 namespace
 {
     constexpr uint64_t k_compile_id_session = 0xC0DE0001ULL;
+    constexpr uint64_t k_blas_id_session    = 0xB1A50001ULL;
 
     void draw_clipped_text(ImDrawList* draw, const ImVec2& pos, float max_x, ImU32 color, const std::string& text)
     {
@@ -231,8 +233,53 @@ void ProgressDialog::OnTick()
     }
     const float compile_overall_fraction = (weighted_submitted > 0.0f) ? std::clamp(weighted_completed / weighted_submitted, 0.0f, 1.0f) : -1.0f;
 
-    // 3. Merge into unified OSD entries (preserve last snapshot during fade-out)
-    const bool any_active = show_tracker || show_compile;
+    // 3. Poll ray-tracing BLAS builds, compaction, and sustained refits
+    const Renderer::BlasStatus blas = Renderer::GetBlasStatus();
+    const bool blas_building   = blas.built_this_frame > 0 || blas.remaining > 0;
+    const bool blas_compacting = !blas_building && blas.compacting_pending > 0;
+    const bool blas_refitting  = !blas_building && !blas_compacting && blas.refit_this_frame > 0;
+    const bool blas_busy       = blas.active;
+
+    if (blas_busy)
+    {
+        m_blas_busy_sec     += dt;
+        m_blas_done_hold_sec = 0.0;
+        if (blas.compacting_pending > m_blas_compact_peak)
+        {
+            m_blas_compact_peak = blas.compacting_pending;
+        }
+    }
+    else
+    {
+        if (m_blas_was_shown)
+        {
+            m_blas_done_hold_sec += dt;
+            if (m_blas_done_hold_sec >= 0.85)
+            {
+                m_blas_was_shown     = false;
+                m_blas_busy_sec      = 0.0;
+                m_blas_done_hold_sec = 0.0;
+                m_blas_compact_peak  = 0;
+            }
+        }
+        else
+        {
+            m_blas_busy_sec     = 0.0;
+            m_blas_compact_peak = 0;
+        }
+    }
+
+    // backlogged builds surface immediately; tiny runtime bursts debounce lightly to avoid flicker
+    const bool show_blas_active = blas_busy && (blas.remaining > 0 || m_blas_busy_sec >= 0.15);
+    const bool show_blas_done   = !blas_busy && m_blas_was_shown && m_blas_done_hold_sec < 0.85 && !show_tracker;
+    const bool show_blas        = show_blas_active || show_blas_done;
+    if (show_blas_active)
+    {
+        m_blas_was_shown = true;
+    }
+
+    // 4. Merge into unified OSD entries (preserve last snapshot during fade-out)
+    const bool any_active = show_tracker || show_compile || show_blas;
     if (any_active)
     {
         m_entry_count    = 0;
@@ -240,7 +287,9 @@ void ProgressDialog::OnTick()
 
         if (show_tracker)
         {
-            const uint32_t tracker_limit = (show_compile_active && tracker.count >= 2) ? 1u : std::min(tracker.count, 2u);
+            const uint32_t reserved_slots = (show_compile_active ? 1u : 0u) + (show_blas_active ? 1u : 0u);
+            const uint32_t max_tracker    = reserved_slots >= 2u ? 1u : 2u;
+            const uint32_t tracker_limit  = std::min(tracker.count, max_tracker);
             for (uint32_t i = 0; i < tracker_limit; ++i)
             {
                 const ProgressSnapshot& task = tracker.tasks[i];
@@ -262,7 +311,7 @@ void ProgressDialog::OnTick()
             }
         }
 
-        if (show_compile && m_entry_count < 2)
+        if (show_compile && m_entry_count < 3)
         {
             OsdEntry& e = m_entries[m_entry_count++];
             e = OsdEntry();
@@ -328,6 +377,67 @@ void ProgressDialog::OnTick()
                     snprintf(detail_buf, sizeof(detail_buf), "%u / %u", stage_completed, stage_submitted);
                     e.detail = detail_buf;
                 }
+            }
+        }
+
+        if (show_blas && m_entry_count < 3)
+        {
+            OsdEntry& e = m_entries[m_entry_count++];
+            e = OsdEntry();
+            e.id              = k_blas_id_session;
+            e.elapsed_seconds = m_blas_busy_sec;
+
+            if (blas_building)
+            {
+                e.step_id = 1;
+                e.title   = "Building BLAS";
+                e.step    = "Updating ray-tracing acceleration structures";
+                e.badge   = "RT BLAS";
+                e.signal  = ImGui::Style::color_warning;
+                if (blas.session_total > 0)
+                {
+                    e.fraction = std::clamp(static_cast<float>(blas.session_built) / static_cast<float>(blas.session_total), 0.0f, 1.0f);
+                    char detail_buf[32];
+                    snprintf(detail_buf, sizeof(detail_buf), "%u / %u", blas.session_built, blas.session_total);
+                    e.detail = detail_buf;
+                }
+            }
+            else if (blas_compacting)
+            {
+                e.step_id = 2;
+                e.title   = "Compacting BLAS";
+                e.step    = "Shrinking ray-tracing acceleration structures";
+                e.badge   = "RT BLAS";
+                e.signal  = ImGui::Style::color_accent_1;
+                if (m_blas_compact_peak > 0)
+                {
+                    const uint32_t done = m_blas_compact_peak > blas.compacting_pending ? (m_blas_compact_peak - blas.compacting_pending) : 0u;
+                    e.fraction = std::clamp(static_cast<float>(done) / static_cast<float>(m_blas_compact_peak), 0.0f, 1.0f);
+                    char detail_buf[32];
+                    snprintf(detail_buf, sizeof(detail_buf), "%u / %u", done, m_blas_compact_peak);
+                    e.detail = detail_buf;
+                }
+            }
+            else if (blas_refitting)
+            {
+                e.step_id = 3;
+                e.title   = "Refitting BLAS";
+                e.step    = "Updating deformable ray-tracing meshes";
+                e.badge   = "RT BLAS";
+                e.signal  = ImGui::Style::color_accent_1;
+                char detail_buf[32];
+                snprintf(detail_buf, sizeof(detail_buf), "%u / frame", blas.refit_this_frame);
+                e.detail = detail_buf;
+            }
+            else
+            {
+                e.step_id  = 4;
+                e.title    = "BLAS ready";
+                e.step     = "Ray-tracing acceleration structures are up to date";
+                e.badge    = "READY";
+                e.signal   = ImGui::Style::color_ok;
+                e.fraction = 1.0f;
+                e.finished = true;
             }
         }
     }
@@ -460,7 +570,7 @@ void ProgressDialog::OnTickVisible()
         {
             const float clamped_f = std::clamp(e.fraction, 0.0f, 1.0f);
             // keep session progress visually monotonic so late-arriving jobs don't drag the bar backwards
-            const float display_target = (e.id == k_compile_id_session) ? std::max(bar.max_fraction, clamped_f) : clamped_f;
+            const float display_target = (e.id == k_compile_id_session || e.id == k_blas_id_session) ? std::max(bar.max_fraction, clamped_f) : clamped_f;
             bar.max_fraction = std::max(bar.max_fraction, display_target);
             bar.fraction += (display_target - bar.fraction) * (1.0f - expf(-12.0f * dt));
 

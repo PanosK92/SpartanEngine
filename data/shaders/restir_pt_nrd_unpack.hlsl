@@ -66,6 +66,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
     float3 normal = get_normal(uv);
+    float3 geo_normal = get_geometric_normal(uv);
     float3 receiver = get_position(depth, render_uv_to_screen_uv(uv));
     float view_z = linearize_depth(depth);
     float4 material = get_material(uv);
@@ -78,8 +79,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         saturate(dot(normal, view_dir)), diffuse_factor, specular_factor, roughness);
     uint center_material_index = get_material_index(uv);
     bool is_water = (material_parameters[center_material_index].flags & (1u << 13u)) != 0u;
-    float normal_dot_min = is_water ? 0.55f : 0.9f;
-    float plane_tolerance = max(view_z * (is_water ? 0.08f : 0.03f), 0.005f);
+    float normal_dot_min = is_water ? 0.55f : 0.8f;
+    float plane_tolerance = max(view_z * (is_water ? 0.08f : 0.04f), 0.008f);
     float3 reflection_dir = reflect(-view_dir, normal);
     float3 diffuse = 0.0f;
     float3 specular = 0.0f;
@@ -115,18 +116,19 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (sample_depth <= 0.0f || linearize_depth(sample_depth) >= denoising_range)
             continue;
         float3 sample_normal = get_normal(sample_uv);
+        float3 sample_geo_normal = get_geometric_normal(sample_uv);
         float3 sample_position = get_position(sample_depth, render_uv_to_screen_uv(sample_uv));
         float3 separation = sample_position - receiver;
         // Plane distance keeps bilinear interpolation on sloped floors and walls;
         // raw view-depth differences reject neighbours on the very same plane.
-        float plane_distance = max(abs(dot(separation, normal)), abs(dot(separation, sample_normal)));
-        // Soft weights alone cannot reject a footprint containing only other
-        // surfaces: normalization (or the fallback) restores their full energy.
-        // Match the spatial-reuse surface tolerances before interpolating.
-        if (plane_distance > plane_tolerance || dot(normal, sample_normal) < normal_dot_min)
+        float plane_distance = max(abs(dot(separation, geo_normal)), abs(dot(separation, sample_geo_normal)));
+        // Gate hard rejection on geometric normal so high-frequency normal maps
+        // (brick, wood planks, curved trophies) reconstruct from NRD instead of
+        // falling through to un-denoised repair paths.
+        if (plane_distance > plane_tolerance || dot(geo_normal, sample_geo_normal) < normal_dot_min)
             continue;
         float similarity = exp(-plane_distance / max(view_z * (is_water ? 0.06f : 0.04f), 0.004f)) *
-            pow(saturate(dot(normal, sample_normal)), is_water ? 2.0f : 4.0f);
+            pow(max(dot(normal, sample_normal), 0.1f), is_water ? 2.0f : 3.0f);
         float2 axis_weight = lerp(1.0f - fraction, fraction, float2(offset));
         // Ring taps use positive distance weights, never extrapolated bilinear
         // weights. Keep the same surface rejection and per-lobe weights below.

@@ -41,6 +41,17 @@ namespace spartan
         // light change tracking - things that change the nature of the light for rendering
         unordered_map<uint64_t, size_t> light_state_hashes;
 
+        // path-tracing light tracking - excludes shadow-map matrices and tolerates sub-0.25 deg RealTimeCycle sun ticks
+        struct PathTracingLightState
+        {
+            size_t hash       = 0;
+            Vector3 position  = Vector3::Zero;
+            Vector3 forward   = Vector3::Forward;
+            float intensity   = 0.0f;
+        };
+        unordered_map<uint64_t, PathTracingLightState> pt_light_states;
+        bool pt_lights_invalidated = true;
+
         size_t compute_material_hash(Material* material)
         {
             // texture pointers and resource states, what decides the slots a material and its textures get
@@ -98,14 +109,32 @@ namespace spartan
             return hash;
         }
 
+        size_t compute_pt_light_props_hash(Light* light, Entity* entity)
+        {
+            size_t hash = 17;
+            hash = (hash * 31) ^ std::hash<float>{}(light->GetColor().r);
+            hash = (hash * 31) ^ std::hash<float>{}(light->GetColor().g);
+            hash = (hash * 31) ^ std::hash<float>{}(light->GetColor().b);
+            hash = (hash * 31) ^ std::hash<float>{}(light->GetColor().a);
+            hash = (hash * 31) ^ std::hash<float>{}(light->GetRange());
+            hash = (hash * 31) ^ std::hash<float>{}(light->GetAngle());
+            hash = (hash * 31) ^ std::hash<float>{}(light->GetAreaWidth());
+            hash = (hash * 31) ^ std::hash<float>{}(light->GetAreaHeight());
+            hash = (hash * 31) ^ static_cast<size_t>(light->GetLightType());
+            hash = (hash * 31) ^ static_cast<size_t>(light->GetFlags());
+            hash = (hash * 31) ^ static_cast<size_t>(entity->GetActive());
+            return hash;
+        }
+
     }
     void Renderer::ResetSceneChanges()
     {
         material_state_hashes.clear();
         light_state_hashes.clear();
+        pt_light_states.clear();
         last_global_revision = 0;
         resource_poll_frame = 0;
-        materials_invalidated = lights_invalidated = true;
+        materials_invalidated = lights_invalidated = pt_lights_invalidated = true;
         materials_with_changed_values.clear();
     }
 
@@ -207,6 +236,46 @@ namespace spartan
         }
 
         changed |= std::erase_if(light_state_hashes, [&](const auto& entry) { return !seen.contains(entry.first); }) != 0;
+        return changed;
+    }
+
+    bool Renderer::HavePathTracingLightsChanged()
+    {
+        bool changed = std::exchange(pt_lights_invalidated, false);
+        pmr::unordered_set<uint64_t> seen(FrameAllocator::GetResource());
+        for (Entity* entity : World::GetEntitiesLights())
+        {
+            if (Light* light = entity->GetComponent<Light>())
+            {
+                const uint64_t id        = entity->GetObjectId();
+                seen.insert(id);
+                const size_t props_hash  = compute_pt_light_props_hash(light, entity);
+                const Vector3& pos       = entity->GetPosition();
+                const Vector3& fwd       = entity->GetForward();
+                const float intensity    = light->GetIntensityRadiometric();
+                auto it = pt_light_states.find(id);
+                if (it == pt_light_states.end())
+                {
+                    pt_light_states[id] = { props_hash, pos, fwd, intensity };
+                    changed = true;
+                }
+                else
+                {
+                    const PathTracingLightState& prev = it->second;
+                    const bool props_changed     = prev.hash != props_hash;
+                    const bool pos_changed       = Vector3::DistanceSquared(prev.position, pos) > 1e-8f;
+                    const bool dir_changed       = Vector3::Dot(prev.forward, fwd) < 0.99999f;
+                    const bool intensity_changed = abs(prev.intensity - intensity) > max(1e-4f, abs(prev.intensity) * 0.005f);
+                    if (props_changed || pos_changed || dir_changed || intensity_changed)
+                    {
+                        it->second = { props_hash, pos, fwd, intensity };
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        changed |= std::erase_if(pt_light_states, [&](const auto& entry) { return !seen.contains(entry.first); }) != 0;
         return changed;
     }
 

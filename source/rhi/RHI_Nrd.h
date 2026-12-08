@@ -146,10 +146,21 @@ namespace spartan
                 return (std::max)(-0.5f, (std::min)(value, 0.5f));
             };
 
-            settings.cameraJitter[0]     = clamp_nrd_jitter(-cb_frame->taa_jitter_current.x * 0.5f * rect_width / grid_x.x);
-            settings.cameraJitter[1]     = clamp_nrd_jitter(cb_frame->taa_jitter_current.y * 0.5f * rect_height / grid_y.x);
-            settings.cameraJitterPrev[0] = clamp_nrd_jitter(-cb_frame->taa_jitter_previous.x * 0.5f * rect_width_prev / grid_x_prev.x);
-            settings.cameraJitterPrev[1] = clamp_nrd_jitter(cb_frame->taa_jitter_previous.y * 0.5f * rect_height_prev / grid_y_prev.x);
+            if (preset == Nrd_Preset::Reference)
+            {
+                // Reference path-tracing guides are traced through pixel centers without TAA jitter.
+                settings.cameraJitter[0]     = 0.0f;
+                settings.cameraJitter[1]     = 0.0f;
+                settings.cameraJitterPrev[0] = 0.0f;
+                settings.cameraJitterPrev[1] = 0.0f;
+            }
+            else
+            {
+                settings.cameraJitter[0]     = clamp_nrd_jitter(-cb_frame->taa_jitter_current.x * 0.5f * rect_width / grid_x.x);
+                settings.cameraJitter[1]     = clamp_nrd_jitter(cb_frame->taa_jitter_current.y * 0.5f * rect_height / grid_y.x);
+                settings.cameraJitterPrev[0] = clamp_nrd_jitter(-cb_frame->taa_jitter_previous.x * 0.5f * rect_width_prev / grid_x_prev.x);
+                settings.cameraJitterPrev[1] = clamp_nrd_jitter(cb_frame->taa_jitter_previous.y * 0.5f * rect_height_prev / grid_y_prev.x);
+            }
 
             // the textures stay full size and resolution scale renders into their top left corner, nrd reconstructs
             // positions and reprojects over the rect, so it has to be the scaled area the image actually covers
@@ -165,10 +176,11 @@ namespace spartan
             settings.timeDeltaBetweenFrames     = cb_frame->delta_time * 1000.0f;
             settings.denoisingRange             = (std::max)(cb_frame->camera_far * 0.99f, 1.0f);
             settings.disocclusionThreshold      = preset == Nrd_Preset::Shadows ? 0.02f : 0.01f;
-            // Each reference sweep starts a spatial-only dispatch. Keep its sampling pattern
-            // fixed so identical accumulated inputs produce the same preview.
+            // Each reference dispatch filters the accumulated FP32 mean spatially without clearing internal pools every frame.
             settings.frameIndex                 = preset == Nrd_Preset::Reference ? 0 : cb_frame->frame;
-            settings.accumulationMode           = reset_history ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
+            settings.accumulationMode           = reset_history
+                ? nrd::AccumulationMode::CLEAR_AND_RESTART
+                : (preset == Nrd_Preset::Reference ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CONTINUE);
             settings.isMotionVectorInWorldSpace = false;
         }
 
@@ -198,37 +210,52 @@ namespace spartan
         inline void fill_preset_gi(nrd::RelaxSettings& settings, float delta_time)
         {
             settings                                    = {};
-            settings.diffusePrepassBlurRadius           = 30.0f;
-            settings.specularPrepassBlurRadius          = 2.0f;
-            settings.diffuseMaxAccumulatedFrameNum      = get_accumulated_frame_num(1.0f, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
-            settings.diffuseMaxFastAccumulatedFrameNum  = (std::min)(settings.diffuseMaxAccumulatedFrameNum, (std::max)(4u, get_accumulated_frame_num(0.2f, settings.diffuseMaxAccumulatedFrameNum, delta_time)));
-            settings.specularMaxAccumulatedFrameNum     = get_accumulated_frame_num(nrd::RELAX_DEFAULT_ACCUMULATION_TIME, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
-            settings.specularMaxFastAccumulatedFrameNum = (std::min)(settings.specularMaxAccumulatedFrameNum, (std::max)(4u, get_accumulated_frame_num(nrd::RELAX_DEFAULT_ACCUMULATION_TIME / 5.0f, settings.specularMaxAccumulatedFrameNum, delta_time)));
+            settings.diffusePrepassBlurRadius           = 35.0f;
+            settings.specularPrepassBlurRadius          = 20.0f;
+            settings.diffuseMaxAccumulatedFrameNum      = get_accumulated_frame_num(1.5f, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
+            settings.diffuseMaxFastAccumulatedFrameNum  = (std::min)(settings.diffuseMaxAccumulatedFrameNum, (std::max)(4u, get_accumulated_frame_num(0.25f, settings.diffuseMaxAccumulatedFrameNum, delta_time)));
+            settings.specularMaxAccumulatedFrameNum     = get_accumulated_frame_num(1.25f, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
+            settings.specularMaxFastAccumulatedFrameNum = (std::min)(settings.specularMaxAccumulatedFrameNum, (std::max)(4u, get_accumulated_frame_num(0.25f, settings.specularMaxAccumulatedFrameNum, delta_time)));
             const uint32_t min_fast                     = (std::min)(settings.diffuseMaxFastAccumulatedFrameNum, settings.specularMaxFastAccumulatedFrameNum);
             settings.historyFixFrameNum                 = (std::min)(3u, min_fast > 0u ? min_fast - 1u : 0u);
-            settings.diffusePhiLuminance                = 2.0f;
-            settings.specularPhiLuminance               = 1.8f;
+            settings.diffusePhiLuminance                = 3.0f;
+            settings.specularPhiLuminance               = 2.6f;
             settings.minHitDistanceWeight               = 0.02f;
-            settings.atrousIterationNum                 = 4u;
-            settings.lobeAngleFraction                  = 0.4f;
-            settings.specularLobeAngleSlack             = 0.08f;
+            settings.atrousIterationNum                 = 5u;
+            settings.lobeAngleFraction                  = 0.5f;
+            settings.specularLobeAngleSlack             = 0.12f;
             settings.roughnessFraction                  = 0.15f;
             settings.hitDistanceReconstructionMode      = nrd::HitDistanceReconstructionMode::AREA_3X3;
             settings.enableAntiFirefly                  = true;
             settings.enableRoughnessEdgeStopping        = true;
         }
 
-        inline nrd::ReblurSettings reference_settings()
+        // Progressive reference path tracer: spatial-only RELAX diffuse + specular on the accumulated FP32 mean.
+        // Filter radii and A-trous passes scale down as sample count rises so 1-spp is smooth while
+        // higher sample counts preserve fine contact shadows and micro-details.
+        inline void fill_preset_reference(nrd::RelaxSettings& settings, uint32_t samples)
         {
-            // The reference input already averages all camera samples. Only filter spatially.
-            nrd::ReblurSettings settings = {};
-            settings.maxAccumulatedFrameNum = 1;
-            settings.maxFastAccumulatedFrameNum = 1;
-            settings.historyFixFrameNum = 0;
-            settings.maxStabilizedFrameNum = 0;
-            settings.maxBlurRadius = 5.0f;
-            settings.diffusePrepassBlurRadius = 3.0f;
-            return settings;
+            const float sample_count                    = static_cast<float>((std::max)(samples, 1u));
+            const float scale                           = 1.0f / sqrtf(sample_count);
+            settings                                    = {};
+            settings.diffusePrepassBlurRadius           = (std::max)(2.0f, 30.0f * scale);
+            settings.specularPrepassBlurRadius          = (std::max)(1.0f, 15.0f * scale);
+            settings.diffuseMaxAccumulatedFrameNum      = 30u;
+            settings.diffuseMaxFastAccumulatedFrameNum  = 6u;
+            settings.specularMaxAccumulatedFrameNum     = 30u;
+            settings.specularMaxFastAccumulatedFrameNum = 6u;
+            settings.historyFixFrameNum                 = samples <= 4u ? 3u : 0u;
+            settings.historyFixBasePixelStride          = samples <= 1u ? 14u : (samples <= 2u ? 8u : 4u);
+            settings.diffusePhiLuminance                = samples <= 4u ? 3.0f : 2.0f;
+            settings.specularPhiLuminance               = samples <= 4u ? 2.0f : 1.2f;
+            settings.minHitDistanceWeight               = 0.02f;
+            settings.atrousIterationNum                 = samples <= 4u ? 5u : (samples <= 16u ? 4u : (samples <= 64u ? 3u : 2u));
+            settings.lobeAngleFraction                  = 0.4f;
+            settings.specularLobeAngleSlack             = 0.08f;
+            settings.roughnessFraction                  = 0.15f;
+            settings.hitDistanceReconstructionMode      = nrd::HitDistanceReconstructionMode::OFF;
+            settings.enableAntiFirefly                  = true;
+            settings.enableRoughnessEdgeStopping        = true;
         }
 
         // rt reflections, variance-guided luminance-edge-stopping specular relax
@@ -237,15 +264,17 @@ namespace spartan
             settings                                    = {};
             // the shaders trace the pixel where (x ^ y ^ frame) is even, nrd's black cells, frameIndex is the engine frame
             settings.checkerboardMode                   = checkerboard ? nrd::CheckerboardMode::BLACK : nrd::CheckerboardMode::OFF;
-            settings.specularPrepassBlurRadius          = 10.0f;
-            settings.specularMaxAccumulatedFrameNum     = get_accumulated_frame_num(nrd::RELAX_DEFAULT_ACCUMULATION_TIME, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
-            settings.specularMaxFastAccumulatedFrameNum = (std::min)(settings.specularMaxAccumulatedFrameNum, (std::max)(4u, get_accumulated_frame_num(nrd::RELAX_DEFAULT_ACCUMULATION_TIME / 5.0f, settings.specularMaxAccumulatedFrameNum, delta_time)));
-            settings.historyFixFrameNum                 = (std::min)(2u, settings.specularMaxFastAccumulatedFrameNum > 0u ? settings.specularMaxFastAccumulatedFrameNum - 1u : 0u);
-            settings.specularPhiLuminance               = 1.0f;
-            settings.atrousIterationNum                 = 3u;
+            settings.specularPrepassBlurRadius          = 20.0f;
+            settings.specularMaxAccumulatedFrameNum     = get_accumulated_frame_num(1.0f, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
+            settings.specularMaxFastAccumulatedFrameNum = (std::min)(settings.specularMaxAccumulatedFrameNum, (std::max)(4u, get_accumulated_frame_num(0.2f, settings.specularMaxAccumulatedFrameNum, delta_time)));
+            settings.historyFixFrameNum                 = (std::min)(3u, settings.specularMaxFastAccumulatedFrameNum > 0u ? settings.specularMaxFastAccumulatedFrameNum - 1u : 0u);
+            settings.specularPhiLuminance               = 2.4f;
+            settings.atrousIterationNum                 = 5u;
             settings.lobeAngleFraction                  = 0.5f;
+            settings.specularLobeAngleSlack             = 0.10f;
             settings.roughnessFraction                  = 0.15f;
-            settings.enableAntiFirefly                  = false;
+            settings.hitDistanceReconstructionMode      = nrd::HitDistanceReconstructionMode::AREA_3X3;
+            settings.enableAntiFirefly                  = true;
             settings.enableRoughnessEdgeStopping        = true;
         }
 

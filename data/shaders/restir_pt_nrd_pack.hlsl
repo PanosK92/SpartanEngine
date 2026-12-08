@@ -38,6 +38,24 @@ float2 nrd_guide_grid_axis(uint size, uint guide_size, float scale)
         (float(first) + 0.5f - 0.5f * float(stride)) / active);
 }
 
+float3 restir_compress_firefly(float3 c, float knee, float ceiling)
+{
+    if (!all(isfinite(c)))
+    {
+        return 0.0f;
+    }
+    c = max(c, 0.0f);
+    float l = luminance(c);
+    if (l <= knee)
+    {
+        return c;
+    }
+    float excess = l - knee;
+    float span = max(ceiling - knee, 1e-3f);
+    float compressed = knee + span * (excess / (excess + span));
+    return c * (compressed / l);
+}
+
 [numthreads(8, 8, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
@@ -96,8 +114,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     mv = (unjittered_uv + mv - grid_offset_prev) / grid_scale_prev -
          (unjittered_uv - grid_offset) / grid_scale;
 
-    float3 total_radiance = max(tex[thread_id.xy].rgb, 0.0f);
-    float3 spec_raw = clamp(max(tex2[thread_id.xy].rgb, 0.0f), 0.0f, total_radiance);
+    float3 total_radiance = all(isfinite(tex[thread_id.xy].rgb)) ? max(tex[thread_id.xy].rgb, 0.0f) : 0.0f;
+    float3 spec_raw = all(isfinite(tex2[thread_id.xy].rgb)) ? clamp(max(tex2[thread_id.xy].rgb, 0.0f), 0.0f, total_radiance) : 0.0f;
     float3 diff_raw = max(total_radiance - spec_raw, 0.0f);
 
     float3 albedo = saturate(tex_albedo.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).rgb);
@@ -117,6 +135,76 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     restir_nrd_material_factors_full(uv, albedo, metallic, raw_roughness,
         saturate(dot(normal_ws, view_dir)), diffuse_factor, specular_factor, roughness);
 
+    // Neighborhood-relative firefly clamp using a 12-tap r=1..2 ring with top-2 trimming.
+    // Kills both isolated and small spatial-reuse cluster fireflies before NRD without
+    // dimming real bright sunlit surfaces or lamp highlights.
+    {
+        const int2 ff_offsets[12] = {
+            int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1),
+            int2(-2,  0), int2( 2,  0), int2( 0, -2), int2( 0,  2),
+            int2(-2, -2), int2( 2, -2), int2(-2,  2), int2( 2,  2)
+        };
+        int2 p_center = int2(thread_id.xy);
+        int2 p_max    = max(int2(active_size) - 1, int2(0, 0));
+        float diff_sum = 0.0f, diff_max1 = 0.0f, diff_max2 = 0.0f;
+        float spec_sum = 0.0f, spec_max1 = 0.0f, spec_max2 = 0.0f;
+        float count    = 0.0f;
+        [unroll] for (uint k = 0u; k < 12u; ++k)
+        {
+            int2 np = clamp(p_center + ff_offsets[k], int2(0, 0), p_max);
+            float3 nt = tex[np].rgb;
+            float3 ns = tex2[np].rgb;
+            if (!all(isfinite(nt)) || !all(isfinite(ns)))
+            {
+                continue;
+            }
+            nt = max(nt, 0.0f);
+            ns = clamp(max(ns, 0.0f), 0.0f, nt);
+            float3 nd = max(nt - ns, 0.0f);
+            float ld = luminance(nd);
+            float ls = luminance(ns);
+            diff_sum += ld;
+            if (ld >= diff_max1)
+            {
+                diff_max2 = diff_max1;
+                diff_max1 = ld;
+            }
+            else if (ld > diff_max2)
+            {
+                diff_max2 = ld;
+            }
+            spec_sum += ls;
+            if (ls >= spec_max1)
+            {
+                spec_max2 = spec_max1;
+                spec_max1 = ls;
+            }
+            else if (ls > spec_max2)
+            {
+                spec_max2 = ls;
+            }
+            count += 1.0f;
+        }
+        if (count > 2.0f)
+        {
+            float diff_ref = (diff_sum - diff_max1 - diff_max2) / (count - 2.0f);
+            float spec_ref = (spec_sum - spec_max1 - spec_max2) / (count - 2.0f);
+            float diff_cap = max(diff_ref * 3.5f + 0.15f, 0.35f);
+            float rough_t  = saturate((roughness - 0.08f) / 0.35f);
+            float spec_cap = max(spec_ref * lerp(6.0f, 3.5f, rough_t) + lerp(0.4f, 0.15f, rough_t), lerp(0.9f, 0.35f, rough_t));
+            float ld_cur = luminance(diff_raw);
+            if (ld_cur > diff_cap && ld_cur > 1e-6f)
+            {
+                diff_raw *= diff_cap / ld_cur;
+            }
+            float ls_cur = luminance(spec_raw);
+            if (ls_cur > spec_cap && ls_cur > 1e-6f)
+            {
+                spec_raw *= spec_cap / ls_cur;
+            }
+        }
+    }
+
     // Demodulate each separated primary lobe independently so glossy specular
     // reflections are denoised purely by NRD's tight specular channel and never
     // smeared through the wide diffuse filter.
@@ -126,6 +214,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         diffuse_factor.z > 1e-4f ? diff_raw.z / diffuse_factor.z : 0.0f
     );
     float3 spec_radiance = spec_raw / specular_factor;
+    diff_radiance = restir_compress_firefly(diff_radiance, 20.0f, 50.0f);
+    spec_radiance = restir_compress_firefly(spec_radiance, 25.0f, 60.0f);
     float hit_dist = max(tex[thread_id.xy].a, 0.0f);
     float spec_hit_dist = max(tex2[thread_id.xy].a, 0.0f);
     if (restir_nrd_glass(uv))

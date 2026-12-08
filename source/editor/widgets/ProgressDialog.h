@@ -57,10 +57,10 @@ private:
         bool was_active = false;
     };
 
-    std::array<OsdEntry, 2> m_entries;
+    std::array<OsdEntry, 3> m_entries;
     uint32_t m_entry_count = 0;
     uint32_t m_overflow_count = 0;
-    std::array<BarState, 2> m_bars;
+    std::array<BarState, 3> m_bars;
 
     std::array<CompileBucket, 4> m_compile_buckets;
     double m_tracker_visible_since = 0.0;
@@ -68,6 +68,10 @@ private:
     double m_compile_done_hold_sec = 0.0;
     bool m_compile_was_shown = false;
     bool m_compile_last_was_pass2 = false;
+    double m_blas_busy_sec = 0.0;
+    double m_blas_done_hold_sec = 0.0;
+    bool m_blas_was_shown = false;
+    uint32_t m_blas_compact_peak = 0;
     float m_alpha_anim = 0.0f;
     float m_bar_x = 0.0f;
     float m_bar_y = 0.0f;
