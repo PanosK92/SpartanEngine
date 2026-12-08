@@ -123,7 +123,11 @@ namespace spartan
     {
         if (m_preload_state && !m_preload_state->completed.load(std::memory_order_acquire)) return false;
         FinishPreloadOnMainThread();
-        if (m_follow_roads) m_road_network = road_traffic::BuildWorldNetwork(true);
+        if (m_follow_roads)
+        {
+            m_road_network = road_traffic::BuildWorldNetwork(true);
+            m_road_network_revision = Spline::GetRoadNetworkRevision();
+        }
         return true;
     }
 
@@ -151,7 +155,11 @@ namespace spartan
         m_next_spawn_index = 0;
         m_lod_timer = 0.0f;
         m_physics_ready = false;
-        if (m_follow_roads) m_road_network = road_traffic::BuildWorldNetwork(true);
+        if (m_follow_roads && (m_road_network.edges.empty() || m_road_network_revision != Spline::GetRoadNetworkRevision()))
+        {
+            m_road_network = road_traffic::BuildWorldNetwork(true);
+            m_road_network_revision = Spline::GetRoadNetworkRevision();
+        }
         BeginSpawn();
     }
 

@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <unordered_set>
 #include <vector>
 #include "ModelImporter.h"
+#include "../../core/Engine.h"
 #include "../../core/ProgressTracker.h"
 #include "../../core/ThreadPool.h"
 #include "../../rhi/RHI_Texture.h"
@@ -2203,7 +2204,7 @@ namespace spartan
             h.Add(sizeof(Sb_MeshletBounds));
             h.Add(GeometryPage::max_corners);
             h.Add(rel);
-            h.Add(mesh_flags);
+            h.Add(mesh_flags & ~static_cast<uint32_t>(MeshFlags::ImportBackground));
             h.Add(static_cast<uint64_t>(source_size));
             h.Add(static_cast<int64_t>(source_mtime));
 
@@ -2412,9 +2413,14 @@ namespace spartan
         }
 
         // initialize import context
+        // background preloads during play (player body, traffic, pedestrians) must not put the engine into loading
+        const bool is_background_import =
+            (mesh_in->GetFlags() & static_cast<uint32_t>(MeshFlags::ImportBackground)) != 0 ||
+            (Engine::IsFlagSet(EngineMode::Playing) && !ProgressTracker::IsLoading(ProgressType::World));
         ImportContext ctx;
         ctx.progress = ProgressTracker::Begin(ProgressType::ModelImporter,
-            FileSystem::GetFileNameFromFilePath(file_path), "Reading model");
+            FileSystem::GetFileNameFromFilePath(file_path), "Reading model",
+            is_background_import ? ProgressMode::Background : ProgressMode::Loading);
         ctx.file_path       = file_path;
         ctx.model_name      = FileSystem::ToSnakeCase(
             FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path)

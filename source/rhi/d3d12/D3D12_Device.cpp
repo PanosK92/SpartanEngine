@@ -446,17 +446,23 @@ namespace spartan
             bindless_dirty = true;
             ring_pages.clear();
             ring_free_pages.clear();
-            free_rtvs.clear();
-            free_dsvs.clear();
-            cpu_view_free_list.clear();
-            cbv_srv_uav_cpu_offset = 0;
-            rtv_offset = 0;
-            dsv_offset = 0;
-            if (heap_rtv)             { heap_rtv->Release();             heap_rtv = nullptr; }
-            if (heap_dsv)             { heap_dsv->Release();             heap_dsv = nullptr; }
+            {
+                lock_guard<mutex> lock(attachment_mutex);
+                free_rtvs.clear();
+                free_dsvs.clear();
+                rtv_offset = 0;
+                dsv_offset = 0;
+                if (heap_rtv) { heap_rtv->Release(); heap_rtv = nullptr; }
+                if (heap_dsv) { heap_dsv->Release(); heap_dsv = nullptr; }
+            }
+            {
+                lock_guard<mutex> lock(cpu_view_mutex);
+                cpu_view_free_list.clear();
+                cbv_srv_uav_cpu_offset = 0;
+                if (heap_cbv_srv_uav_cpu) { heap_cbv_srv_uav_cpu->Release(); heap_cbv_srv_uav_cpu = nullptr; }
+            }
             if (heap_cbv_srv_uav)     { heap_cbv_srv_uav->Release();     heap_cbv_srv_uav = nullptr; }
             if (heap_sampler)         { heap_sampler->Release();         heap_sampler = nullptr; }
-            if (heap_cbv_srv_uav_cpu) { heap_cbv_srv_uav_cpu->Release(); heap_cbv_srv_uav_cpu = nullptr; }
             if (heap_sampler_cpu)     { heap_sampler_cpu->Release();     heap_sampler_cpu = nullptr; }
         }
     }
@@ -1519,13 +1525,20 @@ namespace spartan::d3d12_descriptors
 
     void FreeCbvSrvUavCpu(void* handle)
     {
-        if (!handle) return;
+        if (!handle)
+        {
+            return;
+        }
         using namespace spartan::descriptors;
+        lock_guard<mutex> lock(cpu_view_mutex);
+        if (!heap_cbv_srv_uav_cpu)
+        {
+            return;
+        }
         const SIZE_T base = heap_cbv_srv_uav_cpu->GetCPUDescriptorHandleForHeapStart().ptr;
         const SIZE_T offset = reinterpret_cast<SIZE_T>(handle) - base;
         const uint32_t index = static_cast<uint32_t>(offset / cbv_srv_uav_descriptor_size);
         SP_ASSERT(index < cbv_srv_uav_cpu_static_size && offset % cbv_srv_uav_descriptor_size == 0);
-        lock_guard<mutex> lock(cpu_view_mutex);
         cpu_view_free_list.push_back(index);
     }
 

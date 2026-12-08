@@ -43,6 +43,7 @@ namespace spartan
         PostProcessSkipCache            = 1 << 9, // the owning generator caches the complete prepared mesh
         FoliageCardClusters             = 1 << 11, // tree creator foliage uses coverage-preserving cluster proxies
         PostProcessMeshletsScan         = 1 << 10, // linear clustering for spatially ordered procedural grids
+        ImportBackground                = 1 << 12, // background preload that must not stall simulation or rendering
     };
 
     enum class MeshType

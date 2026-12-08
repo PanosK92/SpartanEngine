@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "ThreadPool.h"
 #include "../input/Input.h"
 #include "../world/World.h"
+#include "../scripting/Scripting.h"
 #include "../physics/PhysicsWorld.h"
 #include "../profiling/Profiler.h"
 #include "../rendering/Renderer.h"
@@ -171,6 +172,7 @@ namespace spartan
                 bool ray_tracing_supported = RHI_Device::Caps().ray_tracing;
                 ConsoleRegistry::Get().SetValueFromString("r.ray_traced_reflections", std::to_string(static_cast<float>(ray_tracing_supported)));
                 ConsoleRegistry::Get().SetValueFromString("r.ray_traced_shadows", std::to_string(static_cast<float>(ray_tracing_supported)));
+                ConsoleRegistry::Get().SetValueFromString("r.ray_traced_gi", std::to_string(static_cast<float>(ray_tracing_supported)));
                 ConsoleRegistry::Get().SetValueFromString("r.mesh_shaders", std::to_string(static_cast<float>(RHI_Device::Caps().mesh_shaders)));
 
                 Renderer_AntiAliasing_Upsampling aa = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
@@ -202,6 +204,7 @@ namespace spartan
             ThreadPool::Flush();
             SP_LOG_INFO("Startup smoke test: World::Shutdown");
             World::Shutdown();
+            scripting::shutdown();
             SP_LOG_INFO("Startup smoke test: ThreadPool::Shutdown");
             ThreadPool::Shutdown();
             SP_LOG_INFO("Startup smoke test: PhysicsWorld::Shutdown");
@@ -226,6 +229,7 @@ namespace spartan
         // world must tear down first, DestroyAccelerationStructures and entity
         // destructors still need live meshes and materials from the resource cache
         World::Shutdown();
+        scripting::shutdown(); // close lua while rhi is still live so script-owned resources release cleanly
         ThreadPool::Shutdown();
         ResourceCache::UnloadDefaultResources();
 

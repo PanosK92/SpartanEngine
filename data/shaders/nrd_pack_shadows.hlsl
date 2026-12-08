@@ -97,10 +97,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // (for example car trim and tire contacts), not evidence of an unoccluded ray.
     // A pixel dimmed only by glass carries the distance to the glass, it's packed as blocked there so
     // the opaque shadow (x) reads zero and the colour comes through the translucency signal (yzw).
-    // A pixel with no blocker distance is a receiver facing away from the light, the lighting pass
-    // zeroes it through n dot l, it's sent as lit so it doesn't bleed into the lit side.
-    bool lit = all(visibility >= 0.99f) || blocker_dist <= 0.0f;
-    float distance_to_occluder = lit ? NRD_FP16_MAX : blocker_dist;
+    // Per NRD SIGMA rules (NRD.hlsli), NoL <= 0 must pass distance_to_occluder = 0 (penumbra = 0)
+    // rather than NRD_FP16_MAX; packing back-facing pixels as lit makes SIGMA bleed direct sunlight
+    // onto normal-mapped edges and chamfers inside cast shadows.
+    bool  lit                  = all(visibility >= 0.99f) || (blocker_dist <= 0.0f && max(visibility.r, max(visibility.g, visibility.b)) > 0.5f);
+    float distance_to_occluder = lit ? NRD_FP16_MAX : max(blocker_dist, 0.0f);
 
     // an occluder touching the emitter divides by zero inside the penumbra pack
     if (is_local && distance_to_occluder < NRD_FP16_MAX)

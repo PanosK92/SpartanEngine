@@ -113,7 +113,7 @@ The bundled worlds show the range, from **Game**, a playable racing game across 
 <table>
   <tr>
     <td width="33%" valign="top" align="center"><h3>Open-world streaming</h3><sub>33 × 25 km worlds and 11M+ foliage instances streamed at 200+ km/h with zero hitching at 60+ FPS.</sub></td>
-    <td width="33%" valign="top" align="center"><h3>No bake, one draw</h3><sub>ReSTIR path-traced GI, hardware RT reflections & shadows, and GPU-driven virtualized geometry in a single indirect draw per pass.</sub></td>
+    <td width="33%" valign="top" align="center"><h3>No bake, one draw</h3><sub>Screen-probe hardware RT GI, ReSTIR path tracing, hardware RT reflections & shadows, and GPU-driven virtualized geometry in a single indirect draw per pass.</sub></td>
     <td width="33%" valign="top" align="center"><h3>200 Hz simulation</h3><sub>Racing-sim vehicle dynamics, Pacejka tires, thermal brakes and aero inside a general-purpose engine.</sub></td>
   </tr>
 </table>
@@ -127,7 +127,7 @@ The bundled worlds show the range, from **Game**, a playable racing game across 
 
 Choose among three lighting modes in **Render Options → Lighting**. Both path tracing modes require hardware ray tracing.
 
-- **Hybrid** uses rasterized deferred lighting with optional ray-traced reflections and shadows.
+- **Hybrid** uses rasterized deferred lighting with optional hardware ray-traced global illumination, reflections and shadows.
 - **ReSTIR PT** uses path tracing with spatiotemporal reservoir resampling for real-time multi-bounce global illumination.
 - **Reference path tracer** traces independent camera paths and progressively averages samples while the scene is still, giving you a lighting reference for the other two modes. An optional NRD preview smooths diffuse lighting while preserving traced reflections and transmission. Switch it off to inspect the raw accumulation.
 
@@ -135,7 +135,8 @@ Choose among three lighting modes in **Render Options → Lighting**. Both path 
 
 - **Clustered deferred shading** with a GPU-built logarithmic-Z grid and cone-vs-AABB culling for spots, so many local lights cost near-constant time per pixel
 - **IES photometric light profiles** (LM-63): spot lights emit the measured beam of a real fixture, from car headlights with regulation cut-offs to architectural downlights, with correct lumens and candela across direct lighting, volumetric fog and path tracing. A feature usually reserved for the big commercial engines
-- **Hardware ray-traced reflections and shadows** via ray queries
+- **Screen-probe hardware ray-traced global illumination** (`r.ray_traced_gi`): adaptive 16×16 / 8×8 screen-space octahedral probes combining short-range screen-space traces, inline ray queries and a shared world-space radiance cache for real-time multi-bounce diffuse GI in under 1 ms
+- **Hardware ray-traced reflections and shadows** via ray queries, sharing the world-space radiance cache with ray-traced GI for coherent multi-bounce rough and mirror reflections
 - **Subsurface scattering** for skin: a Burley diffusion profile with a per-channel radius softens and reddens the light under the surface, and ray-traced transmission lets it glow through thin parts such as ears
 - **Atmospheric scattering** and image-based lighting with bent normals
 - **Volumetric clouds** (Nubis-style) baked into the sky panorama, with cumulus and cirrus layers, multi-scatter lighting and aerial perspective

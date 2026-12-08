@@ -362,9 +362,9 @@ namespace spartan
             restir_emissive_tri_initial_capacity, nullptr, false, "restir_pool_remap"
         );
 
-        // 2^21 uints, common_radiance_cache.hlsl lays 2^18 cells of 6 uints into it, zeroed once so every cell starts empty
+        // 2^19 cells of 6 uints each (~12 mb), shared by ray traced gi and reflections, zeroed once so every cell starts empty
         {
-            const uint32_t radiance_cache_elements = (1u << 19) * 4u;
+            const uint32_t radiance_cache_elements = (1u << 19) * 6u;
             at(buffers, Renderer_Buffer::RadianceCache) = make_shared<RHI_Buffer>(
                 RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
                 radiance_cache_elements, nullptr, false, "radiance_cache"
@@ -915,6 +915,70 @@ namespace spartan
                 m_pass_state.restir.gbuffer_copy_frames = 0;
             }
         }
+
+        // ray traced global illumination (screen probes + hi-z + shared radiance cache)
+        {
+            const bool need_rt_gi = cvar_ray_traced_gi.GetValueAs<bool>() && !cvar_restir_pt.GetValueAs<bool>() && RHI_Device::Caps().ray_tracing && !is_secondary_target_set();
+            const uint32_t grid_w    = max((width + 15u) / 16u, 1u);
+            const uint32_t grid_h    = max((height + 15u) / 16u, 1u);
+            const uint32_t uniform_probes  = grid_w * grid_h;
+            const uint32_t adaptive_probes = max(uniform_probes / 4u, 64u);
+            const uint32_t total_probes    = uniform_probes + adaptive_probes;
+            const uint32_t atlas_probes_x  = grid_w;
+            const uint32_t atlas_probes_y  = (total_probes + atlas_probes_x - 1u) / atlas_probes_x;
+            const uint32_t atlas_w         = atlas_probes_x * 8u;
+            const uint32_t atlas_h         = atlas_probes_y * 8u;
+            const uint32_t prev_lit_w      = max(width / 2u, 1u);
+            const uint32_t prev_lit_h      = max(height / 2u, 1u);
+
+            auto release_rt_gi = [&]()
+            {
+                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)   = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance) = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_raw)              = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)        = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)        = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_prev_frame_lit)   = nullptr;
+                m_pass_state.rt_gi_history.Reset();
+                m_pass_state.rt_gi_prev_frame_valid = false;
+            };
+
+            if (need_rt_gi)
+            {
+                RHI_Texture* existing_raw   = at(view_targets(), Renderer_RenderTarget::rt_gi_raw).get();
+                RHI_Texture* existing_atlas = at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance).get();
+                if (existing_raw && (existing_raw->GetWidth() != width || existing_raw->GetHeight() != height ||
+                    !existing_atlas || existing_atlas->GetWidth() != atlas_w || existing_atlas->GetHeight() != atlas_h))
+                {
+                    if (Renderer::view().frame.frame > 1)
+                    {
+                        RHI_Device::QueueWaitAll(true);
+                    }
+                    release_rt_gi();
+                }
+
+                if (!at(view_targets(), Renderer_RenderTarget::rt_gi_raw))
+                {
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)   = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_irradiance");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_raw)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_raw");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_history_0");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_history_1");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_prev_frame_lit)   = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, prev_lit_w, prev_lit_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags | RHI_Texture_Rtv, "rt_gi_prev_frame_lit");
+                    m_pass_state.rt_gi_history.Reset();
+                    m_pass_state.rt_gi_prev_frame_valid = false;
+                }
+
+                // ensure probe metadata and 8x8 adaptive lookup buffers fit the current grid
+                EnsureBufferCapacity(Renderer_Buffer::RtGiProbeData, sizeof(uint32_t) * 8u, total_probes, "rt_gi_probe_data");
+                const uint32_t adaptive_grid_entries = 1u + (grid_w * 2u) * (grid_h * 2u);
+                EnsureBufferCapacity(Renderer_Buffer::RtGiProbeAdaptiveGrid, sizeof(uint32_t), adaptive_grid_entries, "rt_gi_probe_adaptive_grid");
+            }
+            else if (at(view_targets(), Renderer_RenderTarget::rt_gi_raw))
+            {
+                release_rt_gi();
+            }
+        }
     }
 
     void Renderer::EnsureEmissiveTriangleCapacity(uint32_t count)
@@ -994,6 +1058,12 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_emissive) = nullptr;
             at(view_targets(), Renderer_RenderTarget::ray_traced_shadows)             = nullptr;
             at(view_targets(), Renderer_RenderTarget::ray_traced_shadows_local)       = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)           = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)         = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                      = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)                = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)                = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_prev_frame_lit)           = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_output)                   = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_specular_output)          = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_specular_nrd_in)          = nullptr;
@@ -1701,6 +1771,11 @@ namespace spartan
             { Renderer_Shader::path_tracing_diffuse_c,                   RHI_Shader_Type::Compute,       "path_tracing.hlsl",                    RHI_Vertex_Type::Max, "PATH_TRACING_DIFFUSE",         true,  true },
             { Renderer_Shader::path_tracing_guided_c,                   RHI_Shader_Type::Compute,       "path_tracing.hlsl",                    RHI_Vertex_Type::Max, "PATH_TRACING_GUIDES",         true,  true },
             { Renderer_Shader::path_tracing_nrd_resolve_c,              RHI_Shader_Type::Compute,       "path_tracing_nrd_resolve.hlsl",        RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::rt_gi_probe_place_c,                   RHI_Shader_Type::Compute,       "rt_gi_probe_place.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::rt_gi_probe_trace_c,                   RHI_Shader_Type::Compute,       "rt_gi_probe_trace.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::rt_gi_probe_filter_c,                  RHI_Shader_Type::Compute,       "rt_gi_probe_filter.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::rt_gi_integrate_c,                     RHI_Shader_Type::Compute,       "rt_gi_integrate.hlsl",                 RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::rt_gi_temporal_c,                      RHI_Shader_Type::Compute,       "rt_gi_temporal.hlsl",                  RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_ray_generation_r,            RHI_Shader_Type::RayGeneration, "restir_pt.hlsl",                       RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_ray_miss_r,                  RHI_Shader_Type::RayMiss,       "restir_pt.hlsl",                       RHI_Vertex_Type::Max, "MAIN_MISS",                   true,  true },
             { Renderer_Shader::restir_pt_ray_hit_r,                   RHI_Shader_Type::RayHit,        "restir_pt.hlsl",                       RHI_Vertex_Type::Max, "MAIN_HIT",                    true,  true },

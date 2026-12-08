@@ -205,6 +205,8 @@ namespace spartan
 
             TemporalPingPong cloud_history;
             TemporalPingPong ssao_history;
+            TemporalPingPong rt_gi_history;
+            bool             rt_gi_prev_frame_valid = false;
             TemporalPingPong fog_history;
             Renderer_RenderTarget fog_source = Renderer_RenderTarget::fog_scatter;
             Renderer_RenderTarget fog_water_source = Renderer_RenderTarget::fog_water_source;
@@ -337,6 +339,8 @@ namespace spartan
             void ResetCameraHistory()
             {
                 ssao_history.Reset();
+                rt_gi_history.Reset();
+                rt_gi_prev_frame_valid = false;
                 fog_history.Reset();
                 restir.history_invalid = true;
             }
@@ -346,6 +350,8 @@ namespace spartan
                 cloud_history.Reset();
                 cloud_environment.environment_dirty = true;
                 ssao_history.Reset();
+                rt_gi_history.Reset();
+                rt_gi_prev_frame_valid = false;
                 fog_history.Reset();
                 particle_volume_history.Reset();
                 cleared_reactivity = false;
@@ -393,6 +399,8 @@ namespace spartan
             RestirState restir;
             TemporalPingPong cloud_history;
             TemporalPingPong ssao_history;
+            TemporalPingPong rt_gi_history;
+            bool             rt_gi_prev_frame_valid = false;
             TemporalPingPong fog_history;
             Renderer_RenderTarget fog_source       = Renderer_RenderTarget::fog_scatter;
             Renderer_RenderTarget fog_water_source = Renderer_RenderTarget::fog_water_source;

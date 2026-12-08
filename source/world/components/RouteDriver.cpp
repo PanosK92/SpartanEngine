@@ -311,7 +311,7 @@ namespace spartan
         m_car        = nullptr;
         m_retry_time = 0.2f; // the car's own play start (spawn reset, physics) goes first
         m_status     = "starting";
-        EnsureNetwork(true);
+        EnsureNetwork(false);
     }
 
     void RouteDriver::Stop()
@@ -384,13 +384,15 @@ namespace spartan
 
     bool RouteDriver::EnsureNetwork(bool rebuild)
     {
-        if (!m_network || m_network->edges.empty() || rebuild)
+        const uint64_t revision = Spline::GetRoadNetworkRevision();
+        if (!m_network || m_network->edges.empty() || m_network_revision != revision || rebuild)
         {
             if (ProgressTracker::IsLoading())
             {
                 return false;
             }
             m_network = make_shared<Network>(road_traffic::BuildWorldNetwork());
+            m_network_revision = revision;
         }
         return !m_network->edges.empty();
     }

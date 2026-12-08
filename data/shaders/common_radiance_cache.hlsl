@@ -21,10 +21,10 @@ Commercial use requires written permission and negotiated payment terms.
 // the buffer is zeroed at creation, keys are claimed with a compare exchange, the radiance itself is
 // written without atomics, a lost race only drops one sample of a moving average
 
-// capacity * stride has to fit the buffer renderer_resources.cpp creates, 2^21 uints
+// capacity * stride has to fit the buffer renderer_resources.cpp creates, 2^19 * 6 uints (~12 mb)
 RWStructuredBuffer<uint> radiance_cache : register(u70);
 
-static const uint  radiance_cache_capacity  = 1u << 18;
+static const uint  radiance_cache_capacity  = 1u << 19;
 static const uint  radiance_cache_stride    = 6;
 static const uint  radiance_cache_probes    = 8;
 static const uint  radiance_cache_max_age   = 300;   // frames a cell survives without being written
@@ -233,6 +233,30 @@ void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3
         if (evicted == idle_key)
         {
             radiance_cache_write(idle_base, true, radiance, sky_openness, direct);
+        }
+    }
+}
+
+// updates bounced radiance and sky openness from a screen probe without overwriting existing direct light
+void radiance_cache_update_bounced(float3 position, float3 normal, float3 jitter, float3 radiance, float sky_openness)
+{
+    if (any(isnan(radiance)) || any(isinf(radiance)))
+        return;
+
+    RadianceCacheKey key = radiance_cache_key(position, normal, jitter);
+    [loop]
+    for (uint i = 0; i < radiance_cache_probes; i++)
+    {
+        uint base   = ((key.slot + i) & (radiance_cache_capacity - 1u)) * radiance_cache_stride;
+        uint stored = radiance_cache[base];
+        if (stored == 0u)
+            return;
+        if (stored == key.checksum && radiance_cache_fresh(base))
+        {
+            uint d_rg     = radiance_cache[base + 4u];
+            float3 direct = float3(f16tof32(d_rg), f16tof32(d_rg >> 16u), f16tof32(radiance_cache[base + 5u]));
+            radiance_cache_write(base, false, radiance, sky_openness, direct);
+            return;
         }
     }
 }

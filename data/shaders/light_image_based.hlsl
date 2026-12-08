@@ -110,8 +110,28 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     float3 multi_bounce = gtao_multi_bounce(ibl_visibility, surface.albedo.rgb);
     float3 bounce_boost = multi_bounce / ibl_visibility;
+
+    // screen-probe ray traced gi replaces diffuse sky-sh ambient on opaque surfaces with true multi-bounce indirect lighting
+    const bool use_rt_gi = is_ray_traced_gi_enabled() && pass_is_opaque() && pass_bool(pass_light_image_based::rt_gi_ready);
+    float3 indirect_diffuse_irradiance = diffuse_skysphere * INV_PI * bounce_boost;
+    if (use_rt_gi)
+    {
+        float3 rt_gi_irradiance = tex6.Load(int3(thread_id.xy, 0)).rgb;
+        uint   rt_gi_debug      = pass_uint(pass_light_image_based::rt_gi_debug);
+        if (rt_gi_debug > 0u)
+        {
+            tex_uav[thread_id.xy] = validate_output(float4(rt_gi_irradiance, 0.0f));
+            return;
+        }
+        indirect_diffuse_irradiance = rt_gi_irradiance;
+        if (surface.is_foliage() && !surface.is_transparent())
+        {
+            transmitted_sky = rt_gi_irradiance * PI * saturate(surface.subsurface_scattering) * 0.48f * foliage_transmission_tint(surface.albedo.rgb);
+        }
+    }
+
     // SH convolution returns irradiance, so the Lambert BRDF still needs 1/pi.
-    float3 diffuse_ibl          = diffuse_skysphere * INV_PI * bounce_boost * diffuse_energy * surface.albedo.rgb;
+    float3 diffuse_ibl          = indirect_diffuse_irradiance * diffuse_energy * surface.albedo.rgb;
     float3 diffuse_ibl_transmit = transmitted_sky * INV_PI * diffuse_energy * surface.albedo.rgb;
     float3 specular_ibl = specular_skysphere * specular_energy * specular_occlusion;
     if (surface.is_foliage())
@@ -159,7 +179,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     {
         float flake_exit = 0.5f * coat_transmission(surface.clearcoat, n_dot_v, n_dot_v);
         diffuse_ibl     *= 1.0f - surface.flake_weight * 0.6f;
-        diffuse_ibl     += diffuse_skysphere * INV_PI * surface.flake_color * surface.flake_weight * flake_exit;
+        diffuse_ibl     += indirect_diffuse_irradiance * surface.flake_color * surface.flake_weight * flake_exit;
     }
 
     // Traced reflections own specular at every roughness. The sky probe has no

@@ -326,7 +326,11 @@ void ray_gen()
                 facing += 0.5f * (light.area_width * abs(dot(normal_ws, right))
                                + light.area_height * abs(dot(normal_ws, up)));
             }
-            if (facing < -0.001f) continue;
+            if (facing < -0.001f)
+            {
+                write_local_shadow(pixel, slot, 0.0f, 0.0f);
+                continue;
+            }
         }
         // the lighting pass drops a light whose exposed energy at this pixel is sub perceptual and never reads its shadow,
         // headlights in daylight reach a few tens of meters of a 300 m range, the rest of the screen needs no ray

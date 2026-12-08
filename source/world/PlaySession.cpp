@@ -22,17 +22,27 @@ namespace spartan
         snapshot->document = make_shared<pugi::xml_document>();
         snapshot->environment = Environment::GetSettings();
         auto world = snapshot->document->append_child("World");
-        world.append_child("Entities");
+        auto entities_node = world.append_child("Entities");
         if (callbacks.save) callbacks.save(world);
-        capture_roots.clear();
+        capture_stack.clear();
+        capture_children.clear();
+        start_queue.clear();
         poses.clear();
         poses.reserve(entities.size());
-        start_queue = entities;
+        vector<Entity*> roots;
         for (Entity* entity : entities)
         {
             if (!entity->IsTransient()) poses[entity->GetObjectId()] = { entity->GetPositionLocal(), entity->GetRotationLocal(), entity->GetScaleLocal() };
-            if (!entity->IsTransient() && !entity->GetParent()) capture_roots.push_back(entity);
+            if (!entity->IsTransient() && !entity->GetParent()) roots.push_back(entity);
+            if (entity->HasStartableComponents()) start_queue.push_back(entity);
             if (auto terrain = entity->GetComponent<Terrain>()) snapshot->sculpt[entity->GetObjectId()] = terrain->GetSculptSnapshot();
+        }
+        // push roots in reverse so stack pop preserves document order
+        capture_stack.reserve(roots.size());
+        pugi::xml_node_struct* root_parent = entities_node.internal_object();
+        for (auto it = roots.rbegin(); it != roots.rend(); ++it)
+        {
+            capture_stack.push_back({ *it, root_parent });
         }
         stable_partition(start_queue.begin(), start_queue.end(), [](Entity* entity)
         {
@@ -40,7 +50,9 @@ namespace spartan
                 if (component && component->StartsEarly()) return true;
             return false;
         });
-        capture_cursor = start_cursor = 0;
+        start_cursor = 0;
+        capture_ms = start_ms = 0.0;
+        capture_frames = 0;
         phase = Phase::Capturing;
     }
 
@@ -131,44 +143,71 @@ namespace spartan
         const Stopwatch timer;
         if (phase == Phase::Capturing)
         {
-            auto entities = snapshot->document->child("World").child("Entities");
-            while (capture_cursor < capture_roots.size())
+            ++capture_frames;
+            uint32_t saved = 0;
+            while (!capture_stack.empty())
             {
-                if (Entity* entity = capture_roots[capture_cursor++])
+                const CaptureItem item = capture_stack.back();
+                capture_stack.pop_back();
+                if (item.entity)
                 {
-                    auto node = entities.append_child("Entity");
-                    entity->Save(node);
+                    pugi::xml_node parent_node(item.parent_node);
+                    pugi::xml_node node = parent_node.append_child("Entity");
+                    capture_children.clear();
+                    item.entity->SaveSelf(node, capture_children);
+                    pugi::xml_node_struct* node_ptr = node.internal_object();
+                    for (auto it = capture_children.rbegin(); it != capture_children.rend(); ++it)
+                    {
+                        capture_stack.push_back({ *it, node_ptr });
+                    }
+                    if ((++saved & 15u) == 0 && timer.GetElapsedTimeMs() >= start_budget_ms)
+                    {
+                        capture_ms += timer.GetElapsedTimeMs();
+                        return;
+                    }
                 }
-                if (timer.GetElapsedTimeMs() >= start_budget_ms) return;
             }
-            capture_roots.clear();
+            capture_ms += timer.GetElapsedTimeMs();
+            capture_children.clear();
             phase = Phase::Starting;
         }
+        const Stopwatch start_timer;
         while (start_cursor < start_queue.size())
         {
             if (Entity* entity = start_queue[start_cursor++]) entity->Start();
             if (phase != Phase::Starting) return;
-            if (timer.GetElapsedTimeMs() >= start_budget_ms) return;
+            if (timer.GetElapsedTimeMs() >= start_budget_ms)
+            {
+                start_ms += start_timer.GetElapsedTimeMs();
+                return;
+            }
         }
+        start_ms += start_timer.GetElapsedTimeMs();
+        const size_t started_count = start_queue.size();
         start_queue.clear();
         phase = Phase::Ready;
-        SP_LOG_INFO("play boot complete, %zu entities started", World::GetEntities().size());
+        SP_LOG_INFO("play boot complete: capture %.2f ms (%u frames), start %.2f ms (%zu/%zu entities)",
+            capture_ms, capture_frames, start_ms, started_count, World::GetEntities().size());
     }
 
     void PlaySession::Reset()
     {
         snapshot.reset();
         poses.clear();
-        capture_roots.clear();
+        capture_stack.clear();
+        capture_children.clear();
         start_queue.clear();
-        capture_cursor = start_cursor = 0;
+        start_cursor = 0;
+        capture_ms = start_ms = 0.0;
+        capture_frames = 0;
         phase = Phase::Idle;
     }
 
     void PlaySession::CancelStarts(const set<uint64_t>& ids)
     {
-        for (auto* list : {&start_queue, &capture_roots})
-            for (Entity*& entity : *list)
-                if (entity && ids.contains(entity->GetObjectId())) entity = nullptr;
+        for (Entity*& entity : start_queue)
+            if (entity && ids.contains(entity->GetObjectId())) entity = nullptr;
+        for (CaptureItem& item : capture_stack)
+            if (item.entity && ids.contains(item.entity->GetObjectId())) item.entity = nullptr;
     }
 }

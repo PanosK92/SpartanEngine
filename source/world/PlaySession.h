@@ -13,7 +13,11 @@ Commercial use requires written permission and negotiated payment terms.
 #include <set>
 #include <unordered_map>
 #include <cstdint>
-namespace pugi { class xml_document; }
+namespace pugi
+{
+    class xml_document;
+    struct xml_node_struct;
+}
 namespace spartan
 {
     class Entity;
@@ -43,14 +47,23 @@ namespace spartan
             math::Quaternion rotation;
             math::Vector3 scale;
         };
+        struct CaptureItem
+        {
+            Entity* entity = nullptr;
+            pugi::xml_node_struct* parent_node = nullptr;
+        };
         bool StopFast();
         enum class Phase : uint8_t { Idle, Capturing, Starting, Ready, Stopping };
         std::shared_ptr<PlayState> snapshot;
         std::unordered_map<uint64_t, Pose> poses;
         Phase phase = Phase::Idle;
-        std::vector<Entity*> capture_roots;
+        std::vector<CaptureItem> capture_stack;
+        std::vector<Entity*> capture_children;
         std::vector<Entity*> start_queue;
-        size_t capture_cursor = 0, start_cursor = 0;
+        size_t start_cursor = 0;
+        double capture_ms = 0.0;
+        double start_ms = 0.0;
+        uint32_t capture_frames = 0;
         static constexpr double start_budget_ms = 4.0;
     };
 }

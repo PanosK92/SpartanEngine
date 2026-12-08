@@ -3783,7 +3783,7 @@ namespace spartan
         add_facial_renders(teeth_renders,     false, true);
 
         // 4. Build true GTA-style strand-based hair & individual-hair 3D eyebrow groom
-        if (!hair_renders.empty())
+        if (!hair_renders.empty() && m_strand_hair.IsEnabled())
         {
             m_strand_hair.BuildFromHairRenders(
                 GetEntity(),

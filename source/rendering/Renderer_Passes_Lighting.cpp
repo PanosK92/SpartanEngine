@@ -735,6 +735,165 @@ namespace spartan
         }
     }
 
+    void Renderer::Pass_RayTracedGI()
+    {
+        if (Window::IsMinimized() || IsSecondaryViewActive() || m_pass_state.skip_rt_trace)
+            return;
+
+        RHI_AccelerationStructure* tlas = GetTopLevelAccelerationStructure();
+        if (!tlas || !tlas->GetRhiResource())
+            return;
+
+        RHI_Texture* tex_radiance   = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance);
+        RHI_Texture* tex_irradiance = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_irradiance);
+        RHI_Texture* tex_raw        = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
+        RHI_Texture* tex_hist_0     = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_0);
+        RHI_Texture* tex_hist_1     = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_1);
+        RHI_Texture* tex_prev_lit   = GetRenderTarget(Renderer_RenderTarget::rt_gi_prev_frame_lit);
+        RHI_Texture* tex_skysphere  = GetRenderTarget(Renderer_RenderTarget::skysphere);
+        RHI_Texture* tex_sky_sh     = GetRenderTarget(Renderer_RenderTarget::sky_sh);
+        RHI_Texture* tex_depth_prev = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth_previous);
+        RHI_Texture* tex_norm_prev  = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous);
+        if (!tex_radiance || !tex_irradiance || !tex_raw || !tex_hist_0 || !tex_hist_1 || !tex_prev_lit || !tex_skysphere)
+            return;
+
+        RHI_Shader* shader_place     = GetShader(Renderer_Shader::rt_gi_probe_place_c);
+        RHI_Shader* shader_trace     = GetShader(Renderer_Shader::rt_gi_probe_trace_c);
+        RHI_Shader* shader_filter    = GetShader(Renderer_Shader::rt_gi_probe_filter_c);
+        RHI_Shader* shader_integrate = GetShader(Renderer_Shader::rt_gi_integrate_c);
+        RHI_Shader* shader_temporal  = GetShader(Renderer_Shader::rt_gi_temporal_c);
+        if (!shader_place || !shader_place->IsCompiled() ||
+            !shader_trace || !shader_trace->IsCompiled() ||
+            !shader_filter || !shader_filter->IsCompiled() ||
+            !shader_integrate || !shader_integrate->IsCompiled() ||
+            !shader_temporal || !shader_temporal->IsCompiled())
+            return;
+
+        const uint32_t active_w        = GetScaledDimension(tex_raw->GetWidth());
+        const uint32_t active_h        = GetScaledDimension(tex_raw->GetHeight());
+        const uint32_t grid_w          = max((active_w + 15u) / 16u, 1u);
+        const uint32_t grid_h          = max((active_h + 15u) / 16u, 1u);
+        const uint32_t uniform_probes  = grid_w * grid_h;
+        const uint32_t max_adaptive    = max(uniform_probes / 4u, 64u);
+        const uint32_t atlas_probes_x  = max(tex_radiance->GetWidth() / 8u, 1u);
+        const uint32_t atlas_probes_y  = max(tex_radiance->GetHeight() / 8u, 1u);
+        const uint32_t total_probes    = min(uniform_probes + max_adaptive, atlas_probes_x * atlas_probes_y);
+        const uint32_t probe_groups_y  = (total_probes + atlas_probes_x - 1u) / atlas_probes_x;
+        const uint32_t debug_mode      = static_cast<uint32_t>(max(cvar_ray_traced_gi_debug.GetValue(), 0.0f));
+        const float    sky_mip_count   = static_cast<float>(tex_skysphere->GetMipCount());
+        const bool     prev_valid      = m_pass_state.rt_gi_prev_frame_valid && tex_depth_prev != nullptr;
+
+        RHI_CommandList::BeginMarker("ray_traced_gi");
+
+        // 1a. uniform 16x16 screen probe placement + adaptive grid reset
+        {
+            RenderPass pass("rt_gi_probe_place_uniform", shader_place);
+            pass.CommonTextures();
+            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
+            pass.Set(pass_rt_gi::grid_width, grid_w);
+            pass.Set(pass_rt_gi::grid_height, grid_h);
+            pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
+            pass.Set(pass_rt_gi::phase, 0u);
+            pass.Dispatch((grid_w + 7u) / 8u, (grid_h + 7u) / 8u, 1u);
+        }
+
+        // 1b. adaptive 8x8 subdivision probes on depth/normal discontinuities
+        {
+            RenderPass pass("rt_gi_probe_place_adaptive", shader_place);
+            pass.CommonTextures();
+            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
+            pass.Set(pass_rt_gi::grid_width, grid_w);
+            pass.Set(pass_rt_gi::grid_height, grid_h);
+            pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
+            pass.Set(pass_rt_gi::phase, 1u);
+            pass.Dispatch((grid_w * 2u + 7u) / 8u, (grid_h * 2u + 7u) / 8u, 1u);
+        }
+
+        // 2. hybrid screen-space + hardware rt octahedral probe tracing (8x8 rays per probe)
+        {
+            RenderPass pass("rt_gi_probe_trace", shader_trace);
+            pass.CommonTextures();
+            pass.Bind(Renderer_BindingsSrv::tlas, tlas);
+            pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
+            pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
+            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
+            pass.Bind(Renderer_BindingsSrv::tex, tex_skysphere);
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_prev_lit);
+            pass.Bind(Renderer_BindingsSrv::tex3, tex_depth_prev ? tex_depth_prev : GetStandardTexture(Renderer_StandardTexture::Black));
+            pass.Bind(Renderer_BindingsSrv::tex6, Renderer_RenderTarget::cloud_shadow);
+            pass.Bind(Renderer_BindingsUav::tex, tex_radiance);
+            pass.Set(pass_rt_gi::grid_width, grid_w);
+            pass.Set(pass_rt_gi::grid_height, grid_h);
+            pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
+            pass.Set(pass_rt_gi::atlas_probes_x, atlas_probes_x);
+            pass.Set(pass_rt_gi::light_count, m_count_shading_lights);
+            pass.Set(pass_rt_gi::mip_count, sky_mip_count);
+            pass.Set(pass_rt_gi::prev_frame_valid, prev_valid);
+            pass.Dispatch(atlas_probes_x, probe_groups_y, 1u);
+        }
+
+        // 3. 3x3 parallax-aware spatial probe filtering + 6x6 octahedral irradiance convolution + cache feedback
+        {
+            RenderPass pass("rt_gi_probe_filter", shader_filter);
+            pass.CommonTextures();
+            pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
+            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
+            pass.Bind(Renderer_BindingsSrv::tex, tex_radiance);
+            pass.Bind(Renderer_BindingsUav::tex, tex_irradiance);
+            pass.Set(pass_rt_gi::grid_width, grid_w);
+            pass.Set(pass_rt_gi::grid_height, grid_h);
+            pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
+            pass.Set(pass_rt_gi::atlas_probes_x, atlas_probes_x);
+            pass.Dispatch(atlas_probes_x, probe_groups_y, 1u);
+        }
+
+        // 4. full-resolution bilateral screen probe interpolation + gtao + radiance cache fallback
+        {
+            RenderPass pass("rt_gi_integrate", shader_integrate);
+            pass.CommonTextures();
+            pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
+            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
+            pass.Bind(Renderer_BindingsSrv::tex, tex_irradiance);
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_sky_sh ? tex_sky_sh : GetStandardTexture(Renderer_StandardTexture::Black));
+            pass.Bind(Renderer_BindingsSrv::tex3, tex_radiance);
+            pass.Bind(Renderer_BindingsUav::tex, tex_raw);
+            pass.Set(pass_rt_gi::grid_width, grid_w);
+            pass.Set(pass_rt_gi::grid_height, grid_h);
+            pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
+            pass.Set(pass_rt_gi::atlas_probes_x, atlas_probes_x);
+            pass.Set(pass_rt_gi::debug_mode, debug_mode);
+            pass.Dispatch(tex_raw, Renderer::GetResolutionScale());
+        }
+
+        // 5. full-resolution motion-vector temporal accumulation + disocclusion bilateral clean
+        {
+            RHI_Texture* tex_hist_read  = m_pass_state.rt_gi_history.Read()  == 0 ? tex_hist_0 : tex_hist_1;
+            RHI_Texture* tex_hist_write = m_pass_state.rt_gi_history.Write() == 0 ? tex_hist_0 : tex_hist_1;
+
+            RenderPass pass("rt_gi_temporal", shader_temporal);
+            pass.CommonTextures();
+            pass.Bind(Renderer_BindingsSrv::tex, tex_raw);
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_hist_read);
+            pass.Bind(Renderer_BindingsSrv::tex3, tex_depth_prev ? tex_depth_prev : GetStandardTexture(Renderer_StandardTexture::Black));
+            if (tex_norm_prev)
+            {
+                pass.Bind(Renderer_BindingsSrv::gbuffer_normal_previous, tex_norm_prev);
+            }
+            pass.Bind(Renderer_BindingsUav::tex, tex_hist_write);
+            pass.Set(pass_rt_gi::debug_mode, debug_mode);
+            pass.Set(pass_rt_gi::history_valid, m_pass_state.rt_gi_history.valid && tex_depth_prev != nullptr && tex_norm_prev != nullptr);
+            pass.Dispatch(tex_hist_write, Renderer::GetResolutionScale());
+            m_pass_state.rt_gi_history.Advance();
+        }
+
+        RHI_CommandList::EndMarker();
+    }
+
     void Renderer::Pass_ReSTIR_TraceInitial(RHI_AccelerationStructure* tlas, RHI_Texture* tex_gi, RHI_Texture* tex_skysphere, RHI_Texture* const* reservoirs, uint32_t width, uint32_t height)
     {
         // amd tdrs when tracerays dispatches with uninitialized push constants, all raygen passes must push constants
@@ -1767,7 +1926,17 @@ namespace spartan
         // l2 sh projected from the skysphere, used for directional diffuse ibl
         RHI_Texture* tex_sky_sh = GetRenderTarget(Renderer_RenderTarget::sky_sh);
         pass.Bind(Renderer_BindingsSrv::tex5, tex_sky_sh ? tex_sky_sh : GetStandardTexture(Renderer_StandardTexture::Black));
+
+        // bind ray traced gi indirect irradiance when active for opaque pass
+        RHI_Texture* tex_rt_gi = nullptr;
+        if (!is_transparent_pass && IsRayTracedGiActive() && m_pass_state.rt_gi_history.valid)
+        {
+            tex_rt_gi = GetRenderTarget(m_pass_state.rt_gi_history.Read() == 0 ? Renderer_RenderTarget::rt_gi_history_0 : Renderer_RenderTarget::rt_gi_history_1);
+        }
+        pass.Bind(Renderer_BindingsSrv::tex6, tex_rt_gi ? tex_rt_gi : GetStandardTexture(Renderer_StandardTexture::Black));
         pass.Set(pass_light_image_based::environment_mip_count, static_cast<float>(GetRenderTarget(Renderer_RenderTarget::skysphere)->GetMipCount()));
+        pass.Set(pass_light_image_based::rt_gi_debug, tex_rt_gi ? static_cast<uint32_t>(max(cvar_ray_traced_gi_debug.GetValue(), 0.0f)) : 0u);
+        pass.Set(pass_light_image_based::rt_gi_ready, tex_rt_gi != nullptr);
         pass.Dispatch(Renderer_RenderTarget::frame_render, Renderer::GetResolutionScale());
     }
 }

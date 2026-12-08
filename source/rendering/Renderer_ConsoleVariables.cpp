@@ -144,6 +144,15 @@ namespace spartan
             }
         }
 
+        void on_ray_traced_gi_change(const CVarVariant& value)
+        {
+            if (get<float>(value) != 0.0f && !RHI_Device::Caps().ray_tracing)
+            {
+                SP_LOG_WARNING("This GPU doesn't support ray tracing");
+                *ConsoleRegistry::Get().Find("r.ray_traced_gi")->m_value_ptr = 0.0f;
+            }
+        }
+
         void on_mesh_shaders_change(const CVarVariant& value)
         {
             if (get<float>(value) == 1.0f && !RHI_Device::Caps().mesh_shaders)
@@ -235,6 +244,8 @@ namespace spartan
     TConsoleVar<float> cvar_subsurface_scattering          ("r.subsurface_scattering",          1.0f,   "screen space subsurface scattering for materials with a subsurface radius (skin, wax, marble), 0 falls back to wrapped diffuse");
     TConsoleVar<float> cvar_ray_traced_reflections         ("r.ray_traced_reflections",         static_cast<float>(RHI_Device::Caps().ray_tracing), "ray traced reflections", on_ray_traced_reflections_change);
     TConsoleVar<float> cvar_ray_traced_shadows             ("r.ray_traced_shadows",             static_cast<float>(RHI_Device::Caps().ray_tracing), "ray traced shadows for all lights", on_ray_traced_shadows_change);
+    TConsoleVar<float> cvar_ray_traced_gi                  ("r.ray_traced_gi",                  static_cast<float>(RHI_Device::Caps().ray_tracing), "screen-probe hardware ray traced multi-bounce global illumination", on_ray_traced_gi_change);
+    TConsoleVar<float> cvar_ray_traced_gi_debug            ("r.ray_traced_gi_debug",            0.0f,   "ray traced gi debug view: 0 off, 1 raw irradiance, 2 probe placement & adaptive heatmap, 3 radiance cache, 4 screen-trace vs hwrt hits");
     TConsoleVar<float> cvar_rt_half_res                    ("r.rt_half_res",                    -1.0f,  "half-resolution rt reflections, rt shadows and nrd denoising (-1 = auto above 1440p, 0 = full-res, 1 = half-res)");
     TConsoleVar<float> cvar_path_tracing                   ("r.path_tracing",                   0.0f,   "progressive full-frame path tracing, bypasses raster rendering (requires hardware ray tracing, mono viewport)", on_path_tracing_change);
     TConsoleVar<float> cvar_path_tracing_denoise           ("r.path_tracing_denoise",           0.0f,   "display a spatial NRD preview of completed reference samples");

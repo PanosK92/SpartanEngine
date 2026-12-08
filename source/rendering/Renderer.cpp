@@ -923,9 +923,9 @@ namespace spartan
         bool needs_finest_blas(bool reference)
         {
             // A detailed raster receiver inside its coarse ray proxy shadows itself.
-            // ReSTIR PT traces bounces and visibility from the detailed raster G-buffer,
+            // ReSTIR PT and screen-probe RT GI trace bounces and visibility from the detailed raster G-buffer,
             // so clustered opaque meshes (e.g. concave arches/vaults) need their finest BLAS too.
-            return reference || cvar_restir_pt.GetValueAs<bool>();
+            return reference || cvar_restir_pt.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>();
         }
 
         void prepare_ray_tracing_renders()
@@ -1048,6 +1048,8 @@ namespace spartan
             swap(pass.restir,                  h.restir);
             swap(pass.cloud_history,           h.cloud_history);
             swap(pass.ssao_history,            h.ssao_history);
+            swap(pass.rt_gi_history,           h.rt_gi_history);
+            swap(pass.rt_gi_prev_frame_valid,  h.rt_gi_prev_frame_valid);
             swap(pass.fog_history,             h.fog_history);
             swap(pass.fog_source,              h.fog_source);
             swap(pass.fog_water_source,        h.fog_water_source);
@@ -2030,7 +2032,8 @@ namespace spartan
             (cvar_restir_pt.GetValueAs<bool>() << 2) |
             (cvar_restir_pt_async.GetValueAs<bool>() << 3) |
             (ssao_half_bits << 4) |
-            (rt_half_bits << 6);
+            (rt_half_bits << 6) |
+            (cvar_ray_traced_gi.GetValueAs<bool>() << 8);
         const float    restir_scale_new = cvar_restir_pt_scale.GetValue();
 
         if (options_hash_new != options_hash || restir_scale_new != restir_scale_old)
@@ -2674,6 +2677,11 @@ namespace spartan
         return (view().frame.options & (1u << 3)) != 0;
     }
 
+    bool Renderer::IsRayTracedGiActive()
+    {
+        return (view().frame.options & (1u << 4)) != 0;
+    }
+
     bool Renderer::IsRayTracedShadowsActive()
     {
         // Rendering invariant: ray-traced shadows and raster shadow maps are
@@ -2834,6 +2842,8 @@ namespace spartan
             m_pass_state.cloud_history.Reset();
             m_pass_state.cloud_environment.environment_dirty = true;
             m_pass_state.ssao_history.Reset();
+            m_pass_state.rt_gi_history.Reset();
+            m_pass_state.rt_gi_prev_frame_valid = false;
             m_pass_state.fog_history.Reset();
             m_pass_state.particle_volume_history.Reset();
             m_taau_reset_history                 = true;
@@ -3311,12 +3321,19 @@ namespace spartan
         const bool ray_tracing_ready = ray_tracing_allowed &&
             (tlas_available || (!frame_is_loading && !pending_blas));
         const bool restir = cvar_restir_pt.GetValueAs<bool>() && tlas_available && !IsStereoView() && !IsPathTracingActive();
+        const bool ray_traced_gi = !restir && cvar_ray_traced_gi.GetValueAs<bool>() && tlas_available && ray_tracing_ready && !IsStereoView() && !IsPathTracingActive() && !secondary_render_root_active;
         if (!secondary_render_root_active && restir != IsRestirActive())
             m_pass_state.restir.history_invalid = true;
+        if (!secondary_render_root_active && ray_traced_gi != IsRayTracedGiActive())
+        {
+            m_pass_state.rt_gi_history.Reset();
+            m_pass_state.rt_gi_prev_frame_valid = false;
+        }
         Renderer::view().frame.set_bit(!restir && cvar_ray_traced_reflections.GetValueAs<bool>() && ray_tracing_ready, 1 << 0);
         Renderer::view().frame.set_bit(!restir && cvar_ssao.GetValueAs<bool>() && !IsStereoView(),                     1 << 1);
         Renderer::view().frame.set_bit(!restir && cvar_ray_traced_shadows.GetValueAs<bool>() && tlas_available && ray_tracing_ready, 1 << 2);
         Renderer::view().frame.set_bit(restir, 1 << 3);
+        Renderer::view().frame.set_bit(ray_traced_gi, 1 << 4);
         Renderer::view().frame.set_bit(cvar_subsurface_scattering.GetValueAs<bool>(),                       1 << 5);
     }
 
@@ -6488,7 +6505,7 @@ namespace spartan
     {
         SP_PROFILE_CPU();
 
-        bool ray_tracing_enabled = IsPathTracingActive() || cvar_ray_traced_reflections.GetValueAs<bool>() || cvar_ray_traced_shadows.GetValueAs<bool>() || cvar_restir_pt.GetValueAs<bool>();
+        bool ray_tracing_enabled = IsPathTracingActive() || cvar_ray_traced_reflections.GetValueAs<bool>() || cvar_ray_traced_shadows.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>() || cvar_restir_pt.GetValueAs<bool>();
         if (!ray_tracing_enabled)
         {
             return;
@@ -8262,6 +8279,11 @@ namespace spartan
             Pass_Light(false, eye_layer);
             Pass_Light_Subsurface(eye_layer);
             Pass_Light_Composition(false, eye_layer);
+            // screen-probe ray traced gi runs before opaque ibl so indirect bounce is baked into frame_render before water refraction copies it
+            if (IsRayTracedGiActive())
+            {
+                Pass_RayTracedGI();
+            }
             // opaque ambient must be in the frame before water copies its underwater refraction background
             Pass_Light_Ibl(false, eye_layer);
 
@@ -8300,6 +8322,16 @@ namespace spartan
             Pass_Reflections_Denoise(eye_layer);
 
             Pass_Reflections_Apply(eye_layer);
+
+            // capture half-res lit scene before fog/post for next frame's screen-space gi probe traces
+            if (IsRayTracedGiActive() && eye == 0)
+            {
+                if (RHI_Texture* tex_prev_lit = GetRenderTarget(Renderer_RenderTarget::rt_gi_prev_frame_lit))
+                {
+                    RHI_CommandList::Blit(GetRenderTarget(Renderer_RenderTarget::frame_render), tex_prev_lit, false);
+                    m_pass_state.rt_gi_prev_frame_valid = true;
+                }
+            }
         }
         Pass_LightFlares(eye_layer);
         if (clouds_prepared)

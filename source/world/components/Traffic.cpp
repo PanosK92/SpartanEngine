@@ -129,7 +129,19 @@ namespace spartan
         }
         m_drivers.clear();
         m_next_spawn_index = 0;
-        if (m_follow_roads) BuildRoadNetwork();
+        if (m_follow_roads)
+        {
+            if (m_road_network.edges.empty() || m_road_network_revision != Spline::GetRoadNetworkRevision())
+            {
+                BuildRoadNetwork();
+            }
+            else
+            {
+                m_population.Clear();
+                m_population_timer = 10.0f;
+                m_recycle_timer = 0.0f;
+            }
+        }
         BeginSpawn();
     }
 
@@ -521,6 +533,7 @@ namespace spartan
     void Traffic::BuildRoadNetwork()
     {
         m_road_network = road_traffic::BuildWorldNetwork();
+        m_road_network_revision = Spline::GetRoadNetworkRevision();
         m_population.Clear();
         m_population_timer = 10.0f;
         m_recycle_timer = 0.0f;

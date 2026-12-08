@@ -62,7 +62,7 @@ namespace
     float cvar_default(const char* name)
     {
         // these register during static init, before the device can report ray tracing support, so their stored default always reads as off
-        if (strcmp(name, "r.ray_traced_reflections") == 0 || strcmp(name, "r.ray_traced_shadows") == 0)
+        if (strcmp(name, "r.ray_traced_reflections") == 0 || strcmp(name, "r.ray_traced_shadows") == 0 || strcmp(name, "r.ray_traced_gi") == 0)
         {
             return RHI_Device::Caps().ray_tracing ? 1.0f : 0.0f;
         }
@@ -683,6 +683,7 @@ namespace
             if (mode == 0)
             {
                 ImGui::BeginDisabled(!rt_supported);
+                cvar_toggle("Ray traced global illumination", "r.ray_traced_gi", "Screen-probe hardware ray traced multi-bounce global illumination with Hi-Z screen traces and shared world radiance cache.");
                 cvar_toggle("Ray traced reflections", "r.ray_traced_reflections", "Accurate reflections of off-screen geometry, blended with screen space and image based lighting by roughness.");
                 cvar_toggle("Ray traced shadows", "r.ray_traced_shadows", "Contact-hardening shadows for all lights, traced instead of shadow maps.");
                 ImGui::EndDisabled();

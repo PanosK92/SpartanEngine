@@ -27,7 +27,7 @@ namespace spartan::scripting
 {
     namespace
     {
-        sol::state lua_state;
+        std::unique_ptr<sol::state> lua_state;
         SequencerHooks sequencer_hooks;
         sol::table companion;
         bool companion_started = false;
@@ -61,9 +61,16 @@ namespace spartan::scripting
     {
         visual::detail::reset();
         companion_clear();
-        lua_state.collect_gc();
+        if (!lua_state)
+        {
+            lua_state = std::make_unique<sol::state>();
+        }
+        else
+        {
+            lua_state->collect_gc();
+        }
 
-        lua_state.open_libraries(
+        lua_state->open_libraries(
             sol::lib::base,
             sol::lib::package,
             sol::lib::coroutine,
@@ -72,7 +79,7 @@ namespace spartan::scripting
             sol::lib::table,
             sol::lib::io);
 
-        sol::state_view state_view(lua_state);
+        sol::state_view state_view(*lua_state);
 
         visual::global_function(state_view, "print", [&](sol::this_state s, const sol::variadic_args& args)
         {
@@ -229,11 +236,11 @@ namespace spartan::scripting
         ConsoleTable["Get"] = [](const std::string& name) -> sol::object
         {
             optional<string> value = ConsoleRegistry::Get().GetValueAsString(name);
-            if (!value)
+            if (!value || !lua_state)
             {
                 return sol::lua_nil;
             }
-            return sol::make_object(lua_state, *value);
+            return sol::make_object(*lua_state, *value);
         };
 
         register_math(state_view);
@@ -244,9 +251,30 @@ namespace spartan::scripting
         visual::detail::finalize(state_view);
     }
 
+    void collect_garbage()
+    {
+        if (lua_state)
+        {
+            lua_state->collect_gc();
+        }
+    }
+
+    void shutdown()
+    {
+        companion_clear();
+        sequencer_hooks = SequencerHooks();
+        visual::detail::reset();
+        if (lua_state)
+        {
+            lua_state->collect_gc();
+            lua_state.reset();
+        }
+    }
+
     sol::state_view get_state()
     {
-        return sol::state_view(lua_state);
+        SP_ASSERT(lua_state != nullptr);
+        return sol::state_view(*lua_state);
     }
 
     bool execute_snippet(const std::string& code, std::optional<std::string>& out_result, std::string& out_error)
@@ -254,7 +282,13 @@ namespace spartan::scripting
         out_result.reset();
         out_error.clear();
 
-        sol::state_view lua(lua_state);
+        if (!lua_state)
+        {
+            out_error = "Lua state is not initialized";
+            return false;
+        }
+
+        sol::state_view lua(*lua_state);
         sol::protected_function_result result = lua.safe_script(code, sol::script_pass_on_error);
         if (!result.valid())
         {
@@ -282,7 +316,12 @@ namespace spartan::scripting
 
     void companion_load(const std::string& script_path)
     {
-        sol::protected_function_result result = sol::state_view(lua_state).safe_script_file(script_path);
+        if (!lua_state)
+        {
+            return;
+        }
+
+        sol::protected_function_result result = sol::state_view(*lua_state).safe_script_file(script_path);
         if (!result.valid())
         {
             sol::error error = result;
@@ -333,7 +372,11 @@ namespace spartan::scripting
 
     bool read_car_driver_motion(uint64_t car_id, float& out_seated)
     {
-        sol::state_view lua(lua_state);
+        if (!lua_state)
+        {
+            return false;
+        }
+        sol::state_view lua(*lua_state);
         if (!lua.lua_state())
         {
             return false;

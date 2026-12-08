@@ -225,7 +225,7 @@ namespace spartan
                 continue;
             }
 
-            if (name == resource->GetObjectName() && (type == ResourceType::Max || resource->GetResourceType() == type))
+            if ((type == ResourceType::Max || resource->GetResourceType() == type) && name == resource->GetObjectName())
             {
                 return resource;
             }

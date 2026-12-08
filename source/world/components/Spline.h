@@ -105,6 +105,7 @@ namespace spartan
         void GenerateRoadMesh();
         // Resolve explicit road_node_* control point tags after every spline has sampled the terrain.
         static void RebuildRoadJunctions();
+        static uint64_t GetRoadNetworkRevision();
         void QueueRoadRegeneration(uint64_t surface_hash = 0);
         static void ProcessPendingRoadMeshes();
         static bool HasPendingRoadWork();

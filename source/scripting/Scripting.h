@@ -21,6 +21,12 @@ namespace spartan::scripting
     // creates the lua state and registers the whole engine api with it
     void initialize();
 
+    // runs a full lua garbage collection cycle to drop unreferenced engine resources
+    void collect_garbage();
+
+    // tears down the lua state while engine subsystems (including rhi) are still alive
+    void shutdown();
+
     // the state every script, world companion script and console command runs in
     sol::state_view get_state();
 

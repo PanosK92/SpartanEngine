@@ -143,7 +143,18 @@ namespace spartan
         // mesh, skip procedural meshes as they are not in the resource cache, their owning component regenerates them after load
         const bool is_standard_mesh = m_scene->mesh && m_scene->mesh->GetObjectName().rfind("standard_", 0) == 0;
         const bool is_procedural    = m_scene->mesh && m_scene->mesh->GetObjectName() == "ocean";
-        const shared_ptr<Mesh> cached_mesh = m_scene->mesh && !is_procedural && !is_standard_mesh ? ResourceCache::GetByName<Mesh>(m_scene->mesh->GetObjectName()) : nullptr;
+        shared_ptr<Mesh> cached_mesh;
+        if (m_scene->mesh && !is_procedural && !is_standard_mesh)
+        {
+            const string& existing_path = m_scene->mesh->GetResourceFilePath();
+            cached_mesh = !existing_path.empty()
+                ? ResourceCache::GetByPath<Mesh>(existing_path)
+                : ResourceCache::GetByName<Mesh>(m_scene->mesh->GetObjectName());
+            if (!cached_mesh && !existing_path.empty())
+            {
+                cached_mesh = ResourceCache::GetByName<Mesh>(m_scene->mesh->GetObjectName());
+            }
+        }
         const bool is_resolvable    = m_scene->mesh && !is_procedural && (is_standard_mesh || cached_mesh != nullptr);
         // a runtime copy (cloth deforms its own) has no file, the cached original it was made from does
         string mesh_path = is_resolvable && !is_standard_mesh ? m_scene->mesh->GetResourceFilePath() : "";
@@ -188,16 +199,20 @@ namespace spartan
         if (!m_scene->instances.empty())
         {
             pugi::xml_node instances_node = node.append_child("Instances");
+            char matrix_text[320];
             for (const auto& instance : m_scene->instances)
             {
                 pugi::xml_node t_node = instances_node.append_child("Transform");
-                math::Matrix matrix = instance.GetMatrix();
-                std::stringstream ss;
-                ss << matrix.m00 << " " << matrix.m01 << " " << matrix.m02 << " " << matrix.m03 << " "
-                   << matrix.m10 << " " << matrix.m11 << " " << matrix.m12 << " " << matrix.m13 << " "
-                   << matrix.m20 << " " << matrix.m21 << " " << matrix.m22 << " " << matrix.m23 << " "
-                   << matrix.m30 << " " << matrix.m31 << " " << matrix.m32 << " " << matrix.m33;
-                t_node.append_attribute("matrix") = ss.str().c_str();
+                const math::Matrix matrix = instance.GetMatrix();
+                std::snprintf(
+                    matrix_text, sizeof(matrix_text),
+                    "%g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g",
+                    matrix.m00, matrix.m01, matrix.m02, matrix.m03,
+                    matrix.m10, matrix.m11, matrix.m12, matrix.m13,
+                    matrix.m20, matrix.m21, matrix.m22, matrix.m23,
+                    matrix.m30, matrix.m31, matrix.m32, matrix.m33
+                );
+                t_node.append_attribute("matrix") = matrix_text;
             }
         }
     }

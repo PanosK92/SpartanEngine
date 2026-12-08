@@ -35,6 +35,43 @@ namespace spartan
 {
     namespace gpu_compression
     {
+        static string resolve_texture_cache_directory(const string& file_path)
+        {
+            const string& world_dir = World::GetResourceDirectory();
+            if (file_path.empty())
+            {
+                return world_dir;
+            }
+
+            if (!world_dir.empty())
+            {
+                auto normalize = [](const string& path)
+                {
+                    string normalized = filesystem::path(path).lexically_normal().generic_string();
+                    transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
+                    if (normalized.rfind("./", 0) == 0)
+                    {
+                        normalized.erase(0, 2);
+                    }
+                    return normalized;
+                };
+
+                string norm_world = normalize(world_dir);
+                if (!norm_world.empty() && norm_world.back() != '/')
+                {
+                    norm_world.push_back('/');
+                }
+                const string norm_file = normalize(file_path);
+                if (norm_file.rfind(norm_world, 0) == 0)
+                {
+                    return world_dir;
+                }
+            }
+
+            const string exe_dir = FileSystem::GetExecutableDirectory();
+            return exe_dir.empty() ? world_dir : (exe_dir + "/cache");
+        }
+
         static mutex compress_mutex;
 
         // transient buffers pooled across compress calls, per texture vmaCreateBuffer churn thrashes device memory
@@ -807,6 +844,7 @@ namespace spartan
             m_format = std::move(loaded.m_format);
             m_compression_format = loaded.m_compression_format;
             m_source_mips_key = loaded.m_source_mips_key;
+            m_source_mips_cache_dir = std::move(loaded.m_source_mips_cache_dir);
             m_type = std::move(loaded.m_type);
             m_viewport = std::move(loaded.m_viewport);
             m_flags = std::move(loaded.m_flags);
@@ -843,11 +881,13 @@ namespace spartan
             m_depth           = 1;
             m_flags          |= RHI_Texture_Srv;
             m_object_name     = FileSystem::GetFileNameFromFilePath(file_path);
-            m_resource_state  = ResourceState::LoadingFromDrive;
-            m_source_mips_key = 0;
+            m_resource_state        = ResourceState::LoadingFromDrive;
+            m_source_mips_key       = 0;
+            m_source_mips_cache_dir.clear();
 
             bool loaded_compressed_cache = false;
-            if ((m_flags & RHI_Texture_Compress) && RHI_Device::Caps().bc_compression && !World::GetResourceDirectory().empty())
+            const string cache_dir = gpu_compression::resolve_texture_cache_directory(file_path);
+            if ((m_flags & RHI_Texture_Compress) && RHI_Device::Caps().bc_compression && !cache_dir.empty())
             {
                 const RHI_Format requested_target =
                     m_compression_format != RHI_Format::Max
@@ -873,7 +913,7 @@ namespace spartan
                     src_key.Add(m_flags & key_flags_mask);
                     src_key.Add(requested_target);
 
-                    const auto cache_path = generated_cache::Path(World::GetResourceDirectory(), "source_texture_mips", src_key.value);
+                    const auto cache_path = generated_cache::Path(cache_dir, "source_texture_mips", src_key.value);
                     vector<uint32_t> meta;
                     vector<uint8_t> bytes;
                     if (generated_cache::Load(cache_path, src_key.value, meta, bytes) && meta.size() == 5)
@@ -916,7 +956,8 @@ namespace spartan
                     }
                     if (!loaded_compressed_cache)
                     {
-                        m_source_mips_key = src_key.value;
+                        m_source_mips_key       = src_key.value;
+                        m_source_mips_cache_dir = cache_dir;
                     }
                 }
             }
@@ -1234,11 +1275,12 @@ namespace spartan
         filesystem::path bake_path;
         bool restored_mips = false;
         RHI_Format target = m_compression_format != RHI_Format::Max ? m_compression_format : RHI_Format::BC3_Unorm;
+        const string bake_cache_dir = !m_source_mips_cache_dir.empty() ? m_source_mips_cache_dir : gpu_compression::resolve_texture_cache_directory(GetResourceFilePath());
         if (is_not_compressed && is_material_texture && (m_flags & RHI_Texture_Compress) &&
             RHI_Device::Caps().bc_compression &&
             m_type == RHI_Texture_Type::Type2D && m_depth == 1 && m_slices.size() == 1 &&
             m_slices[0].mips.size() == 1 && m_format == RHI_Format::R8G8B8A8_Unorm &&
-            !World::GetResourceDirectory().empty())
+            !bake_cache_dir.empty())
         {
             if ((target == RHI_Format::BC1_Unorm || target == RHI_Format::BC7_Unorm) && HasAlphaPixels())
             {
@@ -1253,7 +1295,7 @@ namespace spartan
             {
                 bake_key.Add(uint32_t{1}); // coverage preserving alpha mips, bump when that filter changes
             }
-            bake_path = generated_cache::Path(World::GetResourceDirectory(), "texture_mips", bake_key.value);
+            bake_path = generated_cache::Path(bake_cache_dir, "texture_mips", bake_key.value);
             vector<uint8_t> bytes;
             const uint32_t mip_count = mips::compute_count(m_width, m_height);
             size_t expected_size = 0;
@@ -1339,7 +1381,7 @@ namespace spartan
         }
 
         if (m_source_mips_key != 0 && IsCompressedFormat() && m_slices.size() == 1 &&
-            !m_slices[0].mips.empty() && !World::GetResourceDirectory().empty())
+            !m_slices[0].mips.empty() && !m_source_mips_cache_dir.empty())
         {
             constexpr uint32_t delta_mask = RHI_Texture_Greyscale | RHI_Texture_Srgb | RHI_Texture_Transparent;
             const vector<uint32_t> meta = {
@@ -1355,9 +1397,10 @@ namespace spartan
                 const auto* first = reinterpret_cast<const uint8_t*>(mip.bytes.data());
                 bytes.insert(bytes.end(), first, first + mip.bytes.size());
             }
-            const auto cache_path = generated_cache::Path(World::GetResourceDirectory(), "source_texture_mips", m_source_mips_key);
+            const auto cache_path = generated_cache::Path(m_source_mips_cache_dir, "source_texture_mips", m_source_mips_key);
             generated_cache::Save(cache_path, m_source_mips_key, meta, bytes);
             m_source_mips_key = 0;
+            m_source_mips_cache_dir.clear();
         }
 
         // upload to gpu

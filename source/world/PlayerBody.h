@@ -18,6 +18,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../car/CarPhysics.h"
 #include "../car/CarSimulation.h"
 #include "../core/Engine.h"
+#include "../core/ThreadPool.h"
 #include "../file_system/FileSystem.h"
 #include "../geometry/Mesh.h"
 #include "../math/Helper.h"
@@ -27,6 +28,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../resource/ResourceCache.h"
 #include "../scripting/Scripting.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -75,9 +77,18 @@ namespace spartan::player_body
             math::Vector3 axis     = math::Vector3::Forward;
         };
 
+        struct PreloadState
+        {
+            std::atomic<bool> completed{ false };
+            std::atomic<bool> succeeded{ false };
+            std::atomic<bool> cancelled{ false };
+            std::shared_ptr<Mesh> mesh;
+        };
+
         struct State
         {
             std::shared_ptr<Mesh> mesh;
+            std::shared_ptr<PreloadState> preload;
             Entity* root                  = nullptr;
             Animator* animator            = nullptr;
             std::vector<Entity*> head_entities;
@@ -229,36 +240,22 @@ namespace spartan::player_body
             return scripting::read_car_driver_motion(car_id, out_seated);
         }
 
-        inline bool load()
+        inline void cancel_preload()
         {
-            if (state.root && World::EntityExists(state.root) && state.animator)
+            if (state.preload)
             {
-                return true;
+                state.preload->cancelled.store(true, std::memory_order_release);
+                state.preload.reset();
             }
-            if (state.load_failed)
-            {
-                return false;
-            }
+        }
 
-            uint32_t flags = Mesh::GetDefaultFlags();
-            flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale);
-            flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
+        inline bool adopt_mesh(const std::shared_ptr<Mesh>& mesh)
+        {
+            World::ProcessPendingAdditions();
 
-            std::shared_ptr<Mesh> mesh = ResourceCache::Load<Mesh>(model_path, flags);
             Entity* root = mesh ? mesh->GetRootEntity() : nullptr;
-
-            // if a cached mesh lost its root entity across world teardown, reload it fresh once
-            if (mesh && (!root || !World::EntityExists(root)))
+            if (!mesh || !root || !World::EntityExists(root))
             {
-                ResourceCache::Remove(mesh);
-                mesh = ResourceCache::Load<Mesh>(model_path, flags);
-                root = mesh ? mesh->GetRootEntity() : nullptr;
-            }
-
-            if (!mesh || !root)
-            {
-                SP_LOG_WARNING("player_body: failed to load %s", model_path);
-                state.load_failed = true;
                 return false;
             }
 
@@ -293,8 +290,12 @@ namespace spartan::player_body
                 return false;
             }
 
-            // make sure newly spawned entities are immediately live in the world
-            World::ProcessPendingAdditions();
+            // the first-person body hides its head on foot/interior and only needs skeletal skinning;
+            // skip expensive 3d strand hair groom, facial wrinkle rig, shirt cloth, and bone entity mirrors
+            animator->SetStrandHairEnabled(false);
+            animator->SetProceduralEyesEnabled(false);
+            animator->SetClothEnabled(false);
+            animator->SetBoneEntitiesEnabled(false);
 
             // ensure rest pose is evaluated before reading bind joints
             animator->ApplyBindPose();
@@ -310,6 +311,85 @@ namespace spartan::player_body
             state.bind_foot_left  = make_bind_frame(animator, "foot.l", math::Vector3(0.0f, 0.0f, -1.0f), math::Vector3::Up);
             state.bind_foot_right = make_bind_frame(animator, "foot.r", math::Vector3(0.0f, 0.0f, -1.0f), math::Vector3::Up);
             return true;
+        }
+
+        inline bool load()
+        {
+            if (state.root && World::EntityExists(state.root) && state.animator)
+            {
+                return true;
+            }
+            if (state.load_failed)
+            {
+                return false;
+            }
+
+            if (state.preload)
+            {
+                if (!state.preload->completed.load(std::memory_order_acquire))
+                {
+                    return false;
+                }
+
+                std::shared_ptr<PreloadState> finished = std::move(state.preload);
+                if (!finished->succeeded.load(std::memory_order_acquire) || !adopt_mesh(finished->mesh))
+                {
+                    SP_LOG_WARNING("player_body: failed to load %s", model_path);
+                    state.load_failed = true;
+                    return false;
+                }
+                return true;
+            }
+
+            if (std::shared_ptr<Mesh> cached = ResourceCache::GetByPath<Mesh>(model_path))
+            {
+                Entity* cached_root = cached->GetRootEntity();
+                if (cached_root && World::EntityExists(cached_root))
+                {
+                    return adopt_mesh(cached);
+                }
+                // cached mesh lost its root entity across world teardown, drop it before reloading
+                ResourceCache::Remove(cached);
+            }
+
+            uint32_t flags = Mesh::GetDefaultFlags();
+            flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale);
+            flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
+            flags |= static_cast<uint32_t>(MeshFlags::ImportBackground);
+
+            auto preload = std::make_shared<PreloadState>();
+            state.preload = preload;
+            ThreadPool::AddTask([preload, flags]()
+            {
+                World::EntityBatch entity_batch;
+                bool succeeded = false;
+                if (!preload->cancelled.load(std::memory_order_acquire))
+                {
+                    std::shared_ptr<Mesh> mesh = ResourceCache::Load<Mesh>(model_path, flags);
+                    Entity* root = mesh ? mesh->GetRootEntity() : nullptr;
+                    if (mesh && root)
+                    {
+                        root->SetObjectName("player_body");
+                        root->SetTransient(true);
+                        root->SetActive(false);
+                        std::vector<Entity*> descendants;
+                        root->GetDescendants(&descendants);
+                        for (Entity* entity : descendants)
+                        {
+                            if (entity)
+                            {
+                                entity->SetTransient(true);
+                            }
+                        }
+                        preload->mesh = std::move(mesh);
+                        succeeded = true;
+                    }
+                }
+                entity_batch.Commit();
+                preload->succeeded.store(succeeded, std::memory_order_release);
+                preload->completed.store(true, std::memory_order_release);
+            });
+            return false;
         }
 
         inline void start_session()
@@ -695,6 +775,7 @@ namespace spartan::player_body
     inline void Stop()
     {
         using namespace detail;
+        cancel_preload();
         if (state.root && World::EntityExists(state.root) && state.animator)
         {
             state.animator->ClearLimbIk();
@@ -711,6 +792,7 @@ namespace spartan::player_body
     inline void Clear()
     {
         using namespace detail;
+        cancel_preload();
         state = {};
     }
 

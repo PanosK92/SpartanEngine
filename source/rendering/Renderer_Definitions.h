@@ -491,6 +491,13 @@ namespace spartan
         path_tracing_guided_c,
         path_tracing_nrd_resolve_c,
 
+        // ray traced global illumination (screen probes + hi-z + shared radiance cache)
+        rt_gi_probe_place_c,
+        rt_gi_probe_trace_c,
+        rt_gi_probe_filter_c,
+        rt_gi_integrate_c,
+        rt_gi_temporal_c,
+
         // restir path tracing gi
         restir_pt_ray_generation_r,
         restir_pt_ray_miss_r,
@@ -672,6 +679,14 @@ namespace spartan
         // ray traced shadows
         ray_traced_shadows,
         ray_traced_shadows_local,
+        // ray traced global illumination
+        rt_gi_probe_radiance,
+        rt_gi_probe_irradiance,
+        rt_gi_raw,
+        rt_gi_history_0,
+        rt_gi_history_1,
+        rt_gi_prev_frame_lit,
+
         // restir path tracing output
         restir_output,
         // sample duplication score map driving the adaptive temporal confidence cap, lin 2026
@@ -825,7 +840,9 @@ namespace spartan
         RestirPairing,             // restir spatial reuse tables, built once when the reservoirs initialize
         RestirInstanceRemap,       // tlas slot of each instance the reservoir history refers to, written when the instance list changes
         RestirPoolRemap,           // emissive pool index of each pool triangle the reservoir history refers to, written when the pool order changes
-        RadianceCache,             // world space hash grid of incoming radiance, read and written by the ray traced reflection passes
+        RadianceCache,             // world space hash grid of incoming radiance, shared by ray traced gi and reflections
+        RtGiProbeData,             // screen probe world position, normal, screen pixel and depth (uniform + adaptive pool)
+        RtGiProbeAdaptiveGrid,     // adaptive probe allocator counter + per-8x8-tile probe index map
         // gpu-driven particles
         ParticleBufferA,
         ParticleCounter,

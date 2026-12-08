@@ -974,6 +974,7 @@ namespace spartan
     void World::Shutdown()
     {
         ClearScene();
+        scripting::collect_garbage();                // drop lua references to world resources before clearing the cache
         ResourceCache::Shutdown();                   // release all resources (textures, materials, meshes, etc)
         camera = nullptr;
         light  = nullptr;

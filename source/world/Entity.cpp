@@ -292,11 +292,30 @@ namespace spartan
         }
     }
 
+    bool Entity::HasStartableComponents() const
+    {
+        constexpr uint64_t startable_mask =
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::AudioSource)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::CarService)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::Destructible)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::Navigation)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::Pedestrians)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::RaceDriver)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::Ragdoll)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::RouteDriver)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::Script)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::SplineFollower)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::Traffic));
+        return (m_component_mask & startable_mask) != 0;
+    }
+
     void Entity::Start()
     {
-        for (auto& component : m_components)
+        for (uint32_t next = 0; (m_component_mask >> next) != 0;)
         {
-            if (component)
+            const uint32_t index = next + std::countr_zero(m_component_mask >> next);
+            next = index + 1;
+            if (Component* component = m_components[index].get())
             {
                 component->Start();
             }
@@ -401,7 +420,7 @@ namespace spartan
         return static_cast<float>(max(0.0, Timer::GetTimeSec() - m_last_transform_time_sec));
     }
 
-    void Entity::Save(pugi::xml_node& node)
+    void Entity::SaveSelf(pugi::xml_node& node, vector<Entity*>& out_children)
     {
         // self
         {
@@ -438,15 +457,13 @@ namespace spartan
 
             // components
             // for prefab instances only user-added components are saved, the base rebuilds its own
-            for (uint32_t i = 0; i < static_cast<uint32_t>(ComponentType::Max); i++)
+            const uint64_t save_mask = HasPrefabData() ? (m_component_mask & ~m_prefab_component_mask) : m_component_mask;
+            for (uint32_t next = 0; (save_mask >> next) != 0;)
             {
+                const uint32_t i = next + std::countr_zero(save_mask >> next);
+                next = i + 1;
                 auto& component = m_components[i];
                 if (!component)
-                {
-                    continue;
-                }
-
-                if (HasPrefabData() && (m_prefab_component_mask & (uint64_t(1) << i)))
                 {
                     continue;
                 }
@@ -476,8 +493,7 @@ namespace spartan
                 else
                 {
                     // user added child directly under the instance root, save it in full
-                    pugi::xml_node child_node = node.append_child("Entity");
-                    child->Save(child_node);
+                    out_children.push_back(child);
                 }
             }
         }
@@ -490,9 +506,19 @@ namespace spartan
                     continue;
                 }
 
-                pugi::xml_node child_node = node.append_child("Entity");
-                child->Save(child_node);
+                out_children.push_back(child);
             }
+        }
+    }
+
+    void Entity::Save(pugi::xml_node& node)
+    {
+        vector<Entity*> children;
+        SaveSelf(node, children);
+        for (Entity* child : children)
+        {
+            pugi::xml_node child_node = node.append_child("Entity");
+            child->Save(child_node);
         }
     }
 

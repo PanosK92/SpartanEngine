@@ -130,6 +130,10 @@ namespace spartan
         float GetEmotionWeight() const { return m_emotion_intensity; }
         void SetTalking(bool enabled) { m_talking_enabled = enabled; }
         bool IsTalking() const { return m_talking_enabled; }
+        void SetProceduralEyesEnabled(bool enabled) { m_procedural_eyes_enabled = enabled; }
+        bool GetProceduralEyesEnabled() const { return m_procedural_eyes_enabled; }
+        void SetClothEnabled(bool enabled) { m_cloth_enabled = enabled; }
+        bool GetClothEnabled() const { return m_cloth_enabled; }
 
         // strand-based hair groom simulation (guide strands + XPBD physics + parallel camera-facing ribbons)
         void SetStrandHairEnabled(bool enabled) { m_strand_hair.SetEnabled(enabled); }

@@ -85,6 +85,8 @@ namespace spartan
     extern TConsoleVar<float> cvar_subsurface_scattering;
     extern TConsoleVar<float> cvar_ray_traced_reflections;
     extern TConsoleVar<float> cvar_ray_traced_shadows;
+    extern TConsoleVar<float> cvar_ray_traced_gi;
+    extern TConsoleVar<float> cvar_ray_traced_gi_debug;
     extern TConsoleVar<float> cvar_rt_half_res;
     extern TConsoleVar<float> cvar_path_tracing;
     extern TConsoleVar<float> cvar_path_tracing_bounces;
@@ -374,6 +376,7 @@ namespace spartan
         bool IsStereoView();
         // ray traced shadows are live this frame, the shadow atlas is neither rendered nor read
         bool IsRestirActive();
+        bool IsRayTracedGiActive();
         bool IsRayTracedShadowsActive();
         void InvalidateSecondaryView();
         // a capture is waiting on a secondary render, issuing a new request would change what it grabs
@@ -495,6 +498,7 @@ namespace spartan
         void Pass_Reflections_Apply(uint32_t eye_layer = rhi_all_mips);
         void Pass_RayTracedShadows();
         void Pass_Denoise_RayTracedShadows();
+        void Pass_RayTracedGI();
         void Pass_ReSTIR_PathTracing();
         void Pass_ReSTIR_TraceInitial(RHI_AccelerationStructure* tlas, RHI_Texture* tex_gi, RHI_Texture* tex_skysphere, RHI_Texture* const* reservoirs, uint32_t width, uint32_t height);
         void Pass_ReSTIR_Temporal(RHI_AccelerationStructure* tlas, RHI_Texture* tex_gi, RHI_Texture* const* reservoirs, RHI_Texture* const* reservoirs_prev, uint32_t dispatch_x, uint32_t dispatch_y);

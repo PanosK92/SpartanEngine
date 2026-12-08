@@ -43,6 +43,7 @@ namespace spartan
 
         // core
         void Start();
+        bool HasStartableComponents() const;
         void Stop();
         void PreTick(bool tick_physics = true);
         // Pass false when World has already dispatched rendering and collision streaming.
@@ -75,6 +76,8 @@ namespace spartan
 
         // io
         void Save(pugi::xml_node& node);
+        // saves this entity and appends non-transient child entities to out_children for iterative callers
+        void SaveSelf(pugi::xml_node& node, std::vector<Entity*>& out_children);
         // load_children false skips nested Entity nodes, used by the flattened world loader
         void Load(pugi::xml_node& node, bool load_children = true, const TerrainSculptSnapshots* sculpt_snapshots = nullptr);
 

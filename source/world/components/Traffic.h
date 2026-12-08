@@ -176,6 +176,7 @@ namespace spartan
 
         std::vector<Driver> m_drivers;
         road_traffic::Network m_road_network;
+        uint64_t m_road_network_revision = 0;
         road_traffic::LocalPopulation m_population;
         float m_population_timer = 0.0f;
         float m_recycle_timer = 0.0f;

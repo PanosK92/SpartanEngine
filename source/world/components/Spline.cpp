@@ -43,6 +43,7 @@ namespace spartan
     static const string prefix_control_point = "spline_point_";
     static const string prefix_instance      = "spline_instance_";
     static bool road_junctions_dirty = false;
+    static uint64_t road_network_revision = 1;
     static set<Spline*> road_network_members;
     static set<Spline*> pending_road_regeneration;
     static set<Spline*> pending_road_uploads;
@@ -1665,12 +1666,21 @@ namespace spartan
         return signature;
     }
 
+    uint64_t Spline::GetRoadNetworkRevision()
+    {
+        return road_network_revision;
+    }
+
     void Spline::RebuildRoadJunctions()
     {
         for (Spline* spline : road_network_members)
         {
             const bool active = spline->m_entity_ptr->GetActive() && spline->m_mesh_enabled;
-            if (active != spline->m_prev_junction_active) road_junctions_dirty = true;
+            if (active != spline->m_prev_junction_active)
+            {
+                road_junctions_dirty = true;
+                ++road_network_revision;
+            }
             spline->m_prev_junction_active = active;
         }
         if (!road_junctions_dirty || (ProgressTracker::IsLoading() && !World::IsPreparing()) || !pending_road_regeneration.empty()) return;
@@ -2778,6 +2788,7 @@ namespace spartan
             m_base_road_frames = frames;
             road_network_members.insert(this);
             road_junctions_dirty = true;
+            ++road_network_revision;
             m_carve_entity_id = m_entity_ptr->GetObjectId();
             if (Terrain* terrain = Terrain::FindActive())
                 terrain->MarkSplinePropCarvesDirty(m_carve_entity_id);
@@ -2858,6 +2869,7 @@ namespace spartan
         m_base_road_frames.clear();
         m_generated_road_frames.clear();
         ++m_road_frames_revision;
+        ++road_network_revision;
         m_racing_lines.clear();
         m_junction_frames.clear();
         m_junction_segments.clear();
@@ -4065,6 +4077,7 @@ namespace spartan
         {
             m_generated_road_frames = frames;
             ++m_road_frames_revision;
+            ++road_network_revision;
             m_racing_lines.clear();
         }
         if (frames.size() < 2 || profile_points.size() < 2)

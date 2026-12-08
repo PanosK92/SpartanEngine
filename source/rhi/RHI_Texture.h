@@ -221,6 +221,7 @@ namespace spartan
         friend class RHI_TextureStreaming;
         uint32_t m_resident_mip = 0;
         uint64_t m_source_mips_key = 0;
+        std::string m_source_mips_cache_dir;
         friend class RHI_CommandList;
         friend class RHI_DescriptorSet;
         friend class RHI_DescriptorSetLayout;

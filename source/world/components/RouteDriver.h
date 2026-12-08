@@ -73,6 +73,7 @@ namespace spartan
 
         std::shared_ptr<RacingLine> m_line;
         std::shared_ptr<road_traffic::Network> m_network;
+        uint64_t m_network_revision = 0;
         Car* m_car           = nullptr;
         bool m_launched      = false;
         float m_retry_time   = 0.0f;

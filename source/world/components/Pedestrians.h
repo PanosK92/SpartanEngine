@@ -102,6 +102,7 @@ namespace spartan
         std::vector<Walker> m_walkers;
         std::unordered_map<uint64_t, std::vector<Walker*>> m_walker_cells;
         road_traffic::Network m_road_network;
+        uint64_t m_road_network_revision = 0;
         road_traffic::LocalPopulation m_population;
         float m_population_timer = 0.0f;
         float m_recycle_timer = 0.0f;
