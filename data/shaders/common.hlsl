@@ -1678,7 +1678,10 @@ float get_rt_reflection_cached(float2 uv)
         return 1.0f;
 
     float cut_start = lerp(1.0f, rt_reflection_cut_start, daylight);
-    return smoothstep(cut_start, cut_start + rt_reflection_cut_band, roughness) * (1.0f - smoothstep(0.1f, 0.5f, metallic));
+    float dielec_cut = smoothstep(cut_start, cut_start + rt_reflection_cut_band, roughness) * (1.0f - smoothstep(0.1f, 0.5f, metallic));
+    // very rough oxidized/matte metals (>0.65) also blend smoothly to the filtered radiance cache so wide-cone 0.5-spp rays do not boil
+    float metal_cut  = smoothstep(0.65f, 0.85f, roughness) * smoothstep(0.1f, 0.5f, metallic);
+    return saturate(dielec_cut + metal_cut);
 }
 
 // ggx visible normal distribution sampler, heitz 2018, ve is the view direction expressed in

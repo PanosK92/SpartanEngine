@@ -126,6 +126,17 @@ bool radiance_cache_read(RadianceCacheKey key, out float3 bounced, out float con
     return false;
 }
 
+float3 radiance_cache_compress(float3 color, float knee, float shoulder)
+{
+    float luma = luminance(color);
+    if (luma <= knee)
+        return max(color, 0.0f);
+
+    float excess     = luma - knee;
+    float compressed = knee + excess / (1.0f + excess / max(shoulder, 1e-3f));
+    return max(color, 0.0f) * (compressed / max(luma, 1e-6f));
+}
+
 // returns the bounced light, direct is what the lights deliver, both as the radiance a lambert surface multiplies its albedo with
 // confidence ramps from 0 for an empty cell to 1 once it holds radiance_cache_trusted samples
 // the face is picked from the jittered normal so the seam between faces dithers and the denoiser blends it
@@ -142,8 +153,83 @@ float3 radiance_cache_lookup(float3 position, float3 normal, float3 jitter, out 
     return bounced;
 }
 
+// smooth 2x2 bilinear tangent-plane filter across neighboring world radiance cache cells so 0.25m cell edges never tile on floors/walls
+float3 radiance_cache_lookup_filtered(float3 position, float3 normal, float3 jitter, out float confidence, out float sky_openness, out float3 direct)
+{
+    float  distance = length(position - get_camera_position());
+    uint   level    = radiance_cache_level(distance);
+    float  size     = radiance_cache_cell_near * exp2((float)level);
+
+    float3 a    = abs(normal);
+    uint   axis = a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u);
+    uint   face = axis * 2u + (normal[axis] < 0.0f ? 1u : 0u);
+    uint   ax_u = (axis == 0u) ? 1u : 0u;
+    uint   ax_v = (axis == 2u) ? 1u : 2u;
+
+    jitter       -= normal * dot(jitter, normal);
+    float3 biased = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    float2 f_uv   = float2(biased[ax_u], biased[ax_v]) - 0.5f;
+    int2   base_uv = int2(floor(f_uv));
+    float2 frac_uv = saturate(f_uv - float2(base_uv));
+    int    base_n  = int(floor(biased[axis]));
+    uint   tag     = level | (face << 4u);
+
+    float3 bounced_sum = 0.0f;
+    float3 direct_sum  = 0.0f;
+    float  conf_sum    = 0.0f;
+    float  open_sum    = 0.0f;
+    float  w_sum       = 0.0f;
+    float  w_all       = 0.0f;
+
+    [unroll]
+    for (int dv = 0; dv <= 1; dv++)
+    {
+        [unroll]
+        for (int du = 0; du <= 1; du++)
+        {
+            float w_bi = (du == 0 ? (1.0f - frac_uv.x) : frac_uv.x) * (dv == 0 ? (1.0f - frac_uv.y) : frac_uv.y);
+            int3  cell;
+            cell[axis] = base_n;
+            cell[ax_u] = base_uv.x + du;
+            cell[ax_v] = base_uv.y + dv;
+
+            uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
+            RadianceCacheKey key;
+            key.slot     = h & (radiance_cache_capacity - 1u);
+            key.checksum = radiance_cache_hash(h ^ 0x9e3779b9u ^ (asuint(cell.x) * 73856093u) ^ (asuint(cell.y) * 19349663u) ^ (asuint(cell.z) * 83492791u)) | 1u;
+
+            float3 b_tap, d_tap;
+            float  c_tap, o_tap;
+            if (radiance_cache_read(key, b_tap, c_tap, o_tap, d_tap) && c_tap > 0.0f)
+            {
+                float w = w_bi * max(c_tap, 0.1f);
+                bounced_sum += b_tap * w;
+                direct_sum  += d_tap * w;
+                open_sum    += o_tap * w;
+                conf_sum    += c_tap * w_bi;
+                w_sum       += w;
+            }
+            w_all += w_bi;
+        }
+    }
+
+    if (w_sum > 1e-4f)
+    {
+        float inv_w  = rcp(w_sum);
+        confidence   = saturate(conf_sum / max(w_all, 1e-4f));
+        sky_openness = open_sum * inv_w;
+        direct       = direct_sum * inv_w;
+        return bounced_sum * inv_w;
+    }
+
+    confidence   = 0.0f;
+    sky_openness = 1.0f;
+    direct       = 0.0f;
+    return 0.0f;
+}
+
 // folds one sample into the entry at base, an entry that was just claimed starts from nothing
-void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct)
+void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct, float min_weight = (1.0f / 128.0f))
 {
     float  count = 0.0f;
     float3 value = 0.0f;
@@ -160,22 +246,26 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
         lit     = float3(f16tof32(d), f16tof32(d >> 16u), f16tof32(radiance_cache[base + 5u]));
     }
 
-    // a converged cell rejects single-ray fireflies (e.g. a tiny bulb filament or glint) so cells stay smooth and blotch-free
-    float value_luminance = luminance(value);
-    if (count >= radiance_cache_trusted)
+    // always soft-compress extreme 1-spp lamp-filament or sky spikes even on sample #1 so a cell never burns in bright tiles
+    radiance = radiance_cache_compress(max(radiance, 0.0f), 4.0f, 8.0f);
+    direct   = radiance_cache_compress(max(direct,   0.0f), 8.0f, 16.0f);
+
+    // start running outlier suppression early (count >= 4) so sparse 1-spp fireflies never bake into 0.25m floor cells
+    if (count >= 4.0f && min_weight < 0.1f)
     {
-        float limit = max(value_luminance * 2.2f + 0.25f, 2.0f);
-        float l     = luminance(radiance);
-        radiance   *= l > limit ? limit / l : 1.0f;
+        float value_luminance = luminance(value);
+        float limit           = max(value_luminance * 2.0f + 0.20f, 1.5f);
+        float l               = luminance(radiance);
+        radiance             *= l > limit ? limit / l : 1.0f;
 
         float direct_luma  = luminance(lit);
-        float direct_limit = max(direct_luma * 2.2f + 0.20f, 0.50f);
+        float direct_limit = max(direct_luma * 2.0f + 0.20f, 0.50f);
         float dl           = luminance(direct);
         direct            *= dl > direct_limit ? direct_limit / dl : 1.0f;
     }
 
     count        = min(count + 1.0f, radiance_cache_window);
-    float weight = count >= radiance_cache_window ? (1.0f / 256.0f) : (1.0f / count);
+    float weight = count >= radiance_cache_window ? min_weight : max(1.0f / count, min_weight);
     value        = min(lerp(value, radiance, weight), FLT_MAX_16U);
     open         = saturate(lerp(open, sky_openness, weight));
     lit          = min(lerp(lit, direct, weight), FLT_MAX_16U);
@@ -290,7 +380,7 @@ void radiance_cache_update_bounced(float3 position, float3 normal, float3 jitter
             uint d_rg = radiance_cache[base + 4u];
             direct    = float3(f16tof32(d_rg), f16tof32(d_rg >> 16u), f16tof32(radiance_cache[base + 5u]));
         }
-        radiance_cache_write(base, claimed, radiance, sky_openness, direct);
+        radiance_cache_write(base, claimed, radiance, sky_openness, direct, 1.0f / 32.0f);
         return;
     }
 
@@ -300,7 +390,7 @@ void radiance_cache_update_bounced(float3 position, float3 normal, float3 jitter
         InterlockedCompareExchange(radiance_cache[idle_base], idle_key, key.checksum, evicted);
         if (evicted == idle_key)
         {
-            radiance_cache_write(idle_base, true, radiance, sky_openness, 0.0f);
+            radiance_cache_write(idle_base, true, radiance, sky_openness, 0.0f, 1.0f / 32.0f);
         }
     }
 }

@@ -171,7 +171,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             {
                 prev_n = -prev_n;
             }
-            if (rel_err <= 0.05f && dot(guide_n, prev_n) >= 0.85f)
+            if (rel_err <= 0.08f && dot(guide_n, prev_n) >= 0.80f)
             {
                 hist_color = hs.rgb;
                 hist_age   = hs.a;
@@ -235,6 +235,50 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 hist_color += hs.rgb * w_tap;
                 hist_age   += hs.a * w_tap;
                 hist_wsum  += w_tap;
+            }
+        }
+
+        // stationary thin-geometry TAA jitter rescue: on 2-4 px spokes or silhouette edges, Halton jitter can shift
+        // a surface across adjacent integer pixels; rescue history from the immediate 3x3 previous neighborhood before resetting
+        if (hist_wsum <= 1e-4f && vel_px < 0.35f && dyn_blend < 0.10f)
+        {
+            [unroll]
+            for (int sy = -1; sy <= 1; sy++)
+            {
+                [unroll]
+                for (int sx = -1; sx <= 1; sx++)
+                {
+                    if (sx == 0 && sy == 0)
+                        continue;
+                    int2  tap_px = clamp(int2(thread_id.xy) + int2(sx, sy), int2(0, 0), int2(prev_active_res) - 1);
+                    float pd     = tex3.Load(int3(tap_px, 0)).r;
+                    if (pd <= 0.0f)
+                        continue;
+                    float pz      = linearize_depth(pd);
+                    float rel_err = abs(expected_z - pz) / max(expected_z, 0.1f);
+                    if (rel_err > grazing_tol)
+                        continue;
+                    uint2  prev_npack = tex_normal_previous[uint2(tap_px)];
+                    float3 prev_geo   = gbuffer_unpack_geometric_normal(prev_npack);
+                    float3 prev_n     = dot(prev_geo, prev_geo) > 0.25f ? prev_geo : gbuffer_unpack_normal(prev_npack);
+                    if (dot(prev_n, view_dir) < 0.0f)
+                    {
+                        prev_n = -prev_n;
+                    }
+                    float ndot_prev = dot(guide_n, prev_n);
+                    if (ndot_prev < 0.72f)
+                        continue;
+                    float4 hs = tex2.Load(int3(tap_px, 0));
+                    if (any(isnan(hs)) || any(isinf(hs)) || hs.a <= 0.0f)
+                        continue;
+                    float w_tap = (1.0f - smoothstep(grazing_tol * 0.35f, grazing_tol, rel_err)) * smoothstep(0.72f, 0.95f, ndot_prev);
+                    if (w_tap > 1e-3f)
+                    {
+                        hist_color += hs.rgb * w_tap;
+                        hist_age   += hs.a * w_tap;
+                        hist_wsum  += w_tap;
+                    }
+                }
             }
         }
     }

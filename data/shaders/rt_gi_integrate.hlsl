@@ -76,10 +76,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     // lumen-style plane-validated spatial screen jitter: breaks up 16x16 probe tile seams on coplanar surfaces
-    // without crossing edges or introducing temporal shimmer on stationary shadow boundaries
+    // smoothly scaled by plane weight so TAA depth jitter never causes binary snapping on curved surfaces
     float2 jitter_px = 0.0f;
     {
-        float  eff_jitter = lerp(0.35f, 0.18f, saturate((cam_dist - 5.0f) / 5.0f)) * float(rt_gi_tile_size);
+        float  eff_jitter = lerp(0.22f, 0.12f, saturate((cam_dist - 5.0f) / 5.0f)) * float(rt_gi_tile_size);
         float  ign_x      = frac(52.9829189f * frac(dot(float2(thread_id.xy), float2(0.06711056f, 0.00583715f))));
         float  ign_y      = frac(52.9829189f * frac(dot(float2(thread_id.xy) + float2(17.0f, 31.0f), float2(0.06711056f, 0.00583715f))));
         float2 cand_off   = (float2(ign_x, ign_y) * 2.0f - 1.0f) * eff_jitter;
@@ -90,12 +90,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             float2 jit_uv   = (float2(jit_px) + 0.5f) / resolution;
             float3 jit_pos  = get_position(jit_depth, render_uv_to_screen_uv(jit_uv));
             float  p_dist   = abs(dot(jit_pos - pos, guide_n));
-            float  rel_p    = p_dist / max(cam_dist, 0.25f);
-            float  w_jit    = exp2(-1000000.0f * rel_p * rel_p);
-            if (w_jit > 0.01f)
-            {
-                jitter_px = cand_off;
-            }
+            float  rel_p    = p_dist / max(cam_dist, 0.5f);
+            float  w_jit    = exp2(-40000.0f * rel_p * rel_p);
+            jitter_px       = cand_off * w_jit;
         }
     }
 
@@ -174,7 +171,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             RtGiProbe p = rt_gi_probes[p_idx];
             float w_bi  = (dx == 0 ? (1.0f - frac_sub.x) : frac_sub.x) * (dy == 0 ? (1.0f - frac_sub.y) : frac_sub.y);
             float w_gb  = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p);
-            float w     = w_gb * max(w_bi, 0.02f) * 3.0f;
+            float w     = w_gb * max(w_bi, 0.02f) * 1.5f;
             if (w > 1e-4f)
             {
                 float4 irr    = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
@@ -238,7 +235,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  cache_conf;
         float  cache_open;
         float3 cache_direct;
-        float3 cache_bounced = radiance_cache_lookup(pos, sample_n, 0.0f, cache_conf, cache_open, cache_direct);
+        float3 cache_bounced = radiance_cache_lookup_filtered(pos, sample_n, 0.0f, cache_conf, cache_open, cache_direct);
 
         float3 near_irrad = 0.0f;
         float  near_wsum  = 0.0f;

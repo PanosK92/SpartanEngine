@@ -49,13 +49,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         guide_n = -guide_n;
     }
 
-    // diffuse indirect irradiance on a coplanar surface is physically smooth;
-    // rely primarily on strict geometric normal + plane-distance stopping so corners stay sharp with zero oily blotches
+    // diffuse indirect irradiance on a coplanar surface is physically low-frequency;
+    // rely on strict geometric normal + plane-distance stopping with gentle color tolerance so probe-tile polka dots
+    // never lock into oily blotches while corners and crevices stay razor sharp
     float center_luma = luminance(center_rgb);
     float plane_tol   = max(0.015f, cam_dist * 0.008f);
     float age_t       = saturate((center_age - 2.0f) / 24.0f);
-    float color_scale = lerp(2.20f, 1.15f, age_t);
-    float phi_color   = max(center_luma * color_scale + 0.12f, 0.12f);
+    float color_scale = lerp(4.00f, 2.50f, age_t);
+    float phi_color   = max(center_luma * color_scale + 0.35f, 0.35f);
 
     float3 sum   = center_rgb;
     float  w_sum = 1.0f;

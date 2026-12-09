@@ -142,9 +142,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // spend an adaptive probe only on genuine geometric discontinuities / corners where 16x16 probes fail
-    // (avoid noisy ao thresholds that overflow max_adaptive via non-deterministic warp races every frame)
-    bool need_adaptive = (best_weight < 0.40f) || (min_weight < 0.06f);
+    // spend an adaptive probe only where the 2x2 uniform probes genuinely fail to cover this surface
+    // (avoid min_weight checks that trigger on every silhouette edge and overflow max_adaptive via non-deterministic warp races)
+    bool need_adaptive = (best_weight < 0.25f);
     if (need_adaptive)
     {
         uint slot;

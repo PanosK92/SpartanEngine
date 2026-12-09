@@ -23,6 +23,7 @@ groupshared float4 gs_rad[64];
 groupshared float3 gs_local_dir[64];
 groupshared float  gs_solid_w[64];
 groupshared float3 gs_sh[9];
+groupshared float4 gs_exact_irrad;
 groupshared float4 gs_irrad[8][8];
 
 // real orthonormal 3rd-order spherical harmonics basis for unit vector v
@@ -104,8 +105,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         uint2  probe_px   = rt_gi_unpack_pixel(probe.screen_packed);
         int2   probe_tile = int2(probe_px / rt_gi_tile_size);
 
-        // lumen SpatialFilterMaxRadianceHitAngle = 10 deg (0.1745329 rad), slightly relaxed on far open sky/room rays
-        float max_hit_angle     = center_dist > 4.0f ? 0.261799f : 0.174533f;
+        // lumen SpatialFilterMaxRadianceHitAngle: tight near contact crevices (<0.35m), smoothly wider on walls/rooms so small emissives filter cleanly
+        float max_hit_angle     = lerp(0.20f, 0.55f, saturate((center_dist - 0.30f) / 1.20f));
         float inv_max_hit_angle = rcp(max_hit_angle);
 
         static const int2 k_offsets_9[8] =
@@ -159,7 +160,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float4 n_sample;
 
             // zero-blur direct texel load for coplanar far rays, parallax tangent-frame lookup for curved/near geometry
-            if (n_dot >= 0.995f && center_dist > 2.5f)
+            if (n_dot >= 0.995f && center_dist > 6.0f)
             {
                 n_sample = tex[n_origin + local_id.xy];
             }
@@ -186,9 +187,13 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             if (n_dist <= 0.0f)
                 continue;
 
-            // lumen hit-distance-clamped parallax angle weight: clamps neighbor hit distance to center_dist
-            // so probes near contact occluders (tires, wall corners) never pull distant room radiance through shadows
+            // lumen hit-distance-clamped parallax angle weight: preserves contact shadows (<0.35m) while letting
+            // strictly coplanar wall/floor probes share nearby bright emissive hits without 16x16 polka-dot aliasing
             float  clamped_n_dist = min(n_dist, center_dist);
+            if (n_dot >= 0.96f && plane_err <= 0.02f && center_dist >= 0.35f)
+            {
+                clamped_n_dist = max(clamped_n_dist, 1.0f);
+            }
             float3 n_hit_pos      = np.position + dir * clamped_n_dist;
             float3 to_n_hit       = n_hit_pos - probe.position;
             float  to_n_len       = length(to_n_hit);
@@ -248,6 +253,33 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     GroupMemoryBarrierWithGroupSync();
 
+    // 3x3 octahedron angular neighbor firefly suppression (lumen-style) so a single spiky emissive direction
+    // inside a dark interior never causes surrounding matte surfaces to pulse
+    float n_luma_sum = 0.0f;
+    float n_cnt      = 0.0f;
+    [unroll]
+    for (int oy = -1; oy <= 1; oy++)
+    {
+        [unroll]
+        for (int ox = -1; ox <= 1; ox++)
+        {
+            if (ox == 0 && oy == 0)
+                continue;
+            int2 oc = clamp(int2(local_id.xy) + int2(ox, oy), int2(0, 0), int2(7, 7));
+            n_luma_sum += luminance(gs_rad[uint(oc.y) * 8u + uint(oc.x)].rgb);
+            n_cnt      += 1.0f;
+        }
+    }
+    float  ang_mean   = n_luma_sum / max(n_cnt, 1.0f);
+    float  ang_cap    = max(ang_mean * 3.0f + 0.25f, 1.0f);
+    float3 clamped_r  = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
+
+    GroupMemoryBarrierWithGroupSync();
+
+    gs_rad[lane].rgb  = clamped_r;
+
+    GroupMemoryBarrierWithGroupSync();
+
     // project 64 upper-hemisphere cells onto 9 orthonormal sh3 coefficients (lanes 0..8 run in parallel)
     if (lane < 9u)
     {
@@ -270,7 +302,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         gs_sh[lane] = sh_acc;
     }
 
-    // exact unbiased E / PI for probe.normal in texel (0, 0)
+    // exact unbiased E / PI for probe.normal (used to match SH3 scale and update world radiance cache)
     if (lane == 9u)
     {
         float3 sum_rad  = 0.0f;
@@ -281,7 +313,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             sum_rad  += gs_rad[k].rgb;
             sum_open += gs_rad[k].w;
         }
-        gs_irrad[0][0] = float4(sum_rad * (1.0f / 64.0f), sum_open * (1.0f / 64.0f));
+        gs_exact_irrad = float4(sum_rad * (1.0f / 64.0f), sum_open * (1.0f / 64.0f));
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -298,16 +330,16 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float3 sh_irr   = rt_gi_sh3_eval_irradiance(n_local);
         float3 sh_at_n  = rt_gi_sh3_eval_irradiance(float3(0.0f, 0.0f, 1.0f));
         float  sh_luma  = luminance(sh_at_n);
-        float  ex_luma  = luminance(gs_irrad[0][0].rgb);
+        float  ex_luma  = luminance(gs_exact_irrad.rgb);
         float  match_s  = sh_luma > 1e-4f ? clamp(ex_luma / sh_luma, 0.75f, 1.35f) : 1.0f;
 
-        gs_irrad[local_id.y][local_id.x] = float4(sh_irr * match_s, gs_irrad[0][0].a);
+        gs_irrad[local_id.y][local_id.x] = float4(sh_irr * match_s, gs_exact_irrad.a);
     }
 
     GroupMemoryBarrierWithGroupSync();
 
-    // clamp border texels (except (0, 0) which stores exact unbiased E/PI for probe.normal)
-    if (!is_interior && !(local_id.x == 0u && local_id.y == 0u))
+    // cleanly clamp all border texels from [1..6] x [1..6] so bilinear sampling has zero seam and zero corner bleeding
+    if (!is_interior)
     {
         uint sx = clamp(local_id.x, 1u, 6u);
         uint sy = clamp(local_id.y, 1u, 6u);
@@ -318,10 +350,16 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     tex_uav[atlas_px] = validate_output(gs_irrad[local_id.y][local_id.x]);
 
-    // multi-bounce feedback: write ultra-clean 3-pass filtered probe irradiance directly into the world radiance cache
-    if (local_id.x == 0u && local_id.y == 0u)
+    // multi-bounce feedback: smoothly jittered uniform-probe irradiance write into the world radiance cache so all
+    // visible 0.25m floor/wall/ceiling cells converge cleanly from 3-pass filtered probes instead of noisy 1-spp rays
+    if (local_id.x == 0u && local_id.y == 0u && probe_index < uniform_count)
     {
-        float4 p_irr = gs_irrad[0][0];
-        radiance_cache_update_bounced(probe.position, probe.normal, 0.0f, p_irr.rgb, p_irr.a);
+        uint2 probe_tile = rt_gi_unpack_pixel(probe.screen_packed) / rt_gi_tile_size;
+        if (((probe_tile.x + probe_tile.y + buffer_frame.frame) & 1u) == 0u)
+        {
+            float2 j2     = rt_gi_r2(probe_tile.x * 37u + probe_tile.y * 17u + buffer_frame.frame) - 0.5f;
+            float3 jitter = basis_t * j2.x + basis_b * j2.y;
+            radiance_cache_update_bounced(probe.position, probe.normal, jitter, gs_exact_irrad.rgb, gs_exact_irrad.a);
+        }
     }
 }

@@ -74,7 +74,11 @@ float reflections_ray_limit(float2 uv, float3 position, float roughness, float c
     float3 f0       = lerp(lerp(0.04f, albedo, metallic), 0.04f, coat);
     float2 brdf     = ray_env_brdf(roughness, n_dot_v);
     float  weight   = max(luminance(f0 * brdf.x + brdf.y), 0.01f);
-    float  limit    = k_ray_limit_whites / (weight * LUMINOUS_EFFICACY_MAX * get_effective_exposure());
+    // paper-white budget per ray scales down as the lobe widens so mirrors (<0.08) keep crisp bright glints
+    // while rough/semi-glossy lobes (car interiors next to glowing switches, brushed metal tubes) cannot fire
+    // blinding single-ray fireflies that NRD smears into boiling clouds under high indoor auto-exposure
+    float  whites   = lerp(k_ray_limit_whites, 0.35f, smoothstep(0.08f, 0.40f, roughness));
+    float  limit    = whites / (weight * LUMINOUS_EFFICACY_MAX * get_effective_exposure());
     return min(limit / max(sparse, 0.15f), FLT_MAX_16U);
 }
 
@@ -180,6 +184,7 @@ void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout u
     float3 incoming    = far_end.hit
         ? ray_surface_shade_secondary(far_end, -bounce, tex4, mip_count, float2(pixel), light_count)
         : tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce), mip_count * 0.5f).rgb;
+    incoming             = reflections_compress_luminance(max(incoming, 0.0f), 4.0f, 8.0f);
     float3 direct        = ray_direct_light(position, normal, float2(pixel), light_count);
     float3 update_jitter = float3(reflections_random(seed), reflections_random(seed), reflections_random(seed)) - 0.5f;
     radiance_cache_update(position, normal, update_jitter, incoming, far_end.hit ? 0.0f : 1.0f, direct);
@@ -209,14 +214,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // a miss carries its direction
     bool traced = any(gbuffer_position != 0.0f);
 
-    // the cache is fed by one thread group in sixteen, whole groups take the slot, scattered pixels would make every
-    // wave pay for the bounce, a traced pixel feeds the cell its ray landed in, a pixel past the roughness cut is lit
-    // from the cell it stands in and feeds that one, in the band below the cut it does one or the other
-    uint2 group = thread_id.xy / uint2(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y);
-    if (((group.x & 3u) + (group.y & 3u) * 4u + buffer_frame.frame) % k_cache_update_divisor == 0u)
+    // feed the radiance cache with 1 rotating pixel per 4x4 block (same 1/16 coverage, 16x fewer threads racing on the same 0.25m cell).
+    // when screen-probe RTGI is active, visible primary surfaces (own_cell) are already populated with clean 64-ray filtered
+    // irradiance by rt_gi_probe_filter, so only feed off-screen/reflected hit cells with 1-spp bounce rays
+    uint2 feed_slot = uint2(buffer_frame.frame & 3u, (buffer_frame.frame >> 2u) & 3u);
+    if ((thread_id.x & 3u) == feed_slot.x && (thread_id.y & 3u) == feed_slot.y)
     {
         float own_share = get_rt_reflection_cached(uv_source);
-        bool  owned     = get_depth(uv_source) > 0.0f;
+        bool  owned     = get_depth(uv_source) > 0.0f && !is_ray_traced_gi_enabled();
         bool  own_cell  = owned && (traced ? reflections_random(seed) < own_share : own_share >= 1.0f);
         if (own_cell || (traced && hit_distance > 0.0f))
         {
@@ -285,15 +290,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float  sheen           = saturate(mat.sheen);
     float3 multiscatter    = compute_multiscatter_energy(F0, n_dot_v_brdf, roughness);
 
-    // the radiance cache cell under the hit, the bounced and the direct light it has gathered there
-    float3 cache_jitter = (float3(
-        noise_interleaved_gradient(float2(pixel)),
-        noise_interleaved_gradient(float2(pixel) + float2(17.0f, 31.0f)),
-        noise_interleaved_gradient(float2(pixel) + float2(43.0f, 11.0f))) - 0.5f) * 0.35f;
+    // the radiance cache cell under the hit, smoothly bilinear-filtered so reflected rays never flicker across 0.25m cell seams
     float  cache_confidence;
     float  cache_openness;
     float3 cache_direct;
-    float3 cached = radiance_cache_lookup(position, normal, cache_jitter, cache_confidence, cache_openness, cache_direct);
+    float3 cached = radiance_cache_lookup_filtered(position, normal, 0.0f, cache_confidence, cache_openness, cache_direct);
 
     // a lobe that lands wider than that cell averages the lighting over more than the cell resolves, so a converged
     // cell stands in for the lights, their shadow rays and the environment the hit reflects, and the hit traces nothing,
@@ -544,14 +545,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     // sampled at the actual hit uv, in the same units as primary emission
     float3 emission = gbuffer_emission.rgb;
-    // glossy and rough lobes undersample small bright emitters, soft compress before the denoiser sees them
-    float emission_knee = lerp(128.0f, 16.0f, rough_reflection);
-    emission = reflections_compress_luminance(emission, emission_knee, emission_knee * 0.5f);
+    // glossy and rough lobes undersample tiny bright emitters (e.g. dashboard switches/gauges) and bright doorway slits;
+    // keep mirror reflections (roughness < 0.06) crisp while compressing rough-lobe fireflies before NRD smears them
+    float rough_clamp   = smoothstep(0.06f, 0.45f, source_roughness);
+    float emission_knee = lerp(64.0f, 2.2f, rough_clamp);
+    emission            = reflections_compress_luminance(emission, emission_knee, emission_knee * 0.5f);
 
-    float3 final_color = shaded + emission;
-    final_color        = reflections_fog(final_color, source_pos, -view_dir, view_dist);
-    float  final_knee  = lerp(256.0f, 32.0f, rough_reflection);
-    final_color        = reflections_compress_luminance(final_color, final_knee, final_knee * 0.5f);
+    float3 final_color  = shaded + emission;
+    final_color         = reflections_fog(final_color, source_pos, -view_dir, view_dist);
+    float  final_knee   = lerp(128.0f, 6.0f, rough_clamp);
+    final_color         = reflections_compress_luminance(final_color, final_knee, final_knee * 0.5f);
 
     // one ray per pixel finds a small light, or a wall right next to one, only a few times in a thousand
     // once the lobe is wider than the light, the denoiser gathers a few hundred rays, so that light reaches

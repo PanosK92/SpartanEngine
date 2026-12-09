@@ -163,15 +163,10 @@ float rt_gi_probe_bilateral_weight(float3 pos, float3 normal, float cam_dist, Rt
     return w_plane * w_dist * w_normal;
 }
 
-// fetch exact cosine-weighted irradiance for probe.normal from texel (0, 0), or directional 6x6 upper hemisphere
+// fetch smooth, seam-free sh3-convolved directional irradiance from interior [1..6] x [1..6] upper hemisphere tile
 float4 rt_gi_sample_probe_irradiance(Texture2D atlas, uint probe_index, uint atlas_probes_x, float2 inv_atlas_res, float3 probe_normal, float3 direction)
 {
-    uint2 origin = rt_gi_probe_atlas_origin(probe_index, atlas_probes_x);
-    if (dot(direction, probe_normal) >= 0.985f)
-    {
-        return atlas[origin];
-    }
-
+    uint2  origin = rt_gi_probe_atlas_origin(probe_index, atlas_probes_x);
     float3 t, b;
     rt_gi_build_basis(probe_normal, t, b);
     float3 local_d = float3(dot(direction, t), dot(direction, b), max(dot(direction, probe_normal), 0.0f));
@@ -179,7 +174,7 @@ float4 rt_gi_sample_probe_irradiance(Texture2D atlas, uint probe_index, uint atl
     local_d        = len_l > 1e-4f ? (local_d / len_l) : float3(0.0f, 0.0f, 1.0f);
 
     float2 hemi_uv  = rt_gi_hemi_encode_local(local_d);
-    float2 local_px = hemi_uv * float(rt_gi_irrad_inner) + 1.0f;
+    float2 local_px = clamp(hemi_uv * float(rt_gi_irrad_inner) + 1.0f, 1.5f, float(rt_gi_irrad_inner) + 0.5f);
     float2 uv       = (float2(origin) + local_px) * inv_atlas_res;
     return atlas.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0.0f);
 }

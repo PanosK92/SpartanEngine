@@ -71,9 +71,9 @@ float4 rt_gi_trace_single_ray(
         {
             radiance = ray_surface_shade_secondary_gi(hit, -dir, tex, mip_count, ray_seed_px, light_count);
 
-            // bootstrap off-screen / unseen world radiance cache cells without overwriting converged cells with 1-spp noise
-            // (converged visible cells are continuously updated by the clean 5x5 filtered probes in rt_gi_probe_filter)
-            if (!has_emission && cache_conf < 0.75f && ((probe_index + local_id.x + local_id.y * 8u + buffer_frame.frame) % 8u) == 0u)
+            // bootstrap empty off-screen / unseen world radiance cache cells without overwriting converged cells with 1-spp noise
+            // (converged visible cells are continuously updated by the clean 3-pass filtered probes in rt_gi_probe_filter)
+            if (!has_emission && cache_conf < 0.25f && ((probe_index + local_id.x + local_id.y * 8u + buffer_frame.frame) % 8u) == 0u)
             {
                 float3 direct_at_hit = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, light_count);
 
@@ -99,23 +99,24 @@ float4 rt_gi_trace_single_ray(
                 else
                 {
                     incoming = ray_surface_shade_secondary_gi(far_end, -bounce_dir, tex, mip_count, ray_seed_px + float2(31.0f, 47.0f), light_count);
-                    incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 6.0f, 12.0f);
                 }
+                incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 3.0f, 6.0f);
 
-                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
+                float3 jitter = float3(rt_gi_hash_float(seed), rt_gi_hash_float(seed), rt_gi_hash_float(seed)) - 0.5f;
+                radiance_cache_update(hit.position, hit.normal, jitter, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
             }
         }
 
-        // compress extreme tiny-filament emissives and high-energy glints (matching lumen MaxRayIntensity firefly clamp)
+        // compress extreme tiny-filament emissives (gauges, switch LEDs, bulbs) and high-energy glints (lumen MaxRayIntensity)
         radiance = has_emission
-            ? rt_gi_compress_radiance(max(radiance, 0.0f), 10.0f, 20.0f)
-            : rt_gi_compress_radiance(max(radiance, 0.0f), 12.0f, 24.0f);
+            ? rt_gi_compress_radiance(max(radiance, 0.0f), 1.6f, 2.8f)
+            : rt_gi_compress_radiance(max(radiance, 0.0f), 8.0f, 16.0f);
     }
 
     return float4(radiance, hit_dist);
 }
 
-groupshared float gs_prev_luma[64];
+groupshared uint gs_prev_match_packed;
 
 [numthreads(8, 8, 1)]
 void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
@@ -137,6 +138,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     if (probe_index >= active_probes)
     {
         tex_uav[atlas_px] = 0.0f;
+        if (local_id.x == 0u && local_id.y == 0u && probe_index < uniform_count + max_adaptive)
+        {
+            rt_gi_probes[probe_index].screen_packed = rt_gi_probe_invalid;
+        }
         return;
     }
 
@@ -154,15 +159,134 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         return;
     }
 
+    uint2  probe_px    = rt_gi_unpack_pixel(probe.screen_packed);
+    uint2  probe_tile  = probe_px / rt_gi_tile_size;
+    uint2  sub_tile    = probe_px / rt_gi_adaptive_size;
+    uint   cell_idx    = local_id.y * 8u + local_id.x;
+    float  cam_dist    = length(probe.position - get_camera_position());
+    bool   prev_valid  = pass_bool(pass_rt_gi::prev_frame_valid);
+    bool   res_match   = abs(buffer_frame.resolution_scale - buffer_frame.resolution_scale_previous) < 1e-3f;
+
+    float2 full_res;
+    tex_depth.GetDimensions(full_res.x, full_res.y);
+    float2 active_res = max(floor(full_res * buffer_frame.resolution_scale), float2(1.0f, 1.0f));
+
+    // reproject probe into previous frame BEFORE ray tracing so stationary probes can lock their exact world position
+    // and normal (eliminating 64-frame Halton TAA depth wiggle and giving adaptive probes exact temporal history)
+    bool   reproj_valid    = false;
+    float2 prev_px_unjit   = 0.0f;
+    float2 curr_px_center  = float2(probe_px) + 0.5f;
+    float  plane_tol       = max(0.03f, cam_dist * 0.015f);
+    float  dist_tol        = max(0.75f, cam_dist * 0.18f);
+    // tex_velocity.xy is already unjittered (curr_unjit_ndc - prev_unjit_ndc in g_buffer.hlsl)
+    float  obj_vel_px      = length(get_velocity_uv(probe_px) * float2(0.5f, -0.5f) * active_res);
+
+    if (prev_valid && res_match)
+    {
+        float4 prev_clip = mul(float4(probe.position, 1.0f), get_view_projection_previous());
+        if (prev_clip.w > 1e-4f)
+        {
+            float3 prev_ndc = prev_clip.xyz / prev_clip.w;
+            float2 prev_uv  = prev_ndc.xy * float2(0.5f, -0.5f) + 0.5f;
+            if (all(prev_uv >= 0.0f) && all(prev_uv <= 1.0f))
+            {
+                float2 jitter_delta_px = (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current) * float2(0.5f, -0.5f) * active_res;
+                prev_px_unjit          = prev_uv * active_res - jitter_delta_px;
+                reproj_valid           = true;
+            }
+        }
+    }
+
+    // locate exact previous-frame probe match: O(1) for uniform probes, parallel 64-thread scan for sparse adaptive probes
+    uint locked_prev_idx = rt_gi_probe_invalid;
+    bool is_stationary   = reproj_valid && length(prev_px_unjit - curr_px_center) < 0.50f && obj_vel_px < 0.35f;
+
+    if (probe_index < uniform_count)
+    {
+        if (is_stationary)
+        {
+            RtGiProbe pp = rt_gi_probes_prev[probe_index];
+            if (rt_gi_probe_is_valid(pp))
+            {
+                float  ndot      = dot(probe.normal, pp.normal);
+                float3 diff      = probe.position - pp.position;
+                float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
+                if (ndot >= 0.88f && plane_err <= plane_tol && length(diff) <= dist_tol)
+                {
+                    locked_prev_idx = probe_index;
+                }
+            }
+        }
+    }
+    else if (reproj_valid)
+    {
+        if (cell_idx == 0u)
+        {
+            gs_prev_match_packed = 0xFFFFFFFFu;
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        uint scan_limit = min(max_adaptive, 2048u);
+        for (uint s = cell_idx; s < scan_limit; s += 64u)
+        {
+            uint      cand_idx = uniform_count + s;
+            RtGiProbe cp       = rt_gi_probes_prev[cand_idx];
+            if (!rt_gi_probe_is_valid(cp))
+                continue;
+
+            float2 cp_center = float2(rt_gi_unpack_pixel(cp.screen_packed)) + 0.5f;
+            float  px_err    = length(cp_center - prev_px_unjit);
+            if (px_err > 10.0f)
+                continue;
+
+            float ndot = dot(probe.normal, cp.normal);
+            if (ndot < 0.88f)
+                continue;
+
+            float3 diff      = probe.position - cp.position;
+            float  dist      = length(diff);
+            float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, cp.normal)));
+            if (plane_err > plane_tol || dist > dist_tol)
+                continue;
+
+            uint score  = min(uint(px_err * 64.0f + dist * 256.0f), 0xFFFFu);
+            uint packed = (score << 16u) | (s & 0xFFFFu);
+            InterlockedMin(gs_prev_match_packed, packed);
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        if (gs_prev_match_packed != 0xFFFFFFFFu)
+        {
+            locked_prev_idx = uniform_count + (gs_prev_match_packed & 0xFFFFu);
+        }
+    }
+
+    // lock stationary probe position & normal to previous frame ONLY when matched to the exact same probe pixel
+    // so rays trace from a bit-exact constant world anchor without ever drifting onto a neighboring adaptive probe
+    bool exact_lock = false;
+    if (locked_prev_idx != rt_gi_probe_invalid && is_stationary)
+    {
+        RtGiProbe pp = rt_gi_probes_prev[locked_prev_idx];
+        float2 pp_center = float2(rt_gi_unpack_pixel(pp.screen_packed)) + 0.5f;
+        if (probe_index < uniform_count || length(pp_center - curr_px_center) < 1.5f)
+        {
+            exact_lock     = true;
+            probe.position = pp.position;
+            probe.normal   = pp.normal;
+            if (cell_idx == 0u)
+            {
+                rt_gi_probes[probe_index].position = pp.position;
+                rt_gi_probes[probe_index].normal   = pp.normal;
+            }
+        }
+    }
+
     // tangent-space cosine-weighted concentric hemisphere: all 64 cells live in the upper hemisphere
     // (zero wasted lower-hemisphere threads, zero horizon cutoff on vertical colored walls, exact E/PI unbiasedness)
     float3 basis_t, basis_b;
     rt_gi_build_basis(probe.normal, basis_t, basis_b);
 
-    uint2  probe_px   = rt_gi_unpack_pixel(probe.screen_packed);
-    uint2  probe_tile = probe_px / rt_gi_tile_size;
-    uint   cell_idx   = local_id.y * 8u + local_id.x;
-    uint   seed       = (probe_index * 1973u + cell_idx * 9277u + buffer_frame.frame * 26699u) | 1u;
+    uint seed = (probe_px.x * 1973u + probe_px.y * 9277u + cell_idx * 26699u + buffer_frame.frame * 65521u) | 1u;
 
     // exact 4-frame periodic stratified 2x4 sub-grid inside each of the 64 hemisphere cells (512 exact directions)
     // with 2x2 complementary tile phasing so every 2x2 probe block covers all 4 phases in a single frame
@@ -174,64 +298,28 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         { float2(0.25f, 0.625f), float2(0.75f, 0.125f) },
         { float2(0.75f, 0.875f), float2(0.25f, 0.375f) }
     };
-    uint tile_phase = (probe_tile.x & 1u) + ((probe_tile.y & 1u) << 1u);
+    uint tile_phase = (probe_index < uniform_count)
+        ? ((probe_tile.x & 1u) + ((probe_tile.y & 1u) << 1u))
+        : ((sub_tile.x & 1u) + ((sub_tile.y & 1u) << 1u));
     uint cell_phase = (local_id.x & 1u) + ((local_id.y & 1u) << 1u);
     uint phase      = (buffer_frame.frame + tile_phase + cell_phase) & 3u;
 
-    float  cam_dist    = length(probe.position - get_camera_position());
     float  origin_bias = max(0.015f, max(cam_dist * 0.002f, rt_lod_shadow_offset(cam_dist)));
     float3 ray_origin  = probe.position + probe.normal * origin_bias;
 
-    // lumen-inspired adaptive importance ray allocation: spend 4 stratified rays on bright incoming directions
-    // (open garage doors, windows, shop lights), 2 on mid cells, and 1 on dark walls (unbiased per-cell average, ~same GPU cost)
-    bool prev_valid = pass_bool(pass_rt_gi::prev_frame_valid);
-    bool res_match  = abs(buffer_frame.resolution_scale - buffer_frame.resolution_scale_previous) < 1e-3f;
-    bool use_pdf    = false;
-    if (prev_valid && res_match && probe_index < uniform_count)
-    {
-        RtGiProbe pp = rt_gi_probes_prev[probe_index];
-        if (rt_gi_probe_is_valid(pp) && dot(probe.normal, pp.normal) >= 0.90f && length(probe.position - pp.position) <= max(0.50f, cam_dist * 0.12f))
-        {
-            use_pdf = true;
-        }
-    }
+    // deterministic ray count: 2 exact stratified rays per cell on uniform probes (all 8 sub-strata every 4 frames, zero threshold flip-flop),
+    // and 4 stratified rays per cell on sparse adaptive probes so thin geometry & crevices converge immediately
+    uint ray_count = (probe_index < uniform_count) ? 2u : 4u;
 
-    gs_prev_luma[cell_idx] = use_pdf ? luminance(max(tex2[atlas_px].rgb, 0.0f)) : 0.0f;
-    GroupMemoryBarrierWithGroupSync();
-
-    uint ray_count = 2u;
-    if (use_pdf)
-    {
-        float luma_sum = 0.0f;
-        [unroll]
-        for (uint k = 0u; k < 64u; k++)
-        {
-            luma_sum += gs_prev_luma[k];
-        }
-        float avg_luma = luma_sum * (1.0f / 64.0f);
-        if (avg_luma > 1e-3f)
-        {
-            float rel = gs_prev_luma[cell_idx] / avg_luma;
-            if (rel > 1.75f)
-            {
-                ray_count = 4u;
-            }
-            else if (rel < 0.30f)
-            {
-                ray_count = 1u;
-            }
-        }
-    }
-
-    // trace 1, 2, or 4 exact stratified sub-rays per cell; store min hit distance (lumen InterlockedMin) to preserve contact shadows
-    float3 rad_accum = 0.0f;
-    float  min_dist  = rt_gi_max_trace_dist;
+    // trace stratified sub-rays per cell; track average hit distance for smooth parallax filtering
+    float3 rad_accum  = 0.0f;
+    float  dist_accum = 0.0f;
 
     [loop]
     for (uint sub = 0u; sub < ray_count; sub++)
     {
         uint   p_idx  = (sub < 2u) ? phase : ((phase + 2u) & 3u);
-        uint   s_idx  = (ray_count == 1u) ? ((buffer_frame.frame >> 2u) & 1u) : (sub & 1u);
+        uint   s_idx  = sub & 1u;
         float2 sub_uv = k_stratified_sub[p_idx][s_idx];
         float2 uv01   = (float2(local_id.xy) + sub_uv) / float(rt_gi_oct_res);
         float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
@@ -241,150 +329,142 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             ray_origin, dir, origin_bias, ray_seed_px, light_count, mip_count, probe_index, local_id.xy, seed
         );
 
-        rad_accum += res.rgb;
-        min_dist   = min(min_dist, abs(res.a));
+        rad_accum  += res.rgb;
+        dist_accum += abs(res.a);
     }
 
     float3 final_rad  = rad_accum / float(ray_count);
-    float  final_dist = min_dist;
+    float  final_dist = dist_accum / float(ray_count);
 
     // lumen-style probe-space temporal filter (TemporalFilterProbes):
-    // reproject uniform probes into the previous frame's 2x2 uniform probe radiance atlas with strict geometric rejection,
-    // multiplying effective ray count by ~5x BEFORE 3-pass cross-probe spatial filtering (dramatically stabilizing motion & disocclusions)
-    if (prev_valid && probe_index < uniform_count && res_match)
+    // uses exact locked match for stationary uniform & adaptive probes, and unbiased 2x2 uniform reprojection in motion
+    if (reproj_valid)
     {
-        float4 prev_clip = mul(float4(probe.position, 1.0f), get_view_projection_previous());
-        if (prev_clip.w > 1e-4f)
+        float2 atlas_res;
+        tex2.GetDimensions(atlas_res.x, atlas_res.y);
+        float2 inv_atlas_res = rcp(atlas_res);
+
+        float2 cell_uv01 = (float2(local_id.xy) + 0.5f) / float(rt_gi_oct_res);
+        float3 cell_dir  = rt_gi_hemi_decode(cell_uv01, basis_t, basis_b, probe.normal);
+
+        float3 prev_rad_sum  = 0.0f;
+        float  prev_dist_sum = 0.0f;
+        float  prev_wsum     = 0.0f;
+        bool   used_lock     = false;
+
+        if (locked_prev_idx != rt_gi_probe_invalid)
         {
-            float3 prev_ndc = prev_clip.xyz / prev_clip.w;
-            float2 prev_uv  = prev_ndc.xy * float2(0.5f, -0.5f) + 0.5f;
-            if (all(prev_uv >= 0.0f) && all(prev_uv <= 1.0f))
+            uint2  p_origin = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x);
+            float4 prev_s;
+            RtGiProbe pp = rt_gi_probes_prev[locked_prev_idx];
+            float ndot = dot(probe.normal, pp.normal);
+            if (exact_lock || ndot >= 0.995f)
             {
-                float2 full_res;
-                tex_depth.GetDimensions(full_res.x, full_res.y);
-                float2 active_res = max(floor(full_res * buffer_frame.resolution_scale), float2(1.0f, 1.0f));
-                float2 prev_px    = prev_uv * active_res;
+                prev_s = tex2[p_origin + local_id.xy];
+            }
+            else
+            {
+                float3 pt_vec, pb_vec;
+                rt_gi_build_basis(pp.normal, pt_vec, pb_vec);
+                float3 local_d = float3(dot(cell_dir, pt_vec), dot(cell_dir, pb_vec), max(dot(cell_dir, pp.normal), 0.0f));
+                float  len_l   = length(local_d);
+                local_d        = len_l > 1e-4f ? (local_d / len_l) : float3(0.0f, 0.0f, 1.0f);
+                float2 p_uv01  = rt_gi_hemi_encode_local(local_d);
+                float2 p_lpx   = clamp(p_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
+                prev_s         = tex2.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), (float2(p_origin) + p_lpx) * inv_atlas_res, 0.0f);
+            }
+            float prev_d = abs(prev_s.a);
+            if (prev_d > 0.0f && !any(isnan(prev_s)) && !any(isinf(prev_s)))
+            {
+                prev_rad_sum  = max(prev_s.rgb, 0.0f);
+                prev_dist_sum = prev_d;
+                prev_wsum     = 1.0f;
+                used_lock     = exact_lock;
+            }
+        }
+        else
+        {
+            // moving camera: gather enclosing 2x2 previous-frame uniform probes with exact unbiased grid coordinates
+            // uniform tile (tx, ty) has its probe pixel center at (tx * tile_size + tile_size/2 + 0.5)
+            float2 prev_grid = (prev_px_unjit - float(rt_gi_tile_size / 2u) - 0.5f) / float(rt_gi_tile_size);
+            int2   base_pt   = int2(floor(prev_grid));
+            float2 frac_pt   = saturate(prev_grid - float2(base_pt));
 
-                float2 atlas_res;
-                tex2.GetDimensions(atlas_res.x, atlas_res.y);
-                float2 inv_atlas_res = rcp(atlas_res);
-
-                float2 cell_uv01 = (float2(local_id.xy) + 0.5f) / float(rt_gi_oct_res);
-                float3 cell_dir  = rt_gi_hemi_decode(cell_uv01, basis_t, basis_b, probe.normal);
-
-                float plane_tol = max(0.03f, cam_dist * 0.015f);
-                float dist_tol  = max(0.75f, cam_dist * 0.18f);
-
-                float3 prev_rad_sum  = 0.0f;
-                float  prev_dist_sum = 0.0f;
-                float  prev_wsum     = 0.0f;
-
-                if (length(prev_px - float2(probe_px)) < 0.75f)
+            [unroll]
+            for (int dy = 0; dy <= 1; dy++)
+            {
+                [unroll]
+                for (int dx = 0; dx <= 1; dx++)
                 {
-                    // stationary exact probe lock: zero cross-tile blur while camera is still
-                    RtGiProbe pp = rt_gi_probes_prev[probe_index];
-                    if (rt_gi_probe_is_valid(pp))
+                    int2 pt = base_pt + int2(dx, dy);
+                    if (pt.x < 0 || pt.y < 0 || pt.x >= int(grid_w) || pt.y >= int(grid_h))
+                        continue;
+
+                    uint      p_idx = uint(pt.y) * grid_w + uint(pt.x);
+                    RtGiProbe pp    = rt_gi_probes_prev[p_idx];
+                    if (!rt_gi_probe_is_valid(pp))
+                        continue;
+
+                    float ndot = dot(probe.normal, pp.normal);
+                    if (ndot < 0.85f)
+                        continue;
+
+                    float3 diff      = probe.position - pp.position;
+                    float  dist      = length(diff);
+                    float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
+                    if (plane_err > plane_tol || dist > dist_tol)
+                        continue;
+
+                    uint2  p_origin = rt_gi_probe_atlas_origin(p_idx, atlas_probes_x);
+                    float4 prev_s;
+                    if (ndot >= 0.995f)
                     {
-                        float ndot      = dot(probe.normal, pp.normal);
-                        float3 diff     = probe.position - pp.position;
-                        float plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
-                        if (ndot >= 0.85f && plane_err <= plane_tol && length(diff) <= dist_tol)
-                        {
-                            uint2  p_origin = rt_gi_probe_atlas_origin(probe_index, atlas_probes_x);
-                            float4 prev_s   = tex2[p_origin + local_id.xy];
-                            float  prev_d   = abs(prev_s.a);
-                            if (prev_d > 0.0f && !any(isnan(prev_s)) && !any(isinf(prev_s)))
-                            {
-                                float d_ratio = min(prev_d, final_dist) / max(max(prev_d, final_dist), 0.05f);
-                                float w_occ   = smoothstep(0.25f, 0.80f, d_ratio);
-                                if (w_occ > 0.01f)
-                                {
-                                    prev_rad_sum  = max(prev_s.rgb, 0.0f) * w_occ;
-                                    prev_dist_sum = prev_d * w_occ;
-                                    prev_wsum     = w_occ;
-                                }
-                            }
-                        }
+                        prev_s = tex2[p_origin + local_id.xy];
                     }
-                }
-                else
-                {
-                    // moving camera: gather enclosing 2x2 previous-frame uniform probes with strict plane/normal/occlusion rejection
-                    float2 prev_grid = (prev_px + 0.5f) / float(rt_gi_tile_size) - 0.5f;
-                    int2   base_pt   = int2(floor(prev_grid));
-                    float2 frac_pt   = saturate(prev_grid - float2(base_pt));
-
-                    [unroll]
-                    for (int dy = 0; dy <= 1; dy++)
+                    else
                     {
-                        [unroll]
-                        for (int dx = 0; dx <= 1; dx++)
-                        {
-                            int2 pt = base_pt + int2(dx, dy);
-                            if (pt.x < 0 || pt.y < 0 || pt.x >= int(grid_w) || pt.y >= int(grid_h))
-                                continue;
-
-                            uint      p_idx = uint(pt.y) * grid_w + uint(pt.x);
-                            RtGiProbe pp    = rt_gi_probes_prev[p_idx];
-                            if (!rt_gi_probe_is_valid(pp))
-                                continue;
-
-                            float ndot = dot(probe.normal, pp.normal);
-                            if (ndot < 0.85f)
-                                continue;
-
-                            float3 diff      = probe.position - pp.position;
-                            float  dist      = length(diff);
-                            float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
-                            if (plane_err > plane_tol || dist > dist_tol)
-                                continue;
-
-                            uint2  p_origin = rt_gi_probe_atlas_origin(p_idx, atlas_probes_x);
-                            float4 prev_s;
-                            if (ndot >= 0.995f)
-                            {
-                                prev_s = tex2[p_origin + local_id.xy];
-                            }
-                            else
-                            {
-                                float3 pt_vec, pb_vec;
-                                rt_gi_build_basis(pp.normal, pt_vec, pb_vec);
-                                float3 local_d = float3(dot(cell_dir, pt_vec), dot(cell_dir, pb_vec), max(dot(cell_dir, pp.normal), 0.0f));
-                                float  len_l   = length(local_d);
-                                local_d        = len_l > 1e-4f ? (local_d / len_l) : float3(0.0f, 0.0f, 1.0f);
-                                float2 p_uv01  = rt_gi_hemi_encode_local(local_d);
-                                float2 p_lpx   = clamp(p_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
-                                prev_s         = tex2.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), (float2(p_origin) + p_lpx) * inv_atlas_res, 0.0f);
-                            }
-
-                            float prev_d = abs(prev_s.a);
-                            if (prev_d <= 0.0f || any(isnan(prev_s)) || any(isinf(prev_s)))
-                                continue;
-
-                            float d_ratio = min(prev_d, final_dist) / max(max(prev_d, final_dist), 0.05f);
-                            float w_occ   = smoothstep(0.25f, 0.80f, d_ratio);
-                            float w_bi    = (dx == 0 ? (1.0f - frac_pt.x) : frac_pt.x) * (dy == 0 ? (1.0f - frac_pt.y) : frac_pt.y);
-                            float w_geom  = exp2(-plane_err * rcp(plane_tol)) * exp2(-dist * rcp(dist_tol)) * pow(saturate(ndot), 8.0f);
-                            float w       = w_bi * w_geom * w_occ;
-                            if (w > 1e-3f)
-                            {
-                                prev_rad_sum  += max(prev_s.rgb, 0.0f) * w;
-                                prev_dist_sum += prev_d * w;
-                                prev_wsum     += w;
-                            }
-                        }
+                        float3 pt_vec, pb_vec;
+                        rt_gi_build_basis(pp.normal, pt_vec, pb_vec);
+                        float3 local_d = float3(dot(cell_dir, pt_vec), dot(cell_dir, pb_vec), max(dot(cell_dir, pp.normal), 0.0f));
+                        float  len_l   = length(local_d);
+                        local_d        = len_l > 1e-4f ? (local_d / len_l) : float3(0.0f, 0.0f, 1.0f);
+                        float2 p_uv01  = rt_gi_hemi_encode_local(local_d);
+                        float2 p_lpx   = clamp(p_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
+                        prev_s         = tex2.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), (float2(p_origin) + p_lpx) * inv_atlas_res, 0.0f);
                     }
-                }
 
-                if (prev_wsum > 1e-3f)
-                {
-                    float3 prev_rad       = prev_rad_sum / prev_wsum;
-                    float  prev_dist      = prev_dist_sum / prev_wsum;
-                    float  history_weight = 0.80f * saturate(prev_wsum * 2.0f);
-                    final_rad             = lerp(final_rad, prev_rad, history_weight);
-                    final_dist            = lerp(final_dist, prev_dist, history_weight * 0.5f);
+                    float prev_d = abs(prev_s.a);
+                    if (prev_d <= 0.0f || any(isnan(prev_s)) || any(isinf(prev_s)))
+                        continue;
+
+                    float w_bi   = (dx == 0 ? (1.0f - frac_pt.x) : frac_pt.x) * (dy == 0 ? (1.0f - frac_pt.y) : frac_pt.y);
+                    float w_geom = exp2(-plane_err * rcp(plane_tol)) * exp2(-dist * rcp(dist_tol)) * pow(saturate(ndot), 8.0f);
+                    float w      = w_bi * w_geom;
+                    if (w > 1e-3f)
+                    {
+                        prev_rad_sum  += max(prev_s.rgb, 0.0f) * w;
+                        prev_dist_sum += prev_d * w;
+                        prev_wsum     += w;
+                    }
                 }
             }
+        }
+
+        if (prev_wsum > 1e-3f)
+        {
+            float3 prev_rad       = prev_rad_sum / prev_wsum;
+            float  prev_dist      = prev_dist_sum / prev_wsum;
+            if (used_lock)
+            {
+                // soft-compress single-frame tiny-emitter ray spikes relative to converged locked history
+                // so dark interiors (e.g. car cockpits next to bright gauges) never pulse or boil
+                float prev_luma = luminance(prev_rad);
+                float spike_cap = max(prev_luma * 2.5f + 0.35f, 0.85f);
+                final_rad       = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
+            }
+            float  history_weight = used_lock ? 0.94f : (0.85f * saturate(prev_wsum * 2.0f));
+            final_rad             = lerp(final_rad, prev_rad, history_weight);
+            final_dist            = lerp(final_dist, prev_dist, history_weight);
         }
     }
 

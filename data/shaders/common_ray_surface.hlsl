@@ -687,20 +687,16 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
     float3 diffuse  = s.albedo * (1.0f - s.metallic);
     float3 radiance = s.emission;
 
-    // tangential cell jitter breaks up 0.25m world-space voxel boundaries on secondary hits
-    float j0 = ray_spatial_hash_unit(pixel + float2(11.0f, 23.0f) + float(buffer_frame.frame & 255u) * 0.618034f);
-    float j1 = ray_spatial_hash_unit(pixel + float2(37.0f, 59.0f) + float(buffer_frame.frame & 255u) * 0.754877f);
-    float j2 = ray_spatial_hash_unit(pixel + float2(71.0f, 13.0f) + float(buffer_frame.frame & 255u) * 0.569840f);
-    float3 cache_jitter = (float3(j0, j1, j2) - 0.5f) * 0.65f;
-
+    // smooth 2x2 tangent-plane filtered world radiance cache lookup eliminates 0.25m voxel tiles on secondary reflection hits
     float confidence;
     float cell_openness;
     float3 cell_direct;
-    float3 cached     = radiance_cache_lookup(s.position, s.normal, cache_jitter, confidence, cell_openness, cell_direct);
+    float3 cached     = radiance_cache_lookup_filtered(s.position, s.normal, 0.0f, confidence, cell_openness, cell_direct);
 
     if (any(diffuse > 0.0f))
     {
-        float3 direct = confidence >= 0.85f
+        bool cache_direct_trusted = confidence >= 0.85f && (any(cell_direct > 0.0f) || light_count == 0u);
+        float3 direct = cache_direct_trusted
             ? cell_direct
             : ray_direct_light(s.position, s.normal, pixel, light_count);
         radiance += diffuse * direct;
@@ -727,11 +723,11 @@ float3 ray_surface_shade_secondary_gi(RaySurface s, float3 view_dir, Texture2D s
     float3 diffuse  = s.albedo * (1.0f - s.metallic);
     float3 radiance = s.emission;
 
-    // deterministic per-cell lookup avoids frame-to-frame voxel boundary flicker on secondary diffuse hits
+    // smooth 2x2 tangent-plane filtered lookup avoids voxel boundary seams on secondary diffuse hits
     float  confidence;
     float  cell_openness;
     float3 cell_direct;
-    float3 cached = radiance_cache_lookup(s.position, s.normal, 0.0f, confidence, cell_openness, cell_direct);
+    float3 cached = radiance_cache_lookup_filtered(s.position, s.normal, 0.0f, confidence, cell_openness, cell_direct);
 
     if (any(diffuse > 0.0f))
     {
