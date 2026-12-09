@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world/WorldSystems.h"
 #include "world/World.h"
 #include "rendering/Renderer.h"
+#include "rendering/RenderThread.h"
 #include "profiling/Profiler.h"
 #include "ui/ImGui.h"
 
@@ -41,8 +42,42 @@ namespace spartan
             World::ProcessPendingLoad();
             Renderer::SetPresentInRenderer(false);
             gui::begin_frame();
-            Engine::Tick();
-            gui::render();
+            if (RenderThread::IsEnabled())
+            {
+                Engine::TickSimulation();
+                gui::prepare_render();
+
+                RenderThread::WaitForIdle();
+                Profiler::CommitRenderThreadBlocks();
+
+                bool can_run_async = false;
+                Renderer::PrepareFrame(can_run_async);
+                const bool ui_snapshot_ready = can_run_async && gui::snapshot_for_render_thread();
+
+                if (ui_snapshot_ready)
+                {
+                    Renderer::BeginRenderThreadHandoff();
+                    Profiler::BeginRenderThreadFrame();
+                    RenderThread::Submit([]()
+                    {
+                        Renderer::ExecuteFrame(true);
+                    });
+                }
+                else
+                {
+                    Renderer::ExecuteFrame(false);
+                    gui::render_prepared_sync();
+                }
+
+                Engine::FinishSimulation();
+            }
+            else
+            {
+                RenderThread::WaitForIdle();
+                Profiler::CommitRenderThreadBlocks();
+                Engine::Tick();
+                gui::render();
+            }
             Profiler::TimeBlockEnd(TimeBlockType::Cpu);
             Timer::PostTick();
             Profiler::PostTick();

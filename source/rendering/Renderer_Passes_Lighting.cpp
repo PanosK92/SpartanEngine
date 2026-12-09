@@ -107,6 +107,7 @@ namespace spartan
             if (RHI_Device::Caps().ray_tracing)
             {
                 pass.Bind(Renderer_BindingsSrv::tex6, Renderer_RenderTarget::cloud_shadow);
+                pass.Bind("tex_rt_gi", IsRayTracedGiActive() ? GetRenderTarget(Renderer_RenderTarget::rt_gi_raw) : GetStandardTexture(Renderer_StandardTexture::Black));
                 pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
                 RHI_AccelerationStructure* tlas = GetTopLevelAccelerationStructure();
                 if (tlas && tlas->GetRhiResource())
@@ -586,7 +587,14 @@ namespace spartan
         // sigma must use the same solar angular radius as the shadow rays
         Vector3 light_direction = Vector3::Down;
         const float tan_light_angular_radius = tanf(0.00465f);
-        if (Light* sun = World::GetDirectionalLight())
+        if (m_frame_packet.valid)
+        {
+            if (m_frame_packet.has_directional_light && m_frame_packet.sun_casts_shadows && m_frame_packet.sun_intensity_radiometric > 0.0f)
+            {
+                light_direction = -m_frame_packet.sun_direction;
+            }
+        }
+        else if (Light* sun = World::GetDirectionalLight())
         {
             if (sun->GetFlag(LightFlags::Shadows) && sun->GetIntensityRadiometric() > 0.0f)
             {
@@ -629,11 +637,18 @@ namespace spartan
             }
 
             // skip full-res SIGMA denoising for local lights whose influence volume is outside the view frustum
-            if (view_camera && m_bindless_lights[i].range > 0.0f)
+            if (m_bindless_lights[i].range > 0.0f)
             {
                 const Vector3 pos = m_bindless_lights[i].position;
                 const Vector3 ext(m_bindless_lights[i].range, m_bindless_lights[i].range, m_bindless_lights[i].range);
-                if (!view_camera->IsInViewFrustum(math::BoundingBox(pos - ext, pos + ext)))
+                if (m_frame_packet.valid)
+                {
+                    if (m_frame_packet.has_camera && !m_frame_packet.camera_frustum.IsVisible(pos, ext, true))
+                    {
+                        continue;
+                    }
+                }
+                else if (view_camera && !view_camera->IsInViewFrustum(math::BoundingBox(pos - ext, pos + ext)))
                 {
                     continue;
                 }
@@ -1494,6 +1509,56 @@ namespace spartan
         // nothing writes the target when no light qualifies, and the lighting pass still samples it for
         // any light whose flags claim contact shadows, so the last frame that did write would keep being
         // applied. clear to lit and leave. an inactive light is uploaded with zero intensity and lights nothing
+        if (m_frame_packet.valid)
+        {
+            if (m_frame_packet.sss_directional_forwards.empty())
+            {
+                if (tex_sss)
+                {
+                    RHI_CommandList::ClearTexture(tex_sss, Color(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                return;
+            }
+
+            RenderPass pass("screen_space_shadows", Renderer_Shader::sss_c_bend);
+            pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::gbuffer_depth);
+            pass.Bind(Renderer_BindingsUav::tex_sss, tex_sss);
+
+            uint32_t array_slice_index = 0;
+            for (const Vector3& light_forward : m_frame_packet.sss_directional_forwards)
+            {
+                if (array_slice_index == tex_sss->GetDepth())
+                {
+                    SP_LOG_WARNING("Render target has reached the maximum number of lights it can hold");
+                    break;
+                }
+
+                const math::Matrix& view_projection = Renderer::view().frame.view_projection;
+                const Vector4 p                     = Vector4(-light_forward, 0.0f) * view_projection;
+                const int32_t active_width          = static_cast<int32_t>(GetScaledDimension(tex_sss->GetWidth(), GetResolutionScale()));
+                const int32_t active_height         = static_cast<int32_t>(GetScaledDimension(tex_sss->GetHeight(), GetResolutionScale()));
+                float in_light_projection[]         = { p.x, p.y, p.z, p.w };
+                int32_t in_viewport_size[]          = { active_width, active_height };
+                int32_t in_min_render_bounds[]      = { 0, 0 };
+                int32_t in_max_render_bounds[]      = { active_width, active_height };
+                Bend::DispatchList dispatch_list    = Bend::BuildDispatchList(in_light_projection, in_viewport_size, in_min_render_bounds, in_max_render_bounds, false);
+
+                pass.Set(pass_bend_sss::light_coordinate, Vector4(dispatch_list.LightCoordinate_Shader[0], dispatch_list.LightCoordinate_Shader[1], dispatch_list.LightCoordinate_Shader[2], dispatch_list.LightCoordinate_Shader[3]));
+                pass.Set(pass_bend_sss::near_depth, 1.0f);
+                pass.Set(pass_bend_sss::far_depth, 0.0f);
+                pass.Set(pass_bend_sss::array_slice, array_slice_index++);
+                pass.Set(pass_bend_sss::inv_depth_texture_size, Vector2(1.0f / tex_sss->GetWidth(), 1.0f / tex_sss->GetHeight()));
+
+                for (int32_t dispatch_index = 0; dispatch_index < dispatch_list.DispatchCount; ++dispatch_index)
+                {
+                    const Bend::DispatchData& dispatch = dispatch_list.Dispatch[dispatch_index];
+                    pass.Set(pass_bend_sss::wave_offset, Vector2(static_cast<float>(dispatch.WaveOffset_Shader[0]), static_cast<float>(dispatch.WaveOffset_Shader[1])));
+                    pass.Dispatch(dispatch.WaveCount[0], dispatch.WaveCount[1], dispatch.WaveCount[2]);
+                }
+            }
+            return;
+        }
+
         bool any_light = false;
         const auto& lights = GetViewLightEntities();
         for (Entity* entity : lights)

@@ -244,7 +244,7 @@ namespace spartan
         Settings::Shutdown();
     }
 
-    void Engine::Tick()
+    void Engine::TickSimulation()
     {
         if (IsStartupSmokeTest())
         {
@@ -252,8 +252,6 @@ namespace spartan
             World::Tick();
             SP_FIRE_EVENT(EventType::WorldTicked);
             PhysicsWorld::Simulate();
-            PhysicsWorld::WaitForSimulation();
-            Allocator::Tick();
             return;
         }
         // pre-tick
@@ -297,11 +295,26 @@ namespace spartan
         // the physics thread steps while the frame renders, nothing after the join may see a batch in flight
         PhysicsWorld::Simulate();
         Xr::Tick();
-        Renderer::Tick();
+    }
+
+    void Engine::FinishSimulation()
+    {
         PhysicsWorld::WaitForSimulation();
         Allocator::Tick();
-        SmokeTest::Tick();
+        if (!IsStartupSmokeTest())
+        {
+            SmokeTest::Tick();
+        }
+    }
 
+    void Engine::Tick()
+    {
+        TickSimulation();
+        if (!IsStartupSmokeTest())
+        {
+            Renderer::Tick();
+        }
+        FinishSimulation();
     }
 
     bool Engine::IsFlagSet(const EngineMode flag)

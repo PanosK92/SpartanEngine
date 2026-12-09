@@ -49,9 +49,9 @@ namespace spartan
             }
             state.was_simulating = simulating;
 
-            if (Camera* camera = World::GetCamera())
+            if (m_frame_packet.valid ? m_frame_packet.has_camera : (World::GetCamera() != nullptr))
             {
-                TerrainDeformation::SetFocus(camera->GetEntity()->GetPosition());
+                TerrainDeformation::SetFocus(m_frame_packet.valid ? m_frame_packet.camera_position : Renderer::view().frame.camera_position);
             }
 
             TerrainDeformationSand sand;

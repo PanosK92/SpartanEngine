@@ -19,6 +19,15 @@ namespace spartan::gui
     void begin_frame();
     void render();
 
+    // dedicated render thread split:
+    // prepare_render() finalizes ImGui::Render() on the main thread (runs overlapped with previous frame's render thread)
+    // snapshot_for_render_thread() copies UI buffers/commands at the sync point (returns true if safe to run async)
+    // execute_render_on_render_thread() acquires swapchain, records UI draws, and presents on the render thread
+    void prepare_render();
+    bool snapshot_for_render_thread();
+    void execute_render_on_render_thread();
+    void render_prepared_sync();
+
     // frosts a screen rectangle of the current window, for windows without a background that draw their own panels
     void glass_pane(const ImVec2& min, const ImVec2& max, float rounding);
 }

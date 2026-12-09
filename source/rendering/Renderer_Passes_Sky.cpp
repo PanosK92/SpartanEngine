@@ -56,8 +56,7 @@ namespace spartan
                 const float base_altitude = 1500.0f; // cumulus_bottom_alt
                 const float half_extent   = 8000.0f; // cloud_shadow_half_extent
                 const float min_sun_y     = 0.087f;  // cloud_shadow_min_sun_y
-                Light* sun                = World::GetDirectionalLight();
-                const Vector3 sun_dir     = sun && sun->GetEntity() ? -sun->GetEntity()->GetForward() : Vector3(0.0f, 1.0f, 0.0f);
+                const Vector3 sun_dir     = m_frame_packet.valid && m_frame_packet.has_directional_light ? -m_frame_packet.sun_direction : Vector3(0.0f, 1.0f, 0.0f);
                 const Vector3 camera      = Renderer::view().frame.camera_position;
                 const float texel_size    = 2.0f * half_extent / static_cast<float>(tex_cloud_shadow->GetWidth());
                 const float sun_y         = max(sun_dir.y, min_sun_y);
@@ -280,7 +279,7 @@ namespace spartan
             return;
         }
 
-        if (!World::GetDirectionalLight())
+        if (!(m_frame_packet.valid ? m_frame_packet.has_directional_light : (World::GetDirectionalLight() != nullptr)))
         {
             if (m_pass_state.cloud_environment.environment_dirty)
             {
@@ -390,7 +389,7 @@ namespace spartan
 
     bool Renderer::Pass_Clouds_Prepare(uint32_t eye_layer)
     {
-        if (!World::GetDirectionalLight())
+        if (!(m_frame_packet.valid ? m_frame_packet.has_directional_light : (World::GetDirectionalLight() != nullptr)))
         {
             m_pass_state.cloud_history.valid = false;
             return false;

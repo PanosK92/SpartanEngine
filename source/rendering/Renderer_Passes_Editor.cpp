@@ -105,10 +105,137 @@ namespace spartan
         }
     }
 
+    void Renderer::PrepareIcons()
+    {
+        m_frame_packet.rt_icons.clear();
+        m_frame_packet.rt_outline_draws.clear();
+        m_frame_packet.icons_prepared = true;
+
+        if (!Engine::IsFlagSet(EngineMode::Playing) && cvar_entity_icons.GetValueAs<bool>())
+        {
+            const Vector3 pos_camera  = Renderer::GetViewCamera() ? Renderer::GetViewCamera()->GetEntity()->GetPosition() : Vector3::Zero;
+            const Vector3 cam_forward = Renderer::GetViewCamera() ? Renderer::GetViewCamera()->GetEntity()->GetForward() : Vector3::Forward;
+
+            for (Entity* entity : World::GetEntitiesWithIcon())
+            {
+                const Vector3 pos     = entity->GetPosition();
+                const Vector3 to_icon = pos - pos_camera;
+                const float dist_sq   = to_icon.LengthSquared();
+
+                constexpr float icon_max_distance = 4000.0f;
+                if (dist_sq <= 0.01f || dist_sq > (icon_max_distance * icon_max_distance))
+                {
+                    continue;
+                }
+
+                const float facing = Vector3::Dot(cam_forward, to_icon);
+                if (facing <= 0.0f || (facing * facing) <= (0.25f * dist_sq))
+                {
+                    continue;
+                }
+
+                if (RHI_Texture* texture = entity_gizmo_texture(entity))
+                {
+                    m_frame_packet.rt_icons.emplace_back(make_tuple(texture, pos));
+                }
+            }
+        }
+
+        if (!m_icons.empty())
+        {
+            m_frame_packet.rt_icons.insert(m_frame_packet.rt_icons.end(), m_icons.begin(), m_icons.end());
+            m_icons.clear();
+        }
+
+        const bool playing = Engine::IsFlagSet(EngineMode::Playing);
+        if ((playing || cvar_selection_outline.GetValueAs<bool>()) && Renderer::GetViewCamera())
+        {
+            std::vector<Entity*> selected_entities;
+            if (!playing)
+            {
+                selected_entities = GetEditorSelection();
+            }
+            else if (Entity* highlight = GetGameplayHighlight())
+            {
+                selected_entities.push_back(highlight);
+            }
+            m_frame_packet.rt_outline_color = playing ? Color(1.0f, 0.86f, 0.62f, 1.0f) : Color::standard_renderer_lines;
+
+            constexpr uint32_t outline_draw_budget = 1024;
+            bool budget_reached                    = false;
+            for (Entity* entity_selected : selected_entities)
+            {
+                if (budget_reached || !entity_selected || !entity_selected->GetActive())
+                {
+                    continue;
+                }
+
+                vector<Entity*> to_outline;
+                to_outline.push_back(entity_selected);
+                entity_selected->GetDescendants(&to_outline);
+
+                for (Entity* entity : to_outline)
+                {
+                    if (budget_reached)
+                    {
+                        break;
+                    }
+                    if (!entity || !entity->GetActive())
+                    {
+                        continue;
+                    }
+
+                    Render* render = entity->GetComponent<Render>();
+                    if (!render || !render->GetVertexBuffer() || !render->GetIndexBuffer())
+                    {
+                        continue;
+                    }
+
+                    const int picked              = playing ? -1 : GetEditorSelectedInstance();
+                    const bool one_instance       = render->HasInstancing() && picked >= 0 && static_cast<uint32_t>(picked) < render->GetInstanceCount();
+                    const uint32_t instance_first = one_instance ? static_cast<uint32_t>(picked) : 0;
+                    const uint32_t instance_end   = one_instance ? static_cast<uint32_t>(picked) + 1 : (render->HasInstancing() ? render->GetInstanceCount() : 1);
+
+                    for (uint32_t i = instance_first; i < instance_end; i++)
+                    {
+                        if (m_frame_packet.rt_outline_draws.size() >= outline_draw_budget)
+                        {
+                            budget_reached = true;
+                            break;
+                        }
+
+                        FramePacket::OutlineDraw draw;
+                        draw.world         = render->HasInstancing() ? render->GetInstance(i, true) : entity->GetMatrix();
+                        draw.vertex_buffer = render->GetVertexBuffer();
+                        draw.index_buffer  = render->GetIndexBuffer();
+                        draw.index_count   = render->GetIndexCount();
+                        draw.index_offset  = render->GetIndexOffset();
+                        draw.vertex_offset = render->GetVertexOffset();
+                        m_frame_packet.rt_outline_draws.push_back(draw);
+                    }
+                }
+            }
+        }
+    }
+
+    void Renderer::PrepareFonts()
+    {
+        m_frame_packet.fonts_prepared = true;
+        for (uint32_t i = 0; i < static_cast<uint32_t>(Renderer_Font::Max); i++)
+        {
+            const shared_ptr<Font>& font = GetFont(static_cast<Renderer_Font>(i));
+            if (font && font->HasText())
+            {
+                font->UpdateVertexAndIndexBuffers();
+            }
+        }
+    }
+
     void Renderer::Pass_Icons(RHI_Texture* tex_out)
     {
+        auto& active_icons = m_frame_packet.icons_prepared ? m_frame_packet.rt_icons : m_icons;
         static uint64_t icons_frame = ~0ull;
-        if (icons_frame != m_frame_num)
+        if (!m_frame_packet.icons_prepared && icons_frame != m_frame_num)
         {
             icons_frame = m_frame_num;
 
@@ -145,7 +272,7 @@ namespace spartan
             }
         }
 
-        if (m_icons.empty())
+        if (active_icons.empty())
         {
             return;
         }
@@ -153,7 +280,7 @@ namespace spartan
         RenderPass pass("icons");
         {
             // group by texture with stable order so overlapping icons stay deterministic across frames
-            stable_sort(m_icons.begin(), m_icons.end(), [](const tuple<RHI_Texture*, Vector3>& a, const tuple<RHI_Texture*, Vector3>& b)
+            stable_sort(active_icons.begin(), active_icons.end(), [](const tuple<RHI_Texture*, Vector3>& a, const tuple<RHI_Texture*, Vector3>& b)
             {
                 return get<0>(a) < get<0>(b);
             });
@@ -169,8 +296,8 @@ namespace spartan
             };
 
             m_icons_vertices.clear();
-            m_icons_vertices.reserve(m_icons.size() * 6);
-            for (const auto& [texture, pos_world] : m_icons)
+            m_icons_vertices.reserve(active_icons.size() * 6);
+            for (const auto& [texture, pos_world] : active_icons)
             {
                 if (!texture)
                 {
@@ -239,7 +366,7 @@ namespace spartan
                 run_icons = 0;
             };
 
-            for (const auto& [texture, pos_world] : m_icons)
+            for (const auto& [texture, pos_world] : active_icons)
             {
                 if (!texture)
                 {
@@ -275,7 +402,7 @@ namespace spartan
         pass.Bind(Renderer_BindingsSrv::gbuffer_depth, Renderer_RenderTarget::gbuffer_depth_opaque_output);
 
         const float grid_spacing       = 1.0f;
-        const Vector3& camera_position = Renderer::GetViewCamera()->GetEntity()->GetPosition();
+        const Vector3& camera_position = m_frame_packet.valid ? m_frame_packet.camera_position : Renderer::GetViewCamera()->GetEntity()->GetPosition();
         const Vector3 translation      = Vector3(
             floor(camera_position.x / grid_spacing) * grid_spacing,
             0.0f,
@@ -299,16 +426,17 @@ namespace spartan
     {
         FrameResource& frame = m_frame_resources[m_frame_resource_index];
         auto& vertex_buffer = frame.debug_triangles_vertex_buffer;
+        const auto& debug_tris = m_frame_packet.valid ? m_frame_packet.rt_debug_triangles_vertices : m_debug_triangles_vertices;
         if (!frame.debug_triangles_uploaded)
         {
             // Upload once per frame slot, shared by both stereo eyes after the GPU fence.
-            frame.debug_triangles_vertex_count = static_cast<uint32_t>(m_debug_triangles_vertices.size());
+            frame.debug_triangles_vertex_count = static_cast<uint32_t>(debug_tris.size());
             if (frame.debug_triangles_vertex_count != 0)
             {
                 if (!vertex_buffer || frame.debug_triangles_vertex_count > vertex_buffer->GetElementCount())
                     vertex_buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Vertex,
                         sizeof(RHI_Vertex_PosCol), frame.debug_triangles_vertex_count, nullptr, true, "debug_triangles");
-                memcpy(vertex_buffer->GetMappedData(), m_debug_triangles_vertices.data(),
+                memcpy(vertex_buffer->GetMappedData(), debug_tris.data(),
                     frame.debug_triangles_vertex_count * sizeof(RHI_Vertex_PosCol));
             }
             frame.debug_triangles_uploaded = true;
@@ -336,11 +464,12 @@ namespace spartan
         RHI_Shader* shader_p  = GetShader(Renderer_Shader::line_p);
         FrameResource& frame = m_frame_resources[m_frame_resource_index];
         auto& vertex_buffer = frame.lines_vertex_buffer;
+        const auto& line_verts = m_frame_packet.valid ? m_frame_packet.rt_lines_vertices : m_lines_vertices;
         if (!frame.lines_uploaded)
         {
             // RotateFrameBuffers waited for this slot's previous GPU submission.
             // Upload once: both stereo eyes must read the same immutable vertices.
-            frame.lines_vertex_count = static_cast<uint32_t>(m_lines_vertices.size());
+            frame.lines_vertex_count = static_cast<uint32_t>(line_verts.size());
             if (frame.lines_vertex_count != 0)
             {
                 if (!vertex_buffer || frame.lines_vertex_count > vertex_buffer->GetElementCount())
@@ -348,7 +477,7 @@ namespace spartan
                     vertex_buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Vertex,
                         sizeof(RHI_Vertex_PosCol), frame.lines_vertex_count, nullptr, true, "lines");
                 }
-                memcpy(vertex_buffer->GetMappedData(), m_lines_vertices.data(),
+                memcpy(vertex_buffer->GetMappedData(), line_verts.data(),
                     frame.lines_vertex_count * sizeof(RHI_Vertex_PosCol));
             }
             frame.lines_uploaded = true;
@@ -382,6 +511,49 @@ namespace spartan
         RHI_Shader* shader_v = GetShader(Renderer_Shader::outline_v);
         RHI_Shader* shader_p = GetShader(Renderer_Shader::outline_p);
         RHI_Shader* shader_c = GetShader(Renderer_Shader::outline_c);
+
+        if (m_frame_packet.icons_prepared)
+        {
+            if (m_frame_packet.rt_outline_draws.empty())
+            {
+                return;
+            }
+
+            RenderPass pass_outline("outline");
+            RHI_Texture* tex_outline = GetRenderTarget(Renderer_RenderTarget::outline);
+            bool any_rendered        = false;
+            {
+                RenderPass pass("color_silhouette", shader_v, shader_p);
+                pass.Blend(RHI_BlendMode::Additive);
+                pass.ColorTarget(tex_outline, Color::standard_transparent);
+                pass.Set(pass_outline::color, m_frame_packet.rt_outline_color);
+
+                for (const FramePacket::OutlineDraw& draw : m_frame_packet.rt_outline_draws)
+                {
+                    const uint32_t draw_index = WriteDrawData(draw.world);
+                    if (draw_index == numeric_limits<uint32_t>::max())
+                    {
+                        break;
+                    }
+                    pass.DrawIndex(draw_index);
+                    pass.VertexBuffer(draw.vertex_buffer);
+                    pass.IndexBuffer(draw.index_buffer);
+                    pass.DrawIndexed(draw.index_count, draw.index_offset, draw.vertex_offset);
+                    any_rendered = true;
+                }
+            }
+
+            if (any_rendered)
+            {
+                Pass_Blur(tex_outline, false, 30.0f);
+
+                RenderPass pass("composition", shader_c);
+                pass.Bind(Renderer_BindingsUav::tex, tex_out);
+                pass.Bind(Renderer_BindingsSrv::tex, tex_outline);
+                pass.Dispatch(tex_out);
+            }
+            return;
+        }
 
         if (Camera* camera = Renderer::GetViewCamera())
         {
@@ -525,11 +697,12 @@ namespace spartan
         const auto& shader_p = GetShader(Renderer_Shader::font_p);
 
         const uint32_t font_first = cinematic_only ? static_cast<uint32_t>(Renderer_Font::CinematicSmall) : 0;
-        bool has_text = false;
+        const bool use_uploaded   = m_frame_packet.fonts_prepared;
+        bool has_text             = false;
         for (uint32_t i = font_first; i < static_cast<uint32_t>(Renderer_Font::Max); i++)
         {
             const shared_ptr<Font>& font = GetFont(static_cast<Renderer_Font>(i));
-            has_text |= font && font->HasText();
+            has_text |= font && (use_uploaded ? font->HasUploadedText() : font->HasText());
         }
 
         if (!has_text)
@@ -537,13 +710,16 @@ namespace spartan
             return;
         }
 
-        // upload first, the backdrop rectangles are published together with the text
-        for (uint32_t i = font_first; i < static_cast<uint32_t>(Renderer_Font::Max); i++)
+        // upload first when not pre-uploaded on main thread
+        if (!use_uploaded)
         {
-            const shared_ptr<Font>& font = GetFont(static_cast<Renderer_Font>(i));
-            if (font && font->HasText())
+            for (uint32_t i = font_first; i < static_cast<uint32_t>(Renderer_Font::Max); i++)
             {
-                font->UpdateVertexAndIndexBuffers();
+                const shared_ptr<Font>& font = GetFont(static_cast<Renderer_Font>(i));
+                if (font && font->HasText())
+                {
+                    font->UpdateVertexAndIndexBuffers();
+                }
             }
         }
 
@@ -603,7 +779,7 @@ namespace spartan
         for (uint32_t i = font_first; i < static_cast<uint32_t>(Renderer_Font::Max); i++)
         {
             const shared_ptr<Font>& font = GetFont(static_cast<Renderer_Font>(i));
-            if (!font || !font->HasText())
+            if (!font || !(use_uploaded ? font->HasUploadedText() : font->HasText()))
             {
                 continue;
             }

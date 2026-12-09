@@ -1667,8 +1667,8 @@ float get_rt_reflection_roughness(float2 uv, out float coat)
 // asphalt, so the cut follows the sun and is gone once it sets, a metal is all reflection and keeps its ray at any
 // roughness, so does anything seen through, returns how much of the reflection the cell provides, 1 is not traced,
 // trace, shade, denoise and apply must agree
-static const float rt_reflection_cut_start = 0.72f;
-static const float rt_reflection_cut_band  = 0.20f;
+static const float rt_reflection_cut_start = 0.62f;
+static const float rt_reflection_cut_band  = 0.16f;
 float get_rt_reflection_cached(float2 uv)
 {
     // the directional light colour is the sun as the atmosphere lets it through, black below the horizon

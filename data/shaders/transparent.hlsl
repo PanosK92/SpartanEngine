@@ -116,7 +116,7 @@ float trace_forward_light_visibility(Surface surface, Light light, bool is_glass
             ray.TMin      = 0.001f;
             ray.TMax      = 150.0f;
             RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> q;
-            q.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x01, ray);
+            q.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
             q.Proceed();
             return q.CommittedStatus() != COMMITTED_NOTHING ? 0.0f : 1.0f;
         }
@@ -446,7 +446,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
 
         // trace against solids with FORCE_OPAQUE so glass reflections avoid expensive per-leaf cutout loops
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> refl_query;
-        refl_query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x01, refl_ray);
+        refl_query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x11, refl_ray);
         refl_query.Proceed();
 
         RaySurface hit = (RaySurface)0;

@@ -124,6 +124,17 @@ namespace spartan
         vector<int> open_time_blocks;
         vector<TimeBlock> m_time_blocks_write;
         vector<TimeBlock> m_time_blocks_read;
+        // dedicated render thread time blocks (written exclusively on render thread, merged at frame sync point)
+        constexpr uint32_t rt_timeblock_id_bit = 0x80000000u;
+        vector<int> open_rt_time_blocks;
+        vector<TimeBlock> m_rt_time_blocks_write;
+        vector<TimeBlock> m_rt_completed_blocks;
+        mutex m_rt_blocks_mutex;
+        uint32_t m_rt_timeblock_count = 0;
+        bool rt_poll = false;
+        bool rt_capture_gpu_sample = false;
+        float time_rt_active_last = 0.0f;
+        thread::id render_thread_id;
         uint64_t capture_revision = 0;
         uint64_t metrics_revision = 0;
         vector<TimeBlock> published_time_blocks;
@@ -237,6 +248,7 @@ namespace spartan
 
             return
                 strcmp(name, "frame_slot_wait") == 0 ||
+                strcmp(name, "render_thread_wait") == 0 ||
                 strcmp(name, "frame_acquire") == 0 ||
                 strcmp(name, "acquire_semaphore_wait") == 0 ||
                 strcmp(name, "acquire_image_wait") == 0 ||
@@ -1642,9 +1654,11 @@ namespace spartan
         {
             metrics_revision = capture_revision;
             time_cpu_last     = 0.0f;
+            float time_rt_root = 0.0f;
             float time_gpu_busy = 0.0f;
             bool gpu_present = false, gpu_calibrated = true;
             vector<pair<float, float>> cpu_wait_intervals;
+            vector<pair<float, float>> rt_wait_intervals;
             vector<pair<float, float>> gpu_busy_intervals;
             for (const TimeBlock& time_block : published_time_blocks)
             {
@@ -1657,10 +1671,17 @@ namespace spartan
                         TimeBlockType::Cpu
                 )
                 {
+                    const bool is_rt_block = (time_block.GetId() & rt_timeblock_id_bit) != 0;
                     if (!time_block.HasParent())
                     {
-                        time_cpu_last +=
-                            time_block.GetDuration();
+                        if (is_rt_block)
+                        {
+                            time_rt_root += time_block.GetDuration();
+                        }
+                        else
+                        {
+                            time_cpu_last += time_block.GetDuration();
+                        }
                     }
                     else if (
                         is_cpu_wait(
@@ -1668,10 +1689,20 @@ namespace spartan
                         )
                     )
                     {
-                        cpu_wait_intervals.emplace_back(
-                            time_block.GetStartMs(),
-                            time_block.GetEndMs()
-                        );
+                        if (is_rt_block)
+                        {
+                            rt_wait_intervals.emplace_back(
+                                time_block.GetStartMs(),
+                                time_block.GetEndMs()
+                            );
+                        }
+                        else
+                        {
+                            cpu_wait_intervals.emplace_back(
+                                time_block.GetStartMs(),
+                                time_block.GetEndMs()
+                            );
+                        }
                     }
                 }
                 // Merge queue intervals below: overlapping graphics and compute
@@ -1717,6 +1748,20 @@ namespace spartan
             }
             time_cpu_last =
                 max(time_cpu_last, 0.0f);
+
+            sort(rt_wait_intervals.begin(), rt_wait_intervals.end());
+            float rt_wait_end_ms = 0.0f;
+            float rt_active_ms   = time_rt_root;
+            for (const auto& [start_ms, end_ms] : rt_wait_intervals)
+            {
+                if (end_ms <= rt_wait_end_ms)
+                {
+                    continue;
+                }
+                rt_active_ms -= end_ms - max(start_ms, rt_wait_end_ms);
+                rt_wait_end_ms = end_ms;
+            }
+            time_rt_active_last = max(rt_active_ms, 0.0f);
 
             const bool has_gpu_sample = gpu_present && gpu_calibrated;
             time_gpu_last = has_gpu_sample ? time_gpu_busy : 0.0f;
@@ -1837,6 +1882,7 @@ namespace spartan
         incomplete_blocks_last = 0;
         for (const TimeBlock& block : m_time_blocks_write)
         {
+            if (!block.GetName()) continue;
             if (block.IsComplete()) blocks.push_back(block);
             else incomplete_blocks_last++;
         }
@@ -1852,30 +1898,134 @@ namespace spartan
         if (capture_this_frame) m_time_blocks_read = move(blocks);
     }
 
+    void Profiler::SetRenderThreadId(thread::id id)
+    {
+        render_thread_id = id;
+    }
+
+    void Profiler::BeginRenderThreadFrame()
+    {
+        m_rt_time_blocks_write.clear();
+        open_rt_time_blocks.clear();
+        m_rt_timeblock_count = 0;
+        // snapshot main thread's poll & gpu-sample flags at frame dispatch (happens-before via RenderThread::Submit)
+        rt_poll               = poll;
+        rt_capture_gpu_sample = !capture_this_frame || capture_gpu_sample_this_frame;
+
+        // transfer any open gpu submission blocks (e.g. ComputeA/ComputeB opened in BeginFrame)
+        // to the render thread's write buffer so SubmissionEnd closes them on the render thread without racing
+        for (auto it = open_time_blocks.begin(); it != open_time_blocks.end(); )
+        {
+            const int idx = *it;
+            TimeBlock& block = m_time_blocks_write[idx];
+            if (block.IsSubmission() && !block.IsComplete())
+            {
+                m_rt_time_blocks_write.push_back(block);
+                open_rt_time_blocks.push_back(static_cast<int>(m_rt_time_blocks_write.size()) - 1);
+                block = TimeBlock{};
+                it = open_time_blocks.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
+
+    void Profiler::EndRenderThreadFrame()
+    {
+        lock_guard<mutex> lock(m_rt_blocks_mutex);
+        m_rt_completed_blocks.clear();
+        m_rt_completed_blocks.reserve(m_rt_time_blocks_write.size());
+        for (const TimeBlock& block : m_rt_time_blocks_write)
+        {
+            if (block.IsComplete())
+            {
+                m_rt_completed_blocks.push_back(block);
+            }
+        }
+        m_rt_time_blocks_write.clear();
+        open_rt_time_blocks.clear();
+    }
+
+    void Profiler::CommitRenderThreadBlocks()
+    {
+        lock_guard<mutex> lock(m_rt_blocks_mutex);
+        if (m_rt_completed_blocks.empty())
+        {
+            return;
+        }
+        m_time_blocks_write.reserve(m_time_blocks_write.size() + m_rt_completed_blocks.size());
+        for (TimeBlock& block : m_rt_completed_blocks)
+        {
+            m_time_blocks_write.push_back(move(block));
+        }
+        m_rt_completed_blocks.clear();
+    }
+
+    float Profiler::GetTimeRenderThreadActiveLast()
+    {
+        return time_rt_active_last;
+    }
+
     void Profiler::TimeBlockStart(const char* func_name, TimeBlockType type, RHI_CommandList* cmd_list /*= nullptr*/, RHI_Queue_Type queue_type /*= RHI_Queue_Type::Max*/)
     {
-        if (
-            !poll ||
-            this_thread::get_id() !=
-                profiling_thread_id
-        )
+        const thread::id current_tid = this_thread::get_id();
+        const bool is_main           = current_tid == profiling_thread_id;
+        const bool is_render         = !is_main && render_thread_id != thread::id{} && current_tid == render_thread_id;
+        if (!is_main && !is_render)
         {
             return;
         }
 
-        if (
-            capture_this_frame &&
-            !capture_gpu_sample_this_frame &&
-            type == TimeBlockType::Gpu
-        )
+        if (is_main)
         {
-            return;
+            if (!poll)
+            {
+                return;
+            }
+            if (capture_this_frame && !capture_gpu_sample_this_frame && type == TimeBlockType::Gpu)
+            {
+                return;
+            }
+        }
+        else
+        {
+            if (!rt_poll)
+            {
+                return;
+            }
+            if (!rt_capture_gpu_sample && type == TimeBlockType::Gpu)
+            {
+                return;
+            }
         }
 
         const bool can_profile_cpu = (type == TimeBlockType::Cpu) && profile_cpu;
         const bool can_profile_gpu = (type == TimeBlockType::Gpu) && profile_gpu && cvar_debug_gpu_timing.GetValue();
         if (!can_profile_cpu && !can_profile_gpu)
         {
+            return;
+        }
+
+        if (is_render)
+        {
+            TimeBlock* time_block_parent = GetLastIncompleteRenderThreadTimeBlock(type, cmd_list, true);
+            const uint32_t parent_id     = time_block_parent ? time_block_parent->GetId() : 0;
+            const uint32_t parent_depth  = time_block_parent ? time_block_parent->GetTreeDepth() : 0;
+
+            m_rt_time_blocks_write.emplace_back();
+            const int rt_index = static_cast<int>(m_rt_time_blocks_write.size()) - 1;
+            m_rt_time_blocks_write.back().Begin(
+                rt_timeblock_id_bit | (++m_rt_timeblock_count),
+                func_name,
+                type,
+                parent_id,
+                parent_depth,
+                cmd_list,
+                queue_type
+            );
+            open_rt_time_blocks.push_back(rt_index);
             return;
         }
 
@@ -1916,10 +2066,10 @@ namespace spartan
 
     void Profiler::TimeBlockEnd(TimeBlockType type /*= TimeBlockType::Max*/, RHI_CommandList* cmd_list /*= nullptr*/)
     {
-        if (
-            this_thread::get_id() !=
-            profiling_thread_id
-        )
+        const thread::id current_tid = this_thread::get_id();
+        const bool is_main           = current_tid == profiling_thread_id;
+        const bool is_render         = !is_main && render_thread_id != thread::id{} && current_tid == render_thread_id;
+        if (!is_main && !is_render)
         {
             return;
         }
@@ -1928,6 +2078,17 @@ namespace spartan
         {
             TimeBlockEnd(TimeBlockType::Gpu, cmd_list);
             TimeBlockEnd(TimeBlockType::Cpu, cmd_list);
+            return;
+        }
+
+        if (is_render)
+        {
+            if (TimeBlock* time_block = GetLastIncompleteRenderThreadTimeBlock(type, cmd_list))
+            {
+                const int index = static_cast<int>(time_block - m_rt_time_blocks_write.data());
+                time_block->End();
+                open_rt_time_blocks.erase(find(open_rt_time_blocks.begin(), open_rt_time_blocks.end(), index));
+            }
             return;
         }
 
@@ -1946,29 +2107,38 @@ namespace spartan
             return;
         }
 
+        const thread::id current_tid = this_thread::get_id();
+        const bool is_render         = render_thread_id != thread::id{} && current_tid == render_thread_id;
+        vector<TimeBlock>& target    = is_render ? m_rt_time_blocks_write : m_time_blocks_write;
+
         // nests under nothing, so it is the root of every pass recorded into this command list
-        const size_t count = m_time_blocks_write.size();
+        const size_t count = target.size();
         TimeBlockStart(queue_type == RHI_Queue_Type::Graphics ? "submission_graphics" : "submission_compute", TimeBlockType::Gpu, cmd_list, queue_type);
-        if (m_time_blocks_write.size() > count)
+        if (target.size() > count)
         {
-            m_time_blocks_write.back().SetSubmission(true);
+            target.back().SetSubmission(true);
         }
     }
 
     void Profiler::SubmissionEnd(RHI_CommandList* cmd_list)
     {
-        if (this_thread::get_id() != profiling_thread_id)
+        const thread::id current_tid = this_thread::get_id();
+        const bool is_main           = current_tid == profiling_thread_id;
+        const bool is_render         = !is_main && render_thread_id != thread::id{} && current_tid == render_thread_id;
+        if (!is_main && !is_render)
         {
             return;
         }
 
-        for (auto it = open_time_blocks.rbegin(); it != open_time_blocks.rend(); ++it)
+        vector<int>& open_list    = is_render ? open_rt_time_blocks : open_time_blocks;
+        vector<TimeBlock>& blocks = is_render ? m_rt_time_blocks_write : m_time_blocks_write;
+        for (auto it = open_list.rbegin(); it != open_list.rend(); ++it)
         {
-            TimeBlock& time_block = m_time_blocks_write[*it];
+            TimeBlock& time_block = blocks[*it];
             if (time_block.IsSubmission() && time_block.GetCmdList() == cmd_list && !time_block.IsComplete())
             {
                 time_block.End();
-                open_time_blocks.erase(next(it).base());
+                open_list.erase(next(it).base());
                 return;
             }
         }
@@ -2113,6 +2283,37 @@ namespace spartan
             TimeBlock& time_block = m_time_blocks_write[*it];
 
             // if type is max, match any type; otherwise, match the requested type
+            if (type == TimeBlockType::Max || time_block.GetType() == type)
+            {
+                if (!time_block.IsComplete())
+                {
+                    const bool cpu_root =
+                        allow_cpu_root &&
+                        type == TimeBlockType::Cpu &&
+                        time_block.GetCmdList() == nullptr;
+                    const bool same_context =
+                        cmd_list == nullptr ?
+                            time_block.GetCmdList() == nullptr :
+                            time_block.GetCmdList() == cmd_list;
+                    if (same_context || cpu_root)
+                    {
+                        return &time_block;
+                    }
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    TimeBlock* Profiler::GetLastIncompleteRenderThreadTimeBlock(
+        const TimeBlockType type,
+        RHI_CommandList* cmd_list,
+        const bool allow_cpu_root
+    )
+    {
+        for (auto it = open_rt_time_blocks.rbegin(); it != open_rt_time_blocks.rend(); ++it)
+        {
+            TimeBlock& time_block = m_rt_time_blocks_write[*it];
             if (type == TimeBlockType::Max || time_block.GetType() == type)
             {
                 if (!time_block.IsComplete())

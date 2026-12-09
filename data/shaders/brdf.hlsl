@@ -459,10 +459,10 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
     const float  back_rim = smoothstep(-0.25f, 0.35f, -ndotl) * rim_graz * pow(saturate(dot(-v, l)), 3.0f);
     const float3 lobe_tt  = (m_tt  * n_tt  * a_tt)  * (back_rim * cos_theta_l * min(inv_cos2_d, 1.35f) * card_scale * 0.42f);
 
-    // Zinke multiple scattering (demodulated: light_composition multiplies out_diffuse by hair_albedo once).
-    // Grounded terminator falloff matches surrounding skin/fabric contrast instead of lifting dark hair in shadow.
-    const float ndotl_wrap = saturate((ndotl + 0.06f) / 1.06f);
-    const float ms_energy  = one_mf * lerp(0.32f, 0.92f, volume_vis) * ndotl_wrap * lerp(0.70f, 1.0f, cos_theta_l);
+    // Zinke / UE5 MetaHuman dual-scattering multiple scattering (demodulated: light_composition multiplies out_diffuse by hair_albedo once).
+    // Smooth cylindrical wrap keeps curved temple & side hair rich warm brown instead of crushing to black near grazing angles.
+    const float ndotl_wrap = saturate((ndotl + 0.24f) / 1.24f);
+    const float ms_energy  = one_mf * lerp(0.36f, 0.94f, volume_vis) * ndotl_wrap * lerp(0.72f, 1.0f, cos_theta_l);
 
     out_diffuse  = float3(ms_energy, ms_energy, ms_energy) * INV_PI;
     out_specular = lobe_r + lobe_trt + lobe_tt;

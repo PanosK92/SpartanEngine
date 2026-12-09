@@ -23,7 +23,7 @@ Commercial use requires written permission and negotiated payment terms.
 // constants
 static const float g_ao_radius                  = 1.5f;  // world space, metres
 static const float g_ao_screen_radius_ratio     = 2.0f;  // max sampling radius as a fraction of the screen height
-static const float g_ao_mip_bias                = -6.5f;
+static const float g_ao_mip_bias                = -4.0f;
 static const float g_ao_max_slope_compensation  = 4.0f;
 static const float g_ao_backface_threshold      = 0.50f;
 static const float g_ao_backface_boost          = 0.0f;
@@ -849,7 +849,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
 #else
 
-#define CORTAO_SAMPLE_COUNT             32
+#define CORTAO_SAMPLE_COUNT             16
 #define CORTAO_RAY_COUNT                16
 #define CORTAO_OCCLUDER_LOOKUP_TABLE    1
 #define CORTAO_BENT_NORMAL_LOOKUP_TABLE 1
@@ -877,7 +877,7 @@ cortao_uint cortao_samplePackedData(cortao_float2 texCoords, cortao_float mipmap
     }
 
     uint2 size = ssao_active_resolution();
-    uint max_mip = min(1u, uint(firstbithigh(min(size.x, size.y))));
+    uint max_mip = min(5u, uint(firstbithigh(min(size.x, size.y))));
     uint mip = uint(clamp(floor(mipmap + 0.5f), 0.0f, float(max_mip)));
     uint2 mip_size = size >> mip;
     uint2 pixel = min(uint2(texCoords * size) >> mip, mip_size - 1u);

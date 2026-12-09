@@ -134,7 +134,10 @@ namespace spartan::player_body
 
         inline bool is_head_part_name(const std::string& name)
         {
-            return name == "head" || name == "hair" || name == "eyes";
+            return name == "head" || name == "hair" || name == "eyes" ||
+                name.rfind("head_", 0) == 0 || name.rfind("hair_", 0) == 0 || name.rfind("eyes_", 0) == 0 ||
+                name.rfind("eyelash", 0) == 0 || name.rfind("eyebrow", 0) == 0 || name.rfind("beard", 0) == 0 ||
+                name.rfind("teeth", 0) == 0 || name.rfind("caruncle", 0) == 0 || name.rfind("tearline", 0) == 0;
         }
 
         inline bool flat_direction(const math::Vector3& v, math::Vector3& out)
@@ -191,9 +194,14 @@ namespace spartan::player_body
             state.head_visible = desired;
             for (Entity* entity : state.head_entities)
             {
-                if (entity)
+                if (!entity)
                 {
-                    entity->SetActive(visible);
+                    continue;
+                }
+                entity->SetActive(true);
+                if (Render* render = entity->GetComponent<Render>())
+                {
+                    render->SetFlag(RenderFlags::ExcludeFromPrimaryCamera, !visible);
                 }
             }
         }

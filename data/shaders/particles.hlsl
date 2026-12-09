@@ -517,7 +517,7 @@ float trace_surface_distance(float3 origin, float3 direction, float max_distance
     ray.TMax      = max(max_distance, 0.002);
 
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x01, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x11, ray);
     query.Proceed();
 
     return query.CommittedStatus() == COMMITTED_NOTHING ? -1.0 : query.CommittedRayT();
@@ -701,7 +701,7 @@ bool leaf_trace_contact(float3 previous, float3 next, EmitterParams emitter, out
         // Ignore foliage cards and grass; land on the actual road, sidewalk,
         // terrain or other solid triangle, including surfaces behind the camera.
         RayQuery<RAY_FLAG_CULL_NON_OPAQUE> query;
-        query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x09, ray);
+        query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x59, ray);
         while (query.Proceed()) {}
         // the carpet lies on the ground under a tree, not on the branches the ray crosses on the way down
         for (uint hop = 0u; through_vegetation && hop < 4u && query.CommittedStatus() != COMMITTED_NOTHING; hop++)
@@ -710,7 +710,7 @@ bool leaf_trace_contact(float3 previous, float3 next, EmitterParams emitter, out
                 break;
 
             ray.TMin = query.CommittedRayT() + 0.05;
-            query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x09, ray);
+            query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x59, ray);
             while (query.Proceed()) {}
         }
         if (query.CommittedStatus() == COMMITTED_NOTHING) return false;
@@ -1798,7 +1798,7 @@ float trace_particle_shadow_ray(Light light, Surface surface)
     ray.TMin      = 0.001;
     ray.TMax      = max(t_max, 0.001);
     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x01, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
     query.Proceed();
     return query.CommittedStatus() == COMMITTED_NOTHING ? 1.0 : 0.0;
 }

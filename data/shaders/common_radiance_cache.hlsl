@@ -126,6 +126,97 @@ bool radiance_cache_read(RadianceCacheKey key, out float3 bounced, out float con
     return false;
 }
 
+// reads bounced radiance and confidence only, skipping direct lighting words when callers only need diffuse bounce
+bool radiance_cache_read_bounced(RadianceCacheKey key, out float3 bounced, out float confidence)
+{
+    bounced    = 0.0f;
+    confidence = 0.0f;
+    [loop]
+    for (uint i = 0; i < radiance_cache_probes; i++)
+    {
+        uint base   = ((key.slot + i) & (radiance_cache_capacity - 1u)) * radiance_cache_stride;
+        uint stored = radiance_cache[base];
+        if (stored == 0u)
+            break;
+        if (stored == key.checksum)
+        {
+            if (!radiance_cache_fresh(base))
+                break;
+            uint rg    = radiance_cache[base + 2u];
+            uint bn    = radiance_cache[base + 3u];
+            confidence = saturate(float((bn >> 16u) & 63u) / radiance_cache_trusted);
+            bounced    = float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(bn));
+            return true;
+        }
+    }
+    return false;
+}
+
+// c1-continuous 2x2 hermite-interpolated bounced-only lookup (4 probes instead of 9, skips direct words)
+float3 radiance_cache_lookup_bounced_smooth(float3 position, float3 normal, out float confidence)
+{
+    float  distance = length(position - get_camera_position());
+    uint   level    = radiance_cache_level(distance);
+    float  size     = radiance_cache_cell_near * exp2((float)level);
+
+    float3 a    = abs(normal);
+    uint   axis = a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u);
+    uint   face = axis * 2u + (normal[axis] < 0.0f ? 1u : 0u);
+    uint   ax_u = (axis == 0u) ? 1u : 0u;
+    uint   ax_v = (axis == 2u) ? 1u : 2u;
+
+    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f);
+    float2 f_uv    = float2(biased[ax_u], biased[ax_v]) - 0.5f;
+    int2   base_uv = int2(floor(f_uv));
+    float2 frac_uv = saturate(f_uv - float2(base_uv));
+    frac_uv        = frac_uv * frac_uv * (3.0f - 2.0f * frac_uv);
+    int    base_n  = int(floor(biased[axis]));
+    uint   tag     = level | (face << 4u);
+
+    float3 bounced_sum = 0.0f;
+    float  conf_sum    = 0.0f;
+    float  w_sum       = 0.0f;
+
+    [unroll]
+    for (int dv = 0; dv <= 1; dv++)
+    {
+        float wy = dv == 0 ? (1.0f - frac_uv.y) : frac_uv.y;
+        [unroll]
+        for (int du = 0; du <= 1; du++)
+        {
+            float w_bi = (du == 0 ? (1.0f - frac_uv.x) : frac_uv.x) * wy;
+            int3  cell;
+            cell[axis] = base_n;
+            cell[ax_u] = base_uv.x + du;
+            cell[ax_v] = base_uv.y + dv;
+
+            uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
+            RadianceCacheKey key;
+            key.slot     = h & (radiance_cache_capacity - 1u);
+            key.checksum = radiance_cache_hash(h ^ 0x9e3779b9u ^ (asuint(cell.x) * 73856093u) ^ (asuint(cell.y) * 19349663u) ^ (asuint(cell.z) * 83492791u)) | 1u;
+
+            float3 b_tap;
+            float  c_tap;
+            if (radiance_cache_read_bounced(key, b_tap, c_tap) && c_tap > 0.0f)
+            {
+                float w      = w_bi * max(c_tap, 0.1f);
+                bounced_sum += b_tap * w;
+                conf_sum    += c_tap * w_bi;
+                w_sum       += w;
+            }
+        }
+    }
+
+    if (w_sum > 1e-4f)
+    {
+        confidence = saturate(conf_sum);
+        return bounced_sum * rcp(w_sum);
+    }
+
+    confidence = 0.0f;
+    return 0.0f;
+}
+
 float3 radiance_cache_compress(float3 color, float knee, float shoulder)
 {
     float luma = luminance(color);

@@ -22,6 +22,8 @@ namespace spartan
         static void Initialize(const std::vector<std::string>& args);
         static void Shutdown();
         static void Tick();
+        static void TickSimulation();
+        static void FinishSimulation();
         static bool IsFlagSet(const EngineMode flag);
         static void SetFlag(const EngineMode flag, const bool enabled);
         static void ToggleFlag(const EngineMode flag);

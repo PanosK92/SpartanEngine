@@ -461,7 +461,7 @@ namespace spartan
             wave_period.store(period);
             wave_time.store(static_cast<float>(fmod(Timer::GetSimTimeSec(), static_cast<double>(period) * 2048.0)));
 
-            const Vector3 wind = World::GetWind();
+            const Vector3 wind = Renderer::view().frame.wind;
             const float wind_length = sqrtf(wind.x * wind.x + wind.z * wind.z);
             swell_x.store(wind_length > 1e-3f ? wind.x / wind_length : 1.0f);
             swell_z.store(wind_length > 1e-3f ? wind.z / wind_length : 0.0f);
@@ -751,7 +751,7 @@ namespace spartan
         cascades             = cascades > renderer_ocean_max_cascades ? renderer_ocean_max_cascades : cascades;
 
         // wind comes from the world, re-seed the spectrum whenever it changes
-        const Vector3 wind = World::GetWind();
+        const Vector3 wind = Renderer::view().frame.wind;
         const float len_xz = sqrtf(
             wind.x * wind.x +
             wind.z * wind.z
@@ -1184,11 +1184,7 @@ namespace spartan
 
             if (water && simulating && !Engine::IsFlagSet(EngineMode::Paused))
             {
-                Vector3 focus = Vector3::Zero;
-                if (Camera* camera = World::GetCamera())
-                {
-                    focus = camera->GetEntity()->GetPosition();
-                }
+                const Vector3 focus = m_frame_packet.valid ? m_frame_packet.camera_position : Renderer::view().frame.camera_position;
                 SP_PROFILE_CPU_START("ocean_wake_tick");
                 OceanWake::Tick(static_cast<float>(Timer::GetDeltaTimeSec()), focus, water->GetSeaLevel());
                 SP_PROFILE_CPU_END();

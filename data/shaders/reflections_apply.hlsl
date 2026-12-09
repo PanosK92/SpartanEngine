@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "ocean_whitewater.hlsl"
 
 Texture2D tex_water_sky_sh : register(t87);
+Texture2D tex_rt_gi        : register(t89);
 #ifdef RAY_TRACING_ENABLED
 #include "common_ray_surface.hlsl"
 #endif
@@ -352,11 +353,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
 
     if (!is_water_pixel && !is_glass_pixel)
     {
-        float3 reflection_probe = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0.0f).rgb;
-        float  cell_share       = 0.0f;
+        float cell_share = 0.0f;
 #ifdef RAY_TRACING_ENABLED
-        cell_share              = is_ray_traced_reflections_enabled() ? get_rt_reflection_cached(uv) : 0.0f;
+        cell_share       = is_ray_traced_reflections_enabled() ? get_rt_reflection_cached(uv) : 0.0f;
 #endif
+        float3 reflection_probe = cell_share < 1.0f ? tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0.0f).rgb : 0.0f;
         if (cell_share <= 0.0f && dot(reflection_probe, reflection_probe) < 1e-8f)
         {
             return;
@@ -400,13 +401,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
                 float3 dominant_direction = get_dominant_specular_direction(normal, -camera_to_pixel, roughness);
                 float  cell_occlusion     = specular_occlusion_bent(bent_normal, visibility, dominant_direction, n_dot_v, roughness, roughness * roughness);
 
-                // a lobe past the roughness cut was not traced; use a c1-smooth 3x3 b-spline lookup in the tangent plane
-                // so 0.25m cell boundaries never appear as visible tiles on rough floors or walls
+                // when screen-probe rt gi is active, rt_gi_raw already holds temporally denoised diffuse irradiance (E/PI)
+                // at every pixel — 1 coherent 2D fetch instead of scattered 12MB hash-table probes and zero 0.25m cell seams
                 float  cell_confidence;
-                float  cell_openness;
-                float3 cell_direct;
-                float3 cell   = radiance_cache_lookup_smooth(position, normal, 0.0f, cell_confidence, cell_openness, cell_direct) * cell_occlusion;
-                reflection    = cell_share >= 1.0f ? cell * cell_confidence : lerp(reflection, cell, cell_share * cell_confidence);
+                float3 cell;
+                if (is_ray_traced_gi_enabled())
+                {
+                    cell            = tex_rt_gi[thread_id.xy].rgb * cell_occlusion;
+                    cell_confidence = 1.0f;
+                }
+                else
+                {
+                    cell = radiance_cache_lookup_bounced_smooth(position, normal, cell_confidence) * cell_occlusion;
+                }
+                reflection  = cell_share >= 1.0f ? cell * cell_confidence : lerp(reflection, cell, cell_share * cell_confidence);
             }
         }
 #endif

@@ -95,6 +95,13 @@ namespace spartan
         static void SetContinuous(bool enabled);
         static bool IsContinuous();
         static bool IsCpuWait(const char* name);
+
+        // dedicated render thread profiling
+        static void SetRenderThreadId(std::thread::id id);
+        static void BeginRenderThreadFrame();
+        static void EndRenderThreadFrame();
+        static void CommitRenderThreadBlocks();
+        static float GetTimeRenderThreadActiveLast();
         
         // metrics - rhi
         static uint32_t m_rhi_draw;
@@ -154,6 +161,11 @@ namespace spartan
         static void DrawPerformanceMetrics();
         static void DrawCompilationProgress();
         static TimeBlock* GetLastIncompleteTimeBlock(
+            TimeBlockType type,
+            RHI_CommandList* cmd_list = nullptr,
+            bool allow_cpu_root = false
+        );
+        static TimeBlock* GetLastIncompleteRenderThreadTimeBlock(
             TimeBlockType type,
             RHI_CommandList* cmd_list = nullptr,
             bool allow_cpu_root = false

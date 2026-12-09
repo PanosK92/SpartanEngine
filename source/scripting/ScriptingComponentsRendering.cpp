@@ -104,8 +104,9 @@ namespace spartan::scripting
             });
 
             visual::enumeration<RenderFlags>(State, "RenderFlags", {
-                {"CastsShadows",          RenderFlags::CastsShadows},
-                {"ExcludeFromRayTracing", RenderFlags::ExcludeFromRayTracing}
+                {"CastsShadows",             RenderFlags::CastsShadows},
+                {"ExcludeFromRayTracing",    RenderFlags::ExcludeFromRayTracing},
+                {"ExcludeFromPrimaryCamera", RenderFlags::ExcludeFromPrimaryCamera}
             });
 
             visual::usertype<Render>(State, "Render",
@@ -159,6 +160,7 @@ namespace spartan::scripting
                 "SetDefaultMaterial",           &Render::SetDefaultMaterial,
                 "SetMaxRenderDistance",         &Render::SetMaxRenderDistance,
                 "SetMaxShadowDistance",         &Render::SetMaxShadowDistance,
+                "HasFlag", [](const Render& self, RenderFlags flag) { return self.HasFlag(flag); },
                 "SetFlag", [](Render& self, RenderFlags flag, bool enable) { self.SetFlag(flag, enable); }
             );
         }

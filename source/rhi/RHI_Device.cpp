@@ -319,6 +319,37 @@ namespace spartan
         frame_override = cmd_list;
     }
 
+    void RHI_Device::TransferFrameListsOut(RHI_CommandList* out_lists[3], RHI_Frame_List& out_bound)
+    {
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            out_lists[i]   = frame_lists[i];
+            frame_lists[i] = nullptr;
+        }
+        out_bound      = frame_bound;
+        frame_override = nullptr;
+    }
+
+    void RHI_Device::TransferFrameListsIn(RHI_CommandList* const lists[3], RHI_Frame_List bound)
+    {
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            frame_lists[i] = lists[i];
+        }
+        frame_bound    = bound;
+        frame_override = nullptr;
+    }
+
+    void RHI_Device::ClearFrameLists()
+    {
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            frame_lists[i] = nullptr;
+        }
+        frame_bound    = RHI_Frame_List::Graphics;
+        frame_override = nullptr;
+    }
+
     RHI_Work RHI_Device::Submit(
         RHI_Frame_List list,
         RHI_SyncPrimitive* semaphore_wait,

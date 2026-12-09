@@ -58,7 +58,7 @@ float2 trace_fast_opaque_shadow(float3 origin, float3 direction, float t_max)
     ray.TMin      = 0.001f;
     ray.TMax      = max(t_max, 0.001f);
     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x01, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
     query.Proceed();
     if (query.CommittedStatus() != COMMITTED_NOTHING)
     {

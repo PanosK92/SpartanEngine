@@ -923,15 +923,17 @@ namespace spartan
     class Render;
     struct Renderer_DrawCall
     {
-        Render* render           = nullptr;
-        uint64_t material_id     = 0;
-        uint32_t instance_index  = 0;
-        uint32_t instance_count  = 0;
-        uint32_t draw_data_index = 0; // index into the bindless draw data buffer
-        float distance_squared   = 0.0f;
-        bool camera_visible      = false;
-        bool is_transparent      = false;
-        bool is_alpha_tested     = false;
+        Render* render                 = nullptr;
+        uint64_t material_id           = 0;
+        uint32_t instance_index        = 0;
+        uint32_t instance_count        = 0;
+        uint32_t draw_data_index       = 0; // index into the bindless draw data buffer
+        float distance_squared         = 0.0f;
+        float time_since_last_transform = 1.0f;
+        math::Matrix world_matrix      = math::Matrix::Identity;
+        bool camera_visible            = false;
+        bool is_transparent            = false;
+        bool is_alpha_tested           = false;
     };
 
 }

@@ -302,14 +302,14 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         ? ((probe_tile.x & 1u) + ((probe_tile.y & 1u) << 1u))
         : ((sub_tile.x & 1u) + ((sub_tile.y & 1u) << 1u));
     uint cell_phase = (local_id.x & 1u) + ((local_id.y & 1u) << 1u);
-    uint phase      = (buffer_frame.frame + tile_phase + cell_phase) & 3u;
+    uint phase8     = (buffer_frame.frame + tile_phase + cell_phase) & 7u;
 
     float  origin_bias = max(0.002f, max(cam_dist * 0.002f, rt_lod_shadow_offset(cam_dist)));
     float3 ray_origin  = probe.position + probe.normal * origin_bias;
 
-    // deterministic ray count: 2 exact stratified rays per cell on uniform probes (all 8 sub-strata every 4 frames, zero threshold flip-flop),
-    // and 4 stratified rays per cell on sparse adaptive probes so thin geometry & crevices converge immediately
-    uint ray_count = (probe_index < uniform_count) ? 2u : 4u;
+    // deterministic ray count: 1 stratified ray/cell on uniform probes (cycles all 8 strata across 8 frames,
+    // 1000+ effective rays with 0.94 temporal lock + 3-pass spatial filter) and 2 stratified rays/cell on adaptive probes
+    uint ray_count = (probe_index < uniform_count) ? 1u : 2u;
 
     // trace stratified sub-rays per cell; track average hit distance for smooth parallax filtering
     float3 rad_accum  = 0.0f;
@@ -318,8 +318,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     [loop]
     for (uint sub = 0u; sub < ray_count; sub++)
     {
-        uint   p_idx  = (sub < 2u) ? phase : ((phase + 2u) & 3u);
-        uint   s_idx  = sub & 1u;
+        uint   slot   = (phase8 + sub * 4u) & 7u;
+        uint   p_idx  = slot & 3u;
+        uint   s_idx  = slot >> 2u;
         float2 sub_uv = k_stratified_sub[p_idx][s_idx];
         float2 uv01   = (float2(local_id.xy) + sub_uv) / float(rt_gi_oct_res);
         float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);

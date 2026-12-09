@@ -82,19 +82,23 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 m2         = current_raw.rgb * current_raw.rgb;
     float  stat_count = 1.0f;
 
-    float plane_tol = max(0.02f, cam_dist * 0.012f);
+    float plane_tol     = max(0.02f, cam_dist * 0.012f);
+    float inv_plane_tol = rcp(plane_tol);
 
-    static const int2 k_wide_taps[8] =
+    static const int2 k_wide_axial[4] =
     {
-        int2(-4, -4), int2( 0, -4), int2( 4, -4),
-        int2(-4,  0),               int2( 4,  0),
-        int2(-4,  4), int2( 0,  4), int2( 4,  4)
+        int2( 0, -4), int2(-4,  0), int2( 4,  0), int2( 0,  4)
     };
+    static const int2 k_wide_diag[4] =
+    {
+        int2(-3, -3), int2( 3, -3), int2(-3,  3), int2( 3,  3)
+    };
+    bool use_diag = (buffer_frame.frame & 1u) != 0u;
 
     [unroll]
-    for (uint ti = 0u; ti < 8u; ti++)
+    for (uint ti = 0u; ti < 4u; ti++)
     {
-        int2  np = clamp(int2(thread_id.xy) + k_wide_taps[ti], int2(0, 0), int2(active_res) - 1);
+        int2  np = clamp(int2(thread_id.xy) + (use_diag ? k_wide_diag[ti] : k_wide_axial[ti]), int2(0, 0), int2(active_res) - 1);
         float nd = tex_depth.Load(int3(np, 0)).r;
         if (nd <= 0.0f)
             continue;
@@ -113,9 +117,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float2 nuv       = (float2(np) + 0.5f) / resolution;
         float3 npos      = get_position(nd, render_uv_to_screen_uv(nuv));
         float  plane_err = max(abs(dot(npos - pos, guide_n)), abs(dot(npos - pos, nn)));
-        float  w_plane   = exp2(-plane_err * rcp(plane_tol));
-        float  w_normal  = pow(saturate(ndot), 10.0f);
-        float  w         = w_plane * w_normal * 0.65f;
+        float  w_plane   = exp2(-plane_err * inv_plane_tol);
+        float  n2        = ndot * ndot;
+        float  n4        = n2 * n2;
+        float  w_normal  = n4 * n4 * n2;
+        float  w         = w_plane * w_normal * 0.75f;
 
         if (w > 0.04f)
         {

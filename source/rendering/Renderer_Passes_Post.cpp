@@ -202,7 +202,7 @@ namespace spartan
                 pass.Bind(Renderer_BindingsSrv::tex,  tex_in);
                 pass.Bind(Renderer_BindingsUav::tex,  tex_out);
                 pass.Bind(Renderer_BindingsSrv::tex2, tex_dof_focus);
-                pass.Set(pass_depth_of_field::aperture, Renderer::GetViewCamera()->GetAperture());
+                pass.Set(pass_depth_of_field::aperture, m_frame_packet.valid ? m_frame_packet.camera_aperture : Renderer::GetViewCamera()->GetAperture());
                 pass.Dispatch(tex_out);
             }
             swap(tex_in, tex_out);
@@ -224,7 +224,7 @@ namespace spartan
                 const bool use_cloud_velocity = m_pass_state.cloud_history.valid && !IsSecondaryViewActive();
                 pass.Bind(Renderer_BindingsSrv::gbuffer_velocity, use_cloud_velocity ? Renderer_RenderTarget::cloud_velocity : Renderer_RenderTarget::gbuffer_velocity, rhi_all_mips, 0, eye_layer);
                 // mode 2 enables the radial mask debug view
-                pass.Set(pass_motion_blur::shutter_speed, Renderer::GetViewCamera()->GetShutterSpeed());
+                pass.Set(pass_motion_blur::shutter_speed, m_frame_packet.valid ? m_frame_packet.camera_shutter_speed : Renderer::GetViewCamera()->GetShutterSpeed());
                 pass.Set(pass_motion_blur::mode, cvar_motion_blur.GetValue());
                 pass.Dispatch(tex_out);
             }
@@ -310,10 +310,9 @@ namespace spartan
             swap(tex_in, tex_out);
         }
 
-        Camera* camera = Renderer::GetViewCamera();
-        const bool auto_exposure_enabled =
-            camera &&
-            camera->GetExposureMode() == CameraExposureMode::automatic;
+        const bool auto_exposure_enabled = m_frame_packet.valid
+            ? m_frame_packet.camera_auto_exposure_enabled
+            : (Renderer::GetViewCamera() && Renderer::GetViewCamera()->GetExposureMode() == CameraExposureMode::automatic);
         const bool meter_auto_exposure =
             auto_exposure_enabled &&
             (
@@ -350,7 +349,7 @@ namespace spartan
             Pass_AutoExposure(tex_exposure);
             Renderer::view().exposure.history_reset = false;
         }
-        Renderer::view().exposure.camera          = camera;
+        Renderer::view().exposure.camera          = m_frame_packet.camera_identity;
         Renderer::view().exposure.history_texture = tex_exposure_previous;
         Renderer::view().exposure.was_automatic   = auto_exposure_enabled;
 
@@ -401,7 +400,7 @@ namespace spartan
         {
             run_effect("film_grain", Renderer_Shader::film_grain_c, [&](RenderPass& pass)
             {
-                pass.Set(pass_film_grain::iso, Renderer::GetViewCamera()->GetIso());
+                pass.Set(pass_film_grain::iso, m_frame_packet.valid ? m_frame_packet.camera_iso : Renderer::GetViewCamera()->GetIso());
             });
         }
 
@@ -409,7 +408,7 @@ namespace spartan
         {
             run_effect("chromatic_aberration", Renderer_Shader::chromatic_aberration_c, [&](RenderPass& pass)
             {
-                pass.Set(pass_chromatic_aberration::aperture, Renderer::GetViewCamera()->GetAperture());
+                pass.Set(pass_chromatic_aberration::aperture, m_frame_packet.valid ? m_frame_packet.camera_aperture : Renderer::GetViewCamera()->GetAperture());
             });
         }
 
@@ -801,10 +800,11 @@ namespace spartan
 
     void Renderer::Pass_AutoExposure(RHI_Texture* tex_in)
     {
-        Camera* camera = Renderer::GetViewCamera();
+        const float adaptation_speed      = m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_adaptation : Renderer::GetViewCamera()->GetAutoExposureAdaptationSpeed();
+        const float exposure_compensation = m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_compensation : Renderer::GetViewCamera()->GetAutoExposureCompensation();
         RenderPass pass("auto_exposure", Renderer_Shader::auto_exposure_c);
-        pass.Set(pass_auto_exposure::adaptation_speed, camera->GetAutoExposureAdaptationSpeed());
-        pass.Set(pass_auto_exposure::exposure_compensation, camera->GetAutoExposureCompensation());
+        pass.Set(pass_auto_exposure::adaptation_speed, adaptation_speed);
+        pass.Set(pass_auto_exposure::exposure_compensation, exposure_compensation);
         pass.Bind(Renderer_BindingsSrv::tex,  tex_in);
         pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::auto_exposure_previous);
         pass.Bind(Renderer_BindingsUav::tex,  Renderer_RenderTarget::auto_exposure);
@@ -1252,43 +1252,60 @@ namespace spartan
                 pass.Bind("tex_fluid_velocity", state.velocity[state.current].get());
                 pass.Bind("tex_fluid_scalar", state.scalar[state.current].get());
             }
+
+            struct ParticleEmitterSnapshot
+            {
+                bool has_live_particles        = false;
+                bool billboard_visible         = false;
+                ParticleRenderMode render_mode = ParticleRenderMode::Billboard;
+                ParticleBlendMode blend_mode   = ParticleBlendMode::Alpha;
+                RHI_Texture* texture           = nullptr;
+            };
+
+            struct ParticlePreparedFrame
+            {
+                bool prepared                   = false;
+                bool simulated                  = false;
+                bool has_work                   = false;
+                bool volume_ready               = false;
+                bool volume_present             = false;
+                bool volume_resolved            = false;
+                bool volume_rect_full           = false;
+                uint32_t emitter_count          = 0;
+                uint32_t total_particles        = 0;
+                float delta_time                = 0.0f;
+                math::Vector2 volume_uv_min     = math::Vector2(1.0f, 1.0f);
+                math::Vector2 volume_uv_max     = math::Vector2(0.0f, 0.0f);
+                RHI_Texture* tex_volume_write   = nullptr;
+                RHI_AccelerationStructure* tlas_collision = nullptr;
+                vector<ParticleSystem*> emitters;
+                vector<ParticleEmitterSnapshot> emitter_snapshots;
+                vector<uint32_t> range_counts;
+                vector<uint32_t> emit_counts;
+                vector<Sb_EmitterParams> emitter_params;
+                vector<float> emitter_distance;
+                vector<ParticleFluidSource> fluid_sources;
+                Vector3 fluid_origin            = Vector3::Zero;
+                float fluid_cell_size           = 0.0f;
+            };
+            ParticlePreparedFrame s_particle_frame;
         }
     }
 
-    namespace
+    void Renderer::PrepareParticles()
     {
-        struct ParticlePreparedFrame
-        {
-            bool simulated                  = false;
-            bool has_work                   = false;
-            bool volume_ready               = false;
-            bool volume_resolved            = false;
-            bool volume_rect_full           = false;
-            uint32_t emitter_count          = 0;
-            uint32_t total_particles        = 0;
-            math::Vector2 volume_uv_min     = math::Vector2(1.0f, 1.0f);
-            math::Vector2 volume_uv_max     = math::Vector2(0.0f, 0.0f);
-            RHI_Texture* tex_volume_write   = nullptr;
-            RHI_AccelerationStructure* tlas_collision = nullptr;
-            vector<ParticleSystem*> emitters;
-            vector<uint32_t> range_counts;
-            vector<Sb_EmitterParams> emitter_params;
-            vector<float> emitter_distance;
-            Vector3 fluid_origin            = Vector3::Zero;
-            float fluid_cell_size           = 0.0f;
-        };
-        ParticlePreparedFrame s_particle_frame;
-    }
-
-    void Renderer::Pass_Particles_Simulate()
-    {
-        s_particle_frame.simulated       = true;
-        s_particle_frame.has_work        = false;
-        s_particle_frame.volume_ready    = false;
-        s_particle_frame.volume_resolved = false;
+        s_particle_frame.prepared         = true;
+        s_particle_frame.simulated        = false;
+        s_particle_frame.has_work         = false;
+        s_particle_frame.volume_ready     = false;
+        s_particle_frame.volume_present   = false;
+        s_particle_frame.volume_resolved  = false;
         s_particle_frame.tex_volume_write = nullptr;
+        s_particle_frame.emitter_count    = 0;
+        s_particle_frame.total_particles  = 0;
+        s_particle_frame.fluid_sources.clear();
+        s_particle_frame.emitter_snapshots.clear();
 
-        // gather every active emitter, cached at world resolve
         vector<ParticleSystem*>& emitters = s_particle_frame.emitters;
         emitters.clear();
         emitters.reserve(World::GetEntitiesWithParticles().size());
@@ -1298,7 +1315,6 @@ namespace spartan
             {
                 continue;
             }
-
             if (ParticleSystem* ps = entity->GetComponent<ParticleSystem>())
             {
                 emitters.push_back(ps);
@@ -1310,10 +1326,10 @@ namespace spartan
             return;
         }
 
-        RHI_Shader* shader_emit     = GetShader(Renderer_Shader::particle_emit_c);
-        RHI_Shader* shader_simulate = GetShader(Renderer_Shader::particle_simulate_c);
-        RHI_Shader* shader_render_v = GetShader(Renderer_Shader::particle_render_v);
-        RHI_Shader* shader_render_p = GetShader(Renderer_Shader::particle_render_p);
+        RHI_Shader* shader_emit             = GetShader(Renderer_Shader::particle_emit_c);
+        RHI_Shader* shader_simulate         = GetShader(Renderer_Shader::particle_simulate_c);
+        RHI_Shader* shader_render_v         = GetShader(Renderer_Shader::particle_render_v);
+        RHI_Shader* shader_render_p         = GetShader(Renderer_Shader::particle_render_p);
         RHI_Shader* shader_volume_clear     = GetShader(Renderer_Shader::particle_volume_clear_c);
         RHI_Shader* shader_volume_splat     = GetShader(Renderer_Shader::particle_volume_splat_c);
         RHI_Shader* shader_volume_resolve   = GetShader(Renderer_Shader::particle_volume_resolve_c);
@@ -1331,9 +1347,9 @@ namespace spartan
             shader_volume_resolve && shader_volume_resolve->IsCompiled() &&
             shader_volume_composite && shader_volume_composite->IsCompiled();
 
-        RHI_Buffer* buf_a       = GetBuffer(Renderer_Buffer::ParticleBufferA);
-        RHI_Buffer* buf_counter = GetBuffer(Renderer_Buffer::ParticleCounter);
-        RHI_Buffer* buf_emitter = GetBuffer(Renderer_Buffer::ParticleEmitter);
+        RHI_Buffer* buf_a               = GetBuffer(Renderer_Buffer::ParticleBufferA);
+        RHI_Buffer* buf_counter         = GetBuffer(Renderer_Buffer::ParticleCounter);
+        RHI_Buffer* buf_emitter         = GetBuffer(Renderer_Buffer::ParticleEmitter);
         RHI_Buffer* buf_volume_density  = GetBuffer(Renderer_Buffer::ParticleVolumeDensity);
         RHI_Buffer* buf_volume_color    = GetBuffer(Renderer_Buffer::ParticleVolumeColor);
         RHI_Texture* tex_volume         = GetRenderTarget(Renderer_RenderTarget::particle_volume);
@@ -1344,52 +1360,42 @@ namespace spartan
         }
         volume_shaders_ready = volume_shaders_ready && buf_volume_density && buf_volume_color && tex_volume && tex_volume_history;
 
-        // Keep the small environmental slices ahead of vehicle effects. Their
-        // offsets must not change when traffic adds an emitter: settled leaves
-        // remain in these GPU slots for as long as the player stays nearby.
         auto environmental = [](ParticleSystem* emitter) {
             return emitter->GetRenderMode() >= ParticleRenderMode::Leaf;
         };
         std::stable_partition(emitters.begin(), emitters.end(), environmental);
 
-        // clamp the emitter count to the emitter buffer capacity
         uint32_t emitter_capacity = static_cast<uint32_t>(buf_emitter->GetObjectSize() / sizeof(Sb_EmitterParams));
         uint32_t emitter_count    = std::min(static_cast<uint32_t>(emitters.size()), emitter_capacity);
 
-        // each emitter gets a stable slice of the shared buffer, avoiding cross emitter stomping
         uint32_t buffer_capacity = static_cast<uint32_t>(buf_a->GetObjectSize() / sizeof(Sb_Particle));
         uint32_t total_particles = 0;
         static vector<uint32_t> range_starts;
         range_starts.assign(emitter_count, 0);
         vector<uint32_t>& range_counts = s_particle_frame.range_counts;
         range_counts.assign(emitter_count, 0);
-        static vector<uint32_t> emit_counts;
+        vector<uint32_t>& emit_counts = s_particle_frame.emit_counts;
         emit_counts.assign(emitter_count, 0);
         bool volume_present = false;
         uint64_t requested_particles[2] = {};
-        uint32_t nonempty_emitters[2] = {};
+        uint32_t nonempty_emitters[2]   = {};
         for (uint32_t i = 0; i < emitter_count; ++i)
         {
             const uint32_t group = environmental(emitters[i]) ? 0u : 1u;
             requested_particles[group] += emitters[i]->GetMaxParticles();
             nonempty_emitters[group] += emitters[i]->GetMaxParticles() > 0 ? 1u : 0u;
         }
-        // Authored capacities can exceed the shared pool (two cars already do).
-        // Divide oversubscribed capacity by requested size, not current emission:
-        // idle smoke must not starve later effects, nor move slices when revs change.
-        // Nature gets its authored capacity, capped at half of the
-        // pool. The rest remains available for smoke, weather and vehicle debris.
         uint32_t budgets[2];
         budgets[0] = static_cast<uint32_t>(std::min<uint64_t>(requested_particles[0], buffer_capacity / 2u));
         budgets[1] = buffer_capacity - budgets[0];
         for (uint32_t i = 0; i < emitter_count; i++)
         {
-            range_starts[i] = total_particles;
-            const uint32_t group = environmental(emitters[i]) ? 0u : 1u;
-            const uint32_t budget = budgets[group];
+            range_starts[i]           = total_particles;
+            const uint32_t group      = environmental(emitters[i]) ? 0u : 1u;
+            const uint32_t budget     = budgets[group];
             const uint32_t guaranteed = std::min(nonempty_emitters[group], budget);
-            uint32_t requested = emitters[i]->GetMaxParticles();
-            uint32_t allocation = requested;
+            uint32_t requested        = emitters[i]->GetMaxParticles();
+            uint32_t allocation       = requested;
             if (requested_particles[group] > budget && requested > 0)
             {
                 allocation = budget >= nonempty_emitters[group] ? 1u + static_cast<uint32_t>(
@@ -1409,29 +1415,22 @@ namespace spartan
             return;
         }
 
-        // a spawn hitch can hand us a multi hundred millisecond frame, every other simulation in the
-        // engine clamps to 0.1 and the particle sim has to match or it integrates one huge step
-        //
-        // a paused game holds its particles where they are, like everything else it simulates, the air they
-        // ride is frozen with the cars that stir it and smoke left running would stream away from a statue
         const bool paused      = Engine::IsFlagSet(EngineMode::Paused);
         const float delta_time = paused ? 0.0f : std::clamp(Renderer::view().frame.delta_time, 0.0f, 0.1f);
 
-        // one params entry per emitter, the ring size and frame data are shared so every entry carries the same copy
         vector<Sb_EmitterParams>& emitter_params = s_particle_frame.emitter_params;
         emitter_params.assign(emitter_count, Sb_EmitterParams{});
         vector<float>& emitter_distance = s_particle_frame.emitter_distance;
         emitter_distance.assign(emitter_count, 0.0f);
-        math::Vector3 camera_position = math::Vector3::Zero;
-        if (Camera* camera = Renderer::GetViewCamera())
-        {
-            camera_position = camera->GetEntity()->GetPosition();
-        }
+        vector<ParticleEmitterSnapshot>& snapshots = s_particle_frame.emitter_snapshots;
+        snapshots.assign(emitter_count, ParticleEmitterSnapshot{});
+        Camera* view_camera           = Renderer::GetViewCamera();
+        math::Vector3 camera_position = view_camera ? view_camera->GetEntity()->GetPosition() : math::Vector3::Zero;
 
         for (uint32_t i = 0; i < emitter_count; i++)
         {
             ParticleSystem* emitter = emitters[i];
-            math::Vector3 position = emitter->GetEntity()->GetPosition();
+            math::Vector3 position  = emitter->GetEntity()->GetPosition();
             if (!paused)
             {
                 emitter->UpdateRuntime(position, delta_time);
@@ -1492,19 +1491,26 @@ namespace spartan
             params.leaf_material        = emitter->GetLeafMaterial();
             params.leaf_instance        = emitter->GetLeafInstance();
             params.seed_visible         = emitter->GetSeedVisible() ? 1u : 0u;
-            // decided by what the effect was authored as, a plume demoted to billboards below still rides the fluid
             params.fluid_tracer         = emitter->GetRenderMode() == ParticleRenderMode::Volumetric ? 1u : 0u;
             const uint64_t owner_id     = emitter->GetEntity()->GetObjectId();
             params.owner_id_low         = static_cast<uint32_t>(owner_id);
             params.owner_id_high        = static_cast<uint32_t>(owner_id >> 32u);
             static_assert(sizeof(Sb_EmitterParams) % 16 == 0);
+
+            ParticleEmitterSnapshot& snap = snapshots[i];
+            snap.has_live_particles       = emitter->HasLiveParticles();
+            snap.render_mode              = emitter->GetRenderMode();
+            snap.blend_mode               = emitter->GetBlendMode();
+            snap.texture                  = emitter->GetTexture();
+            snap.billboard_visible        = true;
+            if (view_camera)
+            {
+                const float margin = max(20.0f, emitter->GetEmissionRadius() * 2.0f + emitter->GetEndSize() * 4.0f + emitter->GetStartSpeed() * emitter->GetLifetime());
+                const Vector3 ext(margin, margin, margin);
+                snap.billboard_visible = view_camera->IsInViewFrustum(math::BoundingBox(position - ext, position + ext));
+            }
         }
 
-        // what the volumetric emitters pour into the smoke fluid this frame
-        vector<ParticleFluidSource> fluid_sources;
-
-        // Project active volumetric emitters (and active fluid box) to a tight screen-space UV rect
-        // so particle_volume_composite skips empty sky/road tiles instead of raymarching the full screen.
         math::Vector2 volume_uv_min(1.0f, 1.0f);
         math::Vector2 volume_uv_max(0.0f, 0.0f);
         bool volume_rect_full = IsSecondaryViewActive();
@@ -1515,41 +1521,31 @@ namespace spartan
                 volume_rect_full = true;
                 return;
             }
-            const math::Matrix& vp = cam->GetViewProjectionMatrix();
+            const math::Matrix& vp   = cam->GetViewProjectionMatrix();
             const math::Vector3 bmin = box.GetMin();
             const math::Vector3 bmax = box.GetMax();
             for (uint32_t c = 0; c < 8u; ++c)
             {
-                const math::Vector3 p(
-                    (c & 1u) ? bmax.x : bmin.x,
-                    (c & 2u) ? bmax.y : bmin.y,
-                    (c & 4u) ? bmax.z : bmin.z
-                );
+                const math::Vector3 p((c & 1u) ? bmax.x : bmin.x, (c & 2u) ? bmax.y : bmin.y, (c & 4u) ? bmax.z : bmin.z);
                 const math::Vector4 clip = math::Vector4(p.x, p.y, p.z, 1.0f) * vp;
                 if (clip.w <= 1e-3f)
                 {
-                    // Box crosses the camera near plane: conservatively composite full screen.
                     volume_rect_full = true;
                     return;
                 }
                 const float inv_w = 1.0f / clip.w;
-                const float u = clip.x * inv_w * 0.5f + 0.5f;
-                const float v = 0.5f - clip.y * inv_w * 0.5f;
-                volume_uv_min.x = std::min(volume_uv_min.x, u);
-                volume_uv_min.y = std::min(volume_uv_min.y, v);
-                volume_uv_max.x = std::max(volume_uv_max.x, u);
-                volume_uv_max.y = std::max(volume_uv_max.y, v);
+                const float u     = clip.x * inv_w * 0.5f + 0.5f;
+                const float v     = 0.5f - clip.y * inv_w * 0.5f;
+                volume_uv_min.x   = std::min(volume_uv_min.x, u);
+                volume_uv_min.y   = std::min(volume_uv_min.y, v);
+                volume_uv_max.x   = std::max(volume_uv_max.x, u);
+                volume_uv_max.y   = std::max(volume_uv_max.y, v);
             }
         };
 
-        // the volumetric path costs a clear, a scatter, a full grid resolve and a full resolution ray
-        // march every frame, and that cost is the same whether one emitter is smoking or forty are, a
-        // world full of cars hands us dozens of volumetric emitters and the pass then overruns the
-        // driver watchdog, so only the closest few live emitters keep it and the rest fall back to billboards
         {
-            const float volume_max_distance    = 64.0f; // must match volume_max_distance in particles_volumetric.hlsl
-            const uint32_t volumetric_budget   = 8;
-            Camera* view_camera                = Renderer::GetViewCamera();
+            const float volume_max_distance  = 64.0f;
+            const uint32_t volumetric_budget = 8;
 
             vector<uint32_t> candidates;
             candidates.reserve(emitter_count);
@@ -1557,14 +1553,12 @@ namespace spartan
             {
                 bool eligible =
                     range_counts[i] > 0 &&
-                    emitters[i]->GetRenderMode() == ParticleRenderMode::Volumetric &&
-                    emitters[i]->HasLiveParticles() &&
+                    snapshots[i].render_mode == ParticleRenderMode::Volumetric &&
+                    snapshots[i].has_live_particles &&
                     emitter_distance[i] < volume_max_distance;
 
                 if (eligible && view_camera)
                 {
-                    // Conservative plume bounding box so volumetric emitters behind or outside the frustum
-                    // do not pay for full-screen clear/splat/resolve/raymarch passes when no smoke is visible.
                     const float plume_radius = max(4.0f, emitters[i]->GetEmissionRadius() * 2.0f + emitters[i]->GetEndSize() * 3.0f + emitters[i]->GetVortexRadius() * 2.5f);
                     const Vector3 extents(plume_radius, plume_radius, plume_radius);
                     const math::BoundingBox plume_box(emitter_params[i].position - extents, emitter_params[i].position + extents);
@@ -1581,13 +1575,11 @@ namespace spartan
             {
                 return emitter_distance[a] < emitter_distance[b];
             });
-
             if (candidates.size() > volumetric_budget)
             {
                 candidates.resize(volumetric_budget);
             }
 
-            // demote everything that did not win a slot, the splat and the render loop both key off this
             for (uint32_t i = 0; i < emitter_count; i++)
             {
                 if (emitter_params[i].render_mode == static_cast<uint32_t>(ParticleRenderMode::Volumetric))
@@ -1606,34 +1598,18 @@ namespace spartan
 
             volume_present = !candidates.empty();
 
-            // every splatted particle scatters into a block of voxels with four atomics each, so a drifting
-            // car at six hundred particles per second per wheel alone runs into the billions, splat a fixed
-            // size subset and let it carry the missing density
-            //
-            // the depth extent is derived from the particle radius now rather than floored at a slice, so a
-            // puff covers about three slices instead of eleven and a splat costs well under half what it
-            // did, and the subset rotates each frame with the resolve accumulating the frames, so a larger
-            // budget buys coverage that compounds instead of just costing more
             const uint32_t splat_budget = 6000;
-
-            uint32_t live_estimate = 0;
+            uint32_t live_estimate      = 0;
             for (uint32_t index : candidates)
             {
                 live_estimate += emitters[index]->GetEstimatedLiveParticles();
             }
-
-            uint32_t splat_stride = 1;
-            if (live_estimate > splat_budget)
-            {
-                splat_stride = (live_estimate + splat_budget - 1) / splat_budget;
-            }
-
+            uint32_t splat_stride = live_estimate > splat_budget ? (live_estimate + splat_budget - 1) / splat_budget : 1;
             for (uint32_t index : candidates)
             {
                 emitter_params[index].volume_splat_stride = splat_stride;
             }
 
-            // the same emitters feed the fluid, as much smoke per second as their particles carry between them
             for (uint32_t index : candidates)
             {
                 const Sb_EmitterParams& params = emitter_params[index];
@@ -1641,10 +1617,6 @@ namespace spartan
                 {
                     continue;
                 }
-
-                // what one parcel holds averaged over its life, in the units the volume splat deposits, the
-                // peak density of a splat times the volume of its kernel, a parcel that entrains air grows
-                // and thins on the way and the powers below are that ramp integrated
                 const float alpha = max(params.start_color.a, 0.0f) * max(params.volume_density, 0.0f);
                 float parcel      = alpha * 0.69f * powf(max(params.start_size, 0.0f) * 0.5f, 3.0f);
                 if (params.end_size > params.start_size && params.start_size > 0.0f)
@@ -1652,9 +1624,6 @@ namespace spartan
                     const float size_mean = params.start_size + (params.end_size - params.start_size) * 0.6f;
                     parcel = alpha * 0.69f * 0.75f * powf(params.start_size, 0.65f) * powf(size_mean, 2.35f) * 0.125f;
                 }
-
-                // smoke comes out of the wedge behind the contact patch, not from under the middle of the tire,
-                // and a cell above the road, where there is air to put it in
                 const Vector3 direction(params.emission_direction.x, 0.0f, params.emission_direction.z);
                 ParticleFluidSource source;
                 source.id           = emitters[index]->GetEntity()->GetObjectId();
@@ -1662,21 +1631,96 @@ namespace spartan
                 source.velocity     = params.emission_direction * params.start_speed + params.emitter_velocity * params.velocity_inheritance;
                 source.radius       = params.radius;
                 source.density_rate = static_cast<float>(emit_counts[index]) / delta_time * parcel;
-                // Skip spinning up the 3D Navier-Stokes fluid grid for faint exhaust wisps;
-                // active tire smoke, burnouts, and dense plumes easily clear this threshold.
                 if (source.density_rate < 0.08f)
                 {
                     continue;
                 }
-                source.heat         = max(params.thermal_strength, 0.0f);
-                source.shade        = clamp(params.start_color.r * 0.2126f + params.start_color.g * 0.7152f + params.start_color.b * 0.0722f, 0.0f, 1.0f);
-                fluid_sources.push_back(source);
+                source.heat  = max(params.thermal_strength, 0.0f);
+                source.shade = clamp(params.start_color.r * 0.2126f + params.start_color.g * 0.7152f + params.start_color.b * 0.0722f, 0.0f, 1.0f);
+                s_particle_frame.fluid_sources.push_back(source);
             }
         }
 
-        // the depth buffer only ever knew about the front layer of what was on screen, so a particle
-        // behind geometry, off screen or behind the camera passed straight through the world, trace
-        // against the acceleration structure instead whenever one is available
+        s_particle_frame.has_work         = true;
+        s_particle_frame.volume_ready     = volume_shaders_ready;
+        s_particle_frame.volume_present   = volume_present;
+        s_particle_frame.volume_rect_full = volume_rect_full;
+        s_particle_frame.volume_uv_min    = volume_uv_min;
+        s_particle_frame.volume_uv_max    = volume_uv_max;
+        s_particle_frame.emitter_count    = emitter_count;
+        s_particle_frame.total_particles  = total_particles;
+        s_particle_frame.delta_time       = delta_time;
+    }
+
+    void Renderer::Pass_Particles_Simulate()
+    {
+        if (!s_particle_frame.prepared)
+        {
+            PrepareParticles();
+        }
+        s_particle_frame.prepared  = false;
+        s_particle_frame.simulated = true;
+        if (!s_particle_frame.has_work)
+        {
+            return;
+        }
+
+        RHI_Shader* shader_emit             = GetShader(Renderer_Shader::particle_emit_c);
+        RHI_Shader* shader_simulate         = GetShader(Renderer_Shader::particle_simulate_c);
+        RHI_Shader* shader_volume_clear     = GetShader(Renderer_Shader::particle_volume_clear_c);
+        RHI_Shader* shader_volume_splat     = GetShader(Renderer_Shader::particle_volume_splat_c);
+        RHI_Shader* shader_volume_resolve   = GetShader(Renderer_Shader::particle_volume_resolve_c);
+        RHI_Buffer* buf_a                   = GetBuffer(Renderer_Buffer::ParticleBufferA);
+        RHI_Buffer* buf_counter             = GetBuffer(Renderer_Buffer::ParticleCounter);
+        RHI_Buffer* buf_emitter             = GetBuffer(Renderer_Buffer::ParticleEmitter);
+        RHI_Buffer* buf_volume_density      = GetBuffer(Renderer_Buffer::ParticleVolumeDensity);
+        RHI_Buffer* buf_volume_color        = GetBuffer(Renderer_Buffer::ParticleVolumeColor);
+        RHI_Texture* tex_volume             = GetRenderTarget(Renderer_RenderTarget::particle_volume);
+        RHI_Texture* tex_volume_history     = GetRenderTarget(Renderer_RenderTarget::particle_volume_history);
+        const uint32_t emitter_count        = s_particle_frame.emitter_count;
+        const uint32_t total_particles      = s_particle_frame.total_particles;
+        const bool volume_shaders_ready     = s_particle_frame.volume_ready;
+        bool volume_present                 = s_particle_frame.volume_present;
+        bool volume_rect_full               = s_particle_frame.volume_rect_full;
+        math::Vector2 volume_uv_min         = s_particle_frame.volume_uv_min;
+        math::Vector2 volume_uv_max         = s_particle_frame.volume_uv_max;
+        const float delta_time              = s_particle_frame.delta_time;
+        auto& emitter_params                = s_particle_frame.emitter_params;
+        const auto& range_counts            = s_particle_frame.range_counts;
+        const auto& emit_counts             = s_particle_frame.emit_counts;
+        const auto& emitter_distance        = s_particle_frame.emitter_distance;
+        const auto& snapshots               = s_particle_frame.emitter_snapshots;
+        const auto& fluid_sources           = s_particle_frame.fluid_sources;
+
+        auto expand_volume_screen_rect_packet = [&](const math::BoundingBox& box)
+        {
+            if (volume_rect_full || !(m_frame_packet.valid ? m_frame_packet.has_camera : (Renderer::GetViewCamera() != nullptr)))
+            {
+                volume_rect_full = true;
+                return;
+            }
+            const math::Matrix& vp   = m_frame_packet.valid ? m_frame_packet.camera_view_projection : Renderer::GetViewCamera()->GetViewProjectionMatrix();
+            const math::Vector3 bmin = box.GetMin();
+            const math::Vector3 bmax = box.GetMax();
+            for (uint32_t c = 0; c < 8u; ++c)
+            {
+                const math::Vector3 p((c & 1u) ? bmax.x : bmin.x, (c & 2u) ? bmax.y : bmin.y, (c & 4u) ? bmax.z : bmin.z);
+                const math::Vector4 clip = math::Vector4(p.x, p.y, p.z, 1.0f) * vp;
+                if (clip.w <= 1e-3f)
+                {
+                    volume_rect_full = true;
+                    return;
+                }
+                const float inv_w = 1.0f / clip.w;
+                const float u     = clip.x * inv_w * 0.5f + 0.5f;
+                const float v     = 0.5f - clip.y * inv_w * 0.5f;
+                volume_uv_min.x   = std::min(volume_uv_min.x, u);
+                volume_uv_min.y   = std::min(volume_uv_min.y, v);
+                volume_uv_max.x   = std::max(volume_uv_max.x, u);
+                volume_uv_max.y   = std::max(volume_uv_max.y, v);
+            }
+        };
+
         RHI_AccelerationStructure* tlas_collision = nullptr;
         if (RHI_Device::Caps().ray_tracing)
         {
@@ -1691,9 +1735,7 @@ namespace spartan
 
         for (uint32_t i = 0; i < emitter_count; i++)
         {
-            // Persistent leaves need off-screen surface queries. Keep the existing
-            // depth collision path for smoke rather than adding six rays per puff.
-            const auto mode = emitters[i]->GetRenderMode();
+            const auto mode = snapshots[i].render_mode;
             emitter_params[i].collision_traced = tlas_collision && (mode == ParticleRenderMode::Leaf || mode == ParticleRenderMode::LeafLitter) ? 1u : 0u;
         }
 
@@ -1723,7 +1765,8 @@ namespace spartan
             bool fluid_visible = fluid_running;
             if (fluid_visible)
             {
-                if (Camera* view_camera = Renderer::GetViewCamera())
+                const bool has_cam = m_frame_packet.valid ? m_frame_packet.has_camera : (Renderer::GetViewCamera() != nullptr);
+                if (has_cam)
                 {
                     const Vector3 fluid_size(
                         static_cast<float>(renderer_particle_fluid_width)  * fluid.cell_size,
@@ -1731,10 +1774,12 @@ namespace spartan
                         static_cast<float>(renderer_particle_fluid_depth)  * fluid.cell_size
                     );
                     const math::BoundingBox fluid_box(fluid.origin, fluid.origin + fluid_size);
-                    fluid_visible = view_camera->IsInViewFrustum(fluid_box);
+                    fluid_visible = m_frame_packet.valid
+                        ? m_frame_packet.camera_frustum.IsVisible(fluid_box.GetCenter(), fluid_box.GetExtents(), true)
+                        : Renderer::GetViewCamera()->IsInViewFrustum(fluid_box);
                     if (fluid_visible)
                     {
-                        expand_volume_screen_rect(fluid_box, view_camera);
+                        expand_volume_screen_rect_packet(fluid_box);
                     }
                 }
                 else
@@ -1876,7 +1921,7 @@ namespace spartan
         };
 
         const uint32_t emitter_count                     = s_particle_frame.emitter_count;
-        const auto& emitters                             = s_particle_frame.emitters;
+        const auto& snapshots                            = s_particle_frame.emitter_snapshots;
         const auto& range_counts                         = s_particle_frame.range_counts;
         const auto& emitter_params                       = s_particle_frame.emitter_params;
         const auto& emitter_distance                     = s_particle_frame.emitter_distance;
@@ -1888,7 +1933,6 @@ namespace spartan
         // one draw per emitter so each can bind its own smoke texture and only its own range is drawn
         RHI_Texture* tex_white  = GetStandardTexture(Renderer_StandardTexture::White);
         RHI_Texture* tex_render = GetRenderTarget(Renderer_RenderTarget::frame_render);
-        Camera* billboard_cam   = Renderer::GetViewCamera();
         {
             RenderPass pass("particle_render");
             bool state_bound                   = false;
@@ -1899,7 +1943,7 @@ namespace spartan
             {
                 // Traffic cars retain their smoke emitters even when idle. Keep
                 // their buffer slices stable, but don't draw thousands of dead quads.
-                if (range_counts[i] == 0 || !emitters[i]->HasLiveParticles() || emitter_distance[i] > billboard_cull_distance)
+                if (range_counts[i] == 0 || !snapshots[i].has_live_particles || emitter_distance[i] > billboard_cull_distance)
                 {
                     continue;
                 }
@@ -1908,20 +1952,15 @@ namespace spartan
                 {
                     continue;
                 }
-                if (billboard_cam)
+                if (!snapshots[i].billboard_visible)
                 {
-                    const float margin = max(20.0f, emitters[i]->GetEmissionRadius() * 2.0f + emitters[i]->GetEndSize() * 4.0f + emitters[i]->GetStartSpeed() * emitters[i]->GetLifetime());
-                    const Vector3 ext(margin, margin, margin);
-                    if (!billboard_cam->IsInViewFrustum(math::BoundingBox(emitter_params[i].position - ext, emitter_params[i].position + ext)))
-                    {
-                        continue;
-                    }
+                    continue;
                 }
 
-                RHI_Texture* tex_particle  = emitters[i]->GetTexture();
+                RHI_Texture* tex_particle  = snapshots[i].texture;
                 bool has_texture           = tex_particle != nullptr;
                 RHI_Texture* bound_texture = has_texture ? tex_particle : tex_white;
-                RHI_BlendMode blend        = to_blend_mode(emitters[i]->GetBlendMode());
+                RHI_BlendMode blend        = to_blend_mode(snapshots[i].blend_mode);
 
                 if (!state_bound)
                 {

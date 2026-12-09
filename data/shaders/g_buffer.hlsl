@@ -2142,7 +2142,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         if (material.anisotropic > 0.5f)
         {
             const float strand_v = saturate(vertex.uv_misc.y);
-            occlusion           *= lerp(0.26f, 1.0f, smoothstep(0.0f, 0.56f, strand_v));
+            occlusion           *= lerp(0.66f, 1.0f, smoothstep(0.0f, 0.45f, strand_v));
             hair_tangent_code    = gbuffer_pack_hair_tangent(normal, strand_tangent_world);
         }
     }

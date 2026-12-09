@@ -132,6 +132,7 @@ namespace spartan
             uint8_t  melanin_col  = 0;
             uint8_t  is_flyaway   = 0;
             uint8_t  is_sideburn  = 0;
+            uint8_t  is_fade      = 0;
         };
 
         struct BrowStrand
@@ -144,7 +145,8 @@ namespace spartan
             float w_outer_l   = 0.0f;
             float w_outer_r   = 0.0f;
             float side_sign   = 0.0f;
-            uint8_t melanin_col = 0;
+            uint8_t melanin_col  = 0;
+            uint8_t is_perimeter = 0;
         };
 
         struct HeadColliderSphere
@@ -234,6 +236,7 @@ namespace spartan
         // Dedicated lean GPU ribbon mesh for individual 3D eyebrows (0.00ms when expression steady!)
         std::shared_ptr<Mesh>        m_brow_mesh;
         std::shared_ptr<Material>    m_brow_material;
+        std::shared_ptr<RHI_Texture> m_brow_texture;
         Entity*                      m_brow_entity          = nullptr;
         Render*                      m_brow_render          = nullptr;
         uint32_t                     m_brow_vertex_offset   = 0;

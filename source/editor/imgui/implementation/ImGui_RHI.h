@@ -782,6 +782,835 @@ namespace ImGui::RHI
         }
     }
 
+    struct MainWindowSnapshotCmd
+    {
+        uint32_t list_index   = 0;
+        uint32_t elem_count   = 0;
+        uint32_t idx_offset   = 0;
+        uint32_t vtx_offset   = 0;
+        ImVec4   clip_rect    = ImVec4(0, 0, 0, 0);
+        ImTextureID tex_id    = 0;
+    };
+
+    struct MainWindowSnapshot
+    {
+        bool valid                      = false;
+        bool clear                      = true;
+        bool has_user_callbacks         = false;
+        uint32_t cmd_lists_count        = 0;
+        uint32_t total_vtx_count        = 0;
+        uint32_t total_idx_count        = 0;
+        ImVec2 display_pos              = ImVec2(0, 0);
+        ImVec2 display_size             = ImVec2(0, 0);
+        ImVec2 framebuffer_scale        = ImVec2(1, 1);
+        RHI_Buffer* vertex_buffer       = nullptr;
+        RHI_Buffer* index_buffer        = nullptr;
+        RHI_Texture* glass_target       = nullptr;
+        RHI_Texture* font_texture       = nullptr;
+        bool frame_rect_found           = false;
+        ImVec2 frame_rect_min           = ImVec2(FLT_MAX, FLT_MAX);
+        ImVec2 frame_rect_max           = ImVec2(-FLT_MAX, -FLT_MAX);
+        uint64_t preview_id             = 0;
+        uint32_t preview_mip            = 0;
+        uint32_t preview_layer          = 0;
+        uint32_t preview_flags          = 0;
+        vector<GlassSegment> glass_segments;
+        vector<MainWindowSnapshotCmd> cmds;
+    };
+
+    inline MainWindowSnapshot g_main_window_snapshot;
+
+    // snapshots imgui draw commands, glass layout, textures and vertex/index buffers on the main thread
+    // so the dedicated render thread can execute ui drawing with zero GImGui access
+    inline bool prepare_main_window(ImDrawData* draw_data, const bool clear = true)
+    {
+        g_main_window_snapshot.valid              = false;
+        g_main_window_snapshot.has_user_callbacks = false;
+        g_main_window_snapshot.cmds.clear();
+        g_main_window_snapshot.glass_segments.clear();
+
+        if (!draw_data || Renderer::GetFrameNumber() < 2)
+        {
+            return false;
+        }
+
+        ViewportRhiResources* rhi_resources = &g_viewport_data;
+        RHI_SwapChain* swapchain            = RHI_Device::GetSwapChain();
+        if (!swapchain)
+        {
+            return false;
+        }
+
+        // detect custom user callbacks; those require synchronous execution on the main thread
+        for (int i = 0; i < draw_data->CmdListsCount; i++)
+        {
+            const ImDrawList* list = draw_data->CmdLists[i];
+            for (int c = 0; c < list->CmdBuffer.Size; c++)
+            {
+                const ImDrawCmd& pcmd = list->CmdBuffer[c];
+                if (pcmd.UserCallback != nullptr && pcmd.UserCallback != GetPlatformIO().DrawCallback_ResetRenderState)
+                {
+                    g_main_window_snapshot.has_user_callbacks = true;
+                    return false;
+                }
+            }
+        }
+
+        // honor texture create/update/destroy requests from imgui before render thread takes over
+        if (draw_data->Textures != nullptr)
+        {
+            for (ImTextureData* tex : *draw_data->Textures)
+            {
+                if (tex->Status != ImTextureStatus_OK)
+                {
+                    update_texture(tex);
+                }
+            }
+        }
+
+        uint32_t buffer_index       = rhi_resources->buffer_index;
+        rhi_resources->buffer_index = (rhi_resources->buffer_index + 1) % buffer_count;
+        RHI_Buffer* vertex_buffer   = rhi_resources->vertex_buffers[buffer_index].get();
+        RHI_Buffer* index_buffer    = rhi_resources->index_buffers[buffer_index].get();
+
+        static vector<GlassList> glass_lists;
+        static vector<ImGuiWindow*> list_windows;
+        static vector<ImGuiDockNode*> glass_nodes;
+        static vector<GlassPane> window_panes;
+        static vector<ImRect> node_rects;
+        static vector<ImU32> glass_fills;
+        glass_lists.assign(draw_data->CmdListsCount, GlassList());
+        list_windows.assign(draw_data->CmdListsCount, nullptr);
+        glass_fills.clear();
+        vector<GlassSegment>& glass_segments = g_main_window_snapshot.glass_segments;
+
+        RHI_Texture* glass_target = nullptr;
+        if (cvar_editor_glass.GetValue())
+        {
+            for (int i = 0; i < draw_data->CmdListsCount; i++)
+            {
+                for (ImGuiWindow* window : GImGui->Windows)
+                {
+                    if (window->DrawList == draw_data->CmdLists[i])
+                    {
+                        list_windows[i] = window;
+                        break;
+                    }
+                }
+            }
+
+            bool any_glass = false;
+            for (int i = 0; i < draw_data->CmdListsCount && !any_glass; i++)
+            {
+                const ImGuiWindow* window = list_windows[i];
+                any_glass = window && (is_glass_window(window, draw_data->OwnerViewport) || (cvar_editor_glass_panels.GetValue() && window->DockNodeAsHost) || has_glass_panes(window));
+            }
+
+            glass_target = any_glass ? glass_get_target(swapchain) : nullptr;
+        }
+
+        RHI_Texture* frame_output = Renderer::GetRenderTarget(Renderer_RenderTarget::frame_output);
+        if (glass_target)
+        {
+            spartan::ScopedTimeBlock block("ui_glass_layout");
+            if (!g_glass_draw_list)
+            {
+                g_glass_draw_list = IM_NEW(ImDrawList)(GetDrawListSharedData());
+            }
+            g_glass_draw_list->_ResetForNewFrame();
+            g_glass_draw_list->PushClipRectFullScreen();
+            ImDrawList* draw_list = g_glass_draw_list;
+
+            const ImTextureRef backdrop_ref(reinterpret_cast<ImTextureID>(g_glass_backdrop[0].get()));
+            const ImRect display(draw_data->DisplayPos.x, draw_data->DisplayPos.y, draw_data->DisplayPos.x + draw_data->DisplaySize.x, draw_data->DisplayPos.y + draw_data->DisplaySize.y);
+            const float scale         = GetStyle()._MainScale > 0.0f ? GetStyle()._MainScale : 1.0f;
+            const float panel_opacity = std::clamp(cvar_editor_glass_panel_opacity.GetValue(), 0.0f, 1.0f);
+            const float float_opacity = std::clamp(cvar_editor_glass_opacity.GetValue(), 0.0f, 1.0f);
+
+            ImRect frame_rect;
+            ImRect frame_uv;
+            const bool frame_found = frame_output && frame_output->GetRhiResource() && glass_find_frame(draw_data, frame_output->GetObjectId(), frame_rect, frame_uv);
+
+            auto backdrop_uv = [&](const ImVec2& position)
+            {
+                return ImVec2((position.x - display.Min.x) / display.GetWidth(), (position.y - display.Min.y) / display.GetHeight());
+            };
+
+            for (int i = 0; i < draw_data->CmdListsCount; i++)
+            {
+                ImGuiWindow* window = list_windows[i];
+                if (!window)
+                {
+                    continue;
+                }
+
+                const uint32_t list = static_cast<uint32_t>(i);
+                if (window->DockIsActive && window->DockNode && glass_lists[i].thin == GlassThin::None && cvar_editor_glass_panels.GetValue())
+                {
+                    glass_lists[i].thin       = GlassThin::Leading;
+                    glass_lists[i].opacity    = panel_opacity;
+                    glass_lists[i].background = window->DockNode->LastBgColor;
+                }
+
+                glass_nodes.clear();
+                if (cvar_editor_glass_panels.GetValue() && window->DockNodeAsHost)
+                {
+                    for (ImGuiWindow* docked : GImGui->Windows)
+                    {
+                        ImGuiDockNode* node = docked->DockNode;
+                        if (!docked->DockIsActive || !node || node->HostWindow != window || !node->IsVisible || node->Size.x <= 0.0f || node->Size.y <= 0.0f)
+                        {
+                            continue;
+                        }
+                        if (std::find(glass_nodes.begin(), glass_nodes.end(), node) == glass_nodes.end())
+                        {
+                            glass_nodes.push_back(node);
+                        }
+                    }
+                }
+
+                const bool is_floating_host = (window->Flags & ImGuiWindowFlags_DockNodeHost) && !(window->Flags & ImGuiWindowFlags_ChildWindow);
+                const bool is_glass         = is_glass_window(window, draw_data->OwnerViewport);
+
+                window_panes.clear();
+                if (!is_glass && glass_nodes.empty())
+                {
+                    for (const GlassPane& pane : g_glass_panes)
+                    {
+                        if (pane.window == window)
+                        {
+                            window_panes.push_back(pane);
+                        }
+                    }
+                }
+
+                const bool is_floating = is_glass || (is_floating_host && !glass_nodes.empty()) || !window_panes.empty();
+                if (!is_floating && glass_nodes.empty())
+                {
+                    continue;
+                }
+
+                const bool is_dock_root = !is_floating;
+                const bool is_window    = glass_nodes.empty() && window_panes.empty();
+
+                ImRect panes_bounds;
+                panes_bounds.Min = ImVec2(FLT_MAX, FLT_MAX);
+                panes_bounds.Max = ImVec2(-FLT_MAX, -FLT_MAX);
+                if (is_window)
+                {
+                    panes_bounds = window->Rect();
+                }
+                else
+                {
+                    for (const ImGuiDockNode* node : glass_nodes)
+                    {
+                        panes_bounds.Add(node_rect(node));
+                    }
+                    for (const GlassPane& pane : window_panes)
+                    {
+                        panes_bounds.Add(pane.rect);
+                    }
+                }
+
+                uint32_t index_start = static_cast<uint32_t>(draw_list->IdxBuffer.Size);
+                if (is_dock_root && frame_found)
+                {
+                    // a 3x3 grid around the viewport, each side cell shows the strip of the viewport along that edge, same size and the right way round
+                    const ImVec2 uv_per_pixel = ImVec2(frame_uv.GetWidth() / frame_rect.GetWidth(), frame_uv.GetHeight() / frame_rect.GetHeight());
+                    const float xs[4]   = { display.Min.x, ImClamp(frame_rect.Min.x, display.Min.x, display.Max.x), ImClamp(frame_rect.Max.x, display.Min.x, display.Max.x), display.Max.x };
+                    const float ys[4]   = { display.Min.y, ImClamp(frame_rect.Min.y, display.Min.y, display.Max.y), ImClamp(frame_rect.Max.y, display.Min.y, display.Max.y), display.Max.y };
+                    const float us[3][2] =
+                    {
+                        { frame_uv.Min.x, frame_uv.Min.x + (xs[1] - xs[0]) * uv_per_pixel.x },
+                        { frame_uv.Min.x, frame_uv.Max.x },
+                        { frame_uv.Max.x - (xs[3] - xs[2]) * uv_per_pixel.x, frame_uv.Max.x }
+                    };
+                    const float vs[3][2] =
+                    {
+                        { frame_uv.Min.y, frame_uv.Min.y + (ys[1] - ys[0]) * uv_per_pixel.y },
+                        { frame_uv.Min.y, frame_uv.Max.y },
+                        { frame_uv.Max.y - (ys[3] - ys[2]) * uv_per_pixel.y, frame_uv.Max.y }
+                    };
+                    for (int row = 0; row < 3; row++)
+                    {
+                        for (int column = 0; column < 3; column++)
+                        {
+                            if (xs[column + 1] - xs[column] < 1.0f || ys[row + 1] - ys[row] < 1.0f)
+                            {
+                                continue;
+                            }
+
+                            draw_list->PrimReserve(6, 4);
+                            draw_list->PrimRectUV(ImVec2(xs[column], ys[row]), ImVec2(xs[column + 1], ys[row + 1]), ImVec2(us[column][0], vs[row][0]), ImVec2(us[column][1], vs[row][1]), IM_COL32_WHITE);
+                        }
+                    }
+                    glass_push_segment(glass_segments, list, false, GlassStep::Ambient, index_start, display);
+                }
+
+                index_start = static_cast<uint32_t>(draw_list->IdxBuffer.Size);
+                glass_push_segment(glass_segments, list, false, GlassStep::Capture, index_start, panes_bounds);
+
+                // the gutters between panels show the scene dimmed down to near black
+                index_start = static_cast<uint32_t>(draw_list->IdxBuffer.Size);
+                if (is_dock_root)
+                {
+                    node_rects.clear();
+                    for (const ImGuiDockNode* node : glass_nodes)
+                    {
+                        node_rects.push_back(node_rect(node));
+                    }
+
+                    ImVec4 veil = GetStyleColorVec4(ImGuiCol_DockingEmptyBg);
+                    veil.w      = 0.86f;
+                    glass_add_rect_around(draw_list, display, node_rects, ColorConvertFloat4ToU32(veil));
+                }
+                if (is_floating && window_panes.empty())
+                {
+                    glass_add_shadow(draw_list, window->Rect(), window->WindowRounding, scale);
+                }
+                ImRect shadow_bounds = window->Rect();
+                shadow_bounds.Expand(32.0f * scale);
+                glass_push_segment(glass_segments, list, false, GlassStep::Plain, index_start, is_dock_root ? display : shadow_bounds);
+
+                index_start = static_cast<uint32_t>(draw_list->IdxBuffer.Size);
+                if (is_window)
+                {
+                    draw_list->AddImageRounded(backdrop_ref, window->Rect().Min, window->Rect().Max, backdrop_uv(window->Rect().Min), backdrop_uv(window->Rect().Max), IM_COL32_WHITE, window->WindowRounding, ImDrawFlags_RoundCornersAll);
+                }
+                for (const ImGuiDockNode* node : glass_nodes)
+                {
+                    const ImRect rect = node_rect(node);
+                    draw_list->AddImage(backdrop_ref, rect.Min, rect.Max, backdrop_uv(rect.Min), backdrop_uv(rect.Max));
+                }
+                for (const GlassPane& pane : window_panes)
+                {
+                    draw_list->AddImageRounded(backdrop_ref, pane.rect.Min, pane.rect.Max, backdrop_uv(pane.rect.Min), backdrop_uv(pane.rect.Max), IM_COL32_WHITE, pane.rounding, ImDrawFlags_RoundCornersAll);
+                }
+                glass_push_segment(glass_segments, list, false, GlassStep::Backdrop, index_start, panes_bounds);
+
+                index_start = static_cast<uint32_t>(draw_list->IdxBuffer.Size);
+                if (is_window)
+                {
+                    glass_add_sheen(draw_list, window->Rect(), window->WindowRounding, 0.07f);
+                }
+                for (const ImGuiDockNode* node : glass_nodes)
+                {
+                    glass_add_sheen(draw_list, node_rect(node), 0.0f, 0.045f);
+                }
+                for (const GlassPane& pane : window_panes)
+                {
+                    glass_add_sheen(draw_list, pane.rect, pane.rounding, 0.07f);
+                }
+                glass_push_segment(glass_segments, list, false, GlassStep::Plain, index_start, panes_bounds);
+
+                index_start = static_cast<uint32_t>(draw_list->IdxBuffer.Size);
+                if (is_window)
+                {
+                    glass_add_rim(draw_list, window->Rect(), window->WindowRounding, scale, 0.26f, 0.06f, true);
+                }
+                for (const ImGuiDockNode* node : glass_nodes)
+                {
+                    glass_add_rim(draw_list, node_rect(node), 0.0f, scale, 0.11f, 0.025f, false);
+                }
+                glass_push_segment(glass_segments, list, true, GlassStep::Plain, index_start, panes_bounds);
+
+                GlassList& glass_list = glass_lists[i];
+                if (!window_panes.empty())
+                {
+                    continue;
+                }
+
+                if (glass_nodes.empty())
+                {
+                    glass_list.thin       = GlassThin::Leading;
+                    glass_list.opacity    = float_opacity;
+                    glass_list.background = 0;
+                }
+                else
+                {
+                    glass_list.thin       = GlassThin::Host;
+                    glass_list.opacity    = panel_opacity;
+                    glass_list.fill_begin = static_cast<uint32_t>(glass_fills.size());
+                    for (const ImGuiDockNode* node : glass_nodes)
+                    {
+                        glass_fills.push_back(node->LastBgColor);
+                    }
+                    glass_fills.push_back(GetColorU32(ImGuiCol_TabSelected));
+                    glass_fills.push_back(GetColorU32(ImGuiCol_TabDimmedSelected));
+                    glass_list.fill_end = static_cast<uint32_t>(glass_fills.size());
+                }
+            }
+
+            if (glass_segments.empty())
+            {
+                glass_target = nullptr;
+            }
+        }
+
+        const uint32_t glass_vertex_count = glass_target ? static_cast<uint32_t>(g_glass_draw_list->VtxBuffer.Size) : 0;
+        const uint32_t glass_index_count  = glass_target ? static_cast<uint32_t>(g_glass_draw_list->IdxBuffer.Size) : 0;
+        const uint32_t vertex_count       = static_cast<uint32_t>(draw_data->TotalVtxCount) + glass_vertex_count;
+        const uint32_t index_count        = static_cast<uint32_t>(draw_data->TotalIdxCount) + glass_index_count;
+
+        {
+            spartan::ScopedTimeBlock block("ui_buffers");
+
+            if (vertex_buffer->GetElementCount() < vertex_count)
+            {
+                const uint32_t count                        = vertex_buffer->GetElementCount();
+                const uint32_t count_new                    = vertex_count + 15000;
+                rhi_resources->vertex_buffers[buffer_index] = make_unique<RHI_Buffer>(RHI_Buffer_Type::Vertex, sizeof(ImDrawVert), count_new, nullptr, true, vertex_buffer->GetObjectName().c_str());
+                vertex_buffer                               = rhi_resources->vertex_buffers[buffer_index].get();
+                if (count != 0)
+                {
+                    SP_LOG_INFO("Vertex buffer has been re-allocated to fit %d vertices", count_new);
+                }
+            }
+
+            if (index_buffer->GetElementCount() < index_count)
+            {
+                const uint32_t count                       = index_buffer->GetElementCount();
+                const uint32_t count_new                   = index_count + 30000;
+                rhi_resources->index_buffers[buffer_index] = make_unique<RHI_Buffer>(RHI_Buffer_Type::Index, sizeof(ImDrawIdx), count_new, nullptr, true, index_buffer->GetObjectName().c_str());
+                index_buffer                               = rhi_resources->index_buffers[buffer_index].get();
+                if (count != 0)
+                {
+                    SP_LOG_INFO("Index buffer has been re-allocated to fit %d indices", count_new);
+                }
+            }
+
+            ImDrawVert* vtx_dst = static_cast<ImDrawVert*>(vertex_buffer->GetMappedData());
+            ImDrawIdx*  idx_dst = static_cast<ImDrawIdx*>(index_buffer->GetMappedData());
+            if (vtx_dst && idx_dst)
+            {
+                FrameFills frame_fills;
+                if (glass_target)
+                {
+                    frame_fills.resolve();
+                }
+
+                for (auto i = 0; i < draw_data->CmdListsCount; i++)
+                {
+                    const ImDrawList* imgui_cmd_list = draw_data->CmdLists[i];
+                    memcpy(vtx_dst, imgui_cmd_list->VtxBuffer.Data, imgui_cmd_list->VtxBuffer.Size * sizeof(ImDrawVert));
+                    memcpy(idx_dst, imgui_cmd_list->IdxBuffer.Data, imgui_cmd_list->IdxBuffer.Size * sizeof(ImDrawIdx));
+
+                    if (glass_target)
+                    {
+                        const GlassList& glass_list = glass_lists[i];
+                        if (glass_list.thin == GlassThin::Leading)
+                        {
+                            thin_window_background(imgui_cmd_list->VtxBuffer.Data, vtx_dst, imgui_cmd_list->VtxBuffer.Size, glass_list.opacity, glass_list.background, frame_fills);
+                        }
+                        else if (glass_list.thin == GlassThin::Host)
+                        {
+                            thin_dock_host(imgui_cmd_list->VtxBuffer.Data, vtx_dst, imgui_cmd_list->VtxBuffer.Size, glass_list.opacity, glass_fills.data() + glass_list.fill_begin, glass_list.fill_end - glass_list.fill_begin, frame_fills);
+                        }
+                    }
+
+                    vtx_dst += imgui_cmd_list->VtxBuffer.Size;
+                    idx_dst += imgui_cmd_list->IdxBuffer.Size;
+                }
+
+                if (glass_target)
+                {
+                    memcpy(vtx_dst, g_glass_draw_list->VtxBuffer.Data, glass_vertex_count * sizeof(ImDrawVert));
+                    memcpy(idx_dst, g_glass_draw_list->IdxBuffer.Data, glass_index_count * sizeof(ImDrawIdx));
+                }
+            }
+        }
+
+        // flatten draw commands + precompute 3D viewport frame_rect on main thread while ImDrawList vertices are live
+        const uint64_t frame_output_id = frame_output ? frame_output->GetObjectId() : 0;
+        bool frame_rect_found          = false;
+        ImVec2 frame_rect_min          = ImVec2(FLT_MAX, FLT_MAX);
+        ImVec2 frame_rect_max          = ImVec2(-FLT_MAX, -FLT_MAX);
+        uint32_t global_vtx_offset     = 0;
+        uint32_t global_idx_offset     = 0;
+
+        for (int i = 0; i < draw_data->CmdListsCount; i++)
+        {
+            const ImDrawList* cmd_list_imgui = draw_data->CmdLists[i];
+            for (int cmd_i = 0; cmd_i < cmd_list_imgui->CmdBuffer.Size; cmd_i++)
+            {
+                const ImDrawCmd& pcmd = cmd_list_imgui->CmdBuffer[cmd_i];
+                if (pcmd.UserCallback != nullptr)
+                {
+                    continue;
+                }
+
+                spartan::RHI_Texture* texture_cmd = reinterpret_cast<spartan::RHI_Texture*>(pcmd.GetTexID());
+                const bool is_frame_cmd           = texture_cmd && texture_cmd->GetRhiResource() && texture_cmd->GetObjectId() == frame_output_id;
+                if (is_frame_cmd)
+                {
+                    for (uint32_t k = 0; k < pcmd.ElemCount; k++)
+                    {
+                        const ImDrawVert& vertex = cmd_list_imgui->VtxBuffer[cmd_list_imgui->IdxBuffer[pcmd.IdxOffset + k] + pcmd.VtxOffset];
+                        frame_rect_min.x         = min(frame_rect_min.x, max(vertex.pos.x, pcmd.ClipRect.x));
+                        frame_rect_min.y         = min(frame_rect_min.y, max(vertex.pos.y, pcmd.ClipRect.y));
+                        frame_rect_max.x         = max(frame_rect_max.x, min(vertex.pos.x, pcmd.ClipRect.z));
+                        frame_rect_max.y         = max(frame_rect_max.y, min(vertex.pos.y, pcmd.ClipRect.w));
+                    }
+                    frame_rect_found = true;
+                }
+
+                MainWindowSnapshotCmd cmd;
+                cmd.list_index = static_cast<uint32_t>(i);
+                cmd.elem_count = pcmd.ElemCount;
+                cmd.idx_offset = pcmd.IdxOffset + global_idx_offset;
+                cmd.vtx_offset = pcmd.VtxOffset + global_vtx_offset;
+                cmd.clip_rect  = pcmd.ClipRect;
+                cmd.tex_id     = pcmd.GetTexID();
+                g_main_window_snapshot.cmds.push_back(cmd);
+            }
+
+            global_idx_offset += static_cast<uint32_t>(cmd_list_imgui->IdxBuffer.Size);
+            global_vtx_offset += static_cast<uint32_t>(cmd_list_imgui->VtxBuffer.Size);
+        }
+
+        const auto& preview                     = spartan::gui::GetTexturePreview();
+        g_main_window_snapshot.valid            = true;
+        g_main_window_snapshot.clear            = clear;
+        g_main_window_snapshot.cmd_lists_count  = static_cast<uint32_t>(draw_data->CmdListsCount);
+        g_main_window_snapshot.total_vtx_count  = static_cast<uint32_t>(draw_data->TotalVtxCount);
+        g_main_window_snapshot.total_idx_count  = static_cast<uint32_t>(draw_data->TotalIdxCount);
+        g_main_window_snapshot.display_pos      = draw_data->DisplayPos;
+        g_main_window_snapshot.display_size     = draw_data->DisplaySize;
+        g_main_window_snapshot.framebuffer_scale = draw_data->FramebufferScale;
+        g_main_window_snapshot.vertex_buffer    = vertex_buffer;
+        g_main_window_snapshot.index_buffer     = index_buffer;
+        g_main_window_snapshot.glass_target     = glass_target;
+        g_main_window_snapshot.font_texture     = reinterpret_cast<RHI_Texture*>(GetIO().Fonts->TexRef.GetTexID());
+        g_main_window_snapshot.frame_rect_found = frame_rect_found;
+        g_main_window_snapshot.frame_rect_min   = frame_rect_min;
+        g_main_window_snapshot.frame_rect_max   = frame_rect_max;
+        g_main_window_snapshot.preview_id       = preview.id;
+        g_main_window_snapshot.preview_mip      = preview.mip;
+        g_main_window_snapshot.preview_layer    = preview.layer;
+        g_main_window_snapshot.preview_flags    = preview.flags;
+
+        return true;
+    }
+
+    // executes the previously snapshotted main-window ui on the render thread (zero GImGui access)
+    inline bool execute_main_window()
+    {
+        const MainWindowSnapshot& snap = g_main_window_snapshot;
+        if (!snap.valid || Renderer::GetFrameNumber() < 2)
+        {
+            return false;
+        }
+
+        ViewportRhiResources* rhi_resources = &g_viewport_data;
+        RHI_SwapChain* swapchain            = RHI_Device::GetSwapChain();
+        if (!swapchain || !swapchain->IsImageAcquired())
+        {
+            return false;
+        }
+
+        RHI_Device::Bind(RHI_Frame_List::Graphics);
+        if (!RHI_Device::IsRecording())
+        {
+            return false;
+        }
+
+        RHI_Texture* frame_output = Renderer::GetRenderTarget(Renderer_RenderTarget::frame_output);
+        const uint64_t frame_output_id = frame_output ? frame_output->GetObjectId() : 0;
+
+        auto setup_render_state = [&](RHI_Texture* target_texture, const Color& clear_color)
+        {
+            RHI_Device::Bind(RHI_Frame_List::Graphics);
+            RHI_CommandList::SetPassName("imgui");
+            RHI_CommandList::SetUseStandardResources(false);
+            RHI_CommandList::SetShaders(g_shader_vertex.get(), g_shader_pixel.get());
+            RHI_CommandList::SetRasterizer(RHI_RasterizerMode::Solid);
+            RHI_CommandList::SetBlend(RHI_BlendMode::Ui);
+            RHI_CommandList::SetDepth(RHI_DepthMode::Off);
+            if (target_texture)
+            {
+                RHI_CommandList::SetColorTarget(target_texture, clear_color);
+            }
+            else
+            {
+                RHI_CommandList::SetSwapChain(swapchain, clear_color);
+            }
+            RHI_CommandList::SetConstantBuffer(static_cast<uint32_t>(Renderer_BindingsCb::frame), Renderer::GetBuffer(Renderer_Buffer::ConstantFrame));
+            RHI_CommandList::SetBufferVertex(snap.vertex_buffer);
+            RHI_CommandList::SetBufferIndex(snap.index_buffer);
+            RHI_CommandList::SetCullMode(RHI_CullMode::None);
+        };
+
+        auto draw_pass = [&](const char* name, const bool gpu_timing, const bool sdr_capture, const bool frame_only, RHI_Texture* target_texture, const Color& initial_clear, RHI_Texture* glass)
+        {
+            RHI_CommandList::BeginPass(name, gpu_timing);
+            setup_render_state(target_texture, initial_clear);
+
+            const float L = snap.display_pos.x;
+            const float R = snap.display_pos.x + snap.display_size.x;
+            const float T = snap.display_pos.y;
+            const float B = snap.display_pos.y + snap.display_size.y;
+            Matrix projection
+            (
+                2.0f / (R - L), 0.0f, 0.0f, (R + L) / (L - R),
+                0.0f, 2.0f / (T - B), 0.0f, (T + B) / (B - T),
+                0.0f, 0.0f, 0.5f, 0.5f,
+                0.0f, 0.0f, 0.0f, 1.0f
+            );
+            const uint32_t draw_index = Renderer::WriteDrawData(projection, Matrix::Identity, 0, 0, nullptr, true);
+            rhi_resources->push_constant_buffer_pass.draw_index = draw_index;
+            RHI_CommandList::PushConstants(0, sizeof(Pcb_Pass), &rhi_resources->push_constant_buffer_pass);
+
+            RHI_Texture* frame_sdr     = sdr_capture ? Renderer::GetScreenshotSdrFrame() : nullptr;
+            bool complete              = draw_index != numeric_limits<uint32_t>::max();
+            uint32_t draws_recorded    = 0;
+            RHI_Texture* texture_last  = nullptr;
+            uint32_t flags_last        = 0;
+            float mip_level_last       = 0.0f;
+            float array_level_last     = 0.0f;
+            bool state_valid           = false;
+
+            bool glass_captured        = false;
+            ImRect glass_dirty(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+            const float glass_reach    = std::clamp(cvar_editor_glass_blur.GetValue(), 1.0f, 32.0f) * 16.0f;
+            size_t glass_cursor        = 0;
+            const auto& glass_segments = snap.glass_segments;
+
+            auto draw_glass = [&](const GlassSegment& segment)
+            {
+                if (segment.step == GlassStep::Capture)
+                {
+                    ImRect reach = segment.bounds;
+                    reach.Expand(glass_reach);
+                    const bool is_dirty = glass_dirty.Min.x <= glass_dirty.Max.x && glass_dirty.Overlaps(reach);
+                    if (glass_captured && !is_dirty)
+                    {
+                        return;
+                    }
+
+                    RHI_CommandList::EndPass();
+                    glass_capture_backdrop(glass, gpu_timing);
+                    RHI_CommandList::BeginPass(name, gpu_timing);
+                    RHI_CommandList::RestoreAfterExternalPass();
+                    setup_render_state(target_texture, rhi_color_load);
+                    glass_captured = true;
+                    glass_dirty    = ImRect(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+                    state_valid    = false;
+                    return;
+                }
+
+                RHI_Texture* texture = snap.font_texture;
+                uint32_t flags       = sdr_capture ? (1u << 11) : 0u;
+                if (segment.step == GlassStep::Backdrop)
+                {
+                    texture = g_glass_backdrop[0].get();
+                    flags   = glass_flag | (sdr_capture ? (1u << 11) : (1u << 10));
+                }
+                else if (segment.step == GlassStep::Ambient)
+                {
+                    texture = frame_sdr ? frame_sdr : frame_output;
+                    flags   = (frame_sdr ? 0u : (1u << 10)) | (sdr_capture ? (1u << 11) : (cvar_dithering.GetValueAs<bool>() ? (1u << 13) : 0u));
+                }
+                if (!texture)
+                {
+                    texture = g_font_atlas.get();
+                }
+
+                math::Rectangle rectangle;
+                rectangle.width  = snap.display_size.x * snap.framebuffer_scale.x;
+                rectangle.height = snap.display_size.y * snap.framebuffer_scale.y;
+                RHI_CommandList::SetScissorRectangle(rectangle);
+                RHI_CommandList::SetTexture(static_cast<uint32_t>(Renderer_BindingsSrv::tex), texture);
+                rhi_resources->push_constant_buffer_pass.set(pass_imgui::flags, flags);
+                rhi_resources->push_constant_buffer_pass.set(pass_imgui::mip_level, 0.0f);
+                rhi_resources->push_constant_buffer_pass.set(pass_imgui::array_level, 0.0f);
+                RHI_CommandList::PushConstants(0, sizeof(Pcb_Pass), &rhi_resources->push_constant_buffer_pass);
+                RHI_CommandList::DrawIndexed(segment.index_count, snap.total_idx_count + segment.index_offset, snap.total_vtx_count);
+                complete = complete && (!sdr_capture || RHI_CommandList::IsPipelineReady());
+                glass_dirty.Add(segment.bounds);
+                state_valid = false;
+            };
+
+            size_t cmd_cursor = 0;
+            for (uint32_t i = 0; i < snap.cmd_lists_count; i++)
+            {
+                const bool draw_glass_steps = glass && draw_index != numeric_limits<uint32_t>::max();
+                while (glass_cursor < glass_segments.size() && glass_segments[glass_cursor].list == i && !glass_segments[glass_cursor].after_list)
+                {
+                    if (draw_glass_steps)
+                    {
+                        draw_glass(glass_segments[glass_cursor]);
+                    }
+                    glass_cursor++;
+                }
+
+                while (cmd_cursor < snap.cmds.size() && snap.cmds[cmd_cursor].list_index == i)
+                {
+                    const MainWindowSnapshotCmd& pcmd = snap.cmds[cmd_cursor++];
+                    if (glass)
+                    {
+                        glass_dirty.Add(ImRect(pcmd.clip_rect.x, pcmd.clip_rect.y, pcmd.clip_rect.z, pcmd.clip_rect.w));
+                    }
+
+                    if (draw_index == numeric_limits<uint32_t>::max())
+                    {
+                        continue;
+                    }
+
+                    spartan::RHI_Texture* texture_cmd = reinterpret_cast<spartan::RHI_Texture*>(pcmd.tex_id);
+                    const bool is_frame_cmd           = texture_cmd && texture_cmd->GetRhiResource() && texture_cmd->GetObjectId() == frame_output_id;
+                    if (frame_only && (!is_frame_cmd || !RHI_FrameGeneration::GetScene()))
+                    {
+                        continue;
+                    }
+
+                    {
+                        math::Rectangle rectangle;
+                        rectangle.x      = (pcmd.clip_rect.x - snap.display_pos.x) * snap.framebuffer_scale.x;
+                        rectangle.y      = (pcmd.clip_rect.y - snap.display_pos.y) * snap.framebuffer_scale.y;
+                        rectangle.width  = (pcmd.clip_rect.z - pcmd.clip_rect.x) * snap.framebuffer_scale.x;
+                        rectangle.height = (pcmd.clip_rect.w - pcmd.clip_rect.y) * snap.framebuffer_scale.y;
+                        RHI_CommandList::SetScissorRectangle(rectangle);
+                    }
+
+                    {
+                        float mip_level            = 0.0f;
+                        float array_level          = 0.0f;
+                        bool is_texture_visualised = false;
+                        bool is_frame_texture      = false;
+                        RHI_Texture* texture_bound = nullptr;
+
+                        if (texture_cmd && texture_cmd->GetRhiResource())
+                        {
+                            is_frame_texture = frame_output_id == texture_cmd->GetObjectId();
+                            if (texture_cmd->GetResourceState() == ResourceState::PreparedForGpu)
+                            {
+                                is_texture_visualised = snap.preview_id == texture_cmd->GetObjectId();
+                                if (is_texture_visualised)
+                                {
+                                    mip_level   = static_cast<float>(snap.preview_mip);
+                                    array_level = static_cast<float>(snap.preview_layer);
+                                }
+                                texture_bound = frame_only ? RHI_FrameGeneration::GetScene() : texture_cmd;
+                                if (is_frame_texture && frame_sdr)
+                                {
+                                    texture_bound    = frame_sdr;
+                                    is_frame_texture = false;
+                                }
+                            }
+                        }
+
+                        if (!texture_bound)
+                        {
+                            texture_bound = g_font_atlas.get();
+                        }
+                        if (!state_valid || texture_bound != texture_last)
+                        {
+                            RHI_CommandList::SetTexture(static_cast<uint32_t>(Renderer_BindingsSrv::tex), texture_bound);
+                            texture_last = texture_bound;
+                        }
+
+                        uint32_t flags = 0;
+                        if (is_texture_visualised)
+                        {
+                            flags |= (snap.preview_flags & Visualise_Channel_R)    ? (1u << 0) : 0;
+                            flags |= (snap.preview_flags & Visualise_Channel_G)    ? (1u << 1) : 0;
+                            flags |= (snap.preview_flags & Visualise_Channel_B)    ? (1u << 2) : 0;
+                            flags |= (snap.preview_flags & Visualise_Channel_A)    ? (1u << 3) : 0;
+                            flags |= (snap.preview_flags & Visualise_GammaCorrect) ? (1u << 4) : 0;
+                            flags |= (snap.preview_flags & Visualise_Pack)         ? (1u << 5) : 0;
+                            flags |= (snap.preview_flags & Visualise_Boost)        ? (1u << 6) : 0;
+                            flags |= (snap.preview_flags & Visualise_Abs)          ? (1u << 7) : 0;
+                            flags |= (snap.preview_flags & Visualise_Sample_Point) ? (1u << 8) : 0;
+                        }
+                        flags |= is_texture_visualised ? (1u << 9) : 0;
+                        flags |= is_frame_texture      ? (1u << 10) : 0;
+                        flags |= sdr_capture           ? (1u << 11) : 0;
+                        flags |= is_frame_texture && !sdr_capture && cvar_dithering.GetValueAs<bool>() ? (1u << 13) : 0;
+
+                        if (!state_valid || flags != flags_last || mip_level != mip_level_last || array_level != array_level_last)
+                        {
+                            rhi_resources->push_constant_buffer_pass.set(pass_imgui::flags, flags);
+                            rhi_resources->push_constant_buffer_pass.set(pass_imgui::mip_level, mip_level);
+                            rhi_resources->push_constant_buffer_pass.set(pass_imgui::array_level, array_level);
+                            RHI_CommandList::PushConstants(0, sizeof(Pcb_Pass), &rhi_resources->push_constant_buffer_pass);
+                            flags_last       = flags;
+                            mip_level_last   = mip_level;
+                            array_level_last = array_level;
+                        }
+                        state_valid = true;
+                    }
+
+                    RHI_CommandList::DrawIndexed(pcmd.elem_count, pcmd.idx_offset, pcmd.vtx_offset);
+                    draws_recorded++;
+                    complete = complete && RHI_CommandList::IsPipelineReady();
+                }
+
+                while (glass_cursor < glass_segments.size() && glass_segments[glass_cursor].list == i)
+                {
+                    if (draw_glass_steps)
+                    {
+                        draw_glass(glass_segments[glass_cursor]);
+                    }
+                    glass_cursor++;
+                }
+            }
+
+            RHI_CommandList::EndPass();
+            return complete && draws_recorded > 0;
+        };
+
+        if (snap.glass_target)
+        {
+            RHI_CommandList::ClearTexture(snap.glass_target, Color::standard_black);
+        }
+
+        const Color main_clear   = snap.glass_target ? rhi_color_load : (snap.clear ? Color::standard_black : rhi_color_dont_care);
+        const bool main_recorded = draw_pass("imgui_window_main", true, false, false, snap.glass_target, main_clear, snap.glass_target);
+
+        if (snap.glass_target)
+        {
+            RHI_CommandList::Blit(snap.glass_target, swapchain);
+        }
+
+        math::Rectangle frame_rect;
+        if (snap.frame_rect_found && snap.frame_rect_max.x > snap.frame_rect_min.x && snap.frame_rect_max.y > snap.frame_rect_min.y)
+        {
+            frame_rect.x      = (snap.frame_rect_min.x - snap.display_pos.x) * snap.framebuffer_scale.x;
+            frame_rect.y      = (snap.frame_rect_min.y - snap.display_pos.y) * snap.framebuffer_scale.y;
+            frame_rect.width  = (snap.frame_rect_max.x - snap.frame_rect_min.x) * snap.framebuffer_scale.x;
+            frame_rect.height = (snap.frame_rect_max.y - snap.frame_rect_min.y) * snap.framebuffer_scale.y;
+        }
+        RHI_FrameGeneration::SetGenerationRect(frame_rect);
+
+        if (RHI_Texture* hudless = snap.frame_rect_found && RHI_FrameGeneration::GetScene() ? RHI_FrameGeneration::GetHudlessTarget(swapchain->GetWidth(), swapchain->GetHeight(), swapchain->GetFormat()) : nullptr)
+        {
+            RHI_CommandList::ClearTexture(hudless, Color::standard_black);
+            draw_pass("imgui_frame_generation_hudless", false, false, true, hudless, rhi_color_load, nullptr);
+            RHI_FrameGeneration::SetHudlessRecorded();
+        }
+
+        if (RHI_Texture* capture = Renderer::GetUiScreenshotTarget(swapchain->GetWidth(), swapchain->GetHeight()))
+        {
+            RHI_CommandList::ClearTexture(capture, Color::standard_black);
+            const bool recorded = draw_pass("imgui_screenshot", false, true, false, capture, rhi_color_load, snap.glass_target ? capture : nullptr);
+            if (recorded)
+            {
+                Renderer::SetUiScreenshotRecorded();
+            }
+        }
+        else if (RHI_Texture* capture = frame_rect.width > 0.0f && frame_rect.height > 0.0f ? Renderer::GetViewportUiScreenshotTarget(swapchain->GetWidth(), swapchain->GetHeight()) : nullptr)
+        {
+            RHI_CommandList::ClearTexture(capture, Color::standard_black);
+            const bool recorded = draw_pass("imgui_screenshot_viewport", false, true, false, capture, rhi_color_load, snap.glass_target ? capture : nullptr);
+            if (recorded)
+            {
+                Renderer::SetViewportUiScreenshotRecorded(frame_rect);
+            }
+        }
+
+        return main_recorded;
+    }
+
     bool render(ImDrawData* draw_data, WindowData* window_data = nullptr, const bool clear = true)
     {
         // skip the first two frames to let the renderer fully initialize.

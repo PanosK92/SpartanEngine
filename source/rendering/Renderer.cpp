@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cmath>
 #include "../math/Intrinsics.h"
 #include "Renderer_Internal.h"
+#include "RenderThread.h"
 #include "Material.h"
 #include "IesProfile.h"
 #include "OceanShore.h"
@@ -26,6 +27,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../core/Window.h"
 #include "../core/Timer.h"
 #include "../core/Engine.h"
+#include "../ui/ImGui.h"
 #include "../file_system/FileSystem.h"
 #include "../input/Input.h"
 #include "../display/Display.h"
@@ -1589,10 +1591,13 @@ namespace spartan
             camera_cut_pending = true;
             m_taau_reset_history = true;
         });
+
+        RenderThread::Initialize();
     }
 
     void Renderer::Shutdown()
     {
+        RenderThread::Shutdown();
         SP_FIRE_EVENT(EventType::RendererOnShutdown);
 
         pso_prewarm::shutdown();
@@ -1643,8 +1648,89 @@ namespace spartan
         m_first_frame_completed = false;
     }
 
-    void Renderer::Tick()
+    void Renderer::FlushRenderThread()
     {
+        RenderThread::WaitForIdle();
+    }
+
+    void Renderer::PrepareFramePacket(const bool can_render, const bool render_world, const bool xr_should_render)
+    {
+        m_frame_packet = FramePacket{};
+        m_frame_packet.valid            = true;
+        m_frame_packet.can_render       = can_render;
+        m_frame_packet.render_world     = render_world;
+        m_frame_packet.xr_should_render = xr_should_render;
+
+        if (!render_world)
+        {
+            return;
+        }
+
+        m_frame_packet.update_skysphere = secondary_render_root_active ? false : UpdateSkysphereConvergenceState();
+
+        if (Camera* camera = GetViewCamera())
+        {
+            m_frame_packet.has_camera                        = true;
+            m_frame_packet.camera_identity                   = camera;
+            m_frame_packet.camera_is_perspective             = camera->GetProjectionType() == Projection_Perspective;
+            m_frame_packet.camera_position                   = camera->GetEntity() ? camera->GetEntity()->GetPosition() : Vector3::Zero;
+            m_frame_packet.camera_forward                    = camera->GetEntity() ? camera->GetEntity()->GetForward() : Vector3::Forward;
+            m_frame_packet.camera_right                      = camera->GetEntity() ? camera->GetEntity()->GetRight() : Vector3::Right;
+            m_frame_packet.camera_up                         = camera->GetEntity() ? camera->GetEntity()->GetUp() : Vector3::Up;
+            m_frame_packet.camera_aperture                   = camera->GetAperture();
+            m_frame_packet.camera_shutter_speed              = camera->GetShutterSpeed();
+            m_frame_packet.camera_iso                        = camera->GetIso();
+            m_frame_packet.camera_auto_exposure_enabled      = camera->GetExposureMode() == CameraExposureMode::automatic;
+            m_frame_packet.camera_auto_exposure_adaptation   = camera->GetAutoExposureAdaptationSpeed();
+            m_frame_packet.camera_auto_exposure_compensation = camera->GetAutoExposureCompensation();
+            m_frame_packet.camera_near                       = camera->GetNearPlane();
+            m_frame_packet.camera_far                        = camera->GetFarPlane();
+            m_frame_packet.camera_fov_horizontal             = camera->GetFovHorizontalRad();
+            m_frame_packet.camera_fov_vertical               = camera->GetFovVerticalRad();
+            m_frame_packet.camera_view                       = camera->GetViewMatrix();
+            m_frame_packet.camera_projection                 = camera->GetProjectionMatrix();
+            m_frame_packet.camera_view_projection            = camera->GetViewProjectionMatrix();
+            m_frame_packet.camera_frustum                    = camera->GetFrustum();
+        }
+
+        if (Light* sun = World::GetDirectionalLight())
+        {
+            m_frame_packet.has_directional_light     = true;
+            m_frame_packet.sun_direction             = sun->GetEntity() ? sun->GetEntity()->GetForward() : Vector3::Down;
+            m_frame_packet.sun_color                 = sun->GetColor();
+            m_frame_packet.sun_intensity             = sun->GetIntensityLumens();
+            m_frame_packet.sun_intensity_radiometric = sun->GetIntensityRadiometric();
+            m_frame_packet.sun_casts_shadows         = sun->GetFlag(LightFlags::Shadows);
+        }
+
+        m_frame_packet.wind              = World::GetWind();
+        m_frame_packet.cloud_seed_offset = World::GetCloudSeedOffset();
+
+        const auto& lights        = GetViewLightEntities();
+        m_frame_packet.has_lights = !lights.empty();
+        m_frame_packet.sss_directional_forwards.clear();
+        uint32_t sss_slice = 0;
+        for (Entity* entity : lights)
+        {
+            if (Light* light = entity ? entity->GetComponent<Light>() : nullptr)
+            {
+                if (entity->GetActive() &&
+                    light->GetLightType() == LightType::Directional &&
+                    light->GetFlag(LightFlags::Shadows) &&
+                    light->GetFlag(LightFlags::ShadowsScreenSpace) &&
+                    light->GetIntensityRadiometric() != 0.0f)
+                {
+                    light->SetScreenSpaceShadowsSliceIndex(sss_slice++);
+                    m_frame_packet.sss_directional_forwards.push_back(entity->GetForward());
+                }
+            }
+        }
+    }
+
+    void Renderer::PrepareFrame(bool& out_can_run_async)
+    {
+        out_can_run_async = false;
+
         // process deferred fullscreen toggle at a safe point with no command lists in flight
         if (Window::IsFullScreenTogglePending())
         {
@@ -1711,9 +1797,6 @@ namespace spartan
         {
             TickUpdateHiZSuppressionState();
 
-            // Batch the file load, then upload published geometry even while
-            // terrain preparation is pending. After an arena reset there are no
-            // old GPU buffers to render from during that first committed frame.
             if (!World::IsLoadingFromFile())
             {
                 SP_PROFILE_CPU_START("geometry_stream_upload");
@@ -1722,11 +1805,6 @@ namespace spartan
                 SP_PROFILE_CPU_END();
             }
 
-            // Arena growth preserves geometry and offsets. Completed BLAS own their
-            // geometry; input vertex/index addresses are only consumed during builds.
-            // RefitBlas resolves the current buffers on each call. Actual mesh edits
-            // invalidate their own BLAS, and world teardown still destroys everything.
-
             const bool secondary_request_pending =
                 secondary_camera_request ||
                 secondary_render_root_request;
@@ -1734,31 +1812,21 @@ namespace spartan
                 secondary_request_pending;
             if (secondary_request_consumed)
             {
-                secondary_camera_entity =
-                    secondary_camera_request;
-                secondary_camera_request = nullptr;
-                secondary_render_root_entity =
-                    secondary_render_root_request;
+                secondary_camera_entity       = secondary_camera_request;
+                secondary_camera_request      = nullptr;
+                secondary_render_root_entity  = secondary_render_root_request;
                 secondary_render_root_request = nullptr;
             }
-            const uint32_t secondary_width =
-                secondary_view_width_request;
-            const uint32_t secondary_height =
-                secondary_view_height_request;
-            secondary_view_mode_active =
-                secondary_view_mode_request;
-            secondary_view_backdrop_active =
-                secondary_view_backdrop_request;
-            secondary_view_active_generation =
-                secondary_view_request_generation;
+            const uint32_t secondary_width  = secondary_view_width_request;
+            const uint32_t secondary_height = secondary_view_height_request;
+            secondary_view_mode_active      = secondary_view_mode_request;
+            secondary_view_backdrop_active  = secondary_view_backdrop_request;
+            secondary_view_active_generation = secondary_view_request_generation;
             if (
                 secondary_camera_entity &&
                 secondary_render_root_entity &&
                 secondary_camera_entity->GetComponent<Camera>() &&
-                ensure_secondary_view_output(
-                    secondary_width,
-                    secondary_height
-                )
+                ensure_secondary_view_output(secondary_width, secondary_height)
             )
             {
                 if (secondary_root_id != secondary_render_root_entity->GetObjectId())
@@ -1775,12 +1843,9 @@ namespace spartan
                 lock_guard<mutex> lock(screenshot_mutex);
                 if (
                     secondary_capture.pending &&
-                    secondary_capture.secondary_generation <=
-                        secondary_view_active_generation
+                    secondary_capture.secondary_generation <= secondary_view_active_generation
                 )
                 {
-                    // the generation it waited for came and went without rendering, dropping it here
-                    // matters because a pending request blocks every later capture
                     secondary_capture = {};
                 }
             }
@@ -1803,6 +1868,24 @@ namespace spartan
             }
 
             UpdateDrawCalls();
+            // pre-assign screen-space shadow slices before bindless light upload so slot indices match this frame
+            {
+                uint32_t sss_slice = 0;
+                for (Entity* entity : GetViewLightEntities())
+                {
+                    if (Light* light = entity ? entity->GetComponent<Light>() : nullptr)
+                    {
+                        if (entity->GetActive() &&
+                            light->GetLightType() == LightType::Directional &&
+                            light->GetFlag(LightFlags::Shadows) &&
+                            light->GetFlag(LightFlags::ShadowsScreenSpace) &&
+                            light->GetIntensityRadiometric() != 0.0f)
+                        {
+                            light->SetScreenSpaceShadowsSliceIndex(sss_slice++);
+                        }
+                    }
+                }
+            }
             TickUploadBindlessDependencies();
             UpdatePersistentLines();
             AddLinesToBeRendered();
@@ -1821,6 +1904,94 @@ namespace spartan
             UpdateFrameConstantBuffer();
             SP_PROFILE_CPU_END();
             draw_watermark();
+        }
+
+        PrepareFramePacket(can_render, render_world, xr_should_render);
+
+        if (render_world)
+        {
+            PrepareIcons();
+            PrepareParticles();
+            PrepareFonts();
+            m_frame_packet.rt_lines_vertices.swap(m_lines_vertices);
+            m_frame_packet.rt_debug_triangles_vertices.swap(m_debug_triangles_vertices);
+            m_lines_vertices.clear();
+            m_debug_triangles_vertices.clear();
+        }
+        else
+        {
+            m_lines_vertices.clear();
+            m_debug_triangles_vertices.clear();
+            m_icons.clear();
+        }
+
+        out_can_run_async =
+            RenderThread::IsEnabled() &&
+            can_render &&
+            render_world &&
+            m_first_frame_completed &&
+            m_frame_num >= 3 &&
+            !Xr::IsSessionRunning() &&
+            !IsPathTracingActive() &&
+            !secondary_render_root_active &&
+            !m_present_in_renderer &&
+            (IsRayTracedShadowsActive() || IsRestirActive() || GetViewLightEntities().empty());
+
+        if (out_can_run_async)
+        {
+            RHI_Device::Bind(RHI_Frame_List::Graphics);
+            {
+                vector<QueuedTextureUpload> texture_uploads;
+                {
+                    lock_guard lock(queued_texture_uploads_mutex);
+                    texture_uploads.swap(queued_texture_uploads);
+                }
+                for (const QueuedTextureUpload& upload : texture_uploads)
+                {
+                    ++m_pass_state.path_tracing.scene_revision;
+                    upload.texture->UpdateRegion(upload.x, upload.y, upload.width, upload.height, upload.data.data(), true);
+                }
+            }
+
+            RHI_SyncPrimitive* uploads_wait_timeline = m_cross_queue_sync.gi_upload_hazard ? m_cross_queue_sync.gi_timeline : nullptr;
+            const uint64_t uploads_wait_value        = uploads_wait_timeline ? m_cross_queue_sync.gi_timeline_value : 0;
+            m_cross_queue_sync.gi_upload_hazard      = false;
+            RHI_Work uploads                         = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, uploads_wait_timeline, uploads_wait_value);
+            m_frame_packet.uploads_timeline          = uploads.timeline.get();
+            m_frame_packet.uploads_value             = uploads.value;
+
+            // record BLAS/TLAS updates on ComputeA on main thread so World::Tick(N+1) cannot race entity transforms
+            if (RHI_Device::IsRecording(RHI_Frame_List::ComputeA))
+            {
+                RHI_Device::Bind(RHI_Frame_List::ComputeA);
+                m_pass_state.skip_rt_trace = false;
+                UpdateAccelerationStructures(m_frame_packet.uploads_timeline, m_frame_packet.uploads_value);
+                m_frame_packet.tlas_prepared_on_main = true;
+                RHI_Device::Bind(RHI_Frame_List::Graphics);
+            }
+        }
+    }
+
+    void Renderer::BeginRenderThreadHandoff()
+    {
+        RHI_Device::TransferFrameListsOut(m_frame_packet.frame_lists, m_frame_packet.frame_bound);
+    }
+
+    void Renderer::ExecuteFrame(const bool with_ui_snapshot)
+    {
+        const bool on_render_thread = RenderThread::IsRenderThread();
+        if (on_render_thread)
+        {
+            RHI_Device::TransferFrameListsIn(m_frame_packet.frame_lists, m_frame_packet.frame_bound);
+            Profiler::TimeBlockStart("render_thread_frame", TimeBlockType::Cpu);
+        }
+
+        const bool can_render       = m_frame_packet.can_render;
+        const bool render_world     = m_frame_packet.render_world;
+        const bool xr_should_render = m_frame_packet.xr_should_render;
+
+        if (render_world)
+        {
             ProduceFrame();
 
             // lighting through post is recorded, hand it to the gpu now, otherwise it waits for the
@@ -1857,29 +2028,21 @@ namespace spartan
                 RHI_Device::GetSwapChain()->IsImageAcquired()
             )
             {
-                RHI_Device::BlitToBackBuffer(
-                    GetRenderTarget(
-                        Renderer_RenderTarget::frame_output
-                    )
-                );
+                RHI_Device::BlitToBackBuffer(GetRenderTarget(Renderer_RenderTarget::frame_output));
             }
             {
                 RHI_Work submitted = RHI_Device::EndFrame(
                     m_cross_queue_sync.pending_compute_timeline,
                     m_cross_queue_sync.pending_compute_timeline_value
                 );
-                FrameResource& frame_resource =
-                    m_frame_resources[m_frame_resource_index];
-                frame_resource.completion_timeline =
-                    submitted.timeline.get();
-                frame_resource.completion_value =
-                    submitted.value;
+                FrameResource& frame_resource                     = m_frame_resources[m_frame_resource_index];
+                frame_resource.completion_timeline                = submitted.timeline.get();
+                frame_resource.completion_value                   = submitted.value;
                 m_cross_queue_sync.pending_compute_timeline       = nullptr;
                 m_cross_queue_sync.pending_compute_timeline_value = 0;
 
                 if (can_render && !m_first_frame_completed)
                 {
-                    // wait once so the first presented backbuffer finishes on the gpu before showing the window and hiding the splash screen
                     if (submitted.timeline && submitted.value > 0)
                     {
                         submitted.timeline->Wait(UINT64_MAX, submitted.value);
@@ -1894,7 +2057,6 @@ namespace spartan
         {
             if (xr_should_render && can_render)
             {
-                // editor ui would otherwise delay endframe by a full imgui frame, that is the hmd judder
                 RHI_Work submitted = RHI_Device::Submit(
                     RHI_Frame_List::Graphics,
                     nullptr,
@@ -1904,18 +2066,11 @@ namespace spartan
                     m_cross_queue_sync.pending_compute_timeline_value
                 );
 
-                FrameResource& frame_resource =
-                    m_frame_resources[m_frame_resource_index];
-                frame_resource.completion_timeline =
-                    submitted.timeline.get();
-                frame_resource.completion_value =
-                    submitted.value;
-
-                // editor submit samples frame_output, wait for this graphics work first
-                m_cross_queue_sync.pending_compute_timeline =
-                    frame_resource.completion_timeline;
-                m_cross_queue_sync.pending_compute_timeline_value =
-                    frame_resource.completion_value;
+                FrameResource& frame_resource                     = m_frame_resources[m_frame_resource_index];
+                frame_resource.completion_timeline                = submitted.timeline.get();
+                frame_resource.completion_value                   = submitted.value;
+                m_cross_queue_sync.pending_compute_timeline       = frame_resource.completion_timeline;
+                m_cross_queue_sync.pending_compute_timeline_value = frame_resource.completion_value;
 
                 EndXrFrame();
             }
@@ -1924,10 +2079,10 @@ namespace spartan
                 EndXrFrame();
             }
         }
-
-        m_lines_vertices.clear();
-        m_debug_triangles_vertices.clear();
-        m_icons.clear();
+        else if (with_ui_snapshot)
+        {
+            gui::execute_render_on_render_thread();
+        }
 
         if (can_render)
         {
@@ -1936,6 +2091,20 @@ namespace spartan
         }
 
         RenderDoc::Tick();
+
+        if (on_render_thread)
+        {
+            Profiler::TimeBlockEnd(TimeBlockType::Cpu);
+            Profiler::EndRenderThreadFrame();
+            RHI_Device::ClearFrameLists();
+        }
+    }
+
+    void Renderer::Tick()
+    {
+        bool can_run_async = false;
+        PrepareFrame(can_run_async);
+        ExecuteFrame(false);
     }
 
     bool Renderer::HasCompletedFirstFrame()
@@ -5589,6 +5758,7 @@ namespace spartan
         // the gpu culls tessellated draws itself, so they are kept off screen too
         const bool tessellation_gpu_driven = cvar_tessellation_gpu_driven.GetValueAs<bool>();
         const bool show_text_3d = cvar_text_3d.GetValueAs<bool>();
+        const bool is_secondary_view = IsSecondaryViewActive();
         auto is_gpu_culled_tessellated = [tessellation_gpu_driven](const Material* material)
         {
             return tessellation_gpu_driven && !material->IsTransparent() && material->IsTessellated();
@@ -5641,12 +5811,15 @@ namespace spartan
                 // meshes published by a loader thread after this frame's geometry upload are drawn from the next frame
                 if (!data.mesh->IsGpuResident()) continue;
                 Render* render = data.render;
-                if (!data.is_visible && !needs_shadow_caster(data) &&
-                    (!data.has_decals || !data.instances.empty()) && !is_gpu_culled_tessellated(data.material)) continue;
+                const bool hide_primary   = !is_secondary_view && (data.flags & RenderFlags::ExcludeFromPrimaryCamera);
+                const bool camera_visible = data.is_visible && !hide_primary;
+                const bool gpu_tess       = !hide_primary && is_gpu_culled_tessellated(data.material);
+                if (!camera_visible && !needs_shadow_caster(data) &&
+                    (!data.has_decals || !data.instances.empty()) && !gpu_tess) continue;
 
                 Material* material = render->GetMaterial();
                 uint8_t flags      = 0;
-                if (render->IsVisible() || needs_shadow_caster(render->GetSceneData()) || is_gpu_culled_tessellated(material))
+                if (camera_visible || needs_shadow_caster(render->GetSceneData()) || gpu_tess)
                 {
                     flags |= candidate_drawn;
                 }
@@ -5658,13 +5831,13 @@ namespace spartan
                 {
                     flags |= candidate_grouped;
                 }
-                if (data.is_visible && data.instances.empty() &&
+                if (camera_visible && data.instances.empty() &&
                     ((flags & candidate_grouped) || &render->GetEntity()->GetMatrix() != &render->GetEntity()->GetMatrixPrevious()))
                 {
                     flags |= candidate_radial_blur;
                 }
                 // off screen glass would push the reflection trace behind lighting for nothing
-                if (render->IsVisible() && material->IsTransparent() && material->GetProperty(MaterialProperty::IsSkidMark) == 0.0f)
+                if (camera_visible && material->IsTransparent() && material->GetProperty(MaterialProperty::IsSkidMark) == 0.0f)
                 {
                     const bool is_water = material->GetProperty(MaterialProperty::IsWater) != 0.0f;
                     batch.transparent         = true;
@@ -5847,7 +6020,9 @@ namespace spartan
                 // Off-screen casters no longer receive a per-frame visibility tick.
                 draw_call.distance_squared   = Vector3::DistanceSquared(cull_camera_position,
                     render->GetBoundingBox().GetClosestPoint(cull_camera_position));
-                draw_call.camera_visible     = render->IsVisible();
+                draw_call.time_since_last_transform = entity->GetTimeSinceLastTransform();
+                draw_call.world_matrix       = entity->GetMatrix();
+                draw_call.camera_visible     = render->IsVisible() && !(!is_secondary_view && render->HasFlag(RenderFlags::ExcludeFromPrimaryCamera));
                 draw_call.instance_index     = 0;
                 draw_call.instance_count     = render->GetInstanceCount();
                 draw_call.draw_data_index    = m_frame_resource_index * renderer_max_draw_calls + data_index;
@@ -6313,9 +6488,11 @@ namespace spartan
 
     // one tlas instance and its hit shader record for a world matrix
     // bit 0 = opaque, bit 1 = transparent, bit 2 = grass, bit 3 = casts no shadow
+    // bit 4 = opaque hidden from primary camera, bit 5 = transparent hidden from primary camera, bit 6 = casts no shadow hidden from primary camera
     // Grass casts through screen-space depth only. Authored blades and renders with shadow
-    // casting turned off get their own bits so shadow rays (masks 0x01 and 0x03) skip them
-    // while reflection and GI surface rays (0xFF) still see them.
+    // casting turned off get their own bits so shadow rays (masks 0x11 and 0x22) skip them
+    // while reflection and GI surface rays (0xFF) still see them. Primary path tracing rays
+    // use 0x8F so hidden-from-primary meshes (e.g. first-person head) still cast shadows and appear in reflections.
     // GPU procedural grass has no entities and never enters this TLAS.
     static uint32_t tlas_instance_mask(Render* render, Material* material)
     {
@@ -6324,9 +6501,15 @@ namespace spartan
             return 0x04;
         }
 
+        const bool hide_primary = render->HasFlag(RenderFlags::ExcludeFromPrimaryCamera);
         if (!render->HasFlag(RenderFlags::CastsShadows))
         {
-            return 0x08;
+            return hide_primary ? 0x40 : 0x08;
+        }
+
+        if (hide_primary)
+        {
+            return material->IsTransparent() ? 0x20 : 0x10;
         }
 
         return material->IsTransparent() ? 0x02 : 0x01;
@@ -8251,10 +8434,13 @@ namespace spartan
     {
         RHI_CommandList::BeginMarker("compute_batch_a");
 
-        m_pass_state.skip_rt_trace = false;
+        m_pass_state.skip_rt_trace = m_frame_packet.tlas_prepared_on_main ? m_pass_state.skip_rt_trace : false;
 
         // accel structures first so batch b's rt passes inherit the tlas via compute queue order
-        UpdateAccelerationStructures(upload_timeline, upload_value);
+        if (!m_frame_packet.tlas_prepared_on_main)
+        {
+            UpdateAccelerationStructures(upload_timeline, upload_value);
+        }
 
         // only needs the camera frustum and the light list, so it overlaps the gbuffer pass instead of waiting in batch b
         Pass_LightClusterAssign();
@@ -8416,7 +8602,19 @@ namespace spartan
         }
     }
 
-    void Renderer::ProduceFrame_PerEye(uint32_t eye, uint32_t eye_layer, bool early_work_recorded, bool clouds_prepared_early, bool reflections_shaded_early, bool water_visible)
+    void Renderer::ProduceFrame_PerEye(
+        uint32_t eye,
+        uint32_t eye_layer,
+        bool early_work_recorded,
+        bool clouds_prepared_early,
+        bool reflections_shaded_early,
+        bool water_visible,
+        bool rt_gi_async,
+        RHI_SyncPrimitive* compute_b_timeline,
+        uint64_t compute_b_value,
+        RHI_SyncPrimitive* rt_gi_timeline,
+        uint64_t rt_gi_value
+    )
     {
         const bool clouds_prepared = early_work_recorded ? clouds_prepared_early : Pass_Clouds_Prepare(eye_layer);
         if (IsRestirActive())
@@ -8435,7 +8633,18 @@ namespace spartan
             Pass_Light_Subsurface(eye_layer);
             Pass_Light_Composition(false, eye_layer);
             // screen-probe ray traced gi runs before opaque ibl so indirect bounce is baked into frame_render before water refraction copies it
-            if (IsRayTracedGiActive())
+            if (rt_gi_async && rt_gi_timeline)
+            {
+                // overlap NRD reflection denoising on Graphics with Pass_RayTracedGI running on Async Compute,
+                // then submit this pre-IBL batch waiting only on ComputeB so Graphics waits on RT GI right before Pass_Light_Ibl
+                Pass_Reflections_Denoise(eye_layer);
+                RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, compute_b_timeline, compute_b_value);
+                RHI_Device::Bind(RHI_Frame_List::Graphics);
+                m_cross_queue_sync.pending_compute_timeline       = rt_gi_timeline;
+                m_cross_queue_sync.pending_compute_timeline_value = rt_gi_value;
+                RHI_Device::SetFrameWait(rt_gi_timeline, rt_gi_value);
+            }
+            else if (IsRayTracedGiActive())
             {
                 Pass_RayTracedGI();
             }
@@ -8474,7 +8683,10 @@ namespace spartan
             {
                 Pass_Reflections_Shade(eye_layer);
             }
-            Pass_Reflections_Denoise(eye_layer);
+            if (!rt_gi_async)
+            {
+                Pass_Reflections_Denoise(eye_layer);
+            }
 
             Pass_Reflections_Apply(eye_layer);
 
@@ -8891,26 +9103,36 @@ namespace spartan
         const bool update_skysphere =
             secondary_render_root_active
                 ? false
-                : UpdateSkysphereConvergenceState();
+                : (m_frame_packet.valid ? m_frame_packet.update_skysphere : UpdateSkysphereConvergenceState());
 
-        RHI_Device::Bind(RHI_Frame_List::Graphics);
+        RHI_Work uploads;
+        if (m_frame_packet.tlas_prepared_on_main)
         {
-            vector<QueuedTextureUpload> texture_uploads;
-            {
-                lock_guard lock(queued_texture_uploads_mutex);
-                texture_uploads.swap(queued_texture_uploads);
-            }
-            for (const QueuedTextureUpload& upload : texture_uploads)
-            {
-                ++m_pass_state.path_tracing.scene_revision;
-                upload.texture->UpdateRegion(upload.x, upload.y, upload.width, upload.height, upload.data.data(), true);
-            }
+            uploads.value = m_frame_packet.uploads_value;
         }
-        // the emissive pool is rewritten in place, last frame's async gi may still be sampling it
-        RHI_SyncPrimitive* uploads_wait_timeline = m_cross_queue_sync.gi_upload_hazard ? m_cross_queue_sync.gi_timeline : nullptr;
-        const uint64_t uploads_wait_value        = uploads_wait_timeline ? m_cross_queue_sync.gi_timeline_value : 0;
-        m_cross_queue_sync.gi_upload_hazard      = false;
-        RHI_Work uploads = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, uploads_wait_timeline, uploads_wait_value);
+        else
+        {
+            RHI_Device::Bind(RHI_Frame_List::Graphics);
+            {
+                vector<QueuedTextureUpload> texture_uploads;
+                {
+                    lock_guard lock(queued_texture_uploads_mutex);
+                    texture_uploads.swap(queued_texture_uploads);
+                }
+                for (const QueuedTextureUpload& upload : texture_uploads)
+                {
+                    ++m_pass_state.path_tracing.scene_revision;
+                    upload.texture->UpdateRegion(upload.x, upload.y, upload.width, upload.height, upload.data.data(), true);
+                }
+            }
+            // the emissive pool is rewritten in place, last frame's async gi may still be sampling it
+            RHI_SyncPrimitive* uploads_wait_timeline = m_cross_queue_sync.gi_upload_hazard ? m_cross_queue_sync.gi_timeline : nullptr;
+            const uint64_t uploads_wait_value        = uploads_wait_timeline ? m_cross_queue_sync.gi_timeline_value : 0;
+            m_cross_queue_sync.gi_upload_hazard      = false;
+            uploads = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, uploads_wait_timeline, uploads_wait_value);
+        }
+        RHI_SyncPrimitive* uploads_timeline_ptr = m_frame_packet.tlas_prepared_on_main ? m_frame_packet.uploads_timeline : uploads.timeline.get();
+        const uint64_t uploads_timeline_val     = m_frame_packet.tlas_prepared_on_main ? m_frame_packet.uploads_value : uploads.value;
 
         if (IsPathTracingActive())
         {
@@ -8948,7 +9170,7 @@ namespace spartan
             ResetPathTracing();
         }
 
-        Camera* early_camera = Renderer::GetViewCamera();
+        const bool has_early_camera = m_frame_packet.valid ? m_frame_packet.has_camera : (Renderer::GetViewCamera() != nullptr);
 
         // Conservative Hi-Z ocean visibility readback: when driving inland with zero ocean pixels
         // reachable by any 32x32 screen tile (with a +6m wave/crest margin), allow reflections to
@@ -8957,7 +9179,7 @@ namespace spartan
         static uint32_t water_visibility_written   = 0;
         static Vector3  water_vis_last_cam_pos     = Vector3::Zero;
         const uint32_t water_vis_slot              = m_frame_resource_index % renderer_draw_data_buffer_count;
-        const Vector3 water_vis_cam_pos            = early_camera ? early_camera->GetEntity()->GetPosition() : Vector3::Zero;
+        const Vector3 water_vis_cam_pos            = m_frame_packet.valid ? m_frame_packet.camera_position : (Renderer::GetViewCamera() ? Renderer::GetViewCamera()->GetEntity()->GetPosition() : Vector3::Zero);
         const bool water_vis_camera_jumped         = Vector3::DistanceSquared(water_vis_cam_pos, water_vis_last_cam_pos) > 400.0f;
         water_vis_last_cam_pos                     = water_vis_cam_pos;
         if (!m_water_present)
@@ -8965,7 +9187,7 @@ namespace spartan
             water_visible_hold_frames = 0;
         }
         else if (m_non_ocean_water_present || !m_pass_state.ocean || secondary_render_root_active || IsStereoView() || IsRestirActive() || m_frame_num < 30 ||
-            water_vis_camera_jumped || (early_camera && water_vis_cam_pos.y <= m_pass_state.ocean->GetSeaLevel() + 2.5f))
+            water_vis_camera_jumped || (has_early_camera && water_vis_cam_pos.y <= m_pass_state.ocean->GetSeaLevel() + 2.5f))
         {
             water_visible_hold_frames = 30;
         }
@@ -8988,7 +9210,7 @@ namespace spartan
         }
         const bool water_visible = m_water_present && (water_visible_hold_frames > 0 || m_non_ocean_water_present || !m_pass_state.ocean || secondary_render_root_active || IsStereoView() || IsRestirActive());
 
-        const bool fog_prepared_async = early_camera && (IsRayTracedShadowsActive() || IsRestirActive()) &&
+        const bool fog_prepared_async = has_early_camera && (IsRayTracedShadowsActive() || IsRestirActive()) &&
             !Xr::IsSessionRunning() && !IsSecondaryViewActive();
         const bool ocean_prepared_async = fog_prepared_async && !(IsRestirActive() && m_transparents_present);
 
@@ -9012,7 +9234,7 @@ namespace spartan
             }
         }
         const bool has_gpu_scatter = HasActiveGpuScatter();
-        if (early_camera)
+        if (has_early_camera)
         {
             Pass_VariableRateShading();
             if (fog_prepared_async)
@@ -9030,14 +9252,14 @@ namespace spartan
         // ComputeA only waits on uploads, so it executes concurrently with cull_early on Graphics
         // instead of stalling behind scatter_commands' wait on surface (cull_early).
         RHI_Device::Bind(RHI_Frame_List::ComputeA);
-        Pass_ComputeBatchA(update_skysphere, uploads.timeline.get(), uploads.value);
+        Pass_ComputeBatchA(update_skysphere, uploads_timeline_ptr, uploads_timeline_val);
         RHI_Work batch_a = RHI_Device::Submit(
             RHI_Frame_List::ComputeA,
             nullptr,
             false,
             nullptr,
-            uploads.timeline.get(),
-            uploads.value
+            uploads_timeline_ptr,
+            uploads_timeline_val
         );
         RHI_SyncPrimitive* batch_a_timeline = batch_a.timeline.get();
         const uint64_t batch_a_value        = batch_a.value;
@@ -9070,7 +9292,7 @@ namespace spartan
             RHI_Device::SetFrameWait(sky_work.timeline.get(), sky_work.value);
         };
 
-        if (early_camera && fog_prepared_async)
+        if (has_early_camera && fog_prepared_async)
         {
             submit_sky();
 
@@ -9101,7 +9323,7 @@ namespace spartan
 
         RHI_Device::Bind(RHI_Frame_List::Graphics);
 
-        if (Camera* camera = early_camera)
+        if (has_early_camera)
         {
             submit_sky();
 
@@ -9179,7 +9401,7 @@ namespace spartan
             }
 
             // ReSTIR traces visibility as part of each sampled light path.
-            const bool shadow_maps_required = !IsRestirActive() && !light_entities().empty();
+            const bool shadow_maps_required = !IsRestirActive() && (m_frame_packet.valid ? m_frame_packet.has_lights : !light_entities().empty());
             RHI_Device::Bind(RHI_Frame_List::Graphics);
             if (shadow_maps_required)
             {
@@ -9219,12 +9441,14 @@ namespace spartan
 
             RHI_Texture* tex_exposure_previous =
                 GetRenderTarget(Renderer_RenderTarget::auto_exposure_previous);
-            const bool auto_exposure_enabled =
-                camera->GetExposureMode() == CameraExposureMode::automatic;
+            const bool auto_exposure_enabled = m_frame_packet.valid
+                ? m_frame_packet.camera_auto_exposure_enabled
+                : (Renderer::GetViewCamera()->GetExposureMode() == CameraExposureMode::automatic);
+            Camera* exposure_camera_id = m_frame_packet.valid ? m_frame_packet.camera_identity : Renderer::GetViewCamera();
             Renderer::view().exposure.history_reset =
                 auto_exposure_enabled &&
                 (
-                    camera != Renderer::view().exposure.camera ||
+                    exposure_camera_id != Renderer::view().exposure.camera ||
                     tex_exposure_previous !=
                     Renderer::view().exposure.history_texture ||
                     !Renderer::view().exposure.was_automatic
@@ -9255,9 +9479,10 @@ namespace spartan
                 }
                 overlap_post_sky = true;
             }
+            RHI_Work post_sky_work;
             if (overlap_post_sky || sky_work.timeline)
             {
-                RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, sky_work.timeline.get(), sky_work.value);
+                post_sky_work = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, sky_work.timeline.get(), sky_work.value);
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
             }
 
@@ -9272,6 +9497,29 @@ namespace spartan
             m_ocean_async_in_flight = false;
 
             const bool xr_stereo     = IsStereoView();
+            const bool rt_gi_async   =
+                !IsRestirActive() &&
+                IsRayTracedGiActive() &&
+                !xr_stereo &&
+                !water_visible &&
+                early_work_recorded &&
+                reflections_shaded_early &&
+                post_sky_work.timeline &&
+                RHI_Device::IsAsyncComputeConcurrent();
+            RHI_Work rt_gi_work;
+            if (rt_gi_async)
+            {
+                // run screen-probe RT GI on Async Compute concurrently with Pass_Light + Pass_Light_Composition + Pass_Reflections_Denoise on Graphics;
+                // Compute queue ordering already guarantees ComputeB (tex_ssao) finished, and post_sky_work guarantees sky + clouds + reflections_shade finished
+                RHI_CommandList* rt_gi_commands = RHI_Device::GetQueue(RHI_Queue_Type::Compute)->NextCommandList();
+                rt_gi_commands->Begin();
+                RHI_Device::Bind(rt_gi_commands);
+                Pass_RayTracedGI();
+                rt_gi_commands->Submit(nullptr, false, nullptr, post_sky_work.timeline.get(), post_sky_work.value);
+                rt_gi_work = rt_gi_commands->GetWork();
+                RHI_Device::Bind(RHI_Frame_List::Graphics);
+            }
+
             const uint32_t eye_count = xr_stereo ? Xr::eye_count : 1;
             for (uint32_t eye = 0; eye < eye_count; eye++)
             {
@@ -9279,7 +9527,19 @@ namespace spartan
                 m_pcb_pass_cpu.eye_index = xr_stereo ? eye : 0;
                 if (!fog_prepared_async)
                     Pass_Fog(eye, eye_layer);
-                ProduceFrame_PerEye(eye, eye_layer, early_work_recorded, clouds_prepared_early, reflections_shaded_early, water_visible);
+                ProduceFrame_PerEye(
+                    eye,
+                    eye_layer,
+                    early_work_recorded,
+                    clouds_prepared_early,
+                    reflections_shaded_early,
+                    water_visible,
+                    rt_gi_async,
+                    compute_b_timeline,
+                    compute_b_value,
+                    rt_gi_async ? rt_gi_work.timeline.get() : nullptr,
+                    rt_gi_async ? rt_gi_work.value : 0
+                );
             }
 
             if (xr_stereo)

@@ -59,13 +59,13 @@ void pt_nrd_material_factors(RaySurface hit, MaterialParameters mat, float3 view
 // This pass always binds an RGBA32F history, including for typed UAV loads.
 [[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_history : register(u0);
 
-RaySurface pt_trace(RayDesc ray, float2 cone)
+RaySurface pt_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF)
 {
 #ifdef PATH_TRACING_SKY_ONLY
     return (RaySurface)0;
 #else
     RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFF, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_NONE, instance_mask, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -345,7 +345,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     if (pass_bool(pass_path_tracing::write_guides))
     {
         RayDesc guide_ray = pt_camera_ray((float2(pixel) + 0.5f) / float2(size));
-        RaySurface guide  = pt_trace(guide_ray, cone);
+        RaySurface guide  = pt_trace(guide_ray, cone, 0x8F);
         bool valid_guide  = false;
         float3 guide_diff_factor = 0.0f;
         float3 guide_spec_factor = 0.01f;
@@ -388,7 +388,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     uint transparent_hits = 0;
     while (bounce <= max_bounces)
     {
-        RaySurface surface = pt_trace(ray, cone);
+        RaySurface surface = pt_trace(ray, cone, bounce == 0 ? 0x8Fu : 0xFFu);
         if (bounce == 1)
         {
             bounce1_dist = surface.hit ? surface.hit_distance : 100.0f;

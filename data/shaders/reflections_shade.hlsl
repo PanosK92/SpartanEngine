@@ -19,7 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 // a lobe narrower than this resolves each hit, so the two strongest shadowed local lights get their own shadow ray and
 // the rest share one sampled ray, a wider lobe averages hundreds of hits and samples one ray for all of them
-static const float k_exact_shadow_alpha     = 0.35f;
+static const float k_exact_shadow_alpha     = 0.12f;
 // a converged cache cell knows how open to the sky it is, a hit only traces its own sky visibility once the sky it
 // reflects weighs this much, metals and grazing gloss
 static const float k_sky_ray_weight         = 0.25f;
@@ -97,11 +97,13 @@ float3 reflections_fog(float3 radiance, float3 origin, float3 direction, float d
     float3 transmittance = 1.0f;
     float3 scattering    = 0.0f;
     float  previous      = 0.0f;
-    [unroll]
-    for (uint i = 0; i < 4; i++)
+    uint   steps         = distance < 24.0f ? 2u : 4u;
+    float  inv_steps     = rcp(float(steps));
+    [loop]
+    for (uint i = 0; i < steps; i++)
     {
         // quadratic spacing, most short reflections end inside the first slices
-        float fraction = float(i + 1u) / 4.0f;
+        float fraction = float(i + 1u) * inv_steps;
         float t        = distance * fraction * fraction;
         float dt       = t - previous;
         float3 p       = origin + direction * (previous + dt * 0.5f);
@@ -230,14 +232,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // a miss carries its direction
     bool traced = any(gbuffer_position != 0.0f);
 
-    // feed the radiance cache with 1 rotating pixel per 4x4 block (same 1/16 coverage, 16x fewer threads racing on the same 0.25m cell).
-    // when screen-probe RTGI is active, visible primary surfaces (own_cell) are already populated with clean 64-ray filtered
-    // irradiance by rt_gi_probe_filter, so only feed off-screen/reflected hit cells with 1-spp bounce rays
-    uint2 feed_slot = uint2(buffer_frame.frame & 3u, (buffer_frame.frame >> 2u) & 3u);
-    if ((thread_id.x & 3u) == feed_slot.x && (thread_id.y & 3u) == feed_slot.y)
+    // feed the radiance cache with 1 rotating pixel per 4x4 block (or 8x8 when screen-probe RTGI already populates
+    // primary surfaces every frame), keeping off-screen reflection cells fresh at 4x lower secondary ray cost
+    bool  rt_gi_active = is_ray_traced_gi_enabled();
+    uint  feed_mask    = rt_gi_active ? 7u : 3u;
+    uint2 feed_slot    = rt_gi_active
+        ? uint2(buffer_frame.frame & 7u, (buffer_frame.frame >> 3u) & 7u)
+        : uint2(buffer_frame.frame & 3u, (buffer_frame.frame >> 2u) & 3u);
+    if ((thread_id.x & feed_mask) == feed_slot.x && (thread_id.y & feed_mask) == feed_slot.y)
     {
         float own_share = get_rt_reflection_cached(uv_source);
-        bool  owned     = get_depth(uv_source) > 0.0f && !is_ray_traced_gi_enabled();
+        bool  owned     = get_depth(uv_source) > 0.0f && !rt_gi_active;
         bool  own_cell  = owned && (traced ? reflections_random(seed) < own_share : own_share >= 1.0f);
         if (own_cell || (traced && hit_distance > 0.0f))
         {
@@ -307,18 +312,18 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float  sheen           = saturate(mat.sheen);
     float3 multiscatter    = compute_multiscatter_energy(F0, n_dot_v_brdf, roughness);
 
-    // the radiance cache cell under the hit, smoothly bilinear-filtered so reflected rays never flicker across 0.25m cell seams
-    float  cache_confidence;
-    float  cache_openness;
-    float3 cache_direct;
-    float3 cached = radiance_cache_lookup_filtered(position, normal, 0.0f, cache_confidence, cache_openness, cache_direct);
-
-    // a lobe that lands wider than that cell averages the lighting over more than the cell resolves, so a converged
-    // cell stands in for the lights, their shadow rays and the environment the hit reflects, and the hit traces nothing,
-    // a narrow lobe or a near hit, a tyre on the road, still resolves the hit and shades it in full
+    // compute cache blend weight before lookup so narrow glossy hits use a single hash probe instead of 4-tap bilinear filtering
     float footprint    = source_alpha * hit_distance;
     float cached_share = smoothstep(k_cached_footprint_start, k_cached_footprint_end, footprint / radiance_cache_cell_size(position));
     cached_share      *= smoothstep(k_cached_alpha_start, k_cached_alpha_end, source_alpha);
+
+    float  cache_confidence;
+    float  cache_openness;
+    float3 cache_direct;
+    float3 cached = cached_share > 0.0f
+        ? radiance_cache_lookup_filtered(position, normal, 0.0f, cache_confidence, cache_openness, cache_direct)
+        : radiance_cache_lookup(position, normal, 0.0f, cache_confidence, cache_openness, cache_direct);
+
     cached_share       = cache_confidence >= 1.0f ? cached_share : 0.0f;
     bool shade_hit     = cached_share < 1.0f;
 
@@ -329,7 +334,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     {
         LightCandidate top0 = (LightCandidate)0;
         LightCandidate top1 = (LightCandidate)0;
-        LightCandidate top2 = (LightCandidate)0;
         LightCandidate sampled = (LightCandidate)0;
         float sampled_total = 0.0f;
         Surface hit_surface  = (Surface)0;
@@ -441,23 +445,15 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             }
             else if (exact_shadows && candidate.weight > top0.weight)
             {
-                LightCandidate displaced = top2;
-                top2 = top1;
+                LightCandidate displaced = top1;
                 top1 = top0;
                 top0 = candidate;
                 reflections_stream_light(sampled, sampled_total, displaced, seed);
             }
             else if (exact_shadows && candidate.weight > top1.weight)
             {
-                LightCandidate displaced = top2;
-                top2 = top1;
+                LightCandidate displaced = top1;
                 top1 = candidate;
-                reflections_stream_light(sampled, sampled_total, displaced, seed);
-            }
-            else if (exact_shadows && candidate.weight > top2.weight)
-            {
-                LightCandidate displaced = top2;
-                top2 = candidate;
                 reflections_stream_light(sampled, sampled_total, displaced, seed);
             }
             else
@@ -473,10 +469,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         {
             out_direct += top1.radiance * ray_trace_shadow_deterministic(light_parameters[top1.index], position, normal);
         }
-        if (top2.weight > 0.0f)
-        {
-            out_direct += top2.radiance * ray_trace_shadow_deterministic(light_parameters[top2.index], position, normal);
-        }
         if (sampled_total > 0.0f)
         {
             float ris_scale = min(sampled_total / max(sampled.weight, FLT_MIN), 4.0f);
@@ -485,15 +477,22 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     // diffuse bounce from the radiance cache, the dim sky fallback gated by one visibility ray covers
-    // cells that have not converged yet
+    // cells that have not converged yet; partially converged cells (>= 0.5) already hold valid sky_openness
     float3 reflect_dir    = reflect(-view_dir, normal);
     float  sky_visibility = -1.0f;
     float3 indirect       = cached;
     if (shade_hit && cache_confidence < 1.0f)
     {
-        float3 sky_vis_dir = normalize(lerp(normal, reflect_dir, metallic));
-        sky_visibility     = ray_trace_sky_visibility(position, normal, sky_vis_dir);
-        indirect           = lerp(ray_sky_ambient(tex4, mip_count, normal) * sky_visibility, cached, cache_confidence);
+        if (cache_confidence < 0.5f)
+        {
+            float3 sky_vis_dir = normalize(lerp(normal, reflect_dir, metallic));
+            sky_visibility     = ray_trace_sky_visibility(position, normal, sky_vis_dir);
+        }
+        else
+        {
+            sky_visibility = cache_openness;
+        }
+        indirect = lerp(ray_sky_ambient(tex4, mip_count, normal) * sky_visibility, cached, cache_confidence);
     }
     float3 diffuse_energy = (1.0f - metallic) * (1.0f - F_Schlick(F0, get_f90(), n_dot_v)) * (1.0f - F_Schlick(0.04f, 1.0f, n_dot_v) * clearcoat);
     float3 diffuse_color  = albedo * diffuse_energy;

@@ -61,24 +61,25 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 sum   = center_rgb;
     float  w_sum = 1.0f;
 
-    static const int2 k_offsets[8] =
+    // alternate axial (+) and diagonal (x) 4-tap crosses across passes (step 2, 4, 8) to span the same 29x29 footprint at half cost
+    static const int2 k_offsets_axial[4] =
     {
-        int2(-1, -1), int2( 0, -1), int2( 1, -1),
-        int2(-1,  0),               int2( 1,  0),
-        int2(-1,  1), int2( 0,  1), int2( 1,  1)
+        int2( 0, -1), int2(-1,  0), int2( 1,  0), int2( 0,  1)
     };
-    static const float k_kernel[8] =
+    static const int2 k_offsets_diag[4] =
     {
-        0.25f, 0.50f, 0.25f,
-        0.50f,        0.50f,
-        0.25f, 0.50f, 0.25f
+        int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1)
     };
+    bool use_diag = (step_size == 4);
+    float inv_plane_tol = rcp(plane_tol);
+    float inv_phi_color = rcp(phi_color);
 
     [unroll]
-    for (uint i = 0u; i < 8u; i++)
+    for (uint i = 0u; i < 4u; i++)
     {
-        int2  np = clamp(int2(thread_id.xy) + k_offsets[i] * step_size, int2(0, 0), int2(active_res) - 1);
-        float nd = tex_depth.Load(int3(np, 0)).r;
+        int2  offset = use_diag ? k_offsets_diag[i] : k_offsets_axial[i];
+        int2  np     = clamp(int2(thread_id.xy) + offset * step_size, int2(0, 0), int2(active_res) - 1);
+        float nd     = tex_depth.Load(int3(np, 0)).r;
         if (nd <= 0.0f)
             continue;
 
@@ -97,14 +98,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 npos      = get_position(nd, render_uv_to_screen_uv(nuv));
         float3 diff      = npos - pos;
         float  plane_err = max(abs(dot(diff, guide_n)), abs(dot(diff, nn)));
-        float  w_plane   = exp2(-plane_err * rcp(plane_tol));
+        float  w_plane   = exp2(-plane_err * inv_plane_tol);
         if (w_plane < 0.02f)
             continue;
 
         float3 nrgb    = tex[uint2(np)].rgb;
-        float  w_norm  = pow(saturate(ndot), 14.0f);
-        float  w_color = exp2(-length(nrgb - center_rgb) * rcp(phi_color));
-        float  w       = k_kernel[i] * w_plane * w_norm * w_color;
+        float  n2      = ndot * ndot;
+        float  n4      = n2 * n2;
+        float  w_norm  = n4 * n4 * n4 * n2;
+        float  w_color = exp2(-length(nrgb - center_rgb) * inv_phi_color);
+        float  w       = (use_diag ? 0.45f : 0.65f) * w_plane * w_norm * w_color;
 
         sum   += nrgb * w;
         w_sum += w;

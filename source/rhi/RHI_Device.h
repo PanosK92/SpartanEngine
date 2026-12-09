@@ -87,6 +87,9 @@ namespace spartan
         static void BeginComputeLists();
         static void Bind(RHI_Frame_List list);
         static void Bind(RHI_CommandList* cmd_list);
+        static void TransferFrameListsOut(RHI_CommandList* out_lists[3], RHI_Frame_List& out_bound);
+        static void TransferFrameListsIn(RHI_CommandList* const lists[3], RHI_Frame_List bound);
+        static void ClearFrameLists();
         static bool IsRecording();
         static bool IsRecording(RHI_Frame_List list);
         static RHI_Queue_Type GetBoundQueueType();

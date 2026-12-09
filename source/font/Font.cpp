@@ -245,6 +245,11 @@ namespace spartan
         return !m_vertices.empty() || (m_upload_frame == Renderer::GetFrameNumber() && m_index_count[m_buffer_index] != 0);
     }
 
+    bool Font::HasUploadedText() const
+    {
+        return m_upload_frame == Renderer::GetFrameNumber() && m_index_count[m_buffer_index] != 0;
+    }
+
     void Font::SetSize(const uint32_t size)
     {
         // cinematic titles go up to 200 so they stay sharp on 4k output

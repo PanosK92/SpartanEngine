@@ -88,9 +88,9 @@ float rt_trace_occluder(float3 origin, float3 direction, float t_min, float t_ma
     ray.TMin      = t_min;
     ray.TMax      = max(t_max, t_min);
 
-    // opaque instances only, glass is 0x02, grass is 0x04 and casts through screen space depth only
+    // opaque instances only (including primary-camera-hidden meshes like first-person head), glass is 0x02/0x20, grass is 0x04
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x01, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -125,7 +125,7 @@ float rt_trace_foliage_shadow(float3 origin, float3 direction, float t_max)
     // Cull back-facing triangles on terrain (the only instances without CULL_DISABLE) so coarse
     // terrain BLAS proxies floating above refined VG terrain cannot self-shadow from underneath.
     RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x01, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -164,7 +164,7 @@ float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max
     bool  hit_foliage       = false;
 
     RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x01, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -265,7 +265,7 @@ RtTransmittance rt_trace_transmittance(float3 origin, float3 direction, float t_
     float nearest        = -1.0f;
     bool blocked         = false;
     RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_FORCE_NON_OPAQUE, 0x02, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_FORCE_NON_OPAQUE, 0x22, ray);
     while (query.Proceed())
     {
         uint instance               = query.CandidateInstanceIndex();
@@ -352,7 +352,7 @@ float rt_trace_subsurface_exit(float3 origin, float3 direction, float t_min, flo
     float best_ndotl      = 0.0f;
 
     RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x01, ray);
+    query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x11, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)

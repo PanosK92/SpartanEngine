@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ===================================
 #include "Renderer.h"
 #include "Renderer_Buffers.h"
+#include "../rhi/RHI_Device.h"
 #include "../rhi/RHI_CommandList.h"
 #include "../rhi/RHI_Texture.h"
 #include "../rhi/RHI_Vertex.h"
@@ -19,6 +20,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../font/Font.h"
 #include "../math/Quaternion.h"
 #include "../math/Rectangle.h"
+#include "../math/Frustum.h"
 #include "../world/TerrainDeformation.h"
 #include "../world/OceanWake.h"
 #include <initializer_list>
@@ -459,6 +461,84 @@ namespace spartan
         // the lights the active view shades with
         const std::vector<Entity*>& GetViewLightEntities();
 
+        // immutable per-frame scene snapshot prepared on the main thread and consumed by the dedicated render thread
+        struct FramePacket
+        {
+            bool valid                          = false;
+            bool can_render                     = false;
+            bool render_world                   = false;
+            bool xr_should_render               = false;
+            bool update_skysphere               = false;
+            bool has_camera                     = false;
+            bool camera_is_perspective          = true;
+            bool has_directional_light          = false;
+            bool has_lights                     = false;
+            bool tlas_prepared_on_main          = false;
+            bool particles_prepared             = false;
+            bool icons_prepared                 = false;
+            bool fonts_prepared                 = false;
+
+            // camera snapshot
+            math::Vector3 camera_position       = math::Vector3::Zero;
+            math::Vector3 camera_forward        = math::Vector3::Forward;
+            math::Vector3 camera_right          = math::Vector3::Right;
+            math::Vector3 camera_up             = math::Vector3::Up;
+            float camera_aperture                   = 2.8f;
+            float camera_shutter_speed              = 1.0f / 60.0f;
+            float camera_iso                        = 500.0f;
+            bool  camera_auto_exposure_enabled      = false;
+            float camera_auto_exposure_adaptation   = 1.0f;
+            float camera_auto_exposure_compensation = 0.0f;
+            Camera* camera_identity                 = nullptr;
+            float camera_near                   = 0.1f;
+            float camera_far                    = 1000.0f;
+            float camera_fov_horizontal         = 1.0f;
+            float camera_fov_vertical           = 1.0f;
+            math::Matrix camera_view            = math::Matrix::Identity;
+            math::Matrix camera_projection      = math::Matrix::Identity;
+            math::Matrix camera_view_projection = math::Matrix::Identity;
+            math::Frustum camera_frustum;
+            bool sun_casts_shadows              = false;
+
+            // sun / environment snapshot
+            math::Vector3 sun_direction         = math::Vector3::Down;
+            Color sun_color                     = Color::standard_white;
+            float sun_intensity                 = 0.0f;
+            float sun_intensity_radiometric     = 0.0f;
+            math::Vector3 wind                  = math::Vector3::Zero;
+            math::Vector2 cloud_seed_offset     = math::Vector2::Zero;
+
+            // screen-space shadow directional light forwards (ordered by slice index)
+            std::vector<math::Vector3> sss_directional_forwards;
+
+            // uploads submission handoff from PrepareFrame -> ProduceFrame
+            RHI_SyncPrimitive* uploads_timeline = nullptr;
+            uint64_t           uploads_value    = 0;
+            RHI_CommandList*   frame_lists[3]   = {};
+            RHI_Frame_List     frame_bound      = RHI_Frame_List::Graphics;
+
+            // render-thread owned debug/overlay buffers swapped from main thread vectors at PrepareFrame
+            struct OutlineDraw
+            {
+                math::Matrix world        = math::Matrix::Identity;
+                RHI_Buffer* vertex_buffer = nullptr;
+                RHI_Buffer* index_buffer  = nullptr;
+                uint32_t index_count      = 0;
+                uint32_t index_offset     = 0;
+                uint32_t vertex_offset    = 0;
+            };
+            std::vector<RHI_Vertex_PosCol> rt_lines_vertices;
+            std::vector<RHI_Vertex_PosCol> rt_debug_triangles_vertices;
+            std::vector<std::tuple<RHI_Texture*, math::Vector3>> rt_icons;
+            std::vector<OutlineDraw> rt_outline_draws;
+            Color rt_outline_color = Color::standard_renderer_lines;
+        };
+
+        void PrepareParticles();
+        void PrepareIcons();
+        void PrepareFonts();
+        void PrepareFramePacket(bool can_render, bool render_world, bool xr_should_render);
+
         struct State
         {
             State()
@@ -523,6 +603,7 @@ namespace spartan
             bool m_present_in_renderer = true;
             bool m_first_frame_completed = false;
             uint64_t                      m_frame_num;
+            FramePacket                   m_frame_packet;
 
             ~State();
         };
@@ -583,6 +664,7 @@ namespace spartan
         inline auto& m_present_in_renderer = state().m_present_in_renderer;
         inline auto& m_first_frame_completed = state().m_first_frame_completed;
         inline auto& m_frame_num = state().m_frame_num;
+        inline auto& m_frame_packet = state().m_frame_packet;
     }
 }
 

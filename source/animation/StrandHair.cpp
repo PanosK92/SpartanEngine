@@ -40,7 +40,7 @@ namespace spartan
     namespace
     {
         constexpr uint32_t k_max_guides  = 400;
-        constexpr uint32_t k_max_strands = 13600;
+        constexpr uint32_t k_max_strands = 22000;
         constexpr float    k_two_pi      = 6.28318530718f;
 
         inline float smoothstep_f(float e0, float e1, float x)
@@ -118,19 +118,19 @@ namespace spartan
         }
 
         // Generates a 256x256 sRGB RGBA8 neutral-bright multi-fiber strand texture:
-        // - Neutral melanin-varied fiber bands (0.78..1.00 sRGB) tinted cleanly at runtime by Material::SetColor (Espresso, Chestnut, Blonde, Auburn, Silver)
-        // - 100% opaque alpha (alpha=255) so geometry-tapered needles have ZERO alpha-test pixel popping or RT shadow flicker!
+        // - Columns 0..2: solid opaque main scalp fibers (alpha=255 along shaft >= 0.72 stochastic floor = 0 flicker, soft tip taper v>0.84)
+        // - Column 3: delicate feathered baby-hair / temple-sideburn fade fiber (soft cross-fiber & length alpha -> seamless skin transition)
         void generate_strand_texture_rgba(vector<uint8_t>& out_bytes, uint32_t width, uint32_t height)
         {
             out_bytes.resize(static_cast<size_t>(width) * height * 4);
 
-            // Subtle per-fiber tonal variation (neutral sRGB around ~0.88 so linear Material::SetColor drives exact hair hues)
+            // Subtle per-fiber tonal variation (neutral sRGB around ~0.90 so linear Material::SetColor drives exact hair hues)
             const float col_rgb[4][3] =
             {
-                { 0.80f, 0.79f, 0.78f }, // deeper shadow fiber
-                { 0.90f, 0.89f, 0.88f }, // core fiber
+                { 0.84f, 0.82f, 0.80f }, // deeper shadow fiber
+                { 0.92f, 0.90f, 0.88f }, // core fiber
                 { 1.00f, 0.98f, 0.95f }, // warm highlight fiber
-                { 0.85f, 0.84f, 0.83f }  // mid-tone fiber
+                { 0.90f, 0.88f, 0.86f }  // soft translucent temple/sideburn/hairline baby hair
             };
 
             auto to_u8 = [](float v) -> uint8_t
@@ -142,8 +142,8 @@ namespace spartan
             {
                 const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height); // 0 = root, 1 = tip
 
-                // Rich root occlusion near scalp tapering up to luminous natural tips
-                const float root_shade = 0.62f + 0.38f * smoothstep_f(0.0f, 0.52f, v);
+                // Natural root depth without crushing short temple/hairline strands to pitch black
+                const float root_shade = 0.82f + 0.18f * smoothstep_f(0.0f, 0.45f, v);
 
                 for (uint32_t x = 0; x < width; ++x)
                 {
@@ -153,19 +153,86 @@ namespace spartan
 
                     const float edge_dist  = fabsf(u_local - 0.5f) * 2.0f;
                     const float fiber_wave = 0.5f + 0.5f * cosf((u_local * 2.0f + 0.08f * sinf(v * k_two_pi + static_cast<float>(col) * 1.7f)) * k_two_pi);
-                    const float core_shade = 0.86f + 0.14f * fiber_wave;
-                    const float cyl_shade  = 0.82f + 0.18f * sqrtf(max(0.0f, 1.0f - edge_dist * edge_dist));
+                    const float core_shade = 0.88f + 0.12f * fiber_wave;
+                    const float cyl_shade  = 0.86f + 0.14f * sqrtf(max(0.0f, 1.0f - edge_dist * edge_dist));
 
                     const float shade = root_shade * core_shade * cyl_shade;
                     const float r     = col_rgb[col][0] * shade;
                     const float g     = col_rgb[col][1] * shade;
                     const float b     = col_rgb[col][2] * shade;
 
+                    float alpha = 1.0f;
+                    if (col == 3u)
+                    {
+                        // Soft feathered hairline / sideburn-edge fiber (~76% max stochastic core tapering smoothly at edges & tips)
+                        const float u_soft   = expf(-edge_dist * edge_dist * 1.55f);
+                        const float root_in  = smoothstep_f(0.0f, 0.18f, v);
+                        const float tip_out  = 1.0f - smoothstep_f(0.50f, 1.0f, v);
+                        alpha = 0.56f * u_soft * root_in * tip_out;
+                    }
+                    else
+                    {
+                        // Solid core shaft (>= 0.72 stochastic ceiling -> 100% flicker-free) with delicate tapered tip fade
+                        const float tip_fade = 1.0f - 0.80f * smoothstep_f(0.80f, 1.0f, v);
+                        alpha = tip_fade;
+                    }
+
                     const size_t idx = (static_cast<size_t>(y) * width + x) * 4;
                     out_bytes[idx + 0] = to_u8(r);
                     out_bytes[idx + 1] = to_u8(g);
                     out_bytes[idx + 2] = to_u8(b);
-                    out_bytes[idx + 3] = 255u; // fully opaque -> zero alpha-test TAA noise or RT shadow flicker
+                    out_bytes[idx + 3] = to_u8(alpha);
+                }
+            }
+        }
+
+        // Generates a dedicated 256x256 sRGB RGBA8 feathered eyebrow fiber texture:
+        // Calibrated to Spartan's stochastic get_hair_alpha_threshold [0.018, 0.72] so NO single brow hair is 100% opaque ink:
+        // - Columns 0..1: natural brow spine & body (~65% / ~46% opacity) stacking softly while letting skin warmth breathe through
+        // - Columns 2..3: delicate wispy border, inner-head & outer-perimeter vellus hairs (~28% / ~16% opacity)
+        void generate_brow_texture_rgba(vector<uint8_t>& out_bytes, uint32_t width, uint32_t height)
+        {
+            out_bytes.resize(static_cast<size_t>(width) * height * 4);
+
+            const float col_rgb[4][3] =
+            {
+                { 0.90f, 0.87f, 0.84f }, // core spine hair
+                { 0.96f, 0.93f, 0.89f }, // mid body hair
+                { 1.00f, 0.96f, 0.92f }, // soft inner / border hair
+                { 1.00f, 0.97f, 0.93f }  // wispy vellus perimeter hair
+            };
+            const float col_peak_alpha[4] = { 0.48f, 0.34f, 0.21f, 0.13f };
+
+            auto to_u8 = [](float v) -> uint8_t
+            {
+                return static_cast<uint8_t>(clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+            };
+
+            for (uint32_t y = 0; y < height; ++y)
+            {
+                const float v        = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+                const float root_in  = smoothstep_f(0.0f, 0.22f, v);
+                const float tip_out  = 1.0f - smoothstep_f(0.56f, 1.0f, v);
+                const float len_env  = root_in * tip_out;
+                const float v_shade  = 0.92f + 0.08f * smoothstep_f(0.0f, 0.45f, v);
+
+                for (uint32_t x = 0; x < width; ++x)
+                {
+                    const float u_global = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+                    const uint32_t col   = min<uint32_t>(3u, static_cast<uint32_t>(u_global * 4.0f));
+                    const float u_local  = clamp((u_global - static_cast<float>(col) * 0.25f) * 4.0f, 0.0f, 1.0f);
+
+                    const float edge_dist = fabsf(u_local - 0.5f) * 2.0f;
+                    const float u_soft    = expf(-edge_dist * edge_dist * 1.65f);
+                    const float cyl_shade = 0.90f + 0.10f * sqrtf(max(0.0f, 1.0f - edge_dist * edge_dist));
+                    const float shade     = v_shade * cyl_shade;
+                    const float alpha     = col_peak_alpha[col] * u_soft * len_env;
+
+                    const size_t idx = (static_cast<size_t>(y) * width + x) * 4;
+                    out_bytes[idx + 0] = to_u8(col_rgb[col][0] * shade);
+                    out_bytes[idx + 1] = to_u8(col_rgb[col][1] * shade);
+                    out_bytes[idx + 2] = to_u8(col_rgb[col][2] * shade);
+                    out_bytes[idx + 3] = to_u8(alpha);
                 }
             }
         }
@@ -177,9 +244,12 @@ namespace spartan
             float   width_root  = 0.004f;
             float   length      = 0.03f;
             Vector3 flow_dir    = Vector3(0.0f, -1.0f, 0.0f);
-            bool    is_bang     = false;
-            bool    is_sideburn = false;
-            bool    is_outer    = false;
+            bool    is_bang         = false;
+            bool    is_sideburn     = false;
+            bool    is_outer        = false;
+            bool    is_short_side   = false;
+            bool    is_fade         = false;
+            bool    is_edge_feather = false;
         };
 
         uint32_t uf_find(vector<uint32_t>& parent, uint32_t x)
@@ -235,6 +305,7 @@ namespace spartan
         m_strand_material.reset();
         m_brow_material.reset();
         m_strand_texture.reset();
+        m_brow_texture.reset();
         m_guides.clear();
         m_strands.clear();
         m_brow_strands.clear();
@@ -265,12 +336,12 @@ namespace spartan
     {
         Color compute_brow_color(const Vector3& hair_color)
         {
-            // Keep brows naturally slightly deeper & cooler than scalp hair so they match beard stubble & lashes cleanly
+            // Keep brows naturally harmonized & warmly matched to scalp hair (never cold charcoal ink)
             const float luma       = hair_color.x * 0.2126f + hair_color.y * 0.7152f + hair_color.z * 0.0722f;
-            const float brow_scale = luma > 0.18f ? 0.45f : 0.78f;
-            const float r          = (hair_color.x * 0.80f + luma * 0.20f) * brow_scale;
-            const float g          = (hair_color.y * 0.80f + luma * 0.20f) * brow_scale;
-            const float b          = (hair_color.z * 0.80f + luma * 0.20f) * brow_scale;
+            const float brow_scale = luma > 0.18f ? 0.64f : 1.18f;
+            const float r          = clamp((hair_color.x * 0.90f + luma * 0.10f) * brow_scale * 1.06f, 0.0f, 1.0f);
+            const float g          = clamp((hair_color.y * 0.90f + luma * 0.10f) * brow_scale * 1.00f, 0.0f, 1.0f);
+            const float b          = clamp((hair_color.z * 0.90f + luma * 0.10f) * brow_scale * 0.94f, 0.0f, 1.0f);
             return Color(r, g, b, 1.0f);
         }
 
@@ -741,7 +812,7 @@ namespace spartan
         m_strand_material->SetProperty(MaterialProperty::Clearcoat_Roughness, 0.24f);
         m_strand_material->SetProperty(MaterialProperty::Anisotropic, 1.0f);
         m_strand_material->SetProperty(MaterialProperty::IsHair, 1.0f);
-        m_strand_material->SetProperty(MaterialProperty::AlphaCutoff, 0.0f); // opaque needle-tapered geometry = zero alpha-test flicker & faster RT shadows!
+        m_strand_material->SetProperty(MaterialProperty::AlphaCutoff, 0.06f); // core shafts >= 0.72 stay 100% opaque, while tips & temple fade wisps feather smoothly
         m_strand_material->SetProperty(MaterialProperty::AlphaBlend, 0.0f);
         m_strand_material->SetProperty(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
         m_strand_material->SetProperty(MaterialProperty::ThinWalled, 1.0f);
@@ -872,24 +943,53 @@ namespace spartan
 
         CreateStrandMaterial();
 
-        // Dedicated deep matte eyebrow material harmonizing with active hair color
+        static mutex brow_texture_mutex;
+        static weak_ptr<RHI_Texture> shared_brow_tex;
+        {
+            lock_guard<mutex> lock(brow_texture_mutex);
+            m_brow_texture = shared_brow_tex.lock();
+            if (!m_brow_texture)
+            {
+                constexpr uint32_t tex_size = 256;
+                vector<uint8_t> pixels;
+                generate_brow_texture_rgba(pixels, tex_size, tex_size);
+                vector<RHI_Texture_Slice> slices(1);
+                slices[0].mips.resize(1);
+                slices[0].mips[0].bytes.resize(pixels.size());
+                memcpy(slices[0].mips[0].bytes.data(), pixels.data(), pixels.size());
+                m_brow_texture = make_shared<RHI_Texture>(
+                    RHI_Texture_Type::Type2D,
+                    tex_size,
+                    tex_size,
+                    1,
+                    1,
+                    RHI_Format::R8G8B8A8_Unorm,
+                    RHI_Texture_Srv | RHI_Texture_Srgb,
+                    "strand_eyebrows_fiber_feathered",
+                    std::move(slices)
+                );
+                shared_brow_tex = m_brow_texture;
+            }
+        }
+
+        // Dedicated feathered matte eyebrow material harmonizing with active hair color
         m_brow_material = make_shared<Material>();
         m_brow_material->SetPersistent(false);
         m_brow_material->SetResourceName("strand_eyebrows_groom" + string(EXTENSION_MATERIAL));
         m_brow_material->SetColor(compute_brow_color(m_hair_color));
-        m_brow_material->SetProperty(MaterialProperty::Roughness, 0.68f);
+        m_brow_material->SetProperty(MaterialProperty::Roughness, 0.62f);
         m_brow_material->SetProperty(MaterialProperty::Metalness, 0.0f);
         m_brow_material->SetProperty(MaterialProperty::Clearcoat, 0.0f);
         m_brow_material->SetProperty(MaterialProperty::Anisotropic, 1.0f);
         m_brow_material->SetProperty(MaterialProperty::IsHair, 1.0f);
-        m_brow_material->SetProperty(MaterialProperty::AlphaCutoff, 0.0f);
+        m_brow_material->SetProperty(MaterialProperty::AlphaCutoff, 0.04f);
         m_brow_material->SetProperty(MaterialProperty::AlphaBlend, 0.0f);
         m_brow_material->SetProperty(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
         m_brow_material->SetProperty(MaterialProperty::ThinWalled, 1.0f);
         m_brow_material->SetProperty(MaterialProperty::TerrainBlend, 0.0f);
-        if (m_strand_texture)
+        if (m_brow_texture)
         {
-            m_brow_material->SetTexture(MaterialTextureType::Color, m_strand_texture);
+            m_brow_material->SetTexture(MaterialTextureType::Color, m_brow_texture);
         }
 
         m_brow_entity = World::CreateEntity();
@@ -1191,7 +1291,7 @@ namespace spartan
             return r2 < 9.0f ? expf(-0.5f * r2) : 0.0f;
         };
 
-        // Generate ~1,400 fine layered 3D hairs per eyebrow (~2,800 total) snapped to the exact forehead skin triangles
+        // Generate ~1,400 fine translucent 3D hairs per eyebrow (~2,800 total) with airy thin feathered perimeters
         constexpr uint32_t k_hairs_per_brow = 1400;
         m_brow_strands.reserve(k_hairs_per_brow * 2);
 
@@ -1208,7 +1308,7 @@ namespace spartan
 
             uint32_t placed   = 0;
             uint32_t attempts = 0;
-            while (placed < k_hairs_per_brow && attempts < k_hairs_per_brow * 14)
+            while (placed < k_hairs_per_brow && attempts < k_hairs_per_brow * 18)
             {
                 const uint32_t seed = static_cast<uint32_t>(side) * 918723u + attempts * 1664525u + 1013904223u;
                 ++attempts;
@@ -1236,8 +1336,8 @@ namespace spartan
                     n_bind = -n_bind;
                 }
                 n_bind = n_bind.LengthSquared() > 1e-8f ? n_bind.Normalized() : eye_forward_bind;
-                // Snap root directly onto the real forehead skin triangle surface (just 0.02mm proud so the root segment is never clipped underground)
-                const Vector3 root_bind = snap_to_brow_skin(raw_root_bind, 0.00002f * face_scale, n_bind);
+                // Snap root cleanly onto forehead skin triangle surface (+0.07mm proud so roots never Z-fight or self-occlude dark!)
+                const Vector3 root_bind = snap_to_brow_skin(raw_root_bind, 0.00007f * face_scale, n_bind);
 
                 const Vector3 rel = root_bind - eye_mid_bind;
                 const float fx = Vector3::Dot(rel, eye_right_bind) * inv_s;
@@ -1245,7 +1345,7 @@ namespace spartan
                 const float fz = Vector3::Dot(rel, eye_forward_bind) * inv_s;
                 const float ax = fabsf(fx);
                 const float u_brow = clamp((ax - fx_min[side]) / span, 0.0f, 1.0f);
-                if (u_brow > 0.89f)
+                if (u_brow > 0.94f)
                 {
                     continue;
                 }
@@ -1256,43 +1356,71 @@ namespace spartan
                 const float h    = max(ymax - ymin, 0.002f);
                 const float v_brow = clamp(((fy - ymin) / h) * 2.0f - 1.0f, -1.0f, 1.0f); // -1 bottom, +1 top
 
-                // Natural full masculine brow silhouette: rich central arch spine with softly feathered inner head, borders & outer tail
-                const float rim_limit  = 0.80f - 0.34f * smoothstep_f(0.55f, 0.89f, u_brow);
-                const float edge_fall  = 1.0f - smoothstep_f(rim_limit * 0.32f, rim_limit, fabsf(v_brow));
-                const float edge_prob  = edge_fall * sqrtf(max(edge_fall, 0.0f));
-                const float inner_prob = 0.24f + 0.76f * smoothstep_f(0.0f, 0.24f, u_brow);
-                const float tail_prob  = 1.0f - 0.55f * smoothstep_f(0.62f, 0.89f, u_brow);
+                // Natural anatomical brow density: gentle central spine that feathers softly into airy thin translucent hairs
+                // across the upper/lower perimeter, sparse upward-sweeping inner head, and delicate outer tail
+                const float rim_limit  = 1.00f - 0.28f * smoothstep_f(0.56f, 0.94f, u_brow);
+                const float edge_fall  = 1.0f - smoothstep_f(rim_limit * 0.14f, rim_limit, fabsf(v_brow));
+                const float edge_prob  = 0.08f + 0.92f * (edge_fall * edge_fall);
+                const float inner_prob = 0.16f + 0.84f * smoothstep_f(0.0f, 0.30f, u_brow);
+                const float tail_prob  = 1.0f - 0.64f * smoothstep_f(0.56f, 0.94f, u_brow);
                 if (hash01(seed + 4u) > edge_prob * inner_prob * tail_prob)
                 {
                     continue;
                 }
 
-                // Two-layer anatomical groom: 60% short fine under-hairs building natural follicular density,
-                // 40% longer sculpted guard hairs carrying fine directional herringbone texture
-                const bool is_guard = hash01(seed + 10u) > 0.60f;
-                const float r_ang   = (hash01(seed + 5u) - 0.5f) * (is_guard ? 0.22f : 0.30f);
-                const float r_len   = hash01(seed + 6u);
-                const float r_w     = hash01(seed + 7u);
-                const float r_loft  = hash01(seed + 8u);
+                // Measure how far this hair sits toward the brow perimeter, inner head, or outer tail
+                const float v_perim     = smoothstep_f(0.18f, rim_limit * 0.94f, fabsf(v_brow));
+                const float inner_perim = smoothstep_f(0.30f, 0.0f, u_brow);
+                const float tail_perim  = smoothstep_f(0.58f, 0.94f, u_brow);
+                const float perimeter_t = max(v_perim, max(inner_perim * 0.92f, tail_perim * 0.86f));
+                const bool  is_perim    = perimeter_t > 0.36f;
 
-                const float inner_up = smoothstep_f(0.24f, 0.0f, u_brow) * (1.0f - smoothstep_f(0.05f, 0.58f, v_brow));
-                const float tail_dn  = smoothstep_f(0.56f, 0.89f, u_brow);
-                const float rim_conv = (v_brow > 0.0f) ? (-v_brow * 0.68f) : (-v_brow * 0.44f);
-                float up_bias  = inner_up * 0.65f + rim_conv * (1.0f - tail_dn * 0.45f) - tail_dn * 0.42f + r_ang;
-                float out_bias = 0.56f + 0.44f * (1.0f - inner_up * 0.45f);
+                // Two-layer anatomical groom: fine translucent under-hairs & wispy perimeter hairs + sculpted directional guard hairs
+                const bool  is_guard = !is_perim && (hash01(seed + 10u) > 0.62f);
+                const float r_ang    = (hash01(seed + 5u) - 0.5f) * (is_guard ? 0.22f : 0.42f);
+                const float r_len    = hash01(seed + 6u);
+                const float r_w      = hash01(seed + 7u);
+                const float r_loft   = hash01(seed + 8u);
+
+                // Inner head sweeps naturally upward (~65-75 deg); upper & lower rims converge into the central herringbone ridge
+                const float inner_up = smoothstep_f(0.32f, 0.0f, u_brow) * (1.0f - smoothstep_f(0.25f, 0.82f, v_brow));
+                const float tail_dn  = smoothstep_f(0.54f, 0.94f, u_brow);
+                const float rim_conv = (v_brow > 0.0f) ? (-v_brow * 0.60f) : (-v_brow * 0.52f);
+                float up_bias  = inner_up * 1.08f + rim_conv * (1.0f - tail_dn * 0.42f) - tail_dn * 0.44f + r_ang;
+                float out_bias = 0.26f + 0.74f * (1.0f - inner_up * 0.68f);
 
                 Vector3 grow_bind = out_axis * out_bias + eye_up_bind * up_bias;
                 grow_bind -= n_bind * Vector3::Dot(grow_bind, n_bind);
                 grow_bind = grow_bind.LengthSquared() > 1e-8f ? grow_bind.Normalized() : out_axis;
 
-                const float body_len = 0.60f + 0.40f * smoothstep_f(0.0f, 0.22f, u_brow) * (1.0f - 0.50f * smoothstep_f(0.58f, 0.89f, u_brow));
-                const float hair_len = (is_guard ? (0.0042f + 0.0024f * r_len) : (0.0026f + 0.0017f * r_len)) * body_len * face_scale;
-                const float base_off = (is_guard ? 0.00016f : 0.00010f) * face_scale;
-                const float arch_h   = (is_guard ? (0.00009f + 0.00010f * r_loft) : (0.00004f + 0.00006f * r_loft)) * face_scale;
+                const float body_len  = (0.62f + 0.38f * smoothstep_f(0.0f, 0.24f, u_brow) * (1.0f - 0.45f * smoothstep_f(0.58f, 0.94f, u_brow)));
+                const float perim_len = 1.0f - 0.28f * perimeter_t;
+                const float hair_len  = (is_guard ? (0.0046f + 0.0022f * r_len) : (0.0027f + 0.0018f * r_len)) * body_len * perim_len * face_scale;
+                const float base_off  = (is_guard ? 0.00018f : 0.00012f) * face_scale;
+                const float arch_h    = (is_guard ? (0.00009f + 0.00009f * r_loft) : (0.00004f + 0.00005f * r_loft)) * face_scale;
 
                 BrowStrand bs;
-                bs.width_root  = (is_guard ? (0.000078f + 0.000034f * r_w) : (0.000090f + 0.000038f * r_w)) * face_scale;
-                bs.melanin_col = static_cast<uint8_t>(hash_u32(seed + 9u) & 3u);
+                const float w_scale = 1.0f - 0.46f * perimeter_t;
+                bs.width_root   = (is_guard ? (0.000052f + 0.000022f * r_w) : (0.000042f + 0.000020f * r_w)) * w_scale * face_scale;
+                bs.is_perimeter = is_perim ? 1u : 0u;
+                // Map translucency column strictly so ONLY the thin central core uses col 0, mid uses col 1-2, and outer ~45% uses airy col 2-3
+                const float col_jitter = hash01(seed + 9u);
+                if (perimeter_t > 0.56f)
+                {
+                    bs.melanin_col = 3u;
+                }
+                else if (perimeter_t > 0.28f)
+                {
+                    bs.melanin_col = (col_jitter > 0.38f) ? 3u : 2u;
+                }
+                else if (perimeter_t > 0.10f)
+                {
+                    bs.melanin_col = (col_jitter > 0.48f) ? 2u : 1u;
+                }
+                else
+                {
+                    bs.melanin_col = (col_jitter > 0.58f) ? 1u : 0u;
+                }
                 bs.normal_head = inv_aff.Dir(n_bind);
                 bs.normal_head = bs.normal_head.LengthSquared() > 1e-8f ? bs.normal_head.Normalized() : m_head_fwd_local;
 
@@ -1310,7 +1438,7 @@ namespace spartan
                 {
                     const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_brow - 1);
                     const float skin_offset = (k == 0)
-                        ? (0.00002f * face_scale)
+                        ? (0.00007f * face_scale)
                         : (base_off + arch_h * sinf(t * 2.55f));
                     const Vector3 raw_p = root_bind + grow_bind * (hair_len * t) - eye_up_bind * (0.00018f * t * t * face_scale);
                     Vector3 node_n = n_bind;
@@ -1389,7 +1517,7 @@ namespace spartan
             const Vector3 to_cam = cam_head - pts[1];
             const float cam_dist = max(to_cam.Length(), 0.05f);
             const Vector3 view_dir = to_cam * (1.0f / cam_dist);
-            const float aa_floor_base = cam_dist * 0.000112f; // continuous fine individual hairs without sub-pixel stair-step dropout
+            const float aa_floor_base = cam_dist * (bs.is_perimeter ? 0.000028f : 0.000044f); // true fine 0.06mm individual brow hairs with translucent perimeter
 
             const uint32_t v_base = i * (k_nodes_per_brow * 2);
 
@@ -1499,6 +1627,149 @@ namespace spartan
             0.056f * face_scale
         });
 
+        // 0b. Measure exact left & right ear volumes from head_skin_renders in anatomical head-local coordinates
+        // so hair strands never pierce the ear helix or spike out sideways behind the ears
+        struct EarBounds
+        {
+            bool  valid   = false;
+            float x_inner = 0.072f;
+            float x_outer = 0.098f;
+            float y_min   =  1e9f;
+            float y_max   = -1e9f;
+            float z_min   =  1e9f;
+            float z_max   = -1e9f;
+            vector<Vector3> pts_head;
+        };
+        EarBounds ears[2]; // 0 = -right (left/right side depending on basis), 1 = +right
+        for (Render* render : head_skin_renders)
+        {
+            if (!render)
+            {
+                continue;
+            }
+            const uint32_t sub_idx = render->GetSubMeshIndex();
+            if (sub_idx >= source_mesh->GetSubMeshCount())
+            {
+                continue;
+            }
+            const GeometryRange& range = source_mesh->GetSubMesh(sub_idx).root;
+            if (range.vertex_count == 0 || range.vertex_offset + range.vertex_count > bind_vertices.size())
+            {
+                continue;
+            }
+            for (uint32_t v = 0; v < range.vertex_count; ++v)
+            {
+                const Vector3 p_head = inv_aff.Point(bind_vertices[range.vertex_offset + v].get_position());
+                const Vector3 rel    = p_head - m_head_center_local;
+                const float   ax     = Vector3::Dot(rel, m_head_right_local);
+                const float   ay     = Vector3::Dot(rel, m_head_up_local);
+                const float   az     = Vector3::Dot(rel, m_head_fwd_local);
+                if (fabsf(ax) > 0.076f * face_scale && ay > -0.095f * face_scale && ay < 0.068f * face_scale && az > -0.065f * face_scale && az < 0.055f * face_scale)
+                {
+                    const int s = (ax >= 0.0f) ? 1 : 0;
+                    EarBounds& eb = ears[s];
+                    eb.valid   = true;
+                    eb.x_outer = max(eb.x_outer, fabsf(ax));
+                    eb.y_min   = min(eb.y_min, ay);
+                    eb.y_max   = max(eb.y_max, ay);
+                    eb.z_min   = min(eb.z_min, az);
+                    eb.z_max   = max(eb.z_max, az);
+                    if ((v & 3u) == 0u)
+                    {
+                        eb.pts_head.push_back(p_head);
+                    }
+                }
+            }
+        }
+        for (int s = 0; s < 2; ++s)
+        {
+            if (ears[s].valid)
+            {
+                ears[s].x_inner = 0.072f * face_scale;
+            }
+        }
+
+        auto tuck_clear_of_ears = [&](Vector3 pts[k_nodes_per_strand], bool is_fade_strip) -> bool
+        {
+            const Vector3 r_rel = pts[0] - m_head_center_local;
+            const float   rx    = Vector3::Dot(r_rel, m_head_right_local);
+            const int     s     = (rx >= 0.0f) ? 1 : 0;
+            const EarBounds& eb = ears[s];
+            if (!eb.valid)
+            {
+                return true;
+            }
+            const float side_sign = (s == 0) ? -1.0f : 1.0f;
+
+            // Discard short fade stubs rooted strictly ON or BEHIND the ear pinna (never touching sideburns in front of or temple hair above the ear!)
+            if (is_fade_strip)
+            {
+                for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
+                {
+                    const Vector3 p_rel = pts[k] - m_head_center_local;
+                    const float   px    = fabsf(Vector3::Dot(p_rel, m_head_right_local));
+                    const float   py    = Vector3::Dot(p_rel, m_head_up_local);
+                    const float   pz    = Vector3::Dot(p_rel, m_head_fwd_local);
+                    if (px > eb.x_inner - 0.004f * face_scale &&
+                        py > eb.y_min - 0.018f * face_scale && py < eb.y_max + 0.008f * face_scale &&
+                        pz > eb.z_min - 0.048f * face_scale && pz < eb.z_max - 0.006f * face_scale)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            // Tuck every strand node beside or behind the ear cleanly medially onto the mastoid skull
+            // so ZERO spikes stick out past the ear silhouette from any front/3/4 angle, while leaving sideburns in front of the ear untouched!
+            for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
+            {
+                const Vector3 p_rel = pts[k] - m_head_center_local;
+                const float   px    = Vector3::Dot(p_rel, m_head_right_local) * side_sign;
+                const float   py    = Vector3::Dot(p_rel, m_head_up_local);
+                const float   pz    = Vector3::Dot(p_rel, m_head_fwd_local);
+
+                const float in_y = (1.0f - smoothstep_f(eb.y_max + 0.004f * face_scale, eb.y_max + 0.022f * face_scale, py)) *
+                                   smoothstep_f(eb.y_min - 0.036f * face_scale, eb.y_min - 0.008f * face_scale, py);
+                const float in_z = smoothstep_f(eb.z_min - 0.060f * face_scale, eb.z_min - 0.016f * face_scale, pz) *
+                                   (1.0f - smoothstep_f(eb.z_max - 0.010f * face_scale, eb.z_max + 0.004f * face_scale, pz));
+                const float ear_w = in_y * in_z;
+                if (ear_w > 0.01f)
+                {
+                    const float max_lat = (eb.x_inner - 0.0065f * face_scale) * ear_w + (eb.x_inner + 0.006f * face_scale) * (1.0f - ear_w);
+                    if (px > max_lat)
+                    {
+                        const float excess = px - max_lat;
+                        pts[k] -= m_head_right_local * (side_sign * excess);
+                        pts[k] -= m_head_up_local    * (excess * 0.25f);
+                    }
+                }
+
+                // Exact ear vertex clearance: never let any hair node pierce the protruding ear helix!
+                if (!eb.pts_head.empty() && px > eb.x_inner - 0.006f * face_scale &&
+                    py > eb.y_min - 0.010f * face_scale && py < eb.y_max + 0.012f * face_scale &&
+                    pz > eb.z_min - 0.012f * face_scale && pz < eb.z_max + 0.010f * face_scale)
+                {
+                    const float min_clear = 0.0055f * face_scale;
+                    const float min_clear2 = min_clear * min_clear;
+                    for (const Vector3& ep : eb.pts_head)
+                    {
+                        if (Vector3::DistanceSquared(pts[k], ep) < min_clear2)
+                        {
+                            const Vector3 cur_rel = pts[k] - m_head_center_local;
+                            const float cur_x = Vector3::Dot(cur_rel, m_head_right_local) * side_sign;
+                            const float target_x = eb.x_inner - 0.0065f * face_scale;
+                            if (cur_x > target_x)
+                            {
+                                pts[k] -= m_head_right_local * (side_sign * (cur_x - target_x));
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            return true;
+        };
+
         // 1. Extract every connected strip from the character's hair card submeshes
         vector<ExtractedStrip> strips;
         strips.reserve(6000);
@@ -1570,6 +1841,7 @@ namespace spartan
             {
                 vector<Ring> rings;
                 float        total_len = 0.0f;
+                float        v_min     = 0.0f;
             };
 
             vector<Ring> rings;
@@ -1599,13 +1871,18 @@ namespace spartan
                     return uva.x < uvb.x;
                 });
 
+                const float v_min  = bind_vertices[v_off + verts.front()].get_uv().y;
+                const float v_max  = bind_vertices[v_off + verts.back()].get_uv().y;
+                const float v_span = max(v_max - v_min, 1e-4f);
+                const float v_tol  = clamp(v_span * 0.14f, 0.002f, 0.015f);
+
                 rings.clear();
                 size_t cursor = 0;
                 while (cursor < verts.size())
                 {
                     const float base_v = bind_vertices[v_off + verts[cursor]].get_uv().y;
                     size_t end = cursor + 1;
-                    while (end < verts.size() && fabsf(bind_vertices[v_off + verts[end]].get_uv().y - base_v) < 0.015f)
+                    while (end < verts.size() && fabsf(bind_vertices[v_off + verts[end]].get_uv().y - base_v) < v_tol)
                     {
                         ++end;
                     }
@@ -1660,13 +1937,15 @@ namespace spartan
                     ++votes_v1_is_root;
                 }
 
-                raw_strips.push_back({ rings, total_len });
+                raw_strips.push_back({ rings, total_len, v_min });
             }
 
             const bool flip_v_orientation = (votes_v1_is_root > votes_v0_is_root);
 
+            uint32_t raw_idx = 0;
             for (RawStrip& rs : raw_strips)
             {
+                ++raw_idx;
                 rings.swap(rs.rings);
                 if (flip_v_orientation)
                 {
@@ -1682,8 +1961,14 @@ namespace spartan
                 const float total_len = rs.total_len;
 
                 ExtractedStrip strip;
-                strip.length     = total_len;
-                strip.width_root = max(0.0014f, rings.front().half_side.Length() * 2.0f);
+                strip.length        = total_len;
+                strip.width_root    = max(0.0014f, rings.front().half_side.Length() * 2.0f);
+                // MetaHuman hair atlas (mh_hair_albedo.png):
+                // - v in [0.00, 0.64): long crown/top/back/bang locks
+                // - v in [0.64, 0.85): full-coverage short tapered side & temple hair (MUST keep 100% density!)
+                // - v in [0.85, 1.00]: fine temple/sideburn/hairline strands (keep full density inside temple, feather ONLY outermost skin edge!)
+                strip.is_short_side = (rs.v_min >= 0.64f && rs.v_min < 0.85f);
+                strip.is_fade       = (rs.v_min >= 0.85f) || (!strip.is_short_side && total_len < 0.015f * face_scale);
 
                 for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
                 {
@@ -1703,8 +1988,7 @@ namespace spartan
                     strip.side_head[k]   = inv_aff.Dir(side_bind);
                 }
 
-                // Pre-smooth rest curve gently while preserving the exact MetaHuman scalp-hugging contact!
-                // (NEVER call PushOutOfHeadLocal on rest pose — the artist already fitted all 5,500 hair cards directly to the skull!)
+                // Pre-smooth rest curve gently while preserving the exact MetaHuman scalp-hugging contact
                 for (int pass = 0; pass < 2; ++pass)
                 {
                     Vector3 smoothed[k_nodes_per_strand];
@@ -1724,14 +2008,133 @@ namespace spartan
                 const float fx = Vector3::Dot(rel_eye, eye_right_bind) / max(face_scale, 0.1f);
                 const float fz = Vector3::Dot(rel_eye, eye_forward_bind) / max(face_scale, 0.1f);
                 const float fy = Vector3::Dot(rel_eye, eye_up_bind) / max(face_scale, 0.1f);
-                strip.is_bang     = (fz > 0.002f && fy > 0.010f && fy < 0.125f);
-                strip.is_sideburn = (fy < 0.022f && fabsf(fx) > 0.048f && fz > -0.055f);
-                strip.is_outer    = strip.is_bang || (Vector3::Distance(rings.back().center, skull_center_bind) > 0.104f * face_scale);
+                strip.is_bang     = !strip.is_fade && !strip.is_short_side && (fz > 0.002f && fy > 0.010f && fy < 0.125f);
+                strip.is_sideburn = (fy < 0.042f && fabsf(fx) > 0.046f && fz > -0.055f);
+                strip.is_outer    = strip.is_bang || (!strip.is_fade && Vector3::Distance(rings.back().center, skull_center_bind) > 0.104f * face_scale);
 
-                // Seat any outer-layer card roots that start floating above the scalp directly into the head skin (-0.35mm),
-                // fading smoothly off along the strand with (1-t)^2 so top pompadour volume stays 100% intact and temple shafts never dip under skin!
-                if (m_has_skin_map)
+                // Preserve FULL natural side/temple hair coverage — ONLY softly feather the outermost ~6mm front hairline & lower sideburn border
+                // so it blends into bare skin/stubble instead of shaving the sides bare!
+                const Vector3 head_rel = strip.center_head[0] - m_head_center_local;
+                const float hx = fabsf(Vector3::Dot(head_rel, m_head_right_local)) / max(face_scale, 0.1f);
+                const float hy = Vector3::Dot(head_rel, m_head_up_local) / max(face_scale, 0.1f);
+                const float hz = Vector3::Dot(head_rel, m_head_fwd_local) / max(face_scale, 0.1f);
+                const float front_edge_t = smoothstep_f(0.044f, 0.068f, hz);
+                const float low_edge_t   = smoothstep_f(0.004f, -0.026f, hy);
+                const float edge_t       = (hx > 0.044f && hy < 0.088f) ? max(front_edge_t, low_edge_t) : 0.0f;
+                const uint32_t fseed     = raw_idx * 2654435761u + 97u;
+                strip.is_edge_feather    = (edge_t > 0.15f) && (hash01(fseed + 13u) < edge_t);
+                if (strip.is_fade && edge_t > 0.35f)
                 {
+                    const float keep_prob = 1.0f - 0.52f * smoothstep_f(0.35f, 1.0f, edge_t);
+                    if (hash01(fseed) > keep_prob)
+                    {
+                        continue;
+                    }
+                }
+
+                // Keep short side, temple, and sideburn strands sleekly combed & hugging the curved skull surface!
+                // Extend stubby 7mm temple cards smoothly along their artist down-and-back flow into sleek 1.8-2.6cm combed strands
+                // so they blend seamlessly with the rest of the haircut instead of reading like a fuzzy carpet patch!
+                if (m_has_skin_map && (strip.is_fade || strip.is_short_side || strip.is_sideburn))
+                {
+                    if (strip.is_fade || strip.is_short_side)
+                    {
+                        Vector3 skull_out = strip.center_head[0] - m_head_center_local;
+                        const float sr0 = skull_out.Length();
+                        if (sr0 > 1e-4f)
+                        {
+                            skull_out *= (1.0f / sr0);
+                            Vector3 raw_flow = strip.center_head[k_nodes_per_strand - 1] - strip.center_head[0];
+                            const float raw_len = raw_flow.Length();
+                            const float radial_dot = (raw_len > 1e-5f) ? Vector3::Dot(raw_flow * (1.0f / raw_len), skull_out) : 1.0f;
+                            const bool  too_stubby = strip.is_fade && (total_len < 0.020f * face_scale);
+                            if (radial_dot > 0.42f || too_stubby || raw_len < 0.004f * face_scale)
+                            {
+                                Vector3 tang = raw_flow - skull_out * Vector3::Dot(raw_flow, skull_out);
+                                // Natural men's haircut temple flow: sweeps smoothly downward and slightly backward toward the ear/nape
+                                Vector3 groom = (-m_head_up_local * 0.78f - m_head_fwd_local * 0.54f);
+                                groom -= skull_out * Vector3::Dot(groom, skull_out);
+                                if (groom.LengthSquared() > 1e-8f)
+                                {
+                                    groom.Normalize();
+                                }
+                                const float artist_w = (radial_dot > 0.55f) ? 0.35f : 0.62f;
+                                Vector3 dir_t = (tang.LengthSquared() > 1e-7f) ? (tang.Normalized() * artist_w + groom * (1.0f - artist_w)) : groom;
+                                if (dir_t.LengthSquared() > 1e-8f)
+                                {
+                                    dir_t.Normalize();
+                                    // Taper length naturally: sleek 1.9-2.6cm across the temple, tapering to 1.0-1.5cm at the lower sideburn tip
+                                    const float len_jitter = hash01(fseed + 29u);
+                                    const float desired_len = (hy < -0.006f)
+                                        ? ((0.010f + 0.005f * len_jitter) * face_scale)
+                                        : ((0.019f + 0.008f * len_jitter) * face_scale);
+                                    const float target_len = max(total_len, desired_len);
+                                    // Trace step-by-step tangentially over the curved skull so lengthened temple strands hug the head naturally
+                                    Vector3 cur_p = strip.center_head[0];
+                                    const float step_ds = target_len / static_cast<float>(k_nodes_per_strand - 1);
+                                    for (uint32_t k = 1; k < k_nodes_per_strand; ++k)
+                                    {
+                                        Vector3 next_p = cur_p + dir_t * step_ds;
+                                        Vector3 nrel   = next_p - m_head_center_local;
+                                        const float nr = nrel.Length();
+                                        if (nr > 1e-4f)
+                                        {
+                                            Vector3 ndir = nrel * (1.0f / nr);
+                                            const float nskin = SampleHeadSkinRadiusOct(
+                                                Vector3::Dot(ndir, m_head_right_local),
+                                                Vector3::Dot(ndir, m_head_up_local),
+                                                Vector3::Dot(ndir, m_head_fwd_local)
+                                            );
+                                            const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_strand - 1);
+                                            const float loft = (0.00024f + 0.00120f * t) * face_scale;
+                                            next_p = m_head_center_local + ndir * (nskin + loft);
+                                            // Keep step tangent smoothly tangent to the curved skull
+                                            dir_t -= ndir * Vector3::Dot(dir_t, ndir);
+                                            if (dir_t.LengthSquared() > 1e-8f)
+                                            {
+                                                dir_t.Normalize();
+                                            }
+                                        }
+                                        strip.center_head[k] = next_p;
+                                        cur_p = next_p;
+                                    }
+                                    strip.length = target_len;
+                                }
+                            }
+                        }
+                    }
+
+                    for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
+                    {
+                        const Vector3 rel = strip.center_head[k] - m_head_center_local;
+                        const float   r   = rel.Length();
+                        if (r > 1e-4f)
+                        {
+                            const Vector3 dir = rel * (1.0f / r);
+                            const float skin_r = SampleHeadSkinRadiusOct(
+                                Vector3::Dot(dir, m_head_right_local),
+                                Vector3::Dot(dir, m_head_up_local),
+                                Vector3::Dot(dir, m_head_fwd_local)
+                            );
+                            const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_strand - 1);
+                            const float min_loft = (strip.is_fade ? 0.00022f : 0.00028f) + (strip.is_fade ? 0.00075f : 0.00115f) * t;
+                            const float max_loft = (strip.is_fade ? 0.00180f : 0.00320f) + (strip.is_fade ? 0.00180f : 0.00260f) * t;
+                            const float target_r = skin_r + min_loft * face_scale;
+                            const float ceil_r   = skin_r + max_loft * face_scale;
+                            const float clamped_r = clamp(r, target_r, ceil_r);
+                            strip.center_head[k] = m_head_center_local + dir * clamped_r;
+                        }
+                    }
+                }
+
+                // Tuck/discard strips that pierce or spike out behind the ears (run AFTER temple lengthening so tips never touch the ear!)
+                if (!tuck_clear_of_ears(strip.center_head, strip.is_fade))
+                {
+                    continue;
+                }
+                else if (m_has_skin_map)
+                {
+                    // Seat floating outer scalp roots gently into the scalp (-0.18mm) without burying mid/tip shafts under temple skin
                     const Vector3 root_rel = strip.center_head[0] - m_head_center_local;
                     const float   root_r   = root_rel.Length();
                     if (root_r > 1e-4f)
@@ -1741,20 +2144,18 @@ namespace spartan
                         const float ray = Vector3::Dot(rdir, m_head_up_local);
                         const float raz = Vector3::Dot(rdir, m_head_fwd_local);
                         const float skin_r   = SampleHeadSkinRadiusOct(rax, ray, raz);
-                        const float target_r = skin_r - 0.00035f;
+                        const float target_r = skin_r - 0.00018f;
                         const float gap      = root_r - target_r;
                         if (gap > 0.0f)
                         {
-                            const float max_pull = strip.is_sideburn ? 0.009f : 0.008f;
-                            const float pull     = min(gap, max_pull);
+                            const float pull = min(gap, 0.008f);
                             for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
                             {
                                 const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_strand - 1);
-                                const float w = strip.is_sideburn ? ((1.0f - t) * (1.0f - 0.35f * t)) : ((1.0f - t) * (1.0f - t));
+                                const float w = (1.0f - t) * (1.0f - t);
                                 Vector3 shifted = strip.center_head[k] - rdir * (pull * w);
                                 if (k > 0)
                                 {
-                                    // Never push a mid/tip shaft underneath the curved temple skin (prevents stepped skin poke-through)
                                     const Vector3 srel = shifted - m_head_center_local;
                                     const float   sr_d = srel.Length();
                                     if (sr_d > 1e-4f)
@@ -1766,7 +2167,7 @@ namespace spartan
                                             Vector3::Dot(sdir, m_head_fwd_local)
                                         );
                                         const float orig_r = (strip.center_head[k] - m_head_center_local).Length();
-                                        const float floor_r = min(orig_r, local_skin + 0.00020f);
+                                        const float floor_r = min(orig_r, local_skin + 0.00025f);
                                         if (sr_d < floor_r)
                                         {
                                             shifted = m_head_center_local + sdir * floor_r;
@@ -1917,16 +2318,26 @@ namespace spartan
             out_w[1] = w1 * inv_sum;
         };
 
-        for (uint32_t si = 0; si < strips.size() && m_strands.size() < k_max_strands - 650; ++si)
+        for (uint32_t oi = 0; oi < order.size() && m_strands.size() < k_max_strands - 650; ++oi)
         {
+            const uint32_t si       = order[oi];
             const ExtractedStrip& s = strips[si];
             uint32_t sub_count = 2u;
-            if (s.is_bang)
+            if (s.is_short_side)
+            {
+                // Full, rich short side/temple hair split into 3 sleek individual strands per card (never shaved bare, never chunky carpet!)
+                sub_count = 3u;
+            }
+            else if (s.is_fade)
+            {
+                sub_count = s.is_edge_feather ? 1u : 2u;
+            }
+            else if (s.is_bang)
             {
                 // Split front bangs into finer, staggered individual locks so the forehead hairline reads softly instead of thick triangular clumps
                 sub_count = (s.width_root > 0.0065f) ? 5u : 4u;
             }
-            else if (s.is_outer && s.width_root > 0.008f)
+            else if (s.is_outer && s.width_root > 0.0075f)
             {
                 sub_count = 3u;
             }
@@ -1954,12 +2365,13 @@ namespace spartan
 
                 const float wave_amp   = (0.0003f + 0.0008f * r1) * smoothstep_f(0.014f, 0.070f, s.length);
                 const float wave_phase = r2 * k_two_pi;
-                // Seat roots slightly inward (-0.4mm) into scalp so hair visibly grows out of the head with ZERO floating gap!
-                const float root_seat  = -0.00045f;
-                const float tip_loft   = 0.00010f + 0.00045f * r3;
-                float len_scale = s.is_sideburn
-                    ? (0.68f + 0.24f * hash01(seed + 5u))
-                    : (0.78f + 0.22f * hash01(seed + 5u));
+                // Keep fade/sideburn baby hairs slightly proud of skin so they never poke in/out like Z-fighting carpet;
+                // seat main scalp locks gently (-0.20mm) into the scalp with zero floating gap
+                const float root_seat  = (s.is_fade || s.is_short_side || s.is_sideburn) ? 0.00012f : -0.00020f;
+                const float tip_loft   = (s.is_fade || s.is_short_side || s.is_sideburn) ? (0.00022f + 0.00034f * r3) : (0.00010f + 0.00045f * r3);
+                float len_scale = (s.is_fade || s.is_short_side)
+                    ? (0.86f + 0.14f * hash01(seed + 5u))
+                    : (s.is_sideburn ? (0.82f + 0.18f * hash01(seed + 5u)) : (0.80f + 0.20f * hash01(seed + 5u)));
                 if (s.is_bang)
                 {
                     // Stagger bang lengths organically so individual wispy tips break up the hard toupee line across the forehead
@@ -1976,17 +2388,35 @@ namespace spartan
                 cs.guide_idx[1] = g_idx[1];
                 cs.guide_w[0]   = g_w[0];
                 cs.guide_w[1]   = g_w[1];
-                const float width_boost = (sub_count == 2u && !s.is_bang && !s.is_sideburn) ? 1.18f : 1.0f;
-                const float bang_w      = s.is_bang ? 0.68f : 1.0f;
-                const float sideburn_w  = s.is_sideburn ? 0.54f : 1.0f;
-                const float min_w       = (s.is_sideburn || s.is_bang) ? 0.00040f : 0.00076f;
-                const float max_w       = s.is_sideburn ? 0.00096f : (s.is_bang ? 0.00118f : 0.00180f);
-                const float base_w      = clamp((s.width_root / static_cast<float>(sub_count)) * 0.86f * width_boost * sideburn_w * bang_w, min_w, max_w);
-                cs.width_root   = base_w * (0.86f + 0.28f * r0);
-                cs.clump_weight = s.is_sideburn ? (0.14f + 0.18f * r1) : (s.is_bang ? (0.18f + 0.24f * r1) : (0.28f + 0.38f * r1));
-                cs.melanin_col  = static_cast<uint8_t>(hash_u32(seed + 9u) & 3u);
+                if (s.is_fade)
+                {
+                    // Sleek, crisp individual temple & sideburn strands: fine fiber width so hair reads silky (never fuzzy carpet!)
+                    cs.width_root  = (s.is_edge_feather ? (0.00024f + 0.00014f * r0) : (0.00030f + 0.00016f * r0)) * face_scale;
+                    cs.melanin_col = s.is_edge_feather ? 3u : static_cast<uint8_t>(hash_u32(seed + 9u) % 3u);
+                }
+                else if (s.is_short_side)
+                {
+                    // Full-coverage short tapered side & temple hair matching the exact color, sheen & silky strand texture of the main haircut
+                    cs.width_root  = (0.00036f + 0.00020f * r0) * face_scale;
+                    cs.melanin_col = static_cast<uint8_t>(hash_u32(seed + 9u) % 3u);
+                }
+                else
+                {
+                    const float width_boost = (sub_count == 2u && !s.is_bang && !s.is_sideburn) ? 1.18f : 1.0f;
+                    const float bang_w      = s.is_bang ? 0.66f : 1.0f;
+                    const float sideburn_w  = s.is_sideburn ? 0.72f : 1.0f;
+                    const float min_w       = (s.is_sideburn || s.is_bang) ? 0.00044f : 0.00076f;
+                    const float max_w       = s.is_sideburn ? 0.00105f : (s.is_bang ? 0.00112f : 0.00178f);
+                    const float base_w      = clamp((s.width_root / static_cast<float>(sub_count)) * 0.86f * width_boost * sideburn_w * bang_w, min_w, max_w);
+                    cs.width_root           = base_w * (0.86f + 0.28f * r0);
+                    // Columns 0..2 are solid flicker-free main fibers; soft translucent col 3 feathers outer hairline borders & bang edges
+                    const bool soft_edge = (s.is_sideburn && s.is_edge_feather) || (s.is_bang && (c == 0u || c + 1u == sub_count));
+                    cs.melanin_col = soft_edge ? 3u : static_cast<uint8_t>(hash_u32(seed + 9u) % 3u);
+                }
+                cs.clump_weight = (s.is_fade || s.is_sideburn) ? (0.10f + 0.14f * r1) : (s.is_bang ? (0.18f + 0.24f * r1) : (0.28f + 0.38f * r1));
                 cs.is_flyaway   = 0u;
                 cs.is_sideburn  = s.is_sideburn ? 1u : 0u;
+                cs.is_fade      = s.is_fade ? 1u : 0u;
 
                 for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
                 {
@@ -1998,8 +2428,8 @@ namespace spartan
                     const float loft = root_seat * (1.0f - t) + tip_loft * t;
                     cs.rest_head[k] = base_pt + s.side_head[k] * side_scale + side_dir * wave + loft_dir * loft;
                 }
-                // Ensure lateral child offset along curved temples/hairline never leaves root hovering above scalp
-                if (m_has_skin_map)
+                // Ensure lateral child offset along curved temples/hairline never leaves root hovering above scalp (nor buries fade wisps underground!)
+                if (m_has_skin_map && !s.is_fade && !s.is_sideburn)
                 {
                     const Vector3 rrel = cs.rest_head[0] - m_head_center_local;
                     const float   rr   = rrel.Length();
@@ -2011,7 +2441,7 @@ namespace spartan
                             Vector3::Dot(rdir, m_head_up_local),
                             Vector3::Dot(rdir, m_head_fwd_local)
                         );
-                        const float rgap = rr - (sr - 0.00030f);
+                        const float rgap = rr - (sr - 0.00018f);
                         if (rgap > 0.0f && rgap < 0.009f)
                         {
                             for (uint32_t k = 0; k < k_nodes_per_strand; ++k)
@@ -2023,29 +2453,9 @@ namespace spartan
                         }
                     }
                 }
-                // Tuck outward-protruding main strand tips right above/behind the upper ear rim so stray spikes never poke past the ears
+                if (!tuck_clear_of_ears(cs.rest_head, s.is_fade))
                 {
-                    const Vector3 ear_root = cs.rest_head[0] - m_head_center_local;
-                    const float   er_x     = Vector3::Dot(ear_root, m_head_right_local);
-                    const float   er_y     = Vector3::Dot(ear_root, m_head_up_local);
-                    const float   er_z     = Vector3::Dot(ear_root, m_head_fwd_local);
-                    if (fabsf(er_x) > 0.044f && er_y < 0.068f && er_z > -0.068f && er_z < 0.042f)
-                    {
-                        const float side_sign = (er_x >= 0.0f) ? 1.0f : -1.0f;
-                        const float max_lat   = fabsf(er_x) + 0.0055f;
-                        for (uint32_t k = 1; k < k_nodes_per_strand; ++k)
-                        {
-                            const Vector3 p_rel = cs.rest_head[k] - m_head_center_local;
-                            const float   px    = Vector3::Dot(p_rel, m_head_right_local);
-                            const float   py    = Vector3::Dot(p_rel, m_head_up_local);
-                            if (py < 0.058f && fabsf(px) > max_lat)
-                            {
-                                const float excess = fabsf(px) - max_lat;
-                                cs.rest_head[k] -= m_head_right_local * (side_sign * excess * 0.92f);
-                                cs.rest_head[k] -= m_head_up_local * (excess * 0.35f);
-                            }
-                        }
-                    }
+                    continue;
                 }
                 for (uint32_t k = 0; k + 1 < k_nodes_per_strand; ++k)
                 {
@@ -2065,7 +2475,7 @@ namespace spartan
                 break;
             }
             const ExtractedStrip& s = strips[idx];
-            if (s.length < 0.022f || s.is_sideburn)
+            if (s.length < 0.022f || s.is_sideburn || s.is_fade)
             {
                 continue;
             }
@@ -2104,6 +2514,7 @@ namespace spartan
             fly.clump_weight = 0.10f;
             fly.melanin_col  = (r0 > 0.42f) ? 2u : 1u;
             fly.is_flyaway   = 1u;
+            fly.is_fade      = 0u;
 
             const float loft_h   = 0.0004f + 0.0009f * r1;
             const float side_off = (r0 - 0.5f) * 0.78f;
@@ -2115,8 +2526,12 @@ namespace spartan
                 const float t = static_cast<float>(k) / static_cast<float>(k_nodes_per_strand - 1);
                 const Vector3 side_dir = s.side_head[k].LengthSquared() > 1e-10f ? s.side_head[k].Normalized() : m_head_right_local;
                 const float curl = sinf(t * 5.0f + phase) * curl_amp * t * t;
-                const float loft = -0.0004f * (1.0f - t) + loft_h * t * t;
+                const float loft = -0.00025f * (1.0f - t) + loft_h * t * t;
                 fly.rest_head[k] = s.center_head[k] + s.side_head[k] * side_off + side_dir * curl + loft_dir * loft;
+            }
+            if (!tuck_clear_of_ears(fly.rest_head, true))
+            {
+                continue;
             }
             for (uint32_t k = 0; k + 1 < k_nodes_per_strand; ++k)
             {
@@ -2649,7 +3064,7 @@ namespace spartan
                 const Vector3 to_cam   = cam_head - pts[2];
                 const float cam_dist   = max(to_cam.Length(), 0.05f);
                 const Vector3 view_dir = to_cam * (1.0f / cam_dist);
-                const float aa_base    = cam_dist * ((cs.is_flyaway || cs.is_sideburn) ? 0.00030f : 0.00050f);
+                const float aa_base    = cam_dist * (cs.is_fade ? 0.00020f : ((cs.is_flyaway || cs.is_sideburn) ? 0.00028f : 0.00046f));
 
                 const uint32_t v_base = s * (k_nodes_per_strand * 2);
 
@@ -2701,10 +3116,19 @@ namespace spartan
                         ribbon_n = -ribbon_n;
                     }
 
+                    // Keep macro hair shading normal pointing smoothly outward with the skull even on short steep temple strands
                     Vector3 base_n = skull_out * 0.78f + ribbon_n * 0.22f;
-                    base_n -= tangent * Vector3::Dot(base_n, tangent);
+                    const float tan_align = fabsf(Vector3::Dot(skull_out, tangent));
+                    if (tan_align < 0.80f)
+                    {
+                        base_n -= tangent * (Vector3::Dot(base_n, tangent) * (1.0f - smoothstep_f(0.55f, 0.80f, tan_align)));
+                    }
+                    if (Vector3::Dot(base_n, skull_out) < 0.25f)
+                    {
+                        base_n = skull_out * 0.85f + ribbon_n * 0.15f;
+                    }
                     const float bn_l2 = base_n.LengthSquared();
-                    base_n = bn_l2 > 1e-8f ? (base_n * (1.0f / sqrtf(bn_l2))) : ribbon_n;
+                    base_n = bn_l2 > 1e-8f ? (base_n * (1.0f / sqrtf(bn_l2))) : skull_out;
 
                     const Vector3 n_left  = (base_n - right * 0.28f) * k_inv_edge_n;
                     const Vector3 n_right = (base_n + right * 0.28f) * k_inv_edge_n;

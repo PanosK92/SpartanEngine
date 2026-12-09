@@ -108,20 +108,29 @@ namespace spartan
             vector<ClusterDrawRange>& ranges, Emit emit)
         {
             const auto& sub = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex());
-            if (!camera || sub.clusters.empty() || sub.HasResidentRootOnly() || render->HasBoundingBoxOverride()) return false;
-            const float focal = abs(camera->GetProjectionMatrix().m11) * height * 0.5f;
+            const auto& packet    = Renderer::m_frame_packet;
+            const bool use_packet = packet.valid;
+            const bool has_cam    = use_packet ? packet.has_camera : (camera != nullptr);
+            if (!has_cam || sub.clusters.empty() || sub.HasResidentRootOnly() || render->HasBoundingBoxOverride()) return false;
+            const float focal = abs((use_packet ? packet.camera_projection.m11 : camera->GetProjectionMatrix().m11)) * height * 0.5f;
+            const bool is_persp = use_packet ? packet.camera_is_perspective : (camera->GetProjectionType() == Projection_Perspective);
+            const Vector3 cam_pos = use_packet ? packet.camera_position : camera->GetEntity()->GetPosition();
+            const Vector3 cam_fwd = use_packet ? packet.camera_forward : camera->GetEntity()->GetForward();
+            const float near_plane = use_packet ? packet.camera_near : camera->GetNearPlane();
             const auto density = [&](const BoundingBox& box)
             {
-                if (!camera->IsInViewFrustum(box)) return 0.0f;
-                if (camera->GetProjectionType() != Projection_Perspective) return focal;
-                const float depth = Vector3::Dot(box.GetCenter() - camera->GetEntity()->GetPosition(),
-                    camera->GetEntity()->GetForward()) - box.GetExtents().Length();
-                return focal / max(camera->GetNearPlane(), depth);
+                const bool visible = use_packet
+                    ? packet.camera_frustum.IsVisible(box.GetCenter(), box.GetExtents(), true)
+                    : camera->IsInViewFrustum(box);
+                if (!visible) return 0.0f;
+                if (!is_persp) return focal;
+                const float depth = Vector3::Dot(box.GetCenter() - cam_pos, cam_fwd) - box.GetExtents().Length();
+                return focal / max(near_plane, depth);
             };
             for (uint32_t j = 0; j < draw.instance_count; ++j)
             {
                 const uint32_t instance = draw.instance_index + j;
-                Matrix transform = render->GetEntity()->GetMatrix();
+                Matrix transform = use_packet ? draw.world_matrix : render->GetEntity()->GetMatrix();
                 if (render->HasInstancing()) transform = render->GetSceneData().instances[instance].GetMatrix() * transform;
                 const uint32_t first_instance = render->GetGlobalInstanceOffset() + instance;
                 if (cluster_draw_ranges(render, transform, density, ranges))
@@ -1458,6 +1467,10 @@ namespace spartan
             {
                 continue;
             }
+            if (!draw_call.camera_visible && render->HasFlag(RenderFlags::ExcludeFromPrimaryCamera))
+            {
+                continue;
+            }
 
             if (visit_view_clusters(render, draw_call, GetViewCamera(), GetResolutionRender().y, cluster_ranges,
                 [&](const ClusterDrawRange& range, uint32_t first_instance)
@@ -1467,7 +1480,7 @@ namespace spartan
                     draw.bounds_max = range.bounds.GetMax();
                     const float distance = render->GetMaxRenderDistance();
                     draw.max_distance_squared = distance < sqrtf(FLT_MAX) ? distance * distance : 0.0f;
-                    draw.flags = render->GetEntity()->GetTimeSinceLastTransform() <= 0.1f ? tessellated_flag_skip_hiz : 0u;
+                    draw.flags = (m_frame_packet.valid ? draw_call.time_since_last_transform : render->GetEntity()->GetTimeSinceLastTransform()) <= 0.1f ? tessellated_flag_skip_hiz : 0u;
                     draw.index_count = range.index_count;
                     draw.first_index = range.first_index;
                     draw.vertex_offset = range.vertex_offset;
@@ -1482,8 +1495,7 @@ namespace spartan
             draw.bounds_max           = bounds.GetMax();
             const float max_distance  = render->GetMaxRenderDistance();
             draw.max_distance_squared = (max_distance > 0.0f && max_distance < numeric_limits<float>::max() * 0.5f) ? max_distance * max_distance : 0.0f;
-            Entity* entity            = render->GetEntity();
-            draw.flags                = (entity && entity->GetTimeSinceLastTransform() <= 0.1f) ? tessellated_flag_skip_hiz : 0u;
+            draw.flags                = (m_frame_packet.valid ? draw_call.time_since_last_transform <= 0.1f : (render->GetEntity() && render->GetEntity()->GetTimeSinceLastTransform() <= 0.1f)) ? tessellated_flag_skip_hiz : 0u;
             draw.index_count          = render->GetIndexCount();
             draw.first_index          = render->GetIndexOffset();
             draw.vertex_offset        = render->GetVertexOffset();
@@ -2352,13 +2364,13 @@ namespace spartan
         };
         static vector<TransparentDrawEntry> visible_transparent_draws;
         visible_transparent_draws.clear();
-        Camera* view_camera      = GetViewCamera();
+        Camera* view_camera      = m_frame_packet.valid ? nullptr : GetViewCamera();
         const float render_h     = GetResolutionRender().y;
-        const bool is_persp      = view_camera && view_camera->GetProjectionType() == Projection_Perspective;
-        const float focal        = view_camera ? abs(view_camera->GetProjectionMatrix().m11) * render_h * 0.5f : render_h;
-        const float near_plane   = view_camera ? view_camera->GetNearPlane() : 0.1f;
-        const Vector3 cam_pos    = view_camera ? view_camera->GetEntity()->GetPosition() : Vector3::Zero;
-        const Vector3 cam_fwd    = view_camera ? view_camera->GetEntity()->GetForward() : Vector3::Forward;
+        const bool is_persp      = m_frame_packet.valid ? (m_frame_packet.has_camera && m_frame_packet.camera_is_perspective) : (view_camera && view_camera->GetProjectionType() == Projection_Perspective);
+        const float focal        = m_frame_packet.valid ? (m_frame_packet.has_camera ? abs(m_frame_packet.camera_projection.m11) * render_h * 0.5f : render_h) : (view_camera ? abs(view_camera->GetProjectionMatrix().m11) * render_h * 0.5f : render_h);
+        const float near_plane   = m_frame_packet.valid ? (m_frame_packet.has_camera ? m_frame_packet.camera_near : 0.1f) : (view_camera ? view_camera->GetNearPlane() : 0.1f);
+        const Vector3 cam_pos    = m_frame_packet.valid ? m_frame_packet.camera_position : (view_camera ? view_camera->GetEntity()->GetPosition() : Vector3::Zero);
+        const Vector3 cam_fwd    = m_frame_packet.valid ? m_frame_packet.camera_forward : (view_camera ? view_camera->GetEntity()->GetForward() : Vector3::Forward);
 
         bool needs_refraction_source = Renderer::view().frame.rain_vehicle.x > 0.0f || Renderer::view().frame.rain_car_atlas.w > 0.0f;
         uint32_t lo = 0;
@@ -2552,7 +2564,7 @@ namespace spartan
             {
                 if (Mesh* mesh = render->GetMesh(); mesh && !mesh->GetSubMesh(render->GetSubMeshIndex()).HasResidentRootOnly() && !mesh->GetSubMesh(render->GetSubMeshIndex()).clusters.empty())
                 {
-                    has_clusters = cluster_draw_ranges(*mesh, render->GetSubMeshIndex(), render->GetEntity()->GetMatrix(),
+                    has_clusters = cluster_draw_ranges(*mesh, render->GetSubMeshIndex(), m_frame_packet.valid ? draw_call.world_matrix : render->GetEntity()->GetMatrix(),
                         [&](const BoundingBox& world)
                         {
                             const float depth = is_persp
@@ -2785,8 +2797,8 @@ namespace spartan
         }
 
         // camera position used as the anchor for the ring grid, the populate shader snaps it to the cell grid
-        Camera* camera = Renderer::GetViewCamera();
-        if (!camera || !camera->GetEntity())
+        const bool has_scatter_camera = m_frame_packet.valid ? m_frame_packet.has_camera : (Renderer::GetViewCamera() && Renderer::GetViewCamera()->GetEntity());
+        if (!has_scatter_camera)
         {
             return;
         }
@@ -2923,15 +2935,15 @@ namespace spartan
             if (!gpu_scatter_ready(state)) continue;
             const auto& sub = state.mesh->GetSubMesh(0);
             const auto& root = sub.root;
-            const float focal = abs(camera->GetProjectionMatrix().m11) * GetResolutionRender().y * 0.5f;
+            const float focal = abs(m_frame_packet.camera_projection.m11) * GetResolutionRender().y * 0.5f;
             state.cluster_counts.fill(0);
             if (!sub.HasResidentRootOnly() && !sub.clusters.empty())
             {
                 for (uint32_t ring = 0; ring < renderer_max_gpu_scatter_lods; ++ring)
                 {
-                    const float inner = ring ? gpu_scatter_ring_radius(state, ring - 1) : camera->GetNearPlane();
+                    const float inner = ring ? gpu_scatter_ring_radius(state, ring - 1) : m_frame_packet.camera_near;
                     const float density = focal * max(state.params.size_min, state.params.size_max) /
-                        (camera->GetProjectionType() == Projection_Perspective ? max(camera->GetNearPlane(), inner) : 1.0f);
+                        (m_frame_packet.camera_is_perspective ? max(m_frame_packet.camera_near, inner) : 1.0f);
                     if (sub.clusters.size() > 1)
                     {
                         if (cluster_draw_ranges(*state.mesh, 0, Matrix::Identity, [&](const BoundingBox&) { return density; }, cluster_ranges))
@@ -3091,7 +3103,7 @@ namespace spartan
             // the same argument applies to the part of the circle the camera cannot see, and the
             // two multiply, this has to track grass_max_boost in grass_populate.hlsl
             const float total_boost = std::min(
-                patch_boost * gpu_scatter_frustum_boost(camera->GetFovHorizontalRad()),
+                patch_boost * gpu_scatter_frustum_boost(m_frame_packet.camera_fov_horizontal),
                 gpu_scatter_max_boost
             );
 

@@ -63,6 +63,7 @@ namespace spartan
     extern TConsoleVar<float> cvar_transform_snap_scale;
     extern TConsoleVar<float> cvar_selection_outline;
     extern TConsoleVar<float> cvar_entity_icons;
+    extern TConsoleVar<float> cvar_render_thread;
     extern TConsoleVar<float> cvar_text_3d;
     extern TConsoleVar<float> cvar_performance_metrics;
     extern TConsoleVar<float> cvar_screenshot_ui;
@@ -256,6 +257,12 @@ namespace spartan
         void Initialize();
         void Shutdown();
         void Tick();
+
+        // dedicated render thread pipeline
+        void PrepareFrame(bool& out_can_run_async);
+        void BeginRenderThreadHandoff();
+        void ExecuteFrame(bool with_ui_snapshot);
+        void FlushRenderThread();
 
         // debug primitives (duration: 0 = one frame, > 0 = seconds, FLT_MAX = forever)
         void DrawLine(const math::Vector3& from, const math::Vector3& to, const Color& color_from = Color::standard_renderer_lines, const Color& color_to = Color::standard_renderer_lines, float duration_sec = 0.0f);
@@ -474,7 +481,19 @@ namespace spartan
         bool Pass_ReSTIR_CopyGBuffer();
         void Pass_ReSTIR_WithHistory(bool use_current_copy);
         void Pass_GraphicsPhase2_ShadowsAndRT();
-        void ProduceFrame_PerEye(uint32_t eye, uint32_t eye_layer, bool early_work_recorded, bool clouds_prepared_early, bool reflections_shaded_early = false, bool water_visible = true);
+        void ProduceFrame_PerEye(
+            uint32_t eye,
+            uint32_t eye_layer,
+            bool early_work_recorded,
+            bool clouds_prepared_early,
+            bool reflections_shaded_early = false,
+            bool water_visible = true,
+            bool rt_gi_async = false,
+            RHI_SyncPrimitive* compute_b_timeline = nullptr,
+            uint64_t compute_b_value = 0,
+            RHI_SyncPrimitive* rt_gi_timeline = nullptr,
+            uint64_t rt_gi_value = 0
+        );
         void Pass_VariableRateShading();
         void Pass_ShadowMaps();
         bool Pass_ShadowMaps_GpuDriven();

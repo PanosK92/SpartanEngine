@@ -75,6 +75,7 @@ namespace spartan
         const std::vector<math::Rectangle>& GetBackdropBlurs() const;
 
         bool HasText() const;
+        bool HasUploadedText() const;
 
         // color
         const Color& GetColor() const     { return m_color; }

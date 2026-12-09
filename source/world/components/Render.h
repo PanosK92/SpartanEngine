@@ -33,7 +33,8 @@ namespace spartan
         ExcludeFromRayTracing = 1U << 1,
         ExcludeFromTerrainBlend = 1U << 2, // manufactured surfaces stay clean, independent of shared material
         PreserveCollisionGeometry = 1U << 3, // thin authored surfaces must survive physics cooking intact
-        IsText3D = 1U << 4 // runtime marker for Text3D meshes so r.text_3d can hide them without mutating entity active state
+        IsText3D = 1U << 4, // runtime marker for Text3D meshes so r.text_3d can hide them without mutating entity active state
+        ExcludeFromPrimaryCamera = 1U << 5 // hidden from primary camera raster/PT rays, still rendered in shadows, reflections, GI and secondary views
     };
 
     // per-render uv overrides, each field defaults to nan meaning inherit from the material asset at draw time

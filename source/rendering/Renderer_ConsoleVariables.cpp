@@ -221,6 +221,7 @@ namespace spartan
     TConsoleVar<float> cvar_transform_snap_scale           ("r.transform_snap_scale",           0.1f,   "scale snap step");
     TConsoleVar<float> cvar_selection_outline              ("r.selection_outline",              1.0f,   "draw selection outline");
     TConsoleVar<float> cvar_entity_icons                   ("r.entity_icons",                   1.0f,   "draw entity icons and debug visuals");
+    TConsoleVar<float> cvar_render_thread                  ("r.render_thread",                  1.0f,   "execute gpu command recording and presentation on a dedicated render thread (0 = main thread, 1 = dedicated render thread)");
     TConsoleVar<float> cvar_text_3d                        ("r.text_3d",                        1.0f,   "draw 3d text meshes in the world");
     TConsoleVar<float> cvar_performance_metrics            ("r.performance_metrics",            1.0f,   "performance overlay, 1 full, 2 compact", on_performance_metrics_change);
     TConsoleVar<float> cvar_screenshot_ui                  ("r.screenshot_ui",                  0.0f,   "screenshots capture the whole editor window, ui included");

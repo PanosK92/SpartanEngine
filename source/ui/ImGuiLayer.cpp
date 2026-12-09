@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "imgui/implementation/imgui_impl_sdl3.h"
 #include "input/Input.h"
 #include "rendering/Renderer.h"
+#include "rendering/RenderThread.h"
 #include "profiling/Profiler.h"
 #include "rhi/RHI_Device.h"
 #include "resource/ResourceCache.h"
@@ -107,6 +108,7 @@ void spartan::gui::shutdown()
         ImGui::GetIO().IniFilename = nullptr;
     }
 
+    RenderThread::WaitForIdle();
     if (!Engine::IsStartupSmokeTest())
     {
         ImGui::RHI::shutdown();
@@ -142,9 +144,8 @@ void spartan::gui::begin_frame()
     }
 }
 
-void spartan::gui::render()
+void spartan::gui::prepare_render()
 {
-    spartan::ScopedTimeBlock time_block("spartan::gui::render");
     if (!spartan::Engine::IsFlagSet(spartan::EngineMode::EditorVisible))
     {
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -156,6 +157,41 @@ void spartan::gui::render()
         spartan::ScopedTimeBlock block("ui_layout");
         ImGui::Render();
     }
+}
+
+bool spartan::gui::snapshot_for_render_thread()
+{
+    // detached multi-viewport OS windows must update/render on the main thread (SDL/Win32 HWNDs)
+    if ((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) && ImGui::GetPlatformIO().Viewports.Size > 1)
+    {
+        return false;
+    }
+
+    return ImGui::RHI::prepare_main_window(ImGui::GetDrawData(), true);
+}
+
+void spartan::gui::execute_render_on_render_thread()
+{
+    spartan::ScopedTimeBlock time_block("spartan::gui::render");
+    {
+        spartan::ScopedTimeBlock block("ui_acquire");
+        spartan::RHI_Device::AcquireSwapChainImage();
+    }
+    bool ui_rendered = false;
+    {
+        spartan::ScopedTimeBlock block("ui_record");
+        ui_rendered = ImGui::RHI::execute_main_window();
+    }
+
+    const spartan::RHI_Work submitted = spartan::RHI_Device::EndFrame();
+    spartan::Renderer::SetFrameCompletion(submitted.timeline.get(), submitted.value);
+    spartan::Renderer::FinalizeScreenshotReadback();
+    (void)ui_rendered;
+}
+
+void spartan::gui::render_prepared_sync()
+{
+    spartan::ScopedTimeBlock time_block("spartan::gui::render");
     {
         spartan::ScopedTimeBlock block("ui_acquire");
         spartan::RHI_Device::AcquireSwapChainImage();
@@ -185,4 +221,10 @@ void spartan::gui::render()
         }
         spartan::Renderer::NotifyFirstFrameCompleted();
     }
+}
+
+void spartan::gui::render()
+{
+    prepare_render();
+    render_prepared_sync();
 }

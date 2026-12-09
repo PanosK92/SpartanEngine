@@ -26,6 +26,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rhi/RHI_Device.h"
 #include "../rhi/RHI_Shader.h"
 #include "../rendering/Renderer.h"
+#include "../rendering/RenderThread.h"
 #include <algorithm>
 #include <fstream>
 #include <initializer_list>
@@ -491,6 +492,12 @@ namespace spartan::mcp_diagnostics
             json += ",\"frame_ms\":" + std::to_string(Profiler::GetFrameDurationMs());
             json += ",\"cpu_ms\":" + std::to_string(Profiler::GetTimeCpuLast());
             json += ",\"gpu_ms\":" + std::to_string(Profiler::GetTimeGpuLast());
+            const bool rt_enabled = RenderThread::IsEnabled();
+            json += ",\"render_thread_enabled\":" + json_bool(rt_enabled);
+            json += ",\"render_thread_ms\":" + std::to_string(rt_enabled ? RenderThread::GetLastFrameMs() : 0.0f);
+            json += ",\"render_thread_active_ms\":" + std::to_string(rt_enabled ? Profiler::GetTimeRenderThreadActiveLast() : 0.0f);
+            json += ",\"render_thread_wait_ms\":" + std::to_string(rt_enabled ? RenderThread::GetLastWaitMs() : 0.0f);
+            json += ",\"render_thread_overlap_ms\":" + std::to_string(rt_enabled ? RenderThread::GetLastOverlapMs() : 0.0f);
             json += ",\"frame_ms_last\":" + std::to_string(Profiler::GetTimeFrameLast());
             json += ",\"cpu_stuttering\":" + json_bool(Profiler::IsCpuStuttering());
             json += ",\"gpu_stuttering\":" + json_bool(Profiler::IsGpuStuttering());

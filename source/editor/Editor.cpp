@@ -27,6 +27,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "core/Window.h"
 #include "input/Input.h"
 #include "profiling/Profiler.h"
+#include "rendering/RenderThread.h"
 #include "mcp/EditorMcpCommands.h"
 #include "mcp/McpCommandsDiagnostics.h"
 #include "mcp/McpCommandsComponents.h"
@@ -256,22 +257,74 @@ void Editor::Tick()
         if (!render_editor)
             spartan::Input::SetBlockedByUi(false);
 
-        spartan::Engine::Tick();
-
-        if (render_editor)
+        if (spartan::RenderThread::IsEnabled())
         {
-            editor_layout::begin_root(self);
+            // Frame N simulation, physics, and UI layout run concurrently with Frame N-1 on the dedicated render thread.
+            spartan::Engine::TickSimulation();
 
-            self->ForEachWidget([](Widget* widget)
+            if (render_editor)
             {
-                widget->Tick();
-            });
-            MenuBar::Tick();
+                editor_layout::begin_root(self);
 
-            editor_layout::end_root();
-            GeneralWindows::Tick();
+                self->ForEachWidget([](Widget* widget)
+                {
+                    widget->Tick();
+                });
+                MenuBar::Tick();
+
+                editor_layout::end_root();
+                GeneralWindows::Tick();
+            }
+            editor_imgui::prepare_render();
+
+            // Sync point: ensure Frame N-1 finished on the render thread before preparing Frame N resources.
+            spartan::RenderThread::WaitForIdle();
+            spartan::Profiler::CommitRenderThreadBlocks();
+
+            bool can_run_async = false;
+            spartan::Renderer::PrepareFrame(can_run_async);
+            const bool ui_snapshot_ready = can_run_async && editor_imgui::snapshot_for_render_thread();
+
+            if (ui_snapshot_ready)
+            {
+                spartan::Renderer::BeginRenderThreadHandoff();
+                spartan::Profiler::BeginRenderThreadFrame();
+                spartan::RenderThread::Submit([]()
+                {
+                    spartan::Renderer::ExecuteFrame(true);
+                });
+            }
+            else
+            {
+                spartan::Renderer::ExecuteFrame(false);
+                editor_imgui::render_prepared_sync();
+            }
+
+            // Physics WaitForSimulation runs after RenderThread::Submit so both PrepareFrame and ExecuteFrame overlap with PhysX.
+            spartan::Engine::FinishSimulation();
         }
-        editor_imgui::render();
+        else
+        {
+            spartan::RenderThread::WaitForIdle();
+            spartan::Profiler::CommitRenderThreadBlocks();
+
+            spartan::Engine::Tick();
+
+            if (render_editor)
+            {
+                editor_layout::begin_root(self);
+
+                self->ForEachWidget([](Widget* widget)
+                {
+                    widget->Tick();
+                });
+                MenuBar::Tick();
+
+                editor_layout::end_root();
+                GeneralWindows::Tick();
+            }
+            editor_imgui::render();
+        }
 
         spartan::Profiler::TimeBlockEnd(spartan::TimeBlockType::Cpu);
         spartan::Timer::PostTick();

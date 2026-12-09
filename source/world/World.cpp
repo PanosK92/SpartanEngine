@@ -27,6 +27,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "Weather.h"
 #include "../geometry/GeneratedCache.h"
 #include "../rendering/GeometryBuffer.h"
+#include "../rendering/RenderThread.h"
 #include "../profiling/Profiler.h"
 #include "../core/ProgressTracker.h"
 #include "../core/ThreadPool.h"
@@ -785,6 +786,15 @@ namespace spartan
             return;
         }
 
+        // wait for any in-flight render frame before freeing entity memory
+        lock.unlock();
+        RenderThread::WaitForIdle();
+        lock.lock();
+        if (pending_remove.empty())
+        {
+            return;
+        }
+
         // Undo can remove an entity before the next frame publishes it. Move only
         // those doomed additions into the removal pass; otherwise clearing the
         // removal queue would let them appear later and survive their own undo.
@@ -894,6 +904,7 @@ namespace spartan
 
     void World::ClearScene()
     {
+        RenderThread::WaitForIdle();
         CommandStack::Clear();
         Engine::SetFlag(EngineMode::Playing, false); // stop simulation
 
@@ -2646,6 +2657,10 @@ namespace spartan
 
     void World::ProcessPendingLoad()
     {
+        if (io.pending_new || !io.pending_path.empty())
+        {
+            RenderThread::WaitForIdle();
+        }
         if (io.pending_new)
         {
             // workers may still hold resources of the world being cleared
@@ -3259,6 +3274,7 @@ namespace spartan
         SP_ASSERT_MSG(entity_to_remove != nullptr, "Entity is null");
         SP_ASSERT_MSG(!ProgressTracker::IsLoading(), "Immediate delete is unsafe during world loading");
 
+        RenderThread::WaitForIdle();
         unique_lock<mutex> lock(entity_access_mutex);
 
         // get the entity and all of its descendants

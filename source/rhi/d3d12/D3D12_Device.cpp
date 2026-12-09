@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_Sampler.h"
 #include <wrl/client.h>
 #include "../RHI_Queue.h"
+#include "../../rendering/RenderThread.h"
 #include "D3D12_Internal.h"
 #include <unordered_map>
 #include <mutex>
@@ -1119,6 +1120,8 @@ namespace spartan
 
     void RHI_Device::QueueWaitAll(const bool flush)
     {
+        RenderThread::WaitForIdle();
+
         // Serialize callers that flush the same command-list pools. Queue::Wait also
         // fences the native queue, including uploads submitted outside the frame.
         static mutex wait_mutex;
