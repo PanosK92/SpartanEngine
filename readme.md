@@ -127,15 +127,16 @@ The bundled worlds show the range, from **Game**, a playable racing game across 
 
 Choose among three lighting modes in **Render Options → Lighting**. Both path tracing modes require hardware ray tracing.
 
-- **Hybrid** uses rasterized deferred lighting with optional hardware ray-traced global illumination, reflections and shadows.
-- **ReSTIR PT** uses path tracing with spatiotemporal reservoir resampling for real-time multi-bounce global illumination.
+- **Hybrid** *(standard for games)* uses rasterized deferred lighting paired with **screen-probe hardware ray-traced GI** (`r.ray_traced_gi`), hardware RT reflections and RT shadows.
+- **ReSTIR PT** *(advanced / experimental)* uses unified path tracing with spatiotemporal reservoir resampling for multi-bounce global illumination — a very advanced approach that is not yet realistic to use in real-time games due to its heavy ray-tracing and denoising cost.
 - **Reference path tracer** traces independent camera paths and progressively averages samples while the scene is still, giving you a lighting reference for the other two modes. An optional NRD preview smooths diffuse lighting while preserving traced reflections and transmission. Switch it off to inspect the raw accumulation.
 
 **Lighting features**
 
 - **Clustered deferred shading** with a GPU-built logarithmic-Z grid and cone-vs-AABB culling for spots, so many local lights cost near-constant time per pixel
 - **IES photometric light profiles** (LM-63): spot lights emit the measured beam of a real fixture, from car headlights with regulation cut-offs to architectural downlights, with correct lumens and candela across direct lighting, volumetric fog and path tracing. A feature usually reserved for the big commercial engines
-- **Screen-probe hardware ray-traced global illumination** (`r.ray_traced_gi`): adaptive 16×16 / 8×8 screen-space octahedral probes combining short-range screen-space traces, inline ray queries and a shared world-space radiance cache for real-time multi-bounce diffuse GI in under 1 ms
+- **Screen-probe hardware ray-traced global illumination** (`r.ray_traced_gi`, **standard GI path**): adaptive 16×16 / 8×8 screen-space octahedral probes combining short-range Hi-Z screen-space traces, inline hardware ray queries, SH3 irradiance projection, and a shared world-space radiance cache for stable, game-ready multi-bounce diffuse GI
+- **ReSTIR PT** (`r.restir_pt`, **experimental path-traced GI**): unified spatiotemporal path resampling with NRD RELAX denoising; cutting-edge visual generality, though not yet practical for shipping real-time games
 - **Hardware ray-traced reflections and shadows** via ray queries, sharing the world-space radiance cache with ray-traced GI for coherent multi-bounce rough and mirror reflections
 - **Subsurface scattering** for skin: a Burley diffusion profile with a per-channel radius softens and reddens the light under the surface, and ray-traced transmission lets it glow through thin parts such as ears
 - **Atmospheric scattering** and image-based lighting with bent normals

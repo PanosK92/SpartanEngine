@@ -37,8 +37,8 @@ Before recording, `Renderer::Tick` streams textures, uploads changed geometry an
    - Early cull against last frame's Hi-Z, **visibility pass** (`Pass_Visibility`) writing depth and a 32-bit `visibility_buffer` (encoding meshlet instance + triangle ID or impostor instance ID), build an early Hi-Z.
    - Late cull of what the early pass rejected against the new Hi-Z, late **visibility pass**, build the final Hi-Z.
    - Grass population and GPU-scattered grass, then **material resolve** (`Pass_Material_Resolve`): `visibility_classify` classifies 8×8 tiles into opaque, alpha-tested and impostor indirect dispatch lists (masking pixels already shaded by scatter-first grass), and three specialized compute dispatches reconstruct attributes with analytic screen-space derivatives and evaluate the shared `g_buffer.hlsl` material pipeline once per visible pixel. Tessellated geometry and skid marks draw onto the resolved G-buffer. Setting `r.visibility_buffer 0` (or running wireframe/vertices views, stereo XR or non-mesh-shader hardware) falls back to the legacy depth prepass + G-buffer raster pass.
-8. **Hybrid lighting** computes ambient occlusion, shadows, deferred lighting, image-based lighting, transparent lighting and reflections according to the hybrid settings.
-9. **ReSTIR PT** uses opaque and transparent G-buffer surfaces to initialize paths, resamples their direct and indirect contributions across frames and neighboring pixels, and composites the denoised lighting with visible emission and sky. Selecting this mode in Render Options bypasses the hybrid surface lighting passes. The saved hybrid settings apply again when switching back.
+8. **Hybrid lighting** computes ambient occlusion, shadows, deferred lighting, screen-probe hardware ray-traced GI (`r.ray_traced_gi`), image-based lighting, transparent lighting and reflections according to the hybrid settings.
+9. **ReSTIR PT** (`r.restir_pt`) uses opaque and transparent G-buffer surfaces to initialize paths, resamples their direct and indirect contributions across frames and neighboring pixels, and composites the denoised lighting with visible emission and sky. Selecting this mode in Render Options bypasses the hybrid surface lighting passes. The saved hybrid settings apply again when switching back.
 10. Cloud composition, light flares and volumetric fog follow surface lighting.
 11. **Particles**.
 12. **Anti-aliasing and upscaling**: TAAU, DLSS, XeSS or FSR.
@@ -83,7 +83,7 @@ All shaders are HLSL in [`data/shaders`](../data/shaders):
 | Common | `common.hlsl`, `common_structs.hlsl`, `common_resources*.hlsl`, `common_vertex_processing.hlsl`, `common_culling.hlsl`, `shared_buffers.h` |
 | Geometry | `depth_prepass.hlsl`, `visibility_classify.hlsl`, `visibility_resolve.hlsl`, `g_buffer.hlsl`, `meshlet_*.hlsl`, `impostor_mesh.hlsl`, `indirect_cull*.hlsl`, `instance_cull.hlsl`, `grass_*.hlsl` |
 | Lighting | `light.hlsl`, `light_composition.hlsl`, `light_image_based.hlsl`, `light_cluster*.hlsl`, `shadow_*.hlsl` |
-| Ray tracing | `reflections_*.hlsl`, `ray_traced_shadows.hlsl`, `restir_*.hlsl`, `path_tracing.hlsl`, `nrd/` |
+| Ray tracing | `rt_gi_*.hlsl`, `common_radiance_cache.hlsl`, `reflections_*.hlsl`, `ray_traced_shadows.hlsl`, `restir_*.hlsl`, `path_tracing.hlsl`, `nrd/` |
 | Atmosphere | `sky/`, `fog*.hlsl`, `particles*.hlsl` |
 | Ocean | `ocean/` |
 | Post | `taau.hlsl`, `bloom.hlsl`, `auto_exposure.hlsl`, `output.hlsl`, `amd_fidelity_fx/` |
@@ -101,6 +101,25 @@ When the executable sits inside a source tree, the engine compiles straight from
 - **Shadows**: one 8192² shadow atlas with per-light regions, filtered with penumbra estimation, rendered GPU-driven. Ray-traced shadows replace it when enabled; screen-space shadows add contact detail.
 - **Clustered shading**: lights are assigned to a logarithmic-Z cluster grid on the GPU, so many local lights cost near-constant time per pixel.
 - The directional light drives the sun, sky, time of day and clouds.
+
+## Global illumination
+
+The renderer provides two real-time multi-bounce global illumination approaches (plus a progressive offline-style reference path tracer via `r.path_tracing` for ground-truth validation):
+
+### 1. Screen-probe hardware ray-traced GI (`r.ray_traced_gi`) — Standard
+
+This is the **standard, default GI approach** meant for real-time games. It runs inside the hybrid deferred pipeline alongside ray-traced reflections (`r.ray_traced_reflections`) and ray-traced shadows (`r.ray_traced_shadows`), delivering stable multi-bounce indirect diffuse lighting within a practical game frame budget:
+
+- **Adaptive screen-space probes** (`rt_gi_probe_place.hlsl`): places a uniform 16×16 screen-tile grid of probes and adds sparse 8×8 adaptive probes along depth/normal discontinuities and contact geometry.
+- **Hybrid tracing and temporal probe reuse** (`rt_gi_probe_trace.hlsl`): each probe traces stratified 8×8 concentric-hemisphere directions using short-range Hi-Z screen-space traces followed by inline hardware ray queries, reprojecting and locking stationary probes to previous-frame anchors for rock-solid temporal accumulation.
+- **Spatial filtering and SH3 irradiance** (`rt_gi_probe_filter.hlsl`): runs multi-pass parallax-aware neighbor filtering with angular firefly suppression before projecting each probe to 3rd-order spherical harmonics (SH3).
+- **Shared world-space radiance cache** (`common_radiance_cache.hlsl`): a distance-cascaded spatial hash grid fed by filtered screen probes and reflection bounces for infinite multi-bounce diffuse GI and smooth tangent-plane-filtered rough reflections.
+- **Integration and denoising** (`rt_gi_integrate.hlsl`, `rt_gi_temporal.hlsl`, `rt_gi_denoise.hlsl`): reconstructs per-pixel irradiance from enclosing uniform/adaptive probes, then applies hybrid static/dynamic temporal reprojection and edge-stopping bilateral filtering before feeding `light_image_based.hlsl`.
+- **Debug views** (`r.ray_traced_gi_debug`): `0` off, `1` raw irradiance, `2` probe placement & adaptive heatmap, `3` world radiance cache, `4` screen-trace vs hardware RT hits.
+
+### 2. ReSTIR PT (`r.restir_pt`) — Advanced / Experimental
+
+**ReSTIR PT** is a very advanced, cutting-edge unified path-tracing approach that is **not yet realistic to use in real-time games**. Rather than separating rasterized direct lighting, screen probes, and reflections, it traces full multi-bounce paths directly from the G-buffer, resamples them spatiotemporally across frames and neighboring pixels (`restir_pt*.hlsl`), and denoises diffuse and specular radiance through NVIDIA NRD RELAX. It achieves higher physical generality (unified diffuse, glossy, transmissive, and multi-bounce light transport), but its ray-tracing, memory-bandwidth, and denoising costs remain too heavy for shipping general game workloads today, making it an experimental high-end mode rather than the default game path.
 
 ## Camera
 

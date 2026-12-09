@@ -1388,15 +1388,14 @@ float noise_perlin(float2 x)
     return tex_perlin.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), x * scale, 0).r * 2.0f - 1.0f;
 }
 
-// spartan take on the interleaved gradient function from Jimenez 2014 http://goo.gl/eomGso
+// interleaved gradient noise (Jimenez 2014) with UE 5.9 non-scrolling temporal jump (RandomInterleavedGradientNoise.ush)
 float noise_interleaved_gradient(float2 screen_pos, bool temporal = true)
 {
-    // temporal factor
-    float animate      = saturate((float)is_taa_enabled() + (float)temporal);
-    float frame_count  = (float)buffer_frame.frame;
-    float frame_step   = float(frame_count % 16) * RPC_16 * animate;
-    screen_pos.x      += frame_step * 4.7526;
-    screen_pos.y      += frame_step * 3.1914;
+    if (temporal && is_taa_enabled())
+    {
+        float frame_id = float(buffer_frame.frame & 63u);
+        screen_pos    += frame_id * (float2(47.0f, 17.0f) * 0.695f);
+    }
 
     float3 magic = float3(0.06711056f, 0.00583715f, 52.9829189f);
     return frac(magic.z * frac(dot(screen_pos, magic.xy)));

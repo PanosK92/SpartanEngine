@@ -10,12 +10,14 @@ Commercial use requires written permission and negotiated payment terms.
 #include "nrd/NRD.hlsli"
 //===============================
 
-// packs gbuffer guides + shaded reflections into nrd relax specular inputs
+// packs gbuffer guides + shaded reflections into nrd reblur specular inputs
 // tex       = reflections (rgb radiance, a hit distance)
 // tex_uav   = in_mv (prev_uv - curr_uv, prev_view_z - curr_view_z)
 // tex_uav2  = in_normal_roughness
 // tex_uav3  = in_viewz
 // tex_uav4  = in_spec_radiance_hitdist
+
+static const float3 k_reblur_hit_dist_params = float3(3.0f, 0.1f, 20.0f);
 
 // NRD assumes alpha = roughness squared. Convert our specular remap so its
 // filtering and virtual-image reprojection follow the lobe actually traced.
@@ -26,7 +28,7 @@ float get_nrd_roughness(float2 uv)
 }
 
 // radiance shaded for pixel, read from where the shade pass stored it, which is the packed column under checkerboard
-float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, float denoising_range)
+float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_resolution, bool checkerboard, float denoising_range)
 {
     if (pixel.x >= resolution.x)
     {
@@ -46,10 +48,116 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, float denoisin
         return 0.0f;
     }
 
-    float4 reflection = tex[source];
-    float3 radiance   = max(reflection.rgb, 0.0f);
-    float hit_dist    = max(reflection.a, 0.0f);
-    return RELAX_FrontEnd_PackRadianceAndHitDist(radiance, hit_dist, true);
+    float4 reflection    = tex[source];
+    float3 radiance      = max(reflection.rgb, 0.0f);
+    float  hit_dist      = max(reflection.a, 0.0f);
+    float  nrd_roughness = get_nrd_roughness(uv);
+    float  norm_hit_dist = REBLUR_FrontEnd_GetNormHitDist(hit_dist, view_z, k_reblur_hit_dist_params, nrd_roughness);
+
+    // Depth- and geometric-normal-aware 3x3 trimmed neighborhood firefly suppressor & hit-distance stabilizer for glossy/rough lobes.
+    // Using the geometric face normal instead of the perturbed bump normal ensures brushed metals and carbon weave share neighbors
+    // cleanly while keeping flat mirrors (<= 0.04) 100% crisp and untouched.
+    float rough_t = smoothstep(0.04f, 0.28f, nrd_roughness);
+    if (rough_t > 0.0f)
+    {
+        float3 normal_ws   = get_normal(uv);
+        float3 geo_center  = get_geometric_normal(uv);
+        bool   has_geo_c   = dot(geo_center, geo_center) > 0.25f;
+        if (has_geo_c && dot(geo_center, normal_ws) < 0.0f)
+        {
+            geo_center = -geo_center;
+        }
+        float3 ref_normal  = has_geo_c ? normalize(geo_center) : normal_ws;
+        int2   max_src     = int2(checkerboard ? (active_resolution.x + 1u) / 2u : active_resolution.x, active_resolution.y) - 1;
+        const int2 offsets[8] =
+        {
+            int2(-1, -1), int2(0, -1), int2(1, -1),
+            int2(-1,  0),              int2(1,  0),
+            int2(-1,  1), int2(0,  1), int2(1,  1)
+        };
+
+        float luma_sum    = 0.0f;
+        float luma_max1   = 0.0f;
+        float luma_max2   = 0.0f;
+        float hit_sum     = 0.0f;
+        float valid_count = 0.0f;
+
+        [unroll]
+        for (uint k = 0u; k < 8u; k++)
+        {
+            int2   src_n   = clamp(int2(source) + offsets[k], int2(0, 0), max_src);
+            uint2  px_n    = checkerboard ? reflections_checkerboard_pixel(uint2(src_n)) : uint2(src_n);
+            if (any(px_n >= active_resolution))
+            {
+                continue;
+            }
+            float2 uv_n    = (float2(px_n) + 0.5f) / float2(resolution);
+            float  depth_n = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv_n, 0).r;
+            if (depth_n <= 0.0f)
+            {
+                continue;
+            }
+            float  vz_n    = linearize_depth(depth_n);
+            if (vz_n >= denoising_range || abs(vz_n - view_z) > view_z * 0.08f + 0.02f)
+            {
+                continue;
+            }
+            float3 n_n = get_normal(uv_n);
+            if (has_geo_c)
+            {
+                float3 geo_n = get_geometric_normal(uv_n);
+                if (dot(geo_n, geo_n) > 0.25f)
+                {
+                    if (dot(geo_n, n_n) < 0.0f)
+                    {
+                        geo_n = -geo_n;
+                    }
+                    n_n = normalize(geo_n);
+                }
+            }
+            if (dot(n_n, ref_normal) < 0.80f)
+            {
+                continue;
+            }
+
+            float4 refl_n = tex[uint2(src_n)];
+            float3 rad_n  = max(refl_n.rgb, 0.0f);
+            float  ln     = luminance(rad_n);
+            if (!isfinite(ln))
+            {
+                continue;
+            }
+            luma_sum += ln;
+            if (ln >= luma_max1)
+            {
+                luma_max2 = luma_max1;
+                luma_max1 = ln;
+            }
+            else if (ln > luma_max2)
+            {
+                luma_max2 = ln;
+            }
+            hit_sum     += REBLUR_FrontEnd_GetNormHitDist(max(refl_n.a, 0.0f), vz_n, k_reblur_hit_dist_params, nrd_roughness);
+            valid_count += 1.0f;
+        }
+
+        if (valid_count >= 3.0f)
+        {
+            bool  trim2        = valid_count >= 5.0f;
+            float trimmed_mean = (luma_sum - luma_max1 - (trim2 ? luma_max2 : 0.0f)) / max(valid_count - (trim2 ? 2.0f : 1.0f), 1.0f);
+            float luma_cap     = max(trimmed_mean * lerp(3.5f, 1.6f, rough_t) + lerp(0.06f, 0.012f, rough_t), 0.015f);
+            float cur_luma     = luminance(radiance);
+            if (cur_luma > luma_cap && cur_luma > 1e-6f)
+            {
+                float excess   = cur_luma - luma_cap;
+                float new_luma = luma_cap + excess / (1.0f + excess / max(luma_cap * 0.4f, 1e-4f));
+                radiance      *= new_luma / cur_luma;
+            }
+            norm_hit_dist = lerp(norm_hit_dist, hit_sum / valid_count, rough_t * 0.75f);
+        }
+    }
+
+    return REBLUR_FrontEnd_PackRadianceAndNormHitDist(radiance, norm_hit_dist, true);
 }
 
 [numthreads(8, 8, 1)]
@@ -70,7 +178,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (!checkerboard || thread_id.x < (active_resolution.x + 1u) / 2u)
     {
         uint2 pixel = checkerboard ? reflections_checkerboard_pixel(thread_id.xy) : thread_id.xy;
-        tex_uav4[thread_id.xy] = pack_radiance(thread_id.xy, pixel, resolution, denoising_range);
+        tex_uav4[thread_id.xy] = pack_radiance(thread_id.xy, pixel, resolution, active_resolution, checkerboard, denoising_range);
     }
 
     const float2 uv = (thread_id.xy + 0.5f) / float2(resolution);
@@ -87,6 +195,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     float3 normal_ws      = get_normal(uv);
+    float  nrd_roughness  = get_nrd_roughness(uv);
+    // on rough micro-bumped metals (e.g. brushed aluminum, carbon weave), sub-pixel TAA jitter swings high-frequency
+    // normal-map texels every frame and causes NRD to drop history; relax the guide normal gently toward the
+    // geometric face normal as roughness rises while keeping mirror/glossy reflections on exact shading normals
+    float3 geo_normal     = get_geometric_normal(uv);
+    if (dot(geo_normal, geo_normal) > 0.25f && nrd_roughness > 0.08f)
+    {
+        if (dot(geo_normal, normal_ws) < 0.0f)
+        {
+            geo_normal = -geo_normal;
+        }
+        float relax_w = smoothstep(0.08f, 0.45f, nrd_roughness) * 0.65f;
+        normal_ws     = normalize(lerp(normal_ws, geo_normal, relax_w));
+    }
     float4 velocity       = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
     float2 mv             = velocity.xy * float2(-0.5f, 0.5f);
     // NRD reconstructs previous view depth as view_z + mv.z; velocity.w stores signed previous view depth
@@ -99,6 +221,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float depth_motion = previous_view_z - view_z;
 
     tex_uav[thread_id.xy]  = float4(mv, depth_motion, 0.0f);
-    tex_uav2[thread_id.xy] = NRD_FrontEnd_PackNormalAndRoughness(normal_ws, get_nrd_roughness(uv), 0.0f);
+    tex_uav2[thread_id.xy] = NRD_FrontEnd_PackNormalAndRoughness(normal_ws, nrd_roughness, 0.0f);
     tex_uav3[thread_id.xy] = float4(view_z, 0.0f, 0.0f, 0.0f);
 }

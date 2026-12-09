@@ -175,7 +175,7 @@ namespace spartan
 
             settings.timeDeltaBetweenFrames     = cb_frame->delta_time * 1000.0f;
             settings.denoisingRange             = (std::max)(cb_frame->camera_far * 0.99f, 1.0f);
-            settings.disocclusionThreshold      = preset == Nrd_Preset::Shadows ? 0.02f : 0.01f;
+            settings.disocclusionThreshold      = (preset == Nrd_Preset::Shadows || preset == Nrd_Preset::Reflections) ? 0.02f : 0.01f;
             // Each reference dispatch filters the accumulated FP32 mean spatially without clearing internal pools every frame.
             settings.frameIndex                 = preset == Nrd_Preset::Reference ? 0 : cb_frame->frame;
             settings.accumulationMode           = reset_history
@@ -258,28 +258,35 @@ namespace spartan
             settings.enableRoughnessEdgeStopping        = true;
         }
 
-        // rt reflections, variance-guided luminance-edge-stopping specular relax
-        inline void fill_preset_reflections(nrd::RelaxSettings& settings, float delta_time, bool checkerboard)
+        // rt reflections, specular reblur with post-blur temporal stabilization, firefly suppression, and hit-distance tracking
+        inline void fill_preset_reflections(nrd::ReblurSettings& settings, float delta_time, bool checkerboard)
         {
             settings                                    = {};
+            settings.hitDistanceParameters.A            = 3.0f;
+            settings.hitDistanceParameters.B            = 0.1f;
+            settings.hitDistanceParameters.C            = 20.0f;
+            settings.antilagSettings.luminanceSigmaScale  = 5.0f;
+            settings.antilagSettings.luminanceSensitivity = 5.0f;
             // the shaders trace the pixel where (x ^ y ^ frame) is even, nrd's black cells, frameIndex is the engine frame
             settings.checkerboardMode                   = checkerboard ? nrd::CheckerboardMode::BLACK : nrd::CheckerboardMode::OFF;
-            settings.specularPrepassBlurRadius          = 26.0f;
-            settings.specularMaxAccumulatedFrameNum     = get_accumulated_frame_num(1.25f, nrd::RELAX_MAX_HISTORY_FRAME_NUM, delta_time);
-            settings.specularMaxFastAccumulatedFrameNum = (std::min)(settings.specularMaxAccumulatedFrameNum, (std::max)(4u, get_accumulated_frame_num(0.2f, settings.specularMaxAccumulatedFrameNum, delta_time)));
-            settings.historyFixFrameNum                 = (std::min)(3u, settings.specularMaxFastAccumulatedFrameNum > 0u ? settings.specularMaxFastAccumulatedFrameNum - 1u : 0u);
-            settings.specularPhiLuminance               = 3.0f;
-            settings.minHitDistanceWeight               = 0.05f;
-            settings.atrousIterationNum                 = 5u;
-            settings.lobeAngleFraction                  = 0.5f;
-            settings.specularLobeAngleSlack             = 0.16f;
+            settings.specularPrepassBlurRadius          = 24.0f;
+            settings.maxAccumulatedFrameNum             = get_accumulated_frame_num(1.5f, nrd::REBLUR_MAX_HISTORY_FRAME_NUM, delta_time);
+            settings.maxFastAccumulatedFrameNum         = (std::min)(settings.maxAccumulatedFrameNum, (std::max)(16u, get_accumulated_frame_num(0.5f, settings.maxAccumulatedFrameNum, delta_time)));
+            settings.maxStabilizedFrameNum              = nrd::REBLUR_MAX_HISTORY_FRAME_NUM;
+            settings.historyFixFrameNum                 = (std::min)(3u, settings.maxFastAccumulatedFrameNum > 0u ? settings.maxFastAccumulatedFrameNum - 1u : 0u);
+            settings.fastHistoryClampingSigmaScale      = 3.0f;
+            settings.minHitDistanceWeight               = 0.1f;
+            settings.minBlurRadius                      = 1.0f;
+            settings.maxBlurRadius                      = 30.0f;
+            settings.lobeAngleFraction                  = 0.25f;
             settings.roughnessFraction                  = 0.15f;
-            settings.hitDistanceReconstructionMode      = nrd::HitDistanceReconstructionMode::AREA_3X3;
+            settings.planeDistanceSensitivity           = 0.02f;
+            settings.fireflySuppressorMinRelativeScale  = 1.25f;
+            settings.hitDistanceReconstructionMode      = nrd::HitDistanceReconstructionMode::OFF;
             settings.enableAntiFirefly                  = true;
-            settings.enableRoughnessEdgeStopping        = true;
         }
 
-        // directional rt shadows, sigma penumbra reconstruction
+        // directional & local rt shadows, sigma penumbra reconstruction
         inline void fill_preset_shadows(nrd::SigmaSettings& settings, const float light_direction[3], bool is_local, float delta_time)
         {
             settings                          = {};
@@ -287,8 +294,8 @@ namespace spartan
             settings.lightDirection[1]        = is_local ? 0.0f : light_direction[1];
             settings.lightDirection[2]        = is_local ? 0.0f : light_direction[2];
             settings.planeDistanceSensitivity = is_local ? 0.04f : 0.02f;
-            // A short sun history covers both checkerboard phases while limiting trails from moving casters.
-            settings.maxStabilizedFrameNum = is_local ? 0u : get_accumulated_frame_num(0.04f, nrd::SIGMA_MAX_HISTORY_FRAME_NUM, delta_time);
+            // Stabilize across the full 4-frame checkerboard cycle on both sun and local lights so shadow edges do not shimmer.
+            settings.maxStabilizedFrameNum    = get_accumulated_frame_num(nrd::SIGMA_DEFAULT_ACCUMULATION_TIME, nrd::SIGMA_MAX_HISTORY_FRAME_NUM, delta_time);
         }
     }
 }

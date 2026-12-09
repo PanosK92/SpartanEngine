@@ -459,7 +459,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 // soft-compress single-frame tiny-emitter ray spikes relative to converged locked history
                 // so dark interiors (e.g. car cockpits next to bright gauges) never pulse or boil
                 float prev_luma = luminance(prev_rad);
-                float spike_cap = max(prev_luma * 2.5f + 0.35f, 0.85f);
+                float spike_cap = max(prev_luma * 2.5f + 0.08f, 0.15f);
                 final_rad       = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
             }
             float  history_weight = used_lock ? 0.94f : (0.85f * saturate(prev_wsum * 2.0f));

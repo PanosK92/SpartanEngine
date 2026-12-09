@@ -74,10 +74,10 @@ float reflections_ray_limit(float2 uv, float3 position, float roughness, float c
     float3 f0       = lerp(lerp(0.04f, albedo, metallic), 0.04f, coat);
     float2 brdf     = ray_env_brdf(roughness, n_dot_v);
     float  weight   = max(luminance(f0 * brdf.x + brdf.y), 0.01f);
-    // paper-white budget per ray scales down as the lobe widens so mirrors (<0.08) keep crisp bright glints
+    // paper-white budget per ray scales down as the lobe widens so mirrors (<0.06) keep crisp bright glints
     // while rough/semi-glossy lobes (car interiors next to glowing switches, brushed metal tubes) cannot fire
     // blinding single-ray fireflies that NRD smears into boiling clouds under high indoor auto-exposure
-    float  whites   = lerp(k_ray_limit_whites, 0.35f, smoothstep(0.08f, 0.40f, roughness));
+    float  whites   = lerp(k_ray_limit_whites, 0.25f, smoothstep(0.06f, 0.35f, roughness));
     float  limit    = whites / (weight * LUMINOUS_EFFICACY_MAX * get_effective_exposure());
     return min(limit / max(sparse, 0.15f), FLT_MAX_16U);
 }
@@ -546,10 +546,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // sampled at the actual hit uv, in the same units as primary emission
     float3 emission = gbuffer_emission.rgb;
     // glossy and rough lobes undersample tiny bright emitters (e.g. dashboard switches/gauges) and bright doorway slits;
-    // keep mirror reflections (roughness < 0.06) crisp while compressing rough-lobe fireflies before NRD smears them
-    float rough_clamp   = smoothstep(0.06f, 0.45f, source_roughness);
-    float emission_knee = lerp(64.0f, 2.2f, rough_clamp);
-    emission            = reflections_compress_luminance(emission, emission_knee, emission_knee * 0.5f);
+    // keep mirror reflections (roughness < 0.04) crisp while capping rough emissive hits in exposure-aware paper-white units
+    float ray_limit     = reflections_ray_limit(uv_source, source_pos, source_roughness, source_coat, source_alpha);
+    float rough_clamp   = smoothstep(0.04f, 0.35f, source_roughness);
+    float emission_cap  = min(lerp(64.0f, 1.5f, rough_clamp), ray_limit * lerp(1.0f, 0.35f, rough_clamp));
+    emission            = reflections_compress_luminance(emission, emission_cap * 0.5f, emission_cap * 0.5f);
 
     float3 final_color  = shaded + emission;
     final_color         = reflections_fog(final_color, source_pos, -view_dir, view_dist);
@@ -560,7 +561,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // once the lobe is wider than the light, the denoiser gathers a few hundred rays, so that light reaches
     // it as isolated fireflies which it spreads into blotches that crawl, what a single ray may add to its
     // pixel on screen is bounded instead, a light the lobe resolves keeps reading as white
-    float ray_limit = reflections_ray_limit(uv_source, source_pos, source_roughness, source_coat, source_alpha);
     final_color     = reflections_compress_luminance(final_color, ray_limit * 0.5f, ray_limit * 0.5f);
 
     // a stores hit distance for nrd reblur specular

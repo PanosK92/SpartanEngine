@@ -14,6 +14,49 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_ray_surface.hlsl"
 //=============================
 
+// Hash-based Owen-scrambled 2D Sobol (Burley 2020 JCGT / Laine-Karras permutation):
+// per-pixel independent seed eliminates diagonal wave scrolling ("river" drift) while
+// hitting 4/4 (2x2), 16/16 (4x4), and 64/64 (8x8) strata across consecutive frames for NRD REBLUR
+uint reflections_pcg_hash(uint v)
+{
+    uint state = v * 747796405u + 2891336453u;
+    uint word  = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+uint reflections_laine_karras(uint x, uint seed)
+{
+    x += seed;
+    x ^= x * 0x6c50b47cu;
+    x ^= x * 0xb82f1e52u;
+    x ^= x * 0xc7afe638u;
+    x ^= x * 0x8d22f6e6u;
+    return x;
+}
+
+uint reflections_owen_scramble(uint x, uint seed)
+{
+    return reversebits(reflections_laine_karras(reversebits(x), seed));
+}
+
+float2 reflections_sobol_2d(uint2 pixel, uint sample_index)
+{
+    uint seed0 = reflections_pcg_hash(pixel.x ^ reflections_pcg_hash(pixel.y ^ 0x9e3779b9u));
+    uint seed1 = reflections_pcg_hash(seed0 ^ 0x85ebca6bu);
+    uint seed2 = reflections_pcg_hash(seed1 ^ 0xc2b2ae35u);
+
+    uint y_bits = sample_index;
+    y_bits ^= (y_bits & 0xAAAAAAAAu) >> 1u;
+    y_bits ^= (y_bits & 0xCCCCCCCCu) >> 2u;
+    y_bits ^= (y_bits & 0xF0F0F0F0u) >> 4u;
+    y_bits ^= (y_bits & 0xFF00FF00u) >> 8u;
+    y_bits ^=  y_bits                >> 16u;
+
+    uint x = reflections_owen_scramble(reversebits(sample_index), seed1);
+    uint y = reflections_owen_scramble(reversebits(y_bits),       seed2);
+    return float2(x >> 8u, y >> 8u) * (1.0f / 16777216.0f);
+}
+
 [shader("raygeneration")]
 void ray_gen()
 {
@@ -44,7 +87,7 @@ void ray_gen()
         return;
     }
 
-    float3 pos_ws    = get_position(uv);
+    float3 pos_ws    = get_position(depth, render_uv_to_screen_uv(uv));
     float3 normal_ws = get_normal(uv);
     float3 V         = normalize(get_camera_position() - pos_ws);
 
@@ -63,14 +106,9 @@ void ray_gen()
     // capping the spread and handing them back to an unoccluded sky probe.
     float alpha = ggx_alpha_from_roughness(roughness);
 
-    // Stratified blue-ish spatiotemporal sequence (IGN + R2) avoids white-noise clumping and periodic
-    // emitter lock-on while trimming the extreme grazing VNDF tail on glossy/rough lobes.
-    uint2  rotation = buffer_frame.frame * uint2(3242174889u, 2447445414u);
-    float2 temporal = float2(rotation >> 8u) * (1.0f / 16777216.0f);
-    float  ign0     = noise_interleaved_gradient(float2(pixel));
-    float  ign1     = noise_interleaved_gradient(float2(pixel) + float2(17.0f, 31.0f));
-    float2 xi       = frac(float2(ign0, ign1) + temporal);
-    xi.x           *= lerp(1.0f, 0.68f, smoothstep(0.08f, 0.45f, roughness));
+    // Owen-scrambled 2D Sobol per pixel eliminates directional wave scrolling while converging rapidly in NRD REBLUR
+    float2 xi = reflections_sobol_2d(pixel, buffer_frame.frame);
+    xi.x     *= lerp(1.0f, 0.55f, smoothstep(0.08f, 0.45f, roughness));
 
     // sample a microfacet normal and reflect about it to turn the mirror ray into a glossy lobe
     float3 tangent   = normalize(cross(abs(normal_ws.y) < 0.999f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), normal_ws));
