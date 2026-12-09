@@ -28,7 +28,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     const float2 uv = (thread_id.xy + 0.5f) / float2(resolution);
-    float depth = get_depth(uv);
+    float depth = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r;
     const uint  local_slice = pass_uint(pass_nrd_shadows::local_slice);
     const bool  is_local    = pass_bool(pass_nrd_shadows::is_local);
     if (depth <= 0.0f)

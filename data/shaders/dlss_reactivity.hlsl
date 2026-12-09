@@ -34,7 +34,10 @@ float history_reuse(int2 px, float2 res, int2 px_max, float2 velocity_ndc)
     }
 
     // Weight depth support at the reprojected footprint; a single unrelated neighbor
-    // must not validate the entire pixel along a moving silhouette.
+    // must not validate the entire pixel along a moving silhouette. When stationary,
+    // jitter phase shifts prev_uv across silhouettes so preserve coverage if any footprint tap matches.
+    float2 vel_px = velocity_ndc * float2(0.5f, -0.5f) * res;
+    bool stationary = dot(vel_px, vel_px) < 0.0625f;
     float2 pos = prev_uv * res - 0.5f;
     int2 base = int2(floor(pos));
     float2 f = frac(pos);
@@ -57,8 +60,15 @@ float history_reuse(int2 px, float2 res, int2 px_max, float2 velocity_ndc)
                 float error = abs(linearize_depth(z) - expected) / max(expected, 1e-3f);
                 match = 1.0f - smoothstep(reuse_depth_tol, 2.0f * reuse_depth_tol, error);
             }
-            float2 weight = float2(x == 0 ? 1.0f - f.x : f.x, y == 0 ? 1.0f - f.y : f.y);
-            reuse += weight.x * weight.y * match;
+            if (stationary)
+            {
+                reuse = max(reuse, match);
+            }
+            else
+            {
+                float2 weight = float2(x == 0 ? 1.0f - f.x : f.x, y == 0 ? 1.0f - f.y : f.y);
+                reuse += weight.x * weight.y * match;
+            }
         }
     }
     return saturate(reuse);

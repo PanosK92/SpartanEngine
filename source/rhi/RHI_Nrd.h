@@ -156,10 +156,11 @@ namespace spartan
             }
             else
             {
+                // nrd expects the pixel-space jitter offset (-taa_jitter.x * 0.5 * w, +taa_jitter.y * 0.5 * h)
                 settings.cameraJitter[0]     = clamp_nrd_jitter(-cb_frame->taa_jitter_current.x * 0.5f * rect_width / grid_x.x);
-                settings.cameraJitter[1]     = clamp_nrd_jitter(cb_frame->taa_jitter_current.y * 0.5f * rect_height / grid_y.x);
+                settings.cameraJitter[1]     = clamp_nrd_jitter( cb_frame->taa_jitter_current.y * 0.5f * rect_height / grid_y.x);
                 settings.cameraJitterPrev[0] = clamp_nrd_jitter(-cb_frame->taa_jitter_previous.x * 0.5f * rect_width_prev / grid_x_prev.x);
-                settings.cameraJitterPrev[1] = clamp_nrd_jitter(cb_frame->taa_jitter_previous.y * 0.5f * rect_height_prev / grid_y_prev.x);
+                settings.cameraJitterPrev[1] = clamp_nrd_jitter( cb_frame->taa_jitter_previous.y * 0.5f * rect_height_prev / grid_y_prev.x);
             }
 
             // the textures stay full size and resolution scale renders into their top left corner, nrd reconstructs
@@ -175,7 +176,7 @@ namespace spartan
 
             settings.timeDeltaBetweenFrames     = cb_frame->delta_time * 1000.0f;
             settings.denoisingRange             = (std::max)(cb_frame->camera_far * 0.99f, 1.0f);
-            settings.disocclusionThreshold      = (preset == Nrd_Preset::Shadows || preset == Nrd_Preset::Reflections) ? 0.02f : 0.01f;
+            settings.disocclusionThreshold      = (preset == Nrd_Preset::Reflections) ? 0.04f : ((preset == Nrd_Preset::Shadows) ? 0.02f : 0.01f);
             // Each reference dispatch filters the accumulated FP32 mean spatially without clearing internal pools every frame.
             settings.frameIndex                 = preset == Nrd_Preset::Reference ? 0 : cb_frame->frame;
             settings.accumulationMode           = reset_history
@@ -268,19 +269,20 @@ namespace spartan
             settings.antilagSettings.luminanceSigmaScale  = 5.0f;
             settings.antilagSettings.luminanceSensitivity = 5.0f;
             // the shaders trace the pixel where (x ^ y ^ frame) is even, nrd's black cells, frameIndex is the engine frame
-            settings.checkerboardMode                   = checkerboard ? nrd::CheckerboardMode::BLACK : nrd::CheckerboardMode::OFF;
-            settings.specularPrepassBlurRadius          = 24.0f;
-            settings.maxAccumulatedFrameNum             = get_accumulated_frame_num(1.5f, nrd::REBLUR_MAX_HISTORY_FRAME_NUM, delta_time);
-            settings.maxFastAccumulatedFrameNum         = (std::min)(settings.maxAccumulatedFrameNum, (std::max)(16u, get_accumulated_frame_num(0.5f, settings.maxAccumulatedFrameNum, delta_time)));
-            settings.maxStabilizedFrameNum              = nrd::REBLUR_MAX_HISTORY_FRAME_NUM;
-            settings.historyFixFrameNum                 = (std::min)(3u, settings.maxFastAccumulatedFrameNum > 0u ? settings.maxFastAccumulatedFrameNum - 1u : 0u);
-            settings.fastHistoryClampingSigmaScale      = 3.0f;
-            settings.minHitDistanceWeight               = 0.1f;
-            settings.minBlurRadius                      = 1.0f;
-            settings.maxBlurRadius                      = 30.0f;
-            settings.lobeAngleFraction                  = 0.25f;
-            settings.roughnessFraction                  = 0.15f;
-            settings.planeDistanceSensitivity           = 0.02f;
+            settings.checkerboardMode                           = checkerboard ? nrd::CheckerboardMode::BLACK : nrd::CheckerboardMode::OFF;
+            settings.specularPrepassBlurRadius                  = 24.0f;
+            settings.usePrepassOnlyForSpecularMotionEstimation  = true;
+            settings.maxAccumulatedFrameNum                     = get_accumulated_frame_num(1.5f, nrd::REBLUR_MAX_HISTORY_FRAME_NUM, delta_time);
+            settings.maxFastAccumulatedFrameNum                 = (std::min)(settings.maxAccumulatedFrameNum, (std::max)(16u, get_accumulated_frame_num(0.5f, settings.maxAccumulatedFrameNum, delta_time)));
+            settings.maxStabilizedFrameNum                      = nrd::REBLUR_MAX_HISTORY_FRAME_NUM;
+            settings.historyFixFrameNum                         = (std::min)(3u, settings.maxFastAccumulatedFrameNum > 0u ? settings.maxFastAccumulatedFrameNum - 1u : 0u);
+            settings.fastHistoryClampingSigmaScale              = 3.0f;
+            settings.minHitDistanceWeight                       = 0.1f;
+            settings.minBlurRadius                              = 1.0f;
+            settings.maxBlurRadius                              = 20.0f;
+            settings.lobeAngleFraction                          = 0.5f;
+            settings.roughnessFraction                          = 0.15f;
+            settings.planeDistanceSensitivity                   = 0.05f;
             settings.fireflySuppressorMinRelativeScale  = 1.25f;
             settings.hitDistanceReconstructionMode      = nrd::HitDistanceReconstructionMode::OFF;
             settings.enableAntiFirefly                  = true;

@@ -241,7 +241,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float  source_roughness = get_rt_reflection_roughness(uv_source, source_coat);
     float  source_alpha     = ggx_alpha_from_roughness(source_roughness);
     float  rough_reflection = smoothstep(0.03f, 0.45f, source_alpha);
-    float3 source_pos       = get_position(uv_source);
+    float  source_depth     = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv_source, 0).r;
+    float3 source_pos       = get_position(source_depth, render_uv_to_screen_uv(uv_source));
 
     // miss returns sky color, prefiltered by source surface roughness so smooth metals get sharp sky
     if (hit_distance == 0.0f)

@@ -197,7 +197,18 @@ GlassRefraction trace_glass_refraction(Surface surface, float3 view_dir, float3 
                 return result;
             }
         }
-        result.radiance = ray_surface_shade_secondary(hit, -direction, tex5, mip_count, float2(pixel), pass_uint(pass_reflections_apply::light_count));
+        float3 refracted = ray_surface_shade_secondary(hit, -direction, tex5, mip_count, float2(pixel), pass_uint(pass_reflections_apply::light_count), true);
+        if (any(isnan(refracted)) || any(isinf(refracted)))
+        {
+            refracted = 0.0f;
+        }
+        float glass_refr_cap  = 8.0f / max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-6f);
+        float refracted_luma  = luminance(refracted);
+        if (refracted_luma > glass_refr_cap)
+        {
+            refracted *= glass_refr_cap / refracted_luma;
+        }
+        result.radiance = refracted;
         return result;
     }
     // Reaching the crossing budget does not mean the ray escaped the room.

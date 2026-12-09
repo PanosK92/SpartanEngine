@@ -150,7 +150,7 @@ void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light
     // Neighbouring traced pixels cover complementary strata. Use the horizontal
     // pair index so the checkerboard fill sees all four phases across its support.
     uint stride = checkerboard ? 4u : 1u;
-    uint phase = ((launch_id.x >> 1u) + 2u * launch_id.y) & (stride - 1u);
+    uint phase = ((launch_id.x >> 1u) + 2u * (launch_id.y >> 1u)) & (stride - 1u);
     uint sample_count = is_area ? AREA_SHADOW_SAMPLES / stride : 1u;
     float visibility_sum = 0.0f;
     float hit_min = SHADOW_RAY_MAX_DISTANCE;
@@ -279,7 +279,7 @@ void ray_gen()
             uint sun_samples = checkerboard ? 1u : 2u;
             [loop] for (uint i = 0; i < sun_samples; ++i)
             {
-                uint disk_index = checkerboard ? (((pixel.x >> 1u) ^ pixel.y) & 1u) : i;
+                uint disk_index = checkerboard ? (((pixel.x >> 1u) ^ (pixel.y >> 1u)) & 1u) : i;
                 float2 disk = disk_index == 0 ? float2(0.5f, 0.5f) : float2(-0.5f, -0.5f);
                 float3 sample_dir = sample_sun_direction(light_dir, disk, SUN_ANGULAR_RADIUS);
                 float normal_sign = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;

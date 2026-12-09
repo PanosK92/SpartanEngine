@@ -1127,7 +1127,8 @@ namespace spartan
         dispatch.output                  = amd::to_ffx_resource(output, true);
         dispatch.renderSize              = { width, height };
         dispatch.upscaleSize             = { amd::output_width, amd::output_height };
-        dispatch.jitterOffset            = { -jitter.x * 0.5f * width, jitter.y * 0.5f * height };
+        // projection shifts screen geometry by (+jitter.x * 0.5 * w, -jitter.y * 0.5 * h); fsr expects that same screen-space shift
+        dispatch.jitterOffset            = { jitter.x * 0.5f * width, -jitter.y * 0.5f * height };
         dispatch.motionVectorScale       = { -0.5f * width, 0.5f * height };
         dispatch.frameTimeDelta          = Renderer::view().frame.delta_time_real * 1000.0f;
         dispatch.preExposure             = 1.0f;

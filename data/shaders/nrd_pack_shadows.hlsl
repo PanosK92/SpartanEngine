@@ -34,9 +34,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     const float2 uv = (thread_id.xy + 0.5f) / float2(resolution);
-    // uv sample so half-res sigma can read full-res gbuffer depth
-    float depth = get_depth(uv);
-    float view_z = abs(get_position_view_space(uv).z);
+    // point-sample full-res gbuffer depth so half-res sigma never blends foreground and background depths across thin silhouettes
+    float depth  = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r;
+    float view_z = depth > 0.0f ? linearize_depth(depth) : buffer_frame.camera_far * 2.0f;
     const float denoising_range = max(buffer_frame.camera_far * 0.99f, 1.0f);
     const float tan_light_angular_radius = pass_float(pass_nrd_shadows::tan_light_angular_radius);
     const uint  local_slice = pass_uint(pass_nrd_shadows::local_slice);
@@ -77,7 +77,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     {
         // the same distance and size the trace measured against, see trace_local_light_shadow
         LightParameters light = light_parameters[pass_uint(pass_nrd_shadows::light_index)];
-        float3 position       = get_position(uv);
+        float3 position       = get_position(depth, render_uv_to_screen_uv(uv));
         float3 target         = light.position;
         light_size            = 0.1f;
         if ((light.flags & (1u << 6)) != 0u)

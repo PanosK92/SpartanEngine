@@ -155,8 +155,11 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
         normal_sample.z   = sqrt(max(0.0f, 1.0f - dot(normal_sample.xy, normal_sample.xy)));
         normal_sample.xy *= saturate(max(0.01f, mat.normal));
 
-        tangent_world          = normalize(tangent_world - normal_world * dot(tangent_world, normal_world));
-        float3 bitangent_world = normalize(cross(normal_world, tangent_world));
+        float3 ortho_tangent   = tangent_world - normal_world * dot(tangent_world, normal_world);
+        float  tangent_len_sq  = dot(ortho_tangent, ortho_tangent);
+        float3 fallback_t      = normalize(cross(abs(normal_world.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), normal_world));
+        tangent_world          = tangent_len_sq > 1e-12f ? ortho_tangent * rsqrt(tangent_len_sq) : fallback_t;
+        float3 bitangent_world = cross(normal_world, tangent_world);
         float3x3 tbn           = float3x3(tangent_world, bitangent_world, normal_world);
         normal_world           = normalize(mul(normal_sample, tbn));
     }
@@ -231,8 +234,11 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     }
 
     float occlusion         = terrain_shaded ? terrain.occlusion : 1.0f;
-    float3 decal_tangent    = normalize(tangent_world - geometric * dot(tangent_world, geometric));
-    float3 decal_bitangent  = normalize(cross(geometric, decal_tangent));
+    float3 decal_ortho      = tangent_world - geometric * dot(tangent_world, geometric);
+    float  decal_len_sq     = dot(decal_ortho, decal_ortho);
+    float3 decal_fallback   = normalize(cross(abs(geometric.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), geometric));
+    float3 decal_tangent    = decal_len_sq > 1e-12f ? decal_ortho * rsqrt(decal_len_sq) : decal_fallback;
+    float3 decal_bitangent  = cross(geometric, decal_tangent);
     apply_decals(uint2(geo.decal_offset, geo.decal_count), hit_pos, geometric,
         decal_tangent * footprint, decal_bitangent * footprint, albedo, normal_world,
         roughness, metallic, occlusion, emission);
@@ -329,7 +335,7 @@ float2 ray_concentric_disk(float2 u)
 }
 
 // one inline ray traced visibility sample for any light type at a ray hit, returns 0..1
-float ray_trace_shadow(LightParameters light_p, float3 hit_position, float3 hit_normal, float2 pixel_xy)
+float ray_trace_shadow(LightParameters light_p, float3 hit_position, float3 hit_normal, float2 pixel_xy, bool deterministic_shadow = false)
 {
     bool is_directional = (light_p.flags & uint(1U << 0)) != 0;
     bool is_area        = (light_p.flags & uint(1U << 6)) != 0;
@@ -338,11 +344,12 @@ float ray_trace_shadow(LightParameters light_p, float3 hit_position, float3 hit_
     float bias    = 0.005f;
     float3 origin = hit_position + hit_normal * bias;
 
-    // per pixel rotation of the source sample, the denoiser integrates the penumbra over frames
+    // per pixel rotation of the source sample, the denoiser integrates the penumbra over frames;
+    // undenoised forward glass reflections pass deterministic_shadow=true to trace the exact center ray without 1-spp sparkle
     float rot_angle = frac(ray_spatial_hash_unit(pixel_xy) + (float)buffer_frame.frame * 0.618034f) * PI2;
     float2 u        = float2(0.5f, 0.333333f) * 2.0f - 1.0f;
     float2 disk     = ray_concentric_disk(u);
-    float2 disk_r   = float2(disk.x * cos(rot_angle) - disk.y * sin(rot_angle), disk.x * sin(rot_angle) + disk.y * cos(rot_angle));
+    float2 disk_r   = deterministic_shadow ? float2(0.0f, 0.0f) : float2(disk.x * cos(rot_angle) - disk.y * sin(rot_angle), disk.x * sin(rot_angle) + disk.y * cos(rot_angle));
 
     float3 to_light_center = light_p.position.xyz - origin;
     float  center_dist     = length(to_light_center);
@@ -556,7 +563,7 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
 
 // what the analytic lights deliver to a lambert surface at a hit, as the radiance it multiplies its albedo
 // with, the sun and one sampled local light, each behind a shadow ray
-float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light_count)
+float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light_count, bool deterministic_shadow = false)
 {
     float3 direct      = 0.0f;
     uint   first_local = 0u;
@@ -568,7 +575,7 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
         float3 incoming = ray_light_irradiance(0u, position, normal);
         if (any(incoming > 0.0f))
         {
-            incoming *= ray_trace_shadow(light_parameters[0], position, normal, pixel);
+            incoming *= ray_trace_shadow(light_parameters[0], position, normal, pixel, deterministic_shadow);
         }
         direct     += incoming;
         first_local = 1u;
@@ -662,17 +669,17 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
         }
         if (top0_w > 0.0f)
         {
-            top0 *= ray_trace_shadow(light_parameters[top0_idx], position, normal, pixel);
+            top0 *= ray_trace_shadow(light_parameters[top0_idx], position, normal, pixel, deterministic_shadow);
             direct += top0;
         }
         if (top1_w > 0.0f)
         {
-            top1 *= ray_trace_shadow(light_parameters[top1_idx], position, normal, pixel);
+            top1 *= ray_trace_shadow(light_parameters[top1_idx], position, normal, pixel, deterministic_shadow);
             direct += top1;
         }
         if (chosen_w > 0.0f)
         {
-            chosen *= ray_trace_shadow(light_parameters[index], position, normal, pixel);
+            chosen *= ray_trace_shadow(light_parameters[index], position, normal, pixel, deterministic_shadow);
             direct += chosen * min(total / chosen_w, 4.0f);
         }
     }
@@ -682,7 +689,7 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
 // radiance leaving a secondary hit toward the ray origin, direct lighting from the converged
 // radiance cache (falling back to sun + sampled local light shadow rays only where the cache has
 // not converged yet), diffuse bounce from the cache and sky specular weighted by cell openness
-float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky, float sky_mip_count, float2 pixel, uint light_count)
+float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky, float sky_mip_count, float2 pixel, uint light_count, bool deterministic_shadow = false)
 {
     float3 diffuse  = s.albedo * (1.0f - s.metallic);
     float3 radiance = s.emission;
@@ -698,7 +705,7 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
         bool cache_direct_trusted = confidence >= 0.85f && (any(cell_direct > 0.0f) || light_count == 0u);
         float3 direct = cache_direct_trusted
             ? cell_direct
-            : ray_direct_light(s.position, s.normal, pixel, light_count);
+            : ray_direct_light(s.position, s.normal, pixel, light_count, deterministic_shadow);
         radiance += diffuse * direct;
     }
 

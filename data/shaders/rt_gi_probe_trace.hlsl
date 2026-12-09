@@ -226,7 +226,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         }
         GroupMemoryBarrierWithGroupSync();
 
-        uint scan_limit = min(max_adaptive, 2048u);
+        uint scan_limit = max_adaptive;
         for (uint s = cell_idx; s < scan_limit; s += 64u)
         {
             uint      cand_idx = uniform_count + s;
@@ -304,7 +304,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     uint cell_phase = (local_id.x & 1u) + ((local_id.y & 1u) << 1u);
     uint phase      = (buffer_frame.frame + tile_phase + cell_phase) & 3u;
 
-    float  origin_bias = max(0.015f, max(cam_dist * 0.002f, rt_lod_shadow_offset(cam_dist)));
+    float  origin_bias = max(0.002f, max(cam_dist * 0.002f, rt_lod_shadow_offset(cam_dist)));
     float3 ray_origin  = probe.position + probe.normal * origin_bias;
 
     // deterministic ray count: 2 exact stratified rays per cell on uniform probes (all 8 sub-strata every 4 frames, zero threshold flip-flop),

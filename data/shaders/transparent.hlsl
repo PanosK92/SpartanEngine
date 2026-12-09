@@ -333,8 +333,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         normal                        = rain_normal * face_sign;
     }
 
-    // geometric specular antialiasing on textured or rain-beaded glass
-    if (surface.has_texture_normal() || rain_detail)
+    // geometric specular antialiasing on curved, textured, or rain-beaded glass
     {
         const float SPECULAR_AA_SIGMA2 = 0.25f;
         const float SPECULAR_AA_KAPPA  = 0.18f;
@@ -459,8 +458,18 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
 
         const uint secondary_lights = min(pass_uint(pass_transparent::light_count), 1u);
         float3 traced = hit.hit
-            ? ray_surface_shade_secondary(hit, -mirror_dir, tex5, mip_count, vertex.position.xy, secondary_lights)
+            ? ray_surface_shade_secondary(hit, -mirror_dir, tex5, mip_count, vertex.position.xy, secondary_lights, true)
             : tex5.SampleLevel(samplers[sampler_trilinear_clamp], direction_sphere_uv(mirror_dir), mip_level).rgb;
+        float glass_refl_cap = 4.0f / max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-6f);
+        if (any(isnan(traced)) || any(isinf(traced)))
+        {
+            traced = 0.0f;
+        }
+        float traced_luma = luminance(traced);
+        if (traced_luma > glass_refl_cap)
+        {
+            traced *= glass_refl_cap / traced_luma;
+        }
 
         float rt_weight = (1.0f - smoothstep(0.15f, 0.25f, surface.roughness)) * (1.0f - smoothstep(12.0f, 18.0f, distance));
         reflection      = lerp(reflection, traced, rt_weight);

@@ -1166,7 +1166,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             roughness  = lerp(roughness, min(roughness, 0.22f), wet);
         }
 
-        if (surface.has_texture_normal())
+        // geometric specular antialiasing (yamada 2018), folds both normal-map and curved-mesh normal variance into roughness
         {
 #ifdef VISIBILITY_RESOLVE
             float3 dndu    = dndx_normal;
@@ -2114,9 +2114,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         rain_detail = rain_apply(rain_surface, albedo.rgb, normal, roughness, metalness, pass_is_transparent()) > 0.0f;
     }
     // geometric specular antialiasing, yamada 2018, the screen space normal variance is folded
-    // into the ggx width so sub pixel detail rolls off into roughness instead of shimmering
-    // water has analytic normals rather than a normal texture so it is admitted explicitly
-    if (surface.has_texture_normal() || surface.is_water() || terrain_shaded || vertex.decal_range.y > 0 || rain_detail || dirt_detail)
+    // into the ggx width so sub pixel detail (normal maps AND tightly curved smooth metals) rolls off into roughness instead of shimmering
     {
         const float SPECULAR_AA_SIGMA2 = 0.25f;
         const float SPECULAR_AA_KAPPA  = 0.18f;
