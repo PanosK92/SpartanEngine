@@ -9,9 +9,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common.hlsl"
 //=============================
 
-// post-temporal edge-stopping a-trous wavelet spatial denoiser for screen-probe rt gi
+// post-temporal geometry-guided a-trous wavelet spatial denoiser for screen-probe rt gi
 // reads the temporally accumulated irradiance without modifying the temporal history buffer itself,
-// so history never smears over frames while probe-scale low-frequency variance is eliminated cleanly
+// so history never smears over frames while probe-scale variance is eliminated cleanly without oily edge-locking
 // tex     = input irradiance (rgb = irradiance, a = temporal history age)
 // tex_uav = denoised output (rgb = irradiance, a = temporal history age)
 
@@ -31,7 +31,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    int    step_size     = max(int(pass_uint(pass_rt_gi::phase)) / 2, 1);
+    // full multi-scale steps (2, 4, 8) span 29x29 px across 3 passes, cleanly bridging 16x16 probe tiles
+    int    step_size     = max(int(pass_uint(pass_rt_gi::phase)), 1);
     float4 center_sample = tex[thread_id.xy];
     float3 center_rgb    = center_sample.rgb;
     float  center_age    = center_sample.a;
@@ -48,12 +49,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         guide_n = -guide_n;
     }
 
+    // diffuse indirect irradiance on a coplanar surface is physically smooth;
+    // rely primarily on strict geometric normal + plane-distance stopping so corners stay sharp with zero oily blotches
     float center_luma = luminance(center_rgb);
     float plane_tol   = max(0.015f, cam_dist * 0.008f);
-    // fresh/disoccluded pixels get wider smoothing; converged pixels preserve crisp shadows and color bleed gradients
-    float age_t       = saturate((center_age - 4.0f) / 32.0f);
-    float color_scale = lerp(1.40f, 0.30f, age_t);
-    float phi_color   = max(center_luma * color_scale + 0.02f, 0.03f);
+    float age_t       = saturate((center_age - 2.0f) / 24.0f);
+    float color_scale = lerp(2.20f, 1.15f, age_t);
+    float phi_color   = max(center_luma * color_scale + 0.12f, 0.12f);
 
     float3 sum   = center_rgb;
     float  w_sum = 1.0f;
@@ -87,7 +89,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             nn = -nn;
         }
         float ndot = dot(guide_n, nn);
-        if (ndot <= 0.60f)
+        if (ndot <= 0.82f)
             continue;
 
         float2 nuv       = (float2(np) + 0.5f) / resolution;
@@ -99,7 +101,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             continue;
 
         float3 nrgb    = tex[uint2(np)].rgb;
-        float  w_norm  = pow(saturate(ndot), 10.0f);
+        float  w_norm  = pow(saturate(ndot), 14.0f);
         float  w_color = exp2(-length(nrgb - center_rgb) * rcp(phi_color));
         float  w       = k_kernel[i] * w_plane * w_norm * w_color;
 

@@ -744,18 +744,27 @@ namespace spartan
         if (!tlas || !tlas->GetRhiResource())
             return;
 
-        RHI_Texture* tex_radiance   = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance);
-        RHI_Texture* tex_irradiance = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_irradiance);
-        RHI_Texture* tex_raw        = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
-        RHI_Texture* tex_hist_0     = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_0);
-        RHI_Texture* tex_hist_1     = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_1);
-        RHI_Texture* tex_prev_lit   = GetRenderTarget(Renderer_RenderTarget::rt_gi_prev_frame_lit);
-        RHI_Texture* tex_skysphere  = GetRenderTarget(Renderer_RenderTarget::skysphere);
-        RHI_Texture* tex_sky_sh     = GetRenderTarget(Renderer_RenderTarget::sky_sh);
-        RHI_Texture* tex_depth_prev = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth_previous);
-        RHI_Texture* tex_norm_prev  = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous);
-        if (!tex_radiance || !tex_irradiance || !tex_raw || !tex_hist_0 || !tex_hist_1 || !tex_prev_lit || !tex_skysphere)
+        RHI_Texture* tex_rad_0        = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance);
+        RHI_Texture* tex_rad_1        = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance_prev);
+        RHI_Texture* tex_rad_filtered = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance_filtered);
+        RHI_Texture* tex_irradiance   = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_irradiance);
+        RHI_Texture* tex_raw          = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
+        RHI_Texture* tex_hist_0       = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_0);
+        RHI_Texture* tex_hist_1       = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_1);
+        RHI_Texture* tex_skysphere    = GetRenderTarget(Renderer_RenderTarget::skysphere);
+        RHI_Texture* tex_sky_sh       = GetRenderTarget(Renderer_RenderTarget::sky_sh);
+        RHI_Texture* tex_depth_prev   = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth_previous);
+        RHI_Texture* tex_norm_prev    = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous);
+        if (!tex_rad_0 || !tex_rad_1 || !tex_rad_filtered || !tex_irradiance || !tex_raw || !tex_hist_0 || !tex_hist_1 || !tex_skysphere)
             return;
+
+        // ping-pong probe metadata and probe radiance atlas in lockstep with rt_gi_history for lumen-style probe-space temporal filtering
+        const bool          write_slot_0      = m_pass_state.rt_gi_history.Write() == 0;
+        RHI_Texture*        tex_radiance      = write_slot_0 ? tex_rad_0 : tex_rad_1;
+        RHI_Texture*        tex_radiance_prev = write_slot_0 ? tex_rad_1 : tex_rad_0;
+        const Renderer_Buffer buf_probes_curr = write_slot_0 ? Renderer_Buffer::RtGiProbeData : Renderer_Buffer::RtGiProbeDataPrev;
+        const Renderer_Buffer buf_probes_prev = write_slot_0 ? Renderer_Buffer::RtGiProbeDataPrev : Renderer_Buffer::RtGiProbeData;
+        const bool          probe_hist_valid  = m_pass_state.rt_gi_history.valid;
 
         RHI_Shader* shader_place     = GetShader(Renderer_Shader::rt_gi_probe_place_c);
         RHI_Shader* shader_trace     = GetShader(Renderer_Shader::rt_gi_probe_trace_c);
@@ -783,7 +792,6 @@ namespace spartan
         const uint32_t probe_groups_y  = (total_probes + atlas_probes_x - 1u) / atlas_probes_x;
         const uint32_t debug_mode      = static_cast<uint32_t>(max(cvar_ray_traced_gi_debug.GetValue(), 0.0f));
         const float    sky_mip_count   = static_cast<float>(tex_skysphere->GetMipCount());
-        const bool     prev_valid      = m_pass_state.rt_gi_prev_frame_valid && tex_depth_prev != nullptr;
 
         RHI_CommandList::BeginMarker("ray_traced_gi");
 
@@ -791,7 +799,7 @@ namespace spartan
         {
             RenderPass pass("rt_gi_probe_place_uniform", shader_place);
             pass.CommonTextures();
-            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_probes", buf_probes_curr);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
@@ -804,7 +812,7 @@ namespace spartan
         {
             RenderPass pass("rt_gi_probe_place_adaptive", shader_place);
             pass.CommonTextures();
-            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_probes", buf_probes_curr);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
@@ -813,18 +821,18 @@ namespace spartan
             pass.Dispatch((grid_w * 2u + 7u) / 8u, (grid_h * 2u + 7u) / 8u, 1u);
         }
 
-        // 2. hybrid screen-space + hardware rt octahedral probe tracing (8x8 rays per probe)
+        // 2. hardware rt probe tracing + lumen-style probe-space temporal reprojection & filtering (8x8x2 stratified rays per probe)
         {
             RenderPass pass("rt_gi_probe_trace", shader_trace);
             pass.CommonTextures();
             pass.Bind(Renderer_BindingsSrv::tlas, tlas);
             pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
             pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
-            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_probes", buf_probes_curr);
+            pass.Bind("rt_gi_probes_prev", buf_probes_prev);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Bind(Renderer_BindingsSrv::tex, tex_skysphere);
-            pass.Bind(Renderer_BindingsSrv::tex2, tex_prev_lit);
-            pass.Bind(Renderer_BindingsSrv::tex3, tex_depth_prev ? tex_depth_prev : GetStandardTexture(Renderer_StandardTexture::Black));
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_radiance_prev);
             pass.Bind(Renderer_BindingsSrv::tex6, Renderer_RenderTarget::cloud_shadow);
             pass.Bind(Renderer_BindingsUav::tex, tex_radiance);
             pass.Set(pass_rt_gi::grid_width, grid_w);
@@ -833,24 +841,33 @@ namespace spartan
             pass.Set(pass_rt_gi::atlas_probes_x, atlas_probes_x);
             pass.Set(pass_rt_gi::light_count, m_count_shading_lights);
             pass.Set(pass_rt_gi::mip_count, sky_mip_count);
-            pass.Set(pass_rt_gi::prev_frame_valid, prev_valid);
+            pass.Set(pass_rt_gi::prev_frame_valid, probe_hist_valid);
             pass.Dispatch(atlas_probes_x, probe_groups_y, 1u);
         }
 
-        // 3. 3x3 parallax-aware spatial probe filtering + 6x6 octahedral irradiance convolution + cache feedback
+        // 3. 3-pass binomial parallax spatial probe filter + 3rd-order sh irradiance conversion + world cache feedback
+        // keeps tex_radiance untouched so next frame's probe temporal history stays sharp and un-smeared
         {
-            RenderPass pass("rt_gi_probe_filter", shader_filter);
-            pass.CommonTextures();
-            pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
-            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
-            pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
-            pass.Bind(Renderer_BindingsSrv::tex, tex_radiance);
-            pass.Bind(Renderer_BindingsUav::tex, tex_irradiance);
-            pass.Set(pass_rt_gi::grid_width, grid_w);
-            pass.Set(pass_rt_gi::grid_height, grid_h);
-            pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
-            pass.Set(pass_rt_gi::atlas_probes_x, atlas_probes_x);
-            pass.Dispatch(atlas_probes_x, probe_groups_y, 1u);
+            RHI_Texture* filter_inputs[4]  = { tex_radiance,     tex_rad_filtered, tex_irradiance,   tex_rad_filtered };
+            RHI_Texture* filter_outputs[4] = { tex_rad_filtered, tex_irradiance,   tex_rad_filtered, tex_irradiance };
+            const char*  filter_names[4]   = { "rt_gi_probe_filter_spatial_0", "rt_gi_probe_filter_spatial_1", "rt_gi_probe_filter_spatial_2", "rt_gi_probe_convert_sh3" };
+
+            for (uint32_t phase = 0u; phase < 4u; phase++)
+            {
+                RenderPass pass(filter_names[phase], shader_filter);
+                pass.CommonTextures();
+                pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
+                pass.Bind("rt_gi_probes", buf_probes_curr);
+                pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
+                pass.Bind(Renderer_BindingsSrv::tex, filter_inputs[phase]);
+                pass.Bind(Renderer_BindingsUav::tex, filter_outputs[phase]);
+                pass.Set(pass_rt_gi::grid_width, grid_w);
+                pass.Set(pass_rt_gi::grid_height, grid_h);
+                pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
+                pass.Set(pass_rt_gi::atlas_probes_x, atlas_probes_x);
+                pass.Set(pass_rt_gi::phase, phase);
+                pass.Dispatch(atlas_probes_x, probe_groups_y, 1u);
+            }
         }
 
         // 4. full-resolution bilateral screen probe interpolation + gtao + radiance cache fallback
@@ -858,7 +875,7 @@ namespace spartan
             RenderPass pass("rt_gi_integrate", shader_integrate);
             pass.CommonTextures();
             pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
-            pass.Bind("rt_gi_probes", Renderer_Buffer::RtGiProbeData);
+            pass.Bind("rt_gi_probes", buf_probes_curr);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Bind(Renderer_BindingsSrv::tex, tex_irradiance);
             pass.Bind(Renderer_BindingsSrv::tex2, tex_sky_sh ? tex_sky_sh : GetStandardTexture(Renderer_StandardTexture::Black));

@@ -9,13 +9,14 @@ Commercial use requires written permission and negotiated payment terms.
 #define SPARTAN_RT_GI_COMMON
 
 // screen probe layout: 16x16 uniform tiles + 8x8 adaptive subdivision pool
-// each probe owns one 8x8 octahedral tile in both rt_gi_probe_radiance and rt_gi_probe_irradiance
-static const uint  rt_gi_tile_size        = 16u;
-static const uint  rt_gi_adaptive_size    = 8u;
-static const uint  rt_gi_oct_res          = 8u;
-static const uint  rt_gi_irrad_inner      = 6u;
-static const uint  rt_gi_probe_invalid    = 0xFFFFFFFFu;
-static const float rt_gi_max_trace_dist   = 80.0f;
+// each probe owns one 8x8 tangent-space cosine-weighted hemisphere tile in rt_gi_probe_radiance
+// and one 8x8 irradiance tile in rt_gi_probe_irradiance
+static const uint  rt_gi_tile_size      = 16u;
+static const uint  rt_gi_adaptive_size  = 8u;
+static const uint  rt_gi_oct_res        = 8u;
+static const uint  rt_gi_irrad_inner    = 6u;
+static const uint  rt_gi_probe_invalid  = 0xFFFFFFFFu;
+static const float rt_gi_max_trace_dist = 80.0f;
 
 // 32 bytes (8 uints/floats), matches EnsureBufferCapacity stride in Renderer_Resources.cpp
 struct RtGiProbe
@@ -28,6 +29,7 @@ struct RtGiProbe
 
 RWStructuredBuffer<RtGiProbe> rt_gi_probes        : register(u71);
 RWStructuredBuffer<uint>      rt_gi_adaptive_grid : register(u72);
+RWStructuredBuffer<RtGiProbe> rt_gi_probes_prev   : register(u73);
 
 uint rt_gi_pack_pixel(uint2 pixel)
 {
@@ -49,7 +51,7 @@ uint2 rt_gi_probe_atlas_origin(uint probe_index, uint atlas_probes_x)
     return uint2(probe_index % atlas_probes_x, probe_index / atlas_probes_x) * rt_gi_oct_res;
 }
 
-// r2 quasi-random sequence in [0, 1)^2 for temporal sub-tile and ray jitter
+// r2 quasi-random sequence in [0, 1)^2 for temporal ray jitter
 float2 rt_gi_r2(uint index)
 {
     uint2 q = index * uint2(3242174889u, 2447445414u);
@@ -63,43 +65,79 @@ float rt_gi_hash_float(inout uint seed)
     return float((word >> 22u) ^ word) * 2.3283064365386963e-10f;
 }
 
-// full-sphere octahedral mapping: unit direction <-> [-1, 1]^2
-float2 rt_gi_oct_sign_not_zero(float2 v)
+// branchless orthonormal basis (duff et al. 2017): deterministic, smooth, zero gimbal flips
+void rt_gi_build_basis(float3 n, out float3 t, out float3 b)
 {
-    return float2(v.x >= 0.0f ? 1.0f : -1.0f, v.y >= 0.0f ? 1.0f : -1.0f);
+    float s = n.z >= 0.0f ? 1.0f : -1.0f;
+    float a = -1.0f / (s + n.z);
+    float c = n.x * n.y * a;
+    t       = float3(1.0f + s * n.x * n.x * a, s * c, -s * n.x);
+    b       = float3(c, s + n.y * n.y * a, -n.y);
 }
 
-float2 rt_gi_oct_encode(float3 n)
+// shirley-chiu concentric mapping from [-1, 1]^2 to unit disk
+float2 rt_gi_concentric_disk(float2 u)
 {
-    float  inv_l1 = rcp(max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6f));
-    float2 p      = n.xy * inv_l1;
-    if (n.z < 0.0f)
+    if (abs(u.x) < 1e-6f && abs(u.y) < 1e-6f)
+        return float2(0.0f, 0.0f);
+
+    float r;
+    float theta;
+    if (abs(u.x) > abs(u.y))
     {
-        p = (1.0f - abs(p.yx)) * rt_gi_oct_sign_not_zero(p);
+        r     = u.x;
+        theta = (PI * 0.25f) * (u.y / u.x);
     }
-    return p;
+    else
+    {
+        r     = u.y;
+        theta = (PI * 0.5f) - (PI * 0.25f) * (u.x / u.y);
+    }
+    return r * float2(cos(theta), sin(theta));
 }
 
-float3 rt_gi_oct_decode(float2 e)
+// malley's cosine-weighted hemisphere mapping: uv01 in [0, 1]^2 -> world direction with pdf = cos(theta) / pi
+// every texel carries equal probability mass, so the simple average of all 64 cells equals exact unbiased E / PI
+float3 rt_gi_hemi_decode(float2 uv01, float3 t, float3 b, float3 n)
 {
-    float3 v = float3(e.xy, 1.0f - abs(e.x) - abs(e.y));
-    if (v.z < 0.0f)
-    {
-        v.xy = (1.0f - abs(v.yx)) * rt_gi_oct_sign_not_zero(v.xy);
-    }
-    return normalize(v);
+    float2 disk = rt_gi_concentric_disk(uv01 * 2.0f - 1.0f);
+    float  r2   = min(dot(disk, disk), 0.9995f);
+    float  z    = sqrt(max(1.0f - r2, 1e-4f));
+    return normalize(t * disk.x + b * disk.y + n * z);
 }
 
-// solid angle weight of an octahedral texel (jacobian proportional to 1 / (|x|+|y|+|z|)^2)
-float rt_gi_oct_solid_angle_weight(float2 e)
+// inverse shirley-chiu mapping: tangent-space upper-hemisphere direction -> [0, 1]^2
+float2 rt_gi_hemi_encode_local(float3 local_dir)
 {
-    float3 v  = float3(e.xy, 1.0f - abs(e.x) - abs(e.y));
-    if (v.z < 0.0f)
+    float2 p = local_dir.xy;
+    float  r = length(p);
+    if (r < 1e-5f)
+        return float2(0.5f, 0.5f);
+
+    float phi = atan2(p.y, p.x);
+    if (phi < -PI * 0.25f)
     {
-        v.xy = (1.0f - abs(v.yx)) * rt_gi_oct_sign_not_zero(v.xy);
+        phi += PI2;
     }
-    float len2 = dot(v, v);
-    return rcp(max(len2 * sqrt(len2), 1e-4f));
+
+    float2 u;
+    if (phi < PI * 0.25f)
+    {
+        u = float2(r, r * (phi * (4.0f / PI)));
+    }
+    else if (phi < PI * 0.75f)
+    {
+        u = float2(r * ((PI * 0.5f - phi) * (4.0f / PI)), r);
+    }
+    else if (phi < PI * 1.25f)
+    {
+        u = float2(-r, r * ((PI - phi) * (4.0f / PI)));
+    }
+    else
+    {
+        u = float2(r * ((phi - PI * 1.5f) * (4.0f / PI)), -r);
+    }
+    return saturate(u * 0.5f + 0.5f);
 }
 
 // bilateral weight between a receiver surface and a probe: rejects across walls, corners and depth jumps
@@ -109,15 +147,15 @@ float rt_gi_probe_bilateral_weight(float3 pos, float3 normal, float cam_dist, Rt
         return 0.0f;
 
     float normal_dot = dot(normal, probe.normal);
-    if (normal_dot <= 0.35f)
+    if (normal_dot <= 0.45f)
         return 0.0f;
 
     // symmetric plane distance test: prevents light bleeding across thin walls and corners
-    float3 diff       = pos - probe.position;
-    float  dist       = length(diff);
-    float  plane_err  = max(abs(dot(diff, normal)), abs(dot(diff, probe.normal)));
-    float  plane_tol  = max(0.03f, cam_dist * 0.015f);
-    float  dist_tol   = max(0.35f, cam_dist * 0.11f);
+    float3 diff      = pos - probe.position;
+    float  dist      = length(diff);
+    float  plane_err = max(abs(dot(diff, normal)), abs(dot(diff, probe.normal)));
+    float  plane_tol = max(0.025f, cam_dist * 0.012f);
+    float  dist_tol  = max(0.40f, cam_dist * 0.14f);
 
     float w_plane  = exp2(-plane_err * rcp(plane_tol));
     float w_dist   = exp2(-dist * rcp(dist_tol));
@@ -125,12 +163,23 @@ float rt_gi_probe_bilateral_weight(float3 pos, float3 normal, float cam_dist, Rt
     return w_plane * w_dist * w_normal;
 }
 
-// bilinear fetch from a probe's 6x6 (+1 border = 8x8) octahedral irradiance tile
-float4 rt_gi_sample_probe_irradiance(Texture2D atlas, uint probe_index, uint atlas_probes_x, float2 inv_atlas_res, float3 direction)
+// fetch exact cosine-weighted irradiance for probe.normal from texel (0, 0), or directional 6x6 upper hemisphere
+float4 rt_gi_sample_probe_irradiance(Texture2D atlas, uint probe_index, uint atlas_probes_x, float2 inv_atlas_res, float3 probe_normal, float3 direction)
 {
-    uint2  origin   = rt_gi_probe_atlas_origin(probe_index, atlas_probes_x);
-    float2 oct      = rt_gi_oct_encode(direction);
-    float2 local_px = (oct * 0.5f + 0.5f) * float(rt_gi_irrad_inner) + 1.0f;
+    uint2 origin = rt_gi_probe_atlas_origin(probe_index, atlas_probes_x);
+    if (dot(direction, probe_normal) >= 0.985f)
+    {
+        return atlas[origin];
+    }
+
+    float3 t, b;
+    rt_gi_build_basis(probe_normal, t, b);
+    float3 local_d = float3(dot(direction, t), dot(direction, b), max(dot(direction, probe_normal), 0.0f));
+    float  len_l   = length(local_d);
+    local_d        = len_l > 1e-4f ? (local_d / len_l) : float3(0.0f, 0.0f, 1.0f);
+
+    float2 hemi_uv  = rt_gi_hemi_encode_local(local_d);
+    float2 local_px = hemi_uv * float(rt_gi_irrad_inner) + 1.0f;
     float2 uv       = (float2(origin) + local_px) * inv_atlas_res;
     return atlas.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0.0f);
 }

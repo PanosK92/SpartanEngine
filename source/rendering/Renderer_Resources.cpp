@@ -934,12 +934,14 @@ namespace spartan
 
             auto release_rt_gi = [&]()
             {
-                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)   = nullptr;
-                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance) = nullptr;
-                at(view_targets(), Renderer_RenderTarget::rt_gi_raw)              = nullptr;
-                at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)        = nullptr;
-                at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)        = nullptr;
-                at(view_targets(), Renderer_RenderTarget::rt_gi_prev_frame_lit)   = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)          = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_prev)     = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered) = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)        = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                 = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)           = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)           = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_prev_frame_lit)      = nullptr;
                 m_pass_state.rt_gi_history.Reset();
                 m_pass_state.rt_gi_prev_frame_valid = false;
             };
@@ -960,18 +962,21 @@ namespace spartan
 
                 if (!at(view_targets(), Renderer_RenderTarget::rt_gi_raw))
                 {
-                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)   = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance");
-                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_irradiance");
-                    at(view_targets(), Renderer_RenderTarget::rt_gi_raw)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_raw");
-                    at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_history_0");
-                    at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_history_1");
-                    at(view_targets(), Renderer_RenderTarget::rt_gi_prev_frame_lit)   = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, prev_lit_w, prev_lit_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags | RHI_Texture_Rtv, "rt_gi_prev_frame_lit");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_prev)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance_prev");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance_filtered");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_irradiance");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_raw");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)           = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_history_0");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)           = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_history_1");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_prev_frame_lit)      = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, prev_lit_w, prev_lit_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags | RHI_Texture_Rtv, "rt_gi_prev_frame_lit");
                     m_pass_state.rt_gi_history.Reset();
                     m_pass_state.rt_gi_prev_frame_valid = false;
                 }
 
-                // ensure probe metadata and 8x8 adaptive lookup buffers fit the current grid
+                // ensure probe metadata (ping-ponged for temporal probe filtering) and 8x8 adaptive lookup buffers fit the current grid
                 EnsureBufferCapacity(Renderer_Buffer::RtGiProbeData, sizeof(uint32_t) * 8u, total_probes, "rt_gi_probe_data");
+                EnsureBufferCapacity(Renderer_Buffer::RtGiProbeDataPrev, sizeof(uint32_t) * 8u, total_probes, "rt_gi_probe_data_prev");
                 const uint32_t adaptive_grid_entries = 1u + (grid_w * 2u) * (grid_h * 2u);
                 EnsureBufferCapacity(Renderer_Buffer::RtGiProbeAdaptiveGrid, sizeof(uint32_t), adaptive_grid_entries, "rt_gi_probe_adaptive_grid");
             }
@@ -1060,6 +1065,8 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::ray_traced_shadows)             = nullptr;
             at(view_targets(), Renderer_RenderTarget::ray_traced_shadows_local)       = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)           = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_prev)      = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered)  = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)         = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                      = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)                = nullptr;

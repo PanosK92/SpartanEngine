@@ -11,13 +11,45 @@ Commercial use requires written permission and negotiated payment terms.
 #include "rt_gi_common.hlsl"
 //=============================
 
-// tex     = rt_gi_probe_radiance (rgb = radiance, a = signed hit distance: <0 ss hit, >0 hwrt/sky, 0 skipped)
-// tex_uav = rt_gi_probe_irradiance (6x6 octahedral irradiance + 1-texel border = 8x8 tile, a = sky openness)
+// lumen-style multi-pass screen probe filtering & 3rd-order sh irradiance conversion:
+//   phase 0: 9-tap (3x3) hit-distance-clamped parallax spatial filter + smooth firefly attenuation
+//   phase 1: 5-tap cross hit-distance-clamped parallax spatial filter (ping-pong)
+//   phase 2: 5-tap cross hit-distance-clamped parallax spatial filter (7x7+ binomial gaussian footprint across 3 passes)
+//   phase 3: exact 3rd-order spherical harmonics (sh3) band-limited irradiance conversion + world radiance cache update
+//     texel (0, 0)           = exact unbiased E / PI for probe.normal
+//     interior [1..6]x[1..6] = sh3-convolved tangent-space upper-hemisphere irradiance for normal-mapped surfaces
 
-groupshared float4 gs_rad[64];       // rgb = filtered radiance, w = sky openness (or -1 if lower hemisphere / invalid)
-groupshared float3 gs_dir[64];       // world direction of each octahedral texel
-groupshared float  gs_solid[64];     // solid angle weight of each octahedral texel
-groupshared float4 gs_irrad[8][8];   // convolved 6x6 irradiance + 1-texel folded border
+groupshared float4 gs_rad[64];
+groupshared float3 gs_local_dir[64];
+groupshared float  gs_solid_w[64];
+groupshared float3 gs_sh[9];
+groupshared float4 gs_irrad[8][8];
+
+// real orthonormal 3rd-order spherical harmonics basis for unit vector v
+void rt_gi_sh3_basis(float3 v, out float y[9])
+{
+    y[0] = 0.28209479f;
+    y[1] = 0.48860251f * v.y;
+    y[2] = 0.48860251f * v.z;
+    y[3] = 0.48860251f * v.x;
+    y[4] = 1.09254843f * v.x * v.y;
+    y[5] = 1.09254843f * v.y * v.z;
+    y[6] = 0.31539157f * (3.0f * v.z * v.z - 1.0f);
+    y[7] = 1.09254843f * v.x * v.z;
+    y[8] = 0.54627422f * (v.x * v.x - v.y * v.y);
+}
+
+// evaluate lambertian diffuse-convolved sh3 irradiance E(n)/PI (ramamoorthi-hanrahan zonal harmonics: 1, 2/3, 1/4)
+float3 rt_gi_sh3_eval_irradiance(float3 n_local)
+{
+    float y[9];
+    rt_gi_sh3_basis(n_local, y);
+
+    float3 e = gs_sh[0] * y[0];
+    e += (2.0f / 3.0f) * (gs_sh[1] * y[1] + gs_sh[2] * y[2] + gs_sh[3] * y[3]);
+    e += 0.25f         * (gs_sh[4] * y[4] + gs_sh[5] * y[5] + gs_sh[6] * y[6] + gs_sh[7] * y[7] + gs_sh[8] * y[8]);
+    return max(e, 0.0f);
+}
 
 [numthreads(8, 8, 1)]
 void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
@@ -26,6 +58,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     uint grid_h         = pass_uint(pass_rt_gi::grid_height);
     uint max_adaptive   = pass_uint(pass_rt_gi::max_adaptive_probes);
     uint atlas_probes_x = pass_uint(pass_rt_gi::atlas_probes_x);
+    uint phase          = pass_uint(pass_rt_gi::phase);
 
     uint uniform_count  = grid_w * grid_h;
     uint adaptive_count = min(rt_gi_adaptive_grid[0], max_adaptive);
@@ -48,47 +81,53 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         return;
     }
 
-    // 1. parallax-aware 3x3 cross-probe spatial radiance filter
-    uint   lane    = local_id.y * 8u + local_id.x;
-    float2 oct_uv  = ((float2(local_id.xy) + 0.5f) / float(rt_gi_oct_res)) * 2.0f - 1.0f;
-    float3 dir     = rt_gi_oct_decode(oct_uv);
-    float  solid_w = rt_gi_oct_solid_angle_weight(oct_uv);
+    float3 basis_t, basis_b;
+    rt_gi_build_basis(probe.normal, basis_t, basis_b);
 
-    gs_dir[lane]   = dir;
-    gs_solid[lane] = solid_w;
+    uint   lane        = local_id.y * 8u + local_id.x;
+    float2 uv01        = (float2(local_id.xy) + 0.5f) / float(rt_gi_oct_res);
+    float3 dir         = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
+    float4 center_s    = tex[atlas_px];
+    float3 center_rad  = max(center_s.rgb, 0.0f);
+    float  center_dist = abs(center_s.a);
 
-    float4 center_sample = tex[atlas_px];
-    float  center_dist   = abs(center_sample.a);
-
-    if (center_dist <= 0.0f || dot(dir, probe.normal) <= -0.05f)
+    // phases 0, 1, 2: sequential binomial parallax spatial filtering with hit-distance clamping (preserves contact shadows)
+    if (phase < 3u)
     {
-        gs_rad[lane] = float4(0.0f, 0.0f, 0.0f, -1.0f);
-    }
-    else
-    {
+        float2 atlas_res;
+        tex.GetDimensions(atlas_res.x, atlas_res.y);
+        float2 inv_atlas_res = rcp(atlas_res);
+
+        float  cam_dist   = max(length(probe.position - get_camera_position()), 0.25f);
+        float  dist_tol   = max(0.65f, cam_dist * 0.16f);
         float3 hit_pos    = probe.position + dir * center_dist;
-        float  cam_dist   = length(probe.position - get_camera_position());
-        float  plane_tol  = max(0.025f, cam_dist * 0.012f);
-        float  dist_tol   = max(0.20f, cam_dist * 0.045f);
+        uint2  probe_px   = rt_gi_unpack_pixel(probe.screen_packed);
+        int2   probe_tile = int2(probe_px / rt_gi_tile_size);
 
-        float3 neighbor_rad_sum  = 0.0f;
-        float  neighbor_open_sum = 0.0f;
-        float  neighbor_w_sum    = 0.0f;
+        // lumen SpatialFilterMaxRadianceHitAngle = 10 deg (0.1745329 rad), slightly relaxed on far open sky/room rays
+        float max_hit_angle     = center_dist > 4.0f ? 0.261799f : 0.174533f;
+        float inv_max_hit_angle = rcp(max_hit_angle);
 
-        uint2 probe_px   = rt_gi_unpack_pixel(probe.screen_packed);
-        int2  probe_tile = int2(probe_px / rt_gi_tile_size);
-
-        static const int2 k_neighbor_offsets[8] =
+        static const int2 k_offsets_9[8] =
         {
-            int2(-1, -1), int2( 0, -1), int2( 1, -1),
-            int2(-1,  0),               int2( 1,  0),
-            int2(-1,  1), int2( 0,  1), int2( 1,  1)
+            int2(-1,  0), int2( 1,  0), int2( 0, -1), int2( 0,  1),
+            int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1)
         };
 
+        uint tap_count = (phase == 0u) ? 8u : 4u;
+
+        float3 rad_sum      = center_rad;
+        float  w_sum        = 1.0f;
+        uint   sample_count = 1u;
+
+        float  max1_luma = luminance(center_rad);
+        float3 max1_rad  = center_rad;
+        float  max1_w    = 1.0f;
+
         [loop]
-        for (uint ni = 0u; ni < 8u; ni++)
+        for (uint ti = 0u; ti < tap_count; ti++)
         {
-            int2 nt = probe_tile + k_neighbor_offsets[ni];
+            int2 nt = probe_tile + k_offsets_9[ti];
             if (nt.x < 0 || nt.y < 0 || nt.x >= int(grid_w) || nt.y >= int(grid_h))
                 continue;
 
@@ -101,113 +140,177 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 continue;
 
             float n_dot = dot(probe.normal, np.normal);
-            if (n_dot <= 0.65f)
+            if (n_dot <= 0.78f)
                 continue;
 
+            // lumen symmetric plane-distance weight: exp2(-1000 * (plane_err / depth)^2)
             float3 diff      = probe.position - np.position;
+            float  dist      = length(diff);
             float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, np.normal)));
-            float  w_geom    = exp2(-plane_err * rcp(plane_tol)) * exp2(-length(diff) * rcp(dist_tol)) * pow(saturate(n_dot), 4.0f);
-            if (w_geom < 0.05f)
+            float  rel_plane = plane_err / cam_dist;
+            float  w_plane   = exp2(-1000.0f * rel_plane * rel_plane);
+            float  w_dist    = exp2(-dist * rcp(dist_tol));
+            float  w_diag    = (ti >= 4u) ? 0.70f : 1.0f;
+            float  w_geom    = w_diag * w_plane * w_dist * pow(saturate(n_dot), 6.0f);
+            if (w_geom < 0.02f)
                 continue;
 
-            // parallax reproject the hit point from neighbor's viewpoint to avoid smearing across corners
-            float3 n_to_hit = hit_pos - np.position;
-            float  n_len    = length(n_to_hit);
-            float3 n_dir    = (center_dist < rt_gi_max_trace_dist * 0.95f && n_len > 0.05f) ? (n_to_hit / n_len) : dir;
-            if (dot(n_dir, np.normal) <= 0.02f)
-                continue;
+            uint2  n_origin = rt_gi_probe_atlas_origin(n_idx, atlas_probes_x);
+            float4 n_sample;
 
-            float2 n_oct    = rt_gi_oct_encode(n_dir);
-            uint2  n_local  = min(uint2(floor((n_oct * 0.5f + 0.5f) * float(rt_gi_oct_res))), uint2(rt_gi_oct_res - 1u, rt_gi_oct_res - 1u));
-            uint2  n_atlas  = rt_gi_probe_atlas_origin(n_idx, atlas_probes_x) + n_local;
-            float4 n_sample = tex[n_atlas];
-            float  n_dist   = abs(n_sample.a);
+            // zero-blur direct texel load for coplanar far rays, parallax tangent-frame lookup for curved/near geometry
+            if (n_dot >= 0.995f && center_dist > 2.5f)
+            {
+                n_sample = tex[n_origin + local_id.xy];
+            }
+            else
+            {
+                float3 n_to_hit = hit_pos - np.position;
+                float  n_len    = length(n_to_hit);
+                float3 n_dir    = (center_dist < rt_gi_max_trace_dist * 0.95f && n_len > 0.05f) ? (n_to_hit / n_len) : dir;
+                if (dot(n_dir, np.normal) <= 0.02f)
+                    continue;
+
+                float3 nt_vec, nb_vec;
+                rt_gi_build_basis(np.normal, nt_vec, nb_vec);
+                float3 local_ndir = float3(dot(n_dir, nt_vec), dot(n_dir, nb_vec), max(dot(n_dir, np.normal), 0.0f));
+                float  len_l      = length(local_ndir);
+                local_ndir        = len_l > 1e-4f ? (local_ndir / len_l) : float3(0.0f, 0.0f, 1.0f);
+
+                float2 n_uv01     = rt_gi_hemi_encode_local(local_ndir);
+                float2 n_local_px = clamp(n_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
+                n_sample          = tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), (float2(n_origin) + n_local_px) * inv_atlas_res, 0.0f);
+            }
+
+            float n_dist = abs(n_sample.a);
             if (n_dist <= 0.0f)
                 continue;
 
-            // strict occlusion preservation: never blend unoccluded distant hits into nearby shadowed probes
-            float dist_ratio = min(n_dist, center_dist) / max(max(n_dist, center_dist), 0.05f);
-            float w_occ      = smoothstep(0.75f, 0.96f, dist_ratio);
-            float w          = w_geom * w_occ * 0.25f;
-            if (w < 0.005f)
+            // lumen hit-distance-clamped parallax angle weight: clamps neighbor hit distance to center_dist
+            // so probes near contact occluders (tires, wall corners) never pull distant room radiance through shadows
+            float  clamped_n_dist = min(n_dist, center_dist);
+            float3 n_hit_pos      = np.position + dir * clamped_n_dist;
+            float3 to_n_hit       = n_hit_pos - probe.position;
+            float  to_n_len       = length(to_n_hit);
+            float  cos_angle      = to_n_len > 1e-4f ? clamp(dot(to_n_hit, dir) / to_n_len, -1.0f, 1.0f) : 1.0f;
+            float  angle          = acos(cos_angle);
+            float  w_angle        = 1.0f - saturate(angle * inv_max_hit_angle);
+
+            float w = w_geom * w_angle;
+            if (w < 0.01f)
                 continue;
 
-            neighbor_rad_sum  += n_sample.rgb * w;
-            neighbor_open_sum += (n_dist >= (rt_gi_max_trace_dist * 0.99f) ? 1.0f : 0.0f) * w;
-            neighbor_w_sum    += w;
-        }
+            float3 n_rad  = max(n_sample.rgb, 0.0f);
+            float  n_luma = luminance(n_rad);
 
-        // soft firefly clamp: only suppress extreme isolated spikes without crushing genuine color bounce or emissives
-        float3 center_rad = center_sample.rgb;
-        if (neighbor_w_sum > 0.25f)
-        {
-            float3 neighbor_avg = neighbor_rad_sum / neighbor_w_sum;
-            float  avg_luma     = luminance(neighbor_avg);
-            float  center_luma  = luminance(center_rad);
-            float  max_luma     = max(avg_luma * 16.0f + 4.0f, 160.0f);
-            if (center_luma > max_luma)
+            rad_sum += n_rad * w;
+            w_sum   += w;
+            sample_count++;
+
+            if (phase == 0u && n_luma > max1_luma)
             {
-                center_rad *= max_luma / max(center_luma, FLT_MIN);
+                max1_luma = n_luma;
+                max1_rad  = n_rad;
+                max1_w    = w;
             }
         }
 
-        float3 rad_sum    = center_rad + neighbor_rad_sum;
-        float  open_sum   = (center_dist >= (rt_gi_max_trace_dist * 0.99f) ? 1.0f : 0.0f) + neighbor_open_sum;
-        float  weight_sum = 1.0f + neighbor_w_sum;
+        // smooth continuous firefly attenuation on pass 0 (no binary threshold popping)
+        if (phase == 0u && sample_count >= 4u && (w_sum - max1_w) > 0.5f)
+        {
+            float  rem_w    = w_sum - max1_w;
+            float3 rem_avg  = (rad_sum - max1_rad * max1_w) / rem_w;
+            float  rem_luma = luminance(rem_avg);
+            float  trim     = smoothstep(rem_luma * 2.0f + 0.25f, rem_luma * 3.5f + 0.50f, max1_luma);
+            if (trim > 0.0f)
+            {
+                float drop = max1_w * trim;
+                rad_sum   -= max1_rad * drop;
+                w_sum     -= drop;
+            }
+        }
 
-        gs_rad[lane] = float4(rad_sum / weight_sum, open_sum / weight_sum);
+        float3 filtered_rad = max(rad_sum / max(w_sum, 1e-4f), 0.0f);
+        tex_uav[atlas_px]   = validate_output(float4(filtered_rad, center_dist));
+        return;
     }
+
+    // phase 3: exact 3rd-order spherical harmonics (sh3) band-limited irradiance conversion
+    float  center_open = center_dist >= (rt_gi_max_trace_dist * 0.99f) ? 1.0f : 0.0f;
+    float3 local_d     = float3(dot(dir, basis_t), dot(dir, basis_b), max(dot(dir, probe.normal), 0.0f));
+    float  len_ld      = length(local_d);
+    local_d            = len_ld > 1e-4f ? (local_d / len_ld) : float3(0.0f, 0.0f, 1.0f);
+
+    gs_rad[lane]       = float4(center_rad, center_open);
+    gs_local_dir[lane] = local_d;
+    // bounded solid-angle weight prevents grazing-angle noise blowup while preserving upper hemisphere solid angle 2*PI
+    gs_solid_w[lane]   = rcp(max(local_d.z, 0.22f));
 
     GroupMemoryBarrierWithGroupSync();
 
-    // 2. cosine-weighted irradiance convolution into 6x6 interior ([1..6] x [1..6])
-    bool is_interior = local_id.x >= 1u && local_id.x <= 6u && local_id.y >= 1u && local_id.y <= 6u;
-    if (is_interior)
+    // project 64 upper-hemisphere cells onto 9 orthonormal sh3 coefficients (lanes 0..8 run in parallel)
+    if (lane < 9u)
     {
-        float2 out_oct = ((float2(local_id.xy - 1u) + 0.5f) / float(rt_gi_irrad_inner)) * 2.0f - 1.0f;
-        float3 n_out   = rt_gi_oct_decode(out_oct);
+        float w_norm_sum = 0.0f;
+        [unroll]
+        for (uint j = 0u; j < 64u; j++)
+        {
+            w_norm_sum += gs_solid_w[j];
+        }
+        float dw_scale = PI2 / max(w_norm_sum, 1e-4f);
 
-        float3 irrad_sum = 0.0f;
-        float  open_sum  = 0.0f;
-        float  w_sum     = 0.0f;
-
+        float3 sh_acc = 0.0f;
         [loop]
         for (uint k = 0u; k < 64u; k++)
         {
-            float4 s = gs_rad[k];
-            if (s.w < 0.0f)
-                continue;
-
-            float cos_w = max(dot(gs_dir[k], n_out), 0.0f) * gs_solid[k];
-            if (cos_w <= 0.0f)
-                continue;
-
-            irrad_sum += s.rgb * cos_w;
-            open_sum  += s.w * cos_w;
-            w_sum     += cos_w;
+            float y[9];
+            rt_gi_sh3_basis(gs_local_dir[k], y);
+            sh_acc += gs_rad[k].rgb * (y[lane] * gs_solid_w[k] * dw_scale);
         }
+        gs_sh[lane] = sh_acc;
+    }
 
-        float inv_w = w_sum > 1e-4f ? rcp(w_sum) : 0.0f;
-        gs_irrad[local_id.y][local_id.x] = float4(irrad_sum * inv_w, open_sum * inv_w);
+    // exact unbiased E / PI for probe.normal in texel (0, 0)
+    if (lane == 9u)
+    {
+        float3 sum_rad  = 0.0f;
+        float  sum_open = 0.0f;
+        [loop]
+        for (uint k = 0u; k < 64u; k++)
+        {
+            sum_rad  += gs_rad[k].rgb;
+            sum_open += gs_rad[k].w;
+        }
+        gs_irrad[0][0] = float4(sum_rad * (1.0f / 64.0f), sum_open * (1.0f / 64.0f));
     }
 
     GroupMemoryBarrierWithGroupSync();
 
-    // 3. fill 1-texel octahedral border by mirroring across edges/corners for seamless bilinear sampling
-    if (!is_interior)
+    // compute band-limited sh3 diffuse irradiance in [1..6] x [1..6] for normal-mapped and curved surfaces
+    bool is_interior = local_id.x >= 1u && local_id.x <= 6u && local_id.y >= 1u && local_id.y <= 6u;
+    if (is_interior)
     {
-        uint sx = local_id.x;
-        uint sy = local_id.y;
+        float2 out_uv01 = (float2(local_id.xy - 1u) + 0.5f) / float(rt_gi_irrad_inner);
+        float2 disk     = rt_gi_concentric_disk(out_uv01 * 2.0f - 1.0f);
+        float  r2       = min(dot(disk, disk), 0.9995f);
+        float3 n_local  = normalize(float3(disk.x, disk.y, sqrt(max(1.0f - r2, 1e-4f))));
 
-        if (sx == 0u && sy == 0u)      { sx = 6u; sy = 6u; }
-        else if (sx == 7u && sy == 7u) { sx = 1u; sy = 1u; }
-        else if (sx == 0u && sy == 7u) { sx = 6u; sy = 1u; }
-        else if (sx == 7u && sy == 0u) { sx = 1u; sy = 6u; }
-        else if (sx == 0u)             { sx = 1u; sy = 7u - sy; }
-        else if (sx == 7u)             { sx = 6u; sy = 7u - sy; }
-        else if (sy == 0u)             { sy = 1u; sx = 7u - sx; }
-        else if (sy == 7u)             { sy = 6u; sx = 7u - sx; }
+        float3 sh_irr   = rt_gi_sh3_eval_irradiance(n_local);
+        float3 sh_at_n  = rt_gi_sh3_eval_irradiance(float3(0.0f, 0.0f, 1.0f));
+        float  sh_luma  = luminance(sh_at_n);
+        float  ex_luma  = luminance(gs_irrad[0][0].rgb);
+        float  match_s  = sh_luma > 1e-4f ? clamp(ex_luma / sh_luma, 0.75f, 1.35f) : 1.0f;
 
+        gs_irrad[local_id.y][local_id.x] = float4(sh_irr * match_s, gs_irrad[0][0].a);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    // clamp border texels (except (0, 0) which stores exact unbiased E/PI for probe.normal)
+    if (!is_interior && !(local_id.x == 0u && local_id.y == 0u))
+    {
+        uint sx = clamp(local_id.x, 1u, 6u);
+        uint sy = clamp(local_id.y, 1u, 6u);
         gs_irrad[local_id.y][local_id.x] = gs_irrad[sy][sx];
     }
 
@@ -215,13 +318,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     tex_uav[atlas_px] = validate_output(gs_irrad[local_id.y][local_id.x]);
 
-    // 4. amortized multi-bounce feedback: write this probe's hemisphere irradiance back into the shared radiance cache
-    if (local_id.x == 0u && local_id.y == 0u && ((probe_index + buffer_frame.frame) & 3u) == 0u)
+    // multi-bounce feedback: write ultra-clean 3-pass filtered probe irradiance directly into the world radiance cache
+    if (local_id.x == 0u && local_id.y == 0u)
     {
-        float2 p_oct  = rt_gi_oct_encode(probe.normal);
-        uint2  p_idx  = clamp(uint2(floor((p_oct * 0.5f + 0.5f) * float(rt_gi_irrad_inner))) + 1u, uint2(1u, 1u), uint2(6u, 6u));
-        float4 p_irr  = gs_irrad[p_idx.y][p_idx.x];
-        float3 jitter = float3(rt_gi_r2(buffer_frame.frame + probe_index), 0.5f) - 0.5f;
-        radiance_cache_update_bounced(probe.position, probe.normal, jitter * 0.5f, p_irr.rgb, p_irr.a);
+        float4 p_irr = gs_irrad[0][0];
+        radiance_cache_update_bounced(probe.position, probe.normal, 0.0f, p_irr.rgb, p_irr.a);
     }
 }

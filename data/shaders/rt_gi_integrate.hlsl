@@ -55,26 +55,59 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         guide_n = -guide_n;
     }
 
-    // short-range gtao bent normal + crevice occlusion for details smaller than the probe spacing
     float3 sample_n = shading_n;
-    float  ao       = 1.0f;
+    if (dot(sample_n, get_camera_position() - pos) < 0.0f)
+    {
+        sample_n = guide_n;
+    }
+
+    float  ao          = 1.0f;
+    float3 eval_normal = sample_n;
     if (is_ssao_enabled())
     {
         float4 ssao_sample = tex_ssao.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0.0f);
-        if (!any(isnan(ssao_sample.rgb)) && dot(ssao_sample.rgb, ssao_sample.rgb) > 1e-6f)
+        ao                 = saturate(ssao_sample.a);
+        // lumen-style bent normal probe lookup: occluded crevices pull directional indirect light from the open side
+        if (dot(ssao_sample.rgb, ssao_sample.rgb) > 0.25f)
         {
-            sample_n = normalize(lerp(shading_n, normalize(ssao_sample.rgb), 0.70f));
+            float3 bent_n = normalize(ssao_sample.rgb);
+            eval_normal   = normalize(lerp(bent_n, sample_n, ao));
         }
-        ao = saturate(ssao_sample.a);
     }
 
-    // 1. gather from enclosing 2x2 uniform probes with crisp bilinear bilateral weighting
-    float2 probe_coord = (float2(thread_id.xy) + 0.5f) / float(rt_gi_tile_size) - 0.5f;
-    int2   base_tile   = int2(floor(probe_coord));
-    float2 frac_tile   = saturate(probe_coord - float2(base_tile));
+    // lumen-style plane-validated spatial screen jitter: breaks up 16x16 probe tile seams on coplanar surfaces
+    // without crossing edges or introducing temporal shimmer on stationary shadow boundaries
+    float2 jitter_px = 0.0f;
+    {
+        float  eff_jitter = lerp(0.35f, 0.18f, saturate((cam_dist - 5.0f) / 5.0f)) * float(rt_gi_tile_size);
+        float  ign_x      = frac(52.9829189f * frac(dot(float2(thread_id.xy), float2(0.06711056f, 0.00583715f))));
+        float  ign_y      = frac(52.9829189f * frac(dot(float2(thread_id.xy) + float2(17.0f, 31.0f), float2(0.06711056f, 0.00583715f))));
+        float2 cand_off   = (float2(ign_x, ign_y) * 2.0f - 1.0f) * eff_jitter;
+        int2   jit_px     = clamp(int2(round(float2(thread_id.xy) + cand_off)), int2(0, 0), int2(active_res) - 1);
+        float  jit_depth  = tex_depth.Load(int3(jit_px, 0)).r;
+        if (jit_depth > 0.0f)
+        {
+            float2 jit_uv   = (float2(jit_px) + 0.5f) / resolution;
+            float3 jit_pos  = get_position(jit_depth, render_uv_to_screen_uv(jit_uv));
+            float  p_dist   = abs(dot(jit_pos - pos, guide_n));
+            float  rel_p    = p_dist / max(cam_dist, 0.25f);
+            float  w_jit    = exp2(-1000000.0f * rel_p * rel_p);
+            if (w_jit > 0.01f)
+            {
+                jitter_px = cand_off;
+            }
+        }
+    }
+
+    // 1. smooth bilinear bilateral interpolation from enclosing 2x2 uniform 16x16 probes (with lumen fallback weights)
+    float2 probe_coord   = (float2(thread_id.xy) + jitter_px + 0.5f) / float(rt_gi_tile_size) - 0.5f;
+    int2   base_tile     = int2(floor(probe_coord));
+    float2 frac_tile     = saturate(probe_coord - float2(base_tile));
 
     float3 irrad_sum     = 0.0f;
     float  weight_sum    = 0.0f;
+    float3 fb_irrad_sum  = 0.0f;
+    float  fb_weight_sum = 0.0f;
     float  adaptive_used = 0.0f;
     uint   best_probe    = rt_gi_probe_invalid;
     float  best_weight   = 0.0f;
@@ -89,11 +122,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             uint p_idx  = uint(tc.y) * grid_w + uint(tc.x);
             RtGiProbe p = rt_gi_probes[p_idx];
 
-            float  w_bi = (dx == 0 ? (1.0f - frac_tile.x) : frac_tile.x) * (dy == 0 ? (1.0f - frac_tile.y) : frac_tile.y);
-            float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * max(w_bi, 0.05f);
+            float w_bi = (dx == 0 ? (1.0f - frac_tile.x) : frac_tile.x) * (dy == 0 ? (1.0f - frac_tile.y) : frac_tile.y);
+            float w_gb = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p);
+            float w    = w_gb * max(w_bi, 0.02f);
             if (w > 1e-4f)
             {
-                float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, sample_n);
+                float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
                 irrad_sum  += irr.rgb * w;
                 weight_sum += w;
                 if (w > best_weight)
@@ -102,15 +136,28 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                     best_probe  = p_idx;
                 }
             }
+            else if (rt_gi_probe_is_valid(p) && dot(guide_n, p.normal) > 0.15f)
+            {
+                float3 diff   = pos - p.position;
+                float  p_err  = max(abs(dot(diff, guide_n)), abs(dot(diff, p.normal)));
+                float  w_fb   = exp2(-p_err * rcp(max(0.25f, cam_dist * 0.12f))) * max(w_bi, 0.02f);
+                if (w_fb > 1e-4f)
+                {
+                    float4 irr    = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
+                    fb_irrad_sum  += irr.rgb * w_fb;
+                    fb_weight_sum += w_fb;
+                }
+            }
         }
     }
 
-    // 2. check enclosing 2x2 adaptive 4x4 sub-tiles (priority on discontinuities, corners and thin objects)
+    // 2. smooth bilinear bilateral blend from enclosing 2x2 adaptive 8x8 probes (corners, discontinuities, crevices)
     uint   uniform_count = grid_w * grid_h;
     uint   sub_w         = grid_w * 2u;
     uint   sub_h         = grid_h * 2u;
-    float2 sub_coord     = (float2(thread_id.xy) + 0.5f) / float(rt_gi_adaptive_size) - 0.5f;
+    float2 sub_coord     = (float2(thread_id.xy) + jitter_px * 0.5f + 0.5f) / float(rt_gi_adaptive_size) - 0.5f;
     int2   base_sub      = int2(floor(sub_coord));
+    float2 frac_sub      = saturate(sub_coord - float2(base_sub));
 
     [unroll]
     for (int dy = 0; dy <= 1; dy++)
@@ -125,10 +172,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
             uint p_idx  = uniform_count + (slot - 1u);
             RtGiProbe p = rt_gi_probes[p_idx];
-            float w     = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * 4.0f;
+            float w_bi  = (dx == 0 ? (1.0f - frac_sub.x) : frac_sub.x) * (dy == 0 ? (1.0f - frac_sub.y) : frac_sub.y);
+            float w_gb  = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p);
+            float w     = w_gb * max(w_bi, 0.02f) * 3.0f;
             if (w > 1e-4f)
             {
-                float4 irr    = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, sample_n);
+                float4 irr    = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
                 irrad_sum    += irr.rgb * w;
                 weight_sum   += w;
                 adaptive_used += w;
@@ -141,7 +190,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // widen to 3x3 only when the tight 2x2 + adaptive gather missed (thin bevels / silhouettes)
+    // 3. widen to 3x3 uniform neighborhood only when the tight 2x2 + adaptive gather missed (thin bevels / silhouettes)
     if (weight_sum < 0.02f)
     {
         int2 center_tile = int2(round(probe_coord));
@@ -158,10 +207,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 uint p_idx  = uint(tc.y) * grid_w + uint(tc.x);
                 RtGiProbe p = rt_gi_probes[p_idx];
                 float2 dt   = float2(tc) - probe_coord;
-                float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * exp2(-dot(dt, dt) * 1.25f);
+                float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * exp2(-dot(dt, dt) * 1.5f);
                 if (w > 1e-4f)
                 {
-                    float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, sample_n);
+                    float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
                     irrad_sum  += irr.rgb * w;
                     weight_sum += w;
                     if (w > best_weight)
@@ -174,13 +223,15 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // 3. seamless world radiance cache + nearby-probe fallback for sub-pixel edges with no bilateral match
-    float3 irradiance = 0.0f;
-    float  confidence = saturate(weight_sum * 16.0f);
-    if (weight_sum > 1e-4f)
+    // lumen fallback weight adoption: if strict bilateral weights failed, smoothly adopt relaxed fallback weights before cache
+    if (weight_sum < 0.01f && fb_weight_sum > 1e-4f)
     {
-        irradiance = irrad_sum / weight_sum;
+        irrad_sum  = fb_irrad_sum;
+        weight_sum = fb_weight_sum * 0.5f;
     }
+
+    float3 irradiance = weight_sum > 1e-4f ? (irrad_sum / weight_sum) : 0.0f;
+    float  confidence = saturate(weight_sum * 16.0f);
 
     if (confidence < 1.0f)
     {
@@ -189,14 +240,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 cache_direct;
         float3 cache_bounced = radiance_cache_lookup(pos, sample_n, 0.0f, cache_conf, cache_open, cache_direct);
 
-        // try nearest-distance uniform probes (relaxed normal/plane check) before ever touching unoccluded sky sh
-        // so thin indoor bevels, curtain folds and moldings inherit local indoor bounce instead of outdoor sky
         float3 near_irrad = 0.0f;
         float  near_wsum  = 0.0f;
         if (cache_conf < 1.0f)
         {
-            int2  base_tile = int2(floor(probe_coord));
-            float dist_tol  = max(0.75f, cam_dist * 0.22f);
+            float dist_tol = max(0.75f, cam_dist * 0.22f);
             [unroll]
             for (int dy = 0; dy <= 1; dy++)
             {
@@ -204,7 +252,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 for (int dx = 0; dx <= 1; dx++)
                 {
                     int2 tc = clamp(base_tile + int2(dx, dy), int2(0, 0), int2(int(grid_w) - 1, int(grid_h) - 1));
-                    uint p_idx = uint(tc.y) * grid_w + uint(tc.x);
+                    uint p_idx  = uint(tc.y) * grid_w + uint(tc.x);
                     RtGiProbe p = rt_gi_probes[p_idx];
                     if (!rt_gi_probe_is_valid(p))
                         continue;
@@ -214,7 +262,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                     if (wn > 0.02f)
                     {
                         float3 eval_n = dot(sample_n, p.normal) > 0.15f ? sample_n : p.normal;
-                        near_irrad += rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, eval_n).rgb * wn;
+                        near_irrad += rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_n).rgb * wn;
                         near_wsum  += wn;
                     }
                 }
@@ -233,20 +281,19 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             float3 sky_fallback = sh_irradiance_l2(sample_n, sky_sh, max(ao, 0.1f)) * INV_PI * lerp(1.0f, cache_open, cache_conf);
             fallback            = lerp(sky_fallback, cache_bounced, cache_conf);
         }
-        fallback   = rt_gi_compress_radiance(max(fallback, 0.0f), 24.0f, 48.0f);
+        fallback   = rt_gi_compress_radiance(max(fallback, 0.0f), 16.0f, 32.0f);
         irradiance = lerp(fallback, irradiance, confidence);
     }
 
-    // short-range contact occlusion from gtao for crevices and contact shadows smaller than probe spacing
-    irradiance *= lerp(1.0f, ao, 0.80f);
+    // subtle sub-probe contact crease from ssao weighted toward horizontal contact surfaces
+    float ao_strength = lerp(0.10f, 0.28f, saturate(guide_n.y));
+    irradiance *= lerp(1.0f, ao, ao_strength);
 
     // optional debug visualizations (r.ray_traced_gi_debug)
     if (debug_mode == 2u)
     {
-        // green = uniform probe, red/yellow = adaptive probe, blue = radiance cache fallback
         float adapt_frac = weight_sum > 1e-4f ? saturate(adaptive_used / weight_sum) : 0.0f;
         float3 col = confidence > 0.05f ? lerp(float3(0.08f, 0.65f, 0.18f), float3(1.0f, 0.20f, 0.05f), adapt_frac) : float3(0.10f, 0.25f, 0.95f);
-        // mark exact probe center pixels white
         if (best_probe != rt_gi_probe_invalid)
         {
             uint2 p_px = rt_gi_unpack_pixel(rt_gi_probes[best_probe].screen_packed);
@@ -267,7 +314,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     else if (debug_mode == 4u)
     {
-        // visualize screen-space hits (green), hwrt hits (orange), sky misses (blue) for the dominant probe
         float3 col = float3(0.1f, 0.1f, 0.1f);
         if (best_probe != rt_gi_probe_invalid)
         {

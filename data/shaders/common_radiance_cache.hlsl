@@ -160,22 +160,22 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
         lit     = float3(f16tof32(d), f16tof32(d >> 16u), f16tof32(radiance_cache[base + 5u]));
     }
 
-    // a converged cell rejects a single sample far brighter than itself, the sun seen past an edge or a tiny emitter
+    // a converged cell rejects single-ray fireflies (e.g. a tiny bulb filament or glint) so cells stay smooth and blotch-free
     float value_luminance = luminance(value);
     if (count >= radiance_cache_trusted)
     {
-        float limit = max(value_luminance * 32.0f, 32.0f);
+        float limit = max(value_luminance * 2.2f + 0.25f, 2.0f);
         float l     = luminance(radiance);
         radiance   *= l > limit ? limit / l : 1.0f;
 
         float direct_luma  = luminance(lit);
-        float direct_limit = max(direct_luma * 4.0f, 0.50f);
+        float direct_limit = max(direct_luma * 2.2f + 0.20f, 0.50f);
         float dl           = luminance(direct);
         direct            *= dl > direct_limit ? direct_limit / dl : 1.0f;
     }
 
     count        = min(count + 1.0f, radiance_cache_window);
-    float weight = count >= radiance_cache_window ? (1.0f / 128.0f) : (1.0f / count);
+    float weight = count >= radiance_cache_window ? (1.0f / 256.0f) : (1.0f / count);
     value        = min(lerp(value, radiance, weight), FLT_MAX_16U);
     open         = saturate(lerp(open, sky_openness, weight));
     lit          = min(lerp(lit, direct, weight), FLT_MAX_16U);

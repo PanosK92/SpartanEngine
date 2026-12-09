@@ -76,7 +76,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         rt_gi_adaptive_grid[1u + (sub_base.y + 1u) * sub_w + (sub_base.x + 0u)] = 0u;
         rt_gi_adaptive_grid[1u + (sub_base.y + 1u) * sub_w + (sub_base.x + 1u)] = 0u;
 
-        // anchor probes deterministically at tile center so probe geometry never oscillates frame-to-frame
+        // fixed tile center placement keeps probes spatially stationary across frames (zero lattice boiling in motion)
         uint  tile_index = thread_id.y * grid_w + thread_id.x;
         uint  half_tile  = rt_gi_tile_size / 2u;
         uint  q1         = max(rt_gi_tile_size / 4u, 1u);
@@ -103,7 +103,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    // phase 1: adaptive 4x4 probe placement
+    // phase 1: adaptive 8x8 probe placement
     uint sub_w = grid_w * 2u;
     uint sub_h = grid_h * 2u;
     if (thread_id.x >= sub_w || thread_id.y >= sub_h)
@@ -142,16 +142,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // also allocate adaptive 8x8 probes in crevices and near contact edges where shadows and color bleed change rapidly
-    float ao = 1.0f;
-    if (is_ssao_enabled())
-    {
-        float2 uv = (float2(pixel) + 0.5f) / full_resolution;
-        ao = saturate(tex_ssao.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0.0f).a);
-    }
-
-    // spend an adaptive probe on discontinuities, corners/edges (some neighbor probe disagrees), or strong crevices
-    bool need_adaptive = (best_weight < 0.45f) || (min_weight < 0.08f) || (ao < 0.58f);
+    // spend an adaptive probe only on genuine geometric discontinuities / corners where 16x16 probes fail
+    // (avoid noisy ao thresholds that overflow max_adaptive via non-deterministic warp races every frame)
+    bool need_adaptive = (best_weight < 0.40f) || (min_weight < 0.06f);
     if (need_adaptive)
     {
         uint slot;

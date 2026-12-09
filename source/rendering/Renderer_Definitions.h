@@ -682,6 +682,8 @@ namespace spartan
         ray_traced_shadows_local,
         // ray traced global illumination
         rt_gi_probe_radiance,
+        rt_gi_probe_radiance_prev,
+        rt_gi_probe_radiance_filtered,
         rt_gi_probe_irradiance,
         rt_gi_raw,
         rt_gi_history_0,
@@ -843,6 +845,7 @@ namespace spartan
         RestirPoolRemap,           // emissive pool index of each pool triangle the reservoir history refers to, written when the pool order changes
         RadianceCache,             // world space hash grid of incoming radiance, shared by ray traced gi and reflections
         RtGiProbeData,             // screen probe world position, normal, screen pixel and depth (uniform + adaptive pool)
+        RtGiProbeDataPrev,         // previous frame screen probe metadata for lumen-style probe-space temporal filtering
         RtGiProbeAdaptiveGrid,     // adaptive probe allocator counter + per-8x8-tile probe index map
         // gpu-driven particles
         ParticleBufferA,

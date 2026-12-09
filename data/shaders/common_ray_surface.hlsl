@@ -472,11 +472,11 @@ float ray_trace_shadow_deterministic(LightParameters light_p, float3 hit_positio
     return visibility;
 }
 
-// low-variance direct lighting for secondary diffuse gi bounces: evaluates the sun plus up to 4 strongest
-// shadowed local lights deterministically (eliminating multi-lamp reservoir boiling in indoor rooms)
+// zero-variance direct lighting for secondary diffuse gi bounces: evaluates the sun plus up to 6 strongest
+// shadowed local lights deterministically (completely eliminating multi-lamp reservoir boiling in indoor scenes)
 float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, uint light_count)
 {
-    float3 direct     = 0.0f;
+    float3 direct      = 0.0f;
     uint   first_local = 0u;
 
     if (light_count > 0u && (light_parameters[0].flags & 1u) != 0u)
@@ -492,15 +492,9 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
 
     if (light_count > first_local)
     {
-        float3 top_c[4] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
-        float  top_w[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-        uint   top_i[4] = { 0u,   0u,   0u,   0u   };
-
-        float  random   = frac(ray_spatial_hash_unit(pixel + 17.0f) + (float)buffer_frame.frame * 0.7548777f);
-        float  total    = 0.0f;
-        float  chosen_w = 0.0f;
-        float3 chosen   = 0.0f;
-        uint   chosen_i = 0u;
+        float3 top_c[6] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
+        float  top_w[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        uint   top_i[6] = { 0u,   0u,   0u,   0u,   0u,   0u   };
 
         for (uint i = first_local; i < light_count; i++)
         {
@@ -525,12 +519,12 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
                 continue;
             }
 
-            // insert into sorted top-4 exact slots; demote overflow into bounded reservoir
+            // insert into sorted top-6 deterministic slots (no random reservoir boiling)
             float3 cand_c = incoming;
             float  cand_w = weight;
             uint   cand_i = i;
             [unroll]
-            for (uint k = 0u; k < 4u; k++)
+            for (uint k = 0u; k < 6u; k++)
             {
                 if (cand_w > top_w[k])
                 {
@@ -545,37 +539,15 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
                     cand_i   = prev_i;
                 }
             }
-
-            if (cand_w > 0.0f)
-            {
-                total += cand_w;
-                float p = cand_w / total;
-                if (random < p)
-                {
-                    chosen   = cand_c;
-                    chosen_w = cand_w;
-                    chosen_i = cand_i;
-                    random   = random / p;
-                }
-                else
-                {
-                    random = (random - p) / (1.0f - p);
-                }
-            }
         }
 
         [unroll]
-        for (uint k = 0u; k < 4u; k++)
+        for (uint k = 0u; k < 6u; k++)
         {
             if (top_w[k] > 0.0f)
             {
                 direct += top_c[k] * ray_trace_shadow_deterministic(light_parameters[top_i[k]], position, normal);
             }
-        }
-        if (chosen_w > 0.0f)
-        {
-            chosen *= ray_trace_shadow_deterministic(light_parameters[chosen_i], position, normal);
-            direct += chosen * min(total / chosen_w, 4.0f);
         }
     }
 
@@ -767,9 +739,10 @@ float3 ray_surface_shade_secondary_gi(RaySurface s, float3 view_dir, Texture2D s
         radiance     += diffuse * direct;
     }
 
-    float3 open_sky = ray_sky_ambient(sky, sky_mip_count, s.normal);
-    float3 indirect = lerp(open_sky, cached, confidence);
-    radiance       += diffuse * indirect;
+    float3 open_sky     = ray_sky_ambient(sky, sky_mip_count, s.normal);
+    float  cache_weight = saturate(confidence * 4.0f);
+    float3 indirect     = lerp(open_sky, cached, cache_weight);
+    radiance           += diffuse * indirect;
 
     return radiance;
 }
