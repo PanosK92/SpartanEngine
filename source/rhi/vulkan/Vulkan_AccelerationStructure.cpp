@@ -1137,6 +1137,16 @@ namespace spartan
         }
     }
 
+    void RHI_AccelerationStructure::UpdateTopLevel(const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
+    {
+        BuildTopLevel(instances);
+    }
+
+    void RHI_AccelerationStructure::UpdateTopLevel(RHI_CommandList* cmd_list, const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
+    {
+        BuildTopLevel(cmd_list, instances);
+    }
+
     uint64_t RHI_AccelerationStructure::GetDeviceAddress()
     {
         if (!m_rhi_resource) return 0;

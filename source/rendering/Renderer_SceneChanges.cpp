@@ -30,16 +30,23 @@ namespace spartan
         // the stamp is the scan that last saw the material, older entries belong to removed materials
         struct MaterialState
         {
-            size_t hash       = 0;
-            uint32_t revision = 0;
-            uint64_t stamp    = 0;
+            size_t hash            = 0;
+            uint32_t revision      = 0;
+            uint64_t stamp         = 0;
+            uint64_t last_seen_poll = 0;
         };
         unordered_map<uint64_t, MaterialState> material_state_hashes;
         // filled by the last scan, see GetMaterialsWithChangedValues
         vector<Material*> materials_with_changed_values;
 
         // light change tracking - things that change the nature of the light for rendering
-        unordered_map<uint64_t, size_t> light_state_hashes;
+        struct LightState
+        {
+            size_t hash    = 0;
+            uint64_t stamp = 0;
+        };
+        unordered_map<uint64_t, LightState> light_state_hashes;
+        uint64_t light_scan_stamp = 0;
 
         // path-tracing light tracking - excludes shadow-map matrices and tolerates sub-0.25 deg RealTimeCycle sun ticks
         struct PathTracingLightState
@@ -48,8 +55,10 @@ namespace spartan
             Vector3 position  = Vector3::Zero;
             Vector3 forward   = Vector3::Forward;
             float intensity   = 0.0f;
+            uint64_t stamp    = 0;
         };
         unordered_map<uint64_t, PathTracingLightState> pt_light_states;
+        uint64_t pt_light_scan_stamp = 0;
         bool pt_lights_invalidated = true;
 
         size_t compute_material_hash(Material* material)
@@ -180,7 +189,8 @@ namespace spartan
             }
 
             auto [it, inserted] = material_state_hashes.try_emplace(material->GetObjectId());
-            it->second.stamp = stamp;
+            it->second.stamp          = stamp;
+            it->second.last_seen_poll = resource_poll_frame;
             if (!inserted && !poll_resources && it->second.revision == material->GetRevision())
                 continue;
             const size_t current_hash = compute_material_hash(material);
@@ -200,7 +210,13 @@ namespace spartan
             }
         }
 
-        slots_changed |= std::erase_if(material_state_hashes, [stamp](const auto& entry) { return entry.second.stamp != stamp; }) != 0;
+        // keep recently used materials resident for a grace window so transient swaps (flickering emissives, switches)
+        // do not evict and re-add slots every few frames, world teardown clears the map immediately via ResetSceneChanges
+        constexpr uint64_t material_evict_grace_frames = 512;
+        slots_changed |= std::erase_if(material_state_hashes, [stamp](const auto& entry)
+        {
+            return entry.second.stamp != stamp && (resource_poll_frame - entry.second.last_seen_poll) > material_evict_grace_frames;
+        }) != 0;
         changed       |= slots_changed;
         if (slots_changed)
         {
@@ -211,56 +227,50 @@ namespace spartan
 
     bool Renderer::HaveLightsChanged()
     {
-
         bool changed = std::exchange(lights_invalidated, false);
-        pmr::unordered_set<uint64_t> seen(FrameAllocator::GetResource());
+        const uint64_t stamp = ++light_scan_stamp;
         for (Entity* entity : World::GetEntitiesLights())
         {
             if (Light* light = entity->GetComponent<Light>())
             {
                 const uint64_t id   = entity->GetObjectId();
-                seen.insert(id);
-                size_t current_hash = compute_light_hash(light, entity);
-                auto it = light_state_hashes.find(id);
-                if (it == light_state_hashes.end())
+                const size_t current_hash = compute_light_hash(light, entity);
+                auto [it, inserted] = light_state_hashes.try_emplace(id);
+                it->second.stamp = stamp;
+                if (inserted || it->second.hash != current_hash)
                 {
-                    light_state_hashes[id] = current_hash;
-                    changed = true;
-                }
-                else if (it->second != current_hash)
-                {
-                    it->second = current_hash;
+                    it->second.hash = current_hash;
                     changed = true;
                 }
             }
         }
 
-        changed |= std::erase_if(light_state_hashes, [&](const auto& entry) { return !seen.contains(entry.first); }) != 0;
+        changed |= std::erase_if(light_state_hashes, [stamp](const auto& entry) { return entry.second.stamp != stamp; }) != 0;
         return changed;
     }
 
     bool Renderer::HavePathTracingLightsChanged()
     {
         bool changed = std::exchange(pt_lights_invalidated, false);
-        pmr::unordered_set<uint64_t> seen(FrameAllocator::GetResource());
+        const uint64_t stamp = ++pt_light_scan_stamp;
         for (Entity* entity : World::GetEntitiesLights())
         {
             if (Light* light = entity->GetComponent<Light>())
             {
-                const uint64_t id        = entity->GetObjectId();
-                seen.insert(id);
-                const size_t props_hash  = compute_pt_light_props_hash(light, entity);
-                const Vector3& pos       = entity->GetPosition();
-                const Vector3& fwd       = entity->GetForward();
-                const float intensity    = light->GetIntensityRadiometric();
-                auto it = pt_light_states.find(id);
-                if (it == pt_light_states.end())
+                const uint64_t id       = entity->GetObjectId();
+                const size_t props_hash = compute_pt_light_props_hash(light, entity);
+                const Vector3& pos      = entity->GetPosition();
+                const Vector3& fwd      = entity->GetForward();
+                const float intensity   = light->GetIntensityRadiometric();
+                auto [it, inserted]     = pt_light_states.try_emplace(id);
+                if (inserted)
                 {
-                    pt_light_states[id] = { props_hash, pos, fwd, intensity };
+                    it->second = { props_hash, pos, fwd, intensity, stamp };
                     changed = true;
                 }
                 else
                 {
+                    it->second.stamp = stamp;
                     const PathTracingLightState& prev = it->second;
                     const bool props_changed     = prev.hash != props_hash;
                     const bool pos_changed       = Vector3::DistanceSquared(prev.position, pos) > 1e-8f;
@@ -268,14 +278,14 @@ namespace spartan
                     const bool intensity_changed = abs(prev.intensity - intensity) > max(1e-4f, abs(prev.intensity) * 0.005f);
                     if (props_changed || pos_changed || dir_changed || intensity_changed)
                     {
-                        it->second = { props_hash, pos, fwd, intensity };
+                        it->second = { props_hash, pos, fwd, intensity, stamp };
                         changed = true;
                     }
                 }
             }
         }
 
-        changed |= std::erase_if(pt_light_states, [&](const auto& entry) { return !seen.contains(entry.first); }) != 0;
+        changed |= std::erase_if(pt_light_states, [stamp](const auto& entry) { return entry.second.stamp != stamp; }) != 0;
         return changed;
     }
 

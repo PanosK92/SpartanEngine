@@ -77,6 +77,14 @@ namespace spartan
     {
     }
 
+    void RHI_AccelerationStructure::UpdateTopLevel(const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
+    {
+    }
+
+    void RHI_AccelerationStructure::UpdateTopLevel(RHI_CommandList* cmd_list, const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
+    {
+    }
+
     uint64_t RHI_AccelerationStructure::GetDeviceAddress()
     {
         return 0;

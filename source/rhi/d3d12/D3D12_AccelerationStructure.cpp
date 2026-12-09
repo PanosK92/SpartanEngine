@@ -960,15 +960,25 @@ namespace spartan
 
             if (m_staging_buffer[i])
             {
+                if (m_staging_mapped[i])
+                {
+                    static_cast<ID3D12Resource*>(m_staging_buffer[i])->Unmap(0, nullptr);
+                    m_staging_mapped[i] = nullptr;
+                }
                 RHI_Device::DeletionQueueAdd(RHI_Resource_Type::Buffer, m_staging_buffer[i]);
                 m_staging_buffer[i]      = nullptr;
                 m_staging_buffer_size[i] = 0;
             }
+            m_staging_generation[i] = 0;
+            m_dirty_ring[i].clear();
         }
 
-        m_size                = 0;
-        m_tlas_instance_count = 0;
-        m_tlas_refit_count    = 0;
+        m_packed_instances.clear();
+        m_instance_generation     = 0;
+        m_full_rebuild_generation = 0;
+        m_size                    = 0;
+        m_tlas_instance_count     = 0;
+        m_tlas_refit_count        = 0;
     }
 
     void RHI_AccelerationStructure::BuildBottomLevel(const vector<RHI_AccelerationStructureGeometry>& geometries, const vector<uint32_t>& primitive_counts, bool allow_update)
@@ -1691,6 +1701,19 @@ namespace spartan
         BuildTopLevel(RHI_Device::Cmd(), instances);
     }
 
+    namespace
+    {
+        inline void pack_d3d12_instance(const RHI_AccelerationStructureInstance& src, D3D12_RAYTRACING_INSTANCE_DESC& dst)
+        {
+            memcpy(dst.Transform, src.transform.data(), sizeof(float) * 12);
+            dst.InstanceID                          = src.instance_custom_index & 0xFFFFFF;
+            dst.InstanceMask                        = src.mask & 0xFF;
+            dst.InstanceContributionToHitGroupIndex = src.instance_shader_binding_table_record_offset & 0xFFFFFF;
+            dst.Flags                               = src.flags;
+            dst.AccelerationStructure               = src.device_address;
+        }
+    }
+
     void RHI_AccelerationStructure::BuildTopLevel(RHI_CommandList* cmd_list, const vector<RHI_AccelerationStructureInstance>& instances)
     {
         SP_ASSERT(m_type == RHI_AccelerationStructureType::Top);
@@ -1703,70 +1726,87 @@ namespace spartan
         }
 
         // one instance descriptor upload per frame in flight so gpu reads never race later cpu writes
-        uint32_t buf_idx = m_buffer_index;
-        m_buffer_index   = (m_buffer_index + 1) % buffer_count;
+        const uint32_t buf_idx = m_buffer_index;
+        m_buffer_index         = (m_buffer_index + 1) % buffer_count;
 
-        // pack instance descriptors
-        static vector<D3D12_RAYTRACING_INSTANCE_DESC> d3d_instances;
-        d3d_instances.resize(instances.size());
-        for (size_t i = 0; i < instances.size(); ++i)
+        // pack instance descriptors into persistent storage so incremental updates can patch individual slots
+        const uint32_t primitive_count = static_cast<uint32_t>(instances.size());
+        const size_t data_size         = sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * primitive_count;
+        m_packed_instances.resize(data_size);
+        D3D12_RAYTRACING_INSTANCE_DESC* d3d_instances = reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(m_packed_instances.data());
+
+        auto pack_range = [&](uint32_t first, uint32_t last)
         {
-            const RHI_AccelerationStructureInstance& src = instances[i];
-            D3D12_RAYTRACING_INSTANCE_DESC& dst          = d3d_instances[i];
-
-            // transform is row-major 3x4
-            memcpy(dst.Transform, src.transform.data(), sizeof(float) * 12);
-            dst.InstanceID                          = src.instance_custom_index & 0xFFFFFF;
-            dst.InstanceMask                        = src.mask & 0xFF;
-            dst.InstanceContributionToHitGroupIndex = src.instance_shader_binding_table_record_offset & 0xFFFFFF;
-            dst.Flags                               = src.flags;
-            dst.AccelerationStructure               = src.device_address;
+            for (uint32_t i = first; i < last; ++i)
+            {
+                pack_d3d12_instance(instances[i], d3d_instances[i]);
+            }
+        };
+        if (primitive_count >= 1024)
+        {
+            ThreadPool::ParallelLoop(pack_range, primitive_count);
+        }
+        else
+        {
+            pack_range(0, primitive_count);
         }
 
         // size for the next power of two instance count so small fluctuations do not reallocate the tlas
-        const uint32_t primitive_count = static_cast<uint32_t>(d3d_instances.size());
-        uint32_t sized_count           = 64;
+        uint32_t sized_count = 64;
         while (sized_count < primitive_count && sized_count < (1u << 24))
         {
             sized_count <<= 1;
         }
         sized_count = max(sized_count, primitive_count);
 
-        // staging upload buffer for the instance descriptors
-        const size_t data_size     = sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * d3d_instances.size();
+        // staging upload buffer for the instance descriptors (persistently mapped)
         const size_t capacity_size = sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * sized_count;
         if (!m_staging_buffer[buf_idx] || data_size > m_staging_buffer_size[buf_idx])
         {
             if (m_staging_buffer[buf_idx])
             {
+                if (m_staging_mapped[buf_idx])
+                {
+                    static_cast<ID3D12Resource*>(m_staging_buffer[buf_idx])->Unmap(0, nullptr);
+                    m_staging_mapped[buf_idx] = nullptr;
+                }
                 RHI_Device::DeletionQueueAdd(RHI_Resource_Type::Buffer, m_staging_buffer[buf_idx]);
             }
 
             m_staging_buffer[buf_idx]      = create_upload_buffer(capacity_size, (m_object_name + "_staging_" + to_string(buf_idx)).c_str());
             m_staging_buffer_size[buf_idx] = m_staging_buffer[buf_idx] ? capacity_size : 0;
+            m_staging_generation[buf_idx]  = 0;
+            if (m_staging_buffer[buf_idx])
+            {
+                D3D12_RANGE read_range = { 0, 0 };
+                if (FAILED(static_cast<ID3D12Resource*>(m_staging_buffer[buf_idx])->Map(0, &read_range, &m_staging_mapped[buf_idx])))
+                {
+                    m_staging_mapped[buf_idx] = nullptr;
+                }
+            }
         }
 
         // abort if the instance descriptors could not be staged, building with a null InstanceDescs address would
         // produce a tlas with no instances and trip the runtime, the previous frame's tlas stays valid instead
-        if (!m_staging_buffer[buf_idx])
+        if (!m_staging_buffer[buf_idx] || !m_staging_mapped[buf_idx])
         {
-            SP_LOG_WARNING("TLAS instance staging buffer alloc failed (%llu bytes) for %s", static_cast<uint64_t>(capacity_size), m_object_name.c_str());
+            SP_LOG_WARNING("TLAS instance staging buffer alloc/map failed (%llu bytes) for %s", static_cast<uint64_t>(capacity_size), m_object_name.c_str());
             return;
         }
 
+        if (data_size >= 64ull * 1024ull)
         {
-            ID3D12Resource* staging = static_cast<ID3D12Resource*>(m_staging_buffer[buf_idx]);
-            void* mapped            = nullptr;
-            D3D12_RANGE read_range  = { 0, 0 };
-            if (FAILED(staging->Map(0, &read_range, &mapped)) || !mapped)
-            {
-                SP_LOG_WARNING("TLAS instance staging buffer map failed for %s", m_object_name.c_str());
-                return;
-            }
-
-            memcpy(mapped, d3d_instances.data(), data_size);
-            staging->Unmap(0, nullptr);
+            ThreadPool::ParallelCopy(m_staging_mapped[buf_idx], d3d_instances, data_size);
         }
+        else
+        {
+            memcpy(m_staging_mapped[buf_idx], d3d_instances, data_size);
+        }
+
+        ++m_instance_generation;
+        m_full_rebuild_generation      = m_instance_generation;
+        m_staging_generation[buf_idx]  = m_instance_generation;
+        m_dirty_ring[m_instance_generation % buffer_count].clear();
 
         // query build sizes using the power-of-two capacity
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS prebuild_inputs = {};
@@ -1845,6 +1885,154 @@ namespace spartan
 
         // dxr requires the scratch and dest addresses to meet the as scratch alignment, committed buffers start
         // at a 64kb-aligned va so this always holds, the assert guards against a future sub-allocated scratch path
+        SP_ASSERT((build_desc.ScratchAccelerationStructureData % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT) == 0);
+
+        cmd7->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);
+
+        as_memory_barrier(cmd7, static_cast<ID3D12Resource*>(m_rhi_resource_results));
+    }
+
+    void RHI_AccelerationStructure::UpdateTopLevel(const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
+    {
+        UpdateTopLevel(RHI_Device::Cmd(), instances, dirty_indices);
+    }
+
+    void RHI_AccelerationStructure::UpdateTopLevel(RHI_CommandList* cmd_list, const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
+    {
+        SP_ASSERT(m_type == RHI_AccelerationStructureType::Top);
+        SP_ASSERT(!instances.empty());
+
+        const uint32_t primitive_count = static_cast<uint32_t>(instances.size());
+        const size_t data_size         = sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * primitive_count;
+        const bool can_incremental =
+            m_rhi_resource_results != nullptr &&
+            m_scratch_buffer != nullptr &&
+            m_tlas_instance_count == primitive_count &&
+            m_packed_instances.size() == data_size &&
+            m_compaction_generation == s_compaction_generation &&
+            dirty_indices.size() <= 1024;
+        if (!can_incremental)
+        {
+            BuildTopLevel(cmd_list, instances);
+            return;
+        }
+
+        ID3D12GraphicsCommandList7* cmd7 = static_cast<ID3D12GraphicsCommandList7*>(cmd_list->GetRhiResource());
+        if (!cmd7)
+        {
+            return;
+        }
+
+        D3D12_RAYTRACING_INSTANCE_DESC* d3d_instances = reinterpret_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(m_packed_instances.data());
+        if (!dirty_indices.empty())
+        {
+            for (const uint32_t idx : dirty_indices)
+            {
+                if (idx < primitive_count)
+                {
+                    pack_d3d12_instance(instances[idx], d3d_instances[idx]);
+                }
+            }
+            ++m_instance_generation;
+            m_dirty_ring[m_instance_generation % buffer_count] = dirty_indices;
+        }
+
+        // advance frame-in-flight staging slot so gpu reads never race cpu writes
+        const uint32_t buf_idx = m_buffer_index;
+        m_buffer_index         = (m_buffer_index + 1) % buffer_count;
+
+        uint32_t sized_count = 64;
+        while (sized_count < primitive_count && sized_count < (1u << 24))
+        {
+            sized_count <<= 1;
+        }
+        sized_count = max(sized_count, primitive_count);
+
+        const size_t capacity_size = sizeof(D3D12_RAYTRACING_INSTANCE_DESC) * sized_count;
+        if (!m_staging_buffer[buf_idx] || data_size > m_staging_buffer_size[buf_idx])
+        {
+            if (m_staging_buffer[buf_idx])
+            {
+                if (m_staging_mapped[buf_idx])
+                {
+                    static_cast<ID3D12Resource*>(m_staging_buffer[buf_idx])->Unmap(0, nullptr);
+                    m_staging_mapped[buf_idx] = nullptr;
+                }
+                RHI_Device::DeletionQueueAdd(RHI_Resource_Type::Buffer, m_staging_buffer[buf_idx]);
+            }
+
+            m_staging_buffer[buf_idx]      = create_upload_buffer(capacity_size, (m_object_name + "_staging_" + to_string(buf_idx)).c_str());
+            m_staging_buffer_size[buf_idx] = m_staging_buffer[buf_idx] ? capacity_size : 0;
+            m_staging_generation[buf_idx]  = 0;
+            if (m_staging_buffer[buf_idx])
+            {
+                D3D12_RANGE read_range = { 0, 0 };
+                if (FAILED(static_cast<ID3D12Resource*>(m_staging_buffer[buf_idx])->Map(0, &read_range, &m_staging_mapped[buf_idx])))
+                {
+                    m_staging_mapped[buf_idx] = nullptr;
+                }
+            }
+        }
+
+        if (!m_staging_buffer[buf_idx] || !m_staging_mapped[buf_idx])
+        {
+            SP_LOG_WARNING("TLAS instance staging buffer alloc/map failed (%llu bytes) for %s", static_cast<uint64_t>(capacity_size), m_object_name.c_str());
+            return;
+        }
+
+        const uint64_t slot_gen = m_staging_generation[buf_idx];
+        if (slot_gen < m_full_rebuild_generation || (m_instance_generation - slot_gen) > buffer_count)
+        {
+            // this ring slot has not received the latest full table yet
+            if (data_size >= 64ull * 1024ull)
+            {
+                ThreadPool::ParallelCopy(m_staging_mapped[buf_idx], d3d_instances, data_size);
+            }
+            else
+            {
+                memcpy(m_staging_mapped[buf_idx], d3d_instances, data_size);
+            }
+            m_staging_generation[buf_idx] = m_instance_generation;
+        }
+        else if (slot_gen < m_instance_generation)
+        {
+            // patch only the slots modified since this staging buffer was last used
+            D3D12_RAYTRACING_INSTANCE_DESC* dst_instances = static_cast<D3D12_RAYTRACING_INSTANCE_DESC*>(m_staging_mapped[buf_idx]);
+            for (uint64_t g = slot_gen + 1; g <= m_instance_generation; ++g)
+            {
+                for (const uint32_t idx : m_dirty_ring[g % buffer_count])
+                {
+                    if (idx < primitive_count)
+                    {
+                        dst_instances[idx] = d3d_instances[idx];
+                    }
+                }
+            }
+            m_staging_generation[buf_idx] = m_instance_generation;
+        }
+        // else: staging buffer already matches m_instance_generation (e.g. BLAS-only refit), zero CPU copy needed
+
+        const bool refit   = m_tlas_refit_count < 60;
+        m_tlas_refit_count = refit ? m_tlas_refit_count + 1 : 0;
+
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
+        inputs.Type          = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        inputs.Flags         = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE
+                             | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
+        if (refit)
+        {
+            inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+        }
+        inputs.DescsLayout   = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        inputs.NumDescs      = primitive_count;
+        inputs.InstanceDescs = static_cast<ID3D12Resource*>(m_staging_buffer[buf_idx])->GetGPUVirtualAddress();
+
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build_desc = {};
+        build_desc.Inputs                           = inputs;
+        build_desc.DestAccelerationStructureData    = m_device_address;
+        build_desc.SourceAccelerationStructureData  = refit ? m_device_address : 0;
+        build_desc.ScratchAccelerationStructureData = static_cast<ID3D12Resource*>(m_scratch_buffer)->GetGPUVirtualAddress();
+
         SP_ASSERT((build_desc.ScratchAccelerationStructureData % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT) == 0);
 
         cmd7->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);

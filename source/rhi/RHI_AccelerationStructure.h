@@ -78,6 +78,8 @@ namespace spartan
         void RefitBottomLevel(RHI_CommandList* cmd_list, const std::vector<RHI_AccelerationStructureGeometry>& geometries, const std::vector<uint32_t>& primitive_counts);
         void BuildTopLevel(const std::vector<RHI_AccelerationStructureInstance>& instances);
         void BuildTopLevel(RHI_CommandList* cmd_list, const std::vector<RHI_AccelerationStructureInstance>& instances);
+        void UpdateTopLevel(const std::vector<RHI_AccelerationStructureInstance>& instances, const std::vector<uint32_t>& dirty_indices);
+        void UpdateTopLevel(RHI_CommandList* cmd_list, const std::vector<RHI_AccelerationStructureInstance>& instances, const std::vector<uint32_t>& dirty_indices);
 
         // misc
         uint64_t GetDeviceAddress();
@@ -124,6 +126,12 @@ namespace spartan
         std::array<uint64_t, buffer_count> m_instance_buffer_size = {};
         std::array<void*, buffer_count> m_staging_buffer          = {};
         std::array<uint64_t, buffer_count> m_staging_buffer_size  = {};
+        std::array<void*, buffer_count> m_staging_mapped          = {};
+        std::array<uint64_t, buffer_count> m_staging_generation   = {};
+        std::array<std::vector<uint32_t>, buffer_count> m_dirty_ring = {};
+        std::vector<uint8_t> m_packed_instances;
+        uint64_t m_instance_generation     = 0;
+        uint64_t m_full_rebuild_generation = 0;
 
         // shared scratch across all blas builds, grows monotonically
         // building 2148 blas with per-instance scratch oom'd the gpu, sharing one keeps it bounded

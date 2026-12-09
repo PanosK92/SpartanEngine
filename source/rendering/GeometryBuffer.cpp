@@ -1031,12 +1031,27 @@ namespace spartan
 
         // Flush both deformation and topology edits once per frame. In-place writes
         // do not mark the arena dirty, so these must run before the early out.
-        flush_staged(vertex_writes, vertex_buffer.get(), vertices.committed);
-        flush_staged(instance_writes, instance_buffer.get(), instances.committed);
-        flush_staged(index_writes, index_buffer.get(), indices.committed);
-        flush_staged(meshlet_bounds_writes, meshlet_bounds_buffer.get(), meshlet_bounds.committed);
-        flush_staged(meshlet_vertex_writes, meshlet_vertex_buffer.get(), meshlet_vertices.committed);
-        flush_staged(meshlet_micro_writes, meshlet_micro_index_buffer.get(), meshlet_micro_indices.committed);
+        const bool has_staged =
+            !vertex_writes.empty() || !instance_writes.empty() || !index_writes.empty() ||
+            !meshlet_bounds_writes.empty() || !meshlet_vertex_writes.empty() || !meshlet_micro_writes.empty();
+        if (has_staged)
+        {
+            // When called outside an active command list, batch all staged copies into one
+            // immediate submit instead of submitting and stalling per non-contiguous range.
+            RHI_CommandList* immediate = !RHI_Device::IsRecording()
+                ? RHI_CommandList::ImmediateExecutionBegin(RHI_Queue_Type::Graphics)
+                : nullptr;
+            flush_staged(vertex_writes, vertex_buffer.get(), vertices.committed);
+            flush_staged(instance_writes, instance_buffer.get(), instances.committed);
+            flush_staged(index_writes, index_buffer.get(), indices.committed);
+            flush_staged(meshlet_bounds_writes, meshlet_bounds_buffer.get(), meshlet_bounds.committed);
+            flush_staged(meshlet_vertex_writes, meshlet_vertex_buffer.get(), meshlet_vertices.committed);
+            flush_staged(meshlet_micro_writes, meshlet_micro_index_buffer.get(), meshlet_micro_indices.committed);
+            if (immediate)
+            {
+                RHI_CommandList::ImmediateExecutionEnd(immediate, false);
+            }
+        }
 
         if (!dirty || vertices.size() == 0 || indices.size() == 0)
         {

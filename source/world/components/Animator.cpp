@@ -1912,9 +1912,18 @@ namespace spartan
         }
 
         m_active_sections.assign(sections.size(), 0u);
+        // sections only used by ExcludeFromPrimaryCamera renders (e.g. first-person head and hair)
+        // only contribute to shadows/reflections, so once published they skin at 1/4 rate instead of full frame rate
+        const uint32_t phase = static_cast<uint32_t>(GetEntity()->GetObjectId() % 16);
+        const bool update_excluded_sections = !m_skin_published || ((skinning_frame + phase) % 4 == 0);
         for (Render* render : renders)
         {
             if (!render || !render->GetEntity() || !render->GetEntity()->IsActive())
+            {
+                continue;
+            }
+            const bool excluded = render->HasFlag(RenderFlags::ExcludeFromPrimaryCamera);
+            if (excluded && !update_excluded_sections)
             {
                 continue;
             }
@@ -2000,7 +2009,10 @@ namespace spartan
                 continue;
             }
             any_active = true;
-            visible = visible || render->IsVisible();
+            if (!render->HasFlag(RenderFlags::ExcludeFromPrimaryCamera))
+            {
+                visible = visible || render->IsVisible();
+            }
         }
         if (!any_active)
         {

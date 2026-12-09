@@ -2580,6 +2580,7 @@ namespace spartan
             // packing only when a light was edited left any light that came into view afterwards without a slice
             static uint64_t shadow_set_packed = 0;
             uint64_t shadow_set               = 1469598103934665603ull;
+            bool has_shadowed_lights          = false;
             // ray traced shadows empty the atlas and its resolution sizes the slices, either one changing asks for a new packing
             shadow_set = (shadow_set ^ ((IsRayTracedShadowsActive() || IsRestirActive()) ? 1ull : 0ull)) * 1099511628211ull;
             shadow_set = (shadow_set ^ GetRenderTarget(Renderer_RenderTarget::shadow_atlas)->GetWidth()) * 1099511628211ull;
@@ -2588,12 +2589,13 @@ namespace spartan
                 Light* light = entity->GetComponent<Light>();
                 if (light && light->GetIndex() != numeric_limits<uint32_t>::max() && light->IsShadowEffective())
                 {
+                    has_shadowed_lights = true;
                     shadow_set = (shadow_set ^ entity->GetObjectId()) * 1099511628211ull;
                     shadow_set = (shadow_set ^ light->GetSliceCount()) * 1099511628211ull;
                 }
             }
 
-            if (lights_changed || shadow_set != shadow_set_packed)
+            if (shadow_set != shadow_set_packed || (lights_changed && has_shadowed_lights))
             {
                 // indices come first, the packing skips lights without one, then the buffer is refilled with the new rectangles
                 UpdateShadowAtlas();
@@ -2603,11 +2605,17 @@ namespace spartan
         }
         if (lights_changed)
         {
-            if (HavePathTracingLightsChanged())
+            if ((IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>()) && HavePathTracingLightsChanged())
             {
                 ++m_pass_state.path_tracing.scene_revision;
             }
-            RHI_Device::UpdateBindlessLights(GetBuffer(Renderer_Buffer::LightParameters));
+            static RHI_Buffer* last_bindless_lights_buffer = nullptr;
+            RHI_Buffer* light_buffer                       = GetBuffer(Renderer_Buffer::LightParameters);
+            if (initialize || light_buffer != last_bindless_lights_buffer)
+            {
+                RHI_Device::UpdateBindlessLights(light_buffer);
+                last_bindless_lights_buffer = light_buffer;
+            }
         }
         SP_PROFILE_CPU_END();
 
@@ -5368,17 +5376,13 @@ namespace spartan
 
     void Renderer::UpdateLights()
     {
-        // only clear slots we wrote last frame, full 16k fill is pure cpu waste
         static uint32_t prev_light_count = 0;
-        for (uint32_t i = 0; i < prev_light_count; i++)
-        {
-            m_bindless_lights[i] = Sb_Light();
-        }
 
         m_count_active_lights         = 0;
         uint32_t volumetric_count     = 0;
         Light* first_directional      = nullptr;
         static array<uint32_t, rhi_max_array_size> volumetric_indices;
+        const bool ray_traced_or_restir = IsRayTracedShadowsActive() || IsRestirActive();
     
         auto fill_light = [&](Light* light_component)
         {
@@ -5386,18 +5390,21 @@ namespace spartan
             
             light_component->SetIndex(index);
             Sb_Light& light_buffer_entry = m_bindless_lights[index];
-    
-            for (uint32_t i = 0; i < light_component->GetSliceCount(); i++)
-            {
-                light_buffer_entry.transform[i] = light_component->GetViewProjectionMatrix(i);
-            }
 
             // distance based lod, directional lights are always considered effective
             // a light the atlas ran out of room for has undefined slices, sampling them would read another light's depth
-            bool shadows_effective = light_component->IsShadowEffective();
-            for (uint32_t i = 0; shadows_effective && !IsRayTracedShadowsActive() && !IsRestirActive() && i < light_component->GetSliceCount(); i++)
+            const uint32_t slice_count = light_component->GetSliceCount();
+            bool shadows_effective     = light_component->IsShadowEffective();
+            if (shadows_effective && !ray_traced_or_restir)
             {
-                shadows_effective = light_component->GetAtlasRectangle(i).IsDefined();
+                for (uint32_t i = 0; i < slice_count; i++)
+                {
+                    if (!light_component->GetAtlasRectangle(i).IsDefined())
+                    {
+                        shadows_effective = false;
+                        break;
+                    }
+                }
             }
             const bool volumetric_effective = light_component->IsVolumetricEffective();
 
@@ -5435,19 +5442,21 @@ namespace spartan
                 volumetric_indices[volumetric_count++] = index;
             }
 
-            for (uint32_t i = 0; i < 6; i++)
+            // shadow matrices and atlas rectangles are only sampled when shadows_effective is set
+            if (shadows_effective)
             {
-                if (i < light_component->GetSliceCount())
+                for (uint32_t i = 0; i < slice_count; i++)
                 {
-                    light_buffer_entry.atlas_offsets[i]      = light_component->GetAtlasOffset(i);
-                    light_buffer_entry.atlas_scales[i]       = light_component->GetAtlasScale(i);
-                    const math::Rectangle& rect              = light_component->GetAtlasRectangle(i);
+                    light_buffer_entry.transform[i]         = light_component->GetViewProjectionMatrix(i);
+                    light_buffer_entry.atlas_offsets[i]     = light_component->GetAtlasOffset(i);
+                    light_buffer_entry.atlas_scales[i]      = light_component->GetAtlasScale(i);
+                    const math::Rectangle& rect             = light_component->GetAtlasRectangle(i);
                     light_buffer_entry.atlas_texel_sizes[i] = rect.IsDefined() ? Vector2(1.0f / rect.width, 1.0f / rect.height) : Vector2::Zero;
                 }
-                else
+                for (uint32_t i = slice_count; i < 6; i++)
                 {
-                    light_buffer_entry.atlas_offsets[i]      = Vector2::Zero;
-                    light_buffer_entry.atlas_scales[i]       = Vector2::Zero;
+                    light_buffer_entry.atlas_offsets[i]     = Vector2::Zero;
+                    light_buffer_entry.atlas_scales[i]      = Vector2::Zero;
                     light_buffer_entry.atlas_texel_sizes[i] = Vector2::Zero;
                 }
             }
@@ -5700,6 +5709,11 @@ namespace spartan
             RHI_CommandList::UpdateBuffer(vol_buffer, 0, vol_buffer->GetStride() * volumetric_count, &volumetric_indices[0]);
         }
 
+        // clear only slots that fell off the end since last frame
+        for (uint32_t i = m_count_active_lights; i < prev_light_count; i++)
+        {
+            m_bindless_lights[i] = Sb_Light();
+        }
         prev_light_count = m_count_active_lights;
     }
 
@@ -6298,12 +6312,14 @@ namespace spartan
                 draw.cluster_center = bounds.GetCenter();
                 draw.cluster_radius = draw.geometry_bounds_diag * 0.5f;
                 draw.max_render_distance_squared = plan.max_distance_sq;
-                if (SelectObjectParent(render, draw, camera, view_position, view_forward, focal_pixels))
+                const auto& sub_mesh = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex());
+                const bool has_cluster_lod = sub_mesh.parent_page != nullptr || !sub_mesh.clusters.empty();
+                if (!has_cluster_lod || SelectObjectParent(render, draw, camera, view_position, view_forward, focal_pixels))
                 {
-                    cluster_densities[p].clear();
-                    expanded_plans[p].ranges.clear();
-                    expanded_plans[p].levels.clear();
-                    expanded_plans[p].requests.clear();
+                    if (!cluster_densities[p].empty()) cluster_densities[p].clear();
+                    if (!expanded_plans[p].ranges.empty()) expanded_plans[p].ranges.clear();
+                    if (!expanded_plans[p].levels.empty()) expanded_plans[p].levels.clear();
+                    if (!expanded_plans[p].requests.empty()) expanded_plans[p].requests.clear();
                 }
                 else
                 {
@@ -6348,7 +6364,9 @@ namespace spartan
 
         SP_PROFILE_CPU_START("indirect_expand");
         static vector<ExpandedCommitSlot> commit_slots;
+        static vector<uint32_t> active_expand_plans;
         commit_slots.resize(plans.size());
+        active_expand_plans.clear();
         for (size_t p = 0; p < plans.size(); ++p)
         {
             const IndirectPlan& plan = draw_plans[plans[p]];
@@ -6357,41 +6375,52 @@ namespace spartan
             {
                 GeometryBuffer::MergePageRequests(expanded.requests);
             }
+            if (expanded.levels.empty() && !plan.dc->render->HasInstancing())
+            {
+                commit_slots[p] = {};
+                continue;
+            }
             PlanExpandedCommit(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
                 indirect_draw_capacity, expected_instances_worst_case, expected_survivors_worst_case,
                 expanded, commit_slots[p]);
+            if (commit_slots[p].commit_clusters || commit_slots[p].attach_proxy)
+            {
+                active_expand_plans.push_back(static_cast<uint32_t>(p));
+            }
         }
         if (m_cull_tasks.size() < m_cull_task_count)
         {
             m_cull_tasks.resize(m_cull_task_count);
         }
         const float diameter_pixels = GetTreeProxyCanopyPixels();
-        if (plans.size() >= 2)
+        const uint32_t active_count = static_cast<uint32_t>(active_expand_plans.size());
+        if (active_count >= 2)
         {
-            // Dynamic work-stealing across plans so a single huge instanced forest mesh never stalls a static chunk.
-            atomic<uint32_t> next_plan{ 0 };
-            const uint32_t plan_count = static_cast<uint32_t>(plans.size());
-            const uint32_t workers    = min(plan_count, max(ThreadPool::GetThreadCount(), 1u));
+            // Dynamic work-stealing across only plans with clusters or proxies so plain meshes pay zero overhead.
+            atomic<uint32_t> next_active{ 0 };
+            const uint32_t workers = min(active_count, max(ThreadPool::GetThreadCount(), 1u));
             ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
             {
                 while (true)
                 {
-                    const uint32_t p = next_plan.fetch_add(1, memory_order_relaxed);
-                    if (p >= plan_count)
+                    const uint32_t idx = next_active.fetch_add(1, memory_order_relaxed);
+                    if (idx >= active_count)
                     {
                         break;
                     }
+                    const uint32_t p         = active_expand_plans[idx];
                     const IndirectPlan& plan = draw_plans[plans[p]];
                     CommitPlanWithProxyAt(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
                         expanded_plans[p], commit_slots[p], diameter_pixels);
                 }
             }, workers);
         }
-        else if (!plans.empty())
+        else if (active_count == 1)
         {
-            const IndirectPlan& plan = draw_plans[plans[0]];
+            const uint32_t p         = active_expand_plans[0];
+            const IndirectPlan& plan = draw_plans[plans[p]];
             CommitPlanWithProxyAt(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
-                expanded_plans[0], commit_slots[0], diameter_pixels);
+                expanded_plans[p], commit_slots[p], diameter_pixels);
         }
         SP_PROFILE_CPU_END();
 
@@ -6612,6 +6641,11 @@ namespace spartan
         Sb_GeometryInfo geometry = {};
     };
     static vector<SingleTlasCache> single_tlas_caches;
+    static vector<RHI_AccelerationStructureInstance> tlas_instances;
+    static vector<Sb_GeometryInfo> tlas_geometry_infos;
+    static vector<uint32_t> tlas_output_offsets;
+    static vector<uint32_t> tlas_output_counts;
+    static bool tlas_layout_valid = false;
 
 
     // scatter beyond its shadow distance casts nothing in either path, the margin lets the
@@ -6975,19 +7009,25 @@ namespace spartan
         const size_t geometry_capacity   = geometry_info_buffer ? (geometry_info_buffer->GetObjectSize() / sizeof(Sb_GeometryInfo)) : 0;
 
         // static scenes keep a valid tlas, only rebuild when transforms, materials, or blas move
-        bool tlas_scene_changed = false;
+        bool tlas_scene_changed      = false;
+        bool structural_tlas_rebuild = false;
         {
             const bool tlas_non_compact_rebuild =
                 !m_tlas ||
                 ray_tracing_membership_dirty ||
                 materials_uploaded_this_frame ||
-                blas_refit_done ||
                 blas_built_this_frame;
-            const bool structural_tlas_rebuild = tlas_non_compact_rebuild || blas_compacted;
+            structural_tlas_rebuild =
+                tlas_non_compact_rebuild ||
+                blas_compacted ||
+                !tlas_layout_valid ||
+                tlas_instances.empty() ||
+                single_tlas_caches.size() != ray_tracing_renders.size() ||
+                tlas_output_offsets.size() != ray_tracing_renders.size();
+            const bool materials_changed_flag = materials_uploaded_this_frame;
             materials_uploaded_this_frame = false;
 
-            bool needs_tlas_rebuild = structural_tlas_rebuild;
-            tlas_scene_changed      = tlas_non_compact_rebuild;
+            tlas_scene_changed = tlas_non_compact_rebuild || blas_refit_done;
 
             // instanced renders are culled around the camera, a stale set is as good as a moved entity
             {
@@ -6996,8 +7036,8 @@ namespace spartan
                 // Both lists follow the same stable render order. Identity checks
                 // invalidate shifted slots after membership changes or entity reuse.
                 const bool instanced_count_changed = instanced_tlas_caches.size() != ray_tracing_instanced_renders.size();
-                needs_tlas_rebuild |= instanced_count_changed;
-                tlas_scene_changed |= instanced_count_changed;
+                structural_tlas_rebuild |= instanced_count_changed;
+                tlas_scene_changed      |= instanced_count_changed;
                 instanced_tlas_caches.resize(ray_tracing_instanced_renders.size());
                 static vector<InstancedTlasGroupWork> group_work;
                 static vector<pair<float, const Render::InstanceBoundsGroup*>> candidate_groups;
@@ -7012,8 +7052,8 @@ namespace spartan
                     if (!material || render->GetAccelerationStructureDeviceAddress() == 0)
                     {
                         const bool cleared = !cache.instances.empty();
-                        needs_tlas_rebuild |= cleared;
-                        tlas_scene_changed |= cleared;
+                        structural_tlas_rebuild |= cleared;
+                        tlas_scene_changed      |= cleared;
                         cache = {};
                         continue;
                     }
@@ -7022,8 +7062,8 @@ namespace spartan
                     {
                         continue;
                     }
-                    needs_tlas_rebuild = true;
-                    tlas_scene_changed = true;
+                    structural_tlas_rebuild = true;
+                    tlas_scene_changed      = true;
 
                     const float cull_radius    = cache.cull_radius + cull_margin;
                     const float cull_radius_sq = cull_radius * cull_radius;
@@ -7105,36 +7145,209 @@ namespace spartan
                 SP_PROFILE_CPU_END();
             }
 
-            if (!needs_tlas_rebuild)
+            // fast incremental path: when membership and structure are intact, scan in parallel for only the
+            // handful of renders whose transform, material, BLAS, decals, or UVs changed and patch their slots in place
+            if (!structural_tlas_rebuild)
             {
-                for (size_t i = 0; i < ray_tracing_renders.size(); ++i)
+                SP_PROFILE_CPU_START("rt_instance_prepare");
+                const uint32_t render_count = static_cast<uint32_t>(ray_tracing_renders.size());
+                const uint32_t jobs         = min(render_count, 32u);
+                static array<vector<uint32_t>, 32> chunk_dirty_instances;
+                static array<vector<uint32_t>, 32> chunk_dirty_geometries;
+                atomic<bool> fallback_to_full{ false };
+
+                auto scan_chunk = [&](uint32_t first_job, uint32_t last_job)
                 {
-                    Render* render = ray_tracing_renders[i];
-                    if (render->HasInstancing()) continue; // checked by the instanced cache above
-                    Entity* entity = render->GetEntity();
-                    const SingleTlasCache& cache = single_tlas_caches[i];
-                    // Compare with the pose actually submitted, rather than rebuilding
-                    // for a time window after movement (or missing an older pending edit).
-                    if (cache.entity_id != entity->GetObjectId() ||
-                        cache.transform_revision != entity->GetTransformRevision())
+                    for (uint32_t job = first_job; job < last_job; ++job)
                     {
-                        needs_tlas_rebuild = true;
-                        tlas_scene_changed = true;
-                        break;
+                        vector<uint32_t>& dirty_inst = chunk_dirty_instances[job];
+                        vector<uint32_t>& dirty_geom = chunk_dirty_geometries[job];
+                        dirty_inst.clear();
+                        dirty_geom.clear();
+
+                        const uint32_t begin = render_count * job / jobs;
+                        const uint32_t end   = render_count * (job + 1) / jobs;
+                        for (uint32_t i = begin; i < end; ++i)
+                        {
+                            if (fallback_to_full.load(memory_order_relaxed))
+                            {
+                                return;
+                            }
+
+                            Render* render         = ray_tracing_renders[i];
+                            SingleTlasCache& cache = single_tlas_caches[i];
+                            const bool instanced   = render->HasInstancing();
+                            if (instanced != cache.instanced)
+                            {
+                                fallback_to_full.store(true, memory_order_relaxed);
+                                return;
+                            }
+                            if (instanced)
+                            {
+                                continue;
+                            }
+
+                            Entity* entity                = render->GetEntity();
+                            Material* material            = render->GetMaterial();
+                            const uint64_t device_address = material ? render->GetAccelerationStructureDeviceAddress() : 0;
+                            const bool eligible           = material && device_address && render->GetVertexBuffer() && render->GetIndexBuffer();
+                            if (eligible != cache.valid)
+                            {
+                                fallback_to_full.store(true, memory_order_relaxed);
+                                return;
+                            }
+                            if (!eligible || tlas_output_counts[i] != 1)
+                            {
+                                continue;
+                            }
+
+                            const uint64_t entity_id          = entity->GetObjectId();
+                            const uint64_t transform_revision = entity->GetTransformRevision();
+                            const bool transform_changed      = cache.entity_id != entity_id || cache.transform_revision != transform_revision;
+                            const uint32_t mat_index          = material->GetIndex();
+                            const bool blas_or_mat_changed    = cache.instance.device_address != device_address || cache.instance.instance_custom_index != mat_index;
+                            const bool has_decals             = !render->GetDecals().empty() || cache.geometry.decal_count != 0;
+                            const bool is_skinned             = render->GetMesh()->IsSkinned();
+                            const bool uv_changed =
+                                cache.geometry.uv_tiling.x   != render->ResolveUvTilingX() ||
+                                cache.geometry.uv_tiling.y   != render->ResolveUvTilingY() ||
+                                cache.geometry.uv_offset.x   != render->ResolveUvOffsetX() ||
+                                cache.geometry.uv_offset.y   != render->ResolveUvOffsetY() ||
+                                cache.geometry.uv_invert.x   != render->ResolveUvInvertX() ||
+                                cache.geometry.uv_invert.y   != render->ResolveUvInvertY() ||
+                                cache.geometry.uv_rotation   != render->ResolveUvRotation() ||
+                                cache.geometry.uv_world_space != render->ResolveUvWorldSpace();
+
+                            if (!transform_changed && !blas_or_mat_changed && !has_decals && !is_skinned && !uv_changed)
+                            {
+                                continue;
+                            }
+
+                            const Matrix& m = entity->GetMatrix();
+                            if (transform_changed)
+                            {
+                                cache.transform_traceable = is_transform_traceable(m);
+                            }
+                            if (!cache.transform_traceable || !is_bounding_box_traceable(render->GetBoundingBox()))
+                            {
+                                fallback_to_full.store(true, memory_order_relaxed);
+                                return;
+                            }
+
+                            const GeometryRange range = render->GetMesh()->GetBlasRange(render->GetSubMeshIndex());
+                            if (transform_changed ||
+                                blas_or_mat_changed ||
+                                cache.instance.flags != tlas_instance_flags(material) ||
+                                cache.instance.mask != tlas_instance_mask(render, material) ||
+                                cache.geometry.vertex_offset != range.vertex_offset ||
+                                cache.geometry.index_offset != range.index_offset)
+                            {
+                                cache.entity_id          = entity_id;
+                                cache.transform_revision = transform_revision;
+                                build_tlas_instance(render, material, m, device_address, cache.instance, cache.geometry);
+                            }
+                            fill_uv_draw_fields_from_render(cache.geometry, render);
+                            cache.geometry.decal_offset = 0;
+                            cache.geometry.decal_count  = 0;
+                            if (!render->GetDecals().empty())
+                            {
+                                const auto decal_it = m_decal_ranges.find(render);
+                                if (decal_it != m_decal_ranges.end())
+                                {
+                                    cache.geometry.decal_offset = decal_it->second.first;
+                                    cache.geometry.decal_count  = decal_it->second.second;
+                                }
+                            }
+
+                            const uint32_t slot = tlas_output_offsets[i];
+                            if (memcmp(&tlas_instances[slot], &cache.instance, sizeof(RHI_AccelerationStructureInstance)) != 0)
+                            {
+                                tlas_instances[slot] = cache.instance;
+                                dirty_inst.push_back(slot);
+                            }
+                            if (memcmp(&tlas_geometry_infos[slot], &cache.geometry, sizeof(Sb_GeometryInfo)) != 0)
+                            {
+                                tlas_geometry_infos[slot] = cache.geometry;
+                                dirty_geom.push_back(slot);
+                            }
+                        }
                     }
+                };
+
+                if (jobs > 0)
+                {
+                    ThreadPool::ParallelLoop(scan_chunk, jobs);
+                }
+                SP_PROFILE_CPU_END();
+
+                if (!fallback_to_full.load(memory_order_relaxed))
+                {
+                    static vector<uint32_t> dirty_instance_slots;
+                    static vector<uint32_t> dirty_geometry_slots;
+                    dirty_instance_slots.clear();
+                    dirty_geometry_slots.clear();
+                    for (uint32_t j = 0; j < jobs; ++j)
+                    {
+                        dirty_instance_slots.insert(dirty_instance_slots.end(), chunk_dirty_instances[j].begin(), chunk_dirty_instances[j].end());
+                        dirty_geometry_slots.insert(dirty_geometry_slots.end(), chunk_dirty_geometries[j].begin(), chunk_dirty_geometries[j].end());
+                    }
+
+                    if (dirty_instance_slots.empty() && dirty_geometry_slots.empty() && !blas_refit_done)
+                    {
+                        return;
+                    }
+
+                    if (!dirty_geometry_slots.empty() && geometry_info_buffer)
+                    {
+                        if (void* mapped = geometry_info_buffer->GetMappedData())
+                        {
+                            Sb_GeometryInfo* dst = static_cast<Sb_GeometryInfo*>(mapped);
+                            uint32_t min_slot    = UINT32_MAX;
+                            uint32_t max_slot    = 0;
+                            for (const uint32_t slot : dirty_geometry_slots)
+                            {
+                                dst[slot] = tlas_geometry_infos[slot];
+                                min_slot  = min(min_slot, slot);
+                                max_slot  = max(max_slot, slot);
+                            }
+                            if (min_slot <= max_slot)
+                            {
+                                geometry_info_buffer->MarkDirty(
+                                    static_cast<uint64_t>(min_slot) * sizeof(Sb_GeometryInfo),
+                                    static_cast<uint64_t>(max_slot - min_slot + 1) * sizeof(Sb_GeometryInfo)
+                                );
+                            }
+                        }
+                        else
+                        {
+                            geometry_info_buffer->ResetOffset();
+                            geometry_info_buffer->Update(tlas_geometry_infos.data(), static_cast<uint32_t>(tlas_geometry_infos.size() * sizeof(Sb_GeometryInfo)));
+                        }
+                    }
+
+                    if (!dirty_instance_slots.empty() || blas_refit_done)
+                    {
+                        RHI_CommandList::BeginMarker("tlas_build");
+                        SP_PROFILE_CPU_START("rt_tlas_build");
+                        m_tlas->UpdateTopLevel(tlas_instances, dirty_instance_slots);
+                        SP_PROFILE_CPU_END();
+                        RHI_CommandList::EndMarker();
+                    }
+
+                    if (tlas_scene_changed || !dirty_instance_slots.empty() || !dirty_geometry_slots.empty())
+                    {
+                        ++m_pass_state.path_tracing.scene_revision;
+                    }
+                    return;
                 }
             }
-
-            if (!needs_tlas_rebuild)
-            {
-                return;
-            }
+            (void)materials_changed_flag;
 
             // moving geometry must match this frame's gbuffer: tracing against last frame's
             // transforms causes alternating self-intersections in shadows and reflections.
         }
 
-        // tlas
+        // full tlas rebuild
         {
             SP_PROFILE_CPU_START("rt_instance_prepare");
             RHI_CommandList::BeginMarker("tlas_build");
@@ -7144,9 +7357,8 @@ namespace spartan
                 m_tlas = make_unique<RHI_AccelerationStructure>(RHI_AccelerationStructureType::Top, "world_tlas");
             }
 
-            // static to avoid per-frame heap alloc, never cleared since compaction overwrites every slot it keeps
-            static vector<RHI_AccelerationStructureInstance> instances;
-            static vector<Sb_GeometryInfo> geometry_infos;
+            vector<RHI_AccelerationStructureInstance>& instances = tlas_instances;
+            vector<Sb_GeometryInfo>& geometry_infos              = tlas_geometry_infos;
 
             single_tlas_caches.resize(ray_tracing_renders.size());
             uint32_t invalid_transforms   = 0;
@@ -7232,8 +7444,8 @@ namespace spartan
             SP_PROFILE_CPU_START("rt_compact");
 
             // each render's output slot comes from a prefix sum, then the copies run in parallel
-            static vector<uint32_t> output_offsets;
-            static vector<uint32_t> output_counts;
+            vector<uint32_t>& output_offsets = tlas_output_offsets;
+            vector<uint32_t>& output_counts  = tlas_output_counts;
             static vector<uint32_t> instanced_slots;
             output_offsets.assign(render_count, 0);
             output_counts.assign(render_count, 0);
@@ -7499,6 +7711,7 @@ namespace spartan
                 geometry_info_buffer->ResetOffset();
                 geometry_info_buffer->Update(geometry_infos.data(), static_cast<uint32_t>(geometry_infos.size() * sizeof(Sb_GeometryInfo)));
                 ray_tracing_membership_dirty = false;
+                tlas_layout_valid            = true;
             }
             else if (last_instance_count != 0)
             {
@@ -7507,6 +7720,7 @@ namespace spartan
                 ++m_pass_state.path_tracing.scene_revision;
                 last_instance_count = 0;
                 ray_tracing_membership_dirty = false;
+                tlas_layout_valid            = false;
             }
 
             RHI_CommandList::EndMarker();
@@ -7527,6 +7741,11 @@ namespace spartan
         m_tlas = nullptr;
         instanced_tlas_caches.clear();
         single_tlas_caches.clear();
+        tlas_instances.clear();
+        tlas_geometry_infos.clear();
+        tlas_output_offsets.clear();
+        tlas_output_counts.clear();
+        tlas_layout_valid = false;
 
         // World teardown invalidates every mesh. Dedup since many renders share one.
         std::unordered_set<Mesh*> meshes;

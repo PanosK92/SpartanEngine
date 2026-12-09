@@ -217,7 +217,7 @@ namespace spartan
         const math::Rectangle& GetAtlasRectangle(uint32_t slice) const { return m_atlas_rectangles[slice]; }
         void SetAtlasRectangle(uint32_t slice, const math::Rectangle& rectangle);
         void ClearAtlasRectangles();
-        math::BoundingBox GetBoundingBox() const { return m_bounding_box; }
+        const math::BoundingBox& GetBoundingBox() const { return m_bounding_box; }
 
         // half size in meters of the near directional cascade, small scenes trade coverage for texel density
         void SetCascadeNearExtent(const float extent);
