@@ -218,18 +218,22 @@ namespace spartan
 
         D3D12_BLEND_DESC desc_blend_state = {};
         {
-            // build a single attachment blend desc then replicate it across all targets, matches the vulkan path
-            const RHI_BlendDesc blend             = rhi_blend_desc(state.blend_mode);
-            D3D12_RENDER_TARGET_BLEND_DESC rt_blend = {};
-            rt_blend.BlendEnable                  = blend.enabled;
-            rt_blend.SrcBlend                     = d3d12_blend_factor[static_cast<uint32_t>(blend.src_color)];
-            rt_blend.DestBlend                    = d3d12_blend_factor[static_cast<uint32_t>(blend.dst_color)];
-            rt_blend.BlendOp                      = d3d12_blend_operation[static_cast<uint32_t>(blend.op_color)];
-            rt_blend.SrcBlendAlpha                = d3d12_blend_factor[static_cast<uint32_t>(blend.src_alpha)];
-            rt_blend.DestBlendAlpha               = d3d12_blend_factor[static_cast<uint32_t>(blend.dst_alpha)];
-            rt_blend.BlendOpAlpha                 = d3d12_blend_operation[static_cast<uint32_t>(blend.op_alpha)];
-            rt_blend.RenderTargetWriteMask        = write_mask;
+            auto make_rt_blend = [&](const uint32_t target_index)
+            {
+                const RHI_BlendDesc blend               = rhi_blend_desc(state.blend_mode, target_index);
+                D3D12_RENDER_TARGET_BLEND_DESC rt_blend = {};
+                rt_blend.BlendEnable                    = blend.enabled;
+                rt_blend.SrcBlend                       = d3d12_blend_factor[static_cast<uint32_t>(blend.src_color)];
+                rt_blend.DestBlend                      = d3d12_blend_factor[static_cast<uint32_t>(blend.dst_color)];
+                rt_blend.BlendOp                        = d3d12_blend_operation[static_cast<uint32_t>(blend.op_color)];
+                rt_blend.SrcBlendAlpha                  = d3d12_blend_factor[static_cast<uint32_t>(blend.src_alpha)];
+                rt_blend.DestBlendAlpha                 = d3d12_blend_factor[static_cast<uint32_t>(blend.dst_alpha)];
+                rt_blend.BlendOpAlpha                   = d3d12_blend_operation[static_cast<uint32_t>(blend.op_alpha)];
+                rt_blend.RenderTargetWriteMask          = static_cast<UINT8>(write_mask & blend.write_mask);
+                return rt_blend;
+            };
 
+            const D3D12_RENDER_TARGET_BLEND_DESC rt0 = make_rt_blend(0);
             auto is_dual_source = [](D3D12_BLEND factor)
             {
                 return
@@ -238,25 +242,24 @@ namespace spartan
                     factor == D3D12_BLEND_SRC1_ALPHA     ||
                     factor == D3D12_BLEND_INV_SRC1_ALPHA;
             };
-            const bool dual_source = rt_blend.BlendEnable && (
-                is_dual_source(rt_blend.SrcBlend)      ||
-                is_dual_source(rt_blend.DestBlend)     ||
-                is_dual_source(rt_blend.SrcBlendAlpha) ||
-                is_dual_source(rt_blend.DestBlendAlpha));
+            const bool dual_source = rt0.BlendEnable && (
+                is_dual_source(rt0.SrcBlend)      ||
+                is_dual_source(rt0.DestBlend)     ||
+                is_dual_source(rt0.SrcBlendAlpha) ||
+                is_dual_source(rt0.DestBlendAlpha));
 
             // d3d12 forbids dual-source blend factors on render targets other than slot 0
             if (dual_source)
             {
                 desc_blend_state.IndependentBlendEnable = FALSE;
-                desc_blend_state.RenderTarget[0]        = rt_blend;
+                desc_blend_state.RenderTarget[0]        = rt0;
             }
             else
             {
-                // per-target blend state requires IndependentBlendEnable, the desc is identical for every target so it is harmless
                 desc_blend_state.IndependentBlendEnable = TRUE;
                 for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
                 {
-                    desc_blend_state.RenderTarget[i] = rt_blend;
+                    desc_blend_state.RenderTarget[i] = make_rt_blend(i);
                 }
             }
         }

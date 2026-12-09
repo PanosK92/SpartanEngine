@@ -467,13 +467,19 @@ namespace spartan
             array<WGPUColorTargetState, rhi_max_render_target_count> targets = {};
             array<WGPUBlendState, rhi_max_render_target_count> blends        = {};
             uint32_t target_count                                            = 0;
-            const RHI_BlendDesc blend                                        = rhi_blend_desc(state.blend_mode);
             auto set_target = [&](const uint32_t index, const WGPUTextureFormat format)
             {
+                const RHI_BlendDesc blend    = rhi_blend_desc(state.blend_mode, index);
                 WGPUColorTargetState& target = targets[index];
                 target                       = WGPU_COLOR_TARGET_STATE_INIT;
                 target.format                = format;
-                target.writeMask             = pipeline->imgui ? (WGPUColorWriteMask_Red | WGPUColorWriteMask_Green | WGPUColorWriteMask_Blue) : WGPUColorWriteMask_All;
+                WGPUColorWriteMask base_mask = pipeline->imgui ? (WGPUColorWriteMask_Red | WGPUColorWriteMask_Green | WGPUColorWriteMask_Blue) : WGPUColorWriteMask_All;
+                WGPUColorWriteMask rt_mask   = WGPUColorWriteMask_None;
+                if (blend.write_mask & 0x1u) rt_mask |= WGPUColorWriteMask_Red;
+                if (blend.write_mask & 0x2u) rt_mask |= WGPUColorWriteMask_Green;
+                if (blend.write_mask & 0x4u) rt_mask |= WGPUColorWriteMask_Blue;
+                if (blend.write_mask & 0x8u) rt_mask |= WGPUColorWriteMask_Alpha;
+                target.writeMask             = base_mask & rt_mask;
                 if (!shader_pixel || !(shader_pixel->fragment_outputs & (1u << index)))
                 {
                     target.writeMask = WGPUColorWriteMask_None;

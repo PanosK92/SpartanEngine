@@ -12,8 +12,9 @@ static const float reuse_depth_tol = 0.02f;
 static const float edge_px_start    = 0.5f;
 static const float edge_px_full     = 3.0f;
 
-float history_reuse(int2 px, float2 res, int2 px_max, float2 velocity_ndc)
+float history_reuse(int2 px, float2 res, int2 px_max, float2 velocity_ndc, out float prev_particle)
 {
+    prev_particle = 0.0f;
     float depth_raw = tex_depth[px].r;
     float2 uv = (float2(px) + 0.5f) / res;
     // Geometry motion includes the object's previous transform. Camera-only reprojection
@@ -51,6 +52,8 @@ float history_reuse(int2 px, float2 res, int2 px_max, float2 velocity_ndc)
             int2 tap = base + int2(x, y);
             if (any(tap < 0) || any(tap > px_max))
                 continue;
+            // Reproject previous frame's particle footprint so pixels a moving particle just vacated reject stale history
+            prev_particle = max(prev_particle, tex4[tap].g);
             float z = tex3[tap].r;
             float match = 0.0f;
             if (depth_raw <= 1e-8f)
@@ -111,8 +114,9 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 
     float scale = saturate(pass_float(pass_dlss_reactivity::scale));
     float2 velocity_ndc = tex_velocity[px].xy;
-    float disocclusion = 1.0f - history_reuse(px, res, px_max, velocity_ndc);
+    float prev_particle = 0.0f;
+    float disocclusion = 1.0f - history_reuse(px, res, px_max, velocity_ndc, prev_particle);
     float edge = velocity_edge(px, res, px_max, velocity_ndc);
-    float reactive = saturate(max(disocclusion, edge)) * scale;
+    float reactive = saturate(max(max(disocclusion, edge), prev_particle)) * scale;
     tex_uav[px] = float4(reactive, 0.0f, 0.0f, 0.0f);
 }

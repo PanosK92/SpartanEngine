@@ -1388,17 +1388,31 @@ float noise_perlin(float2 x)
     return tex_perlin.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), x * scale, 0).r * 2.0f - 1.0f;
 }
 
-// interleaved gradient noise (Jimenez 2014) with UE 5.9 non-scrolling temporal jump (RandomInterleavedGradientNoise.ush)
-float noise_interleaved_gradient(float2 screen_pos, bool temporal = true)
+// 128x128 tileable RG blue noise (two independent channels), animated temporally with
+// low-discrepancy sequences (golden ratio for 1D, R2 for 2D) so the isotropic spatial
+// blue-noise spectrum is preserved every frame and converges at O(1/N) under temporal filters
+float2 noise_blue2(float2 screen_pos, bool temporal = true)
 {
+    uint2  coord = uint2(int2(floor(screen_pos)) & 127);
+    float2 bn    = tex_blue_noise.Load(int3(coord, 0)).rg;
     if (temporal && is_taa_enabled())
     {
-        float frame_id = float(buffer_frame.frame & 63u);
-        screen_pos    += frame_id * (float2(47.0f, 17.0f) * 0.695f);
+        float frame_id = float(buffer_frame.frame & 1023u);
+        bn             = frac(bn + frame_id * float2(0.75487766625f, 0.56984029100f));
     }
+    return bn;
+}
 
-    float3 magic = float3(0.06711056f, 0.00583715f, 52.9829189f);
-    return frac(magic.z * frac(dot(screen_pos, magic.xy)));
+float noise_blue(float2 screen_pos, bool temporal = true)
+{
+    uint2 coord = uint2(int2(floor(screen_pos)) & 127);
+    float bn    = tex_blue_noise.Load(int3(coord, 0)).r;
+    if (temporal && is_taa_enabled())
+    {
+        float frame_id = float(buffer_frame.frame & 1023u);
+        bn             = frac(bn + frame_id * 0.61803398875f);
+    }
+    return bn;
 }
 
 // remaps perceptual roughness to a ggx alpha, matches D_GGX_Alpha in brdf.hlsl (call of duty
@@ -1872,7 +1886,7 @@ float get_alpha_threshold(float3 position_world)
 // solid strand cores (>= 0.72) stay 100% opaque every frame (no patchy holes), while fine tips feather smoothly
 float get_hair_alpha_threshold(float2 screen_pos, float cutoff, bool temporal)
 {
-    float dither = noise_interleaved_gradient(screen_pos, temporal);
+    float dither = noise_blue(screen_pos, temporal);
     float lo     = max(cutoff * 0.20f, 0.018f);
     return lerp(lo, 0.72f, dither);
 }

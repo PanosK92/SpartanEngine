@@ -93,27 +93,31 @@ void write_local_shadow(uint2 pixel, uint slice, float3 visibility, float blocke
 
 // Fixed stratified samples keep stationary shadows stable. Long showroom tubes need
 // most of the samples along their long axis, while panels sample both dimensions.
-// With checkerboard tracing (stride 4), 4 strata give 1 stratified sample per traced pixel
-// and SIGMA's spatiotemporal filter integrates all 4 strata across neighbouring pixels.
+// Area lights bypass SIGMA, so each checkerboard pixel evaluates all 4 fast opaque strata
+// (still 4x fewer rays than full-rate) to avoid stratum-splitting bands on thin geometry.
 static const uint AREA_SHADOW_SAMPLES = 4u;
 
-float2 area_shadow_rect_uv(uint sample_index, float width, float height, uint2 launch_id)
+float2 area_shadow_rect_uv(uint sample_index, uint loop_index, float width, float height, uint2 cell)
 {
     // Use a 2x2 grid for square/near-square softboxes so penumbras never split into 4 vertical stripes;
     // keep 4x1 / 1x4 only for genuinely elongated showroom tubes.
     uint nx = 2u;
     if (width >= height * 2.2f)
+    {
         nx = AREA_SHADOW_SAMPLES;
+    }
     else if (height >= width * 2.2f)
+    {
         nx = 1u;
+    }
     uint ny = AREA_SHADOW_SAMPLES / nx;
 
-    // Interleaved-gradient intra-stratum jitter (temporally rotated) turns discrete sample bands into smooth softbox penumbras
+    // 128x128 RG blue noise on contiguous checkerboard cell coordinates keeps spatial error isotropic
+    // at high frequencies so light.hlsl's bilateral blur removes it cleanly with zero diagonal stripes.
+    float2 bn          = noise_blue2(float2(cell), true);
+    float2 jitter      = frac(bn + float(loop_index) * float2(0.75487766625f, 0.56984029100f)) - 0.5f;
     float2 cell_center = float2(sample_index % nx, sample_index / nx) + 0.5f;
-    float  t_frame     = float(buffer_frame.frame & 15u);
-    float2 jitter_seed = float2(launch_id) + float2(sample_index * 13.7f, t_frame * 5.3f);
-    float2 jitter      = float2(noise_interleaved_gradient(jitter_seed), noise_interleaved_gradient(jitter_seed + float2(37.1f, 17.9f))) - 0.5f;
-    return (cell_center + jitter * 0.82f) / float2(nx, ny) - 0.5f;
+    return (cell_center + jitter * 0.90f) / float2(nx, ny) - 0.5f;
 }
 
 void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light, float3 ray_origin, float camera_distance, bool checkerboard)
@@ -147,11 +151,11 @@ void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light
     float emitter_safety = is_area
         ? min(min(light.area_width, light.area_height) * 0.5f, 0.08f) + 0.01f
         : 0.01f;
-    // Neighbouring traced pixels cover complementary strata. Use the horizontal
-    // pair index so the checkerboard fill sees all four phases across its support.
-    uint stride = checkerboard ? 4u : 1u;
-    uint phase = ((launch_id.x >> 1u) + 2u * (launch_id.y >> 1u)) & (stride - 1u);
-    uint sample_count = is_area ? AREA_SHADOW_SAMPLES / stride : 1u;
+    // Area lights bypass SIGMA and rely on the 2x2 checkerboard fill plus light.hlsl bilateral blur.
+    // Tracing all 4 strata per checkerboard pixel still uses 4x fewer rays than full-rate while
+    // eliminating stratum-splitting bands even on thin depth-discontinuous geometry (e.g. car side skirts).
+    uint2 cell         = checkerboard ? (launch_id >> 1u) : launch_id;
+    uint  sample_count = is_area ? AREA_SHADOW_SAMPLES : 1u;
     float visibility_sum = 0.0f;
     float hit_min = SHADOW_RAY_MAX_DISTANCE;
     bool any_hit = false;
@@ -160,7 +164,7 @@ void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light
         float3 target = light.position;
         if (is_area)
         {
-            float2 rect_uv = area_shadow_rect_uv(s * stride + phase, light.area_width, light.area_height, launch_id);
+            float2 rect_uv = area_shadow_rect_uv(s, s, light.area_width, light.area_height, cell);
             target += area_right * rect_uv.x * light.area_width + area_up * rect_uv.y * light.area_height;
         }
         float3 to_sample = target - ray_origin;

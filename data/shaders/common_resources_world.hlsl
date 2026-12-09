@@ -11,7 +11,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "shared_buffers.h"
 
 // noise
-Texture2D tex_perlin : register(t14);
+Texture2D tex_perlin     : register(t14);
+Texture2D tex_blue_noise : register(t19);
 
 // terrain heightfield analysis, baked once per terrain generate, sampled in normalized terrain xz
 // map a: r = curvature (0.5 is flat), g = flow accumulation, b = sky occlusion, a = sediment deposition

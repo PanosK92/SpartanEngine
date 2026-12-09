@@ -2181,21 +2181,26 @@ particle_output main_ps(ps_input input)
     if (blend_mode != particle_blend_additive)
         lit_color += fog.scattering;
     particle_output result;
-    float2 velocity = input.clip_current.xy / max(input.clip_current.w, 1e-5) - input.clip_previous.xy / max(input.clip_previous.w, 1e-5);
-    result.color = float4(lit_color, alpha);
-    result.velocity = float4(velocity, 0, alpha);
-    result.reactivity = float4(1, 0, 0, alpha);
+    float2 velocity       = input.clip_current.xy / max(input.clip_current.w, 1e-5) - input.clip_previous.xy / max(input.clip_previous.w, 1e-5);
+    float luma            = dot(lit_color, float3(0.2126f, 0.7152f, 0.0722f));
+    float visual_strength = blend_mode == particle_blend_additive
+        ? saturate(alpha * (0.5f + luma))
+        : saturate(alpha);
+    // Per-target blend: RT1 blends xy velocity by vel_weight (preserving zw), RT2 takes Max in RG.
+    // Visible cores (including bright additive dust motes & sparks) write pure particle velocity,
+    // while .g records this frame's particle mask so vacated pixels reject stale history next frame.
+    float vel_weight      = smoothstep(0.06f, 0.16f, visual_strength);
+    float reactivity      = smoothstep(0.01f, 0.18f, visual_strength);
+    result.color          = float4(lit_color, alpha);
+    result.velocity       = float4(velocity, 0.0f, vel_weight);
+    result.reactivity     = float4(reactivity, reactivity, 0.0f, 0.0f);
     if (blend_mode == particle_blend_additive)
     {
-        result.color = float4(lit_color * alpha, 0);
-        result.velocity = 0; // additive light cannot replace the opaque surface motion
-        result.reactivity = float4(alpha, 0, 0, 0);
+        result.color = float4(lit_color * alpha, 0.0f);
     }
     else if (blend_mode == particle_blend_premultiplied)
     {
         result.color.rgb *= alpha;
-        result.velocity.xy *= alpha;
-        result.reactivity.x = alpha;
     }
     return result;
 }

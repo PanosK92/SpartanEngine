@@ -857,23 +857,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
 #include "cortao/CORTAOMainPass.h"
 
-// spatio-temporal interleaved gradient noise (jimenez 2014 + golden temporal lattice shift)
-// gives all 4 channels high-frequency blue-noise-like spatial distribution so adjacent pixels cancel in the first a-trous pass
-float cortao_st_ign(float2 pixel, uint frame, float2 shift)
-{
-    float2 p = pixel + shift + 5.588238f * float(frame & 63u);
-    return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
-}
-
+// spatio-temporal 128x128 blue noise (4 independent channels via two offset RG taps + R2 progression)
+// so adjacent pixels cancel cleanly in the first a-trous pass without directional wave gratings
 cortao_float4 cortao_customNoise(cortao_int2 pixelCoords)
 {
-    const float2 pixel = float2(pixelCoords);
-    const uint   frame = buffer_frame.frame;
-    return float4(
-        cortao_st_ign(pixel, frame, float2( 0.0f,  0.0f)),
-        cortao_st_ign(pixel, frame, float2(17.0f, 31.0f)),
-        cortao_st_ign(pixel, frame, float2(43.0f, 11.0f)),
-        cortao_st_ign(pixel, frame, float2(29.0f, 53.0f)));
+    float2 bn0 = tex_blue_noise.Load(int3(uint2(pixelCoords) & 127u, 0)).rg;
+    float2 bn1 = tex_blue_noise.Load(int3(uint2(pixelCoords + int2(43, 11)) & 127u, 0)).rg;
+    float  f   = float(buffer_frame.frame & 1023u);
+    return frac(float4(bn0, bn1) + f * float4(0.75487766625f, 0.56984029100f, 0.61803398875f, 0.43015970900f));
 }
 
 // tex3 = packed depth and normal mips, tex4 = bent normal table, tex3d = occluder table

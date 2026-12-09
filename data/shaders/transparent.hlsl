@@ -543,7 +543,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             float blur_radius      = min(surface.roughness_alpha * blur_metric / max(depth_transparent, 0.5f), 0.03f);
             if (blur_radius > 0.0002f)
             {
-                float  rotation = noise_interleaved_gradient(vertex.position.xy) * PI2;
+                float  rotation = noise_blue(vertex.position.xy) * PI2;
                 float3 sum      = 0.0f;
                 [unroll]
                 for (uint t = 0u; t < glass_frost_taps; t++)

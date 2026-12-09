@@ -60,8 +60,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 light_sum     = center.rgb * weight_center;
     float3 weight_sum    = weight_center;
 
-    float rotation = noise_interleaved_gradient(float2(thread_id.xy)) * PI2;
-    float jitter   = hash(float2(thread_id.xy) + float(buffer_frame.frame % 64u) * 1.6180339f);
+    float2 bn       = noise_blue2(float2(thread_id.xy));
+    float  rotation = bn.x * PI2;
+    float  jitter   = bn.y;
     for (uint i = 0; i < sample_count; i++)
     {
         // radii follow the widest channel, the others are reweighted to their own profile below

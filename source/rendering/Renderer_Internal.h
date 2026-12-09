@@ -212,6 +212,7 @@ namespace spartan
 
             TemporalPingPong cloud_history;
             TemporalPingPong ssao_history;
+            TemporalPingPong reactivity_history;
             TemporalPingPong rt_gi_history;
             bool             rt_gi_prev_frame_valid = false;
             TemporalPingPong fog_history;
@@ -361,6 +362,7 @@ namespace spartan
                 rt_gi_prev_frame_valid = false;
                 fog_history.Reset();
                 particle_volume_history.Reset();
+                reactivity_history.Reset();
                 cleared_reactivity = false;
             }
 
@@ -406,6 +408,7 @@ namespace spartan
             RestirState restir;
             TemporalPingPong cloud_history;
             TemporalPingPong ssao_history;
+            TemporalPingPong reactivity_history;
             TemporalPingPong rt_gi_history;
             bool             rt_gi_prev_frame_valid = false;
             TemporalPingPong fog_history;

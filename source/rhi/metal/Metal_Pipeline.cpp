@@ -189,13 +189,19 @@ namespace spartan
         template<typename T>
         void set_attachments(T* descriptor, const RHI_PipelineState& state)
         {
-            const MTL::ColorWriteMask write_mask = is_imgui(state) ? MTL::ColorWriteMaskRed | MTL::ColorWriteMaskGreen | MTL::ColorWriteMaskBlue : MTL::ColorWriteMaskAll;
-            const RHI_BlendDesc blend            = rhi_blend_desc(state.blend_mode);
-            auto set_color_attachment            = [&](const uint32_t index, const MTL::PixelFormat format)
+            const MTL::ColorWriteMask base_mask = is_imgui(state) ? MTL::ColorWriteMaskRed | MTL::ColorWriteMaskGreen | MTL::ColorWriteMaskBlue : MTL::ColorWriteMaskAll;
+            auto set_color_attachment           = [&](const uint32_t index, const MTL::PixelFormat format)
             {
+                const RHI_BlendDesc blend = rhi_blend_desc(state.blend_mode, index);
+                MTL::ColorWriteMask mask  = MTL::ColorWriteMaskNone;
+                if (blend.write_mask & 0x1u) mask |= MTL::ColorWriteMaskRed;
+                if (blend.write_mask & 0x2u) mask |= MTL::ColorWriteMaskGreen;
+                if (blend.write_mask & 0x4u) mask |= MTL::ColorWriteMaskBlue;
+                if (blend.write_mask & 0x8u) mask |= MTL::ColorWriteMaskAlpha;
+
                 MTL::RenderPipelineColorAttachmentDescriptor* attachment = descriptor->colorAttachments()->object(index);
                 attachment->setPixelFormat(format);
-                attachment->setWriteMask(write_mask);
+                attachment->setWriteMask(base_mask & mask);
                 if (blend.enabled)
                 {
                     attachment->setBlendingEnabled(true);

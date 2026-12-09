@@ -246,7 +246,8 @@ namespace spartan
         tex3d = 13,
 
         // noise
-        tex_perlin = 14,
+        tex_perlin     = 14,
+        tex_blue_noise = 19,
 
         // baked terrain heightfield analysis, sampled by the terrain surface evaluator
         // space 0, bindless arrays reuse these register numbers in other spaces
@@ -648,6 +649,7 @@ namespace spartan
         screenshot_sdr_2,
         taau_history,
         dlss_reactivity,
+        dlss_reactivity_previous,
         ssao,
         ssao_history_0,
         ssao_history_1,

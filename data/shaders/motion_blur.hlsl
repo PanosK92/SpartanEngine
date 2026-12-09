@@ -1068,7 +1068,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         );
 
     // This pass follows temporal upscaling, so animated noise would flicker without accumulation.
-    float noise = noise_interleaved_gradient(float2(pixel_coord), false);
+    float noise = noise_blue(float2(pixel_coord), false);
 
     // perform blur
     float4 result = motion_blur_reconstruction(

@@ -311,7 +311,7 @@ float2 ray_env_brdf(float roughness, float n_dot_v)
 
 float ray_spatial_hash_unit(float2 pixel_xy)
 {
-    return frac(52.9829189f * frac(pixel_xy.x * 0.06711056f + pixel_xy.y * 0.00583715f));
+    return noise_blue(pixel_xy, false);
 }
 
 float2 ray_concentric_disk(float2 u)

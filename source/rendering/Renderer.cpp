@@ -1050,6 +1050,7 @@ namespace spartan
             swap(pass.restir,                  h.restir);
             swap(pass.cloud_history,           h.cloud_history);
             swap(pass.ssao_history,            h.ssao_history);
+            swap(pass.reactivity_history,      h.reactivity_history);
             swap(pass.rt_gi_history,           h.rt_gi_history);
             swap(pass.rt_gi_prev_frame_valid,  h.rt_gi_prev_frame_valid);
             swap(pass.fog_history,             h.fog_history);
@@ -8077,6 +8078,7 @@ namespace spartan
         }
         RHI_CommandList::SetConstantBuffer(static_cast<uint32_t>(Renderer_BindingsCb::frame), GetBuffer(Renderer_Buffer::ConstantFrame));
         RHI_CommandList::SetTexture("tex_perlin", GetStandardTexture(Renderer_StandardTexture::Noise_perlin));
+        RHI_CommandList::SetTexture("tex_blue_noise", GetStandardTexture(Renderer_StandardTexture::Noise_blue));
         RHI_Texture* tex_ies = ies::get_atlas();
         RHI_CommandList::SetTexture("tex_ies", tex_ies && tex_ies->GetRhiSrv() ? tex_ies : GetStandardTexture(Renderer_StandardTexture::Black));
         RHI_CommandList::SetBuffer(static_cast<uint32_t>(Renderer_BindingsUav::decals), GetBuffer(Renderer_Buffer::Decals));

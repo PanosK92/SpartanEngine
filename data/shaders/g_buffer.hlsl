@@ -233,7 +233,7 @@ float2 parallax_occlusion_uv(
         float best_samp = prev_samp;
 
         // shift the layer grid by a fraction of a step when taa is active to dissolve slice banding
-        float dither    = is_taa_enabled() ? noise_interleaved_gradient(position_screen, false) : 1.0f;
+        float dither    = is_taa_enabled() ? noise_blue(position_screen, false) : 1.0f;
         float cur_u     = min(du * dither, u_max);
         float cur_layer = 1.0f - cur_u + 0.5f * curvature_bend * cur_u * cur_u;
         float cur_samp  = parallax_sample_height(texture_index, uv - total_uv * cur_u, dx, dy);
@@ -330,7 +330,7 @@ float2 parallax_occlusion_uv(
     if (l_tangent.z > 0.02f && hit_height < 0.99f)
     {
         float2 light_uv = l_tangent.xy / max(l_tangent.z, POM_MIN_COSINE) * max_disp * (1.0f - hit_height);
-        float  s_dither = is_taa_enabled() ? noise_interleaved_gradient(position_screen, true) : 0.5f;
+        float  s_dither = is_taa_enabled() ? noise_blue(position_screen, true) : 0.5f;
         float  shadow   = 0.0f;
         [unroll(POM_SHADOW_STEPS)]
         for (uint i = 0; i < POM_SHADOW_STEPS; i++)
@@ -391,7 +391,7 @@ float2 terrain_parallax_uv(
     // shift the layer grid by a fraction of a step, taa averages the moving slices away
     if (is_taa_enabled())
     {
-        float dither = noise_interleaved_gradient(position_screen, false);
+        float dither = noise_blue(position_screen, false);
         cur_uv      -= delta_uv * dither;
         cur_layer   -= layer_h * dither;
     }
@@ -449,7 +449,7 @@ float2 terrain_parallax_uv(
     if (l_tangent.z > 0.02f)
     {
         float2 light_uv = l_tangent.xy / max(l_tangent.z, TERRAIN_POM_MIN_COSINE) * depth_uv * (1.0f - hit_height);
-        float  dither   = is_taa_enabled() ? noise_interleaved_gradient(position_screen, true) : 0.5f;
+        float  dither   = is_taa_enabled() ? noise_blue(position_screen, true) : 0.5f;
         [unroll(TERRAIN_POM_SHADOW_STEPS)]
         for (uint i = 0; i < TERRAIN_POM_SHADOW_STEPS; i++)
         {
@@ -1013,7 +1013,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         uint material_index  = pass_get_material_index();
         g_buffer.albedo      = albedo;
         g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, 0u));
-        g_buffer.material    = gbuffer_pack_material(roughness, 0.0f, 0.0f, occlusion, material_index, noise_interleaved_gradient(vertex.position.xy));
+        g_buffer.material    = gbuffer_pack_material(roughness, 0.0f, 0.0f, occlusion, material_index, noise_blue(vertex.position.xy));
         float previous_depth = vertex.position_previous.w > 0.0f ?
             min(linearize_depth(vertex.position_previous.z / vertex.position_previous.w), FLT_MAX_16U) : 0.0f;
         g_buffer.velocity    = float4(velocity, 0.0f, -previous_depth);
@@ -1060,7 +1060,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             float3 sun_dir_world = normalize(-light_parameters[0].direction);
             float3 sun_dir_frame = float3(dot(sun_dir_world, vertex.tangent), dot(sun_dir_world, bitangent), dot(sun_dir_world, vertex.normal));
             float  shadow_fade   = 1.0f - smoothstep(260.0f, 350.0f, distance);
-            foliage_sun_shadow   = impostor_raymarch_sun_shadow(resolved_uv_frames, depth_z, sun_dir_frame, noise_interleaved_gradient(vertex.position.xy)) * shadow_fade;
+            foliage_sun_shadow   = impostor_raymarch_sun_shadow(resolved_uv_frames, depth_z, sun_dir_frame, noise_blue(vertex.position.xy)) * shadow_fade;
         }
 
         float4 albedo_sample = impostor_albedo;
@@ -1086,7 +1086,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         uint material_index   = pass_get_material_index();
         float paint           = surface.is_foliage() ? saturate(foliage_sun_shadow) : 0.0f;
         g_buffer.normal       = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, 0u));
-        g_buffer.material     = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_interleaved_gradient(vertex.position.xy));
+        g_buffer.material     = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
         float previous_depth  = vertex.position_previous.w > 0.0f ?
             min(linearize_depth(vertex.position_previous.z / vertex.position_previous.w), FLT_MAX_16U) : 0.0f;
         if (material.is_alpha_tested() || surface.is_foliage())
@@ -1202,7 +1202,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         uint material_index  = pass_get_material_index();
         float paint          = surface.is_foliage() ? saturate(foliage_sun_shadow) : 0.0f;
         g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, 0u));
-        g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_interleaved_gradient(vertex.position.xy));
+        g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
         float previous_depth = vertex.position_previous.w > 0.0f ?
             min(linearize_depth(vertex.position_previous.z / vertex.position_previous.w), FLT_MAX_16U) : 0.0f;
         if (material.is_alpha_tested() || surface.is_foliage())
@@ -1243,7 +1243,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             float3 sun_dir_world = normalize(-light_parameters[0].direction);
             float3 sun_dir_frame = float3(dot(sun_dir_world, vertex.tangent), dot(sun_dir_world, bitangent), dot(sun_dir_world, vertex.normal));
             float  shadow_fade   = 1.0f - smoothstep(260.0f, 350.0f, distance);
-            foliage_sun_shadow   = impostor_raymarch_sun_shadow(resolved_uv_frames, depth_z, sun_dir_frame, noise_interleaved_gradient(vertex.position.xy)) * shadow_fade;
+            foliage_sun_shadow   = impostor_raymarch_sun_shadow(resolved_uv_frames, depth_z, sun_dir_frame, noise_blue(vertex.position.xy)) * shadow_fade;
         }
 
         surface.flags &= ~((1u << 0) | (1u << 1));
@@ -1897,7 +1897,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         // every level doubles the cell so a pixel covers about one, a dithered pick between neighbouring
         // levels lets taa blend them, past the last level only the aggregate lobe is left
         float level_f = max(log2(max(footprint, 1e-6f)) + 0.5f, 0.0f);
-        float dither  = noise_interleaved_gradient(vertex.position.xy, true);
+        float dither  = noise_blue(vertex.position.xy, true);
         uint  level   = (uint)floor(level_f) + (frac(level_f) > dither ? 1u : 0u);
         if (material_has_flakes(material) && level < paint_flake_levels)
         {
@@ -2153,7 +2153,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     uint  material_index = pass_get_material_index();
     float paint          = surface.is_foliage() ? saturate(foliage_sun_shadow) : (hair_tangent_code > 0.0f ? hair_tangent_code : (material_has_flakes(material) ? gbuffer_pack_paint(flake_code, decal_coverage) : decal_coverage));
     g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, 0u));
-    g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_interleaved_gradient(vertex.position.xy));
+    g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
     // previous surface depth lets temporal reconstruction validate object motion along the view axis.
     float previous_depth = vertex.position_previous.w > 0.0f ?
         min(linearize_depth(vertex.position_previous.z / vertex.position_previous.w), FLT_MAX_16U) : 0.0f;

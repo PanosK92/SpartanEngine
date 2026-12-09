@@ -357,7 +357,7 @@ float2 road_parallax_march(
     float  layer_step = 1.0f / (float)num_steps;
     float2 delta_xz   = view_ray.xy / max(view_ray.z, ROAD_POM_MIN_COSINE) * depth_metres / (float)num_steps;
 
-    float dither = noise_interleaved_gradient(screen_pos);
+    float dither = noise_blue(screen_pos);
     float2 prev_xz    = xz;
     float  prev_layer = 1.0f;
     float  prev_samp  = road_sample_relief_height(detail_packed_idx, prev_xz, dxz_dx, dxz_dy, footprint, crack_bias);

@@ -603,7 +603,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
                 if (blur_radius > 0.0002f)
                 {
                     // golden angle disc with a per pixel rotation, taa resolves the residual noise
-                    float  rotation = noise_interleaved_gradient(thread_id.xy) * PI2;
+                    float  rotation = noise_blue(thread_id.xy) * PI2;
                     float3 sum      = 0.0f;
                     [unroll]
                     for (uint t = 0; t < glass_frost_taps; t++)

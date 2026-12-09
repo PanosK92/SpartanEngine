@@ -211,7 +211,9 @@ float3 sample_nrd_area_shadow(float2 uv, uint slot)
             );
             float tap_z      = get_linear_depth(tap_uv);
             float3 tap_n     = get_normal(tap_uv);
-            float weight_z   = saturate(1.0f - abs(center_z - tap_z) * 4.0f);
+            // Relative depth edge-stop so grazing flat floors keep full 2D Gaussian support while silhouettes stay crisp
+            float rel_z      = abs(center_z - tap_z) / max(center_z, 0.25f);
+            float weight_z   = saturate(1.0f - rel_z * 16.0f);
             float weight_n   = saturate(dot(center_n, tap_n));
             float weight_s   = weights[x] * weights[y];
             float weight     = weight_s * weight_z * weight_n;

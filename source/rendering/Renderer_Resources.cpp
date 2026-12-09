@@ -1032,6 +1032,7 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::gbuffer_velocity)            = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_velocity_previous)   = nullptr;
             at(view_targets(), Renderer_RenderTarget::dlss_reactivity)              = nullptr;
+            at(view_targets(), Renderer_RenderTarget::dlss_reactivity_previous)     = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_depth)               = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_depth_previous)      = nullptr;
             at(view_targets(), Renderer_RenderTarget::visibility_buffer)           = nullptr;
@@ -1190,7 +1191,9 @@ namespace spartan
             // rgba: xy = ndc velocity, z = radial motion blur mask, w = signed previous surface depth
             at(view_targets(), Renderer_RenderTarget::gbuffer_velocity) = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::R16G16B16A16_Float, gbuffer_color_flags, "gbuffer_velocity");
             at(view_targets(), Renderer_RenderTarget::visibility_buffer) = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::R32_Uint, gbuffer_color_flags, "visibility_buffer");
-            at(view_targets(), Renderer_RenderTarget::dlss_reactivity)  = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_render, height_render, 1, 1, RHI_Format::R8G8B8A8_Unorm, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "dlss_reactivity");
+            at(view_targets(), Renderer_RenderTarget::dlss_reactivity)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_render, height_render, 1, 1, RHI_Format::R8G8B8A8_Unorm, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "dlss_reactivity");
+            at(view_targets(), Renderer_RenderTarget::dlss_reactivity_previous) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_render, height_render, 1, 1, RHI_Format::R8G8B8A8_Unorm, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "dlss_reactivity_previous");
+            m_pass_state.reactivity_history.Reset();
             at(view_targets(), Renderer_RenderTarget::gbuffer_depth)    = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::D32_Float,          flags, "gbuffer_depth");
             // restir's temporal gate tests disocclusion against the prior depth, the current frame's depth ghosts moving objects
             at(view_targets(), Renderer_RenderTarget::gbuffer_depth_previous) = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::D32_Float, flags, "gbuffer_depth_previous");

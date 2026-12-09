@@ -558,9 +558,14 @@ namespace spartan
         pass.Dispatch(tex_out);
     }
 
+    static Renderer_RenderTarget get_reactivity_target(const uint32_t slot)
+    {
+        return slot == 0 ? Renderer_RenderTarget::dlss_reactivity : Renderer_RenderTarget::dlss_reactivity_previous;
+    }
+
     void Renderer::Pass_Upscaler_Reactivity(uint32_t eye_layer)
     {
-        RHI_Texture* tex_reactivity = GetRenderTarget(Renderer_RenderTarget::dlss_reactivity);
+        RHI_Texture* tex_reactivity = GetRenderTarget(get_reactivity_target(m_pass_state.reactivity_history.Write()));
         RHI_Shader* shader = GetShader(Renderer_Shader::dlss_reactivity_c);
         if (!tex_reactivity || !shader || !shader->IsCompiled())
         {
@@ -590,10 +595,15 @@ namespace spartan
             return;
         }
 
+        RHI_Texture* tex_reactivity_prev = (m_pass_state.reactivity_history.valid && !IsSecondaryViewActive())
+            ? GetRenderTarget(get_reactivity_target(m_pass_state.reactivity_history.Read()))
+            : GetStandardTexture(Renderer_StandardTexture::Black);
+
         RenderPass pass("upscaler_reactivity", shader);
         pass.CommonTextures(eye_layer);
         pass.Bind(Renderer_BindingsSrv::gbuffer_velocity, tex_velocity, rhi_all_mips, 0, eye_layer);
         pass.Bind(Renderer_BindingsSrv::tex3,             tex_depth_previous, rhi_all_mips, 0, eye_layer);
+        pass.Bind(Renderer_BindingsSrv::tex4,             tex_reactivity_prev);
         pass.Bind(Renderer_BindingsUav::tex,              tex_reactivity);
         pass.Set(pass_dlss_reactivity::scale, reactivity_scale);
         pass.Dispatch(tex_reactivity, GetResolutionScale());
@@ -659,11 +669,11 @@ namespace spartan
             RenderPass pass("aa_upscale");
             SP_PROFILE_CPU_START("upscale_dispatch");
 
+            RHI_Texture* tex_reactivity = GetRenderTarget(get_reactivity_target(m_pass_state.reactivity_history.Write()));
             bool upscaled = false;
             if (method == Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr)
             {
-                upscaled = RHI_VendorTechnology::FSR_Dispatch(tex_in, tex_depth, tex_velocity, tex_out,
-                    GetRenderTarget(Renderer_RenderTarget::dlss_reactivity));
+                upscaled = RHI_VendorTechnology::FSR_Dispatch(tex_in, tex_depth, tex_velocity, tex_out, tex_reactivity);
                 if (!upscaled)
                 {
                     method = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
@@ -688,7 +698,7 @@ namespace spartan
                     tex_depth,
                     tex_velocity,
                     tex_out,
-                    GetRenderTarget(Renderer_RenderTarget::dlss_reactivity)
+                    tex_reactivity
                 );
                 if (!upscaled)
                 {
@@ -703,7 +713,7 @@ namespace spartan
                     tex_depth,
                     tex_velocity,
                     tex_out,
-                    GetRenderTarget(Renderer_RenderTarget::dlss_reactivity)
+                    tex_reactivity
                 );
                 if (!upscaled)
                 {
@@ -730,7 +740,7 @@ namespace spartan
                 pass.Bind(Renderer_BindingsUav::tex2, Renderer_RenderTarget::frame_output_2);
                 pass.Bind(Renderer_BindingsSrv::tex,  tex_history, rhi_all_mips, 0, eye_layer);
                 pass.Bind(Renderer_BindingsSrv::tex2, tex_in);
-                pass.Bind(Renderer_BindingsSrv::tex4, Renderer_RenderTarget::dlss_reactivity);
+                pass.Bind(Renderer_BindingsSrv::tex4, tex_reactivity);
                 pass.Bind(Renderer_BindingsSrv::tex3, Renderer_RenderTarget::gbuffer_depth_previous, rhi_all_mips, 0, eye_layer);
                 pass.Bind(Renderer_BindingsUav::tex,  tex_out);
                 pass.Dispatch(
@@ -781,6 +791,11 @@ namespace spartan
         if (scale_exposure)
         {
             pass_exposure("upscaler_exposure_out", tex_out, true, 1.0f);
+        }
+
+        if (!IsSecondaryViewActive() && eye_layer != 1)
+        {
+            m_pass_state.reactivity_history.Advance();
         }
     }
 
@@ -1851,12 +1866,12 @@ namespace spartan
             switch (mode)
             {
                 case ParticleBlendMode::Alpha:
-                    return RHI_BlendMode::Alpha;
+                    return RHI_BlendMode::ParticleAlpha;
                 case ParticleBlendMode::Premultiplied:
-                    return RHI_BlendMode::Premultiplied;
+                    return RHI_BlendMode::ParticlePremultiplied;
                 case ParticleBlendMode::Additive:
                 default:
-                    return RHI_BlendMode::Additive;
+                    return RHI_BlendMode::ParticleAdditive;
             }
         };
 
@@ -1913,7 +1928,7 @@ namespace spartan
                     pass.Shaders(shader_render_v, shader_render_p);
                     pass.ColorTargets(tex_render,
                         GetRenderTarget(m_pass_state.cloud_history.valid && !IsSecondaryViewActive() ? Renderer_RenderTarget::cloud_velocity : Renderer_RenderTarget::gbuffer_velocity),
-                        GetRenderTarget(Renderer_RenderTarget::dlss_reactivity));
+                        GetRenderTarget(get_reactivity_target(m_pass_state.reactivity_history.Write())));
                     m_pass_state.cleared_reactivity = false;
                     pass.ResolutionScale(true);
 
@@ -1965,7 +1980,7 @@ namespace spartan
                 pass.Bind("tex_fog_scattering",    Renderer_RenderTarget::fog_integrated);
                 pass.Bind("tex_fog_transmittance", Renderer_RenderTarget::fog_transmittance);
                 pass.Bind(Renderer_BindingsUav::tex, tex_render);
-                if (RHI_Texture* tex_reactivity = GetRenderTarget(Renderer_RenderTarget::dlss_reactivity))
+                if (RHI_Texture* tex_reactivity = GetRenderTarget(get_reactivity_target(m_pass_state.reactivity_history.Write())))
                 {
                     pass.Bind(Renderer_BindingsUav::tex2, tex_reactivity);
                     m_pass_state.cleared_reactivity = false;

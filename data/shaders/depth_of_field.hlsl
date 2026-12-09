@@ -247,8 +247,7 @@ float4 bokeh_gather(float2 uv, float center_coc, float center_depth, lens_t lens
     bool center_is_fg = center_coc < 0.0f;
 
     // dof runs after taa, so nothing resolves a rotation that changes per frame, it must stay fixed in screen space
-    const float3 ign = float3(0.06711056f, 0.00583715f, 52.9829189f);
-    float angle      = frac(ign.z * frac(dot(float2(pattern_pixel), ign.xy))) * PI2;
+    float angle      = noise_blue(float2(pattern_pixel), false) * PI2;
 
     float inv_taps = rcp(float(tap_count));
     [loop]

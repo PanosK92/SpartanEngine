@@ -94,7 +94,7 @@ void main_ps(gbuffer_vertex vertex)
     // complementary screen-door dither across the 3D-tree <-> impostor transition band
     if (vertex.uv_misc.w < 1.5f)
     {
-        float d = frac(52.9829189f * frac(dot(floor(vertex.position.xy), float2(0.06711056f, 0.00583715f))));
+        float d = noise_blue(vertex.position.xy, false);
         if (is_impostor ? (d < vertex.uv_misc.w) : (d >= vertex.uv_misc.w))
             discard;
     }

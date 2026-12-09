@@ -272,6 +272,9 @@ namespace spartan
         SurfaceAlpha,
         DualSourceTransmittance,
         Ui,
+        ParticleAlpha,
+        ParticlePremultiplied,
+        ParticleAdditive,
         Max
     };
 
@@ -303,6 +306,7 @@ namespace spartan
         RHI_Blend dst_alpha          = RHI_Blend::One;
         RHI_Blend_Operation op_alpha = RHI_Blend_Operation::Add;
         float factor                 = 1.0f;
+        uint8_t write_mask           = 0xFu;
     };
 
     struct RHI_DepthDesc
@@ -319,17 +323,34 @@ namespace spartan
         float line_width             = 3.0f;
     };
 
-    inline constexpr RHI_BlendDesc rhi_blend_desc(const RHI_BlendMode mode)
+    inline constexpr RHI_BlendDesc rhi_blend_desc(const RHI_BlendMode mode, const uint32_t target_index = 0)
     {
+        if (mode == RHI_BlendMode::ParticleAlpha || mode == RHI_BlendMode::ParticlePremultiplied || mode == RHI_BlendMode::ParticleAdditive)
+        {
+            if (target_index == 1)
+            {
+                // RT1 (velocity): blend particle xy motion by shader alpha while preserving zw masks
+                return { true, RHI_Blend::Src_Alpha, RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::Zero, RHI_Blend::One, RHI_Blend_Operation::Add, 0.0f, 0x3u };
+            }
+            if (target_index == 2)
+            {
+                // RT2 (reactivity + particle mask): take max across overlapping particles in RG
+                return { true, RHI_Blend::One, RHI_Blend::One, RHI_Blend_Operation::Max, RHI_Blend::One, RHI_Blend::One, RHI_Blend_Operation::Max, 0.0f, 0x3u };
+            }
+        }
+
         switch (mode)
         {
-            case RHI_BlendMode::Alpha:                   return { true, RHI_Blend::Src_Alpha,  RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::One,           RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f };
-            case RHI_BlendMode::Premultiplied:           return { true, RHI_Blend::One,        RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::One,           RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f };
-            case RHI_BlendMode::Additive:                return { true, RHI_Blend::One,        RHI_Blend::One,           RHI_Blend_Operation::Add, RHI_Blend::One,           RHI_Blend::One,  RHI_Blend_Operation::Add, 1.0f };
-            case RHI_BlendMode::Multiply:                return { true, RHI_Blend::Dest_Color, RHI_Blend::Zero,          RHI_Blend_Operation::Add, RHI_Blend::Zero,          RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f };
-            case RHI_BlendMode::SurfaceAlpha:            return { true, RHI_Blend::Src_Alpha,  RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::Zero,          RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f };
-            case RHI_BlendMode::DualSourceTransmittance: return { true, RHI_Blend::One,        RHI_Blend::Src1_Color,    RHI_Blend_Operation::Add, RHI_Blend::Zero,          RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f };
-            case RHI_BlendMode::Ui:                      return { true, RHI_Blend::Src_Alpha,  RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::Inv_Src_Alpha, RHI_Blend::Zero, RHI_Blend_Operation::Add, 1.0f };
+            case RHI_BlendMode::Alpha:
+            case RHI_BlendMode::ParticleAlpha:           return { true, RHI_Blend::Src_Alpha,  RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::One,           RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f, 0xFu };
+            case RHI_BlendMode::Premultiplied:
+            case RHI_BlendMode::ParticlePremultiplied:   return { true, RHI_Blend::One,        RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::One,           RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f, 0xFu };
+            case RHI_BlendMode::Additive:
+            case RHI_BlendMode::ParticleAdditive:        return { true, RHI_Blend::One,        RHI_Blend::One,           RHI_Blend_Operation::Add, RHI_Blend::One,           RHI_Blend::One,  RHI_Blend_Operation::Add, 1.0f, 0xFu };
+            case RHI_BlendMode::Multiply:                return { true, RHI_Blend::Dest_Color, RHI_Blend::Zero,          RHI_Blend_Operation::Add, RHI_Blend::Zero,          RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f, 0xFu };
+            case RHI_BlendMode::SurfaceAlpha:            return { true, RHI_Blend::Src_Alpha,  RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::Zero,          RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f, 0xFu };
+            case RHI_BlendMode::DualSourceTransmittance: return { true, RHI_Blend::One,        RHI_Blend::Src1_Color,    RHI_Blend_Operation::Add, RHI_Blend::Zero,          RHI_Blend::One,  RHI_Blend_Operation::Add, 0.0f, 0xFu };
+            case RHI_BlendMode::Ui:                      return { true, RHI_Blend::Src_Alpha,  RHI_Blend::Inv_Src_Alpha, RHI_Blend_Operation::Add, RHI_Blend::Inv_Src_Alpha, RHI_Blend::Zero, RHI_Blend_Operation::Add, 1.0f, 0xFu };
             default:                                     return {};
         }
     }

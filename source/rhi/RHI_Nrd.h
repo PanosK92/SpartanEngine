@@ -75,7 +75,8 @@ namespace spartan
         {
             math::Matrix world_to_view;
             math::Matrix view_to_clip;
-            bool valid = false;
+            math::Vector3 camera_position = math::Vector3::Zero;
+            bool valid                    = false;
         };
 
         inline void fill_common_settings(
@@ -95,22 +96,40 @@ namespace spartan
         {
             settings = {};
 
-            // unjittered projection only, view_projection_unjittered = view * proj
-            const bool right_eye             = eye == 1 && cb_frame->is_multiview != 0;
-            const math::Matrix world_to_view = right_eye ? cb_frame->view_right : cb_frame->view;
-            math::Matrix view_to_clip  = math::Matrix::Invert(world_to_view) * (right_eye ? cb_frame->view_projection_unjittered_right : cb_frame->view_projection_unjittered);
+            // unjittered projection directly from cb_frame->projection (avoiding Invert(view) * (view * proj), which
+            // suffers catastrophic float32 cancellation at km-scale world coordinates and corrupts view_to_clip.m33)
+            const bool right_eye = eye == 1 && cb_frame->is_multiview != 0;
+            const math::Vector3 camera_pos      = right_eye ? cb_frame->camera_position_right : cb_frame->camera_position;
+            math::Vector3       camera_pos_prev = cb_frame->camera_position_previous;
+
+            math::Matrix world_to_view = right_eye ? cb_frame->view_right : cb_frame->view;
+            math::Matrix view_to_clip  = right_eye
+                ? cb_frame->projection_right
+                : cb_frame->projection * math::Matrix::CreateTranslation(math::Vector3(-cb_frame->taa_jitter_current.x, -cb_frame->taa_jitter_current.y, 0.0f));
 
             math::Matrix world_to_view_prev = cb_frame->view_previous;
-            math::Matrix view_to_clip_prev  = math::Matrix::Invert(cb_frame->view_previous) * cb_frame->view_projection_previous_unjittered;
+            math::Matrix view_to_clip_prev  = cb_frame->projection_previous * math::Matrix::CreateTranslation(math::Vector3(-cb_frame->taa_jitter_previous.x, -cb_frame->taa_jitter_previous.y, 0.0f));
             if (right_eye)
             {
                 const bool has_history = history.valid && !reset_history;
                 world_to_view_prev     = has_history ? history.world_to_view : world_to_view;
                 view_to_clip_prev      = has_history ? history.view_to_clip : view_to_clip;
+                camera_pos_prev        = has_history ? history.camera_position : camera_pos;
             }
-            history.world_to_view = world_to_view;
-            history.view_to_clip  = view_to_clip;
-            history.valid         = true;
+            history.world_to_view   = world_to_view;
+            history.view_to_clip    = view_to_clip;
+            history.camera_position = camera_pos;
+            history.valid           = true;
+
+            // center NRD's world space at the current camera position so multi-kilometer world translations never
+            // degrade float32 reprojection or tangent-plane tests inside NRD; normals and screen-space MVs are invariant
+            world_to_view.m30 = 0.0f;
+            world_to_view.m31 = 0.0f;
+            world_to_view.m32 = 0.0f;
+            const math::Vector3 camera_delta = camera_pos - camera_pos_prev;
+            world_to_view_prev.m30 = camera_delta.x * world_to_view_prev.m00 + camera_delta.y * world_to_view_prev.m10 + camera_delta.z * world_to_view_prev.m20;
+            world_to_view_prev.m31 = camera_delta.x * world_to_view_prev.m01 + camera_delta.y * world_to_view_prev.m11 + camera_delta.z * world_to_view_prev.m21;
+            world_to_view_prev.m32 = camera_delta.x * world_to_view_prev.m02 + camera_delta.y * world_to_view_prev.m12 + camera_delta.z * world_to_view_prev.m22;
 
             math::Vector2 grid_x(1.0f, 0.0f), grid_y(1.0f, 0.0f), grid_x_prev(1.0f, 0.0f), grid_y_prev(1.0f, 0.0f);
             if (preset == Nrd_Preset::Gi)
@@ -268,8 +287,9 @@ namespace spartan
             settings.hitDistanceParameters.C            = 20.0f;
             settings.antilagSettings.luminanceSigmaScale  = 5.0f;
             settings.antilagSettings.luminanceSensitivity = 5.0f;
-            // the shaders trace the pixel where (x ^ y ^ frame) is even, nrd's black cells, frameIndex is the engine frame
-            settings.checkerboardMode                           = checkerboard ? nrd::CheckerboardMode::BLACK : nrd::CheckerboardMode::OFF;
+            // the shaders trace the pixel where (x ^ y ^ frame) is even (BLACK); in NRD, checkerboardMode defines
+            // the diffuse orientation and specular always uses the opposite cell, so specular-only REBLUR needs WHITE
+            settings.checkerboardMode                           = checkerboard ? nrd::CheckerboardMode::WHITE : nrd::CheckerboardMode::OFF;
             settings.specularPrepassBlurRadius                  = 24.0f;
             settings.usePrepassOnlyForSpecularMotionEstimation  = true;
             settings.maxAccumulatedFrameNum                     = get_accumulated_frame_num(1.5f, nrd::REBLUR_MAX_HISTORY_FRAME_NUM, delta_time);

@@ -722,7 +722,7 @@ float4 march_particle_volume(uint2 pixel, float3 scene_pos, float scene_distance
     // the carved density carries structure finer than a step length, so evenly spaced samples land on
     // the same features every frame and read as depth banding, offsetting each ray by a fraction of a
     // step turns that into noise which taa resolves
-    float jitter = noise_interleaved_gradient(float2(pixel));
+    float jitter = noise_blue(float2(pixel));
 
     // a fixed fraction of the distance to the scene spends nearly every sample in empty air, the plume is
     // a few metres deep in a shot that is twenty five to the wall behind it, so the samples that actually
@@ -863,8 +863,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         frame.rgb = frame.rgb * medium.a + medium.rgb;
         tex_uav[pixel] = frame;
 
-        float4 bias = tex_uav2[pixel];
-        bias.r = max(bias.r, saturate(1.0f - medium.a));
+        float4 bias    = tex_uav2[pixel];
+        float vol_mask = saturate(1.0f - medium.a);
+        bias.r         = max(bias.r, vol_mask);
+        bias.g         = max(bias.g, vol_mask);
         tex_uav2[pixel] = bias;
     }
 }

@@ -339,21 +339,25 @@ namespace spartan
             VkPipelineColorBlendStateCreateInfo color_blend_state = {};
             vector<VkPipelineColorBlendAttachmentState> blend_state_attachments;
             {
-                // attachments - same blend state for all
-                VkPipelineColorBlendAttachmentState blend_state_attachment = {};
-                blend_state_attachment.colorWriteMask                      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-                blend_state_attachment.blendEnable                         = blend.enabled ? VK_TRUE : VK_FALSE;
-                blend_state_attachment.srcColorBlendFactor                 = vulkan_blend_factor[static_cast<uint32_t>(blend.src_color)];
-                blend_state_attachment.dstColorBlendFactor                 = vulkan_blend_factor[static_cast<uint32_t>(blend.dst_color)];
-                blend_state_attachment.colorBlendOp                        = vulkan_blend_operation[static_cast<uint32_t>(blend.op_color)];
-                blend_state_attachment.srcAlphaBlendFactor                 = vulkan_blend_factor[static_cast<uint32_t>(blend.src_alpha)];
-                blend_state_attachment.dstAlphaBlendFactor                 = vulkan_blend_factor[static_cast<uint32_t>(blend.dst_alpha)];
-                blend_state_attachment.alphaBlendOp                        = vulkan_blend_operation[static_cast<uint32_t>(blend.op_alpha)];
+                auto make_attachment = [&](const uint32_t target_index)
+                {
+                    const RHI_BlendDesc target_blend                           = rhi_blend_desc(m_state.blend_mode, target_index);
+                    VkPipelineColorBlendAttachmentState blend_state_attachment = {};
+                    blend_state_attachment.colorWriteMask                      = static_cast<VkColorComponentFlags>(target_blend.write_mask);
+                    blend_state_attachment.blendEnable                         = target_blend.enabled ? VK_TRUE : VK_FALSE;
+                    blend_state_attachment.srcColorBlendFactor                 = vulkan_blend_factor[static_cast<uint32_t>(target_blend.src_color)];
+                    blend_state_attachment.dstColorBlendFactor                 = vulkan_blend_factor[static_cast<uint32_t>(target_blend.dst_color)];
+                    blend_state_attachment.colorBlendOp                        = vulkan_blend_operation[static_cast<uint32_t>(target_blend.op_color)];
+                    blend_state_attachment.srcAlphaBlendFactor                 = vulkan_blend_factor[static_cast<uint32_t>(target_blend.src_alpha)];
+                    blend_state_attachment.dstAlphaBlendFactor                 = vulkan_blend_factor[static_cast<uint32_t>(target_blend.dst_alpha)];
+                    blend_state_attachment.alphaBlendOp                        = vulkan_blend_operation[static_cast<uint32_t>(target_blend.op_alpha)];
+                    return blend_state_attachment;
+                };
 
                 // swapchain
                 if (m_state.render_target_swapchain)
                 {
-                    blend_state_attachments.push_back(blend_state_attachment);
+                    blend_state_attachments.push_back(make_attachment(0));
                 }
 
                 // render target(s)
@@ -361,7 +365,7 @@ namespace spartan
                 {
                     if (m_state.render_target_color_textures[i] != nullptr)
                     {
-                        blend_state_attachments.push_back(blend_state_attachment);
+                        blend_state_attachments.push_back(make_attachment(i));
                     }
                 }
                 

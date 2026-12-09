@@ -80,9 +80,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float2 jitter_px = 0.0f;
     {
         float  eff_jitter = lerp(0.22f, 0.12f, saturate((cam_dist - 5.0f) / 5.0f)) * float(rt_gi_tile_size);
-        float  ign_x      = frac(52.9829189f * frac(dot(float2(thread_id.xy), float2(0.06711056f, 0.00583715f))));
-        float  ign_y      = frac(52.9829189f * frac(dot(float2(thread_id.xy) + float2(17.0f, 31.0f), float2(0.06711056f, 0.00583715f))));
-        float2 cand_off   = (float2(ign_x, ign_y) * 2.0f - 1.0f) * eff_jitter;
+        float2 bn         = noise_blue2(float2(thread_id.xy), false);
+        float2 cand_off   = (bn * 2.0f - 1.0f) * eff_jitter;
         int2   jit_px     = clamp(int2(round(float2(thread_id.xy) + cand_off)), int2(0, 0), int2(active_res) - 1);
         float  jit_depth  = tex_depth.Load(int3(jit_px, 0)).r;
         if (jit_depth > 0.0f)
