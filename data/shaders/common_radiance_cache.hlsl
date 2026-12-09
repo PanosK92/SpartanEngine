@@ -228,6 +228,126 @@ float3 radiance_cache_lookup_filtered(float3 position, float3 normal, float3 jit
     return 0.0f;
 }
 
+// c1-continuous 3x3 quadratic b-spline tangent-plane filter for primary screen rough-specular fallbacks so 0.25m cache cells
+// blend without any visible diamond/square pillow boundaries even on matte floors or walls
+float3 radiance_cache_lookup_smooth(float3 position, float3 normal, float3 jitter, out float confidence, out float sky_openness, out float3 direct)
+{
+    float  distance = length(position - get_camera_position());
+    uint   level    = radiance_cache_level(distance);
+    float  size     = radiance_cache_cell_near * exp2((float)level);
+
+    float3 a    = abs(normal);
+    uint   axis = a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u);
+    uint   face = axis * 2u + (normal[axis] < 0.0f ? 1u : 0u);
+    uint   ax_u = (axis == 0u) ? 1u : 0u;
+    uint   ax_v = (axis == 2u) ? 1u : 2u;
+
+    jitter        -= normal * dot(jitter, normal);
+    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    float2 coord   = float2(biased[ax_u], biased[ax_v]);
+    int2   base_uv = int2(floor(coord));
+    float2 f       = (coord - float2(base_uv)) - 0.5f;
+    int    base_n  = int(floor(biased[axis]));
+    uint   tag     = level | (face << 4u);
+
+    float3 wu = float3(0.5f * (0.5f - f.x) * (0.5f - f.x), 0.75f - f.x * f.x, 0.5f * (0.5f + f.x) * (0.5f + f.x));
+    float3 wv = float3(0.5f * (0.5f - f.y) * (0.5f - f.y), 0.75f - f.y * f.y, 0.5f * (0.5f + f.y) * (0.5f + f.y));
+
+    float3 bounced_sum = 0.0f;
+    float3 direct_sum  = 0.0f;
+    float  conf_sum    = 0.0f;
+    float  open_sum    = 0.0f;
+    float  w_sum       = 0.0f;
+    float  w_all       = 0.0f;
+
+    [unroll]
+    for (int dv = -1; dv <= 1; dv++)
+    {
+        float wy = wv[dv + 1];
+        [unroll]
+        for (int du = -1; du <= 1; du++)
+        {
+            float w_sp = wu[du + 1] * wy;
+            int3  cell;
+            cell[axis] = base_n;
+            cell[ax_u] = base_uv.x + du;
+            cell[ax_v] = base_uv.y + dv;
+
+            uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
+            RadianceCacheKey key;
+            key.slot     = h & (radiance_cache_capacity - 1u);
+            key.checksum = radiance_cache_hash(h ^ 0x9e3779b9u ^ (asuint(cell.x) * 73856093u) ^ (asuint(cell.y) * 19349663u) ^ (asuint(cell.z) * 83492791u)) | 1u;
+
+            float3 b_tap, d_tap;
+            float  c_tap, o_tap;
+            if (radiance_cache_read(key, b_tap, c_tap, o_tap, d_tap) && c_tap > 0.0f)
+            {
+                float w = w_sp * max(c_tap, 0.1f);
+                bounced_sum += b_tap * w;
+                direct_sum  += d_tap * w;
+                open_sum    += o_tap * w;
+                conf_sum    += c_tap * w_sp;
+                w_sum       += w;
+            }
+            w_all += w_sp;
+        }
+    }
+
+    if (w_sum > 1e-4f)
+    {
+        float inv_w  = rcp(w_sum);
+        confidence   = saturate(conf_sum / max(w_all, 1e-4f));
+        sky_openness = open_sum * inv_w;
+        direct       = direct_sum * inv_w;
+        return bounced_sum * inv_w;
+    }
+
+    confidence   = 0.0f;
+    sky_openness = 1.0f;
+    direct       = 0.0f;
+    return 0.0f;
+}
+
+// updates only direct light in an existing fresh cell, preserving clean probe-filtered bounced irradiance
+void radiance_cache_update_direct(float3 position, float3 normal, float3 jitter, float3 direct)
+{
+    if (any(isnan(direct)) || any(isinf(direct)))
+        return;
+
+    RadianceCacheKey key = radiance_cache_key(position, normal, jitter);
+    [loop]
+    for (uint i = 0; i < radiance_cache_probes; i++)
+    {
+        uint base   = ((key.slot + i) & (radiance_cache_capacity - 1u)) * radiance_cache_stride;
+        uint stored = radiance_cache[base];
+        if (stored == 0u)
+            return;
+        if (stored == key.checksum && radiance_cache_fresh(base))
+        {
+            uint   bn    = radiance_cache[base + 3u];
+            float  count = float((bn >> 16u) & 63u);
+            uint   d_rg  = radiance_cache[base + 4u];
+            float3 lit   = float3(f16tof32(d_rg), f16tof32(d_rg >> 16u), f16tof32(radiance_cache[base + 5u]));
+
+            direct = radiance_cache_compress(max(direct, 0.0f), 8.0f, 16.0f);
+            if (count >= 4.0f)
+            {
+                float direct_luma  = luminance(lit);
+                float direct_limit = max(direct_luma * 2.0f + 0.20f, 0.50f);
+                float dl           = luminance(direct);
+                direct            *= dl > direct_limit ? direct_limit / dl : 1.0f;
+            }
+
+            float weight = count >= radiance_cache_window ? (1.0f / 128.0f) : max(1.0f / max(count, 1.0f), 1.0f / 128.0f);
+            lit          = min(lerp(lit, direct, weight), FLT_MAX_16U);
+
+            radiance_cache[base + 4u] = f32tof16(lit.r) | (f32tof16(lit.g) << 16u);
+            radiance_cache[base + 5u] = f32tof16(lit.b);
+            return;
+        }
+    }
+}
+
 // folds one sample into the entry at base, an entry that was just claimed starts from nothing
 void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct, float min_weight = (1.0f / 128.0f))
 {

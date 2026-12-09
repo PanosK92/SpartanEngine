@@ -168,6 +168,24 @@ void reflections_stream_light(inout LightCandidate selected, inout float total, 
 // and the light the sun and one sampled local light deliver to the point itself, each behind its shadow ray
 void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout uint seed, float mip_count, uint light_count)
 {
+    float3 direct        = ray_direct_light(position, normal, float2(pixel), light_count);
+    float3 update_jitter = float3(reflections_random(seed), reflections_random(seed), reflections_random(seed)) - 0.5f;
+
+    // when screen-probe RTGI is enabled, converged cells are already fed with clean 64-ray filtered irradiance by
+    // rt_gi_probe_filter; avoid polluting their bounced term with noisy 1-spp reflection bounces and only refresh direct light
+    if (is_ray_traced_gi_enabled())
+    {
+        float  cache_conf;
+        float  cache_open;
+        float3 cache_direct;
+        radiance_cache_lookup(position, normal, update_jitter, cache_conf, cache_open, cache_direct);
+        if (cache_conf >= 0.5f)
+        {
+            radiance_cache_update_direct(position, normal, update_jitter, direct);
+            return;
+        }
+    }
+
     float2 xi = float2(reflections_random(seed), reflections_random(seed));
     float3 t, b;
     find_best_axis_vectors(normal, t, b);
@@ -185,8 +203,6 @@ void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout u
         ? ray_surface_shade_secondary(far_end, -bounce, tex4, mip_count, float2(pixel), light_count)
         : tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce), mip_count * 0.5f).rgb;
     incoming             = reflections_compress_luminance(max(incoming, 0.0f), 4.0f, 8.0f);
-    float3 direct        = ray_direct_light(position, normal, float2(pixel), light_count);
-    float3 update_jitter = float3(reflections_random(seed), reflections_random(seed), reflections_random(seed)) - 0.5f;
     radiance_cache_update(position, normal, update_jitter, incoming, far_end.hit ? 0.0f : 1.0f, direct);
 }
 

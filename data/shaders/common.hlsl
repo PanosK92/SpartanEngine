@@ -1667,8 +1667,8 @@ float get_rt_reflection_roughness(float2 uv, out float coat)
 // asphalt, so the cut follows the sun and is gone once it sets, a metal is all reflection and keeps its ray at any
 // roughness, so does anything seen through, returns how much of the reflection the cell provides, 1 is not traced,
 // trace, shade, denoise and apply must agree
-static const float rt_reflection_cut_start = 0.50f;
-static const float rt_reflection_cut_band  = 0.10f;
+static const float rt_reflection_cut_start = 0.72f;
+static const float rt_reflection_cut_band  = 0.20f;
 float get_rt_reflection_cached(float2 uv)
 {
     // the directional light colour is the sun as the atmosphere lets it through, black below the horizon
@@ -1690,8 +1690,12 @@ float get_rt_reflection_cached(float2 uv)
     if (is_foliage && roughness > 0.35f && metallic < 0.1f)
         return 1.0f;
 
-    float cut_start = lerp(1.0f, rt_reflection_cut_start, daylight);
-    float dielec_cut = smoothstep(cut_start, cut_start + rt_reflection_cut_band, roughness) * (1.0f - smoothstep(0.1f, 0.5f, metallic));
+    // at grazing angles schlick fresnel makes even rougher concrete/asphalt strongly and directionally reflective,
+    // so only fade dielectrics to the omnidirectional cache when facing more toward the camera
+    float n_dot_v    = saturate(dot(get_normal(uv), -get_view_direction(uv)));
+    float facing     = smoothstep(0.15f, 0.55f, n_dot_v);
+    float cut_start  = lerp(1.0f, rt_reflection_cut_start, daylight);
+    float dielec_cut = smoothstep(cut_start, cut_start + rt_reflection_cut_band, roughness) * (1.0f - smoothstep(0.1f, 0.5f, metallic)) * facing;
     // very rough oxidized/matte metals (>0.65) also blend smoothly to the filtered radiance cache so wide-cone 0.5-spp rays do not boil
     float metal_cut  = smoothstep(0.65f, 0.85f, roughness) * smoothstep(0.1f, 0.5f, metallic);
     return saturate(dielec_cut + metal_cut);

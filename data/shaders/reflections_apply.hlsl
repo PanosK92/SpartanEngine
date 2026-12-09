@@ -400,12 +400,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
                 float3 dominant_direction = get_dominant_specular_direction(normal, -camera_to_pixel, roughness);
                 float  cell_occlusion     = specular_occlusion_bent(bent_normal, visibility, dominant_direction, n_dot_v, roughness, roughness * roughness);
 
-                // a lobe past the roughness cut was not traced; smoothly bilinear-filter the world radiance cache in the
-                // tangent plane so 0.25m cell boundaries never appear as bright square tiles on rough floors or walls
+                // a lobe past the roughness cut was not traced; use a c1-smooth 3x3 b-spline lookup in the tangent plane
+                // so 0.25m cell boundaries never appear as visible tiles on rough floors or walls
                 float  cell_confidence;
                 float  cell_openness;
                 float3 cell_direct;
-                float3 cell   = radiance_cache_lookup_filtered(position, normal, 0.0f, cell_confidence, cell_openness, cell_direct) * cell_occlusion;
+                float3 cell   = radiance_cache_lookup_smooth(position, normal, 0.0f, cell_confidence, cell_openness, cell_direct) * cell_occlusion;
                 reflection    = cell_share >= 1.0f ? cell * cell_confidence : lerp(reflection, cell, cell_share * cell_confidence);
             }
         }
