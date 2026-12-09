@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "Engine.h"
 #include "GameManifest.h"
 #include "../rendering/Renderer.h"
+#include "../rhi/RHI_Device.h"
 #include "../resource/ResourceCache.h"
 #include "../input/Input.h"
 #include "../xr/Xr.h"
@@ -471,6 +472,10 @@ namespace spartan
                                     clamped_values[string(name)] = { requested, applied };
                                 }
                             }
+                        }
+                        else if (name == "r.ray_traced_reflections" || name == "r.ray_traced_shadows" || name == "r.ray_traced_gi")
+                        {
+                            ConsoleRegistry::Get().SetValueFromString(string(name).c_str(), to_string(static_cast<float>(RHI_Device::Caps().ray_tracing)));
                         }
                     }
                 }
