@@ -96,7 +96,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     const bool     proxy_wind_animated = has_canopy ? ((material_parameters[canopy_proxy.material_index].flags & (1u << 9)) != 0u) : base_wind_animated;
     const float    base_max_dist       = base_draw.max_render_distance_squared > 0.0f ? sqrt(base_draw.max_render_distance_squared) : 0.0f;
     const float    proxy_max_dist      = canopy_proxy.max_render_distance_squared > 0.0f ? sqrt(canopy_proxy.max_render_distance_squared) : 0.0f;
-    const float    proj_m11_res_y     = abs(buffer_frame.projection[1][1]) * get_render_resolution_active().y;
+    const float    geometry_res_y     = max(get_render_resolution_active().y, buffer_frame.resolution_output.y);
+    const float    proj_m11_res_y     = abs(buffer_frame.projection[1][1]) * geometry_res_y;
     const float    proj_m23_abs       = abs(buffer_frame.projection[2][3]);
 
     uint meshlet_rows = 1u;

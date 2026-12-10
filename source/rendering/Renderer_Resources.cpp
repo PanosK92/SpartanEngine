@@ -600,7 +600,7 @@ namespace spartan
         uint32_t height_auto   = max(height, static_cast<uint32_t>(GetResolutionOutput().y));
         uint32_t flags         = RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing;
 
-        const bool ssao_half      = should_use_half_res(cvar_ssao_half_res.GetValue(), height_auto);
+        const bool ssao_half      = should_use_half_res(cvar_ssao_half_res.GetValue(), height);
         const uint32_t ssao_width = ssao_half ? max(width / 2, 1u) : width;
         const uint32_t ssao_height = ssao_half ? max(height / 2, 1u) : height;
 

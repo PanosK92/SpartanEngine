@@ -492,6 +492,11 @@ namespace spartan
         ProceduralEyeState m_eye_state;
         bool m_procedural_eyes_enabled = true;
         std::vector<uint8_t> m_active_sections;
+        std::vector<math::Matrix> m_last_skinned_global_matrices;
+        std::vector<math::Matrix> m_last_excluded_global_matrices;
+        std::vector<uint8_t> m_last_skinned_sections;
+        Mesh* m_last_skinned_mesh = nullptr;
+        bool m_excluded_sections_due = false;
         bool m_eyes_active = true;
 
         // look-at + emotion state

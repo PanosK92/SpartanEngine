@@ -1267,6 +1267,16 @@ namespace spartan
                 continue;
             }
 
+            // skip flexible whip antennas / cloth flags so they never inflate the rigid chassis hull
+            {
+                std::string name_lower = ent->GetObjectName();
+                std::transform(name_lower.begin(), name_lower.end(), name_lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (name_lower.find("whip") != std::string::npos || name_lower.find("antenna") != std::string::npos || name_lower.find("flag") != std::string::npos)
+                {
+                    continue;
+                }
+            }
+
             if (Render* render = ent->GetComponent<Render>())
             {
                 render_entities.push_back({ent, render});

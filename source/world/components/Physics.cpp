@@ -4472,7 +4472,21 @@ namespace spartan
             }
             if (PxRigidDynamic* dynamic = hit.actor->is<PxRigidDynamic>())
             {
-                if (!(dynamic->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC) && collider.bounded && dynamic->getInvMass() > 0.0f)
+                // cloth attached to a moving parent (e.g. a vehicle whip flag) must not apply reaction impulses back onto its own ancestor body
+                bool is_ancestor_body = false;
+                if (Entity* hit_entity = static_cast<Entity*>(hit.actor->userData))
+                {
+                    for (Entity* p = GetEntity() ? GetEntity()->GetParent() : nullptr; p; p = p->GetParent())
+                    {
+                        if (p == hit_entity)
+                        {
+                            is_ancestor_body = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!is_ancestor_body && !(dynamic->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC) && collider.bounded && dynamic->getInvMass() > 0.0f)
                 {
                     collider.body           = dynamic;
                     collider.simulated      = true;

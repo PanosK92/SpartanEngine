@@ -1193,7 +1193,7 @@ float4 impostor_frame_bounds(DrawData draw, uint2 frame, uint frames)
 }
 
 // fast silhouette test for depth prepass: baked rgba impostors need zero texture fetches (one uint load)
-static const float TREE_IMPOSTOR_FADE_BAND = 1.35f;
+static const float TREE_IMPOSTOR_FADE_BAND = 1.65f;
 
 // Returns t in [0, 1]: 0 = 100% impostor, 1 = 100% 3D geometry, (0, 1) = dithered crossfade band.
 float compute_tree_impostor_fade(float3 center_local, float radius_local, float diameter_pixels, float4x4 world_xform)
@@ -1210,26 +1210,56 @@ float compute_tree_impostor_fade(float3 center_local, float radius_local, float 
     float  nearest = w - radius * abs(buffer_frame.projection[2][3]);
     if (nearest <= 0.0f)
         return 1.0f;
-    float diameter_px = (radius * abs(buffer_frame.projection[1][1]) * get_render_resolution_active().y) / nearest;
+    float geometry_res_y = max(get_render_resolution_active().y, buffer_frame.resolution_output.y);
+    float diameter_px    = (radius * abs(buffer_frame.projection[1][1]) * geometry_res_y) / nearest;
     float fade_high   = diameter_pixels * TREE_IMPOSTOR_FADE_BAND;
     return saturate((diameter_px - diameter_pixels) / max(fade_high - diameter_pixels, 1e-4f));
 }
 
 bool impostor_alpha_test(float2 uv_frames, MaterialTexture2D albedo_texture, float alpha_threshold)
 {
-    uint frames      = _draw.impostor_layout & 0xFFu;
-    uint resolution  = (_draw.impostor_layout >> 8) & 0xFFFFu;
-    uint layers      = (_draw.impostor_layout >> 24) & 0x7Fu;
-    bool baked_rgba  = (_draw.impostor_layout & 0x80000000u) != 0u;
-    uint2 frame      = min((uint2)floor(uv_frames), frames - 1u);
-    uint2 texel      = min((uint2)(frac(uv_frames) * (float)resolution), resolution - 1u);
-    uint frame_words = resolution * resolution * layers * 2u;
-    uint base        = _draw.impostor_texel_offset + (frame.y * frames + frame.x) * frame_words + (texel.y * resolution + texel.x) * layers * 2u;
+    uint frames        = _draw.impostor_layout & 0xFFu;
+    uint resolution    = (_draw.impostor_layout >> 8) & 0xFFFFu;
+    uint layers        = (_draw.impostor_layout >> 24) & 0x7Fu;
+    bool baked_rgba    = (_draw.impostor_layout & 0x80000000u) != 0u;
+    uint2 frame        = min((uint2)floor(uv_frames), frames - 1u);
+    float2 uv_in_frame = frac(uv_frames);
+    uint frame_words   = resolution * resolution * layers * 2u;
+    uint frame_base    = _draw.impostor_texel_offset + (frame.y * frames + frame.x) * frame_words;
 
     if (baked_rgba)
     {
-        return (meshlet_vertices[base + 1u] & (1u << 31)) != 0u;
+        float2 texel_coords    = uv_in_frame * (float)resolution;
+        float  texel_footprint = max(length(ddx(texel_coords)), length(ddy(texel_coords)));
+        if (texel_footprint >= 1.0f)
+        {
+            uint2 coord = min((uint2)texel_coords, resolution - 1u);
+            uint  addr  = frame_base + (coord.y * resolution + coord.x) * 2u;
+            return (meshlet_vertices[addr + 1u] & (1u << 31)) != 0u;
+        }
+
+        float2 fpos   = texel_coords - 0.5f;
+        int2   t0     = (int2)floor(fpos);
+        float2 frac_t = frac(fpos);
+        float  cov    = 0.0f;
+        [unroll]
+        for (int dy = 0; dy <= 1; dy++)
+        {
+            [unroll]
+            for (int dx = 0; dx <= 1; dx++)
+            {
+                int2 coord  = clamp(t0 + int2(dx, dy), int2(0, 0), int2((int)resolution - 1, (int)resolution - 1));
+                uint addr   = frame_base + ((uint)coord.y * resolution + (uint)coord.x) * 2u;
+                float valid = (meshlet_vertices[addr + 1u] & (1u << 31)) != 0u ? 1.0f : 0.0f;
+                float w     = (dx == 0 ? (1.0f - frac_t.x) : frac_t.x) * (dy == 0 ? (1.0f - frac_t.y) : frac_t.y);
+                cov        += valid * w;
+            }
+        }
+        return cov >= 0.5f;
     }
+
+    uint2 texel = min((uint2)(uv_in_frame * (float)resolution), resolution - 1u);
+    uint base   = frame_base + (texel.y * resolution + texel.x) * layers * 2u;
 
     uint width, height, mip_count;
     albedo_texture.GetDimensions(0, width, height, mip_count);
@@ -1304,17 +1334,14 @@ bool impostor_resolve(
         uint2 center_texel = min((uint2)texel_coords, resolution - 1u);
         uint center_addr   = frame_base + (center_texel.y * resolution + center_texel.x) * 2u;
         uint center_geom   = meshlet_vertices[center_addr + 1u];
-        if ((center_geom & (1u << 31)) == 0u)
-        {
-            return false;
-        }
+        bool center_valid  = (center_geom & (1u << 31)) != 0u;
 
         // depth-guided view parallax shifts protruding leaf clusters relative to inner boughs as the camera moves
         float center_z     = (float)((center_geom >> 16) & 0x3FFFu) * (2.0f / 16383.0f) - 1.0f;
         uint  resolved_addr = center_addr;
         uint  resolved_geom = center_geom;
         float resolved_z    = center_z;
-        if (texel_footprint < 1.5f)
+        if (center_valid && texel_footprint < 1.5f)
         {
             float2 parallax_uv = saturate(uv_in_frame - view_dir_frame.xy * (center_z * 0.35f));
             uint2 p_texel      = min((uint2)(parallax_uv * (float)resolution), resolution - 1u);
@@ -1332,7 +1359,7 @@ bool impostor_resolve(
 
         // Distant impostors where >= 1 baked texel maps into a single screen pixel get zero visual gain from a
         // 4-tap scattered buffer filter; unpack the resolved texel directly to cut global memory traffic by 4-5x.
-        if (texel_footprint < 1.0f)
+        if (!center_valid || texel_footprint < 1.0f)
         {
             // validity-aware 2x2 bilinear filter eliminates blocky 128px texel stepping without bleeding empty borders
             float2 fpos = uv_in_frame * (float)resolution - 0.5f;
@@ -1391,6 +1418,11 @@ bool impostor_resolve(
                 is_bark       = (bark_sum * inv_w) > 0.5f;
                 return true;
             }
+        }
+
+        if (!center_valid)
+        {
+            return false;
         }
 
         uint packed_rgba = meshlet_vertices[resolved_addr];

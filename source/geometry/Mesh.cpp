@@ -2106,7 +2106,7 @@ namespace spartan
                 if (can_cache)
                 {
                     // The resident triangles and the finest pages together describe ReadGeometry's input.
-                    recipe.Add(uint32_t(2)); // parent simplification + prebuilt meshlets policy
+                    recipe.Add(uint32_t(3)); // parent simplification + normalized attribute weights + monotonic error floor
                     recipe.Add(uint32_t(MESHOPTIMIZER_VERSION));
                     recipe.Add(GeometryPage::max_corners);
                     recipe.Add(sizeof(Sb_MeshletBounds));
@@ -2224,13 +2224,17 @@ namespace spartan
                     const auto normal = first_vertex[i].get_normal();
                     attributes[i] = {uv.x, uv.y, normal.x, normal.y, normal.z};
                 }
-                const float metric = radius * 0.01f;
-                const float weights[] = {metric, metric, metric, metric, metric};
+                constexpr float weights[] = {0.5f, 0.5f, 0.25f, 0.25f, 0.25f};
                 const size_t targets[] = {GeometryPage::max_corners, 384, 96};
                 const float relative_errors[] = {0.002f, 0.016f, 0.075f};
+                const float min_level_errors[] = {0.008f, 0.025f, 0.075f};
                 const unsigned int options = meshopt_SimplifyErrorAbsolute |
-                    (m_skeletal_mesh_binding ? 0u : meshopt_SimplifyPermissive) |
                     ((m_flags & static_cast<uint32_t>(MeshFlags::PostProcessPreserveTerrainEdges)) ? meshopt_SimplifyLockBorder : 0u);
+                float min_parent_error = 0.0f;
+                for (const auto& cluster : sub.clusters)
+                {
+                    min_parent_error = max(min_parent_error, cluster.error);
+                }
                 auto* next = &sub.parent_page;
                 size_t previous_count = range.index_count;
                 for (size_t level = 0; level < (m_skeletal_mesh_binding ? 1u : 3u); ++level)
@@ -2247,6 +2251,8 @@ namespace spartan
                         options, &parent->error);
                     if (count == 0 || count >= previous_count * 0.85) continue;
                     previous_count = count;
+                    parent->error = max(parent->error, max(min_parent_error, radius * min_level_errors[level]));
+                    min_parent_error = parent->error;
                     reduced.resize(count);
                     vector<RHI_Vertex_PosTexNorTan> surface;
                     if (shared_vertices)

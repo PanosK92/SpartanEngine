@@ -577,7 +577,7 @@ namespace spartan
         };
         // One pool shared by all cameras. Only the render thread mutates the slots.
         TConsoleVar<float> page_budget("r.geometry_page_budget", 6144.0f, "Maximum active streamed geometry pages; pool storage is reclaimed on world unload");
-        constexpr size_t geometry_reads_in_flight = 32;
+        constexpr size_t geometry_reads_in_flight = 64;
         vector<GeometryPageSlot> page_slots;
         struct PageRequest
         {
@@ -787,7 +787,7 @@ namespace spartan
             // Pace uploads during rapid camera motion/driving so a burst of ready pages
             // never spikes CPU upload/staging time on a single frame. Iterate only the <=32
             // active in-flight slots rather than scanning the entire 8192-slot pool.
-            constexpr uint32_t max_uploads_per_frame = 2;
+            constexpr uint32_t max_uploads_per_frame = 16;
             uint32_t uploads_this_frame = 0;
             for (size_t k = 0; k < pending_read_slots.size(); )
             {

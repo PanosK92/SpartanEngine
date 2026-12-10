@@ -333,6 +333,10 @@ namespace spartan
         }
         m_mesh = nullptr;
         m_skin_published = false;
+        m_last_skinned_mesh = nullptr;
+        m_last_skinned_global_matrices.clear();
+        m_last_excluded_global_matrices.clear();
+        m_last_skinned_sections.clear();
         m_skin_render_ids.clear();
         m_skin_renders_mesh = nullptr;
         m_bind_vertices.clear();
@@ -1911,11 +1915,34 @@ namespace spartan
             return;
         }
 
+        auto pose_changed_enough = [](const vector<Matrix>& current, const vector<Matrix>& previous, float threshold) -> bool
+        {
+            if (current.size() != previous.size())
+            {
+                return true;
+            }
+            for (size_t i = 0; i < current.size(); ++i)
+            {
+                const float* a = &current[i].m00;
+                const float* b = &previous[i].m00;
+                for (int k = 0; k < 16; ++k)
+                {
+                    if (abs(a[k] - b[k]) >= threshold)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
         m_active_sections.assign(sections.size(), 0u);
         // sections only used by ExcludeFromPrimaryCamera renders (e.g. first-person head and hair)
-        // only contribute to shadows/reflections, so once published they skin at 1/4 rate instead of full frame rate
+        // only contribute to shadows/reflections, so once published they skin at 1/4 rate and only when the pose moved
         const uint32_t phase = static_cast<uint32_t>(GetEntity()->GetObjectId() % 16);
-        const bool update_excluded_sections = !m_skin_published || ((skinning_frame + phase) % 4 == 0);
+        const bool update_excluded_sections = !m_skin_published ||
+            (((skinning_frame + phase) % 4 == 0) && pose_changed_enough(m_global_matrices, m_last_excluded_global_matrices, 0.003f));
+        m_excluded_sections_due = update_excluded_sections;
         for (Render* render : renders)
         {
             if (!render || !render->GetEntity() || !render->GetEntity()->IsActive())
@@ -2401,6 +2428,46 @@ namespace spartan
         }
 
         UpdateActiveSections(mesh, *binding);
+
+        // skip redundant CPU skinning, GPU vertex uploads, and BLAS/TLAS refits when the evaluated
+        // skeleton pose barely moved since the last published skin (e.g. slow idle breathing at high fps)
+        const bool has_active_cloth = m_cloth_enabled && !m_cloth_state.surfaces.empty();
+        if (m_skin_published && !has_active_cloth && m_last_skinned_mesh == mesh &&
+            m_last_skinned_sections == m_active_sections &&
+            m_last_skinned_global_matrices.size() == m_global_matrices.size())
+        {
+            bool pose_moved = false;
+            constexpr float pose_threshold = 0.0015f;
+            for (size_t i = 0; i < m_global_matrices.size(); ++i)
+            {
+                const float* a = &m_global_matrices[i].m00;
+                const float* b = &m_last_skinned_global_matrices[i].m00;
+                for (int k = 0; k < 16; ++k)
+                {
+                    if (abs(a[k] - b[k]) >= pose_threshold)
+                    {
+                        pose_moved = true;
+                        break;
+                    }
+                }
+                if (pose_moved)
+                {
+                    break;
+                }
+            }
+            if (!pose_moved)
+            {
+                return;
+            }
+        }
+
+        m_last_skinned_mesh            = mesh;
+        m_last_skinned_global_matrices = m_global_matrices;
+        m_last_skinned_sections        = m_active_sections;
+        if (m_excluded_sections_due)
+        {
+            m_last_excluded_global_matrices = m_global_matrices;
+        }
 
         if (batch_skinning)
         {

@@ -15,15 +15,25 @@ Licensed under the Spartan Engine License. See license.md in the repository root
 
 namespace spartan::Renderer
 {
-    inline TConsoleVar<float> geometry_error_pixels("r.geometry_error_pixels", 1.5f, "Maximum projected geometric error in render pixels");
+    inline TConsoleVar<float> geometry_error_pixels("r.geometry_error_pixels", 1.5f, "Maximum projected geometric error in output pixels");
 
-    // Coverage proxies approximate a group of textured leaves. Keep fine cards active
-    // across near and mid distances so silhouettes stay crisp before the impostor handoff.
     inline float GeometryErrorPixels(Render* render)
     {
+        static bool migrated = false;
+        if (!migrated)
+        {
+            migrated = true;
+            if (geometry_error_pixels.GetValue() == 1.0f)
+            {
+                geometry_error_pixels.SetValue(1.5f);
+            }
+        }
         const float pixels = std::max(0.1f, geometry_error_pixels.GetValue());
-        return (render->GetMesh()->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) &&
-            render->GetSubMeshIndex() == 1 ? 1.15f * pixels : pixels;
+        if (render && render->GetMesh() && (render->GetMesh()->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)))
+        {
+            return (render->GetSubMeshIndex() == 1 ? 1.65f : 1.35f) * pixels;
+        }
+        return pixels;
     }
 
     inline bool SelectObjectParent(Render* render, Sb_DrawData& draw, Camera* camera,
@@ -444,7 +454,17 @@ namespace spartan::Renderer
 
     inline float GetTreeProxyCanopyPixels()
     {
-        static TConsoleVar<float> canopy_pixels("r.geometry_canopy_pixels", 420.0f, "Maximum projected canopy diameter in pixels for the baked virtual parent page");
+        static TConsoleVar<float> canopy_pixels("r.geometry_canopy_pixels", 120.0f, "Maximum projected canopy diameter in output pixels for the baked virtual parent page");
+        static bool migrated = false;
+        if (!migrated)
+        {
+            migrated = true;
+            const float value = canopy_pixels.GetValue();
+            if (value == 420.0f || value == 110.0f || value == 35.0f)
+            {
+                canopy_pixels.SetValue(120.0f);
+            }
+        }
         return canopy_pixels.GetValue();
     }
 

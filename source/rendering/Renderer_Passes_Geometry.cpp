@@ -1472,7 +1472,7 @@ namespace spartan
                 continue;
             }
 
-            if (visit_view_clusters(render, draw_call, GetViewCamera(), GetResolutionRender().y, cluster_ranges,
+            if (visit_view_clusters(render, draw_call, GetViewCamera(), max(GetResolutionRender().y, GetResolutionOutput().y), cluster_ranges,
                 [&](const ClusterDrawRange& range, uint32_t first_instance)
                 {
                     auto& draw = draws.emplace_back();
@@ -1941,7 +1941,7 @@ namespace spartan
                 {
                     outer_pass.DrawIndexedIndirect(Renderer_Buffer::TessellatedArgs, (args_base + i) * sizeof(Sb_IndirectDrawArgs));
                 }
-                else if (!draw_view_clusters(outer_pass, render, draw_call, GetViewCamera(), GetResolutionRender().y, cluster_ranges))
+                else if (!draw_view_clusters(outer_pass, render, draw_call, GetViewCamera(), max(GetResolutionRender().y, GetResolutionOutput().y), cluster_ranges))
                 {
                     outer_pass.DrawIndexed(
                         render->GetIndexCount(),
@@ -2307,7 +2307,7 @@ namespace spartan
             pass.VertexBuffer(render->GetVertexBuffer(), instance_buffer);
             pass.IndexBuffer(render->GetIndexBuffer());
 
-            if (!gpu_tessellated && draw_view_clusters(pass, render, draw_call, GetViewCamera(), GetResolutionRender().y, cluster_ranges))
+            if (!gpu_tessellated && draw_view_clusters(pass, render, draw_call, GetViewCamera(), max(GetResolutionRender().y, GetResolutionOutput().y), cluster_ranges))
             {
                 continue;
             }
@@ -2935,7 +2935,7 @@ namespace spartan
             if (!gpu_scatter_ready(state)) continue;
             const auto& sub = state.mesh->GetSubMesh(0);
             const auto& root = sub.root;
-            const float focal = abs(m_frame_packet.camera_projection.m11) * GetResolutionRender().y * 0.5f;
+            const float focal = abs(m_frame_packet.camera_projection.m11) * max(GetResolutionRender().y, GetResolutionOutput().y) * 0.5f;
             state.cluster_counts.fill(0);
             if (!sub.HasResidentRootOnly() && !sub.clusters.empty())
             {

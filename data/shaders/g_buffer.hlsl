@@ -1000,6 +1000,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         {
             normal = -normal;
         }
+        normal               = normalize(lerp(normal, float3(0.0f, 1.0f, 0.0f), grass_normal_lean));
+        face_normal          = normalize(lerp(face_normal, float3(0.0f, 1.0f, 0.0f), grass_normal_lean));
 
         // Light wetness sheen when raining without compiling full rain_apply ubershader
         float wetness        = rain_weather_wetness();

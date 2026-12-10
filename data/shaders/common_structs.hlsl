@@ -159,12 +159,20 @@ struct Surface
         if (is_ssao_enabled() && is_fully_opaque)
         {
             float4 ssao_sample = tex_ssao.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0);
-            float3 ssao_bent   = ssao_sample.rgb;
-            if (!any(isnan(ssao_bent)) && dot(ssao_bent, ssao_bent) > 1e-6f)
+            if (is_grass_blade() || is_flower())
             {
-                bent_normal = normalize(ssao_bent);
+                // thin blades already carry analytical root-to-tip thatch ao; full screen-space depth ao turns blades into black noise
+                occlusion = min(sample_material.a, lerp(1.0f, ssao_sample.a, 0.20f));
             }
-            occlusion = min(sample_material.a, ssao_sample.a);
+            else
+            {
+                float3 ssao_bent = ssao_sample.rgb;
+                if (!any(isnan(ssao_bent)) && dot(ssao_bent, ssao_bent) > 1e-6f)
+                {
+                    bent_normal = normalize(ssao_bent);
+                }
+                occlusion = min(sample_material.a, ssao_sample.a);
+            }
         }
 
         if (!is_fully_opaque)

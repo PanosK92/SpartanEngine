@@ -2556,9 +2556,6 @@ namespace spartan
         // run during loading so newly published entities pick up materials and lights as they arrive
         const bool initialize     = GetFrameNumber() == 0;
         const bool secondary      = secondary_render_root_active != nullptr;
-        // the world's change tracking belongs to the primary, a secondary view packs its few lights every frame,
-        // the atlas packing skips lights without an index, so they are indexed first
-        const bool lights_changed = initialize || (!secondary && HaveLightsChanged());
 
         if (secondary)
         {
@@ -2574,6 +2571,7 @@ namespace spartan
         // frustum and draw distance membership depend on the camera, rebuild every frame
         SP_PROFILE_CPU_START("bindless_lights");
         UpdateLights();
+        bool lights_changed = initialize;
         if (!secondary)
         {
             // the atlas only holds the lights that are indexed and close enough to shadow, a set that follows the camera,
@@ -2595,6 +2593,13 @@ namespace spartan
                 }
             }
 
+            // only run per-light hash tracking when shadowed lights or path tracing/ReSTIR actually consume it
+            const bool need_light_diff = has_shadowed_lights || IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>();
+            if (need_light_diff)
+            {
+                lights_changed |= HaveLightsChanged();
+            }
+
             if (shadow_set != shadow_set_packed || (lights_changed && has_shadowed_lights))
             {
                 // indices come first, the packing skips lights without one, then the buffer is refilled with the new rectangles
@@ -2603,12 +2608,11 @@ namespace spartan
                 shadow_set_packed = shadow_set;
             }
         }
-        if (lights_changed)
+        if (lights_changed && (IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>()) && HavePathTracingLightsChanged())
         {
-            if ((IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>()) && HavePathTracingLightsChanged())
-            {
-                ++m_pass_state.path_tracing.scene_revision;
-            }
+            ++m_pass_state.path_tracing.scene_revision;
+        }
+        {
             static RHI_Buffer* last_bindless_lights_buffer = nullptr;
             RHI_Buffer* light_buffer                       = GetBuffer(Renderer_Buffer::LightParameters);
             if (initialize || light_buffer != last_bindless_lights_buffer)
@@ -6273,7 +6277,9 @@ namespace spartan
         Camera* camera = GetViewCamera();
         const Vector3 view_position = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
         const Vector3 view_forward = camera ? camera->GetEntity()->GetForward() : Vector3::Zero;
-        const float focal_pixels = camera ? abs(camera->GetProjectionMatrix().m11) * GetResolutionRender().y * 0.5f : 0.0f;
+        const float geometry_res_y = max(GetResolutionRender().y, GetResolutionOutput().y);
+        const float focal_pixels = camera ? abs(camera->GetProjectionMatrix().m11) * geometry_res_y * 0.5f : 0.0f;
+        atomic<uint32_t> any_expandable{ 0 };
         auto fill_plans = [&](uint32_t first, uint32_t last)
         {
             for (uint32_t p = first; p < last; p++)
@@ -6314,6 +6320,10 @@ namespace spartan
                 draw.max_render_distance_squared = plan.max_distance_sq;
                 const auto& sub_mesh = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex());
                 const bool has_cluster_lod = sub_mesh.parent_page != nullptr || !sub_mesh.clusters.empty();
+                if (has_cluster_lod || render->HasInstancing())
+                {
+                    any_expandable.store(1u, memory_order_relaxed);
+                }
                 if (!has_cluster_lod || SelectObjectParent(render, draw, camera, view_position, view_forward, focal_pixels))
                 {
                     if (!cluster_densities[p].empty()) cluster_densities[p].clear();
@@ -6363,64 +6373,67 @@ namespace spartan
         SP_PROFILE_CPU_END();
 
         SP_PROFILE_CPU_START("indirect_expand");
-        static vector<ExpandedCommitSlot> commit_slots;
-        static vector<uint32_t> active_expand_plans;
-        commit_slots.resize(plans.size());
-        active_expand_plans.clear();
-        for (size_t p = 0; p < plans.size(); ++p)
+        if (any_expandable.load(memory_order_relaxed) != 0u)
         {
-            const IndirectPlan& plan = draw_plans[plans[p]];
-            const ExpandedClusterPlan& expanded = expanded_plans[p];
-            if (!expanded.requests.empty())
+            static vector<ExpandedCommitSlot> commit_slots;
+            static vector<uint32_t> active_expand_plans;
+            commit_slots.resize(plans.size());
+            active_expand_plans.clear();
+            for (size_t p = 0; p < plans.size(); ++p)
             {
-                GeometryBuffer::MergePageRequests(expanded.requests);
-            }
-            if (expanded.levels.empty() && !plan.dc->render->HasInstancing())
-            {
-                commit_slots[p] = {};
-                continue;
-            }
-            PlanExpandedCommit(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
-                indirect_draw_capacity, expected_instances_worst_case, expected_survivors_worst_case,
-                expanded, commit_slots[p]);
-            if (commit_slots[p].commit_clusters || commit_slots[p].attach_proxy)
-            {
-                active_expand_plans.push_back(static_cast<uint32_t>(p));
-            }
-        }
-        if (m_cull_tasks.size() < m_cull_task_count)
-        {
-            m_cull_tasks.resize(m_cull_task_count);
-        }
-        const float diameter_pixels = GetTreeProxyCanopyPixels();
-        const uint32_t active_count = static_cast<uint32_t>(active_expand_plans.size());
-        if (active_count >= 2)
-        {
-            // Dynamic work-stealing across only plans with clusters or proxies so plain meshes pay zero overhead.
-            atomic<uint32_t> next_active{ 0 };
-            const uint32_t workers = min(active_count, max(ThreadPool::GetThreadCount(), 1u));
-            ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
-            {
-                while (true)
+                const IndirectPlan& plan = draw_plans[plans[p]];
+                const ExpandedClusterPlan& expanded = expanded_plans[p];
+                if (!expanded.requests.empty())
                 {
-                    const uint32_t idx = next_active.fetch_add(1, memory_order_relaxed);
-                    if (idx >= active_count)
-                    {
-                        break;
-                    }
-                    const uint32_t p         = active_expand_plans[idx];
-                    const IndirectPlan& plan = draw_plans[plans[p]];
-                    CommitPlanWithProxyAt(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
-                        expanded_plans[p], commit_slots[p], diameter_pixels);
+                    GeometryBuffer::MergePageRequests(expanded.requests);
                 }
-            }, workers);
-        }
-        else if (active_count == 1)
-        {
-            const uint32_t p         = active_expand_plans[0];
-            const IndirectPlan& plan = draw_plans[plans[p]];
-            CommitPlanWithProxyAt(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
-                expanded_plans[p], commit_slots[p], diameter_pixels);
+                if (expanded.levels.empty() && !plan.dc->render->HasInstancing())
+                {
+                    commit_slots[p] = {};
+                    continue;
+                }
+                PlanExpandedCommit(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
+                    indirect_draw_capacity, expected_instances_worst_case, expected_survivors_worst_case,
+                    expanded, commit_slots[p]);
+                if (commit_slots[p].commit_clusters || commit_slots[p].attach_proxy)
+                {
+                    active_expand_plans.push_back(static_cast<uint32_t>(p));
+                }
+            }
+            if (m_cull_tasks.size() < m_cull_task_count)
+            {
+                m_cull_tasks.resize(m_cull_task_count);
+            }
+            const float diameter_pixels = GetTreeProxyCanopyPixels();
+            const uint32_t active_count = static_cast<uint32_t>(active_expand_plans.size());
+            if (active_count >= 2)
+            {
+                // Dynamic work-stealing across only plans with clusters or proxies so plain meshes pay zero overhead.
+                atomic<uint32_t> next_active{ 0 };
+                const uint32_t workers = min(active_count, max(ThreadPool::GetThreadCount(), 1u));
+                ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
+                {
+                    while (true)
+                    {
+                        const uint32_t idx = next_active.fetch_add(1, memory_order_relaxed);
+                        if (idx >= active_count)
+                        {
+                            break;
+                        }
+                        const uint32_t p         = active_expand_plans[idx];
+                        const IndirectPlan& plan = draw_plans[plans[p]];
+                        CommitPlanWithProxyAt(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
+                            expanded_plans[p], commit_slots[p], diameter_pixels);
+                    }
+                }, workers);
+            }
+            else if (active_count == 1)
+            {
+                const uint32_t p         = active_expand_plans[0];
+                const IndirectPlan& plan = draw_plans[plans[p]];
+                CommitPlanWithProxyAt(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
+                    expanded_plans[p], commit_slots[p], diameter_pixels);
+            }
         }
         SP_PROFILE_CPU_END();
 
@@ -6633,10 +6646,13 @@ namespace spartan
     {
         uint64_t entity_id = 0;
         uint64_t transform_revision = 0;
+        uint32_t material_revision = 0;
         bool transform_traceable = false;
         bool valid = false;
         bool invalid_transform = false;
         bool instanced = false;
+        bool is_skinned = false;
+        MaterialOverride material_override;
         RHI_AccelerationStructureInstance instance = {};
         Sb_GeometryInfo geometry = {};
     };
@@ -7190,7 +7206,7 @@ namespace spartan
                             Entity* entity                = render->GetEntity();
                             Material* material            = render->GetMaterial();
                             const uint64_t device_address = material ? render->GetAccelerationStructureDeviceAddress() : 0;
-                            const bool eligible           = material && device_address && render->GetVertexBuffer() && render->GetIndexBuffer();
+                            const bool eligible           = material != nullptr && device_address != 0;
                             if (eligible != cache.valid)
                             {
                                 fallback_to_full.store(true, memory_order_relaxed);
@@ -7203,24 +7219,23 @@ namespace spartan
 
                             const uint64_t entity_id          = entity->GetObjectId();
                             const uint64_t transform_revision = entity->GetTransformRevision();
-                            const bool transform_changed      = cache.entity_id != entity_id || cache.transform_revision != transform_revision;
                             const uint32_t mat_index          = material->GetIndex();
+                            const uint32_t mat_revision       = material->GetRevision();
+                            const bool transform_changed      = cache.entity_id != entity_id || cache.transform_revision != transform_revision;
                             const bool blas_or_mat_changed    = cache.instance.device_address != device_address || cache.instance.instance_custom_index != mat_index;
+                            const bool uv_or_mat_rev_changed  = cache.material_revision != mat_revision ||
+                                memcmp(&cache.material_override, &render->GetMaterialOverride(), sizeof(MaterialOverride)) != 0;
                             const bool has_decals             = !render->GetDecals().empty() || cache.geometry.decal_count != 0;
-                            const bool is_skinned             = render->GetMesh()->IsSkinned();
-                            const bool uv_changed =
-                                cache.geometry.uv_tiling.x   != render->ResolveUvTilingX() ||
-                                cache.geometry.uv_tiling.y   != render->ResolveUvTilingY() ||
-                                cache.geometry.uv_offset.x   != render->ResolveUvOffsetX() ||
-                                cache.geometry.uv_offset.y   != render->ResolveUvOffsetY() ||
-                                cache.geometry.uv_invert.x   != render->ResolveUvInvertX() ||
-                                cache.geometry.uv_invert.y   != render->ResolveUvInvertY() ||
-                                cache.geometry.uv_rotation   != render->ResolveUvRotation() ||
-                                cache.geometry.uv_world_space != render->ResolveUvWorldSpace();
 
-                            if (!transform_changed && !blas_or_mat_changed && !has_decals && !is_skinned && !uv_changed)
+                            if (!transform_changed && !blas_or_mat_changed && !uv_or_mat_rev_changed && !has_decals && !cache.is_skinned)
                             {
                                 continue;
+                            }
+
+                            if (!render->GetVertexBuffer() || !render->GetIndexBuffer())
+                            {
+                                fallback_to_full.store(true, memory_order_relaxed);
+                                return;
                             }
 
                             const Matrix& m = entity->GetMatrix();
@@ -7246,6 +7261,9 @@ namespace spartan
                                 cache.transform_revision = transform_revision;
                                 build_tlas_instance(render, material, m, device_address, cache.instance, cache.geometry);
                             }
+                            cache.material_revision = mat_revision;
+                            cache.material_override = render->GetMaterialOverride();
+                            cache.is_skinned        = render->GetMesh()->IsSkinned();
                             fill_uv_draw_fields_from_render(cache.geometry, render);
                             cache.geometry.decal_offset = 0;
                             cache.geometry.decal_count  = 0;
@@ -7316,6 +7334,26 @@ namespace spartan
                                     static_cast<uint64_t>(min_slot) * sizeof(Sb_GeometryInfo),
                                     static_cast<uint64_t>(max_slot - min_slot + 1) * sizeof(Sb_GeometryInfo)
                                 );
+                            }
+                        }
+                        else if (dirty_geometry_slots.size() <= 128)
+                        {
+                            // default-heap storage buffer: coalesce contiguous dirty slots and upload only what changed
+                            // instead of staging the entire ~4 MB table every frame
+                            sort(dirty_geometry_slots.begin(), dirty_geometry_slots.end());
+                            size_t k = 0;
+                            while (k < dirty_geometry_slots.size())
+                            {
+                                const uint32_t run_start = dirty_geometry_slots[k];
+                                uint32_t run_end         = run_start;
+                                while (k + 1 < dirty_geometry_slots.size() && dirty_geometry_slots[k + 1] == run_end + 1)
+                                {
+                                    run_end = dirty_geometry_slots[++k];
+                                }
+                                const uint64_t byte_offset = static_cast<uint64_t>(run_start) * sizeof(Sb_GeometryInfo);
+                                const uint64_t byte_size   = static_cast<uint64_t>(run_end - run_start + 1) * sizeof(Sb_GeometryInfo);
+                                RHI_CommandList::UpdateBuffer(geometry_info_buffer, byte_offset, byte_size, &tlas_geometry_infos[run_start], false);
+                                ++k;
                             }
                         }
                         else
@@ -7399,6 +7437,9 @@ namespace spartan
                         cache.geometry.decal_count == 0)
                     {
                         fill_uv_draw_fields_from_render(cache.geometry, render);
+                        cache.material_revision = material->GetRevision();
+                        cache.material_override = render->GetMaterialOverride();
+                        cache.is_skinned        = false;
                         cache.valid = true;
                         continue;
                     }
@@ -7425,6 +7466,9 @@ namespace spartan
                         cache.transform_revision = transform_revision;
                         build_tlas_instance(render, material, m, device_address, cache.instance, cache.geometry);
                     }
+                    cache.material_revision = material->GetRevision();
+                    cache.material_override = render->GetMaterialOverride();
+                    cache.is_skinned        = render->GetMesh()->IsSkinned();
                     fill_uv_draw_fields_from_render(cache.geometry, render);
                     // decal ranges were staged by draw preparation earlier this frame and are only read here
                     cache.geometry.decal_offset = 0;
