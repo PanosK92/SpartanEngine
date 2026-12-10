@@ -62,62 +62,93 @@ FogTransport sample_fog_volume(float2 uv, float distance_camera)
     // The volume is unjittered; surfaces/particles use the jittered raster UV.
     // Align the two before filtering, otherwise depth edges swim every frame.
     uv -= buffer_frame.taa_jitter_current * float2(0.5f, -0.5f);
-    float3 ray = fog_view_direction(uv);
-    float y = get_camera_position().y + ray.y * distance_camera;
-    // The filter footprint grows with distance. A fixed world-height band
-    // leaves submerged neighbouring columns leaking into the sky at 32 km.
-    float interface_band = max(32.0f, 2.0f * distance_camera / float(fog_height));
-    float interface_blend = smoothstep(32.0f, fog_detail_far, distance_camera)
-        * (1.0f - smoothstep(interface_band, interface_band * 2.0f, abs(y - buffer_frame.ocean_sea_level)));
-    if (buffer_frame.ocean_enabled < 0.5f || interface_blend <= 0.0f)
+    if (buffer_frame.ocean_enabled < 0.5f)
         return sample_fog_ray(uv, distance_camera);
 
-    // Reconstruct transport before filtering it. Mixing interface fractions
-    // before exponentiation invents absorbing water above the surface. Sample
-    // adjacent columns on the same horizontal plane to preserve that boundary.
+    float3 ray = fog_view_direction(uv);
+    float cam_y = get_camera_position().y;
+    float sea_level = buffer_frame.ocean_sea_level;
+    float y = cam_y + ray.y * distance_camera;
+
+    // Only engage the ocean-interface filter when at least one tap in the 2x2 froxel
+    // footprint actually crosses sea level within [0, distance_camera]. Dry-land rays
+    // above sea level must use continuous trilinear filtering with zero horizon seam.
     float2 pixel = uv * float2(fog_width, fog_height) - 0.5f;
     float2 base = floor(pixel);
     float2 blend = frac(pixel);
-    FogTransport result = (FogTransport)0;
-    float weight_sum = 0.0f;
-    // At the horizon, use columns on the same side of the horizontal ray.
-    // Crossing it would sample water for an air ray (or vice versa).
-    float ray_y = abs(ray.y) > 1e-5f ? ray.y
-        : (get_camera_position().y >= buffer_frame.ocean_sea_level ? 1e-5f : -1e-5f);
+    const float wave_margin = 4.0f;
+    bool pixel_in_water = y < sea_level;
+    bool cam_in_water = cam_y < sea_level;
+
+    float tap_y_arr[4];
+    float2 tap_uv_arr[4];
+    bool tap_crosses_sea[4];
+    bool any_crosses_sea = false;
+    bool all_same_medium = true;
     [unroll] for (uint tap = 0u; tap < 4u; tap++)
     {
         float2 offset = float2(tap & 1u, tap >> 1u);
         float2 tap_uv = (clamp(base + offset, 0.0f, float2(fog_width - 1u, fog_height - 1u)) + 0.5f)
             / float2(fog_width, fog_height);
         float tap_y = fog_view_direction(tap_uv).y;
-        if (tap_y * ray_y <= 0.0f) continue;
-        float distance_tap = min(fog_far, distance_camera * ray_y / tap_y);
-        FogTransport value = sample_fog_ray(tap_uv, distance_tap);
-        // Matching height changes path length. Rescale optical depth so a
-        // grazing 32 km ray retains its haze instead of borrowing a clear 1 km
-        // column. The scattering ratio has a finite optically-thin limit.
-        float scale = distance_camera / max(distance_tap, 1e-5f);
-        float3 scaled_t = pow(max(value.transmittance, 1e-20f), scale);
-        value.scattering *= float3(
-            fog_rescale_scattering(value.transmittance.r, scale),
-            fog_rescale_scattering(value.transmittance.g, scale),
-            fog_rescale_scattering(value.transmittance.b, scale));
-        value.transmittance = scaled_t;
+        float tap_end_y = cam_y + tap_y * distance_camera;
+        bool crosses = cam_in_water
+            ? (max(cam_y, tap_end_y) >= sea_level - wave_margin)
+            : (min(cam_y, tap_end_y) <= sea_level + wave_margin);
+        tap_uv_arr[tap] = tap_uv;
+        tap_y_arr[tap] = tap_y;
+        tap_crosses_sea[tap] = crosses;
+        any_crosses_sea = any_crosses_sea || crosses;
+        if ((tap_end_y < sea_level) != pixel_in_water)
+            all_same_medium = false;
+    }
+
+    if (!any_crosses_sea || (all_same_medium && !pixel_in_water))
+        return sample_fog_ray(uv, distance_camera);
+
+    // Reconstruct transport before filtering it across the actual sea-level interface
+    // so water columns never bleed into air rays (or vice versa), without dividing by
+    // near-zero ray.y at the geometric horizon.
+    FogTransport result = (FogTransport)0;
+    float weight_sum = 0.0f;
+    [unroll] for (uint tap = 0u; tap < 4u; tap++)
+    {
+        float2 offset = float2(tap & 1u, tap >> 1u);
+        float tap_y = tap_y_arr[tap];
+        float tap_end_y = cam_y + tap_y * distance_camera;
+        bool tap_in_water = tap_end_y < sea_level;
+        if (tap_in_water != pixel_in_water)
+            continue;
+
+        // Keep air taps at the true camera distance; for water taps crossing sea level,
+        // clamp any height-matching rescaling so grazing rays never collapse distance_tap to ~0.
+        float distance_tap = distance_camera;
+        if (pixel_in_water && !cam_in_water && tap_y < -1e-4f && ray.y < -1e-4f)
+        {
+            float ratio = clamp(ray.y / tap_y, 0.35f, 2.5f);
+            distance_tap = min(fog_far, distance_camera * ratio);
+        }
+        FogTransport value = sample_fog_ray(tap_uv_arr[tap], distance_tap);
+        if (abs(distance_tap - distance_camera) > 1e-3f)
+        {
+            float scale = distance_camera / max(distance_tap, 1e-5f);
+            float3 scaled_t = pow(max(value.transmittance, 1e-20f), scale);
+            value.scattering *= float3(
+                fog_rescale_scattering(value.transmittance.r, scale),
+                fog_rescale_scattering(value.transmittance.g, scale),
+                fog_rescale_scattering(value.transmittance.b, scale));
+            value.transmittance = scaled_t;
+        }
         float weight = (offset.x > 0.5f ? blend.x : 1.0f - blend.x)
             * (offset.y > 0.5f ? blend.y : 1.0f - blend.y);
         result.scattering += value.scattering * weight;
         result.transmittance += value.transmittance * weight;
         weight_sum += weight;
     }
-    if (weight_sum <= 1e-6f) return sample_fog_ray(uv, distance_camera);
+    if (weight_sum <= 1e-6f)
+        return sample_fog_ray(uv, distance_camera);
     result.scattering /= weight_sum;
     result.transmittance /= weight_sum;
-    if (interface_blend < 1.0f)
-    {
-        FogTransport ordinary = sample_fog_ray(uv, distance_camera);
-        result.scattering = lerp(ordinary.scattering, result.scattering, interface_blend);
-        result.transmittance = lerp(ordinary.transmittance, result.transmittance, interface_blend);
-    }
     return result;
 }
 

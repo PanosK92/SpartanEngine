@@ -337,7 +337,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 cache_direct;
     float3 cached = radiance_cache_lookup_filtered(position, normal, 0.0f, cache_confidence, cache_openness, cache_direct);
 
-    cached_share       = cache_confidence >= 1.0f ? cached_share : 0.0f;
+    cached_share      *= cache_confidence;
     bool shade_hit     = cached_share < 1.0f;
 
     // analytic lights: directional and unshadowed lights are exact, and the top 6 strongest shadowed local

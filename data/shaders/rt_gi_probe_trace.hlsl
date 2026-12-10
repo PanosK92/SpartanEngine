@@ -118,7 +118,8 @@ float4 rt_gi_trace_single_ray(
                 {
                     incoming = ray_surface_shade_secondary_gi(far_end, -bounce_dir, tex, mip_count, ray_seed_px + float2(31.0f, 47.0f), light_count);
                 }
-                incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 3.0f, 6.0f);
+                float  bc_pw   = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+                incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, bc_pw * 12.0f), min(6.0f, bc_pw * 24.0f));
                 radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
             }
             else
@@ -127,16 +128,24 @@ float4 rt_gi_trace_single_ray(
             }
         }
 
-        // compress extreme tiny-filament emissives and high-energy glints without crushing physical area lights
+        // compress tiny-filament emissives tightly while preserving full physical energy for sunlit exterior windows and diffuse bounces
+        float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+        float em_knee     = min(10.0f, paper_white * 6.0f);
+        float em_shoulder = min(20.0f, paper_white * 10.0f);
+        float rg_knee     = min(8.0f,  paper_white * 20.0f);
+        float rg_shoulder = min(16.0f, paper_white * 40.0f);
         radiance = has_emission
-            ? rt_gi_compress_radiance(max(radiance, 0.0f), 10.0f, 20.0f)
-            : rt_gi_compress_radiance(max(radiance, 0.0f), 8.0f, 16.0f);
+            ? rt_gi_compress_radiance(max(radiance, 0.0f), em_knee, em_shoulder)
+            : rt_gi_compress_radiance(max(radiance, 0.0f), rg_knee, rg_shoulder);
     }
 
-    // also bound unoccluded sky-miss rays so indoor probes peeking through narrow doorway/window slits cannot explode
+    // also bound extreme unoccluded sun-disc sky-miss spikes without dimming normal daylight entering windows
     if (!hit.hit)
     {
-        radiance = rt_gi_compress_radiance(max(radiance, 0.0f), 8.0f, 16.0f);
+        float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+        float sky_knee    = min(8.0f,  paper_white * 32.0f);
+        float sky_sh      = min(16.0f, paper_white * 64.0f);
+        radiance          = rt_gi_compress_radiance(max(radiance, 0.0f), sky_knee, sky_sh);
     }
 
     return float4(radiance, hit_dist);
@@ -528,12 +537,13 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         {
             float3 prev_rad       = prev_rad_sum / prev_wsum;
             float  prev_dist      = prev_dist_sum / prev_wsum;
-            // soft-compress single-frame stray sky/emitter spikes relative to converged history on both
-            // stationary and moving cameras so indoor probes peeking through narrow gaps never pop into orbs
+            // soft-compress single-frame stray sky/emitter spikes relative to converged history in exposure-aware units
+            // so indoor probes peeking through narrow gaps or hitting LED filaments never pop into glowing clouds
+            float  paper_white    = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
             float  prev_luma      = luminance(prev_rad);
             float  spike_cap      = used_lock
-                ? max(prev_luma * 3.0f + 0.5f, 1.0f)
-                : max(prev_luma * 4.0f + 0.75f, 1.5f);
+                ? max(prev_luma * 2.2f + paper_white * 0.15f, paper_white * 0.25f)
+                : max(prev_luma * 3.0f + paper_white * 0.25f, paper_white * 0.40f);
             final_rad             = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
             float  history_weight = used_lock ? 0.97f : (0.86f * saturate(prev_wsum * 2.0f));
             // on unlocked probes, gently accelerate convergence on large near-distance shifts without flushing to 0
@@ -552,6 +562,13 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // hijack final_dist to 100m and isolate the probe from its spatial neighbors in rt_gi_probe_filter
             final_rad  = lerp(final_rad, prev_rad, history_weight);
             final_dist = lerp(final_dist, prev_dist, history_weight);
+        }
+        else
+        {
+            // freshly allocated / disoccluded probe with zero temporal history: bound raw 1-ray spikes on frame 0
+            // so thin-geometry adaptive probes popping under TAA jitter never inject 40x single-ray blobs
+            float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+            final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), min(4.0f, paper_white * 5.0f), min(8.0f, paper_white * 8.0f));
         }
     }
 

@@ -242,13 +242,14 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             }
         }
 
-        // smooth continuous firefly attenuation on pass 0 (no binary threshold popping)
+        // smooth continuous firefly attenuation on pass 0 in exposure-aware paper-white units (no binary threshold popping)
         if (phase == 0u && sample_count >= 4u && (w_sum - max1_w) > 0.5f)
         {
-            float  rem_w    = w_sum - max1_w;
-            float3 rem_avg  = (rad_sum - max1_rad * max1_w) / rem_w;
-            float  rem_luma = luminance(rem_avg);
-            float  trim     = smoothstep(rem_luma * 2.0f + 0.25f, rem_luma * 3.5f + 0.50f, max1_luma);
+            float  paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+            float  rem_w       = w_sum - max1_w;
+            float3 rem_avg     = (rad_sum - max1_rad * max1_w) / rem_w;
+            float  rem_luma    = luminance(rem_avg);
+            float  trim        = smoothstep(rem_luma * 2.0f + paper_white * 0.15f, rem_luma * 3.5f + paper_white * 0.40f, max1_luma);
             if (trim > 0.0f)
             {
                 float drop = max1_w * trim;
@@ -292,9 +293,12 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             n_cnt      += 1.0f;
         }
     }
-    float  ang_mean   = n_luma_sum / max(n_cnt, 1.0f);
-    float  ang_cap    = max(ang_mean * 4.5f + 1.5f, 6.0f);
-    float3 clamped_r  = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
+    float  paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+    float  ang_mean    = n_luma_sum / max(n_cnt, 1.0f);
+    // neighbor-relative angular cap: multi-cell windows have high ang_mean and pass at full daylight energy,
+    // while isolated 1-cell bulb/LED/1-over-r2 spikes surrounded by dark walls are suppressed cleanly
+    float  ang_cap     = min(6.0f, max(ang_mean * 3.5f + paper_white * 0.30f, paper_white * 0.90f));
+    float3 clamped_r   = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
 
     GroupMemoryBarrierWithGroupSync();
 

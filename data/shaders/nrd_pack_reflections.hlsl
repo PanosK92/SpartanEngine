@@ -48,17 +48,18 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
         return 0.0f;
     }
 
-    float4 reflection    = tex[source];
-    float3 radiance      = max(reflection.rgb, 0.0f);
-    float  hit_dist      = max(reflection.a, 0.0f);
-    float  nrd_roughness = get_nrd_roughness(uv);
-    float  norm_hit_dist = REBLUR_FrontEnd_GetNormHitDist(hit_dist, view_z, k_reblur_hit_dist_params, nrd_roughness);
+    float4 reflection       = tex[source];
+    float3 radiance         = max(reflection.rgb, 0.0f);
+    float  hit_dist         = max(reflection.a, 0.0f);
+    float  source_coat;
+    float  source_roughness = get_rt_reflection_roughness(uv, source_coat);
+    float  nrd_roughness    = sqrt(ggx_alpha_from_roughness(source_roughness));
+    float  norm_hit_dist    = REBLUR_FrontEnd_GetNormHitDist(hit_dist, view_z, k_reblur_hit_dist_params, nrd_roughness);
 
-    // Depth- and geometric-normal-aware 3x3 trimmed neighborhood firefly suppressor & hit-distance stabilizer for glossy/rough lobes.
-    // Using the geometric face normal instead of the perturbed bump normal ensures brushed metals and carbon weave share neighbors
-    // cleanly while keeping flat mirrors (<= 0.04) 100% crisp and untouched.
-    float rough_t = smoothstep(0.04f, 0.28f, nrd_roughness);
-    if (rough_t > 0.0f)
+    // Depth- and geometric-normal-aware 3x3 trimmed neighborhood firefly suppressor & hit-distance stabilizer.
+    // Thresholds are scaled in exposure-aware paper-white units so dim indoor rooms get the same outlier protection as outdoors,
+    // while multi-pixel mirror reflections stay crisp because their neighbors share the same high radiance.
+    float rough_t = smoothstep(0.04f, 0.35f, source_roughness);
     {
         float3 normal_ws   = get_normal(uv);
         float3 geo_center  = get_geometric_normal(uv);
@@ -115,7 +116,7 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
                     n_n = normalize(geo_n);
                 }
             }
-            if (dot(n_n, ref_normal) < lerp(0.80f, 0.45f, rough_t))
+            if (dot(n_n, ref_normal) < lerp(0.88f, 0.45f, rough_t))
             {
                 continue;
             }
@@ -141,19 +142,34 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             valid_count += 1.0f;
         }
 
-        if (valid_count >= 2.0f)
+        if (valid_count >= 1.0f)
         {
-            bool  trim2        = valid_count >= 5.0f;
-            float trimmed_mean = (luma_sum - luma_max1 - (trim2 ? luma_max2 : 0.0f)) / max(valid_count - (trim2 ? 2.0f : 1.0f), 1.0f);
-            float luma_cap     = max(trimmed_mean * lerp(2.8f, 1.35f, rough_t) + lerp(0.05f, 0.01f, rough_t), 0.015f);
-            float cur_luma     = luminance(radiance);
+            float trimmed_mean;
+            if (valid_count >= 5.0f)
+            {
+                trimmed_mean = (luma_sum - luma_max1 - luma_max2) / (valid_count - 2.0f);
+            }
+            else if (valid_count >= 2.0f)
+            {
+                trimmed_mean = (luma_sum - luma_max1) / (valid_count - 1.0f);
+            }
+            else
+            {
+                trimmed_mean = luma_sum;
+            }
+            float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+            float luma_cap    = trimmed_mean * lerp(3.5f, 1.20f, rough_t) + paper_white * lerp(0.12f, 0.008f, rough_t);
+            float cur_luma    = luminance(radiance);
             if (cur_luma > luma_cap && cur_luma > 1e-6f)
             {
                 float excess   = cur_luma - luma_cap;
-                float new_luma = luma_cap + excess / (1.0f + excess / max(luma_cap * 0.35f, 1e-4f));
+                float new_luma = luma_cap + excess / (1.0f + excess / max(luma_cap * lerp(0.25f, 0.12f, rough_t), 1e-6f));
                 radiance      *= new_luma / cur_luma;
             }
-            norm_hit_dist = lerp(norm_hit_dist, hit_sum / valid_count, rough_t * 0.85f);
+            if (rough_t > 0.0f)
+            {
+                norm_hit_dist = lerp(norm_hit_dist, hit_sum / valid_count, rough_t * 0.85f);
+            }
         }
         // prevent ultra-close self-reflection hits on brushed/curved metals from collapsing NRD's blur radius to 1 px
         norm_hit_dist = max(norm_hit_dist, rough_t * 0.12f);

@@ -295,28 +295,29 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  prev_age = hist_age / hist_wsum;
 
         // detect genuine lighting transitions (e.g. moving car shadow sweeping across static asphalt) without
-        // letting 4-ray indoor contact-AO variance constantly flush history on dark stationary garage walls/cars
+        // letting indoor contact-AO or single-probe emitter variance constantly flush history on stationary surfaces
+        float paper_white  = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
         float prev_luma    = luminance(prev_rgb);
         float cur_luma     = luminance(cur_smoothed);
-        float rel_change   = abs(prev_luma - cur_luma) / max(max(prev_luma, cur_luma), 0.10f);
+        float rel_change   = abs(prev_luma - cur_luma) / max(max(prev_luma, cur_luma), paper_white * 0.08f);
         float motion_t     = saturate((vel_px - 2.0f) / 12.0f);
         float is_static_px = (1.0f - motion_t) * (1.0f - dyn_blend);
-        float react_lo     = lerp(0.14f, 0.40f, is_static_px);
-        float react_hi     = lerp(0.40f, 0.80f, is_static_px);
+        float react_lo     = lerp(0.14f, 0.55f, is_static_px);
+        float react_hi     = lerp(0.40f, 1.05f, is_static_px);
         float shadow_react = smoothstep(react_lo, react_hi, rel_change) * saturate((stat_count - 3.0f) * 0.35f);
 
         // prefilter fresh disocclusions, moving objects, fast-scrolling surfaces, and active shadow transitions
         float  prefilter_w  = max(saturate(1.0f - (prev_age - 1.0f) / 6.0f), max(max(dyn_blend * 0.80f, shadow_react * 0.85f), motion_t * 0.65f));
         float3 cur_sample   = lerp(current_raw.rgb, cur_smoothed, prefilter_w);
-        float3 tight_bound  = max(sigma * 1.6f, mean * 0.18f + 0.03f);
-        float3 loose_bound  = max(sigma * 2.5f, mean * 0.35f + 0.05f);
+        float3 tight_bound  = max(sigma * 1.6f, mean * 0.18f + paper_white * 0.025f);
+        float3 loose_bound  = max(sigma * 2.5f, mean * 0.35f + paper_white * 0.045f);
         float3 dyn_bound    = lerp(loose_bound, tight_bound, shadow_react);
         float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
-        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dyn_blend, shadow_react * (1.0f - 0.65f * is_static_px)));
+        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dyn_blend, shadow_react * (1.0f - 0.80f * is_static_px)));
 
         float static_max_age = lerp(k_max_history_frames, 8.0f, motion_t);
         float static_alpha   = lerp(0.018f, 0.20f, motion_t);
-        float responsive     = max(dyn_blend, shadow_react * lerp(1.0f, 0.35f, is_static_px));
+        float responsive     = max(dyn_blend, shadow_react * lerp(1.0f, 0.15f, is_static_px));
         float max_age        = lerp(static_max_age, 4.0f, responsive);
         history_len          = min(prev_age + 1.0f, max_age);
         float alpha          = max(rcp(history_len), lerp(static_alpha, 0.45f, responsive));

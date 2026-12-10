@@ -291,7 +291,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         rt_gi_build_basis(guide_n, ref_t, ref_b);
 
         float2 bn_px        = noise_blue2(float2(thread_id.xy), false);
-        float2 r2_seq       = rt_gi_r2(buffer_frame.frame & 31u);
+        // short 4-frame periodic R2 sequence eliminates 10-28 frame low-frequency temporal crawling on corrugated/detailed surfaces
+        float2 r2_seq       = rt_gi_r2(buffer_frame.frame & 3u);
         float2 base_u       = frac(bn_px + r2_seq);
         float3 to_cam       = normalize(get_camera_position() - pos);
         float  origin_bias  = max(0.012f, max(cam_dist * 0.003f, rt_lod_shadow_offset(cam_dist) * 1.25f));
@@ -299,13 +300,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
         static const float k_contact_radius = 1.6f;
         const uint ray_count = cam_dist < 18.0f ? 2u : 1u;
-        const uint frame_off = ray_count == 2u ? ((buffer_frame.frame & 1u) * 2u) : (buffer_frame.frame & 3u);
+        const uint frame_bit = buffer_frame.frame & 1u;
+        const uint frame_off = buffer_frame.frame & 3u;
         float occ_sum = 0.0f;
 
         for (uint ray_i = 0u; ray_i < ray_count; ray_i++)
         {
-            // 2x2 stratified cosine-weighted hemisphere, temporally rotating quadrants across frames
-            uint   strat_i = (ray_i + frame_off) & 3u;
+            // antithetic diagonal Latin-hypercube pairing ((0,3) on even frames, (1,2) on odd frames) so every frame
+            // spans both inner/outer elevation and opposite azimuth halves, slashing per-frame contact-AO variance
+            uint   strat_i = (ray_count == 2u)
+                ? (ray_i == 0u ? frame_bit : (3u - frame_bit))
+                : ((ray_i + frame_off) & 3u);
             float2 cell_o  = float2(float(strat_i & 1u), float(strat_i >> 1u));
             float2 xi      = (cell_o + frac(base_u + rt_gi_r2(strat_i + 1u))) * 0.5f;
             float  r_disk  = sqrt(saturate(xi.x));

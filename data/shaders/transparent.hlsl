@@ -485,9 +485,9 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
     float  horizon      = saturate(1.0f + dot(reflect_dir, face_normal));
     float3 reflection   = tex5.SampleLevel(samplers[sampler_trilinear_clamp], direction_sphere_uv(reflect_dir), mip_level).rgb * (horizon * horizon);
 
-    // precompute glass Fresnel before inline RT reflections so near-normal clear panes (F ~ 4%) skip tracing invisible reflections
-    float3 F_glass           = 0.0f;
-    float  rt_fresnel_weight = 1.0f;
+    // precompute glass Fresnel; never skip RT reflections at near-normal angles because inside a dim room
+    // even F ~ 4-8% of the raw outdoor skysphere clips to solid white under indoor auto-exposure
+    float3 F_glass = 0.0f;
     if (is_glass)
     {
         float3 F = F_Schlick(surface.F0, get_f90(), n_dot_v);
@@ -497,12 +497,22 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             // infinite internal reflection series for a parallel dielectric slab
             F_glass = 2.0f * F_glass / (1.0f + F_glass);
         }
-        float max_fresnel = max(F_glass.r, max(F_glass.g, F_glass.b));
-        rt_fresnel_weight = smoothstep(0.10f, 0.20f, max_fresnel);
     }
 
+    float surf_sky_openness = 1.0f;
 #ifdef RAY_TRACING_ENABLED
-    if (is_front_face && pass_bool(pass_transparent::ray_traced_reflections) && surface.roughness < 0.25f && distance < 12.0f && rt_fresnel_weight > 0.0f)
+    if (pass_bool(pass_transparent::ray_traced_reflections))
+    {
+        float  surf_conf;
+        float  surf_open;
+        float3 surf_direct;
+        radiance_cache_lookup_filtered(surface.position, surface.normal, 0.0f, surf_conf, surf_open, surf_direct);
+        surf_sky_openness = lerp(1.0f, surf_open, saturate(surf_conf * 4.0f));
+        // prevent raw outdoor skybox fallback from blowing out rough or distant indoor glass
+        reflection *= surf_sky_openness;
+    }
+
+    if (pass_bool(pass_transparent::ray_traced_reflections) && surface.roughness < 0.35f && distance < 40.0f)
     {
         float3 mirror_dir = reflect(-view_dir, surface.normal);
         if (dot(mirror_dir, face_normal) <= 0.0f)
@@ -522,11 +532,12 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         refl_ray.Origin    = position_world + face_normal * normal_offset + mirror_dir * base_offset * grazing * 2.0f;
         refl_ray.Direction = mirror_dir;
         refl_ray.TMin      = 0.001f;
-        refl_ray.TMax      = 12.0f;
+        refl_ray.TMax      = 40.0f;
 
-        // trace against all opaque solids (0x01 + 0x08 no-shadow + 0x10 hidden-primary) with FORCE_OPAQUE
+        // trace against all opaque solids (0x01 + 0x08 no-shadow + 0x10 hidden-primary) with FORCE_OPAQUE;
+        // do not cull backfaces so single-sided interior ceilings/roofs still occlude the outdoor sky
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> refl_query;
-        refl_query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x19, refl_ray);
+        refl_query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x19, refl_ray);
         refl_query.Proceed();
 
         RaySurface hit = (RaySurface)0;
@@ -536,7 +547,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             hit = ray_surface_reconstruct(refl_query.CommittedRayT(), refl_query.CommittedInstanceIndex(), refl_query.CommittedPrimitiveIndex(), float3(1.0f - b.x - b.y, b.x, b.y), refl_ray, cone);
         }
 
-        // shade glass reflection hits from the world radiance cache + analytic sun without nested inline shadow/sky rays inside this forward pixel shader
+        // shade glass reflection hits using the world radiance cache, with shadow/sky occlusion only when a hit cell is uncached
         float3 traced = tex5.SampleLevel(samplers[sampler_trilinear_clamp], direction_sphere_uv(mirror_dir), mip_level).rgb;
         if (hit.hit)
         {
@@ -551,20 +562,21 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             if (any(diffuse > 0.0f))
             {
                 float3 direct = cell_direct;
-                if (confidence < 0.85f && pass_uint(pass_transparent::light_count) > 0u && (light_parameters[0].flags & 1u) != 0u)
+                if (confidence < 0.25f && pass_uint(pass_transparent::light_count) > 0u && (light_parameters[0].flags & 1u) != 0u)
                 {
                     float3 sun_irrad = ray_light_irradiance(0u, hit.position, hit.normal);
                     if (any(sun_irrad > 0.0f))
                     {
-                        float cloud_vis = cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), hit.position, normalize(-light_parameters[0].direction), camera_position);
-                        direct          = lerp(sun_irrad * cloud_vis * INV_PI, cell_direct, confidence);
+                        float sun_vis = ray_trace_shadow_deterministic(light_parameters[0], hit.position, hit.normal);
+                        direct        = lerp(sun_irrad * sun_vis * INV_PI, cell_direct, saturate(confidence * 4.0f));
                     }
                 }
                 radiance += diffuse * direct;
             }
 
-            float3 open_sky = ray_sky_ambient(tex5, mip_count, hit.normal) * lerp(1.0f, cell_openness, confidence);
-            radiance       += diffuse * lerp(open_sky, cached, confidence);
+            float hit_open  = confidence > 0.05f ? cell_openness : ray_trace_sky_visibility(hit.position, hit.normal, hit.normal);
+            float3 open_sky = ray_sky_ambient(tex5, mip_count, hit.normal) * hit_open;
+            radiance       += diffuse * lerp(open_sky, cached, saturate(confidence * 4.0f));
 
             float  hit_ndv   = max(saturate(dot(hit.normal, -mirror_dir)), 0.04f);
             float3 hit_F0    = lerp(0.04f, hit.albedo, hit.metallic);
@@ -586,7 +598,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             traced *= glass_refl_cap / traced_luma;
         }
 
-        float rt_weight = (1.0f - smoothstep(0.15f, 0.25f, surface.roughness)) * (1.0f - smoothstep(8.0f, 12.0f, distance)) * rt_fresnel_weight;
+        float rt_weight = (1.0f - smoothstep(0.20f, 0.35f, surface.roughness)) * (1.0f - smoothstep(28.0f, 40.0f, distance));
         reflection      = lerp(reflection, traced, rt_weight);
     }
 #endif
@@ -681,7 +693,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
 
         float3 sky_sh[9];
         sh_load_l2(tex_transparent_sky_sh, sky_sh);
-        float3 ibl_diffuse = sh_irradiance_l2(surface.normal, sky_sh, max(surface.occlusion, 0.1f)) * INV_PI * diffuse_energy;
+        float3 ibl_diffuse = sh_irradiance_l2(surface.normal, sky_sh, max(surface.occlusion, 0.1f)) * INV_PI * diffuse_energy * surf_sky_openness;
 
         surface_radiance = ((direct_diffuse + ibl_diffuse) * surface.albedo + direct_specular + reflection * spec_energy + surface.emissive) * surface.alpha;
         transmittance    = (1.0f - surface.alpha).xxx;
