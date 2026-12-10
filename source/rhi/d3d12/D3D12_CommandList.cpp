@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../RHI_SyncPrimitive.h"
 #include "../RHI_AccelerationStructure.h"
 #include "../../profiling/Profiler.h"
+#include "../../core/ThreadPool.h"
 #include "../../error_handling/Breadcrumbs.h"
 #include "../../xr/Xr.h"
 #include "D3D12_Internal.h"
@@ -3734,7 +3735,7 @@ namespace spartan
             RHI_Device::StagingBufferRelease(staging_ptr);
             return;
         }
-        memcpy(mapped, data, static_cast<size_t>(size));
+        ThreadPool::ParallelCopy(mapped, data, static_cast<size_t>(size));
         staging->Unmap(0, nullptr);
 
         ID3D12GraphicsCommandList* cmd_list = static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource);

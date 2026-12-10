@@ -67,6 +67,7 @@ namespace spartan
         bool IsDirty() const { return m_dirty; }
         bool GenerateMesh();
         void PrepareGeometry() override { if (m_dirty) GenerateMesh(); }
+        static void PrewarmBatch(const std::vector<Text3D*>& items);
         void ClearMesh();
 
     private:

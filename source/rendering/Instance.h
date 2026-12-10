@@ -29,6 +29,7 @@ namespace spartan
         float scale_y;
         float scale_z;
 
+        math::Quaternion GetRotation() const;
         math::Matrix GetMatrix() const;
         void SetMatrix(const math::Matrix& matrix);
 

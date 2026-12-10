@@ -2446,7 +2446,7 @@ namespace spartan
         m_mesh_pending->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessPreserveTerrainEdges), true);
         m_mesh_pending->ReserveSubMeshes(count);
         // Stable append order keeps the prepared mesh identical across worker scheduling.
-        for (uint32_t i = 0; i < count; ++i) m_mesh_pending->AppendPrepared(*tiles[i], i);
+        m_mesh_pending->AppendPreparedBatch(tiles);
         SP_LOG_INFO("Terrain tile bake: %u hits, %u misses (missing/stale/invalid), %.2f ms",
             hits.load(), count - hits.load(), timer.GetElapsedTimeMs());
     }
@@ -5836,15 +5836,30 @@ namespace spartan
         DetachTileMeshes();
 
         ResourceCache::Remove(m_mesh);
-        m_mesh = make_shared<Mesh>();
-        m_mesh->SetObjectName("terrain_mesh");
-        m_mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);
-        m_mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessPreserveTerrainEdges), true);
+        m_mesh.reset();
+        if (!preview)
+        {
+            // Reuse the terrain_tiles disk cache so flat/sculpted terrains avoid recooking LODs and meshlets every load
+            BuildCpuMesh();
+            if (m_mesh_pending)
+            {
+                m_mesh = m_mesh_pending;
+                m_mesh_pending.reset();
+                m_mesh->CreateGpuBuffers();
+            }
+        }
+        if (!m_mesh)
+        {
+            m_mesh = make_shared<Mesh>();
+            m_mesh->SetObjectName("terrain_mesh");
+            m_mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);
+            m_mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessPreserveTerrainEdges), true);
 
-        // a committed rebuild gets the same lod chain generate builds, otherwise the terrain draws
-        // at full density everywhere until the next regenerate, previews stay cheap
-        BuildTileMesh(*m_mesh, !preview);
-        m_mesh->CreateGpuBuffers();
+            // a committed rebuild gets the same lod chain generate builds, otherwise the terrain draws
+            // at full density everywhere until the next regenerate, previews stay cheap
+            BuildTileMesh(*m_mesh, !preview);
+            m_mesh->CreateGpuBuffers();
+        }
 
         if (reuse_tiles)
         {

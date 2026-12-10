@@ -125,9 +125,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
         if (w > 0.04f)
         {
-            float3 c = tex[uint2(np)].rgb;
-            smooth_sum += c * w;
-            smooth_w   += w;
+            float3 c      = tex[uint2(np)].rgb;
+            float  c_luma = luminance(current_raw.rgb);
+            float  w_luma = exp2(-length(c - current_raw.rgb) * rcp(max(c_luma * 0.85f + 0.03f, 0.03f)));
+            float  w_eff  = w * w_luma;
+            smooth_sum += c * w_eff;
+            smooth_w   += w_eff;
             m1         += c;
             m2         += c * c;
             stat_count += 1.0f;
@@ -297,15 +300,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  prev_age = hist_age / hist_wsum;
 
         // exact lumen rule: zero neighborhood clamping on static geometry (prevents pumping/flicker),
-        // apply neighborhood clamping and fast update only on dynamic moving objects (dyn_blend)
-        float3 cur_sample   = lerp(cur_smoothed, current_raw.rgb, dyn_blend);
+        // seed fresh disocclusions with the bilateral prefilter and accumulate raw sharp samples once settled so contact shadows stay crisp
+        float  prefilter_w  = saturate(1.0f - (prev_age - 1.0f) / 4.0f);
+        float3 static_cur   = lerp(current_raw.rgb, cur_smoothed, prefilter_w);
+        float3 cur_sample   = lerp(static_cur, current_raw.rgb, dyn_blend);
         float3 dyn_bound    = max(sigma * 3.0f, mean * 0.60f + 0.08f);
         float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
         float3 clamped_prev = lerp(prev_rgb, dyn_clamped, dyn_blend);
 
         float max_age = lerp(k_max_history_frames, 16.0f, dyn_blend);
         history_len   = min(prev_age + 1.0f, max_age);
-        float alpha   = max(rcp(history_len), lerp(0.020f, 0.16f, dyn_blend));
+        float alpha   = max(rcp(history_len), lerp(0.025f, 0.16f, dyn_blend));
 
         result = lerp(clamped_prev, cur_sample, alpha);
     }

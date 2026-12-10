@@ -122,6 +122,8 @@ namespace spartan
         static void ShiftOrigin(const math::Vector3& shift);
         static void PrefetchTerrainHeightfields(const class Terrain* terrain);
         static void ClearPrefetchedHeightfields();
+        static void PrewarmMeshes(const std::vector<Physics*>& bodies);
+        static void ClearSharedCollisionMeshes();
 
         // mass
         constexpr static inline float mass_from_volume = FLT_MAX;
@@ -305,6 +307,7 @@ namespace spartan
         void Create();
         bool CreateController();
         bool CreateConvexCompound();
+        void* BuildCollisionMesh(bool& out_is_convex);
         bool CreateShapes();
         void CreateBodies();
         void RebuildInstanceActors();
@@ -353,6 +356,8 @@ namespace spartan
         void* m_material                 = nullptr;
         void* m_mesh                     = nullptr;
         void* m_precooked_convex_mesh    = nullptr;
+        void* m_precooked_mesh           = nullptr;
+        bool  m_precooked_mesh_is_convex = false;
         std::vector<void*> m_actors      = { nullptr };
         std::vector<bool> m_actors_active; // tracks which actors are currently in the scene (for distance-based activation)
         std::vector<bool> m_instances_suppressed; // per instance, never added to the scene while set

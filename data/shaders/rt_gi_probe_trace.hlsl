@@ -107,10 +107,10 @@ float4 rt_gi_trace_single_ray(
             }
         }
 
-        // compress extreme tiny-filament emissives (gauges, switch LEDs, bulbs) and high-energy glints (lumen MaxRayIntensity)
+        // compress extreme tiny-filament emissives and high-energy glints without crushing physical area lights
         radiance = has_emission
-            ? rt_gi_compress_radiance(max(radiance, 0.0f), 1.6f, 2.8f)
-            : rt_gi_compress_radiance(max(radiance, 0.0f), 8.0f, 16.0f);
+            ? rt_gi_compress_radiance(max(radiance, 0.0f), 24.0f, 48.0f)
+            : rt_gi_compress_radiance(max(radiance, 0.0f), 16.0f, 32.0f);
     }
 
     return float4(radiance, hit_dist);
@@ -457,15 +457,20 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  prev_dist      = prev_dist_sum / prev_wsum;
             if (used_lock)
             {
-                // soft-compress single-frame tiny-emitter ray spikes relative to converged locked history
-                // so dark interiors (e.g. car cockpits next to bright gauges) never pulse or boil
+                // soft-compress extreme single-frame tiny-emitter ray spikes relative to converged locked history
+                // while leaving partial-occlusion penumbra cells unbiased
                 float prev_luma = luminance(prev_rad);
-                float spike_cap = max(prev_luma * 2.5f + 0.08f, 0.15f);
+                float spike_cap = max(prev_luma * 6.0f + 2.0f, 4.0f);
                 final_rad       = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
             }
             float  history_weight = used_lock ? 0.94f : (0.85f * saturate(prev_wsum * 2.0f));
+            // radiance-weighted hit distance keeps partial-occlusion penumbra cells locked to the light distance
+            float  cur_l          = luminance(final_rad) + 0.02f;
+            float  prev_l         = luminance(prev_rad)  + 0.02f;
+            float  w_cur_d        = (1.0f - history_weight) * cur_l;
+            float  w_prev_d       = history_weight * prev_l;
             final_rad             = lerp(final_rad, prev_rad, history_weight);
-            final_dist            = lerp(final_dist, prev_dist, history_weight);
+            final_dist            = (final_dist * w_cur_d + prev_dist * w_prev_d) / max(w_cur_d + w_prev_d, 1e-5f);
         }
     }
 

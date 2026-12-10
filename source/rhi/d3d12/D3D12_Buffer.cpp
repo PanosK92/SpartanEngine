@@ -291,7 +291,7 @@ namespace spartan
             return;
         if (m_data_gpu)
         {
-            memcpy(static_cast<uint8_t*>(m_data_gpu) + offset_bytes, data, size_bytes);
+            ThreadPool::ParallelCopy(static_cast<uint8_t*>(m_data_gpu) + offset_bytes, data, static_cast<size_t>(size_bytes));
             return;
         }
 

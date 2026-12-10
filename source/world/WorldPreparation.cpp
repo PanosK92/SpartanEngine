@@ -10,6 +10,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "World.h"
 #include "Entity.h"
 #include "components/Render.h"
+#include "components/Physics.h"
+#include "components/Text3D.h"
 #include "../core/ProgressTracker.h"
 using namespace std;
 namespace spartan
@@ -24,6 +26,34 @@ namespace spartan
             if (prepare && !prepare(entities, progress)) return false;
             stage = Stage::Components;
             commit_removals();
+
+            // Pre-warm independent heavy preparation work in parallel before the main-thread component pass:
+            // 1) cached 3D text geometry + meshlets, 2) render AABBs, 3) PhysX triangle/convex collision meshes.
+            vector<Text3D*> text_items;
+            vector<Render*> render_items;
+            vector<Physics*> physics_items;
+            for (Entity* entity : entities)
+            {
+                if (!entity || !entity->GetActive()) continue;
+                if (Text3D* text = entity->GetComponent<Text3D>(); text && text->IsDirty()) text_items.push_back(text);
+                if (Render* render = entity->GetComponent<Render>()) render_items.push_back(render);
+                if (Physics* physics = entity->GetComponent<Physics>()) physics_items.push_back(physics);
+            }
+            if (text_items.size() >= 2)
+            {
+                progress.SetDetail("Preparing 3D text geometry");
+                Text3D::PrewarmBatch(text_items);
+            }
+            if (!render_items.empty())
+            {
+                progress.SetDetail("Computing scene bounds");
+                Render::RefreshBounds(render_items);
+            }
+            if (physics_items.size() >= 2)
+            {
+                progress.SetDetail("Preparing collision meshes");
+                Physics::PrewarmMeshes(physics_items);
+            }
         }
         // Complete model preloads and bake navigation before editor entry. Live agents
         // still spawn in play mode; a failed asset must not wedge the loading screen.

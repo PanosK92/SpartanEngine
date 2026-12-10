@@ -788,6 +788,14 @@ namespace spartan
             }
             const float scale_typical = scale_count > 0 ? static_cast<float>(scale_sum / static_cast<double>(scale_count)) : 1.0f;
 
+            struct ResolvedScatterMaterial
+            {
+                bool initialized = false;
+                bool foliage     = false;
+                shared_ptr<Material> owned;
+            };
+            unordered_map<Material*, ResolvedScatterMaterial> resolved_materials;
+
             for (uint32_t order_index = order_begin; order_index < order_end; order_index++)
             {
                 const uint32_t k          = order_index - order_begin;
@@ -858,52 +866,58 @@ namespace spartan
 
                     // Scene calibration must not save over imported materials or
                     // leak into another world using the same plant asset.
-                    const bool calibrated = layer.foliage_tint[0] >= 0.0f || layer.foliage_scattering != 0.35f;
-                    if (shared_ptr<Material> owned = resolve_layer_material(render->GetMaterial(), layer.name, calibrated))
+                    // Cache per source material so 256 tiles do not re-resolve and re-apply 10 properties 256 times.
+                    Material* source_material = render->GetMaterial();
+                    auto& resolved_entry = resolved_materials[source_material];
+                    if (!resolved_entry.initialized)
                     {
-                        render->SetMaterial(owned);
-                    }
-
-                    // the calibration below is rederived on every build and differs per part and tile, saving it
-                    // would rewrite the shared asset once per tile, and race any other engine process on the file
-                    bool foliage = false;
-                    if (Material* material = render->GetMaterial())
-                    {
-                        foliage = is_foliage_material(material);
-                        if (foliage)
+                        resolved_entry.initialized = true;
+                        const bool calibrated = layer.foliage_tint[0] >= 0.0f || layer.foliage_scattering != 0.35f;
+                        resolved_entry.owned = resolve_layer_material(source_material, layer.name, calibrated);
+                        Material* material = resolved_entry.owned ? resolved_entry.owned.get() : source_material;
+                        if (material)
                         {
-                            material->SetPropertyRuntime(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
-                            material->SetPropertyRuntime(MaterialProperty::IsFoliage, 1.0f);
-                            material->SetPropertyRuntime(MaterialProperty::SubsurfaceScattering, max(material->GetProperty(MaterialProperty::SubsurfaceScattering), max(layer.foliage_scattering, 0.52f)));
-                            if (layer.foliage_tint[0] >= 0.0f && layer.foliage_tint[1] >= 0.0f && layer.foliage_tint[2] >= 0.0f)
+                            resolved_entry.foliage = is_foliage_material(material);
+                            if (resolved_entry.foliage)
                             {
-                                material->SetPropertyRuntime(MaterialProperty::ColorR, layer.foliage_tint[0]);
-                                material->SetPropertyRuntime(MaterialProperty::ColorG, layer.foliage_tint[1]);
-                                material->SetPropertyRuntime(MaterialProperty::ColorB, layer.foliage_tint[2]);
+                                material->SetPropertyRuntime(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
+                                material->SetPropertyRuntime(MaterialProperty::IsFoliage, 1.0f);
+                                material->SetPropertyRuntime(MaterialProperty::SubsurfaceScattering, max(material->GetProperty(MaterialProperty::SubsurfaceScattering), max(layer.foliage_scattering, 0.52f)));
+                                if (layer.foliage_tint[0] >= 0.0f && layer.foliage_tint[1] >= 0.0f && layer.foliage_tint[2] >= 0.0f)
+                                {
+                                    material->SetPropertyRuntime(MaterialProperty::ColorR, layer.foliage_tint[0]);
+                                    material->SetPropertyRuntime(MaterialProperty::ColorG, layer.foliage_tint[1]);
+                                    material->SetPropertyRuntime(MaterialProperty::ColorB, layer.foliage_tint[2]);
+                                }
                             }
+
+                            // Wood and leaves share the same anchored sway. The shader adds
+                            // fine flutter only to cutouts, so the canopy stays attached.
+                            if (layer.flags & TerrainScatterFlags_Wind)
+                            {
+                                material->SetPropertyRuntime(MaterialProperty::WindAnimation, 1.0f);
+                            }
+
+                            material->SetPropertyRuntime(MaterialProperty::ColorVariationFromInstance,
+                                (layer.flags & TerrainScatterFlags_ColorVariation) ? 1.0f : 0.0f);
+
+                            // how far the ground creeps over this prop, sized off this part's own mesh so a
+                            // trunk gets the trunk's band and not the canopy's, the layer value trims it
+                            const float extent = mesh_extent_min(render->GetGeometryBounds(), scale_typical);
+                            material->SetPropertyRuntime(
+                                MaterialProperty::TerrainBlend,
+                                layer.blend_height * derive_terrain_blend(extent, terrain_band)
+                            );
+                            material->SetPropertyRuntime(MaterialProperty::TerrainBlendSharpness, layer.blend_sharpness);
+                            material->SetPropertyRuntime(MaterialProperty::TerrainCoating, resolved_entry.foliage ? 0.0f : layer.coating);
+                            material->SetPropertyRuntime(MaterialProperty::TerrainCoatingScale, layer.coating_scale);
                         }
-
-                        // Wood and leaves share the same anchored sway. The shader adds
-                        // fine flutter only to cutouts, so the canopy stays attached.
-                        if (layer.flags & TerrainScatterFlags_Wind)
-                        {
-                            material->SetPropertyRuntime(MaterialProperty::WindAnimation, 1.0f);
-                        }
-
-                        material->SetPropertyRuntime(MaterialProperty::ColorVariationFromInstance,
-                            (layer.flags & TerrainScatterFlags_ColorVariation) ? 1.0f : 0.0f);
-
-                        // how far the ground creeps over this prop, sized off this part's own mesh so a
-                        // trunk gets the trunk's band and not the canopy's, the layer value trims it
-                        const float extent = mesh_extent_min(render->GetGeometryBounds(), scale_typical);
-                        material->SetPropertyRuntime(
-                            MaterialProperty::TerrainBlend,
-                            layer.blend_height * derive_terrain_blend(extent, terrain_band)
-                        );
-                        material->SetPropertyRuntime(MaterialProperty::TerrainBlendSharpness, layer.blend_sharpness);
-                        material->SetPropertyRuntime(MaterialProperty::TerrainCoating, foliage ? 0.0f : layer.coating);
-                        material->SetPropertyRuntime(MaterialProperty::TerrainCoatingScale, layer.coating_scale);
                     }
+                    if (resolved_entry.owned)
+                    {
+                        render->SetMaterial(resolved_entry.owned);
+                    }
+                    const bool foliage = resolved_entry.foliage;
 
                     if (prefilter_terrain)
                     {

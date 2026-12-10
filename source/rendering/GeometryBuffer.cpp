@@ -1245,12 +1245,23 @@ namespace spartan
         }
 
         // Appends already store the exact packed micro bytes, including block padding.
+        // Batch all stream tail uploads into a single immediate submission when called outside a recording pass.
+        const bool has_tails =
+            !vertices.tail.empty() || !indices.tail.empty() || !meshlet_bounds.tail.empty() ||
+            !meshlet_vertices.tail.empty() || !meshlet_micro_indices.tail.empty() || !instances.tail.empty();
+        RHI_CommandList* immediate = (has_tails && !RHI_Device::IsRecording())
+            ? RHI_CommandList::ImmediateExecutionBegin(RHI_Queue_Type::Graphics)
+            : nullptr;
         upload_tail(vertices, vertex_buffer.get());
         upload_tail(indices, index_buffer.get());
         upload_tail(meshlet_bounds, meshlet_bounds_buffer.get());
         upload_tail(meshlet_vertices, meshlet_vertex_buffer.get());
         upload_tail(meshlet_micro_indices, meshlet_micro_index_buffer.get());
         upload_tail(instances, instance_buffer.get());
+        if (immediate)
+        {
+            RHI_CommandList::ImmediateExecutionEnd(immediate, false);
+        }
         resident_vertices.store(vertices.committed, memory_order_release);
         resident_indices.store(indices.committed, memory_order_release);
         cached_resident_vertices = vertices.committed;

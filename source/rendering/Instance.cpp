@@ -34,28 +34,34 @@ namespace spartan
         }
     }
 
-    Matrix Instance::GetMatrix() const
+    Quaternion Instance::GetRotation() const
     {
         Quaternion rotation(unpack_rotation(rotation_xy), unpack_rotation(rotation_xy >> 16),
             unpack_rotation(rotation_zw), unpack_rotation(rotation_zw >> 16));
         rotation.Normalize();
-        return Matrix::CreateScale(Vector3(scale_x, scale_y, scale_z)) *
-            Matrix::CreateRotation(rotation) * Matrix::CreateTranslation(Vector3(position_x, position_y, position_z));
+        return rotation;
+    }
+
+    Matrix Instance::GetMatrix() const
+    {
+        return Matrix(Vector3(position_x, position_y, position_z), GetRotation(), Vector3(scale_x, scale_y, scale_z));
     }
 
     void Instance::SetMatrix(const Matrix& matrix)
     {
-        const Vector3 position = matrix.GetTranslation();
-        position_x = position.x;
-        position_y = position.y;
-        position_z = position.z;
-        const Quaternion rotation = matrix.GetRotation().Normalized();
+        Vector3 position;
+        Vector3 scale;
+        Quaternion rotation;
+        matrix.Decompose(scale, rotation, position);
+        rotation.Normalize();
+        position_x  = position.x;
+        position_y  = position.y;
+        position_z  = position.z;
         rotation_xy = pack_rotation(rotation.x, rotation.y);
         rotation_zw = pack_rotation(rotation.z, rotation.w);
-        const Vector3 scale = matrix.GetScale();
-        scale_x = scale.x;
-        scale_y = scale.y;
-        scale_z = scale.z;
+        scale_x     = scale.x;
+        scale_y     = scale.y;
+        scale_z     = scale.z;
     }
 
     Instance Instance::GetIdentity()

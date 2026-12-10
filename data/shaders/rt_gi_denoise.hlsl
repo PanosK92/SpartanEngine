@@ -31,7 +31,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    // full multi-scale steps (2, 4, 8) span 29x29 px across 3 passes, cleanly bridging 16x16 probe tiles
+    // multi-scale steps (1, 2, 4) cancel 1-px stochastic penumbra noise on pass 0 without smearing contact shadows
     int    step_size     = max(int(pass_uint(pass_rt_gi::phase)), 1);
     float4 center_sample = tex[thread_id.xy];
     float3 center_rgb    = center_sample.rgb;
@@ -49,35 +49,37 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         guide_n = -guide_n;
     }
 
-    // diffuse indirect irradiance on a coplanar surface is physically low-frequency;
-    // rely on strict geometric normal + plane-distance stopping with gentle color tolerance so probe-tile polka dots
-    // never lock into oily blotches while corners and crevices stay razor sharp
+    // preserve crisp small-scale shadows and penumbras on coplanar surfaces via tight relative color stopping
+    // while keeping newly disoccluded pixels and 16x16 probe transitions completely smooth
     float center_luma = luminance(center_rgb);
     float plane_tol   = max(0.015f, cam_dist * 0.008f);
     float age_t       = saturate((center_age - 2.0f) / 24.0f);
-    float color_scale = lerp(4.00f, 2.50f, age_t);
-    float phi_color   = max(center_luma * color_scale + 0.35f, 0.35f);
+    float color_scale = lerp(1.80f, 0.70f, age_t);
+    float phi_color   = max(center_luma * color_scale + lerp(0.06f, 0.025f, age_t), 0.025f);
 
     float3 sum   = center_rgb;
     float  w_sum = 1.0f;
 
-    // alternate axial (+) and diagonal (x) 4-tap crosses across passes (step 2, 4, 8) to span the same 29x29 footprint at half cost
-    static const int2 k_offsets_axial[4] =
+    // step 1 runs full 8-tap 3x3 to cancel 1-px stochastic penumbra noise; steps 2 and 4 alternate diagonal/axial crosses
+    static const int2 k_offsets_8[8] =
     {
-        int2( 0, -1), int2(-1,  0), int2( 1,  0), int2( 0,  1)
+        int2( 0, -1), int2(-1,  0), int2( 1,  0), int2( 0,  1),
+        int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1)
     };
     static const int2 k_offsets_diag[4] =
     {
         int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1)
     };
-    bool use_diag = (step_size == 4);
+    bool  use_diag      = (step_size == 2);
+    uint  tap_count     = (step_size == 1) ? 8u : 4u;
+    float step_weight   = (step_size == 1) ? 0.85f : ((step_size == 2) ? lerp(0.80f, 0.60f, age_t) : lerp(0.75f, 0.45f, age_t));
     float inv_plane_tol = rcp(plane_tol);
     float inv_phi_color = rcp(phi_color);
 
-    [unroll]
-    for (uint i = 0u; i < 4u; i++)
+    [loop]
+    for (uint i = 0u; i < tap_count; i++)
     {
-        int2  offset = use_diag ? k_offsets_diag[i] : k_offsets_axial[i];
+        int2  offset = use_diag ? k_offsets_diag[i] : k_offsets_8[i];
         int2  np     = clamp(int2(thread_id.xy) + offset * step_size, int2(0, 0), int2(active_res) - 1);
         float nd     = tex_depth.Load(int3(np, 0)).r;
         if (nd <= 0.0f)
@@ -107,7 +109,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  n4      = n2 * n2;
         float  w_norm  = n4 * n4 * n4 * n2;
         float  w_color = exp2(-length(nrgb - center_rgb) * inv_phi_color);
-        float  w       = (use_diag ? 0.45f : 0.65f) * w_plane * w_norm * w_color;
+        float  w_diag  = (step_size == 1 && i >= 4u) ? 0.65f : 1.0f;
+        float  w       = step_weight * w_diag * w_plane * w_norm * w_color;
 
         sum   += nrgb * w;
         w_sum += w;

@@ -72,6 +72,10 @@ namespace spartan::generated_cache
     uint64_t HashBytes(const void* data, size_t size);
     void LoadChecksumIndex(const std::string& resources);
     void SaveChecksumIndex(const std::string& resources);
+    void OpenPack(const std::string& resources);
+    void ClosePack();
+    void StartBackgroundMaintenance(const std::string& world_resources, uint64_t budget = 4ull * 1024 * 1024 * 1024);
+    void CancelMaintenance();
 
     // Version the caller's key when changing a generator or its binary layout.
     struct Hash

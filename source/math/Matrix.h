@@ -104,9 +104,8 @@ namespace spartan::math
             return FromColumns(c0, c1, c2, _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f));
         }
 
-        [[nodiscard]] Quaternion GetRotation() const
+        [[nodiscard]] Quaternion GetRotationFromScale(const Vector3& scale) const
         {
-            const Vector3 scale = GetScale();
             if (scale.x == 0.0f || scale.y == 0.0f || scale.z == 0.0f)
             {
                 return Quaternion::Identity;
@@ -121,6 +120,11 @@ namespace spartan::math
             _MM_TRANSPOSE4_PS(row0, row1, row2, row3);
 
             return Quaternion::FromRotationRows(row0, row1, row2);
+        }
+
+        [[nodiscard]] Quaternion GetRotation() const
+        {
+            return GetRotationFromScale(GetScale());
         }
 
         static Quaternion RotationMatrixToQuaternion(const Matrix& rotation_matrix)
@@ -290,7 +294,7 @@ namespace spartan::math
         {
             translation = GetTranslation();
             scale       = GetScale();
-            rotation    = GetRotation();
+            rotation    = GetRotationFromScale(scale);
         }
 
         void SetIdentity()

@@ -159,6 +159,7 @@ namespace spartan
         std::vector<uint8_t> SerializePrepared() const;
         void SavePrepared(const std::string& path, uint64_t key) const;
         void AppendPrepared(const Mesh& tile, uint32_t sub_mesh_index);
+        void AppendPreparedBatch(const std::vector<std::shared_ptr<Mesh>>& tiles);
         bool EditClusterPages(uint32_t sub_mesh_index, const math::BoundingBox& region,
             const std::function<bool(RHI_Vertex_PosTexNorTan&)>& edit);
 
@@ -206,6 +207,7 @@ namespace spartan
 
         // gpu buffers
         void CreateGpuBuffers();
+        static void SetDeferGpuBuffersOnCurrentThread(bool defer);
         // the global geometry buffer was emptied, upload again so the offsets point into the new one
         void ReuploadGpuBuffers();
         void BuildAccelerationStructure(uint32_t sub_mesh_index, bool allow_update = false, bool finest = false);

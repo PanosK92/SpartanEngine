@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../World.h"
 #include "../../geometry/Mesh.h"
 #include "../../core/ProgressTracker.h"
+#include "../../core/ThreadPool.h"
 #include "../../resource/ResourceCache.h"
 #include "../../rendering/Renderer.h"
 #include <cmath>
@@ -44,6 +45,8 @@ namespace spartan
         using TextMeshKey = tuple<string, string, string, float, float, float, float, float, uint32_t, uint32_t>;
         // Weak ownership releases generated geometry with the world; identical signs share one upload.
         map<TextMeshKey, weak_ptr<Mesh>> text_meshes;
+        mutex prewarm_mutex;
+        map<TextMeshKey, shared_ptr<Mesh>> prewarmed_text_meshes;
 
         struct RasterGlyph
         {
@@ -561,6 +564,36 @@ namespace spartan
                 m_render_bound = true;
                 m_bound_render_id = render->GetObjectId();
                 m_dirty = false;
+                if (!render->GetMaterial() && Renderer::GetStandardMaterial()) render->SetDefaultMaterial();
+                return true;
+            }
+        }
+
+        // Adopt mesh pre-built in parallel during WorldPreparation
+        {
+            shared_ptr<Mesh> prewarmed;
+            {
+                lock_guard<mutex> lock(prewarm_mutex);
+                if (auto it = prewarmed_text_meshes.find(key); it != prewarmed_text_meshes.end())
+                {
+                    prewarmed = it->second;
+                    prewarmed_text_meshes.erase(it);
+                }
+            }
+            if (prewarmed)
+            {
+                if (!render)
+                {
+                    render = m_entity_ptr->AddComponent<Render>();
+                    m_created_render = true;
+                }
+                render->SetMesh(prewarmed.get());
+                render->SetFlag(RenderFlags::IsText3D, true);
+                m_mesh            = move(prewarmed);
+                text_meshes[key]  = m_mesh;
+                m_render_bound    = true;
+                m_bound_render_id = render->GetObjectId();
+                m_dirty           = false;
                 if (!render->GetMaterial() && Renderer::GetStandardMaterial()) render->SetDefaultMaterial();
                 return true;
             }
@@ -1138,6 +1171,101 @@ namespace spartan
         }
 
         return true;
+    }
+
+    void Text3D::PrewarmBatch(const vector<Text3D*>& items)
+    {
+        struct Job
+        {
+            TextMeshKey key;
+            uint64_t hash_value = 0;
+            filesystem::path disk_path;
+        };
+
+        const string world_resources = World::GetResourceDirectory();
+        if (world_resources.empty() || items.size() < 2)
+        {
+            return;
+        }
+
+        // Cache font mtimes once instead of stating the font file per Text3D entity
+        unordered_map<string, string> font_mtimes;
+        auto get_mtime = [&](const string& path) -> const string&
+        {
+            auto it = font_mtimes.find(path);
+            if (it == font_mtimes.end())
+            {
+                it = font_mtimes.emplace(path, FileSystem::GetLastWriteTime(path)).first;
+            }
+            return it->second;
+        };
+
+        map<TextMeshKey, Job> unique_jobs;
+        for (Text3D* item : items)
+        {
+            if (!item || !item->m_dirty || item->m_text.empty() || item->m_font_path.empty())
+            {
+                continue;
+            }
+            const string& mtime = get_mtime(item->m_font_path);
+            TextMeshKey key(item->m_text, item->m_font_path, mtime, item->m_size, item->m_depth, item->m_weight,
+                item->m_letter_spacing, item->m_line_spacing, item->m_resolution, static_cast<uint32_t>(item->m_alignment));
+            if (auto existing = text_meshes.find(key); existing != text_meshes.end() && !existing->second.expired())
+            {
+                continue;
+            }
+            if (unique_jobs.contains(key))
+            {
+                continue;
+            }
+            generated_cache::Hash disk_hash;
+            disk_hash.Add(uint32_t(2));
+            std::apply([&](const auto&... values) { (disk_hash.Add(values), ...); }, key);
+            disk_hash.Add(mtime);
+            unique_jobs.emplace(key, Job{ key, disk_hash.value, generated_cache::Path(world_resources, "text", disk_hash.value) });
+        }
+
+        if (unique_jobs.size() < 2)
+        {
+            return;
+        }
+
+        vector<Job> jobs;
+        jobs.reserve(unique_jobs.size());
+        for (auto& [k, job] : unique_jobs)
+        {
+            jobs.push_back(move(job));
+        }
+
+        atomic<uint32_t> next_index{ 0 };
+        const uint32_t total = static_cast<uint32_t>(jobs.size());
+        ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
+        {
+            while (true)
+            {
+                const uint32_t idx = next_index.fetch_add(1, memory_order_relaxed);
+                if (idx >= total)
+                {
+                    break;
+                }
+                const Job& job = jobs[idx];
+                vector<RHI_Vertex_PosTexNorTan> vertices;
+                vector<uint32_t> indices;
+                if (!generated_cache::Load(job.disk_path, job.hash_value, vertices, indices) || vertices.empty() || indices.empty())
+                {
+                    continue;
+                }
+                shared_ptr<Mesh> mesh = make_shared<Mesh>();
+                mesh->SetObjectName("text_3d_mesh");
+                mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);
+                mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale), false);
+                mesh->SetDynamic(true);
+                mesh->AddGeometry(vertices, indices);
+                mesh->CreateGpuBuffers();
+                lock_guard<mutex> lock(prewarm_mutex);
+                prewarmed_text_meshes[job.key] = move(mesh);
+            }
+        }, total);
     }
 
     void Text3D::ClearMesh()

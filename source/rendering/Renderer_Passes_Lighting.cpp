@@ -885,16 +885,18 @@ namespace spartan
             }
         }
 
-        // 4. full-resolution bilateral screen probe interpolation + gtao + radiance cache fallback
+        // 4. full-resolution bilateral screen probe interpolation + per-pixel short-range rt visibility + radiance cache fallback
         {
             RenderPass pass("rt_gi_integrate", shader_integrate);
             pass.CommonTextures();
+            pass.Bind(Renderer_BindingsSrv::tlas, tlas);
+            pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
             pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
             pass.Bind("rt_gi_probes", buf_probes_curr);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Bind(Renderer_BindingsSrv::tex, tex_irradiance);
             pass.Bind(Renderer_BindingsSrv::tex2, tex_sky_sh ? tex_sky_sh : GetStandardTexture(Renderer_StandardTexture::Black));
-            pass.Bind(Renderer_BindingsSrv::tex3, tex_radiance);
+            pass.Bind(Renderer_BindingsSrv::tex3, tex_rad_filtered);
             pass.Bind(Renderer_BindingsUav::tex, tex_raw);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
@@ -928,7 +930,7 @@ namespace spartan
         // keeps tex_hist_write untouched for next frame's temporal reprojection and writes final denoised gi into tex_raw
         if (debug_mode <= 1u)
         {
-            const uint32_t steps[3] = { 2u, 4u, 8u };
+            const uint32_t steps[3] = { 1u, 2u, 4u };
             RHI_Texture* inputs[3]  = { tex_hist_write, tex_raw,       tex_hist_read };
             RHI_Texture* outputs[3] = { tex_raw,        tex_hist_read, tex_raw };
 

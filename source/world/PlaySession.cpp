@@ -17,103 +17,217 @@ namespace spartan
 {
     void PlaySession::Begin(const vector<Entity*>& entities, const WorldCallbacks& callbacks)
     {
-        if (IsActive()) return;
-        snapshot = make_shared<PlayState>();
-        snapshot->document = make_shared<pugi::xml_document>();
+        if (IsActive())
+        {
+            return;
+        }
+
+        const Stopwatch timer;
+        snapshot              = make_shared<PlayState>();
         snapshot->environment = Environment::GetSettings();
-        auto world = snapshot->document->append_child("World");
-        auto entities_node = world.append_child("Entities");
-        if (callbacks.save) callbacks.save(world);
-        capture_stack.clear();
-        capture_children.clear();
         start_queue.clear();
-        poses.clear();
-        poses.reserve(entities.size());
-        vector<Entity*> roots;
+        authored_poses.clear();
+        pose_index.clear();
+        deleted_authored.clear();
+        authored_poses.reserve(entities.size());
+
         for (Entity* entity : entities)
         {
-            if (!entity->IsTransient()) poses[entity->GetObjectId()] = { entity->GetPositionLocal(), entity->GetRotationLocal(), entity->GetScaleLocal() };
-            if (!entity->IsTransient() && !entity->GetParent()) roots.push_back(entity);
-            if (entity->HasStartableComponents()) start_queue.push_back(entity);
-            if (auto terrain = entity->GetComponent<Terrain>()) snapshot->sculpt[entity->GetObjectId()] = terrain->GetSculptSnapshot();
+            if (!entity)
+            {
+                continue;
+            }
+            if (!entity->IsTransient())
+            {
+                authored_poses.push_back({ entity->GetObjectId(), { entity->GetPositionLocal(), entity->GetRotationLocal(), entity->GetScaleLocal() } });
+            }
+            if (entity->HasStartableComponents())
+            {
+                start_queue.push_back(entity);
+            }
+            if (auto terrain = entity->GetComponent<Terrain>())
+            {
+                snapshot->sculpt[entity->GetObjectId()] = terrain->GetSculptSnapshot();
+            }
         }
-        // push roots in reverse so stack pop preserves document order
-        capture_stack.reserve(roots.size());
-        pugi::xml_node_struct* root_parent = entities_node.internal_object();
-        for (auto it = roots.rbegin(); it != roots.rend(); ++it)
-        {
-            capture_stack.push_back({ *it, root_parent });
-        }
+
         stable_partition(start_queue.begin(), start_queue.end(), [](Entity* entity)
         {
             for (const auto& component : entity->GetAllComponents())
-                if (component && component->StartsEarly()) return true;
+            {
+                if (component && component->StartsEarly())
+                {
+                    return true;
+                }
+            }
             return false;
         });
+
+        const double capture_ms = timer.GetElapsedTimeMs();
+        const Stopwatch start_timer;
         start_cursor = 0;
-        capture_ms = start_ms = 0.0;
-        capture_frames = 0;
-        phase = Phase::Capturing;
+        phase        = Phase::Starting;
+
+        while (start_cursor < start_queue.size())
+        {
+            if (Entity* entity = start_queue[start_cursor++])
+            {
+                entity->Start();
+            }
+            if (phase != Phase::Starting)
+            {
+                return;
+            }
+        }
+
+        start_ms = start_timer.GetElapsedTimeMs();
+        const size_t started_count = start_queue.size();
+        start_queue.clear();
+        phase = Phase::Ready;
+        SP_LOG_INFO("play boot complete: capture %.2f ms (0 frames), start %.2f ms (%zu/%zu entities)", capture_ms, start_ms, started_count, entities.size());
+    }
+
+    void PlaySession::EnsurePoseLookup()
+    {
+        if (!pose_index.empty() || authored_poses.empty())
+        {
+            return;
+        }
+        pose_index.reserve(authored_poses.size());
+        for (size_t i = 0; i < authored_poses.size(); ++i)
+        {
+            pose_index[authored_poses[i].id] = i;
+        }
+    }
+
+    void PlaySession::CaptureDeletedAuthored(const vector<Entity*>& doomed_entities, const set<uint64_t>& doomed_ids)
+    {
+        if (!IsActive() || phase == Phase::Stopping || doomed_entities.empty())
+        {
+            return;
+        }
+
+        EnsurePoseLookup();
+        for (Entity* entity : doomed_entities)
+        {
+            if (!entity || entity->IsTransient())
+            {
+                continue;
+            }
+            if (!pose_index.contains(entity->GetObjectId()))
+            {
+                continue;
+            }
+            Entity* parent = entity->GetParent();
+            if (parent && doomed_ids.contains(parent->GetObjectId()))
+            {
+                continue;
+            }
+
+            // Restore pre-play local transforms on authored nodes in this doomed subtree before serializing
+            vector<Entity*> subtree;
+            subtree.push_back(entity);
+            entity->GetDescendants(&subtree);
+            for (Entity* member : subtree)
+            {
+                if (!member)
+                {
+                    continue;
+                }
+                if (auto it = pose_index.find(member->GetObjectId()); it != pose_index.end())
+                {
+                    const Pose& pose = authored_poses[it->second].pose;
+                    member->SetPositionLocal(pose.position);
+                    member->SetRotationLocal(pose.rotation);
+                    member->SetScaleLocal(pose.scale);
+                }
+            }
+
+            DeletedSubtree entry;
+            entry.parent_id = parent ? parent->GetObjectId() : 0;
+            entry.document  = make_unique<pugi::xml_document>();
+            pugi::xml_node node = entry.document->append_child("Entity");
+            entity->Save(node);
+            deleted_authored.push_back(std::move(entry));
+        }
     }
 
     void PlaySession::Stop(const WorldCallbacks& callbacks)
     {
-        if (!IsActive() || phase == Phase::Stopping) return;
-        // No Start callback ran during capture, so an incomplete snapshot is never restored.
-        if (phase == Phase::Capturing)
+        if (!IsActive() || phase == Phase::Stopping)
         {
-            Environment::SetSettings(snapshot->environment);
-            Reset();
             return;
         }
         phase = Phase::Stopping;
-        if (callbacks.stop_play) callbacks.stop_play();
-        if (StopFast())
+        if (callbacks.stop_play)
         {
-            Environment::SetSettings(snapshot->environment);
-            Reset();
-            return;
+            callbacks.stop_play();
         }
-        SP_LOG_INFO("play stop: authored entities were deleted or terrain was sculpted, reloading the edit scene");
-        auto authored = std::move(snapshot); // ClearScene resets this PlaySession.
-        World::RestorePlayState(authored);
+        StopFast();
+        Environment::SetSettings(snapshot->environment);
+        Reset();
     }
 
-    // transforms, component Stop and play-spawned entities cover what play changes, a full
-    // reload is only needed when authored entities are gone or the terrain sculpt changed
+    // Restores transforms, stops play components, restores any terrain sculpt edits or
+    // deleted authored subtrees, and removes play-spawned entities without reloading the world.
     bool PlaySession::StopFast()
     {
         const vector<Entity*> entities = World::GetEntities();
-        unordered_set<uint64_t> live;
-        live.reserve(entities.size());
         for (Entity* entity : entities)
         {
-            if (entity) live.insert(entity->GetObjectId());
+            if (entity)
+            {
+                entity->Stop();
+            }
         }
-        for (const auto& [id, pose] : poses)
-        {
-            if (!live.contains(id)) return false;
-        }
+
         for (const auto& [id, sculpt] : snapshot->sculpt)
         {
-            Entity* entity = World::GetEntityById(id);
+            Entity* entity   = World::GetEntityById(id);
             Terrain* terrain = entity ? entity->GetComponent<Terrain>() : nullptr;
-            if (!terrain || terrain->GetSculptSnapshot() != sculpt) return false;
+            if (terrain && sculpt && terrain->GetSculptSnapshot() != sculpt)
+            {
+                terrain->RestoreSculptLayer(*sculpt);
+            }
         }
 
-        for (Entity* entity : entities)
+        // Re-create any authored subtrees deleted during play (in reverse deletion order so parents precede children)
+        if (!deleted_authored.empty())
         {
-            if (entity) entity->Stop();
+            for (auto it = deleted_authored.rbegin(); it != deleted_authored.rend(); ++it)
+            {
+                pugi::xml_node node = it->document->child("Entity");
+                if (!node)
+                {
+                    continue;
+                }
+                Entity* restored = World::CreateEntity();
+                restored->Load(node, true);
+                if (it->parent_id != 0)
+                {
+                    if (Entity* parent = World::GetEntityById(it->parent_id))
+                    {
+                        restored->SetParent(parent);
+                    }
+                }
+            }
+            World::ProcessPendingAdditions();
         }
 
+        EnsurePoseLookup();
         unordered_set<Entity*> spawned;
         for (Entity* entity : World::GetEntities())
         {
-            if (auto it = poses.find(entity->GetObjectId()); it != poses.end())
+            if (!entity)
             {
-                entity->SetPositionLocal(it->second.position);
-                entity->SetRotationLocal(it->second.rotation);
-                entity->SetScaleLocal(it->second.scale);
+                continue;
+            }
+            if (auto it = pose_index.find(entity->GetObjectId()); it != pose_index.end())
+            {
+                const Pose& pose = authored_poses[it->second].pose;
+                entity->SetPositionLocal(pose.position);
+                entity->SetRotationLocal(pose.rotation);
+                entity->SetScaleLocal(pose.scale);
             }
             // transient entities are owned by their component, prefab entities are rebuilt by their owner
             else if (!entity->IsTransient() && !entity->HasPrefabData() && !entity->IsPrefabOwned())
@@ -125,89 +239,48 @@ namespace spartan
         // the pose restore puts bones back at mid-play values, re-bind so skinned meshes leave play at rest
         for (Entity* entity : World::GetEntities())
         {
-            if (Animator* animator = entity->GetComponent<Animator>()) animator->ApplyBindPose();
+            if (Animator* animator = entity->GetComponent<Animator>())
+            {
+                animator->ApplyBindPose();
+            }
         }
 
         // removal takes the descendants too, so only the topmost spawned entity is removed
         for (Entity* entity : spawned)
         {
-            if (!spawned.contains(entity->GetParent())) World::RemoveEntity(entity);
+            if (!spawned.contains(entity->GetParent()))
+            {
+                World::RemoveEntity(entity);
+            }
         }
-        SP_LOG_INFO("play stop: restored %zu poses, removed %zu play spawned entities", poses.size(), spawned.size());
+        SP_LOG_INFO("play stop: restored %zu poses, %zu deleted subtrees, removed %zu play spawned entities", authored_poses.size(), deleted_authored.size(), spawned.size());
         return true;
     }
 
     void PlaySession::Tick()
     {
-        if (!IsStarting()) return;
-        const Stopwatch timer;
-        if (phase == Phase::Capturing)
-        {
-            ++capture_frames;
-            uint32_t saved = 0;
-            while (!capture_stack.empty())
-            {
-                const CaptureItem item = capture_stack.back();
-                capture_stack.pop_back();
-                if (item.entity)
-                {
-                    pugi::xml_node parent_node(item.parent_node);
-                    pugi::xml_node node = parent_node.append_child("Entity");
-                    capture_children.clear();
-                    item.entity->SaveSelf(node, capture_children);
-                    pugi::xml_node_struct* node_ptr = node.internal_object();
-                    for (auto it = capture_children.rbegin(); it != capture_children.rend(); ++it)
-                    {
-                        capture_stack.push_back({ *it, node_ptr });
-                    }
-                    if ((++saved & 15u) == 0 && timer.GetElapsedTimeMs() >= start_budget_ms)
-                    {
-                        capture_ms += timer.GetElapsedTimeMs();
-                        return;
-                    }
-                }
-            }
-            capture_ms += timer.GetElapsedTimeMs();
-            capture_children.clear();
-            phase = Phase::Starting;
-        }
-        const Stopwatch start_timer;
-        while (start_cursor < start_queue.size())
-        {
-            if (Entity* entity = start_queue[start_cursor++]) entity->Start();
-            if (phase != Phase::Starting) return;
-            if (timer.GetElapsedTimeMs() >= start_budget_ms)
-            {
-                start_ms += start_timer.GetElapsedTimeMs();
-                return;
-            }
-        }
-        start_ms += start_timer.GetElapsedTimeMs();
-        const size_t started_count = start_queue.size();
-        start_queue.clear();
-        phase = Phase::Ready;
-        SP_LOG_INFO("play boot complete: capture %.2f ms (%u frames), start %.2f ms (%zu/%zu entities)",
-            capture_ms, capture_frames, start_ms, started_count, World::GetEntities().size());
     }
 
     void PlaySession::Reset()
     {
         snapshot.reset();
-        poses.clear();
-        capture_stack.clear();
-        capture_children.clear();
+        authored_poses.clear();
+        pose_index.clear();
+        deleted_authored.clear();
         start_queue.clear();
         start_cursor = 0;
-        capture_ms = start_ms = 0.0;
-        capture_frames = 0;
-        phase = Phase::Idle;
+        start_ms     = 0.0;
+        phase        = Phase::Idle;
     }
 
     void PlaySession::CancelStarts(const set<uint64_t>& ids)
     {
         for (Entity*& entity : start_queue)
-            if (entity && ids.contains(entity->GetObjectId())) entity = nullptr;
-        for (CaptureItem& item : capture_stack)
-            if (item.entity && ids.contains(item.entity->GetObjectId())) item.entity = nullptr;
+        {
+            if (entity && ids.contains(entity->GetObjectId()))
+            {
+                entity = nullptr;
+            }
+        }
     }
 }

@@ -911,12 +911,29 @@ namespace spartan
     void Render::RefreshBounds(const vector<Render*>& renders)
     {
         if (renders.empty()) return;
+        // Sort largest instance batches first and pull dynamically so dense vegetation
+        // tiles do not stall a single worker while the rest sit idle.
+        vector<Render*> ordered = renders;
+        if (ordered.size() > 1)
+        {
+            sort(ordered.begin(), ordered.end(), [](const Render* a, const Render* b)
+            {
+                return a->GetInstanceCount() > b->GetInstanceCount();
+            });
+        }
+        atomic<uint32_t> next_index{ 0 };
+        const uint32_t total = static_cast<uint32_t>(ordered.size());
         // Transforms and inherited active states are already resolved by the
         // scene setters. Do not mutate the scene until the workers join.
-        ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+        ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
         {
-            for (uint32_t i = begin; i < end; ++i) renders[i]->UpdateAabb();
-        }, static_cast<uint32_t>(renders.size()));
+            while (true)
+            {
+                const uint32_t idx = next_index.fetch_add(1, memory_order_relaxed);
+                if (idx >= total) break;
+                ordered[idx]->UpdateAabb();
+            }
+        }, total);
         for (Render* render : renders) render->Tick();
     }
 
@@ -1054,6 +1071,11 @@ namespace spartan
                 const float tx = transform.m30;
                 const float ty = transform.m31;
                 const float tz = transform.m32;
+                const Vector3 mesh_center_v = m_bounding_box_mesh.GetCenter();
+                const Vector3 mesh_extent_v = m_bounding_box_mesh.GetExtents();
+                const float mcx = mesh_center_v.x, mcy = mesh_center_v.y, mcz = mesh_center_v.z;
+                const float mex = mesh_extent_v.x, mey = mesh_extent_v.y, mez = mesh_extent_v.z;
+                const bool mesh_finite = isfinite(mcx) && isfinite(mcy) && isfinite(mcz) && isfinite(mex) && isfinite(mey) && isfinite(mez);
                 for (size_t i = 0; i < instance_count; ++i)
                 {
                     const Instance& inst = m_scene->instances[i];
@@ -1069,15 +1091,37 @@ namespace spartan
                     {
                         world_instance = world_instance * transform;
                     }
-                    const BoundingBox bounds = m_bounding_box_mesh * world_instance;
-                    m_instance_bounds[i] = bounds;
-                    // Same conservative envelope as tree_wind_cull_padding in common_culling.hlsl.
-                    m_instance_wind_padding[i] = ((bounds.GetCenter() - world_instance.GetTranslation()).Length()
-                        + bounds.GetExtents().Length()) * 0.16f + 0.05f;
-                    const Vector3& bmin = bounds.GetMin();
-                    const Vector3& bmax = bounds.GetMax();
-                    total_min.x = min(total_min.x, bmin.x); total_min.y = min(total_min.y, bmin.y); total_min.z = min(total_min.z, bmin.z);
-                    total_max.x = max(total_max.x, bmax.x); total_max.y = max(total_max.y, bmax.y); total_max.z = max(total_max.z, bmax.z);
+                    if (mesh_finite && pure_translation)
+                    {
+                        // Direct affine AABB transform (m03=m13=m23=0, m33=1) avoids per-instance 4x4 transpose and infinity checks
+                        const float cx = world_instance.m00 * mcx + world_instance.m10 * mcy + world_instance.m20 * mcz + world_instance.m30;
+                        const float cy = world_instance.m01 * mcx + world_instance.m11 * mcy + world_instance.m21 * mcz + world_instance.m31;
+                        const float cz = world_instance.m02 * mcx + world_instance.m12 * mcy + world_instance.m22 * mcz + world_instance.m32;
+                        const float ex = fabsf(world_instance.m00) * mex + fabsf(world_instance.m10) * mey + fabsf(world_instance.m20) * mez;
+                        const float ey = fabsf(world_instance.m01) * mex + fabsf(world_instance.m11) * mey + fabsf(world_instance.m21) * mez;
+                        const float ez = fabsf(world_instance.m02) * mex + fabsf(world_instance.m12) * mey + fabsf(world_instance.m22) * mez;
+                        const float min_x = cx - ex, min_y = cy - ey, min_z = cz - ez;
+                        const float max_x = cx + ex, max_y = cy + ey, max_z = cz + ez;
+                        m_instance_bounds[i] = BoundingBox(Vector3(min_x, min_y, min_z), Vector3(max_x, max_y, max_z));
+                        const float dx = cx - world_instance.m30;
+                        const float dy = cy - world_instance.m31;
+                        const float dz = cz - world_instance.m32;
+                        m_instance_wind_padding[i] = (sqrtf(dx * dx + dy * dy + dz * dz) + sqrtf(ex * ex + ey * ey + ez * ez)) * 0.16f + 0.05f;
+                        total_min.x = min(total_min.x, min_x); total_min.y = min(total_min.y, min_y); total_min.z = min(total_min.z, min_z);
+                        total_max.x = max(total_max.x, max_x); total_max.y = max(total_max.y, max_y); total_max.z = max(total_max.z, max_z);
+                    }
+                    else
+                    {
+                        const BoundingBox bounds = m_bounding_box_mesh * world_instance;
+                        m_instance_bounds[i] = bounds;
+                        // Same conservative envelope as tree_wind_cull_padding in common_culling.hlsl.
+                        m_instance_wind_padding[i] = ((bounds.GetCenter() - world_instance.GetTranslation()).Length()
+                            + bounds.GetExtents().Length()) * 0.16f + 0.05f;
+                        const Vector3& bmin = bounds.GetMin();
+                        const Vector3& bmax = bounds.GetMax();
+                        total_min.x = min(total_min.x, bmin.x); total_min.y = min(total_min.y, bmin.y); total_min.z = min(total_min.z, bmin.z);
+                        total_max.x = max(total_max.x, bmax.x); total_max.y = max(total_max.y, bmax.y); total_max.z = max(total_max.z, bmax.z);
+                    }
                 }
                 m_instance_scale_bound = scale_bound;
                 m_scene->bounding_box = BoundingBox(total_min, total_max);

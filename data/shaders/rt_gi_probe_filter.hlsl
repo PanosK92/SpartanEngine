@@ -105,8 +105,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         uint2  probe_px   = rt_gi_unpack_pixel(probe.screen_packed);
         int2   probe_tile = int2(probe_px / rt_gi_tile_size);
 
-        // lumen SpatialFilterMaxRadianceHitAngle: tight near contact crevices (<0.35m), smoothly wider on walls/rooms so small emissives filter cleanly
-        float max_hit_angle     = lerp(0.20f, 0.55f, saturate((center_dist - 0.30f) / 1.20f));
+        // lumen SpatialFilterMaxRadianceHitAngle: smooths coplanar probe variance while stopping across near occluders
+        float max_hit_angle     = lerp(0.12f, 0.30f, saturate((center_dist - 0.25f) / 1.80f));
         float inv_max_hit_angle = rcp(max_hit_angle);
 
         static const int2 k_offsets_9[8] =
@@ -187,13 +187,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             if (n_dist <= 0.0f)
                 continue;
 
-            // lumen hit-distance-clamped parallax angle weight: preserves contact shadows (<0.35m) while letting
-            // strictly coplanar wall/floor probes share nearby bright emissive hits without 16x16 polka-dot aliasing
+            // lumen hit-distance-clamped parallax angle weight + occlusion-boundary distance ratio test:
+            // prevents unshadowed rays from bleeding across shadow casters into shadowed neighbor probes
             float  clamped_n_dist = min(n_dist, center_dist);
-            if (n_dot >= 0.96f && plane_err <= 0.02f && center_dist >= 0.35f)
-            {
-                clamped_n_dist = max(clamped_n_dist, 1.0f);
-            }
             float3 n_hit_pos      = np.position + dir * clamped_n_dist;
             float3 to_n_hit       = n_hit_pos - probe.position;
             float  to_n_len       = length(to_n_hit);
@@ -201,7 +197,12 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  angle          = acos(cos_angle);
             float  w_angle        = 1.0f - saturate(angle * inv_max_hit_angle);
 
-            float w = w_geom * w_angle;
+            float  max_d          = max(max(center_dist, n_dist), 1e-3f);
+            float  dist_ratio     = min(center_dist, n_dist) / max_d;
+            float  near_occ       = 1.0f - saturate((min(center_dist, n_dist) - 8.0f) / 8.0f);
+            float  w_occ          = lerp(1.0f, smoothstep(0.25f, 0.65f, dist_ratio), near_occ);
+
+            float w = w_geom * w_angle * w_occ;
             if (w < 0.01f)
                 continue;
 
@@ -271,7 +272,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         }
     }
     float  ang_mean   = n_luma_sum / max(n_cnt, 1.0f);
-    float  ang_cap    = max(ang_mean * 3.0f + 0.25f, 1.0f);
+    float  ang_cap    = max(ang_mean * 12.0f + 8.0f, 24.0f);
     float3 clamped_r  = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
 
     GroupMemoryBarrierWithGroupSync();

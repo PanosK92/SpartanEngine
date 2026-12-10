@@ -435,6 +435,16 @@ namespace spartan
         };
     }
 
+    namespace
+    {
+        thread_local bool defer_gpu_buffers_on_thread = false;
+    }
+
+    void Mesh::SetDeferGpuBuffersOnCurrentThread(bool defer)
+    {
+        defer_gpu_buffers_on_thread = defer;
+    }
+
     bool Mesh::LoadFromFile(const string& file_path)
     {
         const Stopwatch timer;
@@ -455,7 +465,10 @@ namespace spartan
                 AdoptGeometry(cooked);
                 SaveToFile(file_path);
             }
-            CreateGpuBuffers();
+            if (!defer_gpu_buffers_on_thread)
+            {
+                CreateGpuBuffers();
+            }
         }
         else
         {
@@ -611,7 +624,11 @@ namespace spartan
 
     bool Mesh::LoadNativeCpu(const string& file_path, uint32_t* file_version)
     {
-        ifstream infile(file_path, ios::binary);
+        // Thread-local I/O buffer avoids 1 MB zero-init allocations per mesh load (~2 GB saved on large worlds)
+        thread_local vector<char> io_buffer(256 * 1024);
+        ifstream infile;
+        infile.rdbuf()->pubsetbuf(io_buffer.data(), static_cast<streamsize>(io_buffer.size()));
+        infile.open(file_path, ios::binary);
         if (!infile)
         {
             SP_LOG_ERROR("Failed to open file: %s", file_path.c_str());
@@ -927,56 +944,117 @@ namespace spartan
 
     bool Mesh::ReadGeometry(uint32_t sub_mesh_index, vector<uint32_t>* indices, vector<RHI_Vertex_PosTexNorTan>* vertices)
     {
-        // lock for the duration of the read so concurrent AddGeometry/AddResidentGeometry calls cannot
-        // reallocate m_vertices/m_indices and invalidate the iterators we are reading from
-        lock_guard lock(m_mutex);
-        if (!restore_cpu_geometry_locked()) return false;
-
-        if (sub_mesh_index >= m_sub_meshes.size())
+        struct ClusterReadItem
         {
-            return false;
+            shared_ptr<const GeometryPageSource> page;
+            vector<RHI_Vertex_PosTexNorTan> root_vertices;
+            vector<uint32_t> root_indices;
+        };
+        vector<ClusterReadItem> cluster_items;
+        bool use_cluster_path = false;
+
+        {
+            // lock only while inspecting/copying resident CPU buffers or page handles so concurrent
+            // callers (e.g. Physics::PrewarmMeshes on multi-submesh assets) decode pages and weld in parallel
+            lock_guard lock(m_mutex);
+            if (!restore_cpu_geometry_locked()) return false;
+
+            if (sub_mesh_index >= m_sub_meshes.size())
+            {
+                return false;
+            }
+
+            const SubMesh& sub_mesh = m_sub_meshes[sub_mesh_index];
+            if (!sub_mesh.HasGeometry())
+            {
+                return false;
+            }
+
+            if (!sub_mesh.clusters.empty() && !sub_mesh.HasResidentRootOnly())
+            {
+                use_cluster_path = true;
+                cluster_items.reserve(sub_mesh.clusters.size());
+                for (const GeometryCluster& cluster : sub_mesh.clusters)
+                {
+                    ClusterReadItem item;
+                    if (!cluster.refinements.empty())
+                    {
+                        item.page = cluster.refinements.front().page;
+                    }
+                    else
+                    {
+                        const GeometryRange& lod = sub_mesh.root;
+                        const uint32_t start = lod.index_offset +
+                            (m_meshlets[lod.meshlet_offset + cluster.first_meshlet].first_index_tri_count & MESHLET_FIRST_INDEX_MASK);
+                        unordered_map<uint32_t, uint32_t> compact;
+                        uint32_t local_base = 0;
+                        item.root_indices.reserve(cluster.index_count);
+                        for (uint32_t i = 0; i < cluster.index_count; ++i)
+                        {
+                            const uint32_t v = m_indices[start + i];
+                            const auto [it, added] = compact.try_emplace(v, local_base);
+                            if (added)
+                            {
+                                ++local_base;
+                                item.root_vertices.push_back(m_vertices[lod.vertex_offset + v]);
+                            }
+                            item.root_indices.push_back(it->second);
+                        }
+                    }
+                    cluster_items.push_back(move(item));
+                }
+            }
+            else
+            {
+                const GeometryRange& lod = sub_mesh.root;
+                if (
+                    lod.index_count == 0 ||
+                    lod.vertex_count == 0 ||
+                    static_cast<size_t>(lod.index_offset) + lod.index_count > m_indices.size() ||
+                    static_cast<size_t>(lod.vertex_offset) + lod.vertex_count > m_vertices.size()
+                )
+                {
+                    return false;
+                }
+
+                if (indices)
+                {
+                    indices->resize(lod.index_count); // allocate once (caller can reuse buffer)
+                    memcpy(indices->data(), m_indices.data() + lod.index_offset, lod.index_count * sizeof(uint32_t));
+                }
+
+                if (vertices)
+                {
+                    vertices->resize(lod.vertex_count); // allocate once (caller can reuse buffer)
+                    memcpy(vertices->data(), m_vertices.data() + lod.vertex_offset, lod.vertex_count * sizeof(RHI_Vertex_PosTexNorTan));
+                }
+
+                return true;
+            }
         }
 
-        const SubMesh& sub_mesh = m_sub_meshes[sub_mesh_index];
-        if (!sub_mesh.HasGeometry())
-        {
-            return false;
-        }
-
-        if (!sub_mesh.clusters.empty() && !sub_mesh.HasResidentRootOnly())
+        if (use_cluster_path)
         {
             vector<uint32_t> out_indices;
             vector<RHI_Vertex_PosTexNorTan> out_vertices;
             GeometryPageReader reader;
             uint32_t base = 0;
-            for (const GeometryCluster& cluster : sub_mesh.clusters)
+            for (const ClusterReadItem& item : cluster_items)
             {
-                GeometryPage page;
-                vector<uint8_t> bytes;
-                if (!cluster.refinements.empty())
+                if (item.page)
                 {
-                    if (!reader.Read(*cluster.refinements.front().page, bytes) || !page.Decode(bytes)) return false;
+                    GeometryPage page;
+                    vector<uint8_t> bytes;
+                    if (!reader.Read(*item.page, bytes) || !page.Decode(bytes)) return false;
                     for (uint32_t index : page.indices) out_indices.push_back(base + index);
                     out_vertices.insert(out_vertices.end(), page.vertices.begin(), page.vertices.end());
                     base += static_cast<uint32_t>(page.vertices.size());
                 }
                 else
                 {
-                    const GeometryRange& lod = sub_mesh.root;
-                    const uint32_t start = lod.index_offset +
-                        (m_meshlets[lod.meshlet_offset + cluster.first_meshlet].first_index_tri_count & MESHLET_FIRST_INDEX_MASK);
-                    unordered_map<uint32_t, uint32_t> compact;
-                    for (uint32_t i = 0; i < cluster.index_count; ++i)
-                    {
-                        const uint32_t v = m_indices[start + i];
-                        const auto [it, added] = compact.try_emplace(v, base);
-                        if (added)
-                        {
-                            ++base;
-                            out_vertices.push_back(m_vertices[lod.vertex_offset + v]);
-                        }
-                        out_indices.push_back(it->second);
-                    }
+                    for (uint32_t index : item.root_indices) out_indices.push_back(base + index);
+                    out_vertices.insert(out_vertices.end(), item.root_vertices.begin(), item.root_vertices.end());
+                    base += static_cast<uint32_t>(item.root_vertices.size());
                 }
             }
             // Neighbouring independently streamable pages duplicate their border
@@ -986,34 +1064,7 @@ namespace spartan
             if (indices) *indices = move(out_indices);
             return true;
         }
-        const GeometryRange& lod = sub_mesh.root;
-        if (
-            lod.index_count == 0 ||
-            lod.vertex_count == 0 ||
-            static_cast<size_t>(lod.index_offset) + lod.index_count > m_indices.size() ||
-            static_cast<size_t>(lod.vertex_offset) + lod.vertex_count > m_vertices.size()
-        )
-        {
-            return false;
-        }
-
-        if (indices)
-        {
-            indices->resize(lod.index_count); // allocate once (caller can reuse buffer)
-            copy(m_indices.begin() + lod.index_offset,
-                      m_indices.begin() + lod.index_offset + lod.index_count,
-                      indices->begin());
-        }
-
-        if (vertices)
-        {
-            vertices->resize(lod.vertex_count); // allocate once (caller can reuse buffer)
-            copy(m_vertices.begin() + lod.vertex_offset,
-                      m_vertices.begin() + lod.vertex_offset + lod.vertex_count,
-                      vertices->begin());
-        }
-
-        return true;
+        return false;
     }
 
     bool Mesh::LoadPrepared(const string& path, uint64_t key)
@@ -1144,6 +1195,98 @@ namespace spartan
         m_meshlet_vertices.insert(m_meshlet_vertices.end(), tile.m_meshlet_vertices.begin(), tile.m_meshlet_vertices.end());
         m_meshlet_micro_indices.insert(m_meshlet_micro_indices.end(), tile.m_meshlet_micro_indices.begin(), tile.m_meshlet_micro_indices.end());
         m_sub_meshes[sub_mesh_index] = move(sub);
+    }
+
+    void Mesh::AppendPreparedBatch(const vector<shared_ptr<Mesh>>& tiles)
+    {
+        const uint32_t count = static_cast<uint32_t>(tiles.size());
+        if (count == 0)
+        {
+            return;
+        }
+
+        lock_guard lock(m_mutex);
+        if (m_sub_meshes.size() < count)
+        {
+            m_sub_meshes.resize(count);
+        }
+
+        struct TileOffsets
+        {
+            size_t vertex_offset        = 0;
+            size_t index_offset         = 0;
+            size_t meshlet_offset       = 0;
+            size_t meshlet_vert_offset  = 0;
+            size_t meshlet_micro_offset = 0;
+        };
+
+        vector<TileOffsets> offsets(count);
+        size_t total_vertices       = m_vertices.size();
+        size_t total_indices        = m_indices.size();
+        size_t total_meshlets       = m_meshlets.size();
+        size_t total_meshlet_verts  = m_meshlet_vertices.size();
+        size_t total_meshlet_micros = m_meshlet_micro_indices.size();
+
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            offsets[i] = { total_vertices, total_indices, total_meshlets, total_meshlet_verts, total_meshlet_micros };
+            const Mesh& tile = *tiles[i];
+            total_vertices       += tile.m_vertices.size();
+            total_indices        += tile.m_indices.size();
+            total_meshlets       += tile.m_meshlets.size();
+            total_meshlet_verts  += tile.m_meshlet_vertices.size();
+            total_meshlet_micros += tile.m_meshlet_micro_indices.size();
+        }
+
+        m_vertices.resize(total_vertices);
+        m_indices.resize(total_indices);
+        m_meshlets.resize(total_meshlets);
+        m_meshlet_vertices.resize(total_meshlet_verts);
+        m_meshlet_micro_indices.resize(total_meshlet_micros);
+
+        ThreadPool::ParallelLoop([this, &tiles, &offsets](uint32_t begin, uint32_t end)
+        {
+            for (uint32_t i = begin; i < end; ++i)
+            {
+                const Mesh& tile        = *tiles[i];
+                const TileOffsets& off  = offsets[i];
+                SubMesh sub             = tile.m_sub_meshes[0];
+                if (sub.HasGeometry())
+                {
+                    sub.root.vertex_offset  += static_cast<uint32_t>(off.vertex_offset);
+                    sub.root.index_offset   += static_cast<uint32_t>(off.index_offset);
+                    sub.root.meshlet_offset += static_cast<uint32_t>(off.meshlet_offset);
+                }
+                if (!tile.m_vertices.empty())
+                {
+                    memcpy(m_vertices.data() + off.vertex_offset, tile.m_vertices.data(), tile.m_vertices.size() * sizeof(RHI_Vertex_PosTexNorTan));
+                }
+                if (!tile.m_indices.empty())
+                {
+                    memcpy(m_indices.data() + off.index_offset, tile.m_indices.data(), tile.m_indices.size() * sizeof(uint32_t));
+                }
+                if (!tile.m_meshlets.empty())
+                {
+                    Sb_MeshletBounds* dst = m_meshlets.data() + off.meshlet_offset;
+                    memcpy(dst, tile.m_meshlets.data(), tile.m_meshlets.size() * sizeof(Sb_MeshletBounds));
+                    const uint32_t mv_off = static_cast<uint32_t>(off.meshlet_vert_offset);
+                    const uint32_t mm_off = static_cast<uint32_t>(off.meshlet_micro_offset);
+                    for (size_t m = 0; m < tile.m_meshlets.size(); ++m)
+                    {
+                        offset_meshlet_unique_ranges(dst[m], mv_off, mm_off);
+                    }
+                }
+                if (!tile.m_meshlet_vertices.empty())
+                {
+                    memcpy(m_meshlet_vertices.data() + off.meshlet_vert_offset, tile.m_meshlet_vertices.data(), tile.m_meshlet_vertices.size() * sizeof(uint32_t));
+                }
+                if (!tile.m_meshlet_micro_indices.empty())
+                {
+                    memcpy(m_meshlet_micro_indices.data() + off.meshlet_micro_offset, tile.m_meshlet_micro_indices.data(), tile.m_meshlet_micro_indices.size() * sizeof(uint8_t));
+                }
+                m_sub_meshes[i] = move(sub);
+            }
+        }, count);
     }
 
     void Mesh::AddResidentGeometry(vector<RHI_Vertex_PosTexNorTan>& vertices, vector<uint32_t>& indices, const uint32_t sub_mesh_index)

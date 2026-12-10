@@ -38,6 +38,7 @@ namespace spartan
         void Tick();
         void Reset();
         void CancelStarts(const std::set<uint64_t>& ids);
+        void CaptureDeletedAuthored(const std::vector<Entity*>& doomed_entities, const std::set<uint64_t>& doomed_ids);
         bool IsStarting() const { return phase == Phase::Capturing || phase == Phase::Starting; }
         bool IsActive() const { return phase != Phase::Idle; }
     private:
@@ -47,23 +48,26 @@ namespace spartan
             math::Quaternion rotation;
             math::Vector3 scale;
         };
-        struct CaptureItem
+        struct AuthoredPose
         {
-            Entity* entity = nullptr;
-            pugi::xml_node_struct* parent_node = nullptr;
+            uint64_t id = 0;
+            Pose pose;
         };
+        struct DeletedSubtree
+        {
+            uint64_t parent_id = 0;
+            std::unique_ptr<pugi::xml_document> document;
+        };
+        void EnsurePoseLookup();
         bool StopFast();
         enum class Phase : uint8_t { Idle, Capturing, Starting, Ready, Stopping };
         std::shared_ptr<PlayState> snapshot;
-        std::unordered_map<uint64_t, Pose> poses;
+        std::vector<AuthoredPose> authored_poses;
+        std::unordered_map<uint64_t, size_t> pose_index;
+        std::vector<DeletedSubtree> deleted_authored;
         Phase phase = Phase::Idle;
-        std::vector<CaptureItem> capture_stack;
-        std::vector<Entity*> capture_children;
         std::vector<Entity*> start_queue;
         size_t start_cursor = 0;
-        double capture_ms = 0.0;
         double start_ms = 0.0;
-        uint32_t capture_frames = 0;
-        static constexpr double start_budget_ms = 4.0;
     };
 }

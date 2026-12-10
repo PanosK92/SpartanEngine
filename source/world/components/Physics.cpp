@@ -282,6 +282,18 @@ namespace spartan
             ReleaseCookedConvexMesh(m_precooked_convex_mesh);
             m_precooked_convex_mesh = nullptr;
         }
+        if (m_precooked_mesh)
+        {
+            if (m_precooked_mesh_is_convex)
+            {
+                static_cast<PxConvexMesh*>(m_precooked_mesh)->release();
+            }
+            else
+            {
+                static_cast<PxTriangleMesh*>(m_precooked_mesh)->release();
+            }
+            m_precooked_mesh = nullptr;
+        }
 
         Remove();
     }
@@ -2965,15 +2977,390 @@ namespace spartan
     }
 
     // primitive shapes and triangle or convex meshes from the render component, false when creation failed and Create should stop
+    namespace
+    {
+        std::mutex shared_transient_convex_mutex;
+        std::unordered_map<uint64_t, PxConvexMesh*> shared_transient_convex_meshes;
+
+        uint64_t make_transient_convex_key(const Render* render, const Vector3& scale)
+        {
+            const Mesh* mesh = render ? render->GetMesh() : nullptr;
+            if (!mesh) return 0;
+            generated_cache::Hash h;
+            h.Add(mesh->GetObjectId());
+            h.Add(render->GetSubMeshIndex());
+            h.Add(mesh->GetVertexCount());
+            h.Add(mesh->GetIndexCount());
+            h.Add(scale.x);
+            h.Add(scale.y);
+            h.Add(scale.z);
+            return h.value;
+        }
+    }
+
+    void Physics::ClearSharedCollisionMeshes()
+    {
+        std::lock_guard<std::mutex> lock(shared_transient_convex_mutex);
+        for (auto& [key, mesh] : shared_transient_convex_meshes)
+        {
+            if (mesh)
+            {
+                mesh->release();
+            }
+        }
+        shared_transient_convex_meshes.clear();
+    }
+
+    void* Physics::BuildCollisionMesh(bool& out_is_convex)
+    {
+        const bool cook_convex  = m_use_convex_hull || !(IsStatic() || IsKinematic());
+        const bool is_transient = GetEntity() && GetEntity()->IsTransient();
+        out_is_convex           = cook_convex;
+
+        Render* render = GetEntity() ? GetEntity()->GetComponent<Render>() : nullptr;
+        if (!render)
+        {
+            SP_LOG_ERROR("No Render component found for mesh shape");
+            return nullptr;
+        }
+
+        // Fast runtime path for transient convex bodies (e.g. scattered trees/rocks, detaching shards):
+        // Share cooked PxConvexMesh across identical mesh+scale instances (saves thousands of duplicate QuickHull cooks).
+        uint64_t transient_key = 0;
+        if (is_transient && cook_convex)
+        {
+            const Vector3 scale = GetEntity()->GetScale();
+            transient_key = make_transient_convex_key(render, scale);
+            if (transient_key != 0)
+            {
+                std::lock_guard<std::mutex> lock(shared_transient_convex_mutex);
+                auto it = shared_transient_convex_meshes.find(transient_key);
+                if (it != shared_transient_convex_meshes.end() && it->second)
+                {
+                    it->second->acquireReference();
+                    return static_cast<void*>(it->second);
+                }
+            }
+        }
+
+        // get geometry
+        vector<uint32_t> indices;
+        vector<RHI_Vertex_PosTexNorTan> vertices;
+        render->GetGeometry(&indices, &vertices);
+        if (vertices.empty() || indices.empty())
+        {
+            SP_LOG_ERROR("Empty vertex or index data for mesh shape");
+            return nullptr;
+        }
+
+        if (is_transient && cook_convex)
+        {
+            const Vector3 scale = GetEntity()->GetScale();
+            vector<Vector3> scaled_points;
+            scaled_points.reserve(vertices.size());
+            for (const auto& vertex : vertices)
+            {
+                scaled_points.emplace_back(vertex.pos[0] * scale.x, vertex.pos[1] * scale.y, vertex.pos[2] * scale.z);
+            }
+            void* mesh = CookConvexMeshFromPoints(scaled_points, 32);
+            if (!mesh)
+            {
+                SP_LOG_WARNING("Failed to cook transient convex mesh for '%s'", GetEntity()->GetObjectName().c_str());
+                return nullptr;
+            }
+            if (transient_key != 0)
+            {
+                auto* convex = static_cast<PxConvexMesh*>(mesh);
+                std::lock_guard<std::mutex> lock(shared_transient_convex_mutex);
+                auto [it, inserted] = shared_transient_convex_meshes.emplace(transient_key, convex);
+                if (inserted)
+                {
+                    convex->acquireReference(); // cache holds one reference, caller owns the returned reference
+                }
+            }
+            return mesh;
+        }
+
+        // simplify geometry
+        const float volume        = render->GetBoundingBox().GetVolume();
+        const float max_volume    = 100000.0f;
+        // simplify geometry based on volume (larger objects get more detail)
+        const float volume_factor       = clamp(volume / max_volume, 0.0f, 1.0f);
+        const size_t min_index_count    = min<size_t>(indices.size(), 256);
+        const size_t max_index_count    = 16'000;
+        const size_t target_index_count = clamp<size_t>(static_cast<size_t>(indices.size() * volume_factor), min_index_count, max_index_count);
+        // Procedural road meshes share exact junction boundaries. Independent
+        // simplification can tear those seams and remove flat collision patches.
+        const bool preserve_geometry = GetEntity()->GetComponent<Spline>() || render->HasFlag(RenderFlags::PreserveCollisionGeometry);
+        // Hash the inputs before simplification/cooking. This also covers scale,
+        // gravity-derived tolerances and the collision policy, not just the asset path.
+        // Bump the version whenever simplification or cooking settings below change.
+        const bool use_disk_cache = !is_transient;
+        generated_cache::Hash collision_hash;
+        filesystem::path collision_path;
+        vector<uint8_t> cooked;
+        auto load_cooked = [&]() -> void*
+        {
+            if (cooked.empty()) return nullptr;
+            PxDefaultMemoryInputData input(cooked.data(), static_cast<PxU32>(cooked.size()));
+            auto* px = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+            return cook_convex ? static_cast<void*>(px->createConvexMesh(input))
+                               : static_cast<void*>(px->createTriangleMesh(input));
+        };
+        // preserved geometry includes 3 mm guardrail sheet, a centimetre weld folds both faces into nothing
+        const float weld_tolerance = preserve_geometry ? 0.001f : 0.01f;
+        void* mesh = nullptr;
+        if (use_disk_cache)
+        {
+            collision_hash.Add(uint32_t{1});
+            collision_hash.Add(uint32_t{PX_PHYSICS_VERSION});
+            collision_hash.Add(vertices);
+            collision_hash.Add(indices);
+            collision_hash.Add(GetEntity()->GetScale());
+            collision_hash.Add(PhysicsWorld::GetGravity());
+            collision_hash.Add(target_index_count);
+            collision_hash.Add(preserve_geometry);
+            if (preserve_geometry)
+            {
+                collision_hash.Add(weld_tolerance);
+            }
+            collision_hash.Add(cook_convex);
+            collision_hash.Add(render->HasInstancing());
+            collision_path = generated_cache::Path(World::GetResourceDirectory(), "collision", collision_hash.value);
+            if (generated_cache::Load(collision_path, collision_hash.value, cooked))
+            {
+                mesh = load_cooked();
+            }
+        }
+
+        if (!mesh)
+        {
+            if (!preserve_geometry)
+                geometry_processing::simplify(indices, vertices, target_index_count, false, false);
+
+            // warn if we hit the complexity cap (original mesh was very detailed)
+            if (!preserve_geometry && indices.size() > max_index_count && target_index_count == max_index_count)
+            {
+                SP_LOG_WARNING("Mesh '%s' was simplified to %zu indices. It's still complex and may impact physics performance.", render->GetEntity()->GetObjectName().c_str(), target_index_count);
+            }
+
+            // convert vertices to physx format
+            vector<PxVec3> px_vertices;
+            px_vertices.reserve(vertices.size());
+            Vector3 scale = GetEntity()->GetScale();
+            for (const auto& vertex : vertices)
+            {
+                px_vertices.emplace_back(vertex.pos[0] * scale.x, vertex.pos[1] * scale.y, vertex.pos[2] * scale.z);
+            }
+
+            // remove degenerate triangles (zero/near-zero area) that would cause physx cooking to fail
+            {
+                const float area_epsilon = 1e-6f;
+                vector<uint32_t> valid_indices;
+                valid_indices.reserve(indices.size());
+
+                for (size_t i = 0; i < indices.size(); i += 3)
+                {
+                    const PxVec3& v0 = px_vertices[indices[i]];
+                    const PxVec3& v1 = px_vertices[indices[i + 1]];
+                    const PxVec3& v2 = px_vertices[indices[i + 2]];
+
+                    // compute triangle area via cross product
+                    PxVec3 edge1 = v1 - v0;
+                    PxVec3 edge2 = v2 - v0;
+                    float area   = edge1.cross(edge2).magnitude() * 0.5f;
+
+                    if (area > area_epsilon)
+                    {
+                        valid_indices.push_back(indices[i]);
+                        valid_indices.push_back(indices[i + 1]);
+                        valid_indices.push_back(indices[i + 2]);
+                    }
+                }
+
+                indices = move(valid_indices);
+            }
+
+            if (indices.empty())
+            {
+                SP_LOG_WARNING("Mesh '%s' has no valid triangles after degenerate removal, skipping physics", GetEntity()->GetObjectName().c_str());
+                return nullptr;
+            }
+
+            // cooking parameters
+            PxTolerancesScale _scale;
+            _scale.length                          = 1.0f;                         // 1 unit = 1 meter
+            Vector3 gravity                        = PhysicsWorld::GetGravity();
+            _scale.speed                           = sqrtf(gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z); // magnitude of gravity vector
+            PxCookingParams params(_scale);
+            params.areaTestEpsilon                 = 0.06f * _scale.length * _scale.length;
+            params.planeTolerance                  = 0.0007f;
+            params.convexMeshCookingType           = PxConvexMeshCookingType::eQUICKHULL;
+            params.suppressTriangleMeshRemapTable  = true;
+            params.buildTriangleAdjacencies        = false;
+            params.buildGPUData                    = false;
+            params.midphaseDesc.mBVH34Desc.numPrimsPerLeaf = 8;
+            // Procedural terrain detail chunks are already clean regular grids and cook at runtime while driving.
+            const bool is_terrain_detail           = GetEntity() && GetEntity()->GetObjectName().rfind("terrain_detail_", 0) == 0;
+            if (is_terrain_detail)
+            {
+                params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_CLEAN_MESH;
+                params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_ACTIVE_EDGES_PRECOMPUTE;
+                params.midphaseDesc.mBVH34Desc.quantized = false;
+            }
+            else
+            {
+                params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eWELD_VERTICES;
+                params.meshWeldTolerance           = weld_tolerance;
+            }
+            params.meshAreaMinLimit                = 0.0f;
+            params.meshEdgeLengthMaxLimit          = 500.0f;
+            params.gaussMapLimit                   = 32;
+            params.maxWeightRatioInTet             = FLT_MAX;
+
+            // triangle mesh for exact collision, hull when the caller asked for one or the body
+            // is dynamic, physx cannot simulate a dynamic triangle mesh
+            if (!cook_convex)
+            {
+                PxTriangleMeshDesc mesh_desc;
+                mesh_desc.points.count     = static_cast<PxU32>(px_vertices.size());
+                mesh_desc.points.stride    = sizeof(PxVec3);
+                mesh_desc.points.data      = px_vertices.data();
+                mesh_desc.triangles.count  = static_cast<PxU32>(indices.size() / 3);
+                mesh_desc.triangles.stride = 3 * sizeof(PxU32);
+                mesh_desc.triangles.data   = indices.data();
+
+                // create
+                PxTriangleMeshCookingResult::Enum condition;
+                PxDefaultMemoryOutputStream output;
+                const bool success = PxCookTriangleMesh(params, mesh_desc, output, &condition);
+                if (success && condition == PxTriangleMeshCookingResult::eSUCCESS)
+                {
+                    cooked.assign(output.getData(), output.getData() + output.getSize());
+                    mesh = load_cooked();
+                }
+                if (!mesh || !success || condition != PxTriangleMeshCookingResult::eSUCCESS)
+                {
+                    SP_LOG_ERROR("Failed to create triangle mesh: %d", condition);
+                    if (mesh)
+                    {
+                        static_cast<PxTriangleMesh*>(mesh)->release();
+                        mesh = nullptr;
+                    }
+                    return nullptr;
+                }
+            }
+            else // convex hull
+            {
+                PxConvexMeshDesc mesh_desc;
+                mesh_desc.points.count  = static_cast<PxU32>(px_vertices.size());
+                mesh_desc.points.stride = sizeof(PxVec3);
+                mesh_desc.points.data   = px_vertices.data();
+                mesh_desc.flags         = PxConvexFlag::eCOMPUTE_CONVEX;
+                // Instanced vegetation and rocks can have thousands of extreme
+                // vertices. A bounded hull avoids PhysX's 255-polygon cooking
+                // failure and keeps repeated prop colliders inexpensive.
+                if (render->HasInstancing())
+                    mesh_desc.vertexLimit = 64;
+
+                // create
+                PxConvexMeshCookingResult::Enum condition;
+                auto cook = [&]()
+                {
+                    PxDefaultMemoryOutputStream output;
+                    if (PxCookConvexMesh(params, mesh_desc, output, &condition) && condition == PxConvexMeshCookingResult::eSUCCESS)
+                    {
+                        cooked.assign(output.getData(), output.getData() + output.getSize());
+                        mesh = load_cooked();
+                    }
+                };
+                cook();
+                if (render->HasInstancing() && condition == PxConvexMeshCookingResult::ePOLYGONS_LIMIT_REACHED)
+                {
+                    if (mesh) static_cast<PxConvexMesh*>(mesh)->release();
+                    mesh_desc.flags |= PxConvexFlag::eQUANTIZE_INPUT;
+                    mesh_desc.quantizedCount = 64;
+                    mesh = nullptr;
+                    cook();
+                }
+                if (!mesh || condition != PxConvexMeshCookingResult::eSUCCESS)
+                {
+                    SP_LOG_ERROR("Failed to create convex mesh: %d", condition);
+                    if (mesh)
+                    {
+                        static_cast<PxConvexMesh*>(mesh)->release();
+                        mesh = nullptr;
+                    }
+                    return nullptr;
+                }
+            }
+            if (mesh && use_disk_cache)
+            {
+                generated_cache::Save(collision_path, collision_hash.value, cooked);
+            }
+        }
+
+        return mesh;
+    }
+
+    void Physics::PrewarmMeshes(const vector<Physics*>& bodies)
+    {
+        vector<Physics*> eligible;
+        eligible.reserve(bodies.size());
+        for (Physics* body : bodies)
+        {
+            if (!body || !body->m_needs_creation || body->m_body_type != BodyType::Mesh)
+            {
+                continue;
+            }
+            if (body->m_precooked_mesh || body->m_precooked_convex_mesh)
+            {
+                continue;
+            }
+            if (body->m_is_static && body->m_distance_streaming && outside_collision_prepare_range(body->GetEntity()))
+            {
+                continue;
+            }
+            if (!body->GetEntity() || !body->GetEntity()->GetComponent<Render>())
+            {
+                continue;
+            }
+            eligible.push_back(body);
+        }
+
+        if (eligible.size() < 2)
+        {
+            return;
+        }
+
+        atomic<uint32_t> next_index{ 0 };
+        const uint32_t total = static_cast<uint32_t>(eligible.size());
+        ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
+        {
+            while (true)
+            {
+                const uint32_t idx = next_index.fetch_add(1, memory_order_relaxed);
+                if (idx >= total)
+                {
+                    break;
+                }
+                Physics* body = eligible[idx];
+                bool is_convex = false;
+                if (void* mesh = body->BuildCollisionMesh(is_convex))
+                {
+                    body->m_precooked_mesh           = mesh;
+                    body->m_precooked_mesh_is_convex = is_convex;
+                }
+            }
+        }, total);
+    }
+
     bool Physics::CreateShapes()
     {
-        PxPhysics* physics = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
-
         // mesh
         if (m_body_type == BodyType::Mesh)
         {
-            const bool cook_convex  = m_use_convex_hull || !(IsStatic() || IsKinematic());
-            const bool is_transient = GetEntity() && GetEntity()->IsTransient();
+            const bool cook_convex = m_use_convex_hull || !(IsStatic() || IsKinematic());
 
             // Fast path: adopt a pre-cooked convex mesh (e.g. parallel-cooked destructible shard) with zero disk I/O
             if (cook_convex && m_precooked_convex_mesh)
@@ -2986,258 +3373,23 @@ namespace spartan
                 return true;
             }
 
-            Render* render = GetEntity()->GetComponent<Render>();
-            if (!render)
+            // Fast path: adopt a collision mesh pre-warmed in parallel during WorldPreparation
+            if (m_precooked_mesh)
             {
-                SP_LOG_ERROR("No Render component found for mesh shape");
-                return false;
-            }
-
-            // get geometry
-            vector<uint32_t> indices;
-            vector<RHI_Vertex_PosTexNorTan> vertices;
-            render->GetGeometry(&indices, &vertices);
-            if (vertices.empty() || indices.empty())
-            {
-                SP_LOG_ERROR("Empty vertex or index data for mesh shape");
-                return false;
-            }
-
-            // Fast runtime path for transient convex bodies (e.g. detaching shards / projectiles):
-            // QuickHull only consumes vertex positions and must never stall on disk cache writes or mesh simplification.
-            if (is_transient && cook_convex)
-            {
-                const Vector3 scale = GetEntity()->GetScale();
-                vector<Vector3> scaled_points;
-                scaled_points.reserve(vertices.size());
-                for (const auto& vertex : vertices)
-                {
-                    scaled_points.emplace_back(vertex.pos[0] * scale.x, vertex.pos[1] * scale.y, vertex.pos[2] * scale.z);
-                }
-                m_mesh           = CookConvexMeshFromPoints(scaled_points, 32);
-                m_mesh_is_convex = true;
-                if (!m_mesh)
-                {
-                    SP_LOG_WARNING("Failed to cook transient convex mesh for '%s'", GetEntity()->GetObjectName().c_str());
-                    return false;
-                }
+                m_mesh           = m_precooked_mesh;
+                m_precooked_mesh = nullptr;
+                m_mesh_is_convex = m_precooked_mesh_is_convex;
                 CreateBodies();
-                m_scale_previous = scale;
+                m_scale_previous = GetEntity()->GetScale();
                 return true;
             }
 
-            // simplify geometry
-            const float volume        = render->GetBoundingBox().GetVolume();
-            const float max_volume    = 100000.0f;
-            // simplify geometry based on volume (larger objects get more detail)
-            const float volume_factor       = clamp(volume / max_volume, 0.0f, 1.0f);
-            const size_t min_index_count    = min<size_t>(indices.size(), 256);
-            const size_t max_index_count    = 16'000;
-            const size_t target_index_count = clamp<size_t>(static_cast<size_t>(indices.size() * volume_factor), min_index_count, max_index_count);
-            // Procedural road meshes share exact junction boundaries. Independent
-            // simplification can tear those seams and remove flat collision patches.
-            const bool preserve_geometry = GetEntity()->GetComponent<Spline>() || render->HasFlag(RenderFlags::PreserveCollisionGeometry);
-            // Hash the inputs before simplification/cooking. This also covers scale,
-            // gravity-derived tolerances and the collision policy, not just the asset path.
-            // Bump the version whenever simplification or cooking settings below change.
-            m_mesh_is_convex = cook_convex;
-            const bool use_disk_cache = !is_transient;
-            generated_cache::Hash collision_hash;
-            filesystem::path collision_path;
-            vector<uint8_t> cooked;
-            auto load_cooked = [&]() -> void*
-            {
-                if (cooked.empty()) return nullptr;
-                PxDefaultMemoryInputData input(cooked.data(), static_cast<PxU32>(cooked.size()));
-                auto* px = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
-                return cook_convex ? static_cast<void*>(px->createConvexMesh(input))
-                                   : static_cast<void*>(px->createTriangleMesh(input));
-            };
-            // preserved geometry includes 3 mm guardrail sheet, a centimetre weld folds both faces into nothing
-            const float weld_tolerance = preserve_geometry ? 0.001f : 0.01f;
-            if (use_disk_cache)
-            {
-                collision_hash.Add(uint32_t{1});
-                collision_hash.Add(uint32_t{PX_PHYSICS_VERSION});
-                collision_hash.Add(vertices);
-                collision_hash.Add(indices);
-                collision_hash.Add(GetEntity()->GetScale());
-                collision_hash.Add(PhysicsWorld::GetGravity());
-                collision_hash.Add(target_index_count);
-                collision_hash.Add(preserve_geometry);
-                if (preserve_geometry)
-                {
-                    collision_hash.Add(weld_tolerance);
-                }
-                collision_hash.Add(cook_convex);
-                collision_hash.Add(render->HasInstancing());
-                collision_path = generated_cache::Path(World::GetResourceDirectory(), "collision", collision_hash.value);
-                if (generated_cache::Load(collision_path, collision_hash.value, cooked))
-                    m_mesh = load_cooked();
-            }
-
+            bool is_convex = false;
+            m_mesh = BuildCollisionMesh(is_convex);
+            m_mesh_is_convex = is_convex;
             if (!m_mesh)
             {
-                if (!preserve_geometry)
-                    geometry_processing::simplify(indices, vertices, target_index_count, false, false);
-
-                // warn if we hit the complexity cap (original mesh was very detailed)
-                if (!preserve_geometry && indices.size() > max_index_count && target_index_count == max_index_count)
-                {
-                    SP_LOG_WARNING("Mesh '%s' was simplified to %zu indices. It's still complex and may impact physics performance.", render->GetEntity()->GetObjectName().c_str(), target_index_count);
-                }
-
-                // convert vertices to physx format
-                vector<PxVec3> px_vertices;
-                px_vertices.reserve(vertices.size());
-                Vector3 scale = GetEntity()->GetScale();
-                for (const auto& vertex : vertices)
-                {
-                    px_vertices.emplace_back(vertex.pos[0] * scale.x, vertex.pos[1] * scale.y, vertex.pos[2] * scale.z);
-                }
-
-                // remove degenerate triangles (zero/near-zero area) that would cause physx cooking to fail
-                {
-                    const float area_epsilon = 1e-6f;
-                    vector<uint32_t> valid_indices;
-                    valid_indices.reserve(indices.size());
-
-                    for (size_t i = 0; i < indices.size(); i += 3)
-                    {
-                        const PxVec3& v0 = px_vertices[indices[i]];
-                        const PxVec3& v1 = px_vertices[indices[i + 1]];
-                        const PxVec3& v2 = px_vertices[indices[i + 2]];
-
-                        // compute triangle area via cross product
-                        PxVec3 edge1 = v1 - v0;
-                        PxVec3 edge2 = v2 - v0;
-                        float area   = edge1.cross(edge2).magnitude() * 0.5f;
-
-                        if (area > area_epsilon)
-                        {
-                            valid_indices.push_back(indices[i]);
-                            valid_indices.push_back(indices[i + 1]);
-                            valid_indices.push_back(indices[i + 2]);
-                        }
-                    }
-
-                    indices = move(valid_indices);
-                }
-
-                if (indices.empty())
-                {
-                    SP_LOG_WARNING("Mesh '%s' has no valid triangles after degenerate removal, skipping physics", GetEntity()->GetObjectName().c_str());
-                    return false;
-                }
-
-                // cooking parameters
-                PxTolerancesScale _scale;
-                _scale.length                          = 1.0f;                         // 1 unit = 1 meter
-                Vector3 gravity                        = PhysicsWorld::GetGravity();
-                _scale.speed                           = sqrtf(gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z); // magnitude of gravity vector
-                PxCookingParams params(_scale);
-                params.areaTestEpsilon                 = 0.06f * _scale.length * _scale.length;
-                params.planeTolerance                  = 0.0007f;
-                params.convexMeshCookingType           = PxConvexMeshCookingType::eQUICKHULL;
-                params.suppressTriangleMeshRemapTable  = true;
-                params.buildTriangleAdjacencies        = false;
-                params.buildGPUData                    = false;
-                params.midphaseDesc.mBVH34Desc.numPrimsPerLeaf = 8;
-                // Procedural terrain detail chunks are already clean regular grids and cook at runtime while driving.
-                const bool is_terrain_detail           = GetEntity() && GetEntity()->GetObjectName().rfind("terrain_detail_", 0) == 0;
-                if (is_terrain_detail)
-                {
-                    params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_CLEAN_MESH;
-                    params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_ACTIVE_EDGES_PRECOMPUTE;
-                    params.midphaseDesc.mBVH34Desc.quantized = false;
-                }
-                else
-                {
-                    params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eWELD_VERTICES;
-                    params.meshWeldTolerance           = weld_tolerance;
-                }
-                params.meshAreaMinLimit                = 0.0f;
-                params.meshEdgeLengthMaxLimit          = 500.0f;
-                params.gaussMapLimit                   = 32;
-                params.maxWeightRatioInTet             = FLT_MAX;
-
-                // triangle mesh for exact collision, hull when the caller asked for one or the body
-                // is dynamic, physx cannot simulate a dynamic triangle mesh
-                if (!cook_convex)
-                {
-                    PxTriangleMeshDesc mesh_desc;
-                    mesh_desc.points.count     = static_cast<PxU32>(px_vertices.size());
-                    mesh_desc.points.stride    = sizeof(PxVec3);
-                    mesh_desc.points.data      = px_vertices.data();
-                    mesh_desc.triangles.count  = static_cast<PxU32>(indices.size() / 3);
-                    mesh_desc.triangles.stride = 3 * sizeof(PxU32);
-                    mesh_desc.triangles.data   = indices.data();
-
-                    // create
-                    PxTriangleMeshCookingResult::Enum condition;
-                    PxDefaultMemoryOutputStream output;
-                    const bool success = PxCookTriangleMesh(params, mesh_desc, output, &condition);
-                    if (success && condition == PxTriangleMeshCookingResult::eSUCCESS)
-                    {
-                        cooked.assign(output.getData(), output.getData() + output.getSize());
-                        m_mesh = load_cooked();
-                    }
-                    if (!m_mesh || !success || condition != PxTriangleMeshCookingResult::eSUCCESS)
-                    {
-                        SP_LOG_ERROR("Failed to create triangle mesh: %d", condition);
-                        if (m_mesh)
-                        {
-                            static_cast<PxTriangleMesh*>(m_mesh)->release();
-                            m_mesh = nullptr;
-                        }
-                        return false;
-                    }
-                }
-                else // convex hull
-                {
-                    PxConvexMeshDesc mesh_desc;
-                    mesh_desc.points.count  = static_cast<PxU32>(px_vertices.size());
-                    mesh_desc.points.stride = sizeof(PxVec3);
-                    mesh_desc.points.data   = px_vertices.data();
-                    mesh_desc.flags         = PxConvexFlag::eCOMPUTE_CONVEX;
-                    // Instanced vegetation and rocks can have thousands of extreme
-                    // vertices. A bounded hull avoids PhysX's 255-polygon cooking
-                    // failure and keeps repeated prop colliders inexpensive.
-                    if (render->HasInstancing())
-                        mesh_desc.vertexLimit = 64;
-
-                    // create
-                    PxConvexMeshCookingResult::Enum condition;
-                    auto cook = [&]()
-                    {
-                        PxDefaultMemoryOutputStream output;
-                        if (PxCookConvexMesh(params, mesh_desc, output, &condition) && condition == PxConvexMeshCookingResult::eSUCCESS)
-                        {
-                            cooked.assign(output.getData(), output.getData() + output.getSize());
-                            m_mesh = load_cooked();
-                        }
-                    };
-                    cook();
-                    if (render->HasInstancing() && condition == PxConvexMeshCookingResult::ePOLYGONS_LIMIT_REACHED)
-                    {
-                        if (m_mesh) static_cast<PxConvexMesh*>(m_mesh)->release();
-                        mesh_desc.flags |= PxConvexFlag::eQUANTIZE_INPUT;
-                        mesh_desc.quantizedCount = 64;
-                        m_mesh = nullptr;
-                        cook();
-                    }
-                    if (!m_mesh || condition != PxConvexMeshCookingResult::eSUCCESS)
-                    {
-                        SP_LOG_ERROR("Failed to create convex mesh: %d", condition);
-                        if (m_mesh)
-                        {
-                            static_cast<PxConvexMesh*>(m_mesh)->release();
-                            m_mesh = nullptr;
-                        }
-                        return false;
-                    }
-                }
-                if (m_mesh && use_disk_cache) generated_cache::Save(collision_path, collision_hash.value, cooked);
+                return false;
             }
         }
 
@@ -3722,10 +3874,40 @@ namespace spartan
         const bool stream_static = IsStatic() && render && camera && m_distance_streaming;
         const Vector3 camera_position = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
         const Matrix& world = GetEntity()->GetMatrix();
+        const bool has_instancing = render && render->HasInstancing();
+        const bool world_pure_translation =
+            fabsf(world.m00 - 1.0f) < 1e-5f && fabsf(world.m11 - 1.0f) < 1e-5f && fabsf(world.m22 - 1.0f) < 1e-5f &&
+            fabsf(world.m01) < 1e-5f && fabsf(world.m02) < 1e-5f &&
+            fabsf(world.m10) < 1e-5f && fabsf(world.m12) < 1e-5f &&
+            fabsf(world.m20) < 1e-5f && fabsf(world.m21) < 1e-5f;
+        const float wtx = world.m30;
+        const float wty = world.m31;
+        const float wtz = world.m32;
         for (uint32_t i = 0; i < instance_count; i++)
         {
-            math::Matrix transform = (render && render->HasInstancing()) ? render->GetInstance(i, true) : GetEntity()->GetMatrix();
-            PxTransform pose = to_px_transform(transform);
+            PxTransform pose;
+            Vector3 inst_scale = Vector3::One;
+            Vector3 inst_world_pos;
+            if (has_instancing && world_pure_translation)
+            {
+                // Direct instance pose + scale without building and decomposing two 4x4 matrices per scattered prop
+                const Instance& inst = render->GetInstanceData(i);
+                inst_world_pos = Vector3(inst.position_x + wtx, inst.position_y + wty, inst.position_z + wtz);
+                pose           = to_px_transform(inst_world_pos, inst.GetRotation());
+                inst_scale     = Vector3(inst.scale_x, inst.scale_y, inst.scale_z);
+            }
+            else if (has_instancing)
+            {
+                const Instance& inst = render->GetInstanceData(i);
+                const math::Matrix transform = render->GetInstance(i, true);
+                pose           = to_px_transform(transform);
+                inst_scale     = Vector3(inst.scale_x, inst.scale_y, inst.scale_z);
+                inst_world_pos = render->GetInstancePosition(i, world);
+            }
+            else
+            {
+                pose = to_px_transform(world);
+            }
             PxRigidActor* actor = nullptr;
             if (IsStatic())
             {
@@ -3798,7 +3980,7 @@ namespace spartan
 
                         // per instance scale, a scattered prop varies size per copy and without this
                         // every instance collides at the size of the source mesh
-                        Vector3 scale = render->HasInstancing() ? render->GetInstance(i, false).GetScale() : Vector3::One;
+                        const Vector3& scale = inst_scale;
                         PxMeshScale mesh_scale(PxVec3(scale.x, scale.y, scale.z)); // runtime transform, cheap for statics but not reflected in the baked shape (raycasts etc)
 
                         if (is_convex)
@@ -3855,8 +4037,8 @@ namespace spartan
                 // Match the first distance tick without first inserting the entire
                 // tile into the broadphase and immediately removing distant copies.
                 const Vector3 closest_point = stream_static
-                    ? (render->HasInstancing() ? render->GetInstancePosition(i, world)
-                                              : render->GetBoundingBox().GetClosestPoint(camera_position))
+                    ? (has_instancing ? inst_world_pos
+                                      : render->GetBoundingBox().GetClosestPoint(camera_position))
                     : camera_position;
                 const BoundingBox interest_bounds = stream_static && !render->HasInstancing() ? render->GetBoundingBox() : BoundingBox(closest_point, closest_point);
                 const bool in_range = !stream_static || Vector3::DistanceSquared(camera_position, closest_point) <= distance_deactivate_squared || PhysicsWorld::IsCollisionRelevant(interest_bounds, distance_deactivate - distance_activate);
