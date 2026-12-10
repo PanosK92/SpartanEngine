@@ -30,6 +30,7 @@ namespace spartan
     {
         // GetKeyDown and GetKeyUp compare against this
         array<bool, Input::key_count> keys_previous_frame;
+        array<bool, Input::key_count> keys_pressed_this_frame;
 
         // injected holds, release is in seconds on the injection clock
         array<bool, Input::key_count>   injected_active;
@@ -67,6 +68,7 @@ namespace spartan
         m_keys.fill(false);
         m_keys_pressed_event.fill(false);
         keys_previous_frame.fill(false);
+        keys_pressed_this_frame.fill(false);
         injected_active.fill(false);
         injected_ticked.fill(false);
         injected_release.fill(0.0);
@@ -78,6 +80,8 @@ namespace spartan
     void Input::Tick()
     {
         keys_previous_frame = m_keys;
+        keys_pressed_this_frame = m_keys_pressed_event;
+        m_keys_pressed_event.fill(false);
 
         PollMouse();
         PollKeyboard();
@@ -87,13 +91,9 @@ namespace spartan
         // preserve quick key taps whose key-down and key-up arrived in the same event pump
         for (uint32_t i = 0; i < key_index_mouse; i++)
         {
-            if (m_keys_pressed_event[i])
+            if (keys_pressed_this_frame[i] && !keys_previous_frame[i])
             {
-                if (!keys_previous_frame[i])
-                {
-                    m_keys[i] = true;
-                }
-                m_keys_pressed_event[i] = false;
+                m_keys[i] = true;
             }
         }
 
@@ -225,13 +225,14 @@ namespace spartan
             return false;
         }
 
-        return GetKey(key) && !keys_previous_frame[static_cast<uint32_t>(key)];
+        const uint32_t index = static_cast<uint32_t>(key);
+        return (m_keys[index] && !keys_previous_frame[index]) || keys_pressed_this_frame[index];
     }
 
     bool Input::GetKeyDownUnblocked(const KeyCode key)
     {
         const uint32_t index = static_cast<uint32_t>(key);
-        return m_keys[index] && !keys_previous_frame[index];
+        return (m_keys[index] && !keys_previous_frame[index]) || keys_pressed_this_frame[index];
     }
 
     bool Input::GetKeyUp(const KeyCode key)

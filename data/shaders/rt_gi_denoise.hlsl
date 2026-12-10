@@ -49,37 +49,33 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         guide_n = -guide_n;
     }
 
-    // preserve crisp small-scale shadows and penumbras on coplanar surfaces via tight relative color stopping
-    // while keeping newly disoccluded pixels and 16x16 probe transitions completely smooth
+    // geometry-guided color stopping: generous on fresh/moving pixels (cancels stochastic noise without boiling)
+    // and symmetric in luminance so dark occluded pixels never edge-lock into black salt-and-pepper speckles
     float center_luma = luminance(center_rgb);
-    float plane_tol   = max(0.015f, cam_dist * 0.008f);
-    float age_t       = saturate((center_age - 2.0f) / 24.0f);
-    float color_scale = lerp(1.80f, 0.70f, age_t);
-    float phi_color   = max(center_luma * color_scale + lerp(0.06f, 0.025f, age_t), 0.025f);
+    float plane_tol   = max(0.018f, cam_dist * 0.009f);
+    float age_t       = saturate((center_age - 4.0f) / 28.0f);
+    float pass_boost  = (step_size == 1) ? 1.55f : 1.0f;
+    float color_scale = lerp(3.60f, 1.55f, age_t) * pass_boost;
+    float color_floor = lerp(0.24f, 0.075f, age_t) * pass_boost;
 
     float3 sum   = center_rgb;
     float  w_sum = 1.0f;
 
-    // step 1 runs full 8-tap 3x3 to cancel 1-px stochastic penumbra noise; steps 2 and 4 alternate diagonal/axial crosses
+    // steps 1 and 2 run full 8-tap 3x3 to cleanly remove both 1-px stochastic noise and low-age motion mottling;
+    // step 4 runs an axial cross so wide smoothing stays sharp and inexpensive
     static const int2 k_offsets_8[8] =
     {
         int2( 0, -1), int2(-1,  0), int2( 1,  0), int2( 0,  1),
         int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1)
     };
-    static const int2 k_offsets_diag[4] =
-    {
-        int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1)
-    };
-    bool  use_diag      = (step_size == 2);
-    uint  tap_count     = (step_size == 1) ? 8u : 4u;
-    float step_weight   = (step_size == 1) ? 0.85f : ((step_size == 2) ? lerp(0.80f, 0.60f, age_t) : lerp(0.75f, 0.45f, age_t));
+    uint  tap_count     = (step_size <= 2) ? 8u : 4u;
+    float step_weight   = (step_size == 1) ? 0.92f : ((step_size == 2) ? lerp(0.90f, 0.65f, age_t) : lerp(0.85f, 0.50f, age_t));
     float inv_plane_tol = rcp(plane_tol);
-    float inv_phi_color = rcp(phi_color);
 
     [loop]
     for (uint i = 0u; i < tap_count; i++)
     {
-        int2  offset = use_diag ? k_offsets_diag[i] : k_offsets_8[i];
+        int2  offset = k_offsets_8[i];
         int2  np     = clamp(int2(thread_id.xy) + offset * step_size, int2(0, 0), int2(active_res) - 1);
         float nd     = tex_depth.Load(int3(np, 0)).r;
         if (nd <= 0.0f)
@@ -104,13 +100,15 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (w_plane < 0.02f)
             continue;
 
-        float3 nrgb    = tex[uint2(np)].rgb;
-        float  n2      = ndot * ndot;
-        float  n4      = n2 * n2;
-        float  w_norm  = n4 * n4 * n4 * n2;
-        float  w_color = exp2(-length(nrgb - center_rgb) * inv_phi_color);
-        float  w_diag  = (step_size == 1 && i >= 4u) ? 0.65f : 1.0f;
-        float  w       = step_weight * w_diag * w_plane * w_norm * w_color;
+        float3 nrgb      = tex[uint2(np)].rgb;
+        float  ref_luma  = max(center_luma, luminance(nrgb));
+        float  phi_color = max(ref_luma * color_scale + color_floor, color_floor);
+        float  n2        = ndot * ndot;
+        float  n4        = n2 * n2;
+        float  w_norm    = n4 * n4 * n4 * n2;
+        float  w_color   = exp2(-length(nrgb - center_rgb) * rcp(phi_color));
+        float  w_diag    = (i >= 4u) ? 0.70f : 1.0f;
+        float  w         = step_weight * w_diag * w_plane * w_norm * w_color;
 
         sum   += nrgb * w;
         w_sum += w;

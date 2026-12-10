@@ -132,7 +132,7 @@ namespace spartan
             world_to_view_prev.m32 = camera_delta.x * world_to_view_prev.m02 + camera_delta.y * world_to_view_prev.m12 + camera_delta.z * world_to_view_prev.m22;
 
             math::Vector2 grid_x(1.0f, 0.0f), grid_y(1.0f, 0.0f), grid_x_prev(1.0f, 0.0f), grid_y_prev(1.0f, 0.0f);
-            if (preset == Nrd_Preset::Gi)
+            if (preset == Nrd_Preset::Gi || width < static_cast<uint32_t>(cb_frame->resolution_render.x) || height < static_cast<uint32_t>(cb_frame->resolution_render.y))
             {
                 grid_x = get_gi_grid_axis(width, rect_width, cb_frame->resolution_render.x, cb_frame->resolution_scale);
                 grid_y = get_gi_grid_axis(height, rect_height, cb_frame->resolution_render.y, cb_frame->resolution_scale);
@@ -193,9 +193,10 @@ namespace spartan
             settings.rectSizePrev[0]     = static_cast<uint16_t>(rect_width_prev);
             settings.rectSizePrev[1]     = static_cast<uint16_t>(rect_height_prev);
 
-            settings.timeDeltaBetweenFrames     = cb_frame->delta_time * 1000.0f;
-            settings.denoisingRange             = (std::max)(cb_frame->camera_far * 0.99f, 1.0f);
-            settings.disocclusionThreshold      = (preset == Nrd_Preset::Reflections) ? 0.04f : ((preset == Nrd_Preset::Shadows) ? 0.02f : 0.01f);
+            settings.timeDeltaBetweenFrames             = cb_frame->delta_time * 1000.0f;
+            settings.denoisingRange                     = (std::max)(cb_frame->camera_far * 0.99f, 1.0f);
+            settings.disocclusionThreshold              = (preset == Nrd_Preset::Reflections) ? 0.04f : ((preset == Nrd_Preset::Shadows) ? 0.02f : 0.01f);
+            settings.cameraAttachedReflectionMaterialID = (preset == Nrd_Preset::Reflections) ? 1.0f : 999.0f;
             // Each reference dispatch filters the accumulated FP32 mean spatially without clearing internal pools every frame.
             settings.frameIndex                 = preset == Nrd_Preset::Reference ? 0 : cb_frame->frame;
             settings.accumulationMode           = reset_history
@@ -299,13 +300,13 @@ namespace spartan
             settings.fastHistoryClampingSigmaScale              = 3.0f;
             settings.minHitDistanceWeight                       = 0.1f;
             settings.minBlurRadius                              = 1.0f;
-            settings.maxBlurRadius                              = 20.0f;
+            settings.maxBlurRadius                              = 24.0f;
             settings.lobeAngleFraction                          = 0.5f;
             settings.roughnessFraction                          = 0.15f;
             settings.planeDistanceSensitivity                   = 0.05f;
-            settings.fireflySuppressorMinRelativeScale  = 1.25f;
-            settings.hitDistanceReconstructionMode      = nrd::HitDistanceReconstructionMode::OFF;
-            settings.enableAntiFirefly                  = true;
+            settings.fireflySuppressorMinRelativeScale          = 1.15f;
+            settings.hitDistanceReconstructionMode              = nrd::HitDistanceReconstructionMode::OFF;
+            settings.enableAntiFirefly                          = true;
         }
 
         // directional & local rt shadows, sigma penumbra reconstruction

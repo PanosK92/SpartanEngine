@@ -27,11 +27,11 @@ RWStructuredBuffer<uint> radiance_cache : register(u70);
 static const uint  radiance_cache_capacity  = 1u << 19;
 static const uint  radiance_cache_stride    = 6;
 static const uint  radiance_cache_probes    = 8;
-static const uint  radiance_cache_max_age   = 300;   // frames a cell survives without being written
-static const uint  radiance_cache_idle_age  = 32;    // frames unwritten before a cell may give its slot to a new one in a full table
+static const uint  radiance_cache_max_age   = 1800;  // frames a cell survives without being written (~18s at 100fps)
+static const uint  radiance_cache_idle_age  = 240;   // frames unwritten before a cell may give its slot to a new one in a full table
 static const float radiance_cache_cell_near = 0.25f; // metres, cell size up to 12.5 m from the camera
 static const float radiance_cache_window    = 63.0f; // moving average length in samples (6-bit packed max = 63)
-static const float radiance_cache_trusted   = 16.0f; // samples before a cell fully replaces the fallback
+static const float radiance_cache_trusted   = 24.0f; // samples before a cell fully replaces the fallback
 
 uint radiance_cache_hash(uint x)
 {
@@ -429,9 +429,10 @@ void radiance_cache_update_direct(float3 position, float3 normal, float3 jitter,
                 direct            *= dl > direct_limit ? direct_limit / dl : 1.0f;
             }
 
-            float weight = count >= radiance_cache_window ? (1.0f / 128.0f) : max(1.0f / max(count, 1.0f), 1.0f / 128.0f);
+            float weight = count >= radiance_cache_window ? (1.0f / 256.0f) : max(1.0f / max(count, 1.0f), 1.0f / 256.0f);
             lit          = min(lerp(lit, direct, weight), FLT_MAX_16U);
 
+            radiance_cache[base + 1u] = buffer_frame.frame;
             radiance_cache[base + 4u] = f32tof16(lit.r) | (f32tof16(lit.g) << 16u);
             radiance_cache[base + 5u] = f32tof16(lit.b);
             return;
@@ -440,7 +441,7 @@ void radiance_cache_update_direct(float3 position, float3 normal, float3 jitter,
 }
 
 // folds one sample into the entry at base, an entry that was just claimed starts from nothing
-void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct, float min_weight = (1.0f / 128.0f))
+void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct, float min_weight = (1.0f / 256.0f))
 {
     float  count = 0.0f;
     float3 value = 0.0f;
@@ -461,16 +462,16 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
     radiance = radiance_cache_compress(max(radiance, 0.0f), 4.0f, 8.0f);
     direct   = radiance_cache_compress(max(direct,   0.0f), 8.0f, 16.0f);
 
-    // start running outlier suppression early (count >= 4) so sparse 1-spp fireflies never bake into 0.25m floor cells
-    if (count >= 4.0f && min_weight < 0.1f)
+    // start running outlier suppression early (count >= 2) so sparse 1-spp fireflies never bake into 0.25m ceiling/floor cells
+    if (count >= 2.0f && min_weight < 0.1f)
     {
         float value_luminance = luminance(value);
-        float limit           = max(value_luminance * 2.0f + 0.20f, 1.5f);
+        float limit           = max(value_luminance * 1.8f + 0.15f, 1.0f);
         float l               = luminance(radiance);
         radiance             *= l > limit ? limit / l : 1.0f;
 
         float direct_luma  = luminance(lit);
-        float direct_limit = max(direct_luma * 2.0f + 0.20f, 0.50f);
+        float direct_limit = max(direct_luma * 1.8f + 0.15f, 0.50f);
         float dl           = luminance(direct);
         direct            *= dl > direct_limit ? direct_limit / dl : 1.0f;
     }
@@ -591,7 +592,7 @@ void radiance_cache_update_bounced(float3 position, float3 normal, float3 jitter
             uint d_rg = radiance_cache[base + 4u];
             direct    = float3(f16tof32(d_rg), f16tof32(d_rg >> 16u), f16tof32(radiance_cache[base + 5u]));
         }
-        radiance_cache_write(base, claimed, radiance, sky_openness, direct, 1.0f / 32.0f);
+        radiance_cache_write(base, claimed, radiance, sky_openness, direct, 1.0f / 128.0f);
         return;
     }
 
@@ -601,7 +602,7 @@ void radiance_cache_update_bounced(float3 position, float3 normal, float3 jitter
         InterlockedCompareExchange(radiance_cache[idle_base], idle_key, key.checksum, evicted);
         if (evicted == idle_key)
         {
-            radiance_cache_write(idle_base, true, radiance, sky_openness, 0.0f, 1.0f / 32.0f);
+            radiance_cache_write(idle_base, true, radiance, sky_openness, 0.0f, 1.0f / 128.0f);
         }
     }
 }

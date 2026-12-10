@@ -11,6 +11,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "Entity.h"
 #include "components/Terrain.h"
 #include "components/Animator.h"
+#include "../geometry/Mesh.h"
+#include "../resource/ResourceCache.h"
 #include "../io/pugixml.hpp"
 using namespace std;
 namespace spartan
@@ -214,6 +216,32 @@ namespace spartan
             World::ProcessPendingAdditions();
         }
 
+        // keep cached mesh cloning templates alive across play sessions
+        unordered_set<Entity*> protected_templates;
+        for (const auto& resource : ResourceCache::GetByType(ResourceType::Mesh))
+        {
+            const auto mesh = static_pointer_cast<Mesh>(resource);
+            if (Entity* root = mesh ? mesh->GetRootEntity() : nullptr)
+            {
+                protected_templates.insert(root);
+                vector<Entity*> descendants;
+                root->GetDescendants(&descendants);
+                protected_templates.insert(descendants.begin(), descendants.end());
+            }
+        }
+
+        auto has_transient_ancestor = [](Entity* entity) -> bool
+        {
+            for (Entity* current = entity; current; current = current->GetParent())
+            {
+                if (current->IsTransient())
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+
         EnsurePoseLookup();
         unordered_set<Entity*> spawned;
         for (Entity* entity : World::GetEntities())
@@ -229,8 +257,8 @@ namespace spartan
                 entity->SetRotationLocal(pose.rotation);
                 entity->SetScaleLocal(pose.scale);
             }
-            // transient entities are owned by their component, prefab entities are rebuilt by their owner
-            else if (!entity->IsTransient() && !entity->HasPrefabData() && !entity->IsPrefabOwned())
+            // transient subtrees, cached mesh templates and prefab hierarchies are owned outside play-spawn cleanup
+            else if (!has_transient_ancestor(entity) && !protected_templates.contains(entity) && !entity->HasPrefabData() && !entity->IsPrefabOwned())
             {
                 spawned.insert(entity);
             }

@@ -15,200 +15,17 @@ Commercial use requires written permission and negotiated payment terms.
 
 // tex     = rt_gi_probe_irradiance
 // tex2    = sky_sh
-// tex3    = rt_gi_probe_radiance_filtered (8x8 per-probe incoming radiance + hit distance for short-range visibility & debug mode 4)
+// tex3    = rt_gi_probe_radiance_filtered (used by debug mode 4)
 // tex_uav = rt_gi_raw (rgb = indirect diffuse irradiance E/PI, a = probe confidence)
 
-groupshared RtGiProbe gs_probe[4];
-groupshared uint      gs_probe_idx[4];
-groupshared float4    gs_rad[4][64];
-groupshared float4    gs_env_rad[64];
-groupshared float3    gs_env_pos[64];
-groupshared float     gs_env_cdf[64];
-groupshared float3    gs_env_irrad;
-groupshared float3    gs_env_normal;
-groupshared uint      gs_coplanar;
-groupshared float     gs_probe_cdf[4][64];
-groupshared float3    gs_probe_irrad[4];
-
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_GroupThreadID, uint3 group_id : SV_GroupID)
+void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
     uint grid_w         = pass_uint(pass_rt_gi::grid_width);
     uint grid_h         = pass_uint(pass_rt_gi::grid_height);
     uint max_adaptive   = pass_uint(pass_rt_gi::max_adaptive_probes);
     uint atlas_probes_x = pass_uint(pass_rt_gi::atlas_probes_x);
     uint debug_mode     = pass_uint(pass_rt_gi::debug_mode);
-
-    uint lane = group_thread_id.y * THREAD_GROUP_COUNT_X + group_thread_id.x;
-
-#ifdef RAY_TRACING_ENABLED
-    // cooperatively load the 2x2 enclosing uniform probes and their 8x8 filtered radiance tiles into LDS
-    // every 8x8 pixel group maps to exactly one 16x16 uniform probe bracket
-    int2 grp_base_tile = int2(floor((float2(group_id.xy * uint2(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y) + 4u) + 0.5f) / float(rt_gi_tile_size) - 0.5f));
-    if (lane < 4u)
-    {
-        int2 tc            = clamp(grp_base_tile + int2(int(lane & 1u), int(lane >> 1u)), int2(0, 0), int2(int(grid_w) - 1, int(grid_h) - 1));
-        uint p_idx         = uint(tc.y) * grid_w + uint(tc.x);
-        gs_probe_idx[lane] = p_idx;
-        gs_probe[lane]     = rt_gi_probes[p_idx];
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    [unroll]
-    for (uint k = 0u; k < 4u; k++)
-    {
-        if (rt_gi_probe_is_valid(gs_probe[k]))
-        {
-            uint2 origin    = rt_gi_probe_atlas_origin(gs_probe_idx[k], atlas_probes_x);
-            gs_rad[k][lane] = tex3[origin + group_thread_id.xy];
-        }
-        else
-        {
-            gs_rad[k][lane] = 0.0f;
-        }
-    }
-
-    if (lane == 0u)
-    {
-        uint   valid_cnt    = 0u;
-        uint   ref_k        = 0u;
-        bool   all_coplanar = true;
-        float3 cam_pos      = get_camera_position();
-
-        [unroll]
-        for (uint k = 0u; k < 4u; k++)
-        {
-            if (rt_gi_probe_is_valid(gs_probe[k]))
-            {
-                if (valid_cnt == 0u)
-                {
-                    ref_k = k;
-                }
-                else
-                {
-                    RtGiProbe rp        = gs_probe[ref_k];
-                    RtGiProbe cp        = gs_probe[k];
-                    float     ndot      = dot(rp.normal, cp.normal);
-                    float3    diff      = cp.position - rp.position;
-                    float     plane_err = max(abs(dot(diff, rp.normal)), abs(dot(diff, cp.normal)));
-                    float     cam_d     = length(rp.position - cam_pos);
-                    float     plane_tol = max(0.03f, cam_d * 0.015f);
-                    if (ndot < 0.96f || plane_err > plane_tol)
-                    {
-                        all_coplanar = false;
-                    }
-                }
-                valid_cnt++;
-            }
-        }
-        gs_coplanar   = (valid_cnt > 0u && all_coplanar) ? 1u : 0u;
-        gs_env_normal = (valid_cnt > 0u) ? gs_probe[ref_k].normal : float3(0.0f, 1.0f, 0.0f);
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    if (gs_coplanar == 1u)
-    {
-        // merge the 2x2 coplanar probes per angular cell, preferring unoccluded far hits over local blockers
-        float d_max = 0.0f;
-        [unroll]
-        for (uint k = 0u; k < 4u; k++)
-        {
-            if (rt_gi_probe_is_valid(gs_probe[k]))
-            {
-                d_max = max(d_max, abs(gs_rad[k][lane].a));
-            }
-        }
-
-        float3 rad_sum  = 0.0f;
-        float  dist_sum = 0.0f;
-        float3 pos_sum  = 0.0f;
-        float  cnt      = 0.0f;
-        float  d_thresh = d_max * 0.70f;
-        [unroll]
-        for (uint k = 0u; k < 4u; k++)
-        {
-            if (rt_gi_probe_is_valid(gs_probe[k]))
-            {
-                float d = abs(gs_rad[k][lane].a);
-                if (d >= d_thresh)
-                {
-                    rad_sum  += max(gs_rad[k][lane].rgb, 0.0f);
-                    dist_sum += d;
-                    pos_sum  += gs_probe[k].position;
-                    cnt      += 1.0f;
-                }
-            }
-        }
-
-        float  inv_cnt    = cnt > 0.0f ? rcp(cnt) : 0.0f;
-        float3 cell_r     = rad_sum * inv_cnt;
-        float  cell_d     = dist_sum * inv_cnt;
-        gs_env_rad[lane]  = float4(cell_r, cell_d);
-        gs_env_pos[lane]  = pos_sum * inv_cnt;
-        gs_env_cdf[lane]  = luminance(cell_r);
-        GroupMemoryBarrierWithGroupSync();
-
-        [unroll]
-        for (uint stride = 1u; stride < 64u; stride <<= 1u)
-        {
-            float add_val = (lane >= stride) ? gs_env_cdf[lane - stride] : 0.0f;
-            GroupMemoryBarrierWithGroupSync();
-            gs_env_cdf[lane] += add_val;
-            GroupMemoryBarrierWithGroupSync();
-        }
-
-        if (lane == 0u)
-        {
-            float3 sum_r = 0.0f;
-            [loop]
-            for (uint j = 0u; j < 64u; j++)
-            {
-                sum_r += gs_env_rad[j].rgb;
-            }
-            gs_env_irrad = sum_r * (1.0f / 64.0f);
-        }
-    }
-    else
-    {
-        // mixed-surface 8x8 tile (corners, wall/floor junctions, silhouette bases): build exact 64-bin CDF per probe
-        [unroll]
-        for (uint k = 0u; k < 4u; k++)
-        {
-            gs_probe_cdf[k][lane] = rt_gi_probe_is_valid(gs_probe[k]) ? luminance(max(gs_rad[k][lane].rgb, 0.0f)) : 0.0f;
-        }
-        GroupMemoryBarrierWithGroupSync();
-
-        [unroll]
-        for (uint stride = 1u; stride < 64u; stride <<= 1u)
-        {
-            float a0 = (lane >= stride) ? gs_probe_cdf[0][lane - stride] : 0.0f;
-            float a1 = (lane >= stride) ? gs_probe_cdf[1][lane - stride] : 0.0f;
-            float a2 = (lane >= stride) ? gs_probe_cdf[2][lane - stride] : 0.0f;
-            float a3 = (lane >= stride) ? gs_probe_cdf[3][lane - stride] : 0.0f;
-            GroupMemoryBarrierWithGroupSync();
-            gs_probe_cdf[0][lane] += a0;
-            gs_probe_cdf[1][lane] += a1;
-            gs_probe_cdf[2][lane] += a2;
-            gs_probe_cdf[3][lane] += a3;
-            GroupMemoryBarrierWithGroupSync();
-        }
-
-        if (lane < 4u)
-        {
-            float3 sum_r = 0.0f;
-            if (rt_gi_probe_is_valid(gs_probe[lane]))
-            {
-                [loop]
-                for (uint j = 0u; j < 64u; j++)
-                {
-                    sum_r += max(gs_rad[lane][j].rgb, 0.0f);
-                }
-            }
-            gs_probe_irrad[lane] = sum_r * (1.0f / 64.0f);
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-#endif
 
     float2 resolution;
     tex_uav.GetDimensions(resolution.x, resolution.y);
@@ -450,7 +267,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         float3 fallback;
         if (near_wsum > 1e-4f)
         {
-            fallback = lerp(near_irrad / near_wsum, cache_bounced, cache_conf * 0.5f);
+            fallback = near_irrad / near_wsum;
         }
         else
         {
@@ -463,160 +280,48 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         irradiance = lerp(fallback, irradiance, confidence);
     }
 
-    // 4. per-pixel short-range directional RT visibility refinement (2 stratified rays/pixel importance-sampled
-    //    from the enclosing probes' 8x8 incoming radiance distribution): resolves pixel-sharp contact shadows,
-    //    crevice darkening and progressive area-light penumbras at sub-probe scale without double-darkening
+    // 4. probe-invariant short-range stratified RT contact visibility (4 cosine-weighted hemisphere rays, 1.6m radius):
+    //    completely independent of the 16x16 probe grid so moving cars/cameras never trigger tile-boundary popping,
+    //    and uses smooth distance falloff + 4-frame periodic rotation for rock-solid sub-probe contact shadows
     bool rt_vis_applied = false;
 #ifdef RAY_TRACING_ENABLED
-    if (debug_mode <= 1u && confidence > 0.25f)
+    if (debug_mode <= 1u)
     {
-        bool   use_coplanar = (gs_coplanar == 1u) && (dot(guide_n, gs_env_normal) >= 0.90f);
-        uint   k_best       = 0xFFFFFFFFu;
-        float  best_k_luma  = -1.0f;
+        float3 ref_t, ref_b;
+        rt_gi_build_basis(guide_n, ref_t, ref_b);
 
-        if (!use_coplanar)
+        float2 bn_px        = noise_blue2(float2(thread_id.xy), false);
+        float2 r2_seq       = rt_gi_r2(buffer_frame.frame & 31u);
+        float2 base_u       = frac(bn_px + r2_seq);
+        float3 to_cam       = normalize(get_camera_position() - pos);
+        float  origin_bias  = max(0.012f, max(cam_dist * 0.003f, rt_lod_shadow_offset(cam_dist) * 1.25f));
+        float3 ray_origin   = pos + guide_n * origin_bias + to_cam * (origin_bias * 0.5f);
+
+        static const float k_contact_radius = 1.6f;
+        float occ_sum = 0.0f;
+
+        [unroll]
+        for (uint ray_i = 0u; ray_i < 4u; ray_i++)
         {
-            [unroll]
-            for (uint k = 0u; k < 4u; k++)
+            // 2x2 stratified cosine-weighted hemisphere (all 4 quadrants sampled every frame across 32-frame R2 cycle)
+            float2 cell_o  = float2(float(ray_i & 1u), float(ray_i >> 1u));
+            float2 xi      = (cell_o + frac(base_u + rt_gi_r2(ray_i + 1u))) * 0.5f;
+            float  r_disk  = sqrt(saturate(xi.x));
+            float  phi     = xi.y * PI2;
+            float  cos_t   = sqrt(max(0.0f, 1.0f - xi.x));
+            float3 ray_dir = normalize(ref_t * (r_disk * cos(phi)) + ref_b * (r_disk * sin(phi)) + guide_n * cos_t);
+
+            float hit_t = rt_trace_occluder(ray_origin, ray_dir, 0.015f, k_contact_radius);
+            if (hit_t >= 0.0f)
             {
-                float wg = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, gs_probe[k]);
-                if (wg > 0.05f)
-                {
-                    float kl = luminance(gs_probe_irrad[k]);
-                    if (kl > best_k_luma)
-                    {
-                        best_k_luma = kl;
-                        k_best      = k;
-                    }
-                }
+                float u_dist = 1.0f - saturate(hit_t * rcp(k_contact_radius));
+                occ_sum     += u_dist * sqrt(u_dist);
             }
         }
 
-        if (use_coplanar || k_best != 0xFFFFFFFFu)
-        {
-            float total_cdf = use_coplanar ? gs_env_cdf[63] : gs_probe_cdf[k_best][63];
-            if (total_cdf > 1e-5f)
-            {
-                float3 E_base      = use_coplanar ? gs_env_irrad : gs_probe_irrad[k_best];
-                float  E_base_luma = luminance(E_base);
-                float3 ref_n       = use_coplanar ? gs_env_normal : gs_probe[k_best].normal;
-
-                // use smooth bilinear probe irradiance as the unoccluded baseline so smooth light gradients never band
-                float3 E_unocc = irradiance;
-
-                float3 ref_t, ref_b;
-                rt_gi_build_basis(ref_n, ref_t, ref_b);
-
-                float2 bn_px       = noise_blue2(float2(thread_id.xy), false);
-                float2 r2_f        = rt_gi_r2(buffer_frame.frame);
-                float  origin_bias = max(0.002f, max(cam_dist * 0.0015f, rt_lod_shadow_offset(cam_dist)));
-                float3 ray_origin  = pos + guide_n * origin_bias;
-                float3 blocked_sum = 0.0f;
-
-                // 1 importance-sampled short-range visibility ray per pixel (converges cleanly across temporal accumulation + a-trous pass 0)
-                float  u_pick = frac(bn_px.x + r2_f.x) * total_cdf;
-                uint   lo     = 0u;
-                uint   hi     = 63u;
-                [unroll]
-                for (uint b = 0u; b < 6u; b++)
-                {
-                    uint  mid = (lo + hi) >> 1u;
-                    float cv  = use_coplanar ? gs_env_cdf[mid] : gs_probe_cdf[k_best][mid];
-                    if (cv < u_pick)
-                    {
-                        lo = mid + 1u;
-                    }
-                    else
-                    {
-                        hi = mid;
-                    }
-                }
-
-                uint   cell     = lo;
-                uint2  cell_xy  = uint2(cell & 7u, cell >> 3u);
-                float2 sub_jit  = frac(bn_px + rt_gi_r2(buffer_frame.frame + 17u));
-                float2 uv01     = (float2(cell_xy) + sub_jit) / float(rt_gi_oct_res);
-                float3 cell_dir = rt_gi_hemi_decode(uv01, ref_t, ref_b, ref_n);
-
-                float4 cell_s   = use_coplanar ? gs_env_rad[cell] : gs_rad[k_best][cell];
-                float3 cell_rad = max(cell_s.rgb, 0.0f);
-                float  cell_d   = abs(cell_s.a);
-                float3 q_pos    = use_coplanar ? gs_env_pos[cell] : gs_probe[k_best].position;
-
-                float cell_luma = luminance(cell_rad);
-                if (cell_luma > 1e-5f && cell_d > 0.05f)
-                {
-                    float3 ray_dir    = cell_dir;
-                    float  t_max      = 6.0f;
-                    bool   do_trace   = true;
-                    bool   blocked    = false;
-                    float  hit_t      = -1.0f;
-                    float  probe_dist = length(q_pos - pos);
-
-                    if (cell_d < rt_gi_max_trace_dist * 0.95f)
-                    {
-                        if (cell_d > probe_dist * 1.8f)
-                        {
-                            float3 hit_pt      = q_pos + cell_dir * cell_d;
-                            float3 to_hit      = hit_pt - ray_origin;
-                            float  dist_to_hit = length(to_hit);
-                            float3 reproj_dir  = dist_to_hit > 1e-4f ? (to_hit / dist_to_hit) : cell_dir;
-                            float  margin      = max(0.06f, dist_to_hit * 0.16f + probe_dist * 0.25f);
-                            if (dot(reproj_dir, guide_n) > 0.05f && dist_to_hit > margin + 0.02f)
-                            {
-                                ray_dir = reproj_dir;
-                                t_max   = min(dist_to_hit - margin, 6.0f);
-                            }
-                            else
-                            {
-                                do_trace = false;
-                            }
-                        }
-                        else
-                        {
-                            // probe already hit an adjacent surface closer than probe spacing: skip to avoid corner self-hits
-                            do_trace = false;
-                        }
-                    }
-                    else
-                    {
-                        if (dot(ray_dir, guide_n) <= 0.05f)
-                        {
-                            do_trace = false;
-                        }
-                    }
-
-                    if (do_trace)
-                    {
-                        hit_t   = rt_trace_occluder(ray_origin, ray_dir, 0.005f, t_max);
-                        blocked = (hit_t >= 0.0f);
-                    }
-
-                    if (blocked)
-                    {
-                        // retrieve dim bounce radiance from the occluder via the world radiance cache
-                        float3 occ_rad = 0.0f;
-                        if (hit_t > 0.0f)
-                        {
-                            float  oc_conf, oc_open;
-                            float3 oc_direct;
-                            float3 oc_bounced = radiance_cache_lookup(ray_origin + ray_dir * hit_t, -ray_dir, 0.0f, oc_conf, oc_open, oc_direct);
-                            if (oc_conf > 0.15f)
-                            {
-                                occ_rad = min((oc_direct + oc_bounced) * 0.15f, cell_rad * 0.40f);
-                            }
-                        }
-                        float3 lost_rad = max(cell_rad - occ_rad, 0.0f);
-                        blocked_sum     = lost_rad * (E_base_luma / max(cell_luma, 1e-5f));
-                    }
-                }
-
-                float  scale_to_unocc = luminance(E_unocc) / max(E_base_luma, 1e-4f);
-                float3 E_refined      = max(E_unocc - blocked_sum * scale_to_unocc, 0.0f);
-                irradiance            = lerp(irradiance, E_refined, saturate((confidence - 0.25f) * 2.0f));
-                rt_vis_applied        = true;
-            }
-        }
+        float vis_factor = max(1.0f - (occ_sum * 0.25f) * 0.72f, 0.20f);
+        irradiance      *= vis_factor;
+        rt_vis_applied   = true;
     }
 #endif
 

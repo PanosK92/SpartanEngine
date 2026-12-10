@@ -728,9 +728,10 @@ namespace spartan
         }
         
         // a secondary view is absent from the tlas and never traces, it only needs the raster targets
-        const bool can_trace    = RHI_Device::Caps().ray_tracing && !is_secondary_target_set();
-        const bool rt_half      = should_use_half_res(cvar_rt_half_res.GetValue(), height_auto);
-        const uint32_t rt_width = rt_half ? max(width / 2, 1u) : width;
+        // gate auto half-res on the actual render height (not output height) so upscaled views (e.g. 540p-1080p render -> 4K output) are never double-subsampled
+        const bool can_trace     = RHI_Device::Caps().ray_tracing && !is_secondary_target_set();
+        const bool rt_half       = should_use_half_res(cvar_rt_half_res.GetValue(), height);
+        const uint32_t rt_width  = rt_half ? max(width / 2, 1u) : width;
         const uint32_t rt_height = rt_half ? max(height / 2, 1u) : height;
 
         // recreate rt and nrd screen targets if r.rt_half_res changed at runtime
@@ -1243,8 +1244,7 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::light_diffuse_scattered) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_render, height_render, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "light_diffuse_scattered");
 
             const bool rt_supported      = RHI_Device::Caps().ray_tracing;
-            const uint32_t height_auto   = max(height_render, height_output);
-            const bool rt_half           = rt_supported && !is_secondary_target_set() && should_use_half_res(cvar_rt_half_res.GetValue(), height_auto);
+            const bool rt_half           = rt_supported && !is_secondary_target_set() && should_use_half_res(cvar_rt_half_res.GetValue(), height_render);
             const uint32_t rt_width      = rt_supported ? (rt_half ? max(width_render / 2, 1u) : width_render) : 1;
             const uint32_t rt_height     = rt_supported ? (rt_half ? max(height_render / 2, 1u) : height_render) : 1;
             at(view_targets(), Renderer_RenderTarget::sss)                      = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, width_render, height_render, 4, 1, RHI_Format::R16_Float,          RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "sss");

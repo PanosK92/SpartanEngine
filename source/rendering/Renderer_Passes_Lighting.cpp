@@ -41,7 +41,7 @@ namespace spartan
         TConsoleVar<bool> cvar_ray_traced_shadows_checkerboard("r.ray_traced_shadows_checkerboard", true,
             "Interleave ray-traced shadow samples over four frames and reconstruct with depth and normals");
 
-        TConsoleVar<bool> cvar_ray_traced_reflections_checkerboard("r.ray_traced_reflections_checkerboard", true,
+        TConsoleVar<bool> cvar_ray_traced_reflections_checkerboard("r.ray_traced_reflections_checkerboard", false,
             "Trace and shade half the reflection pixels in a checkerboard, nrd reconstructs the rest");
 
         const Renderer_BindingsUav restir_reservoir_uav[] =

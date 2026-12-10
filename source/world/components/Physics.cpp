@@ -4369,6 +4369,8 @@ namespace spartan
         m_cloth_wind_cursor      = 0;
         m_cloth_entity_position  = GetEntity()->GetPosition();
         m_cloth_entity_rotation  = GetEntity()->GetRotation();
+        m_cloth_stepped_position = m_cloth_entity_position;
+        m_cloth_stepped_rotation = m_cloth_entity_rotation;
         const uint32_t canonical_count = m_cloth_canonical_count;
 
         {
@@ -4784,6 +4786,8 @@ namespace spartan
         // pinned particles ride along with the entity, so moving or spinning it drags the rest of the cloth behind it
         if (!m_cloth_released)
         {
+            m_cloth_stepped_position = m_cloth_entity_position;
+            m_cloth_stepped_rotation = m_cloth_entity_rotation;
             for (uint32_t i = 0; i < static_cast<uint32_t>(m_cloth_particles.size()); i++)
             {
                 ClothParticle& p = m_cloth_particles[i];
@@ -5100,6 +5104,8 @@ namespace spartan
 
         m_cloth_entity_position     = GetEntity()->GetPosition();
         m_cloth_entity_rotation     = GetEntity()->GetRotation();
+        m_cloth_stepped_position    = m_cloth_entity_position;
+        m_cloth_stepped_rotation    = m_cloth_entity_rotation;
         const float inverse_mass    = static_cast<float>(max(m_cloth_canonical_count, 1u)) / max(m_mass, 0.001f);
         for (uint32_t i = 0; i < static_cast<uint32_t>(m_cloth_particles.size()); i++)
         {
@@ -5207,11 +5213,14 @@ namespace spartan
         // copy cached vertices to preserve tex/tan attributes
         vector<RHI_Vertex_PosTexNorTan> updated_vertices = m_cloth_base_vertices;
 
-        // get the entity's inverse transform to convert world-space particles back to local space
-        Vector3 entity_pos    = GetEntity()->GetPosition();
-        Quaternion entity_rot = GetEntity()->GetRotation();
-        Quaternion inv_rot    = entity_rot.Conjugate();
-        Vector3 entity_scale  = GetEntity()->GetScale();
+        // convert world-space particles back to local space using the exact pose the physics thread pinned to
+        // (avoids a 1-frame detachment gap on fast-moving attachments like vehicle whip flags while preserving live render bounds)
+        Vector3 entity_pos     = GetEntity()->GetPosition();
+        Quaternion entity_rot  = GetEntity()->GetRotation();
+        Vector3 ref_pos        = m_cloth_released ? entity_pos : m_cloth_stepped_position;
+        Quaternion ref_rot     = m_cloth_released ? entity_rot : m_cloth_stepped_rotation;
+        Quaternion inv_ref_rot = ref_rot.Conjugate();
+        Vector3 entity_scale   = GetEntity()->GetScale();
         Vector3 inv_scale(
             entity_scale.x != 0.0f ? 1.0f / entity_scale.x : 0.0f,
             entity_scale.y != 0.0f ? 1.0f / entity_scale.y : 0.0f,
@@ -5221,7 +5230,7 @@ namespace spartan
         // copy particle positions into vertex buffer (convert back to local space)
         for (uint32_t i = 0; i < m_cloth_vertex_count && i < static_cast<uint32_t>(m_cloth_particles.size()); i++)
         {
-            Vector3 local_pos = inv_rot * (m_cloth_particles[i].position - entity_pos);
+            Vector3 local_pos = inv_ref_rot * (m_cloth_particles[i].position - ref_pos);
             local_pos.x *= inv_scale.x;
             local_pos.y *= inv_scale.y;
             local_pos.z *= inv_scale.z;
@@ -5334,13 +5343,15 @@ namespace spartan
 
         if (Render* render = GetEntity()->GetComponent<Render>())
         {
-            // the entity box follows the particles too, the entity transform says nothing about where the cloth went
+            // the entity box follows the rendered cloth positions so culling and blas bounds track fast-moving attachments
             BoundingBox world_box;
             for (uint32_t i = 0; i < static_cast<uint32_t>(m_cloth_particles.size()); i++)
             {
                 if (m_cloth_weld_map[i] == i)
                 {
-                    const Vector3& position = m_cloth_particles[i].position;
+                    const Vector3 position = m_cloth_released
+                        ? m_cloth_particles[i].position
+                        : entity_pos + entity_rot * (inv_ref_rot * (m_cloth_particles[i].position - ref_pos));
                     world_box.Merge(BoundingBox(position - Vector3(cloth_thickness), position + Vector3(cloth_thickness)));
                 }
             }

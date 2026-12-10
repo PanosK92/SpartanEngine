@@ -430,8 +430,10 @@ namespace spartan
         bool m_cloth_released                 = false;
         bool m_cloth_was_playing              = false;
         bool m_cloth_stepped                  = false;   // the physics thread moved the particles, the render copy is stale
-        math::Vector3 m_cloth_entity_position = math::Vector3::Zero;  // read on the main thread, the physics thread pins to it
+        math::Vector3 m_cloth_entity_position  = math::Vector3::Zero;  // read on the main thread, the physics thread pins to it
         math::Quaternion m_cloth_entity_rotation;
+        math::Vector3 m_cloth_stepped_position = math::Vector3::Zero;  // pose the physics thread actually pinned particles to on the last step
+        math::Quaternion m_cloth_stepped_rotation;
         uint32_t m_cloth_grab_index           = UINT32_MAX; // the particle held by the player
         float m_cloth_grab_inverse_mass       = 0.0f;
         math::Vector3 m_cloth_grab_target     = math::Vector3::Zero;

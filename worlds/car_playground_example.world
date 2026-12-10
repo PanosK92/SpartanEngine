@@ -37,7 +37,6 @@
   <Resource file="materials/cp_board_rt.xml" />
   <Resource file="materials/cp_board_spartan.xml" />
   <Resource file="materials/cp_board_tyres.xml" />
-  <Resource file="materials/cp_checkered_line.xml" />
   <Resource file="materials/cp_checkered_line_2.xml" />
   <Resource file="materials/cp_concrete_barrier.xml" />
   <Resource file="materials/cp_container_blue.xml" />
@@ -64,7 +63,6 @@
   <Resource file="materials/cp_sign_park.xml" />
   <Resource file="materials/cp_sign_startfinish.xml" />
   <Resource file="materials/cp_tarmac_pro.xml" />
-  <Resource file="materials/cp_track_gravel.xml" />
   <Resource file="materials/cp_track_gravel_2.xml" />
   <Resource file="materials/cp_track_line_white.xml" />
   <Resource file="materials/cp_track_line_white_2.xml" />
@@ -243,7 +241,6 @@
   <Resource file="textures/ac_cypress_mature_21_leaf_normal_2.texture" />
   <Resource file="textures/albedo.texture" />
   <Resource file="textures/albedo_2.texture" />
-  <Resource file="textures/albedo_3.texture" />
   <Resource file="textures/albedo_4.texture" />
   <Resource file="textures/albedo_5.texture" />
   <Resource file="textures/alu_brushed_packed_slot0.tex_packed.texture" />
@@ -270,11 +267,8 @@
   <Resource file="textures/cp_board_rt_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cp_board_spartan_packed_slot0.tex_packed.texture" />
   <Resource file="textures/cp_board_tyres_packed_slot0.tex_packed_2.texture" />
-  <Resource file="textures/cp_checkered_line.texture" />
   <Resource file="textures/cp_checkered_line_2.texture" />
-  <Resource file="textures/cp_checkered_line_normal.texture" />
   <Resource file="textures/cp_checkered_line_normal_2.texture" />
-  <Resource file="textures/cp_checkered_line_packed_slot0.tex_packed.texture" />
   <Resource file="textures/cp_checkered_line_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cp_concrete_barrier_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cp_container_blue_packed_slot0.tex_packed.texture" />
@@ -302,7 +296,6 @@
   <Resource file="textures/cp_tarmac_pro.texture" />
   <Resource file="textures/cp_tarmac_pro_normal.texture" />
   <Resource file="textures/cp_tarmac_pro_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cp_track_gravel_packed_slot0.tex_packed.texture" />
   <Resource file="textures/cp_track_gravel_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cp_track_line_white_2.texture" />
   <Resource file="textures/cp_track_line_white_2_2.texture" />
@@ -337,7 +330,6 @@
   <Resource file="textures/limestone_boulder_boulder_01_packed_slot0.tex_packed.texture" />
   <Resource file="textures/normal.texture" />
   <Resource file="textures/normal_2.texture" />
-  <Resource file="textures/normal_3.texture" />
   <Resource file="textures/normal_4.texture" />
   <Resource file="textures/normal_5.texture" />
   <Resource file="textures/olive_foliage_packed_slot0.tex_packed.texture" />
@@ -435,9 +427,9 @@
   <Variable name="r.grid" value="0.000000" />
  </ConsoleVariables>
  <Entities>
-  <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="-155.828 45.6348 280.185" rotation="0 0 0 1" scale="1 1 1">
+  <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="-144.62 5.87178 376.477" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="55.828 -39.1348 86.815" rotation="0.0282324 -0.815676 0.0399497 0.576437" scale="1 1 1">
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0.00837753 0.967173 -0.0321902 0.251931" scale="1 1 1">
     <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
@@ -9323,26 +9315,32 @@
    </Entity>
    <Entity name="track_splines" id="4145656842668266599" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="track_line_left" id="12795928825427220329" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_track_line_white_2" material_path="project/car_playground_example_resources/materials/cp_track_line_white_2.xml" material_default="false" flags="5" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <spline show_racing_line="false" closed_loop="true" resolution="20" road_width="0.280000001" curve_alpha="0.5" mesh_enabled="true" has_road_mesh="true" profile="0" height="3" thickness="0.300000012" tube_sides="12" road_width_end="8" uv_tiling_u="1" uv_tiling_v="1" sidewalk_enabled="false" sidewalk_width="2" curb_height="0.150000006" conform_to_terrain="false" terrain_offset="0.25" grade_limit_enabled="true" max_grade_degrees="8" max_cut="20" grade_smoothing="1" smoothing_length="160" embankment_enabled="true" embankment_slope_degrees="50" embankment_max_height="8" carve_terrain="true" carve_bed_drop="0.150000006" carve_fill_slope_degrees="33" carve_cut_slope_degrees="45" carve_max_shoulder="60" instance_spacing="5" align_instances="true" instance_mesh_path="" instance_template_id="0" instance_lateral_offset="0" instance_mirror="false" instance_face_inward="false" instance_random_offset="0" instance_random_scale_min="1" instance_random_scale_max="1" instance_random_yaw="0" source_spline_id="15336523452101120655" attach_mode="2" attach_lateral_offset="-0.550000012" attach_vertical_offset="0.0140000004" attach_inherit_closed_loop="true" attach_sample_count="260" />
     </Entity>
     <Entity name="track_line_right" id="12771765731659113125" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_track_line_white_2" material_path="project/car_playground_example_resources/materials/cp_track_line_white_2.xml" material_default="false" flags="5" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <spline show_racing_line="false" closed_loop="true" resolution="20" road_width="0.280000001" curve_alpha="0.5" mesh_enabled="true" has_road_mesh="true" profile="0" height="3" thickness="0.300000012" tube_sides="12" road_width_end="8" uv_tiling_u="1" uv_tiling_v="1" sidewalk_enabled="false" sidewalk_width="2" curb_height="0.150000006" conform_to_terrain="false" terrain_offset="0.25" grade_limit_enabled="true" max_grade_degrees="8" max_cut="20" grade_smoothing="1" smoothing_length="160" embankment_enabled="true" embankment_slope_degrees="50" embankment_max_height="8" carve_terrain="true" carve_bed_drop="0.150000006" carve_fill_slope_degrees="33" carve_cut_slope_degrees="45" carve_max_shoulder="60" instance_spacing="5" align_instances="true" instance_mesh_path="" instance_template_id="0" instance_lateral_offset="0" instance_mirror="false" instance_face_inward="false" instance_random_offset="0" instance_random_scale_min="1" instance_random_scale_max="1" instance_random_yaw="0" source_spline_id="15336523452101120655" attach_mode="3" attach_lateral_offset="-0.550000012" attach_vertical_offset="0.0140000004" attach_inherit_closed_loop="true" attach_sample_count="260" />
     </Entity>
     <Entity name="track_kerb_left" id="12928824655735629745" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_curb_stripes" material_path="project/car_playground_example_resources/materials/cp_curb_stripes.xml" material_default="false" flags="5" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <spline show_racing_line="false" closed_loop="true" resolution="20" road_width="1.64999998" curve_alpha="0.5" mesh_enabled="true" has_road_mesh="true" profile="0" height="3" thickness="0.300000012" tube_sides="12" road_width_end="8" uv_tiling_u="1" uv_tiling_v="0.0599999987" sidewalk_enabled="false" sidewalk_width="2" curb_height="0.150000006" conform_to_terrain="false" terrain_offset="0.25" grade_limit_enabled="true" max_grade_degrees="8" max_cut="20" grade_smoothing="1" smoothing_length="160" embankment_enabled="true" embankment_slope_degrees="50" embankment_max_height="8" carve_terrain="true" carve_bed_drop="0.150000006" carve_fill_slope_degrees="33" carve_cut_slope_degrees="45" carve_max_shoulder="60" instance_spacing="5" align_instances="true" instance_mesh_path="" instance_template_id="0" instance_lateral_offset="0" instance_mirror="false" instance_face_inward="false" instance_random_offset="0" instance_random_scale_min="1" instance_random_scale_max="1" instance_random_yaw="0" source_spline_id="15336523452101120655" attach_mode="2" attach_lateral_offset="0.75" attach_vertical_offset="0.0250000004" attach_inherit_closed_loop="true" attach_sample_count="260" />
     </Entity>
     <Entity name="track_kerb_right" id="12897594398146368677" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_curb_stripes" material_path="project/car_playground_example_resources/materials/cp_curb_stripes.xml" material_default="false" flags="5" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <spline show_racing_line="false" closed_loop="true" resolution="20" road_width="1.64999998" curve_alpha="0.5" mesh_enabled="true" has_road_mesh="true" profile="0" height="3" thickness="0.300000012" tube_sides="12" road_width_end="8" uv_tiling_u="1" uv_tiling_v="0.0599999987" sidewalk_enabled="false" sidewalk_width="2" curb_height="0.150000006" conform_to_terrain="false" terrain_offset="0.25" grade_limit_enabled="true" max_grade_degrees="8" max_cut="20" grade_smoothing="1" smoothing_length="160" embankment_enabled="true" embankment_slope_degrees="50" embankment_max_height="8" carve_terrain="true" carve_bed_drop="0.150000006" carve_fill_slope_degrees="33" carve_cut_slope_degrees="45" carve_max_shoulder="60" instance_spacing="5" align_instances="true" instance_mesh_path="" instance_template_id="0" instance_lateral_offset="0" instance_mirror="false" instance_face_inward="false" instance_random_offset="0" instance_random_scale_min="1" instance_random_scale_max="1" instance_random_yaw="0" source_spline_id="15336523452101120655" attach_mode="3" attach_lateral_offset="0.75" attach_vertical_offset="0.0250000004" attach_inherit_closed_loop="true" attach_sample_count="260" />
     </Entity>
     <Entity name="track_verge_left" id="12860814081586095077" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_track_gravel_2" material_path="project/car_playground_example_resources/materials/cp_track_gravel_2.xml" material_default="false" flags="5" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <spline show_racing_line="false" closed_loop="true" resolution="20" road_width="5.19999981" curve_alpha="0.5" mesh_enabled="true" has_road_mesh="true" profile="0" height="3" thickness="0.300000012" tube_sides="12" road_width_end="8" uv_tiling_u="1" uv_tiling_v="1" sidewalk_enabled="false" sidewalk_width="2" curb_height="0.150000006" conform_to_terrain="false" terrain_offset="0.25" grade_limit_enabled="true" max_grade_degrees="8" max_cut="20" grade_smoothing="1" smoothing_length="160" embankment_enabled="true" embankment_slope_degrees="50" embankment_max_height="8" carve_terrain="true" carve_bed_drop="0.150000006" carve_fill_slope_degrees="33" carve_cut_slope_degrees="45" carve_max_shoulder="60" instance_spacing="5" align_instances="true" instance_mesh_path="" instance_template_id="0" instance_lateral_offset="0" instance_mirror="false" instance_face_inward="false" instance_random_offset="0" instance_random_scale_min="1" instance_random_scale_max="1" instance_random_yaw="0" source_spline_id="15336523452101120655" attach_mode="2" attach_lateral_offset="3.79999995" attach_vertical_offset="-0.00800000038" attach_inherit_closed_loop="true" attach_sample_count="260" />
     </Entity>
     <Entity name="track_verge_right" id="13372662661015633032" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_track_gravel_2" material_path="project/car_playground_example_resources/materials/cp_track_gravel_2.xml" material_default="false" flags="5" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <spline show_racing_line="false" closed_loop="true" resolution="20" road_width="5.19999981" curve_alpha="0.5" mesh_enabled="true" has_road_mesh="true" profile="0" height="3" thickness="0.300000012" tube_sides="12" road_width_end="8" uv_tiling_u="1" uv_tiling_v="1" sidewalk_enabled="false" sidewalk_width="2" curb_height="0.150000006" conform_to_terrain="false" terrain_offset="0.25" grade_limit_enabled="true" max_grade_degrees="8" max_cut="20" grade_smoothing="1" smoothing_length="160" embankment_enabled="true" embankment_slope_degrees="50" embankment_max_height="8" carve_terrain="true" carve_bed_drop="0.150000006" carve_fill_slope_degrees="33" carve_cut_slope_degrees="45" carve_max_shoulder="60" instance_spacing="5" align_instances="true" instance_mesh_path="" instance_template_id="0" instance_lateral_offset="0" instance_mirror="false" instance_face_inward="false" instance_random_offset="0" instance_random_scale_min="1" instance_random_scale_max="1" instance_random_yaw="0" source_spline_id="15336523452101120655" attach_mode="3" attach_lateral_offset="3.79999995" attach_vertical_offset="-0.00800000038" attach_inherit_closed_loop="true" attach_sample_count="260" />
     </Entity>

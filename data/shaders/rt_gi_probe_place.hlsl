@@ -143,8 +143,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     // spend an adaptive probe only where the 2x2 uniform probes genuinely fail to cover this surface
-    // (avoid min_weight checks that trigger on every silhouette edge and overflow max_adaptive via non-deterministic warp races)
-    bool need_adaptive = (best_weight < 0.12f);
+    // keep the threshold tight so complex indoor scenes never overflow max_adaptive via non-deterministic warp races
+    bool need_adaptive = (best_weight < 0.05f);
     if (need_adaptive)
     {
         uint slot;

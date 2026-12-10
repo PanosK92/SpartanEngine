@@ -106,7 +106,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         int2   probe_tile = int2(probe_px / rt_gi_tile_size);
 
         // lumen SpatialFilterMaxRadianceHitAngle: smooths coplanar probe variance while stopping across near occluders
-        float max_hit_angle     = lerp(0.12f, 0.30f, saturate((center_dist - 0.25f) / 1.80f));
+        float max_hit_angle     = lerp(0.18f, 0.42f, saturate((center_dist - 0.25f) / 1.80f));
         float inv_max_hit_angle = rcp(max_hit_angle);
 
         static const int2 k_offsets_9[8] =
@@ -115,7 +115,12 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1)
         };
 
-        uint tap_count = (phase == 0u) ? 8u : 4u;
+        uint   tap_count   = (phase == 0u) ? 8u : 4u;
+        bool   is_adaptive = (probe_index >= uniform_count);
+        uint   total_taps  = is_adaptive ? (tap_count * 2u) : tap_count;
+        int2   sub_tile    = int2(probe_px / rt_gi_adaptive_size);
+        int    sub_w       = int(grid_w * 2u);
+        int    sub_h       = int(grid_h * 2u);
 
         float3 rad_sum      = center_rad;
         float  w_sum        = 1.0f;
@@ -126,13 +131,29 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float  max1_w    = 1.0f;
 
         [loop]
-        for (uint ti = 0u; ti < tap_count; ti++)
+        for (uint ti = 0u; ti < total_taps; ti++)
         {
-            int2 nt = probe_tile + k_offsets_9[ti];
-            if (nt.x < 0 || nt.y < 0 || nt.x >= int(grid_w) || nt.y >= int(grid_h))
-                continue;
+            uint n_idx = rt_gi_probe_invalid;
+            uint dir_i = ti < tap_count ? ti : (ti - tap_count);
+            if (ti < tap_count)
+            {
+                int2 nt = probe_tile + k_offsets_9[dir_i];
+                if (nt.x < 0 || nt.y < 0 || nt.x >= int(grid_w) || nt.y >= int(grid_h))
+                    continue;
+                n_idx = uint(nt.y) * grid_w + uint(nt.x);
+            }
+            else
+            {
+                // adaptive probes filter against neighboring 8x8 adaptive probes on the same detail surface
+                int2 st = sub_tile + k_offsets_9[dir_i];
+                if (st.x < 0 || st.y < 0 || st.x >= sub_w || st.y >= sub_h)
+                    continue;
+                uint slot = rt_gi_adaptive_grid[1u + uint(st.y) * uint(sub_w) + uint(st.x)];
+                if (slot == 0u || slot > max_adaptive)
+                    continue;
+                n_idx = uniform_count + (slot - 1u);
+            }
 
-            uint n_idx = uint(nt.y) * grid_w + uint(nt.x);
             if (n_idx == probe_index)
                 continue;
 
@@ -151,7 +172,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  rel_plane = plane_err / cam_dist;
             float  w_plane   = exp2(-1000.0f * rel_plane * rel_plane);
             float  w_dist    = exp2(-dist * rcp(dist_tol));
-            float  w_diag    = (ti >= 4u) ? 0.70f : 1.0f;
+            float  w_diag    = (dir_i >= 4u) ? 0.70f : 1.0f;
             float  w_geom    = w_diag * w_plane * w_dist * pow(saturate(n_dot), 6.0f);
             if (w_geom < 0.02f)
                 continue;
@@ -272,7 +293,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         }
     }
     float  ang_mean   = n_luma_sum / max(n_cnt, 1.0f);
-    float  ang_cap    = max(ang_mean * 12.0f + 8.0f, 24.0f);
+    float  ang_cap    = max(ang_mean * 4.5f + 1.5f, 6.0f);
     float3 clamped_r  = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
 
     GroupMemoryBarrierWithGroupSync();
@@ -358,7 +379,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         uint2 probe_tile = rt_gi_unpack_pixel(probe.screen_packed) / rt_gi_tile_size;
         if (((probe_tile.x + probe_tile.y + buffer_frame.frame) & 1u) == 0u)
         {
-            float2 j2     = rt_gi_r2(probe_tile.x * 37u + probe_tile.y * 17u + buffer_frame.frame) - 0.5f;
+            float2 j2     = (rt_gi_r2(probe_tile.x * 37u + probe_tile.y * 17u + buffer_frame.frame) - 0.5f) * 0.5f;
             float3 jitter = basis_t * j2.x + basis_b * j2.y;
             radiance_cache_update_bounced(probe.position, probe.normal, jitter, gs_exact_irrad.rgb, gs_exact_irrad.a);
         }

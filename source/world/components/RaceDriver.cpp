@@ -435,7 +435,8 @@ namespace spartan
                 {
                     car::load_car_directory(FileSystem::GetDirectoryFromFilePath(car_path));
                     const uint32_t mesh_flags = Mesh::GetDefaultFlags() & ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
-                    const bool body_loaded    = definition->body_model.empty() || ResourceCache::Load<Mesh>(definition->body_model, mesh_flags) != nullptr;
+                    const uint32_t body_flags = mesh_flags | static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry);
+                    const bool body_loaded    = definition->body_model.empty() || ResourceCache::Load<Mesh>(definition->body_model, body_flags) != nullptr;
                     const bool wheel_loaded   = definition->wheel_model.empty() || ResourceCache::Load<Mesh>(definition->wheel_model, mesh_flags) != nullptr;
                     succeeded                 = body_loaded && wheel_loaded;
                 }

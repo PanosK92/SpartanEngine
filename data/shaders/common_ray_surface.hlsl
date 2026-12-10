@@ -705,11 +705,19 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
         bool cache_direct_trusted = confidence >= 0.85f && (any(cell_direct > 0.0f) || light_count == 0u);
         float3 direct = cache_direct_trusted
             ? cell_direct
-            : ray_direct_light(s.position, s.normal, pixel, light_count, deterministic_shadow);
+            : ray_direct_light_diffuse(s.position, s.normal, pixel, light_count);
         radiance += diffuse * direct;
     }
 
     float3 open_sky   = ray_sky_ambient(sky, sky_mip_count, s.normal);
+    if (confidence < 0.5f)
+    {
+        open_sky *= ray_trace_sky_visibility(s.position, s.normal, s.normal);
+    }
+    else if (confidence < 1.0f)
+    {
+        open_sky *= cell_openness;
+    }
     float3 indirect   = lerp(open_sky, cached, confidence);
     radiance         += diffuse * indirect;
 
@@ -744,6 +752,11 @@ float3 ray_surface_shade_secondary_gi(RaySurface s, float3 view_dir, Texture2D s
 
     float3 open_sky     = ray_sky_ambient(sky, sky_mip_count, s.normal);
     float  cache_weight = saturate(confidence * 4.0f);
+    if (cache_weight < 1.0f)
+    {
+        float sky_vis = confidence > 0.05f ? cell_openness : ray_trace_sky_visibility(s.position, s.normal, s.normal);
+        open_sky     *= sky_vis;
+    }
     float3 indirect     = lerp(open_sky, cached, cache_weight);
     radiance           += diffuse * indirect;
 

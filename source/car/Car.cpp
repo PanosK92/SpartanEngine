@@ -737,23 +737,28 @@ namespace spartan
         return VehicleSimMode::Full;
     }
 
-    static void mark_entity_tree_transient(Entity* entity)
+    static void set_entity_tree_transient(Entity* entity, const bool transient)
     {
         if (!entity)
         {
             return;
         }
 
-        entity->SetTransient(true);
+        entity->SetTransient(transient);
         std::vector<Entity*> descendants;
         entity->GetDescendants(&descendants);
         for (Entity* descendant : descendants)
         {
             if (descendant)
             {
-                descendant->SetTransient(true);
+                descendant->SetTransient(transient);
             }
         }
+    }
+
+    static void mark_entity_tree_transient(Entity* entity)
+    {
+        set_entity_tree_transient(entity, true);
     }
 
     void Car::ClearBodyRenderStates(bool restore)
@@ -2472,14 +2477,14 @@ namespace spartan
         }
 
         // mesh root is shared via the resource cache, clone so every car instance gets its own hierarchy
-        // the root itself is transient so it never leaks into the world file on save
+        // the cached template tree is transient so it never leaks into the world file or gets stripped on play stop
         Entity* car_entity = mesh_root->Clone();
         // The cached template is transient, but an authored car's generated parts
         // must participate in play-pose capture regardless of which car loaded first.
-        car_entity->SetTransient(false);
+        set_entity_tree_transient(car_entity, false);
         car_entity->SetActive(true);
         mesh_root->SetActive(false);
-        mesh_root->SetTransient(true);
+        set_entity_tree_transient(mesh_root, true);
 
         car_entity->SetObjectName(FileSystem::GetFileNameWithoutExtensionFromFilePath(m_definition->file_path));
         car_entity->SetScale(m_definition->body_scale);
@@ -2760,11 +2765,11 @@ namespace spartan
 
         // clone the cached wheel root because each car owns wheel transforms
         Entity* wheel_base = wheel_source->Clone();
-        wheel_base->SetTransient(false);
+        set_entity_tree_transient(wheel_base, false);
         wheel_base->SetParent(nullptr);
         wheel_base->SetActive(true);
         wheel_root->SetActive(false);
-        wheel_root->SetTransient(true);
+        set_entity_tree_transient(wheel_root, true);
 
         // Tires and rims stay clean even when their contact patch enters the terrain blend band.
         std::vector<Entity*> wheel_parts = {wheel_base};
@@ -4095,7 +4100,7 @@ namespace spartan
             Car* owner = nullptr;
             for (Car* car : GetAll())
             {
-                if (car && car->m_is_drivable && car->GetRootEntity())
+                if (car && car->m_is_drivable && car->GetRootEntity() && car->GetRootEntity()->GetActive())
                 {
                     owner = car;
                     break;

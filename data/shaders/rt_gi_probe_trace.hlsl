@@ -40,6 +40,16 @@ float4 rt_gi_trace_single_ray(
     float2 cone    = float2(origin_bias, 0.25f);
     RaySurface hit = ray_surface_trace(ray, cone);
 
+    // if a probe on a thin panel or coarse LOD started slightly inside its own mesh and immediately hit a backface,
+    // step past that backface once so the probe does not turn pitch black from self-trapping
+    if (hit.hit && !hit.front_face && hit.hit_distance < 0.20f)
+    {
+        ray.Origin = hit.position + dir * 0.02f;
+        ray.TMin   = 0.005f;
+        ray.TMax   = max(rt_gi_max_trace_dist - hit.hit_distance, 1.0f);
+        hit        = ray_surface_trace(ray, cone);
+    }
+
     float3 radiance = 0.0f;
     float  hit_dist = rt_gi_max_trace_dist;
 
@@ -101,16 +111,20 @@ float4 rt_gi_trace_single_ray(
                     incoming = ray_surface_shade_secondary_gi(far_end, -bounce_dir, tex, mip_count, ray_seed_px + float2(31.0f, 47.0f), light_count);
                 }
                 incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 3.0f, 6.0f);
-
-                float3 jitter = float3(rt_gi_hash_float(seed), rt_gi_hash_float(seed), rt_gi_hash_float(seed)) - 0.5f;
-                radiance_cache_update(hit.position, hit.normal, jitter, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
+                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
             }
         }
 
         // compress extreme tiny-filament emissives and high-energy glints without crushing physical area lights
         radiance = has_emission
-            ? rt_gi_compress_radiance(max(radiance, 0.0f), 24.0f, 48.0f)
-            : rt_gi_compress_radiance(max(radiance, 0.0f), 16.0f, 32.0f);
+            ? rt_gi_compress_radiance(max(radiance, 0.0f), 10.0f, 20.0f)
+            : rt_gi_compress_radiance(max(radiance, 0.0f), 8.0f, 16.0f);
+    }
+
+    // also bound unoccluded sky-miss rays so indoor probes peeking through narrow doorway/window slits cannot explode
+    if (!hit.hit)
+    {
+        radiance = rt_gi_compress_radiance(max(radiance, 0.0f), 8.0f, 16.0f);
     }
 
     return float4(radiance, hit_dist);
@@ -172,26 +186,40 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float2 active_res = max(floor(full_res * buffer_frame.resolution_scale), float2(1.0f, 1.0f));
 
     // reproject probe into previous frame BEFORE ray tracing so stationary probes can lock their exact world position
-    // and normal (eliminating 64-frame Halton TAA depth wiggle and giving adaptive probes exact temporal history)
+    // and normal, and dynamic-object probes (e.g. moving vehicles) track their own surface via the velocity buffer
     bool   reproj_valid    = false;
     float2 prev_px_unjit   = 0.0f;
     float2 curr_px_center  = float2(probe_px) + 0.5f;
     float  plane_tol       = max(0.03f, cam_dist * 0.015f);
     float  dist_tol        = max(0.75f, cam_dist * 0.18f);
     // tex_velocity.xy is already unjittered (curr_unjit_ndc - prev_unjit_ndc in g_buffer.hlsl)
-    float  obj_vel_px      = length(get_velocity_uv(probe_px) * float2(0.5f, -0.5f) * active_res);
+    float2 vel_ndc         = get_velocity_uv(probe_px);
+    float  obj_vel_px      = length(vel_ndc * float2(0.5f, -0.5f) * active_res);
+    float  probe_dyn_blend = 0.0f;
+    float  expected_prev_z = linearize_depth(probe.depth);
 
     if (prev_valid && res_match)
     {
-        float4 prev_clip = mul(float4(probe.position, 1.0f), get_view_projection_previous());
+        float2 curr_screen_uv = render_uv_to_screen_uv(curr_px_center / full_res);
+        float4 prev_clip      = mul(float4(probe.position, 1.0f), get_view_projection_previous());
         if (prev_clip.w > 1e-4f)
         {
-            float3 prev_ndc = prev_clip.xyz / prev_clip.w;
-            float2 prev_uv  = prev_ndc.xy * float2(0.5f, -0.5f) + 0.5f;
+            float3 prev_ndc        = prev_clip.xyz / prev_clip.w;
+            float2 prev_cam_uv     = prev_ndc.xy * float2(0.5f, -0.5f) + 0.5f;
+            float2 vel_matrix      = prev_cam_uv - curr_screen_uv;
+            float2 vel_buffer      = (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current - vel_ndc) * float2(0.5f, -0.5f);
+            float  vel_disagree_px = length((vel_buffer - vel_matrix) * active_res);
+            probe_dyn_blend        = smoothstep(0.6f, 1.8f, vel_disagree_px);
+
+            float2 prev_uv = curr_screen_uv + lerp(vel_matrix, vel_buffer, probe_dyn_blend);
             if (all(prev_uv >= 0.0f) && all(prev_uv <= 1.0f))
             {
                 float2 jitter_delta_px = (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current) * float2(0.5f, -0.5f) * active_res;
                 prev_px_unjit          = prev_uv * active_res - jitter_delta_px;
+                float object_prev_z    = abs(tex_velocity[probe_px].w);
+                expected_prev_z        = (probe_dyn_blend > 0.5f && object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U)
+                    ? object_prev_z
+                    : linearize_depth(saturate(prev_ndc.z));
                 reproj_valid           = true;
             }
         }
@@ -240,16 +268,29 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 continue;
 
             float ndot = dot(probe.normal, cp.normal);
-            if (ndot < 0.88f)
+            if (ndot < (probe_dyn_blend > 0.5f ? 0.92f : 0.85f))
                 continue;
 
-            float3 diff      = probe.position - cp.position;
-            float  dist      = length(diff);
-            float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, cp.normal)));
-            if (plane_err > plane_tol || dist > dist_tol)
-                continue;
+            float score_metric = 0.0f;
+            if (probe_dyn_blend > 0.5f)
+            {
+                float pz      = linearize_depth(cp.depth);
+                float rel_err = abs(expected_prev_z - pz) / max(expected_prev_z, 0.1f);
+                if (rel_err > 0.035f)
+                    continue;
+                score_metric = rel_err * 512.0f;
+            }
+            else
+            {
+                float3 diff      = probe.position - cp.position;
+                float  dist      = length(diff);
+                float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, cp.normal)));
+                if (plane_err > plane_tol || dist > dist_tol)
+                    continue;
+                score_metric = dist * 256.0f;
+            }
 
-            uint score  = min(uint(px_err * 64.0f + dist * 256.0f), 0xFFFFu);
+            uint score  = min(uint(px_err * 64.0f + score_metric), 0xFFFFu);
             uint packed = (score << 16u) | (s & 0xFFFFu);
             InterlockedMin(gs_prev_match_packed, packed);
         }
@@ -304,12 +345,13 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     uint cell_phase = (local_id.x & 1u) + ((local_id.y & 1u) << 1u);
     uint phase8     = (buffer_frame.frame + tile_phase + cell_phase) & 7u;
 
-    float  origin_bias = max(0.002f, max(cam_dist * 0.002f, rt_lod_shadow_offset(cam_dist)));
-    float3 ray_origin  = probe.position + probe.normal * origin_bias;
+    float3 to_cam      = normalize(get_camera_position() - probe.position);
+    float  origin_bias = max(0.015f, max(cam_dist * 0.004f, rt_lod_shadow_offset(cam_dist) * 1.5f));
+    float3 ray_origin  = probe.position + probe.normal * origin_bias + to_cam * (origin_bias * 0.5f);
 
-    // deterministic ray count: 1 stratified ray/cell on uniform probes (cycles all 8 strata across 8 frames,
-    // 1000+ effective rays with 0.94 temporal lock + 3-pass spatial filter) and 2 stratified rays/cell on adaptive probes
-    uint ray_count = (probe_index < uniform_count) ? 1u : 2u;
+    // deterministic ray count: 1 stratified ray/cell on locked stationary probes (0.94 temporal lock),
+    // and 2 stratified rays/cell on unlocked moving probes & adaptive probes to halve raw motion variance
+    uint ray_count = exact_lock ? 1u : 2u;
 
     // trace stratified sub-rays per cell; track average hit distance for smooth parallax filtering
     float3 rad_accum  = 0.0f;
@@ -407,14 +449,27 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                         continue;
 
                     float ndot = dot(probe.normal, pp.normal);
-                    if (ndot < 0.85f)
+                    if (ndot < (probe_dyn_blend > 0.5f ? 0.92f : 0.85f))
                         continue;
 
-                    float3 diff      = probe.position - pp.position;
-                    float  dist      = length(diff);
-                    float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
-                    if (plane_err > plane_tol || dist > dist_tol)
-                        continue;
+                    float w_geom = 1.0f;
+                    if (probe_dyn_blend > 0.5f)
+                    {
+                        float pz      = linearize_depth(pp.depth);
+                        float rel_err = abs(expected_prev_z - pz) / max(expected_prev_z, 0.1f);
+                        if (rel_err > 0.035f)
+                            continue;
+                        w_geom = (1.0f - smoothstep(0.01f, 0.035f, rel_err)) * pow(saturate(ndot), 12.0f);
+                    }
+                    else
+                    {
+                        float3 diff      = probe.position - pp.position;
+                        float  dist      = length(diff);
+                        float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
+                        if (plane_err > plane_tol || dist > dist_tol)
+                            continue;
+                        w_geom = exp2(-plane_err * rcp(plane_tol)) * exp2(-dist * rcp(dist_tol)) * pow(saturate(ndot), 8.0f);
+                    }
 
                     uint2  p_origin = rt_gi_probe_atlas_origin(p_idx, atlas_probes_x);
                     float4 prev_s;
@@ -438,9 +493,15 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                     if (prev_d <= 0.0f || any(isnan(prev_s)) || any(isinf(prev_s)))
                         continue;
 
-                    float w_bi   = (dx == 0 ? (1.0f - frac_pt.x) : frac_pt.x) * (dy == 0 ? (1.0f - frac_pt.y) : frac_pt.y);
-                    float w_geom = exp2(-plane_err * rcp(plane_tol)) * exp2(-dist * rcp(dist_tol)) * pow(saturate(ndot), 8.0f);
-                    float w      = w_bi * w_geom;
+                    // softly downweight previous taps whose occluder distance disagrees sharply with this frame's ray hit
+                    // (avoids hard-discarding all 4 bilinear neighbors on a silhouette edge while still preventing shadow bleed)
+                    float tap_min_d  = min(final_dist, prev_d);
+                    float tap_max_d  = max(max(final_dist, prev_d), 1e-3f);
+                    float tap_d_jump = abs(final_dist - prev_d) / tap_max_d;
+                    float w_occ_tap  = (tap_min_d < 6.0f) ? lerp(1.0f, 0.25f, smoothstep(0.45f, 0.80f, tap_d_jump)) : 1.0f;
+
+                    float w_bi = (dx == 0 ? (1.0f - frac_pt.x) : frac_pt.x) * (dy == 0 ? (1.0f - frac_pt.y) : frac_pt.y);
+                    float w    = w_bi * w_geom * w_occ_tap;
                     if (w > 1e-3f)
                     {
                         prev_rad_sum  += max(prev_s.rgb, 0.0f) * w;
@@ -455,22 +516,30 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         {
             float3 prev_rad       = prev_rad_sum / prev_wsum;
             float  prev_dist      = prev_dist_sum / prev_wsum;
-            if (used_lock)
+            // soft-compress single-frame stray sky/emitter spikes relative to converged history on both
+            // stationary and moving cameras so indoor probes peeking through narrow gaps never pop into orbs
+            float  prev_luma      = luminance(prev_rad);
+            float  spike_cap      = used_lock
+                ? max(prev_luma * 3.0f + 0.5f, 1.0f)
+                : max(prev_luma * 4.0f + 0.75f, 1.5f);
+            final_rad             = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
+            float  history_weight = used_lock ? 0.97f : (0.86f * saturate(prev_wsum * 2.0f));
+            // on unlocked probes, gently accelerate convergence on large near-distance shifts without flushing to 0
+            // (0.55 converges 95% in 5 frames for moving cars while preventing 1-ray silhouette boiling in interiors)
+            if (!used_lock)
             {
-                // soft-compress extreme single-frame tiny-emitter ray spikes relative to converged locked history
-                // while leaving partial-occlusion penumbra cells unbiased
-                float prev_luma = luminance(prev_rad);
-                float spike_cap = max(prev_luma * 6.0f + 2.0f, 4.0f);
-                final_rad       = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
+                float min_d  = min(final_dist, prev_dist);
+                float max_d  = max(max(final_dist, prev_dist), 1e-3f);
+                float d_jump = abs(final_dist - prev_dist) / max_d;
+                if (min_d < 5.0f && d_jump > 0.55f)
+                {
+                    history_weight *= lerp(1.0f, 0.65f, smoothstep(0.55f, 0.85f, d_jump));
+                }
             }
-            float  history_weight = used_lock ? 0.94f : (0.85f * saturate(prev_wsum * 2.0f));
-            // radiance-weighted hit distance keeps partial-occlusion penumbra cells locked to the light distance
-            float  cur_l          = luminance(final_rad) + 0.02f;
-            float  prev_l         = luminance(prev_rad)  + 0.02f;
-            float  w_cur_d        = (1.0f - history_weight) * cur_l;
-            float  w_prev_d       = history_weight * prev_l;
-            final_rad             = lerp(final_rad, prev_rad, history_weight);
-            final_dist            = (final_dist * w_cur_d + prev_dist * w_prev_d) / max(w_cur_d + w_prev_d, 1e-5f);
+            // keep hit-distance filtering uniform (not radiance-weighted) so a single bright sky ray cannot
+            // hijack final_dist to 100m and isolate the probe from its spatial neighbors in rt_gi_probe_filter
+            final_rad  = lerp(final_rad, prev_rad, history_weight);
+            final_dist = lerp(final_dist, prev_dist, history_weight);
         }
     }
 

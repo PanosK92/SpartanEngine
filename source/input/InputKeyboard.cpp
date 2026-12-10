@@ -59,10 +59,11 @@ namespace spartan
             return;
         }
 
-        const SDL_Scancode scancode = event_sdl->key.scancode;
+        const SDL_Scancode scancode         = event_sdl->key.scancode;
+        const SDL_Scancode keycode_scancode = SDL_GetScancodeFromKey(event_sdl->key.key, nullptr);
         for (uint32_t i = 0; i < key_index_mouse; i++)
         {
-            if (keyboard_scancodes[i] == scancode)
+            if (keyboard_scancodes[i] == scancode || (keycode_scancode != SDL_SCANCODE_UNKNOWN && keyboard_scancodes[i] == keycode_scancode))
             {
                 m_keys_pressed_event[i] = true;
                 return;

@@ -422,7 +422,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
     float3 reflection   = tex5.SampleLevel(samplers[sampler_trilinear_clamp], direction_sphere_uv(reflect_dir), mip_level).rgb * (horizon * horizon);
 
 #ifdef RAY_TRACING_ENABLED
-    if (pass_bool(pass_transparent::ray_traced_reflections) && is_front_face && surface.roughness < 0.25f && distance < 18.0f)
+    if (pass_bool(pass_transparent::ray_traced_reflections) && surface.roughness < 0.25f && distance < 18.0f)
     {
         float3 mirror_dir = reflect(-view_dir, surface.normal);
         if (dot(mirror_dir, face_normal) <= 0.0f)
@@ -444,9 +444,9 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         refl_ray.TMin      = 0.001f;
         refl_ray.TMax      = 25.0f;
 
-        // trace against solids with FORCE_OPAQUE so glass reflections avoid expensive per-leaf cutout loops
+        // trace against all opaque solids (0x01 + 0x08 no-shadow + 0x10 hidden-primary) with FORCE_OPAQUE
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> refl_query;
-        refl_query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x11, refl_ray);
+        refl_query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x19, refl_ray);
         refl_query.Proceed();
 
         RaySurface hit = (RaySurface)0;
@@ -456,7 +456,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             hit = ray_surface_reconstruct(refl_query.CommittedRayT(), refl_query.CommittedInstanceIndex(), refl_query.CommittedPrimitiveIndex(), float3(1.0f - b.x - b.y, b.x, b.y), refl_ray, cone);
         }
 
-        const uint secondary_lights = min(pass_uint(pass_transparent::light_count), 1u);
+        const uint secondary_lights = pass_uint(pass_transparent::light_count);
         float3 traced = hit.hit
             ? ray_surface_shade_secondary(hit, -mirror_dir, tex5, mip_count, vertex.position.xy, secondary_lights, true)
             : tex5.SampleLevel(samplers[sampler_trilinear_clamp], direction_sphere_uv(mirror_dir), mip_level).rgb;

@@ -17,7 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 Texture2D<uint2> tex_normal_previous : register(t87);
 
-static const float k_max_history_frames = 48.0f;
+static const float k_max_history_frames = 64.0f;
 
 float2 rt_gi_velocity_uv(uint2 pixel)
 {
@@ -75,9 +75,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     float n_dot_v = saturate(dot(guide_n, view_dir));
 
-    // wide bilateral neighborhood (stride 4 px) so spatial statistics span across probe transitions without seeing noise as truth
-    float3 smooth_sum = current_raw.rgb * 1.5f;
-    float  smooth_w   = 1.5f;
+    // deterministic 8-tap geometry-guided 3x3 spatial gather (no odd/even frame oscillation):
+    // yields ~36 effective stratified visibility rays per pixel on frame 1 so moving shadows can clear fast without boiling
+    float3 smooth_sum = current_raw.rgb;
+    float  smooth_w   = 1.0f;
     float3 m1         = current_raw.rgb;
     float3 m2         = current_raw.rgb * current_raw.rgb;
     float  stat_count = 1.0f;
@@ -85,20 +86,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float plane_tol     = max(0.02f, cam_dist * 0.012f);
     float inv_plane_tol = rcp(plane_tol);
 
-    static const int2 k_wide_axial[4] =
+    static const int2 k_gather_8[8] =
     {
-        int2( 0, -4), int2(-4,  0), int2( 4,  0), int2( 0,  4)
+        int2( 0, -1), int2(-1,  0), int2( 1,  0), int2( 0,  1),
+        int2(-2, -2), int2( 2, -2), int2(-2,  2), int2( 2,  2)
     };
-    static const int2 k_wide_diag[4] =
-    {
-        int2(-3, -3), int2( 3, -3), int2(-3,  3), int2( 3,  3)
-    };
-    bool use_diag = (buffer_frame.frame & 1u) != 0u;
 
     [unroll]
-    for (uint ti = 0u; ti < 4u; ti++)
+    for (uint ti = 0u; ti < 8u; ti++)
     {
-        int2  np = clamp(int2(thread_id.xy) + (use_diag ? k_wide_diag[ti] : k_wide_axial[ti]), int2(0, 0), int2(active_res) - 1);
+        int2  np = clamp(int2(thread_id.xy) + k_gather_8[ti], int2(0, 0), int2(active_res) - 1);
         float nd = tex_depth.Load(int3(np, 0)).r;
         if (nd <= 0.0f)
             continue;
@@ -121,16 +118,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  n2        = ndot * ndot;
         float  n4        = n2 * n2;
         float  w_normal  = n4 * n4 * n2;
-        float  w         = w_plane * w_normal * 0.75f;
+        float  w_spatial = (ti < 4u) ? 0.90f : 0.65f;
+        float  w         = w_plane * w_normal * w_spatial;
 
         if (w > 0.04f)
         {
-            float3 c      = tex[uint2(np)].rgb;
-            float  c_luma = luminance(current_raw.rgb);
-            float  w_luma = exp2(-length(c - current_raw.rgb) * rcp(max(c_luma * 0.85f + 0.03f, 0.03f)));
-            float  w_eff  = w * w_luma;
-            smooth_sum += c * w_eff;
-            smooth_w   += w_eff;
+            float3 c = tex[uint2(np)].rgb;
+            smooth_sum += c * w;
+            smooth_w   += w;
             m1         += c;
             m2         += c * c;
             stat_count += 1.0f;
@@ -299,18 +294,32 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 prev_rgb = hist_color / hist_wsum;
         float  prev_age = hist_age / hist_wsum;
 
-        // exact lumen rule: zero neighborhood clamping on static geometry (prevents pumping/flicker),
-        // seed fresh disocclusions with the bilateral prefilter and accumulate raw sharp samples once settled so contact shadows stay crisp
-        float  prefilter_w  = saturate(1.0f - (prev_age - 1.0f) / 4.0f);
-        float3 static_cur   = lerp(current_raw.rgb, cur_smoothed, prefilter_w);
-        float3 cur_sample   = lerp(static_cur, current_raw.rgb, dyn_blend);
-        float3 dyn_bound    = max(sigma * 3.0f, mean * 0.60f + 0.08f);
-        float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
-        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, dyn_blend);
+        // detect genuine lighting transitions (e.g. moving car shadow sweeping across static asphalt) without
+        // letting 4-ray indoor contact-AO variance constantly flush history on dark stationary garage walls/cars
+        float prev_luma    = luminance(prev_rgb);
+        float cur_luma     = luminance(cur_smoothed);
+        float rel_change   = abs(prev_luma - cur_luma) / max(max(prev_luma, cur_luma), 0.10f);
+        float motion_t     = saturate((vel_px - 2.0f) / 12.0f);
+        float is_static_px = (1.0f - motion_t) * (1.0f - dyn_blend);
+        float react_lo     = lerp(0.14f, 0.40f, is_static_px);
+        float react_hi     = lerp(0.40f, 0.80f, is_static_px);
+        float shadow_react = smoothstep(react_lo, react_hi, rel_change) * saturate((stat_count - 3.0f) * 0.35f);
 
-        float max_age = lerp(k_max_history_frames, 16.0f, dyn_blend);
-        history_len   = min(prev_age + 1.0f, max_age);
-        float alpha   = max(rcp(history_len), lerp(0.025f, 0.16f, dyn_blend));
+        // prefilter fresh disocclusions, moving objects, fast-scrolling surfaces, and active shadow transitions
+        float  prefilter_w  = max(saturate(1.0f - (prev_age - 1.0f) / 6.0f), max(max(dyn_blend * 0.80f, shadow_react * 0.85f), motion_t * 0.65f));
+        float3 cur_sample   = lerp(current_raw.rgb, cur_smoothed, prefilter_w);
+        float3 tight_bound  = max(sigma * 1.6f, mean * 0.18f + 0.03f);
+        float3 loose_bound  = max(sigma * 2.5f, mean * 0.35f + 0.05f);
+        float3 dyn_bound    = lerp(loose_bound, tight_bound, shadow_react);
+        float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
+        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dyn_blend, shadow_react * (1.0f - 0.65f * is_static_px)));
+
+        float static_max_age = lerp(k_max_history_frames, 8.0f, motion_t);
+        float static_alpha   = lerp(0.018f, 0.20f, motion_t);
+        float responsive     = max(dyn_blend, shadow_react * lerp(1.0f, 0.35f, is_static_px));
+        float max_age        = lerp(static_max_age, 4.0f, responsive);
+        history_len          = min(prev_age + 1.0f, max_age);
+        float alpha          = max(rcp(history_len), lerp(static_alpha, 0.45f, responsive));
 
         result = lerp(clamped_prev, cur_sample, alpha);
     }

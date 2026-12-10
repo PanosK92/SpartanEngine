@@ -115,7 +115,7 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
                     n_n = normalize(geo_n);
                 }
             }
-            if (dot(n_n, ref_normal) < 0.80f)
+            if (dot(n_n, ref_normal) < lerp(0.80f, 0.45f, rough_t))
             {
                 continue;
             }
@@ -141,20 +141,22 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             valid_count += 1.0f;
         }
 
-        if (valid_count >= 3.0f)
+        if (valid_count >= 2.0f)
         {
             bool  trim2        = valid_count >= 5.0f;
             float trimmed_mean = (luma_sum - luma_max1 - (trim2 ? luma_max2 : 0.0f)) / max(valid_count - (trim2 ? 2.0f : 1.0f), 1.0f);
-            float luma_cap     = max(trimmed_mean * lerp(3.5f, 1.6f, rough_t) + lerp(0.06f, 0.012f, rough_t), 0.015f);
+            float luma_cap     = max(trimmed_mean * lerp(2.8f, 1.35f, rough_t) + lerp(0.05f, 0.01f, rough_t), 0.015f);
             float cur_luma     = luminance(radiance);
             if (cur_luma > luma_cap && cur_luma > 1e-6f)
             {
                 float excess   = cur_luma - luma_cap;
-                float new_luma = luma_cap + excess / (1.0f + excess / max(luma_cap * 0.4f, 1e-4f));
+                float new_luma = luma_cap + excess / (1.0f + excess / max(luma_cap * 0.35f, 1e-4f));
                 radiance      *= new_luma / cur_luma;
             }
-            norm_hit_dist = lerp(norm_hit_dist, hit_sum / valid_count, rough_t * 0.75f);
+            norm_hit_dist = lerp(norm_hit_dist, hit_sum / valid_count, rough_t * 0.85f);
         }
+        // prevent ultra-close self-reflection hits on brushed/curved metals from collapsing NRD's blur radius to 1 px
+        norm_hit_dist = max(norm_hit_dist, rough_t * 0.12f);
     }
 
     return REBLUR_FrontEnd_PackRadianceAndNormHitDist(radiance, norm_hit_dist, true);
@@ -200,27 +202,43 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // normal-map texels every frame and causes NRD to drop history; relax the guide normal gently toward the
     // geometric face normal as roughness rises while keeping mirror/glossy reflections on exact shading normals
     float3 geo_normal     = get_geometric_normal(uv);
-    if (dot(geo_normal, geo_normal) > 0.25f && nrd_roughness > 0.08f)
+    if (dot(geo_normal, geo_normal) > 0.25f && nrd_roughness > 0.05f)
     {
         if (dot(geo_normal, normal_ws) < 0.0f)
         {
             geo_normal = -geo_normal;
         }
-        float relax_w = smoothstep(0.08f, 0.45f, nrd_roughness) * 0.65f;
+        float relax_w = smoothstep(0.05f, 0.40f, nrd_roughness) * 0.65f;
         normal_ws     = normalize(lerp(normal_ws, geo_normal, relax_w));
     }
     float4 velocity       = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
     float2 mv             = velocity.xy * float2(-0.5f, 0.5f);
     // NRD reconstructs previous view depth as view_z + mv.z; velocity.w stores signed previous view depth
+    float3 position_ws    = get_position(depth, render_uv_to_screen_uv(uv));
     float previous_view_z = abs(velocity.w);
     if (!isfinite(previous_view_z) || previous_view_z <= 0.0f || previous_view_z >= FLT_MAX_16U)
     {
-        float3 position_ws = get_position(depth, render_uv_to_screen_uv(uv));
-        previous_view_z    = abs(mul(float4(position_ws, 1.0f), buffer_frame.view_previous).z);
+        previous_view_z = abs(mul(float4(position_ws, 1.0f), buffer_frame.view_previous).z);
     }
     float depth_motion = previous_view_z - view_z;
 
+    // mark dynamic moving objects (e.g. moving cars in chase/anchor cam) with cameraAttachedReflectionMaterialID (1.0)
+    // so NRD REBLUR does not flush specular history due to static-world virtual motion parallax
+    float4 prev_clip     = mul(float4(position_ws, 1.0f), get_view_projection_previous_unjittered());
+    float  material_id   = 0.0f;
+    if (prev_clip.w > 1e-4f)
+    {
+        float2 prev_uv_static = prev_clip.xy / prev_clip.w * float2(0.5f, -0.5f) + 0.5f;
+        float2 curr_uv_static = render_uv_to_screen_uv(uv) - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f);
+        float2 mv_static      = prev_uv_static - curr_uv_static;
+        float  dyn_px         = length((mv - mv_static) * float2(active_resolution));
+        if (dyn_px > 1.2f)
+        {
+            material_id = 1.0f;
+        }
+    }
+
     tex_uav[thread_id.xy]  = float4(mv, depth_motion, 0.0f);
-    tex_uav2[thread_id.xy] = NRD_FrontEnd_PackNormalAndRoughness(normal_ws, nrd_roughness, 0.0f);
+    tex_uav2[thread_id.xy] = NRD_FrontEnd_PackNormalAndRoughness(normal_ws, nrd_roughness, material_id);
     tex_uav3[thread_id.xy] = float4(view_z, 0.0f, 0.0f, 0.0f);
 }
