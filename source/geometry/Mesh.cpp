@@ -1282,7 +1282,7 @@ namespace spartan
                 }
                 if (!tile.m_meshlet_micro_indices.empty())
                 {
-                    memcpy(m_meshlet_micro_indices.data() + off.meshlet_micro_offset, tile.m_meshlet_micro_indices.data(), tile.m_meshlet_micro_indices.size() * sizeof(uint8_t));
+                    memcpy(m_meshlet_micro_indices.data() + off.meshlet_micro_offset, tile.m_meshlet_micro_indices.data(), tile.m_meshlet_micro_indices.size() * sizeof(uint32_t));
                 }
                 m_sub_meshes[i] = move(sub);
             }
