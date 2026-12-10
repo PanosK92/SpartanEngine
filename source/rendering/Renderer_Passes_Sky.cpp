@@ -74,7 +74,7 @@ namespace spartan
             const bool refresh_cloud_shadow =
                 sky_state_changed ||
                 m_pass_state.sky.warmup_this_frame ||
-                (!cloud_shadow_stays_clear && (cloud_shadow_anchor_moved || (frame & 15u) == 2u));
+                (!cloud_shadow_stays_clear && (cloud_shadow_anchor_moved || (frame & 31u) == 2u));
 
             // Slot 0 contains the authored sun, the empty editor's default light, or a
             // zero-intensity sentinel when no lights are visible in a loaded world.
@@ -107,8 +107,8 @@ namespace spartan
                     m_pass_state.sky.cloud_shadow_clear = cloud_shadow_clear && pass.Ready();
 
                     // the raw bake has texel-rate edges that moire against the screen grid, blur and mips remove them
-                    // Two texels cover the same 62.5 m penumbra at the lower bake resolution.
-                    Pass_Blur(tex_cloud_shadow, false, 2.0f, 0);
+                    // One texel covers the same 62.5 m penumbra at 256x256.
+                    Pass_Blur(tex_cloud_shadow, false, 1.0f, 0);
                     Pass_Downscale(tex_cloud_shadow, Renderer_DownsampleFilter::Average);
                 }
 
@@ -329,35 +329,35 @@ namespace spartan
 
         const uint32_t width  = tex_environment->GetWidth();
         const uint32_t height = tex_environment->GetHeight();
-        const uint32_t strips = 4;
+        const uint32_t strips = 8;
         const uint32_t strip_h = (height + strips - 1) / strips;
         const uint32_t strip   = m_pass_state.cloud_environment.environment_strip;
-        const uint32_t y0      = strip * strip_h;
-        const uint32_t y1      = min(height, y0 + strip_h);
-        const uint32_t rows    = y1 > y0 ? (y1 - y0) : 0;
-        if (rows == 0)
-        {
-            m_pass_state.cloud_environment.environment_baking = false;
-            m_pass_state.cloud_environment.environment_strip  = 0;
-            return;
-        }
 
         {
             RenderPass pass("clouds_environment", shader);
-            pass.Set(pass_clouds::environment_row, y0);
-            pass.Bind(Renderer_BindingsSrv::tex,   Renderer_RenderTarget::skysphere);
-            pass.Bind(Renderer_BindingsSrv::tex2,  Renderer_RenderTarget::lut_atmosphere_transmittance);
-            pass.Bind(Renderer_BindingsSrv::tex3,  Renderer_RenderTarget::lut_sky_view);
-            pass.Bind(Renderer_BindingsSrv::tex3d, Renderer_RenderTarget::cloud_noise);
-            pass.Bind(Renderer_BindingsUav::tex,   tex_environment, 0, 1);
-            pass.Dispatch((width + 7) / 8, (rows + 7) / 8);
-
-            // a pipeline that is still compiling drew nothing, the strip is tried again next time
-            if (pass.Ready())
+            if (strip < strips)
             {
-                m_pass_state.cloud_environment.environment_strip++;
+                const uint32_t y0   = strip * strip_h;
+                const uint32_t y1   = min(height, y0 + strip_h);
+                const uint32_t rows = y1 > y0 ? (y1 - y0) : 0;
+                if (rows > 0)
+                {
+                    pass.Set(pass_clouds::environment_row, y0);
+                    pass.Bind(Renderer_BindingsSrv::tex,   Renderer_RenderTarget::skysphere);
+                    pass.Bind(Renderer_BindingsSrv::tex2,  Renderer_RenderTarget::lut_atmosphere_transmittance);
+                    pass.Bind(Renderer_BindingsSrv::tex3,  Renderer_RenderTarget::lut_sky_view);
+                    pass.Bind(Renderer_BindingsSrv::tex3d, Renderer_RenderTarget::cloud_noise);
+                    pass.Bind(Renderer_BindingsUav::tex,   tex_environment, 0, 1);
+                    pass.Dispatch((width + 7) / 8, (rows + 7) / 8);
+                }
+
+                // a pipeline that is still compiling drew nothing, the strip is tried again next time
+                if (rows == 0 || pass.Ready())
+                {
+                    m_pass_state.cloud_environment.environment_strip++;
+                }
             }
-            if (m_pass_state.cloud_environment.environment_strip >= strips)
+            else
             {
                 Pass_Downscale(tex_environment, Renderer_DownsampleFilter::Average);
 

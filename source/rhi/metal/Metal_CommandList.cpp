@@ -1535,11 +1535,11 @@ namespace spartan
         );
     }
 
-    void RHI_CommandList::copy_buffer(RHI_Buffer* source, RHI_Buffer* destination, uint64_t size)
+    void RHI_CommandList::copy_buffer(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size)
     {
         SP_ASSERT(source && destination);
         render_pass_end();
-        metal_encoder::compute(m_rhi_resource, get_state(m_rhi_state))->copyFromBuffer(static_cast<MTL::Buffer*>(source->GetRhiResource()), 0, static_cast<MTL::Buffer*>(destination->GetRhiResource()), 0, size);
+        metal_encoder::compute(m_rhi_resource, get_state(m_rhi_state))->copyFromBuffer(static_cast<MTL::Buffer*>(source->GetRhiResource()), source_offset, static_cast<MTL::Buffer*>(destination->GetRhiResource()), destination_offset, size);
     }
 
     namespace immediate_execution

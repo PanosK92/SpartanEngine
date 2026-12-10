@@ -723,7 +723,7 @@ namespace spartan
         {
             return;
         }
-        World::InvalidateEntityViews();
+        World::InvalidateNonRenderEntityViews();
         m_distance_streaming = enabled;
         if (enabled) World::NotifyCollisionChanged(GetEntity());
         m_activation_valid   = false;
@@ -1987,7 +1987,7 @@ namespace spartan
             return;
         }
 
-        World::InvalidateEntityViews();
+        World::InvalidateNonRenderEntityViews();
         m_body_type = type;
 
         // Procedural roads and sidewalks set their type during the main-thread
@@ -2251,7 +2251,7 @@ namespace spartan
         }
 
         // update static state
-        World::InvalidateEntityViews();
+        World::InvalidateNonRenderEntityViews();
         m_is_static    = is_static;
         m_is_kinematic = false; // statics can't be kinematic
 
@@ -2277,7 +2277,7 @@ namespace spartan
 
         // update kinematic state
         m_is_kinematic = is_kinematic;
-        World::InvalidateEntityViews();
+        World::InvalidateNonRenderEntityViews();
         m_is_static    = false; // kinematics require dynamic (non-static) bodies
 
         Create(); // recreate body to apply changes
@@ -5405,7 +5405,7 @@ namespace spartan
         m_friction = settings.friction;
         m_friction_rolling = settings.friction_rolling;
         m_restitution = settings.restitution;
-        World::InvalidateEntityViews();
+        World::InvalidateNonRenderEntityViews();
         m_is_static = settings.is_static;
         m_is_kinematic = settings.is_kinematic;
         m_position_lock = settings.position_lock;

@@ -817,7 +817,14 @@ namespace spartan::player_body
 
             show_body(true);
             const bool external_camera = World::GetActiveCameraOverride() != nullptr;
-            show_head((external_camera || car->GetView() != CarView::Interior) && !has_motion);
+            const bool show_driver_head = (external_camera || car->GetView() != CarView::Interior) && !has_motion;
+            show_head(show_driver_head);
+            if (state.animator)
+            {
+                // in exterior views the driver sits inside the cabin behind glass, so 1/3 cadence avoids
+                // skinning and uploading the full character mesh (including 97k-vert hair) every single frame
+                state.animator->SetMinSkinInterval(show_driver_head ? 3u : 1u);
+            }
         }
     }
 
@@ -829,6 +836,7 @@ namespace spartan::player_body
         {
             state.animator->ClearLimbIk();
             state.animator->SetFootIkEnabled(false);
+            state.animator->SetMinSkinInterval(1u);
             state.animator->Stop();
             show_body(false);
         }

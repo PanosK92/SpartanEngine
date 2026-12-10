@@ -4190,7 +4190,7 @@ namespace spartan
         }
     }
 
-    void RHI_CommandList::copy_buffer(RHI_Buffer* source, RHI_Buffer* destination, uint64_t size)
+    void RHI_CommandList::copy_buffer(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size)
     {
         if (!source || !destination)
         {
@@ -4212,19 +4212,7 @@ namespace spartan
             D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT |
             D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
         bool need_flush = b.has_pending_global;
-        if (source->GetType() != RHI_Buffer_Type::Upload)
-        {
-            if (cmd_state::has_pending_buffer_barrier(b, src))
-            {
-                need_flush = true;
-            }
-            else if (b.gpu_used_buffers.count(src) != 0)
-            {
-                cmd_state::push_buffer_barrier(b, src, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_SOURCE);
-                need_flush = true;
-            }
-        }
-        if (destination->GetType() != RHI_Buffer_Type::Readback)
+        if (src == dst)
         {
             if (cmd_state::has_pending_buffer_barrier(b, dst))
             {
@@ -4232,8 +4220,35 @@ namespace spartan
             }
             else if (b.gpu_used_buffers.count(dst) != 0)
             {
-                cmd_state::push_buffer_barrier(b, dst, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_DEST);
+                cmd_state::push_buffer_barrier(b, dst, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST);
                 need_flush = true;
+            }
+        }
+        else
+        {
+            if (source->GetType() != RHI_Buffer_Type::Upload)
+            {
+                if (cmd_state::has_pending_buffer_barrier(b, src))
+                {
+                    need_flush = true;
+                }
+                else if (b.gpu_used_buffers.count(src) != 0)
+                {
+                    cmd_state::push_buffer_barrier(b, src, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_SOURCE);
+                    need_flush = true;
+                }
+            }
+            if (destination->GetType() != RHI_Buffer_Type::Readback)
+            {
+                if (cmd_state::has_pending_buffer_barrier(b, dst))
+                {
+                    need_flush = true;
+                }
+                else if (b.gpu_used_buffers.count(dst) != 0)
+                {
+                    cmd_state::push_buffer_barrier(b, dst, buffer_gpu_sync, D3D12_BARRIER_SYNC_COPY, buffer_gpu_access, D3D12_BARRIER_ACCESS_COPY_DEST);
+                    need_flush = true;
+                }
             }
         }
         if (need_flush)
@@ -4241,7 +4256,7 @@ namespace spartan
             cmd_state::flush(cmd_list, b);
         }
 
-        cmd_list->CopyBufferRegion(dst, 0, src, 0, size);
+        cmd_list->CopyBufferRegion(dst, destination_offset, src, source_offset, size);
 
         if (destination->GetType() != RHI_Buffer_Type::Readback)
         {

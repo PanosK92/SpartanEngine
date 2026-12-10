@@ -2376,7 +2376,7 @@ namespace spartan
         }
     }
 
-    void RHI_CommandList::copy_buffer(RHI_Buffer* source, RHI_Buffer* destination, uint64_t size)
+    void RHI_CommandList::copy_buffer(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size)
     {
         SP_ASSERT(source && destination);
         render_pass_end();
@@ -2384,7 +2384,7 @@ namespace spartan
         State& state = get_state(m_rhi_state);
         state.touched.insert(source);
         end_compute(state);
-        wgpuCommandEncoderCopyBufferToBuffer(state.encoder, static_cast<WGPUBuffer>(source->GetRhiResource()), 0, static_cast<WGPUBuffer>(destination->GetRhiResource()), 0, size & ~3ull);
+        wgpuCommandEncoderCopyBufferToBuffer(state.encoder, static_cast<WGPUBuffer>(source->GetRhiResource()), source_offset, static_cast<WGPUBuffer>(destination->GetRhiResource()), destination_offset, size & ~3ull);
         if (destination->GetType() == RHI_Buffer_Type::Readback)
         {
             state.readbacks.push_back(destination);

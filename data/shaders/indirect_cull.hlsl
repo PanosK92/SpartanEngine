@@ -108,7 +108,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThread
         // both passes must agree on cached vs local evaluation or the equal depth test rejects the whole instance
         uint wind_slot        = gs_draw.instance_offset + si.instance_index;
         gs_wind_slot          = split_opaque_alpha && gs_wind && is_per_instance && gs_draw.impostor_layout == 0u && wind_slot < wind_cache_limit ? wind_slot + 1u : 0u;
-        if (gs_wind_slot != 0u && group_id.y == 0u)
+        if (gs_wind_slot != 0u && group_id.y == 0u && !(late && gs_drawn_early))
         {
             float4x4 instance = pull_instance_transform(gs_draw.instance_offset, si.instance_index);
             TreeWindState current = evaluate_tree_wind(mul(instance, gs_draw.transform), 0.0f);

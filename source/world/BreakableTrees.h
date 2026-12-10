@@ -850,7 +850,7 @@ namespace spartan::breakable_trees
         clock += dt;
 
         scan_timer -= dt;
-        if (scan_timer <= 0.0f || World::GetEntities().size() != scanned_entity_count)
+        if (scan_timer <= 0.0f || stands.empty())
         {
             if (World::GetEntities().size() != scanned_entity_count || stands.empty())
                 Scan();

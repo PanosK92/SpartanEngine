@@ -66,6 +66,10 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     [loop]
     for (uint i = 0; i < blade_count; i++)
     {
+        if (grass_count[count_index] >= params.max_instances_per_lod)
+        {
+            break;
+        }
         populate_cell(cell, first_blade + i);
     }
 }

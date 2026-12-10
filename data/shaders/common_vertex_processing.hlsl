@@ -88,6 +88,23 @@ Vertex_PosUvNorTan pull_vertex(uint vertex_id, uint instance_id, uint instance_o
     return v;
 }
 
+// Variant for mesh shaders that already cached mesh_transform in groupshared via cache_mesh_instance()
+// so each vertex skips the redundant per-vertex PackedInstance load and quaternion matrix unpack.
+Vertex_PosUvNorTan pull_vertex_cached(uint vertex_id)
+{
+    PulledVertex pulled = load_pulled_vertex(vertex_id);
+
+    Vertex_PosUvNorTan v;
+    v.position           = pulled.position;
+    v.vertex_id          = vertex_id;
+    v.uv_packed          = pulled.uv;
+    v.normal_packed      = pulled.normal;
+    v.tangent_packed     = pulled.tangent;
+    v.instance_transform = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+
+    return v;
+}
+
 // gpu-driven path entry, populates _draw and the meshlet handle from the visible triangle list
 // vertex_id is sv_vertexid for a non-instanced indirect draw, vertex_count = visible_triangle_count * 3
 // both draws issue with first_vertex 0 so the region base must be added here rather than relying on sv_vertexid (api dependent)
@@ -993,8 +1010,10 @@ struct vertex_processing
 
             float3 offset  = position_world - instance_pos;
             position_world = instance_pos + mul(bias_rot, offset);
+#ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
             vertex.normal  = normalize(mul(bias_rot, vertex.normal));
             vertex.tangent = normalize(mul(bias_rot, vertex.tangent));
+#endif
         }
 
         // grass and flower wind
@@ -1049,8 +1068,10 @@ struct vertex_processing
             float3x3 rot   = rotation_matrix(axis, angle);
             float3   offset = position_world - instance_pos;
             position_world  = instance_pos + mul(rot, offset);
+#ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
             vertex.normal   = normalize(mul(rot, vertex.normal));
             vertex.tangent  = normalize(mul(rot, vertex.tangent));
+#endif
 #if defined(GRASS_INSTANCED)
             float4 body = pass_float4(pass_grass_draw::body);
             if (surface.is_grass_blade() && body.x > 0.5f)
@@ -1138,8 +1159,10 @@ struct vertex_processing
             // angles add; only the trunk acts on the branch pivot itself.
             float3x3 combined = rotation_matrix(axis, trunk_angle + branch_angle);
             position_world = instance_pos + mul(trunk_rotation, branch_pivot) + mul(combined, offset - branch_pivot);
+#ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
             vertex.normal = normalize(mul(combined, vertex.normal));
             vertex.tangent = normalize(mul(combined, vertex.tangent));
+#endif
 
             apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up, vegetation_flex(position_rest - instance_pos, instance_up), time_offset, position_world);
         }
@@ -1545,6 +1568,10 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
 
     // decode packed vertex attributes
     float2 input_uv      = unpack_vertex_uv(input.uv_packed);
+#ifdef CACHE_MESH_TREE_WIND_CURRENT_ONLY
+    float3 input_normal  = 0.0f;
+    float3 input_tangent = 0.0f;
+#else
     float3 input_normal  = unpack_vertex_oct(input.normal_packed);
     float3 input_tangent;
     if (surface.is_skid_mark())
@@ -1561,6 +1588,7 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
     {
         input_tangent = unpack_vertex_oct(input.tangent_packed);
     }
+#endif
 
     // uv state now lives on the per-renderable draw data, so multiple renderables can share a material
     float2 uv_tiling      = _draw.uv_tiling;
@@ -1588,7 +1616,11 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
         uv = rotate_uv_90(uv, uv_rotation);
 
     vertex.uv_misc.xy  = uv;
-    
+
+#ifdef CACHE_MESH_TREE_WIND_CURRENT_ONLY
+    vertex.uv_misc.z     = 0.0f;
+    vertex.width_percent = 1.0f;
+#else
     // compute width and height percent for grass blade positioning, or analytic volumetric crown cavity AO for 3D tree foliage
     float width_percent  = saturate((input.position.x + material.local_width * 0.5f) / material.local_width);
     float height_percent = saturate(input.position.y / max(material.local_height, 1e-4f));
@@ -1616,6 +1648,7 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
     {
         vertex.width_percent = width_percent;
     }
+#endif
     
     // compose instance transform and apply to base transform
 #ifdef CACHE_MESH_TREE_WIND
@@ -1722,20 +1755,29 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
     // transform position to world space
     float4 position_local    = float4(input.position * local_scale, 1.0f);
     float3 position          = mul(position_local, transform).xyz;
+#ifdef CACHE_MESH_TREE_WIND_CURRENT_ONLY
+    float3 position_local_previous = input.position * local_scale;
+    float3 position_previous       = position;
+#else
     float3 position_local_previous = input.position;
     if (_draw.previous_vertex_offset != 0)
         position_local_previous = load_pulled_vertex(input.vertex_id + _draw.previous_vertex_offset).position;
     position_local_previous *= local_scale;
     float3 position_previous = mul(float4(position_local_previous, 1.0f), transform_previous).xyz;
+#endif
 
     // the same vertex relative to the camera, subtracting two nearby floats is exact so the translation
     // keeps full precision, while the world space result above is rounded to the float spacing at km scale
     matrix transform_relative          = transform;
-    matrix transform_relative_previous = transform_previous;
     transform_relative[3].xyz          -= buffer_frame.camera_position;
-    transform_relative_previous[3].xyz -= buffer_frame.camera_position_previous;
     position_relative                  = mul(position_local, transform_relative).xyz;
+#ifdef CACHE_MESH_TREE_WIND_CURRENT_ONLY
+    position_relative_previous         = position_relative;
+#else
+    matrix transform_relative_previous = transform_previous;
+    transform_relative_previous[3].xyz -= buffer_frame.camera_position_previous;
     position_relative_previous         = mul(float4(position_local_previous, 1.0f), transform_relative_previous).xyz;
+#endif
     const float3 position_unmodified          = position;
     const float3 position_unmodified_previous = position_previous;
 
@@ -1753,12 +1795,17 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
     
     // transform normal and tangent to world space (extract 3x3 rotation/scale matrix)
     // Inverse transpose via cofactors handles nonuniform scale and parent shear.
+#ifdef CACHE_MESH_TREE_WIND_CURRENT_ONLY
+    vertex.normal  = 0.0f;
+    vertex.tangent = 0.0f;
+#else
     float3x3 cofactor = float3x3(cross(transform[1].xyz, transform[2].xyz),
         cross(transform[2].xyz, transform[0].xyz), cross(transform[0].xyz, transform[1].xyz));
     float orientation = dot(transform[0].xyz, cofactor[0]) < 0.0f ? -1.0f : 1.0f;
     vertex.normal = normalize(mul(input_normal, cofactor) * orientation);
     float3 tangent = mul(input_tangent, (float3x3)transform);
     vertex.tangent = normalize(tangent - vertex.normal * dot(tangent, vertex.normal));
+#endif
 
     // capture the undisplaced world xz before the ocean displacement shifts it, the fft normal and foam are indexed in this domain
     vertex.ocean_world_xz = position.xz;
@@ -1771,6 +1818,7 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
         // the second call is only for computing position_previous, we don't want to double-transform normals
         vertex_processing::process_world_space(surface, position, vertex, input.position, transform, instance_id, 0.0f);
 
+#ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
         // save the correctly transformed normals before computing previous position
         float3 saved_normal  = vertex.normal;
         float3 saved_tangent = vertex.tangent;
@@ -1781,6 +1829,7 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
         // restore the correct normals from the current frame
         vertex.normal  = saved_normal;
         vertex.tangent = saved_tangent;
+#endif
     }
 
     // the impostor card turns to the baked frame nearest the camera, wind is baked out so the result replaces it
@@ -1803,10 +1852,12 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
         float2 offset       = (tight_uv * 2.0f - 1.0f) * card_radius;
         float3 card_local   = _draw.impostor_center + right * offset.x + up * offset.y;
         position            = mul(float4(card_local, 1.0f), transform).xyz;
+#ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
         position_previous   = mul(float4(card_local, 1.0f), transform_previous).xyz;
         vertex.normal       = normalize(mul(direction, cofactor) * orientation);
         float3 card_tangent = mul(right, (float3x3)transform);
         vertex.tangent      = normalize(card_tangent - vertex.normal * dot(card_tangent, vertex.normal));
+#endif
         vertex.uv_misc.xy   = float2(frame) + 0.002f + tight_uv * 0.996f;
         vertex.uv_misc.z    = -1.0f;
     }
@@ -1844,10 +1895,13 @@ gbuffer_vertex transform_to_clip_space(gbuffer_vertex vertex, float3 position_re
 
     // select per-eye matrices when rendering in multiview stereo
     matrix vp      = (buffer_frame.is_multiview && view_id == 1) ? buffer_frame.view_projection_relative_right          : buffer_frame.view_projection_relative;
+    vertex.position = mul(float4(position_relative, 1.0f), vp);
+#ifdef CACHE_MESH_TREE_WIND_CURRENT_ONLY
+    vertex.position_previous = 0.0f;
+#else
     matrix vp_prev = (buffer_frame.is_multiview && view_id == 1) ? buffer_frame.view_projection_previous_relative_right : buffer_frame.view_projection_previous_relative;
-
-    vertex.position          = mul(float4(position_relative, 1.0f), vp);
     vertex.position_previous = mul(float4(position_relative_previous, 1.0f), vp_prev);
+#endif
 
     return vertex;
 }

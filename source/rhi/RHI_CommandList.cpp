@@ -2163,6 +2163,11 @@ namespace spartan
 
     void RHI_CommandList::CopyBuffer(RHI_Buffer* source, RHI_Buffer* destination, uint64_t size)
     {
+        CopyBufferRegion(source, 0, destination, 0, size);
+    }
+
+    void RHI_CommandList::CopyBufferRegion(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size)
+    {
         if (!source || !destination || size == 0)
         {
             return;
@@ -2179,13 +2184,13 @@ namespace spartan
         {
             cmd_list->InsertBarrier(RHI_Barrier::buffer_sync(source).from(RHI_Barrier_Scope::All).to(RHI_Barrier_Scope::Transfer));
         }
-        if (destination->GetType() != RHI_Buffer_Type::Readback)
+        if (destination != source && destination->GetType() != RHI_Buffer_Type::Readback)
         {
             cmd_list->InsertBarrier(RHI_Barrier::buffer_sync(destination).from(RHI_Barrier_Scope::All).to(RHI_Barrier_Scope::Transfer));
         }
         cmd_list->FlushBarriers();
 
-        cmd_list->copy_buffer(source, destination, size);
+        cmd_list->copy_buffer(source, source_offset, destination, destination_offset, size);
 
         if (destination->GetType() != RHI_Buffer_Type::Readback)
         {

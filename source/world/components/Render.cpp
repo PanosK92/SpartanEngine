@@ -83,7 +83,7 @@ namespace spartan
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_material_default, bool);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_owned_mesh, shared_ptr<Mesh>);
         RegisterAttribute("m_material", "Material*", [this]() { return m_scene->material; },
-            [this](const std::any& value) { m_scene->material = std::any_cast<Material*>(value); });
+            [this](const std::any& value) { m_scene->material = std::any_cast<Material*>(value); Renderer::InvalidateMaterialList(); });
         RegisterAttribute("m_flags", "uint32_t", [this]() { return m_scene->flags; },
             [this](const std::any& value) { m_scene->flags = std::any_cast<uint32_t>(value); });
         RegisterAttribute("m_mesh", "Mesh*", [this]() { return m_scene->mesh; },
@@ -113,6 +113,7 @@ namespace spartan
     Render::~Render()
     {
         World::InvalidateRenderSceneData();
+        Renderer::InvalidateMaterialList();
         GetEntity()->WakePhysicsPreTick();
         m_scene->mesh = nullptr;
     }
@@ -126,6 +127,7 @@ namespace spartan
         if (other.m_scene->mesh) SetMesh(other.m_scene->mesh, other.m_scene->sub_mesh_index);
         else ClearMesh();
         m_scene->material = other.m_scene->material;
+        Renderer::InvalidateMaterialList();
         m_material_default = other.m_material_default;
         m_material_override = other.m_material_override;
         m_scene->flags = other.m_scene->flags;
@@ -557,6 +559,7 @@ namespace spartan
 
         // cache it so it can be serialized/deserialized
         m_scene->material = ResourceCache::Cache(material).get();
+        Renderer::InvalidateMaterialList();
         if (m_scene->material == nullptr)
         {
             SP_LOG_ERROR("Material was unable to be cached, and failed to be set.")

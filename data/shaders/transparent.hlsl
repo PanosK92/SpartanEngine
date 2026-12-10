@@ -30,10 +30,10 @@ struct transparent_output
 
 static const float glass_ior_air               = 1.0f;
 static const float glass_dispersion            = 0.03f;
-static const uint  glass_frost_taps            = 8u;
+static const uint  glass_frost_taps            = 4u;
 static const float glass_parallax_scale        = 0.18f;
 static const float glass_absorption_scale      = 50.0f;
-static const uint  glass_refraction_max_steps  = 16u;
+static const uint  glass_refraction_max_steps  = 8u;
 static const float glass_refraction_max_dist   = 2.0f;
 static const float glass_refraction_thickness  = 0.1f;
 static const float glass_refraction_step_len   = glass_refraction_max_dist / (float)glass_refraction_max_steps;
@@ -155,15 +155,79 @@ void evaluate_forward_light(
         return;
     }
 
+    // For glass (which has no diffuse term), evaluate specular first and skip tracing an inline RT shadow ray
+    // on the ~98% of pixels where the sun specular lobe contributes zero energy (exact lossless early-out).
+    if (is_glass)
+    {
+        AngularInfo angular_info;
+        angular_info.Build(light, surface);
+        if (angular_info.n_dot_l <= 0.0f)
+        {
+            return;
+        }
+
+        float original_roughness       = surface.roughness;
+        float original_roughness_alpha = surface.roughness_alpha;
+        if (light.is_area())
+        {
+            surface.roughness_alpha = light.compute_area_roughness_modification(surface.roughness_alpha, light.distance_to_pixel);
+            surface.roughness       = sqrt(surface.roughness_alpha);
+        }
+
+        float3 L_specular = surface.anisotropic > 0.0f
+            ? BRDF_Specular_Anisotropic(surface, angular_info)
+            : BRDF_Specular_Isotropic(surface, angular_info);
+
+        if (surface.clearcoat > 0.0f)
+        {
+            L_specular *= 1.0f - F_Schlick(0.04f, 1.0f, angular_info.v_dot_h) * surface.clearcoat;
+            L_specular += BRDF_Specular_Clearcoat(surface, angular_info);
+        }
+
+        surface.roughness       = original_roughness;
+        surface.roughness_alpha = original_roughness_alpha;
+
+        float3 contrib = L_specular * light.radiance;
+        if (max(contrib.r, max(contrib.g, contrib.b)) <= 1e-4f)
+        {
+            return;
+        }
+
+        float3 L_shadow = 1.0f;
+        if (light.has_shadows())
+        {
+            const float rt_shadow_max_dist = light.is_directional() ? 35.0f : 18.0f;
+            const bool trace_rt_shadow     = is_front_face && light.is_directional() && surface.camera_to_pixel_length < rt_shadow_max_dist;
+            if (is_ray_traced_shadows_enabled() && trace_rt_shadow)
+            {
+#ifdef RAY_TRACING_ENABLED
+                L_shadow = trace_forward_light_visibility(surface, light, true);
+#endif
+            }
+            else if (!is_ray_traced_shadows_enabled())
+            {
+                L_shadow = compute_shadow(surface, light);
+            }
+        }
+
+        if (light.is_directional())
+        {
+            L_shadow *= cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), surface.position, normalize(-light.forward), get_camera_position());
+        }
+
+        out_specular += contrib * L_shadow;
+        return;
+    }
+
     float3 L_shadow = 1.0f;
     if (light.has_shadows())
     {
-        const float rt_shadow_max_dist = light.is_directional() ? (is_glass ? 35.0f : 60.0f) : 18.0f;
-        const bool trace_rt_shadow     = is_front_face && (!is_glass || light.is_directional()) && surface.camera_to_pixel_length < rt_shadow_max_dist;
+        const float rt_shadow_max_dist = light.is_directional() ? 60.0f : 18.0f;
+        const bool trace_rt_shadow     = is_front_face && surface.camera_to_pixel_length < rt_shadow_max_dist;
         if (is_ray_traced_shadows_enabled() && trace_rt_shadow)
         {
 #ifdef RAY_TRACING_ENABLED
-            L_shadow = trace_forward_light_visibility(surface, light, is_glass);
+            L_shadow = trace_forward_light_visibility(surface, light, false);
 #endif
         }
         else if (!is_ray_traced_shadows_enabled())
@@ -421,8 +485,24 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
     float  horizon      = saturate(1.0f + dot(reflect_dir, face_normal));
     float3 reflection   = tex5.SampleLevel(samplers[sampler_trilinear_clamp], direction_sphere_uv(reflect_dir), mip_level).rgb * (horizon * horizon);
 
+    // precompute glass Fresnel before inline RT reflections so near-normal clear panes (F ~ 4%) skip tracing invisible reflections
+    float3 F_glass           = 0.0f;
+    float  rt_fresnel_weight = 1.0f;
+    if (is_glass)
+    {
+        float3 F = F_Schlick(surface.F0, get_f90(), n_dot_v);
+        F_glass  = glass_thin_film_fresnel(F, n_dot_v, surface.absorption);
+        if (surface.thin_walled)
+        {
+            // infinite internal reflection series for a parallel dielectric slab
+            F_glass = 2.0f * F_glass / (1.0f + F_glass);
+        }
+        float max_fresnel = max(F_glass.r, max(F_glass.g, F_glass.b));
+        rt_fresnel_weight = smoothstep(0.10f, 0.20f, max_fresnel);
+    }
+
 #ifdef RAY_TRACING_ENABLED
-    if (pass_bool(pass_transparent::ray_traced_reflections) && surface.roughness < 0.25f && distance < 18.0f)
+    if (is_front_face && pass_bool(pass_transparent::ray_traced_reflections) && surface.roughness < 0.25f && distance < 12.0f && rt_fresnel_weight > 0.0f)
     {
         float3 mirror_dir = reflect(-view_dir, surface.normal);
         if (dot(mirror_dir, face_normal) <= 0.0f)
@@ -442,11 +522,11 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         refl_ray.Origin    = position_world + face_normal * normal_offset + mirror_dir * base_offset * grazing * 2.0f;
         refl_ray.Direction = mirror_dir;
         refl_ray.TMin      = 0.001f;
-        refl_ray.TMax      = 25.0f;
+        refl_ray.TMax      = 12.0f;
 
         // trace against all opaque solids (0x01 + 0x08 no-shadow + 0x10 hidden-primary) with FORCE_OPAQUE
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> refl_query;
-        refl_query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x19, refl_ray);
+        refl_query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x19, refl_ray);
         refl_query.Proceed();
 
         RaySurface hit = (RaySurface)0;
@@ -456,10 +536,45 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             hit = ray_surface_reconstruct(refl_query.CommittedRayT(), refl_query.CommittedInstanceIndex(), refl_query.CommittedPrimitiveIndex(), float3(1.0f - b.x - b.y, b.x, b.y), refl_ray, cone);
         }
 
-        const uint secondary_lights = pass_uint(pass_transparent::light_count);
-        float3 traced = hit.hit
-            ? ray_surface_shade_secondary(hit, -mirror_dir, tex5, mip_count, vertex.position.xy, secondary_lights, true)
-            : tex5.SampleLevel(samplers[sampler_trilinear_clamp], direction_sphere_uv(mirror_dir), mip_level).rgb;
+        // shade glass reflection hits from the world radiance cache + analytic sun without nested inline shadow/sky rays inside this forward pixel shader
+        float3 traced = tex5.SampleLevel(samplers[sampler_trilinear_clamp], direction_sphere_uv(mirror_dir), mip_level).rgb;
+        if (hit.hit)
+        {
+            float3 diffuse  = hit.albedo * (1.0f - hit.metallic);
+            float3 radiance = hit.emission;
+
+            float confidence;
+            float cell_openness;
+            float3 cell_direct;
+            float3 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, cell_openness, cell_direct);
+
+            if (any(diffuse > 0.0f))
+            {
+                float3 direct = cell_direct;
+                if (confidence < 0.85f && pass_uint(pass_transparent::light_count) > 0u && (light_parameters[0].flags & 1u) != 0u)
+                {
+                    float3 sun_irrad = ray_light_irradiance(0u, hit.position, hit.normal);
+                    if (any(sun_irrad > 0.0f))
+                    {
+                        float cloud_vis = cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), hit.position, normalize(-light_parameters[0].direction), camera_position);
+                        direct          = lerp(sun_irrad * cloud_vis * INV_PI, cell_direct, confidence);
+                    }
+                }
+                radiance += diffuse * direct;
+            }
+
+            float3 open_sky = ray_sky_ambient(tex5, mip_count, hit.normal) * lerp(1.0f, cell_openness, confidence);
+            radiance       += diffuse * lerp(open_sky, cached, confidence);
+
+            float  hit_ndv   = max(saturate(dot(hit.normal, -mirror_dir)), 0.04f);
+            float3 hit_F0    = lerp(0.04f, hit.albedo, hit.metallic);
+            float2 hit_env   = ray_env_brdf(hit.roughness, hit_ndv);
+            float3 hit_refl  = reflect(mirror_dir, hit.normal);
+            float  hit_horiz = saturate(1.0f + dot(hit_refl, hit.geometric_normal));
+            float3 sky_spec  = tex5.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(hit_refl), hit.roughness * hit.roughness * (mip_count - 1.0f)).rgb;
+            radiance        += sky_spec * (hit_F0 * hit_env.x + hit_env.y) * hit_horiz * hit_horiz * (confidence * cell_openness);
+            traced           = radiance;
+        }
         float glass_refl_cap = 4.0f / max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-6f);
         if (any(isnan(traced)) || any(isinf(traced)))
         {
@@ -471,7 +586,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             traced *= glass_refl_cap / traced_luma;
         }
 
-        float rt_weight = (1.0f - smoothstep(0.15f, 0.25f, surface.roughness)) * (1.0f - smoothstep(12.0f, 18.0f, distance));
+        float rt_weight = (1.0f - smoothstep(0.15f, 0.25f, surface.roughness)) * (1.0f - smoothstep(8.0f, 12.0f, distance)) * rt_fresnel_weight;
         reflection      = lerp(reflection, traced, rt_weight);
     }
 #endif
@@ -481,13 +596,6 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
 
     if (is_glass)
     {
-        float3 F       = F_Schlick(surface.F0, get_f90(), n_dot_v);
-        float3 F_glass = glass_thin_film_fresnel(F, n_dot_v, surface.absorption);
-        if (surface.thin_walled)
-        {
-            // infinite internal reflection series for a parallel dielectric slab
-            F_glass = 2.0f * F_glass / (1.0f + F_glass);
-        }
 
         float  shell_thickness   = max(surface.thickness, 0.001f);
         float  optical_path      = max(shell_thickness / max(n_dot_v, 0.15f), shell_thickness);

@@ -24,10 +24,9 @@ namespace spartan
         {
             using namespace physx;
             const PxVec3 local = world_focus - offset;
-            if (!local.isFinite() || (fabsf(local.x) <= 16 && fabsf(local.z) <= 16)) return PxVec3(0);
-            // Center the focus itself. Grid snapping left up to 32 m of residual
-            // coordinates even immediately after a rebase, enough to perturb
-            // the small TGS suspension/steering increments at high tick rates.
+            if (!local.isFinite() || (fabsf(local.x) <= 64 && fabsf(local.z) <= 64)) return PxVec3(0);
+            // Center the focus itself so post-rebase local coordinates start at zero.
+            // At 64 m float32 ULP is 7.6 microns while avoiding shiftOrigin stalls every half-second at highway speeds.
             const PxVec3 shift(local.x, 0, local.z);
             scene.shiftOrigin(shift);
             offset += shift;

@@ -3992,7 +3992,7 @@ namespace spartan
         bool pool_representable = true;
         for (Entity* entity : render_entities())
         {
-            if (!is_secondary_view_entity(entity) || !entity->GetComponent<Render>())
+            if (!entity || !entity->GetActive() || !is_secondary_view_entity(entity) || !entity->GetComponent<Render>())
             {
                 continue;
             }
@@ -4101,6 +4101,11 @@ namespace spartan
             if (!pool_representable)
             {
                 break;
+            }
+
+            if (!entity || !entity->GetActive() || !is_secondary_view_entity(entity))
+            {
+                continue;
             }
 
             Render* render     = nullptr;
@@ -6827,10 +6832,10 @@ namespace spartan
             SP_PROFILE_CPU_START("rt_blas_update");
             RHI_CommandList::BeginMarker("blas_build");
 
-            const bool large_backlog              = (m_tlas == nullptr) || (ray_tracing_build_work.size() >= 256);
-            const uint32_t blas_builds_per_frame  = large_backlog ? 1024u : 128u;
-            const uint64_t blas_triangles_per_frame = large_backlog ? 4000000ull : 500000ull;
-            const double blas_cpu_budget_ms       = large_backlog ? 24.0 : 4.0;
+            const bool large_backlog                = (m_tlas == nullptr);
+            const uint32_t blas_builds_per_frame    = large_backlog ? 1024u : 4u;
+            const uint64_t blas_triangles_per_frame = large_backlog ? 4000000ull : 30000ull;
+            const double blas_cpu_budget_ms         = large_backlog ? 24.0 : 0.4;
             const auto blas_start                 = chrono::steady_clock::now();
             uint64_t blas_triangles               = 0;
 
@@ -8898,9 +8903,12 @@ namespace spartan
             // screen-probe ray traced gi runs before opaque ibl so indirect bounce is baked into frame_render before water refraction copies it
             if (rt_gi_async && rt_gi_timeline)
             {
-                // overlap NRD reflection denoising on Graphics with Pass_RayTracedGI running on Async Compute,
+                // overlap NRD reflection denoising on Graphics with Pass_RayTracedGI running on Async Compute when reflections ran early,
                 // then submit this pre-IBL batch waiting only on ComputeB so Graphics waits on RT GI right before Pass_Light_Ibl
-                Pass_Reflections_Denoise(eye_layer);
+                if (reflections_shaded_early)
+                {
+                    Pass_Reflections_Denoise(eye_layer);
+                }
                 RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, compute_b_timeline, compute_b_value);
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
                 m_cross_queue_sync.pending_compute_timeline       = rt_gi_timeline;
@@ -8946,7 +8954,7 @@ namespace spartan
             {
                 Pass_Reflections_Shade(eye_layer);
             }
-            if (!rt_gi_async)
+            if (!rt_gi_async || !reflections_shaded_early)
             {
                 Pass_Reflections_Denoise(eye_layer);
             }
@@ -9673,12 +9681,40 @@ namespace spartan
 
             // Clouds, particles, ocean FFT and volumetric fog run on Graphics while ComputeB executes SSAO + RT shadows,
             // so ComputeB starts immediately after phase1 without stalling behind ocean/fog on the single Compute queue.
-            const bool early_work_recorded = !IsStereoView();
+            const bool xr_stereo           = IsStereoView();
+            const bool early_work_recorded = !xr_stereo;
+            const bool rt_gi_async         =
+                !IsRestirActive() &&
+                IsRayTracedGiActive() &&
+                !xr_stereo &&
+                early_work_recorded &&
+                RHI_Device::IsAsyncComputeConcurrent();
             bool clouds_prepared_early     = false;
+            RHI_Work rt_gi_work;
             if (early_work_recorded)
             {
                 m_pcb_pass_cpu.eye_index = 0;
                 clouds_prepared_early    = Pass_Clouds_Prepare(rhi_all_mips);
+                if (rt_gi_async)
+                {
+                    // submit shadows + clouds_prepare so Pass_RayTracedGI on Async Compute starts immediately after ComputeB
+                    // and overlaps Pass_Particles_Simulate + Pass_Ocean/Pass_Reflections_Trace + Pass_Fog + Pass_Light on Graphics
+                    RHI_Work clouds_work = RHI_Device::Submit(
+                        RHI_Frame_List::Graphics,
+                        nullptr,
+                        false,
+                        nullptr,
+                        batch_a_timeline,
+                        batch_a_value
+                    );
+                    RHI_CommandList* rt_gi_commands = RHI_Device::GetQueue(RHI_Queue_Type::Compute)->NextCommandList();
+                    rt_gi_commands->Begin();
+                    RHI_Device::Bind(rt_gi_commands);
+                    Pass_RayTracedGI();
+                    rt_gi_commands->Submit(nullptr, false, nullptr, clouds_work.timeline.get(), clouds_work.value);
+                    rt_gi_work = rt_gi_commands->GetWork();
+                    RHI_Device::Bind(RHI_Frame_List::Graphics);
+                }
                 if (!secondary_render_root_active)
                 {
                     Pass_Particles_Simulate();
@@ -9696,8 +9732,8 @@ namespace spartan
                     nullptr,
                     false,
                     nullptr,
-                    batch_a_timeline,
-                    batch_a_value
+                    rt_gi_async ? nullptr : batch_a_timeline,
+                    rt_gi_async ? 0 : batch_a_value
                 );
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
             }
@@ -9735,7 +9771,9 @@ namespace spartan
             if (!IsRestirActive() && early_work_recorded && !water_visible)
             {
                 Pass_Reflections_Trace(rhi_all_mips);
-                if (fog_prepared_async)
+                // When RT GI is already running concurrently on Async Compute (writing radiance_cache),
+                // defer Pass_Reflections_Shade until after the RT GI sync barrier so radiance_cache has no cross-queue hazard.
+                if (fog_prepared_async && !rt_gi_async)
                 {
                     Pass_Reflections_Shade(rhi_all_mips);
                     reflections_shaded_early = true;
@@ -9758,30 +9796,6 @@ namespace spartan
             m_cross_queue_sync.pending_compute_timeline_value = compute_b_value;
             RHI_Device::SetFrameWait(compute_b_timeline, compute_b_value);
             m_ocean_async_in_flight = false;
-
-            const bool xr_stereo     = IsStereoView();
-            const bool rt_gi_async   =
-                !IsRestirActive() &&
-                IsRayTracedGiActive() &&
-                !xr_stereo &&
-                !water_visible &&
-                early_work_recorded &&
-                reflections_shaded_early &&
-                post_sky_work.timeline &&
-                RHI_Device::IsAsyncComputeConcurrent();
-            RHI_Work rt_gi_work;
-            if (rt_gi_async)
-            {
-                // run screen-probe RT GI on Async Compute concurrently with Pass_Light + Pass_Light_Composition + Pass_Reflections_Denoise on Graphics;
-                // Compute queue ordering already guarantees ComputeB (tex_ssao) finished, and post_sky_work guarantees sky + clouds + reflections_shade finished
-                RHI_CommandList* rt_gi_commands = RHI_Device::GetQueue(RHI_Queue_Type::Compute)->NextCommandList();
-                rt_gi_commands->Begin();
-                RHI_Device::Bind(rt_gi_commands);
-                Pass_RayTracedGI();
-                rt_gi_commands->Submit(nullptr, false, nullptr, post_sky_work.timeline.get(), post_sky_work.value);
-                rt_gi_work = rt_gi_commands->GetWork();
-                RHI_Device::Bind(RHI_Frame_List::Graphics);
-            }
 
             const uint32_t eye_count = xr_stereo ? Xr::eye_count : 1;
             for (uint32_t eye = 0; eye < eye_count; eye++)

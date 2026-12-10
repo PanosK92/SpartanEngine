@@ -342,7 +342,13 @@ namespace spartan
         mutex collision_dirty_mutex;
         unordered_set<Entity*> collision_dirty;
         unordered_set<Entity*> collision_retry;
-        unordered_map<const void*, BoundingBox> previous_collision_regions;
+        struct CollisionInterestCache
+        {
+            Vector3 position = Vector3::Zero;
+            float radius     = 0.0f;
+            BoundingBox region;
+        };
+        unordered_map<const void*, CollisionInterestCache> previous_collision_regions;
         uint64_t collision_revision = 0;
         Vector3 collision_position;
         bool collision_had_camera = false;
@@ -399,25 +405,32 @@ namespace spartan
             }
             if (revision_changed)
             {
-                static unordered_map<const void*, BoundingBox> regions;
+                static unordered_map<const void*, CollisionInterestCache> regions;
                 regions.clear();
                 if (camera)
                 {
                     for (const auto& interest : PhysicsWorld::GetCollisionInterests())
                     {
-                        const Vector3 extent(interest.radius + Physics::deactivation_distance - Physics::activation_distance);
-                        const BoundingBox region(interest.position - extent, interest.position + extent);
-                        regions.emplace(interest.owner, region);
                         const auto old = previous_collision_regions.find(interest.owner);
-                        if (old == previous_collision_regions.end() || !(old->second == region))
+                        const bool moved_enough = old == previous_collision_regions.end() ||
+                            Vector3::DistanceSquared(old->second.position, interest.position) >= 4.0f ||
+                            fabsf(old->second.radius - interest.radius) > 0.25f;
+                        if (moved_enough)
                         {
-                            if (old != previous_collision_regions.end()) collision_grid.Query(old->second, work);
+                            const Vector3 extent(interest.radius + Physics::deactivation_distance - Physics::activation_distance);
+                            const BoundingBox region(interest.position - extent, interest.position + extent);
+                            regions.emplace(interest.owner, CollisionInterestCache{ interest.position, interest.radius, region });
+                            if (old != previous_collision_regions.end()) collision_grid.Query(old->second.region, work);
                             collision_grid.Query(region, work);
+                        }
+                        else
+                        {
+                            regions.emplace(interest.owner, old->second);
                         }
                     }
                 }
-                for (const auto& [owner, region] : previous_collision_regions)
-                    if (!regions.contains(owner)) collision_grid.Query(region, work);
+                for (const auto& [owner, cached] : previous_collision_regions)
+                    if (!regions.contains(owner)) collision_grid.Query(cached.region, work);
                 previous_collision_regions.swap(regions);
                 collision_revision = revision;
             }
@@ -1647,13 +1660,10 @@ namespace spartan
                                 {
                                     batch.directional_light = entity;
                                 }
-                                batch.lights.push_back(entity);
                             }
 
-                            const bool has_render = collider_render != nullptr;
-                            if (has_render)
+                            if (collider_render)
                             {
-                                batch.render.push_back(entity);
                                 if (!batch.has_bounds)
                                 {
                                     batch.bounds     = collider_render->GetBoundingBox();
@@ -1664,42 +1674,55 @@ namespace spartan
                                     batch.bounds.Merge(collider_render->GetBoundingBox());
                                 }
                             }
-                            else if (entity->GetComponentCount() > 0)
-                            {
-                                // lights, scripts, audio, etc without a mesh still need Entity::Tick
-                                batch.logic.push_back(entity);
-                            }
-
-                            if (entity->GetComponent<Ragdoll>())
-                            {
-                                batch.ragdolls.push_back(entity);
-                            }
-
-                            if (
-                                (physics && (!streamed || physics->GetBodyType() == BodyType::Custom)) ||
-                                entity->GetComponent<Script>() ||
-                                entity->GetComponent<Ragdoll>()
-                            )
-                            {
-                                batch.pretick.push_back(entity->GetPreTickGate());
-                            }
 
                             if (entity->GetComponent<AudioSource>())
                             {
                                 batch.audio_source_count++;
                             }
+                        }
 
-                            if (entity->GetComponent<ParticleSystem>())
-                            {
-                                batch.particles.push_back(entity);
-                            }
+                        // keep inactive entities in component views so SetActive toggles skip full world_resolve,
+                        // spatial BVH rebuilds, and material table repacks; consumers check active inline
+                        if (entity->GetComponent<Light>())
+                        {
+                            batch.lights.push_back(entity);
+                        }
 
-                            // editor icons, skip transient runtime helpers, empty entities and render-only props
-                            const uint32_t component_count = entity->GetComponentCount();
-                            if (!entity->IsTransient() && component_count > 0 && !(component_count == 1 && has_render))
-                            {
-                                batch.icons.push_back(entity);
-                            }
+                        const bool has_render = collider_render != nullptr;
+                        if (has_render)
+                        {
+                            batch.render.push_back(entity);
+                        }
+                        else if (entity->GetComponentCount() > 0)
+                        {
+                            // lights, scripts, audio, etc without a mesh still need Entity::Tick
+                            batch.logic.push_back(entity);
+                        }
+
+                        if (entity->GetComponent<Ragdoll>())
+                        {
+                            batch.ragdolls.push_back(entity);
+                        }
+
+                        if (
+                            (physics && (!streamed || physics->GetBodyType() == BodyType::Custom)) ||
+                            entity->GetComponent<Script>() ||
+                            entity->GetComponent<Ragdoll>()
+                        )
+                        {
+                            batch.pretick.push_back(entity->GetPreTickGate());
+                        }
+
+                        if (entity->GetComponent<ParticleSystem>())
+                        {
+                            batch.particles.push_back(entity);
+                        }
+
+                        // editor icons, skip transient runtime helpers, empty entities and render-only props
+                        const uint32_t component_count = entity->GetComponentCount();
+                        if (!entity->IsTransient() && component_count > 0 && !(component_count == 1 && has_render))
+                        {
+                            batch.icons.push_back(entity);
                         }
                     }
                     }
@@ -3758,6 +3781,11 @@ namespace spartan
     void World::InvalidateEntityViews()
     {
         views.render_dirty.store(true, memory_order_relaxed);
+        resolve = true;
+    }
+
+    void World::InvalidateNonRenderEntityViews()
+    {
         resolve = true;
     }
 

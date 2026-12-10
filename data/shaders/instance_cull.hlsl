@@ -96,15 +96,23 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     const bool     proxy_wind_animated = has_canopy ? ((material_parameters[canopy_proxy.material_index].flags & (1u << 9)) != 0u) : base_wind_animated;
     const float    base_max_dist       = base_draw.max_render_distance_squared > 0.0f ? sqrt(base_draw.max_render_distance_squared) : 0.0f;
     const float    proxy_max_dist      = canopy_proxy.max_render_distance_squared > 0.0f ? sqrt(canopy_proxy.max_render_distance_squared) : 0.0f;
-    const float    geometry_res_y     = max(get_render_resolution_active().y, buffer_frame.resolution_output.y);
-    const float    proj_m11_res_y     = abs(buffer_frame.projection[1][1]) * geometry_res_y;
-    const float    proj_m23_abs       = abs(buffer_frame.projection[2][3]);
+    const float    base_draw_scale     = is_per_instance ? max_world_scale(base_draw.transform) : 1.0f;
+    const float    base_local_bound_r  = max(
+        length(base_draw.cluster_center) + base_draw.cluster_radius,
+        has_canopy ? (length(canopy_proxy.cluster_center) + canopy_proxy.cluster_radius) : 0.0f
+    );
+    const float    coarse_max_dist     = (base_max_dist > 0.0f && (!has_canopy || proxy_max_dist > 0.0f)) ? max(base_max_dist, has_canopy ? proxy_max_dist : 0.0f) : 0.0f;
+    const bool     any_wind_animated   = base_wind_animated || proxy_wind_animated;
+    const float    geometry_res_y      = max(get_render_resolution_active().y, buffer_frame.resolution_output.y);
+    const float    proj_m11_res_y      = abs(buffer_frame.projection[1][1]) * geometry_res_y;
+    const float    proj_m23_abs        = abs(buffer_frame.projection[2][3]);
 
     uint meshlet_rows = 1u;
+    bool needs_late   = false;
     if (thread_id.x < task.instance_count)
     {
         // In the late pass, any instance that failed distance/frustum/contribution in the early pass of
-        // this same frame cannot pass in the late pass either: reject in 1 DWORD load before any fetches.
+        // this same frame (or already finished all its work in early) cannot produce late survivors.
         bool skip_late = false;
         if (late)
         {
@@ -131,11 +139,40 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
             skip_late = true;
         }
 
+        // Fast conservative frustum + distance reject on PackedInstance position/scale before quaternion unpack + 4x4 mul.
+        PackedInstance packed_inst = (PackedInstance)0;
+        const bool has_packed_inst = is_per_instance && (draw.instance_offset != 0u);
+        if (!skip_late && has_packed_inst)
+        {
+            packed_inst = geometry_instances[draw.instance_offset + task.instance_index];
+            if (!late)
+            {
+                float3 inst_pos_w = mul(float4(packed_inst.pos_x, packed_inst.pos_y, packed_inst.pos_z, 1.0f), draw.transform).xyz;
+                float  inst_scale = max(abs(packed_inst.scale_x), max(abs(packed_inst.scale_y), abs(packed_inst.scale_z)));
+                float  coarse_r   = base_local_bound_r * (inst_scale * base_draw_scale);
+                if (any_wind_animated)
+                {
+                    coarse_r = coarse_r * 1.16f + 0.05f;
+                }
+                bool coarse_ok = sphere_in_side_planes(inst_pos_w, coarse_r, plane_l, plane_r, plane_b, plane_t);
+                if (coarse_ok && coarse_max_dist > 0.0f)
+                {
+                    float3 to_cam = inst_pos_w - buffer_frame.camera_position;
+                    float  max_d  = coarse_max_dist + coarse_r;
+                    coarse_ok     = dot(to_cam, to_cam) <= (max_d * max_d);
+                }
+                if (!coarse_ok)
+                {
+                    skip_late = true;
+                }
+            }
+        }
+
         if (!skip_late)
         {
         // per-instance world transform, non-instanced draws keep draw.transform, instanced rebuild from the packed instance buffer
-        float4x4 world_xform = is_per_instance
-            ? mul(pull_instance_transform(draw.instance_offset, task.instance_index), draw.transform)
+        float4x4 world_xform = has_packed_inst
+            ? mul(compose_packed_instance(packed_inst), draw.transform)
             : draw.transform;
         float world_scale = max_world_scale(world_xform);
 
@@ -281,6 +318,11 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
                 survives = skip_hiz || !history_hiz || sphere_hiz_visible_history(tex, center_world, radius_world, max_mip_level, depth_bias);
             }
         }
+        if (!late)
+        {
+            // Only flag the late pass if this instance could possibly emit remaining meshlets or an un-drawn impostor.
+            needs_late = in_frustum && !(survives && (skip_hiz || skinned || is_impostor_batch || meshlet_count <= 1u));
+        }
         }
         }
         }
@@ -292,7 +334,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         if (lane_count == 32u)
         {
             uint surv_mask = WaveActiveBallot(survives).x;
-            uint frus_mask = WaveActiveBallot(in_frustum).x;
+            uint frus_mask = WaveActiveBallot(needs_late).x;
             if (WaveIsFirstLane())
             {
                 uint word_idx = thread_id.x >> 5u;
@@ -303,7 +345,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         else if (lane_count == 64u)
         {
             uint4 surv_mask = WaveActiveBallot(survives);
-            uint4 frus_mask = WaveActiveBallot(in_frustum);
+            uint4 frus_mask = WaveActiveBallot(needs_late);
             if (WaveIsFirstLane())
             {
                 instance_visibility[vis_task_base + 0u]                      = surv_mask.x;
@@ -317,7 +359,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
             GroupMemoryBarrierWithGroupSync();
             if (survives)
                 InterlockedOr(gs_visibility[thread_id.x >> 5u], visible_bit);
-            if (in_frustum)
+            if (needs_late)
                 InterlockedOr(gs_in_frustum[thread_id.x >> 5u], visible_bit);
             GroupMemoryBarrierWithGroupSync();
             if (thread_id.x < vis_words_per_task)

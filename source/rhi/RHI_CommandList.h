@@ -245,7 +245,7 @@ namespace spartan
         void render_pass_end();
         void restore_after_external_pass();
         void copy_texture_to_buffer(RHI_Texture* source, RHI_Buffer* destination);
-        void copy_buffer(RHI_Buffer* source, RHI_Buffer* destination, uint64_t size);
+        void copy_buffer(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size);
 
     public:
         // bound list, Class::Method, no instance pointer
@@ -338,8 +338,9 @@ namespace spartan
         static void RestoreAfterExternalPass();
         static void CopyTextureToBuffer(RHI_Texture* source, RHI_Buffer* destination);
 
-        // copies the first size bytes with automatic transfer barriers (and immediate execution if not recording)
+        // copies size bytes with automatic transfer barriers (and immediate execution if not recording)
         static void CopyBuffer(RHI_Buffer* source, RHI_Buffer* destination, uint64_t size);
+        static void CopyBufferRegion(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size);
 
     private:
         friend class RHI_Texture;

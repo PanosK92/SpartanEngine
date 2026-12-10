@@ -134,6 +134,8 @@ namespace spartan
         bool GetProceduralEyesEnabled() const { return m_procedural_eyes_enabled; }
         void SetClothEnabled(bool enabled) { m_cloth_enabled = enabled; }
         bool GetClothEnabled() const { return m_cloth_enabled; }
+        void SetMinSkinInterval(uint32_t interval) { m_min_skin_interval = interval > 0 ? interval : 1u; }
+        uint32_t GetMinSkinInterval() const { return m_min_skin_interval; }
 
         // strand-based hair groom simulation (guide strands + XPBD physics + parallel camera-facing ribbons)
         void SetStrandHairEnabled(bool enabled) { m_strand_hair.SetEnabled(enabled); }
@@ -496,6 +498,11 @@ namespace spartan
         std::vector<math::Matrix> m_last_excluded_global_matrices;
         std::vector<uint8_t> m_last_skinned_sections;
         Mesh* m_last_skinned_mesh = nullptr;
+        Mesh* m_section_bones_mesh = nullptr;
+        std::vector<std::vector<uint16_t>> m_section_used_bones;
+        std::vector<std::vector<math::Matrix>> m_section_last_matrices;
+        std::vector<uint8_t> m_section_published;
+        uint32_t m_min_skin_interval = 1;
         bool m_excluded_sections_due = false;
         bool m_eyes_active = true;
 

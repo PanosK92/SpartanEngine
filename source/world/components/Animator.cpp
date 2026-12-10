@@ -2072,6 +2072,10 @@ namespace spartan
         {
             interval = 2;
         }
+        if (m_min_skin_interval > interval)
+        {
+            interval = m_min_skin_interval;
+        }
         const uint32_t phase = static_cast<uint32_t>(GetEntity()->GetObjectId() % 16);
         return (skinning_frame + phase) % interval == 0;
     }
@@ -2429,33 +2433,88 @@ namespace spartan
 
         UpdateActiveSections(mesh, *binding);
 
-        // skip redundant CPU skinning, GPU vertex uploads, and BLAS/TLAS refits when the evaluated
-        // skeleton pose barely moved since the last published skin (e.g. slow idle breathing at high fps)
+        // per-section dirty bone filtering: skip skinning and GPU uploading any mesh section
+        // whose influencing bones did not move since that section was last published (e.g.
+        // 97k-vertex hair, shoes, or legs while only the arms steer)
+        const auto& sections = binding->GetSections();
         const bool has_active_cloth = m_cloth_enabled && !m_cloth_state.surfaces.empty();
-        if (m_skin_published && !has_active_cloth && m_last_skinned_mesh == mesh &&
-            m_last_skinned_sections == m_active_sections &&
-            m_last_skinned_global_matrices.size() == m_global_matrices.size())
+        if (m_section_bones_mesh != mesh || m_section_used_bones.size() != sections.size())
         {
-            bool pose_moved = false;
-            constexpr float pose_threshold = 0.0015f;
-            for (size_t i = 0; i < m_global_matrices.size(); ++i)
+            m_section_bones_mesh = mesh;
+            m_section_used_bones.assign(sections.size(), {});
+            m_section_last_matrices.assign(sections.size(), {});
+            m_section_published.assign(sections.size(), 0u);
+            vector<uint8_t> seen(m_global_matrices.size(), 0u);
+            for (size_t s = 0; s < sections.size(); ++s)
             {
-                const float* a = &m_global_matrices[i].m00;
-                const float* b = &m_last_skinned_global_matrices[i].m00;
-                for (int k = 0; k < 16; ++k)
+                fill(seen.begin(), seen.end(), 0u);
+                auto& used = m_section_used_bones[s];
+                for (const SkeletalVertexInfluence& inf : sections[s].influences)
                 {
-                    if (abs(a[k] - b[k]) >= pose_threshold)
+                    for (uint32_t w = 0; w < 4; ++w)
                     {
-                        pose_moved = true;
-                        break;
+                        if (inf.bone_weights[w] > 0.0f)
+                        {
+                            const uint16_t b = inf.bone_indices[w];
+                            if (b < seen.size() && !seen[b])
+                            {
+                                seen[b] = 1u;
+                                used.push_back(b);
+                            }
+                        }
                     }
                 }
-                if (pose_moved)
-                {
-                    break;
-                }
             }
-            if (!pose_moved)
+        }
+        if (!m_skin_published || m_last_skinned_mesh != mesh)
+        {
+            m_section_published.assign(sections.size(), 0u);
+        }
+
+        if (m_skin_published && !has_active_cloth && m_last_skinned_mesh == mesh &&
+            m_active_sections.size() == sections.size())
+        {
+            constexpr float pose_threshold = 0.0015f;
+            bool any_section_active = false;
+            for (size_t s = 0; s < sections.size(); ++s)
+            {
+                if (!m_active_sections[s])
+                {
+                    continue;
+                }
+                if (m_section_published[s] && !m_section_used_bones[s].empty() &&
+                    m_section_last_matrices[s].size() == m_section_used_bones[s].size())
+                {
+                    bool section_moved = false;
+                    const auto& used = m_section_used_bones[s];
+                    const auto& prev = m_section_last_matrices[s];
+                    for (size_t k = 0; k < used.size() && !section_moved; ++k)
+                    {
+                        const uint16_t b = used[k];
+                        if (b >= m_global_matrices.size())
+                        {
+                            continue;
+                        }
+                        const float* a = &m_global_matrices[b].m00;
+                        const float* p = &prev[k].m00;
+                        for (int c = 0; c < 16; ++c)
+                        {
+                            if (abs(a[c] - p[c]) >= pose_threshold)
+                            {
+                                section_moved = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!section_moved)
+                    {
+                        m_active_sections[s] = 0u;
+                        continue;
+                    }
+                }
+                any_section_active = true;
+            }
+            if (!any_section_active)
             {
                 return;
             }
@@ -2464,6 +2523,25 @@ namespace spartan
         m_last_skinned_mesh            = mesh;
         m_last_skinned_global_matrices = m_global_matrices;
         m_last_skinned_sections        = m_active_sections;
+        if (m_active_sections.size() == sections.size())
+        {
+            for (size_t s = 0; s < sections.size(); ++s)
+            {
+                if (!m_active_sections[s])
+                {
+                    continue;
+                }
+                const auto& used = m_section_used_bones[s];
+                auto& prev = m_section_last_matrices[s];
+                prev.resize(used.size());
+                for (size_t k = 0; k < used.size(); ++k)
+                {
+                    const uint16_t b = used[k];
+                    prev[k] = b < m_global_matrices.size() ? m_global_matrices[b] : Matrix::Identity;
+                }
+                m_section_published[s] = 1u;
+            }
+        }
         if (m_excluded_sections_due)
         {
             m_last_excluded_global_matrices = m_global_matrices;

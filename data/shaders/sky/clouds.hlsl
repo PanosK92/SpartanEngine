@@ -132,7 +132,7 @@ static const int    cirrus_view_steps     = 48;
 static const int    cumulus_weather_interval = 3;
 
 // march steps of the CLOUD_SHADOW bake, the map's projection and sampling live in cloud_shadow.hlsl
-static const int   cloud_shadow_steps       = 32;
+static const int   cloud_shadow_steps       = 16;
 
 // =====================================================================
 // noise generation (used by the CLOUD_NOISE compute kernel)

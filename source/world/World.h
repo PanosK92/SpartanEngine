@@ -130,6 +130,8 @@ namespace spartan
         static void InvalidateRenderSceneData();
         // component membership changed, so the light, render, logic and pre tick lists must be rebuilt
         static void InvalidateEntityViews();
+        // non-render component state changed; resolve entity views without forcing a full render spatial index rebuild
+        static void InvalidateNonRenderEntityViews();
         static void NotifyCollisionChanged(Entity* entity);
         static void NotifyRenderBoundsChanged(Render* render);
         // editor gizmo icons, excludes render-only props

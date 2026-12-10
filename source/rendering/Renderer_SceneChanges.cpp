@@ -135,10 +135,21 @@ namespace spartan
             return hash;
         }
 
+        // cached unique materials currently referenced by World::GetRenderSceneData() so
+        // per-frame property changes (e.g. brake lamps) and resource polls avoid scanning all 60k renderables
+        vector<Material*> cached_scene_materials;
+        atomic<bool> material_list_dirty{ true };
     }
+    void Renderer::InvalidateMaterialList()
+    {
+        material_list_dirty.store(true, memory_order_release);
+    }
+
     void Renderer::ResetSceneChanges()
     {
         material_state_hashes.clear();
+        cached_scene_materials.clear();
+        material_list_dirty.store(true, memory_order_release);
         light_state_hashes.clear();
         pt_light_states.clear();
         last_global_revision = 0;
@@ -164,8 +175,9 @@ namespace spartan
         // states still need a periodic poll so bindless updates when gpu prep finishes
         resource_poll_frame++;
         const bool poll_resources = (resource_poll_frame % 8) == 0;
+        const bool list_dirty = material_list_dirty.exchange(false, memory_order_acq_rel);
         const bool hashes_empty = material_state_hashes.empty() && !World::GetEntitiesWithRender().empty();
-        if (!materials_invalidated && !props_changed && !poll_resources && !hashes_empty)
+        if (!materials_invalidated && !list_dirty && !props_changed && !poll_resources && !hashes_empty)
         {
             return false;
         }
@@ -175,15 +187,23 @@ namespace spartan
         bool slots_changed = changed;
         const uint64_t stamp = Material::NewVisitStamp();
 
-        for (const RenderSceneData* data : World::GetRenderSceneData())
+        if (list_dirty || changed || hashes_empty || cached_scene_materials.empty())
         {
-            Material* material = data->material;
-            if (!material)
+            cached_scene_materials.clear();
+            for (const RenderSceneData* data : World::GetRenderSceneData())
             {
-                continue;
+                Material* material = data->material;
+                if (!material || !material->Visit(stamp))
+                {
+                    continue;
+                }
+                cached_scene_materials.push_back(material);
             }
+        }
 
-            if (!material->Visit(stamp))
+        for (Material* material : cached_scene_materials)
+        {
+            if (!material)
             {
                 continue;
             }
@@ -231,6 +251,10 @@ namespace spartan
         const uint64_t stamp = ++light_scan_stamp;
         for (Entity* entity : World::GetEntitiesLights())
         {
+            if (!entity || !entity->GetActive())
+            {
+                continue;
+            }
             if (Light* light = entity->GetComponent<Light>())
             {
                 const uint64_t id   = entity->GetObjectId();
@@ -255,6 +279,10 @@ namespace spartan
         const uint64_t stamp = ++pt_light_scan_stamp;
         for (Entity* entity : World::GetEntitiesLights())
         {
+            if (!entity || !entity->GetActive())
+            {
+                continue;
+            }
             if (Light* light = entity->GetComponent<Light>())
             {
                 const uint64_t id       = entity->GetObjectId();

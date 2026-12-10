@@ -987,6 +987,16 @@ bool grass_prepare_cell(
         {
             return false;
         }
+        float3 p_b = float3(plane_b.x >= 0.0f ? cell_x_max.x : cell_x_min.x, plane_b.y >= 0.0f ? cell_y_max : cell_y_min, plane_b.z >= 0.0f ? cell_x_max.y : cell_x_min.y);
+        if (dot(plane_b.xyz, p_b) + plane_b.w < 0.0f)
+        {
+            return false;
+        }
+        float3 p_t = float3(plane_t.x >= 0.0f ? cell_x_max.x : cell_x_min.x, plane_t.y >= 0.0f ? cell_y_max : cell_y_min, plane_t.z >= 0.0f ? cell_x_max.y : cell_x_min.y);
+        if (dot(plane_t.xyz, p_t) + plane_t.w < 0.0f)
+        {
+            return false;
+        }
     }
 
     uint height_w, height_h;
@@ -1107,11 +1117,22 @@ bool grass_place_candidate_in_cell(
         return false;
     }
 
-    // Zero-fetch probability + fade + patch rejection before touching terrain height, biome mask, or Hi-Z.
+    // Zero-fetch probability + distance-thin + fade + patch rejection before touching terrain height, biome mask, road triangles, or Hi-Z.
     float lod_random = hash_unit(hash_mix(h0 ^ 0xa511e9b3u));
     if (lod_random > cell.cell_keep)
     {
         return false;
+    }
+
+    if (cell.thin_start > 0.0f)
+    {
+        // dist2 <= dist2 + camera_dy^2, so grass_distance_keep(dist2, ...) is an exact upper bound on final keep
+        float max_keep = grass_distance_keep(dist2, cell.thin_start, cell.thin_exponent);
+        float rank     = (float(blade_index) + 0.5f) / float(cell.blades_per_cell);
+        if (rank >= max_keep)
+        {
+            return false;
+        }
     }
 
     float distance_to_camera = sqrt(dist2);
@@ -1177,11 +1198,6 @@ bool grass_place_candidate_in_cell(
                 return false;
             }
         }
-    }
-
-    if (on_road(world_xz))
-    {
-        return false;
     }
 
     float valid;
@@ -1289,15 +1305,16 @@ bool grass_place_candidate_in_cell(
         }
     }
 
-    uint   growth_seed  = 0x4b1d7u + cell.slot_index * 919u;
-    float  wave_macro   = grass_value_noise(world_xz * 0.075f, growth_seed) * 0.5f + 0.5f;
-    float2 growth_warp  = float2(
-        grass_value_noise(world_xz * 0.14f, growth_seed + 11u),
-        grass_value_noise(world_xz * 0.14f, growth_seed + 29u)
-    ) * 1.15f;
-    float  wave_tuft    = grass_value_noise((world_xz + growth_warp) * 0.36f, growth_seed + 53u) * 0.5f + 0.5f;
-    float  wave_micro   = grass_value_noise(world_xz * 1.18f, growth_seed + 97u) * 0.5f + 0.5f;
-    float  growth_field = smoothstep(0.14f, 0.88f, 0.40f * wave_macro + 0.42f * wave_tuft + 0.18f * wave_micro);
+    if (on_road(world_xz))
+    {
+        return false;
+    }
+
+    uint  growth_seed  = 0x4b1d7u + cell.slot_index * 919u;
+    float wave_macro   = grass_value_noise(world_xz * 0.075f, growth_seed) * 0.5f + 0.5f;
+    float wave_tuft    = grass_value_noise(world_xz * 0.36f + float2(wave_macro * 1.15f, -wave_macro * 0.85f), growth_seed + 53u) * 0.5f + 0.5f;
+    float wave_micro   = grass_value_noise(world_xz * 1.18f, growth_seed + 97u) * 0.5f + 0.5f;
+    float growth_field = smoothstep(0.14f, 0.88f, 0.40f * wave_macro + 0.42f * wave_tuft + 0.18f * wave_micro);
 
     if (cell.slot_index > 0u)
     {

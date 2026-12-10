@@ -141,7 +141,7 @@ void main_ms(
 
         uint local_vertex_id  = meshlet_vertices[gs_first_vertex + v_index];
         uint global_vertex_id = local_vertex_id + gs_draw.geometry_vertex_offset;
-        Vertex_PosUvNorTan input = pull_vertex(global_vertex_id, gs_mi.instance_index, gs_draw.instance_offset);
+        Vertex_PosUvNorTan input = pull_vertex_cached(global_vertex_id);
 
         float3 position_world             = 0.0f;
         float3 position_world_previous    = 0.0f;

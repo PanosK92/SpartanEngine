@@ -174,9 +174,13 @@ namespace spartan::scripting
             sol::state_view lua = get_state();
             sol::table result = lua.create_table();
             const std::vector<Entity*>& entities = World::GetEntitiesLights();
-            for (size_t i = 0; i < entities.size(); i++)
+            size_t out_index = 1;
+            for (Entity* entity : entities)
             {
-                result[i + 1] = entities[i];
+                if (entity && entity->GetActive())
+                {
+                    result[out_index++] = entity;
+                }
             }
             return result;
         };

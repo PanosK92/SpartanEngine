@@ -64,6 +64,7 @@ namespace spartan
         // the sea against the hull, its buoyancy, drag, flooding and wake
         CarWaterState water;
         bool vehicle_simulation_active = true;
+        bool vehicle_distance_paused = false;
         bool vehicle_brake_reverse_enabled = true;
         bool vehicle_full_steering_lock = false;
         bool vehicle_road_surface = false;

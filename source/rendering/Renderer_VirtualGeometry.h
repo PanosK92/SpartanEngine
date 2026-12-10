@@ -15,7 +15,7 @@ Licensed under the Spartan Engine License. See license.md in the repository root
 
 namespace spartan::Renderer
 {
-    inline TConsoleVar<float> geometry_error_pixels("r.geometry_error_pixels", 1.5f, "Maximum projected geometric error in output pixels");
+    inline TConsoleVar<float> geometry_error_pixels("r.geometry_error_pixels", 2.5f, "Maximum projected geometric error in output pixels");
 
     inline float GeometryErrorPixels(Render* render)
     {
@@ -23,9 +23,10 @@ namespace spartan::Renderer
         if (!migrated)
         {
             migrated = true;
-            if (geometry_error_pixels.GetValue() == 1.0f)
+            const float value = geometry_error_pixels.GetValue();
+            if (value == 1.0f || value == 1.5f)
             {
-                geometry_error_pixels.SetValue(1.5f);
+                geometry_error_pixels.SetValue(2.5f);
             }
         }
         const float pixels = std::max(0.1f, geometry_error_pixels.GetValue());
@@ -454,15 +455,15 @@ namespace spartan::Renderer
 
     inline float GetTreeProxyCanopyPixels()
     {
-        static TConsoleVar<float> canopy_pixels("r.geometry_canopy_pixels", 120.0f, "Maximum projected canopy diameter in output pixels for the baked virtual parent page");
+        static TConsoleVar<float> canopy_pixels("r.geometry_canopy_pixels", 180.0f, "Maximum projected canopy diameter in output pixels for the baked virtual parent page");
         static bool migrated = false;
         if (!migrated)
         {
             migrated = true;
             const float value = canopy_pixels.GetValue();
-            if (value == 420.0f || value == 110.0f || value == 35.0f)
+            if (value == 420.0f || value == 120.0f || value == 110.0f || value == 35.0f)
             {
-                canopy_pixels.SetValue(120.0f);
+                canopy_pixels.SetValue(180.0f);
             }
         }
         return canopy_pixels.GetValue();

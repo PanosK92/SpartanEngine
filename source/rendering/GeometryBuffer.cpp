@@ -158,9 +158,17 @@ namespace spartan
             uint32_t offset = 0;
             uint32_t count = 0;
             uint64_t frame = UINT64_MAX;
-            vector<RHI_Vertex_PosTexNorTan> pose; // last pose written to the source range, next frame's previous pose
+            bool gpu_initialized = false;
+            vector<RHI_Vertex_PosTexNorTan> pose; // used only until history range is committed on gpu
+        };
+        struct VertexHistoryCopy
+        {
+            uint32_t src_offset = 0;
+            uint32_t dst_offset = 0;
+            uint32_t count = 0;
         };
         map<uint32_t, VertexHistory> vertex_history;
+        map<uint32_t, VertexHistoryCopy> vertex_history_copies;
         atomic<uint32_t> first_history_vertex{UINT32_MAX};
 
         // Ranges deformed this frame, sorted by source offset. Draw preparation queries
@@ -419,6 +427,7 @@ namespace spartan
                 history.offset = vertices.size();
                 history.count = count;
                 history.frame = UINT64_MAX;
+                history.gpu_initialized = false;
                 history.pose.clear();
                 vertices.tail.resize(vertices.tail.size() + count);
                 dirty = true;
@@ -428,22 +437,36 @@ namespace spartan
             const uint64_t frame = Renderer::GetFrameNumber();
             if (history.frame != frame)
             {
-                if (history.pose.size() == count && history.offset + count <= vertices.committed)
+                if (history.gpu_initialized && offset + count <= vertices.committed && history.offset + count <= vertices.committed)
                 {
-                    // Transfer the previous pose directly to the upload queue.
-                    // Its reusable staging allocation becomes the next pose's
-                    // storage, avoiding a full character-mesh copy each frame.
+                    // Previous displayed pose is already resident in vertex_buffer at `offset`.
+                    // Copy it GPU-to-GPU to `history.offset` before staging overwrites `offset`.
+                    vertex_history_copies[offset] = { offset, history.offset, count };
+                }
+                else if (history.pose.size() == count && history.offset + count <= vertices.committed)
+                {
+                    // One-time bootstrap upload to GPU history range, then release CPU copy.
                     vertex_writes[history.offset].swap(history.pose);
+                    vector<RHI_Vertex_PosTexNorTan>().swap(history.pose);
+                    history.gpu_initialized = true;
                 }
                 else
                 {
                     // New history ranges may still straddle the CPU tail.
                     const RHI_Vertex_PosTexNorTan* previous = history.pose.size() == count ? history.pose.data() : data;
                     write(vertices, &vertex_writes, vertex_buffer.get(), previous, history.offset, count);
+                    if (history.offset + count <= vertices.committed)
+                    {
+                        vector<RHI_Vertex_PosTexNorTan>().swap(history.pose);
+                        history.gpu_initialized = true;
+                    }
                 }
                 history.frame = frame;
             }
-            history.pose.assign(data, data + count);
+            if (!history.gpu_initialized)
+            {
+                history.pose.assign(data, data + count);
+            }
         }
 
         // queued, the frame flush coalesces every deformable mesh into a few copies
@@ -576,8 +599,8 @@ namespace spartan
             }
         };
         // One pool shared by all cameras. Only the render thread mutates the slots.
-        TConsoleVar<float> page_budget("r.geometry_page_budget", 6144.0f, "Maximum active streamed geometry pages; pool storage is reclaimed on world unload");
-        constexpr size_t geometry_reads_in_flight = 64;
+        TConsoleVar<float> page_budget("r.geometry_page_budget", 8192.0f, "Maximum active streamed geometry pages; pool storage is reclaimed on world unload");
+        constexpr size_t geometry_reads_in_flight = 16;
         vector<GeometryPageSlot> page_slots;
         struct PageRequest
         {
@@ -605,11 +628,11 @@ namespace spartan
                 cached_vram_mb = RHI_Device::MemoryGetTotalMb();
             }
             const uint64_t total_vram_mb = cached_vram_mb;
-            const float max_budget = (total_vram_mb > 0 && total_vram_mb < 10000) ? 4096.0f : 8192.0f;
+            const float max_budget = (total_vram_mb > 0 && total_vram_mb < 10000) ? 4096.0f : ((total_vram_mb >= 14000) ? 12288.0f : 8192.0f);
             float requested = page_budget.GetValue();
-            // Upgrade the legacy 4096 persisted default on high-VRAM GPUs so dense open-world views
+            // Upgrade legacy 4096/6144 persisted defaults on high-VRAM GPUs so dense open-world views
             // and driving around Zakynthos do not thrash evictions every frame.
-            if (requested == 4096.0f)
+            if (requested == 4096.0f || requested == 6144.0f)
             {
                 if (total_vram_mb >= 14000)
                 {
@@ -785,9 +808,9 @@ namespace spartan
         if (!pending_read_slots.empty())
         {
             // Pace uploads during rapid camera motion/driving so a burst of ready pages
-            // never spikes CPU upload/staging time on a single frame. Iterate only the <=32
+            // never spikes CPU upload/staging time on a single frame. Iterate only the <=16
             // active in-flight slots rather than scanning the entire 8192-slot pool.
-            constexpr uint32_t max_uploads_per_frame = 16;
+            constexpr uint32_t max_uploads_per_frame = 8;
             uint32_t uploads_this_frame = 0;
             for (size_t k = 0; k < pending_read_slots.size(); )
             {
@@ -1032,7 +1055,7 @@ namespace spartan
         // Flush both deformation and topology edits once per frame. In-place writes
         // do not mark the arena dirty, so these must run before the early out.
         const bool has_staged =
-            !vertex_writes.empty() || !instance_writes.empty() || !index_writes.empty() ||
+            !vertex_history_copies.empty() || !vertex_writes.empty() || !instance_writes.empty() || !index_writes.empty() ||
             !meshlet_bounds_writes.empty() || !meshlet_vertex_writes.empty() || !meshlet_micro_writes.empty();
         if (has_staged)
         {
@@ -1041,6 +1064,26 @@ namespace spartan
             RHI_CommandList* immediate = !RHI_Device::IsRecording()
                 ? RHI_CommandList::ImmediateExecutionBegin(RHI_Queue_Type::Graphics)
                 : nullptr;
+            if (!vertex_history_copies.empty())
+            {
+                if (vertex_buffer)
+                {
+                    for (const auto& [src_key, copy] : vertex_history_copies)
+                    {
+                        if (copy.count > 0 && copy.src_offset + copy.count <= vertices.committed && copy.dst_offset + copy.count <= vertices.committed)
+                        {
+                            RHI_CommandList::CopyBufferRegion(
+                                vertex_buffer.get(),
+                                static_cast<uint64_t>(copy.src_offset) * sizeof(RHI_Vertex_PosTexNorTan),
+                                vertex_buffer.get(),
+                                static_cast<uint64_t>(copy.dst_offset) * sizeof(RHI_Vertex_PosTexNorTan),
+                                static_cast<uint64_t>(copy.count) * sizeof(RHI_Vertex_PosTexNorTan)
+                            );
+                        }
+                    }
+                }
+                vertex_history_copies.clear();
+            }
             flush_staged(vertex_writes, vertex_buffer.get(), vertices.committed);
             flush_staged(instance_writes, instance_buffer.get(), instances.committed);
             flush_staged(index_writes, index_buffer.get(), indices.committed);
@@ -1380,6 +1423,7 @@ namespace spartan
         meshlet_micro_index_buffer = nullptr;
         instance_buffer            = nullptr;
         vertex_history.clear();
+        vertex_history_copies.clear();
         history_snapshot.clear();
         history_snapshot_frame.store(UINT64_MAX, memory_order_release);
         first_history_vertex.store(UINT32_MAX, memory_order_release);

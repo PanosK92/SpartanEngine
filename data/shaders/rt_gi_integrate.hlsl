@@ -280,12 +280,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         irradiance = lerp(fallback, irradiance, confidence);
     }
 
-    // 4. probe-invariant short-range stratified RT contact visibility (4 cosine-weighted hemisphere rays, 1.6m radius):
-    //    completely independent of the 16x16 probe grid so moving cars/cameras never trigger tile-boundary popping,
-    //    and uses smooth distance falloff + 4-frame periodic rotation for rock-solid sub-probe contact shadows
+    // 4. probe-invariant short-range stratified RT contact visibility (1.6m radius):
+    //    completely independent of the 16x16 probe grid so moving cars/cameras never trigger tile-boundary popping;
+    //    skip past 35m where a 1.6m contact crease is sub-pixel and smoothly hand off to SSAO fallback
     bool rt_vis_applied = false;
 #ifdef RAY_TRACING_ENABLED
-    if (debug_mode <= 1u)
+    if (debug_mode <= 1u && cam_dist < 30.0f)
     {
         float3 ref_t, ref_b;
         rt_gi_build_basis(guide_n, ref_t, ref_b);
@@ -298,14 +298,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 ray_origin   = pos + guide_n * origin_bias + to_cam * (origin_bias * 0.5f);
 
         static const float k_contact_radius = 1.6f;
+        const uint ray_count = cam_dist < 18.0f ? 2u : 1u;
+        const uint frame_off = ray_count == 2u ? ((buffer_frame.frame & 1u) * 2u) : (buffer_frame.frame & 3u);
         float occ_sum = 0.0f;
 
-        [unroll]
-        for (uint ray_i = 0u; ray_i < 4u; ray_i++)
+        for (uint ray_i = 0u; ray_i < ray_count; ray_i++)
         {
-            // 2x2 stratified cosine-weighted hemisphere (all 4 quadrants sampled every frame across 32-frame R2 cycle)
-            float2 cell_o  = float2(float(ray_i & 1u), float(ray_i >> 1u));
-            float2 xi      = (cell_o + frac(base_u + rt_gi_r2(ray_i + 1u))) * 0.5f;
+            // 2x2 stratified cosine-weighted hemisphere, temporally rotating quadrants across frames
+            uint   strat_i = (ray_i + frame_off) & 3u;
+            float2 cell_o  = float2(float(strat_i & 1u), float(strat_i >> 1u));
+            float2 xi      = (cell_o + frac(base_u + rt_gi_r2(strat_i + 1u))) * 0.5f;
             float  r_disk  = sqrt(saturate(xi.x));
             float  phi     = xi.y * PI2;
             float  cos_t   = sqrt(max(0.0f, 1.0f - xi.x));
@@ -319,9 +321,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             }
         }
 
-        float vis_factor = max(1.0f - (occ_sum * 0.25f) * 0.72f, 0.20f);
-        irradiance      *= vis_factor;
-        rt_vis_applied   = true;
+        float vis_factor  = max(1.0f - (occ_sum * rcp((float)ray_count)) * 0.72f, 0.20f);
+        float dist_fade   = 1.0f - smoothstep(20.0f, 30.0f, cam_dist);
+        float ao_strength = lerp(0.10f, 0.28f, saturate(guide_n.y));
+        float ao_factor   = lerp(1.0f, ao, ao_strength);
+        irradiance       *= lerp(ao_factor, vis_factor, dist_fade);
+        rt_vis_applied    = true;
     }
 #endif
 

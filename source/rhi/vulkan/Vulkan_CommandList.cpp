@@ -2486,12 +2486,14 @@ namespace spartan
         Profiler::m_rhi_pipeline_barriers++;
     }
 
-    void RHI_CommandList::copy_buffer(RHI_Buffer* source, RHI_Buffer* destination, uint64_t size)
+    void RHI_CommandList::copy_buffer(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size)
     {
         SP_ASSERT(source && destination && size > 0);
         render_pass_end();
 
         VkBufferCopy region = {};
+        region.srcOffset    = source_offset;
+        region.dstOffset    = destination_offset;
         region.size         = size;
         vkCmdCopyBuffer(
             static_cast<VkCommandBuffer>(GetRhiResource()),

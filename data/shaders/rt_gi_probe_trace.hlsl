@@ -72,20 +72,28 @@ float4 rt_gi_trace_single_ray(
         float3 cache_bounced = radiance_cache_lookup(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
 
         bool cache_direct_trusted = any(cache_direct > 0.0f) || (light_count == 0u);
-        if (cache_conf >= 0.95f && hit_dist > 15.0f && cache_direct_trusted)
+        if (cache_conf >= 0.75f && hit_dist > 10.0f && cache_direct_trusted)
         {
             float3 hit_diffuse = hit.albedo * (1.0f - hit.metallic);
             radiance           = hit.emission + hit_diffuse * (cache_direct + cache_bounced);
         }
         else
         {
-            radiance = ray_surface_shade_secondary_gi(hit, -dir, tex, mip_count, ray_seed_px, light_count);
-
-            // bootstrap empty off-screen / unseen world radiance cache cells without overwriting converged cells with 1-spp noise
-            // (converged visible cells are continuously updated by the clean 3-pass filtered probes in rt_gi_probe_filter)
-            if (!has_emission && cache_conf < 0.25f && ((probe_index + local_id.x + local_id.y * 8u + buffer_frame.frame) % 8u) == 0u)
+            // Wavefront-coherent 1/8 probe stride avoids per-lane SIMD divergence inside the 8x8 workgroup
+            // while preserving the exact same off-screen radiance-cache bootstrap rate across frames.
+            const bool bootstrap_cache = !has_emission && cache_conf < 0.25f && ((probe_index + buffer_frame.frame) % 8u) == 0u;
+            if (bootstrap_cache)
             {
-                float3 direct_at_hit = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, light_count);
+                float3 hit_diffuse   = hit.albedo * (1.0f - hit.metallic);
+                float3 direct_at_hit = any(hit_diffuse > 0.0f) ? ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, light_count) : 0.0f;
+                float3 open_sky      = ray_sky_ambient(tex, mip_count, hit.normal);
+                float  cache_weight  = saturate(cache_conf * 4.0f);
+                if (cache_weight < 1.0f)
+                {
+                    float sky_vis = cache_conf > 0.05f ? cache_open : ray_trace_sky_visibility(hit.position, hit.normal, hit.normal);
+                    open_sky     *= sky_vis;
+                }
+                radiance = hit.emission + hit_diffuse * (direct_at_hit + lerp(open_sky, cache_bounced, cache_weight));
 
                 float2 xi = float2(rt_gi_hash_float(seed), rt_gi_hash_float(seed));
                 float3 t_vec, b_vec;
@@ -112,6 +120,10 @@ float4 rt_gi_trace_single_ray(
                 }
                 incoming = rt_gi_compress_radiance(max(incoming, 0.0f), 3.0f, 6.0f);
                 radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
+            }
+            else
+            {
+                radiance = ray_surface_shade_secondary_gi(hit, -dir, tex, mip_count, ray_seed_px, light_count);
             }
         }
 
@@ -349,9 +361,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float  origin_bias = max(0.015f, max(cam_dist * 0.004f, rt_lod_shadow_offset(cam_dist) * 1.5f));
     float3 ray_origin  = probe.position + probe.normal * origin_bias + to_cam * (origin_bias * 0.5f);
 
-    // deterministic ray count: 1 stratified ray/cell on locked stationary probes (0.94 temporal lock),
-    // and 2 stratified rays/cell on unlocked moving probes & adaptive probes to halve raw motion variance
-    uint ray_count = exact_lock ? 1u : 2u;
+    // deterministic 1 stratified ray/cell (64 rays/probe; 2x2 complementary tile phasing covers all 4 phases per
+    // 2x2 neighborhood every frame, followed by probe temporal + 3-pass spatial + screen temporal + 3-pass a-trous)
+    uint ray_count = 1u;
 
     // trace stratified sub-rays per cell; track average hit distance for smooth parallax filtering
     float3 rad_accum  = 0.0f;

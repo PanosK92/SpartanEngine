@@ -118,6 +118,10 @@ namespace spartan
 
             for (Entity* entity : World::GetEntitiesWithIcon())
             {
+                if (!entity || !entity->GetActive())
+                {
+                    continue;
+                }
                 const Vector3 pos     = entity->GetPosition();
                 const Vector3 to_icon = pos - pos_camera;
                 const float dist_sq   = to_icon.LengthSquared();
@@ -246,6 +250,10 @@ namespace spartan
 
                 for (Entity* entity : World::GetEntitiesWithIcon())
                 {
+                    if (!entity || !entity->GetActive())
+                    {
+                        continue;
+                    }
                     const Vector3 pos = entity->GetPosition();
                     const Vector3 to_icon = pos - pos_camera;
                     const float dist_sq = to_icon.LengthSquared();

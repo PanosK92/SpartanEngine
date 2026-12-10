@@ -334,6 +334,10 @@ namespace ImGui::TransformGizmo
 
         for (spartan::Entity* other : spartan::World::GetEntitiesWithRender())
         {
+            if (!other || !other->GetActive())
+            {
+                continue;
+            }
             bool is_selected = false;
             for (spartan::Entity* sel : selected_entities)
             {

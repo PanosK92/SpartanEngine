@@ -286,6 +286,7 @@ namespace spartan
         // Called after world entities and resources have been released.
         void ResetWorldGeometry();
         void ResetSceneChanges();
+        void InvalidateMaterialList();
         bool HaveMaterialsChangedThisFrame();
         bool HaveLightsChanged();
         bool HavePathTracingLightsChanged();

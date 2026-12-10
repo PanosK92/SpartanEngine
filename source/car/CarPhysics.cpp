@@ -327,6 +327,52 @@ namespace spartan
 
         if (is_playing)
         {
+            // Pause full multibody simulation on unoccupied, unspectated parked cars far from the camera
+            // (well inside the 120 m static collision radius so they freeze cleanly on their floor and
+            // never keep 150+ rigid bodies and 240+ TGS constraints solving at 200 Hz kilometres away).
+            if (VehicleState().vehicle_sim_mode == VehicleSimMode::Full)
+            {
+                const bool idle_parked = VehicleState().car &&
+                    !VehicleState().car->IsOccupied() &&
+                    !VehicleState().car->IsSpectated() &&
+                    !VehicleState().car->IsExternallyControlled() &&
+                    !GetVehicleSimulation()->dyno.mounted;
+                Camera* camera = World::GetCamera();
+                if (idle_parked && camera)
+                {
+                    Vector3 delta = GetEntity()->GetPosition() - camera->GetEntity()->GetPosition();
+                    delta.y = 0.0f;
+                    const float dist_sq = delta.LengthSquared();
+                    if (!VehicleState().vehicle_distance_paused && dist_sq > 70.0f * 70.0f)
+                    {
+                        lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
+                        GetVehicleSimulation()->set_simulation_enabled(false);
+                        VehicleState().vehicle_distance_paused = true;
+                    }
+                    else if (VehicleState().vehicle_distance_paused && dist_sq < 55.0f * 55.0f)
+                    {
+                        lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
+                        GetVehicleSimulation()->set_simulation_enabled(true);
+                        VehicleState().vehicle_distance_paused = false;
+                    }
+                }
+                else if (VehicleState().vehicle_distance_paused)
+                {
+                    lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
+                    GetVehicleSimulation()->set_simulation_enabled(true);
+                    VehicleState().vehicle_distance_paused = false;
+                }
+
+                if (VehicleState().vehicle_distance_paused)
+                {
+                    if (VehicleState().car)
+                    {
+                        VehicleState().car->Tick();
+                    }
+                    return;
+                }
+            }
+
             // driven from PhysicsWorld's substep callback so forces stay in lockstep with the integration, otherwise the chassis wobbles
 
             // get the raw physx pose, this is the same pose used by the wheel debug shapes
@@ -359,6 +405,12 @@ namespace spartan
         }
         else
         {
+            if (VehicleState().vehicle_distance_paused)
+            {
+                lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
+                GetVehicleSimulation()->set_simulation_enabled(true);
+                VehicleState().vehicle_distance_paused = false;
+            }
             for (int i = 0; i < 4; ++i)
                 if (VehicleState().tire_visuals[i]) UpdateTireDeformation(i, false);
 
@@ -383,7 +435,7 @@ namespace spartan
 
     void CarPhysics::TickVehicleSubstep(float dt)
     {
-        if (!VehicleState().vehicle_simulation_active || !GetVehicleSimulation() || !GetVehicleSimulation()->get_body())
+        if (!VehicleState().vehicle_simulation_active || VehicleState().vehicle_distance_paused || !GetVehicleSimulation() || !GetVehicleSimulation()->get_body())
         {
             return;
         }
@@ -553,24 +605,27 @@ namespace spartan
             const Vector3 offset = position - VehicleState().vehicle_road_position;
             position.y = VehicleState().vehicle_road_position.y - (normal.x * offset.x + normal.z * offset.z) / std::max(normal.y, 0.1f) + ride_height;
             // Overlapping graded approaches can sit slightly above the route's
-            // centre line. Support the whole chassis, not just its midpoint, so
-            // its bumper clears the next deck before reaching the seam.
+            // centre line. Probe front corners and rear centre so the bumper clears
+            // the next deck without 9 static raycasts per substep per traffic car.
             Vector3 planar_heading(heading.x, 0.0f, heading.z);
             planar_heading.Normalize();
             const float route_ride_y = position.y;
             const Vector3 across(planar_heading.z, 0.0f, -planar_heading.x);
-            for (float along : {-1.0f, 0.0f, 1.0f})
+            const float probe_half_length = wheelbase * 0.5f + 1.5f;
+            const float probe_half_width  = std::max(spec.width * 0.5f, 1.1f);
+            const Vector3 probe_offsets[3] =
             {
-                for (float side : {-1.0f, 0.0f, 1.0f})
+                planar_heading * probe_half_length + across * probe_half_width,
+                planar_heading * probe_half_length - across * probe_half_width,
+                -planar_heading * probe_half_length
+            };
+            for (const Vector3& probe_offset : probe_offsets)
+            {
+                Vector3 support;
+                if (PhysicsWorld::RaycastStatic(position + probe_offset + Vector3::Up, Vector3::Down, 3.0f, support))
                 {
-                    const Vector3 probe_offset = planar_heading * (along * (wheelbase * 0.5f + 1.5f))
-                        + across * (side * std::max(spec.width * 0.5f, 1.1f));
-                    Vector3 support;
-                    if (PhysicsWorld::RaycastStatic(position + probe_offset + Vector3::Up, Vector3::Down, 3.0f, support))
-                    {
-                        const float support_y = support.y + (normal.x * probe_offset.x + normal.z * probe_offset.z) / std::max(normal.y, 0.1f) + ride_height;
-                        if (support_y - position.y < 0.75f) position.y = std::max(position.y, support_y);
-                    }
+                    const float support_y = support.y + (normal.x * probe_offset.x + normal.z * probe_offset.z) / std::max(normal.y, 0.1f) + ride_height;
+                    if (support_y - position.y < 0.75f) position.y = std::max(position.y, support_y);
                 }
             }
             // Allow the collision hull a little suspension travel over a raised
@@ -2743,7 +2798,10 @@ namespace spartan
         PxScene* scene     = static_cast<PxScene*>(PhysicsWorld::GetScene());
 
         EnsureVehicleSimulation();
-        PhysicsWorld::RebaseOrigin(GetEntity()->GetPosition());
+        if (VehicleState().vehicle_sim_mode == VehicleSimMode::Full)
+        {
+            PhysicsWorld::RebaseOrigin(GetEntity()->GetPosition());
+        }
         car::setup_params params;
         params.physics = physics;
         params.scene   = scene;
@@ -2819,7 +2877,10 @@ namespace spartan
         PxRigidDynamic* vehicle_body = VehicleState().vehicle_simulation ? VehicleState().vehicle_simulation->get_body() : nullptr;
         if (physics.GetBodyType() == BodyType::Custom && vehicle_body)
         {
-            PhysicsWorld::RebaseOrigin(position);
+            if (VehicleState().vehicle_sim_mode == VehicleSimMode::Full)
+            {
+                PhysicsWorld::RebaseOrigin(position);
+            }
             PxTransform pose = to_px_transform(position, rotation);
             VehicleState().vehicle_simulation->record_reset();
             vehicle_body->setGlobalPose(pose);

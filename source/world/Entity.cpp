@@ -777,24 +777,51 @@ namespace spartan
         const bool active = m_is_active.load() && (!m_parent || m_parent->GetActive());
         if (m_effective_active.exchange(active) == active) return;
         if (m_pretick_gate) m_pretick_gate->active = active;
-        if (Render* render = GetComponent<Render>()) render->SetEntityActive(active);
+        if (Render* render = GetComponent<Render>())
+        {
+            render->SetEntityActive(active);
+            if (active) World::NotifyRenderBoundsChanged(render);
+        }
         if (Physics* physics = GetComponent<Physics>()) physics->SetEntityActive(active);
         if (active) m_last_transform_time_sec = Timer::GetTimeSec();
-        World::InvalidateEntityViews();
-        if (!HasChildren()) return;
-        const auto traversal = GetHierarchyTraversal();
-        for (Entity* entity : traversal->descendants)
+        auto needs_view_resolve = [](Entity* e) -> bool
         {
-            const bool child_active = entity->m_is_active.load() && (!entity->m_parent || entity->m_parent->GetActive());
-            if (entity->m_pretick_gate) entity->m_pretick_gate->active = child_active;
-            if (Render* render = entity->GetComponent<Render>()) render->SetEntityActive(child_active);
-            const bool child_changed = entity->m_effective_active.exchange(child_active) != child_active;
-            if (child_changed)
+            if (e->GetComponent<Camera>() || e->GetComponent<AudioSource>())
             {
-                if (Physics* physics = entity->GetComponent<Physics>()) physics->SetEntityActive(child_active);
+                return true;
             }
-            if (child_changed && child_active)
-                entity->m_last_transform_time_sec = Timer::GetTimeSec();
+            if (Light* light = e->GetComponent<Light>())
+            {
+                return light->GetLightType() == LightType::Directional;
+            }
+            return false;
+        };
+        bool invalidate_views = needs_view_resolve(this);
+        if (HasChildren())
+        {
+            const auto traversal = GetHierarchyTraversal();
+            for (Entity* entity : traversal->descendants)
+            {
+                const bool child_active = entity->m_is_active.load() && (!entity->m_parent || entity->m_parent->GetActive());
+                if (entity->m_pretick_gate) entity->m_pretick_gate->active = child_active;
+                if (Render* render = entity->GetComponent<Render>())
+                {
+                    render->SetEntityActive(child_active);
+                    if (child_active) World::NotifyRenderBoundsChanged(render);
+                }
+                const bool child_changed = entity->m_effective_active.exchange(child_active) != child_active;
+                if (child_changed)
+                {
+                    if (Physics* physics = entity->GetComponent<Physics>()) physics->SetEntityActive(child_active);
+                    if (!invalidate_views && needs_view_resolve(entity)) invalidate_views = true;
+                }
+                if (child_changed && child_active)
+                    entity->m_last_transform_time_sec = Timer::GetTimeSec();
+            }
+        }
+        if (invalidate_views)
+        {
+            World::InvalidateNonRenderEntityViews();
         }
     }
 
@@ -815,7 +842,14 @@ namespace spartan
         if (!m_components[index]) return;
         m_components[index].reset();
         m_component_mask &= ~(uint64_t(1) << index);
-        World::InvalidateEntityViews();
+        if (type == ComponentType::Render)
+        {
+            World::InvalidateEntityViews();
+        }
+        else
+        {
+            World::InvalidateNonRenderEntityViews();
+        }
         RefreshPreTickGate();
     }
 
