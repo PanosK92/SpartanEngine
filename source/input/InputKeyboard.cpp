@@ -99,22 +99,26 @@ namespace spartan
         // mirror VK_F1..VK_F15 directly while our process owns the foreground window
         if (!Engine::IsHeadless())
         {
+            static bool was_foreground = false;
             unsigned long foreground_pid = 0;
             if (void* foreground = GetForegroundWindow())
             {
                 GetWindowThreadProcessId(foreground, &foreground_pid);
             }
-            if (foreground_pid == GetCurrentProcessId())
+            const bool is_foreground = foreground_pid == GetCurrentProcessId();
+            constexpr int vk_f1 = 0x70;
+            for (uint32_t i = 0; i < 15; i++)
             {
-                constexpr int vk_f1 = 0x70;
-                for (uint32_t i = 0; i < 15; i++)
+                const short state = GetAsyncKeyState(vk_f1 + static_cast<int>(i));
+                if (is_foreground)
                 {
-                    if ((GetAsyncKeyState(vk_f1 + static_cast<int>(i)) & 0x8000) != 0)
+                    if ((state & 0x8000) != 0 || (was_foreground && (state & 0x0001) != 0))
                     {
                         m_keys[i] = true;
                     }
                 }
             }
+            was_foreground = is_foreground;
         }
         #endif
     }

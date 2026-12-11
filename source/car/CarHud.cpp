@@ -968,6 +968,7 @@ namespace spartan::car_hud
         // read only panels ring the car and let every click through to the viewport
         // NoBringToFrontOnFocus would create this window behind the editor dockspace, NoInputs already keeps it from taking focus
         // the window spans the whole view, NoBackground keeps it from being one big glass pane so only the cards frost what is behind them
+        ImGui::SetNextWindowViewport(main_viewport->ID);
         ImGui::SetNextWindowPos(region_pos, ImGuiCond_Always);
         ImGui::SetNextWindowSize(region_size, ImGuiCond_Always);
         if (ImGui::Begin("##telemetry_hud_panels", nullptr, base_flags | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground))
@@ -1013,6 +1014,7 @@ namespace spartan::car_hud
 
         // the top strip is the only part that takes the mouse
         const float controls_h = telemetry::strip_h + (setup_open ? strip_pad + gap + telemetry::setup_h : 0.0f);
+        ImGui::SetNextWindowViewport(main_viewport->ID);
         ImGui::SetNextWindowPos(ImVec2(region_pos.x + (strip_x - strip_pad) * scale, region_pos.y + (strip_y - strip_pad) * scale), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2((telemetry::strip_w + strip_pad * 2) * scale, (controls_h + strip_pad * 2) * scale), ImGuiCond_Always);
         if (ImGui::Begin("##telemetry_hud_controls", nullptr, base_flags))
@@ -1151,6 +1153,7 @@ namespace spartan::car_hud
             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse;
 
         Car* chosen = nullptr;
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
         ImGui::SetNextWindowPos(ImVec2(region_pos.x + panel_x * scale, region_pos.y + panel_y * scale), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(panel_w * scale, panel_h * scale), ImGuiCond_Always);
         if (ImGui::Begin("##car_picker", nullptr, flags))
@@ -1319,8 +1322,8 @@ namespace spartan::car_hud
         const size_t max_rows  = std::min<size_t>(entrants.size(), 8u);
         const float panel_h    = collapsed ? header_h : (header_h + diff_h + col_h + row_h * static_cast<float>(max_rows) + 10.0f);
         const bool telem_open  = viewed && viewed->GetShowTelemetry();
-        const float panel_x    = telem_open ? (width - panel_w) * 0.5f : margin;
-        const float panel_y    = telem_open ? (height - panel_h - 16.0f) : 8.0f;
+        const float panel_x    = margin;
+        const float panel_y    = telem_open ? (height - panel_h - 24.0f) : 8.0f;
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -1335,6 +1338,7 @@ namespace spartan::car_hud
             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse;
 
         Car* chosen = nullptr;
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
         ImGui::SetNextWindowPos(ImVec2(region_pos.x + panel_x * scale, region_pos.y + panel_y * scale), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(panel_w * scale, panel_h * scale), ImGuiCond_Always);
         if (ImGui::Begin("##race_hud", nullptr, flags))
