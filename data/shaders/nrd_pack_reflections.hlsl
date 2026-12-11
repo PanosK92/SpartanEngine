@@ -253,18 +253,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float2 curr_uv_static = render_uv_to_screen_uv(uv) - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f);
         float2 mv_static      = prev_uv_static - curr_uv_static;
         float  static_px      = length(mv_static * float2(active_resolution));
-        float  surf_px        = length(mv * float2(active_resolution));
         float  dyn_px         = length((mv - mv_static) * float2(active_resolution));
 
-        // Only mark truly camera-attached reflectors (e.g. driving cars in chase/anchor cam where the
-        // world moves across the screen while the car stays near the camera), not rotating objects in a still view.
-        if (static_px > 1.5f && dyn_px > 1.2f && surf_px < static_px * 0.75f)
+        // Note: NRD's cameraAttachedReflectionMaterialID is ONLY for reflections OF camera-attached objects,
+        // NOT camera-attached reflectors (like a driving car reflecting the static world). Keep material_id = 0
+        // on moving cars so REBLUR uses virtual-image hit-distance motion tracking instead of smearing reflections.
+        // Only apply the tangent-plane mirror invariance override for truly stationary-camera turntables (static_px < 0.25),
+        // never on moving cars whose horizontal roofs/hoods translate inside their tangent plane.
+        if (static_px < 0.25f && dyn_px > 0.25f)
         {
-            material_id = 1.0f;
-        }
-        else if (dyn_px > 0.25f)
-        {
-            // A flat reflector moving purely inside its own tangent plane (e.g. a rotating turntable disc)
+            // A flat reflector spinning purely inside its own tangent plane (e.g. a rotating showroom turntable disc)
             // leaves the mirror plane invariant: static environment reflections do not drag with the spin.
             float2 prev_uv_surf  = curr_uv_static + mv;
             float2 prev_ndc      = uv_to_ndc(prev_uv_surf);

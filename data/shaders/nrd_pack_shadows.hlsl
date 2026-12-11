@@ -61,9 +61,18 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (!is_local)
     {
         float3 normal_ws = get_normal(uv);
-        float2 velocity_ndc = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).xy;
-        float2 mv = velocity_ndc * float2(-0.5f, 0.5f);
-        tex_uav[thread_id.xy]  = float4(mv, 0.0f, 0.0f);
+        float4 velocity  = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
+        float2 mv        = velocity.xy * float2(-0.5f, 0.5f);
+        // NRD reconstructs previous view depth as view_z + mv.z; supply true object depth motion so moving cars keep SIGMA history
+        float3 position_ws           = get_position(depth, render_uv_to_screen_uv(uv));
+        float  previous_view_z_static = abs(mul(float4(position_ws, 1.0f), buffer_frame.view_previous).z);
+        float  previous_view_z        = abs(velocity.w);
+        if (!isfinite(previous_view_z) || previous_view_z <= 0.0f || previous_view_z >= FLT_MAX_16U)
+        {
+            previous_view_z = previous_view_z_static;
+        }
+        float depth_motion     = previous_view_z - view_z;
+        tex_uav[thread_id.xy]  = float4(mv, depth_motion, 0.0f);
         tex_uav2[thread_id.xy] = NRD_FrontEnd_PackNormalAndRoughness(normal_ws, 1.0f, 0.0f);
         tex_uav3[thread_id.xy] = float4(view_z, 0.0f, 0.0f, 0.0f);
     }

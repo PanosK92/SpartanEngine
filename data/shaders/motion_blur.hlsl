@@ -24,7 +24,7 @@ static const float SHUTTER_CENTER_SCALE     = 0.5f;
 static const float NEIGHBORHOOD_RADIUS_PIXELS = 16.0f;
 
 // spinning objects, any whose pose turned this frame (see Renderer::UpdateFrameCb_RadialBlurHubs)
-static const int   SPIN_MAX_TAPS        = 8;         // along the swept arc, jittered for smooth rims at lower cost
+static const int   SPIN_MAX_TAPS        = 32;        // dense arc sampling prevents spoke aliasing and static blue-noise speckle on spinning wheels
 static const float SPIN_MAX_HALF_ANGLE  = 0.785398f; // past 45 degrees each way a streak reads the same
 static const float SPIN_RIM_FRACTION    = 0.8f;      // of the radius, where open spokes give way to solid tire
 static const float SPIN_TIRE_FADE       = 0.12f;     // width of that transition, fraction of the rim radius
@@ -669,7 +669,7 @@ float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spin
     float t_closest;
     float slack = max(orbit - axle_approach(s, normalize(w.ray), t_closest), 0.0f);
 
-    int   taps       = clamp((int)ceil(length_px), 8, SPIN_MAX_TAPS);
+    int   taps       = clamp((int)ceil(length_px * 1.5f), 16, SPIN_MAX_TAPS);
     float tap_step   = rcp((float)taps);
     float spacing_sq = max(4.0f * length_px * length_px * tap_step * tap_step, 1.0f);
 
@@ -680,7 +680,7 @@ float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spin
     backdrop deeper       = (backdrop)0; // spinner surfaces further back, the brake disc behind the spokes
     for (int i = 0; i < taps; ++i)
     {
-        float  t        = lerp(-1.0f, 1.0f, ((float)i + noise) * tap_step);
+        float  t        = lerp(-1.0f, 1.0f, ((float)i + 0.25f + 0.5f * noise) * tap_step);
         float3 position = sweep_point(w, t);
         float  view_depth;
         float2 tap_uv   = screen_point(position, view_depth);

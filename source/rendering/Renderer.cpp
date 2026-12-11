@@ -1970,6 +1970,16 @@ namespace spartan
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
             }
         }
+
+        if (render_world && can_render && !IsSecondaryViewActive())
+        {
+            // Commit transform history synchronously on the main thread once PrepareFrame has consumed every entity's
+            // previous matrix (UpdateDrawCalls, UpdateFrameCb_RadialBlurHubs), before ExecuteFrame runs on the render
+            // thread and overlaps with Frame N+1's World::Tick(). Committing inside Pass_GBuffer on the render thread
+            // races World::Tick(N+1), leaving moved entities on the prior epoch so GetMatrixPrevious() returns m_matrix
+            // (zeroing object velocity in tex_velocity, breaking NRD/TAA reprojection, and dropping wheel motion blur).
+            Entity::CommitTransformHistory();
+        }
     }
 
     void Renderer::BeginRenderThreadHandoff()

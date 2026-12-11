@@ -149,9 +149,9 @@ namespace spartan
 
             settings.motionVectorScale[0] = 1.0f;
             settings.motionVectorScale[1] = 1.0f;
-            // ReSTIR GI and RT reflections both supply previous-minus-current view depth as well as UV motion.
-            // Shadows still rely on NRD's camera-only Z fallback.
-            settings.motionVectorScale[2] = (preset == Nrd_Preset::Gi || preset == Nrd_Preset::Reflections) ? 1.0f : 0.0f;
+            // ReSTIR GI, RT reflections, and RT shadows all supply previous-minus-current view depth as well as UV motion
+            // so moving objects (e.g. cars) never lose SIGMA/REBLUR history along view Z.
+            settings.motionVectorScale[2] = (preset == Nrd_Preset::Gi || preset == Nrd_Preset::Reflections || preset == Nrd_Preset::Shadows) ? 1.0f : 0.0f;
 
             // NRD wants the sample offset in pixels, opposite to the projected geometry displacement.
             // Convert NDC to the denoising grid, including reduced-resolution denoisers.
@@ -286,31 +286,32 @@ namespace spartan
             settings.hitDistanceParameters.A            = 3.0f;
             settings.hitDistanceParameters.B            = 0.1f;
             settings.hitDistanceParameters.C            = 20.0f;
-            settings.antilagSettings.luminanceSigmaScale  = 3.5f;
-            settings.antilagSettings.luminanceSensitivity = 3.5f;
-            // Let near-mirror lobes (nrd roughness < 0.08, e.g. clearcoat/glass/turntable) shed moving-reflection
-            // ghosting quickly while keeping rough/brushed surfaces at full accumulation for rock-solid stability.
-            settings.responsiveAccumulationSettings.roughnessThreshold     = 0.08f;
-            settings.responsiveAccumulationSettings.minAccumulatedFrameNum = 3u;
-            // the shaders trace the pixel where (x ^ y ^ frame) is even (BLACK); in NRD, checkerboardMode defines
-            // the diffuse orientation and specular always uses the opposite cell, so specular-only REBLUR needs WHITE
-            settings.checkerboardMode                           = checkerboard ? nrd::CheckerboardMode::WHITE : nrd::CheckerboardMode::OFF;
-            settings.specularPrepassBlurRadius                  = 24.0f;
-            settings.usePrepassOnlyForSpecularMotionEstimation  = true;
-            settings.maxAccumulatedFrameNum                     = get_accumulated_frame_num(1.5f, nrd::REBLUR_MAX_HISTORY_FRAME_NUM, delta_time);
+            settings.antilagSettings.luminanceSigmaScale  = 2.5f;
+            settings.antilagSettings.luminanceSensitivity = 2.5f;
+            // Only true near-mirror surfaces (roughness < 0.02, e.g. animated water) shorten history; clearcoat car paint
+            // (~0.03-0.06) needs enough frames under 2x1 checkerboard to avoid starving into 1-2 sample flicker.
+            settings.responsiveAccumulationSettings.roughnessThreshold     = 0.02f;
+            settings.responsiveAccumulationSettings.minAccumulatedFrameNum = checkerboard ? 6u : 4u;
+            // the shaders trace the pixel where (x ^ y ^ frame) is even (BLACK); NRD only inverts specular
+            // orientation for DIFFUSE_SPECULAR, whereas specular-only REBLUR_SPECULAR uses checkerboardMode directly
+            settings.checkerboardMode                           = checkerboard ? nrd::CheckerboardMode::BLACK : nrd::CheckerboardMode::OFF;
+            settings.specularPrepassBlurRadius                  = checkerboard ? 24.0f : 16.0f;
+            // Under checkerboard, the specular pre-pass performs checkerboard spatial reconstruction on the radiance signal itself.
+            settings.usePrepassOnlyForSpecularMotionEstimation  = false;
+            settings.maxAccumulatedFrameNum                     = get_accumulated_frame_num(nrd::REBLUR_DEFAULT_ACCUMULATION_TIME, nrd::REBLUR_MAX_HISTORY_FRAME_NUM, delta_time);
             // Keep fast history 5-6x shorter than main history at all frame rates (values >= maxAccumulatedFrameNum disable it in NRD).
             const uint32_t fast_cap                             = (std::max)(4u, settings.maxAccumulatedFrameNum / 5u);
-            settings.maxFastAccumulatedFrameNum                 = (std::min)(fast_cap, (std::max)(6u, get_accumulated_frame_num(0.15f, fast_cap, delta_time)));
+            settings.maxFastAccumulatedFrameNum                 = (std::min)(fast_cap, (std::max)(4u, get_accumulated_frame_num(0.10f, fast_cap, delta_time)));
             settings.maxStabilizedFrameNum                      = nrd::REBLUR_MAX_HISTORY_FRAME_NUM;
             settings.historyFixFrameNum                         = (std::min)(3u, settings.maxFastAccumulatedFrameNum > 0u ? settings.maxFastAccumulatedFrameNum - 1u : 0u);
-            settings.fastHistoryClampingSigmaScale              = 2.5f;
+            settings.fastHistoryClampingSigmaScale              = 1.8f;
             settings.minHitDistanceWeight                       = 0.1f;
             settings.minBlurRadius                              = 1.0f;
             settings.maxBlurRadius                              = 24.0f;
             settings.lobeAngleFraction                          = 0.5f;
             settings.roughnessFraction                          = 0.15f;
             settings.planeDistanceSensitivity                   = 0.05f;
-            settings.fireflySuppressorMinRelativeScale          = 1.15f;
+            settings.fireflySuppressorMinRelativeScale          = 1.35f;
             settings.hitDistanceReconstructionMode              = nrd::HitDistanceReconstructionMode::OFF;
             settings.enableAntiFirefly                          = true;
         }
@@ -323,8 +324,9 @@ namespace spartan
             settings.lightDirection[1]        = is_local ? 0.0f : light_direction[1];
             settings.lightDirection[2]        = is_local ? 0.0f : light_direction[2];
             settings.planeDistanceSensitivity = is_local ? 0.04f : 0.02f;
-            // Stabilize across the full 4-frame checkerboard cycle on both sun and local lights so shadow edges do not shimmer.
-            settings.maxStabilizedFrameNum    = get_accumulated_frame_num(nrd::SIGMA_DEFAULT_ACCUMULATION_TIME, nrd::SIGMA_MAX_HISTORY_FRAME_NUM, delta_time);
+            // With inline shadow-edge refinement in ray_traced_shadows_fill, every boundary pixel is full-rate
+            // every frame, so keep SIGMA temporal history short (2 frames max) to prevent moving-shadow & tree-leaf smearing.
+            settings.maxStabilizedFrameNum    = get_accumulated_frame_num(0.025f, 2u, delta_time);
         }
     }
 }

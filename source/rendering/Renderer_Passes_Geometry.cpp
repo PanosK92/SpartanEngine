@@ -2712,13 +2712,6 @@ namespace spartan
                 RHI_CommandList::Blit(tex_depth, tex_depth_output, false, Renderer::GetResolutionScale());
             }
         }
-
-        if (!is_transparent_pass && !IsSecondaryViewActive())
-        {
-            SP_PROFILE_CPU_START("gbuffer_transform_history");
-            Entity::CommitTransformHistory();
-            SP_PROFILE_CPU_END();
-        }
     }
 
     bool Renderer::HasActiveGpuScatter()

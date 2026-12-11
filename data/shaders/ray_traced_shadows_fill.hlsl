@@ -13,43 +13,167 @@ Commercial use requires written permission and negotiated payment terms.
 // both use the shadow_mask_pack layout, the visibility channels (r, b, a) are linear and get averaged, the blocker
 // distance (g) is not, it's taken from one neighbour
 
-//= INCLUDES =========
+//= INCLUDES ================
 #include "common.hlsl"
-//====================
+#include "rt_visibility.hlsl"
+//===========================
 
-static const float fill_depth_edge      = 0.1f;  // relative depth spread of the four neighbours that counts as an edge
-static const float fill_normal_power    = 8.0f;  // sharpness of the normal weight
-static const float fill_weight_epsilon  = 1e-4f;
+static const float fill_depth_edge       = 0.05f;   // relative depth spread of the four neighbours that counts as an edge
+static const float fill_normal_power     = 8.0f;    // sharpness of the normal weight
+static const float fill_weight_epsilon   = 1e-4f;
+static const float fill_sun_radius       = 0.00465f;
+static const float fill_shadow_ray_max   = 200.0f;
 
-// Reconstruct both inputs from this trace. SIGMA reprojects its own history
-// after packing and overwrites these textures with the filtered result.
-float4 fill_signal(float4 samples[4], float4 weights)
+float3 fill_sample_sun_direction(float3 light_dir, float2 disk_sample, float penumbra_angle)
 {
-    float3 visibility   = 0.0f;
-    float best_weight   = -1.0f;
-    float best_blocked  = -1.0f;
-    float4 best         = samples[0];
-    float4 best_blocker = samples[0];
-    [unroll]
-    for (uint i = 0; i < 4; i++)
-    {
-        visibility += samples[i].rba * weights[i];
-        if (weights[i] > best_weight)
-        {
-            best_weight = weights[i];
-            best        = samples[i];
-        }
+    float3 up        = abs(light_dir.y) < 0.999f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    float3 tangent   = normalize(cross(up, light_dir));
+    float3 bitangent = cross(light_dir, tangent);
+    float2 offset    = disk_sample * penumbra_angle;
+    return normalize(light_dir + tangent * offset.x + bitangent * offset.y);
+}
 
-        if (samples[i].g > 0.0f && weights[i] > best_blocked)
+float2 fill_trace_fast_opaque_shadow(float3 origin, float3 direction, float t_max)
+{
+    RayDesc ray;
+    ray.Origin    = origin;
+    ray.Direction = direction;
+    ray.TMin      = 0.001f;
+    ray.TMax      = max(t_max, 0.001f);
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
+    query.Proceed();
+    if (query.CommittedStatus() != COMMITTED_NOTHING)
+    {
+        return float2(0.0f, query.CommittedRayT());
+    }
+    return float2(1.0f, 0.0f);
+}
+
+// Inline exact sun shadow ray for the ~1-2% boundary/silhouette pixels where the 4 checkerboard neighbours disagree
+float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_ws)
+{
+    LightParameters sun = light_parameters[0];
+    bool sun_casts      = (sun.flags & (1u << 0)) != 0u && (sun.flags & (1u << 3)) != 0u && sun.intensity > 0.0f;
+    if (!sun_casts)
+    {
+        return shadow_mask_pack(1.0f, 0.0f);
+    }
+
+    MaterialParameters material = material_parameters[get_material_index(uv)];
+    bool has_scattering = material.subsurface_scattering > 0.0f;
+    bool thin_foliage   = has_scattering && ((material.flags & (1u << 11)) != 0u);
+    float3 light_dir    = normalize(-sun.direction);
+    if (dot(normal_ws, light_dir) <= 0.0f && !has_scattering)
+    {
+        return shadow_mask_pack(0.0f, 0.0f);
+    }
+
+    float3 to_camera      = get_camera_position() - pos_ws;
+    float camera_distance = length(to_camera);
+    float base_offset     = 0.01f + camera_distance * 0.0001f;
+    float3 offset_normal  = get_geometric_normal(uv);
+    if (dot(offset_normal, offset_normal) == 0.0f)
+    {
+        offset_normal = normal_ws;
+    }
+    if (dot(offset_normal, to_camera) < 0.0f)
+    {
+        offset_normal = -offset_normal;
+    }
+
+    float2 bn        = noise_blue2(float2(pixel), false);
+    float sample_idx = float(buffer_frame.frame);
+    float r          = sqrt(frac(bn.x + sample_idx * 0.7548776662f));
+    float theta      = frac(bn.y + sample_idx * 0.5698402910f) * PI2;
+    float2 disk      = float2(cos(theta), sin(theta)) * r;
+    float3 sample_dir = fill_sample_sun_direction(light_dir, disk, fill_sun_radius);
+    float normal_sign = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
+    float sample_off  = max(base_offset, rt_lod_shadow_offset(camera_distance));
+    float3 origin     = pos_ws + offset_normal * (sample_off * normal_sign);
+
+    float2 vis;
+    if (camera_distance > 35.0f)
+    {
+        vis = fill_trace_fast_opaque_shadow(origin, sample_dir, fill_shadow_ray_max);
+    }
+    else if (thin_foliage)
+    {
+        vis = rt_trace_canopy_transmission(origin, sample_dir, fill_shadow_ray_max);
+    }
+    else
+    {
+        float hit_d = rt_trace_foliage_shadow(origin, sample_dir, fill_shadow_ray_max);
+        vis         = hit_d >= 0.0f ? float2(0.0f, hit_d) : float2(1.0f, 0.0f);
+    }
+
+    float3 transmission = vis.x.xxx;
+    float blocker       = vis.x < 0.99f ? vis.y : 0.0f;
+    if (vis.x > 0.0f && camera_distance < 12.0f)
+    {
+        RtTransmittance glass = rt_trace_transmittance(origin, sample_dir, min(fill_shadow_ray_max, 12.0f));
+        transmission          = vis.x * glass.color;
+        if (glass.distance > 0.0f)
         {
-            best_blocked = weights[i];
-            best_blocker = samples[i];
+            blocker = glass.distance;
         }
     }
 
-    float4 result = best_blocked >= 0.0f ? best_blocker : best;
-    result.rba    = visibility;
-    return result;
+    return shadow_mask_pack(transmission, blocker);
+}
+
+// Reconstruct a clean binary hit/miss (or true translucent glass) signal for NRD SIGMA.
+// Mixing lit and opaque-blocked neighbours into intermediate visibility values with a non-zero blocker
+// distance makes nrd_pack_shadows misclassify shadow borders as translucent glass and dilate every edge
+// by 1-2 px in a 4-frame rotating staircase.
+float4 fill_signal(float4 samples[4], float4 weights, float tie_threshold)
+{
+    float  lit_weight         = 0.0f;
+    float  blocked_weight     = 0.0f;
+    float  best_blocked_w     = -1.0f;
+    float4 best_blocked       = shadow_mask_pack(0.0f, 0.0f);
+    float3 glass_vis_sum      = 0.0f;
+    float  glass_weight_sum   = 0.0f;
+
+    [unroll]
+    for (uint i = 0; i < 4; i++)
+    {
+        float3 vis     = shadow_mask_unpack(samples[i]);
+        float  max_vis = max(vis.r, max(vis.g, vis.b));
+        bool   is_lit  = all(vis >= 0.99f) || (samples[i].g <= 0.0f && max_vis > 0.5f);
+        if (is_lit)
+        {
+            lit_weight += weights[i];
+        }
+        else
+        {
+            blocked_weight += weights[i];
+            if (weights[i] > best_blocked_w)
+            {
+                best_blocked_w = weights[i];
+                best_blocked   = samples[i];
+            }
+            if (max_vis > 0.02f)
+            {
+                glass_vis_sum    += vis * weights[i];
+                glass_weight_sum += weights[i];
+            }
+        }
+    }
+
+    // Blue-noise tie-break around 0.5 prevents directional 1-px shadow bias across the 4-frame phase cycle
+    float total_w = lit_weight + blocked_weight;
+    if (total_w <= fill_weight_epsilon || lit_weight >= total_w * tie_threshold)
+    {
+        return shadow_mask_pack(1.0f, 0.0f);
+    }
+
+    if (glass_weight_sum > blocked_weight * 0.5f)
+    {
+        return shadow_mask_pack(glass_vis_sum / max(glass_weight_sum, fill_weight_epsilon), best_blocked.g);
+    }
+
+    return shadow_mask_pack(0.0f, best_blocked.g);
 }
 
 [numthreads(8, 8, 1)]
@@ -87,6 +211,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     float3 normal = get_normal(pixel);
+    float2 uv     = (float2(pixel) + 0.5f) / float2(resolution);
+    float3 pos_ws = get_position(tex_depth[pixel].r, render_uv_to_screen_uv(uv));
+    float  plane_scale = max(depth * 0.015f, 0.02f);
 
     // Read only traced texels. Clamp on the sample lattice so odd dimensions
     // and screen edges never read values another fill thread is writing.
@@ -97,30 +224,35 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     uint2  neighbours[4];
     float4 depths;
     float4 normal_weights;
+    float4 plane_weights;
     [unroll]
     for (uint i = 0; i < 4; i++)
     {
-        int2 neighbour = int2((i & 1u) ? upper.x : lower.x, (i & 2u) ? upper.y : lower.y);
+        int2 neighbour    = int2((i & 1u) ? upper.x : lower.x, (i & 2u) ? upper.y : lower.y);
         neighbours[i]     = uint2(clamp(neighbour, first, last));
-        depths[i]         = get_linear_depth(neighbours[i]);
-        normal_weights[i] = pow(saturate(dot(normal, get_normal(neighbours[i]))), fill_normal_power);
+        float d_raw       = tex_depth[neighbours[i]].r;
+        depths[i]         = linearize_depth(d_raw);
+        float3 n_neigh    = get_normal(neighbours[i]);
+        normal_weights[i] = pow(saturate(dot(normal, n_neigh)), fill_normal_power);
+        float2 uv_n       = (float2(neighbours[i]) + 0.5f) / float2(resolution);
+        float3 pos_n      = d_raw > 0.0f ? get_position(d_raw, render_uv_to_screen_uv(uv_n)) : pos_ws;
+        float  plane_err  = abs(dot(pos_n - pos_ws, normal));
+        plane_weights[i]  = d_raw > 0.0f ? exp2(-plane_err / plane_scale) : 0.0f;
     }
 
-    // the same edge test as a bilateral upsample, a depth weight only where the neighbours disagree
-    float depth_min     = min(min(depths.x, depths.y), min(depths.z, depths.w));
-    float depth_max     = max(max(depths.x, depths.y), max(depths.z, depths.w));
-    float depth_average = dot(depths, 0.25f);
-    bool  depth_edge    = (depth_max - depth_min) / (depth_average + fill_weight_epsilon) > fill_depth_edge;
-
-    float4 weights = 0.25f;
-    if (depth_edge)
+    // Distance-aware spatial weight + tangent-plane and normal edge stopping
+    float4 weights = plane_weights * normal_weights;
+    float  depth_min     = min(min(depths.x, depths.y), min(depths.z, depths.w));
+    float  depth_max     = max(max(depths.x, depths.y), max(depths.z, depths.w));
+    float  depth_average = dot(depths, 0.25f);
+    if ((depth_max - depth_min) / (depth_average + fill_weight_epsilon) > fill_depth_edge)
     {
         weights *= 1.0f / (abs(depths - depth) + fill_weight_epsilon);
     }
-    weights *= normal_weights;
 
     // every neighbour is on another surface, the one closest in depth stands in
-    float weight_sum = dot(weights, 1.0f);
+    float raw_weight_sum = dot(weights, 1.0f);
+    float weight_sum     = raw_weight_sum;
     if (weight_sum <= fill_weight_epsilon)
     {
         float4 delta = abs(depths - depth);
@@ -130,13 +262,33 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     weights /= weight_sum;
 
+    float tie_threshold = lerp(0.48f, 0.52f, noise_blue(float2(pixel), false));
+
     float4 samples[4];
+    bool   has_lit     = false;
+    bool   has_blocked = false;
     [unroll]
     for (uint i = 0; i < 4; i++)
     {
-        samples[i] = tex_uav[neighbours[i]];
+        samples[i]     = tex_uav[neighbours[i]];
+        float3 vis     = shadow_mask_unpack(samples[i]);
+        float  max_vis = max(vis.r, max(vis.g, vis.b));
+        bool   is_lit  = all(vis >= 0.99f) || (samples[i].g <= 0.0f && max_vis > 0.5f);
+        has_lit        = has_lit || is_lit;
+        has_blocked    = has_blocked || !is_lit;
     }
-    tex_uav[pixel] = fill_signal(samples, weights);
+
+    // Refine only the ~1-2% of pixels on shadow boundaries or thin geometry silhouettes with an exact
+    // inline ray, eliminating 2x2 staircases and moving-car dappled-shadow mottling while keeping 98%+ zero-ray fill.
+    bool need_edge_trace = (has_lit && has_blocked) || (raw_weight_sum <= 0.05f);
+    if (need_edge_trace && depth < 80.0f)
+    {
+        tex_uav[pixel] = fill_trace_sun_edge(pixel, uv, pos_ws, normal);
+    }
+    else
+    {
+        tex_uav[pixel] = fill_signal(samples, weights, tie_threshold);
+    }
 
     for (uint slice = 0; slice < slices; slice++)
     {
@@ -151,6 +303,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         {
             samples[i] = tex_uav_rt_shadows_local[uint3(neighbours[i], slice)];
         }
-        tex_uav_rt_shadows_local[uint3(pixel, slice)] = fill_signal(samples, weights);
+        tex_uav_rt_shadows_local[uint3(pixel, slice)] = fill_signal(samples, weights, tie_threshold);
     }
 }

@@ -481,6 +481,10 @@ namespace spartan
             {
                 pass.Shader(Renderer_Shader::ray_traced_shadows_fill_c, "ray_traced_shadows_fill");
                 pass.CommonTextures();
+                // bind TLAS + geometry info so the ~1-2% shadow-edge pixels where the 4 checkerboard neighbours disagree
+                // trace an exact full-resolution inline ray, eliminating 2x2 staircases on moving car shadows
+                pass.Bind(Renderer_BindingsSrv::tlas, tlas);
+                pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
                 // pass keeps the slot table constants from the trace stage and re-pushes them automatically
                 pass.Bind(Renderer_BindingsUav::tex, tex_shadows);
                 pass.Bind(Renderer_BindingsUav::rt_shadows_local, tex_shadows_local);

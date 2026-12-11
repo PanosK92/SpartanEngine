@@ -315,12 +315,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
         float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dyn_blend, shadow_react * (1.0f - 0.80f * is_static_px)));
 
-        float static_max_age = lerp(k_max_history_frames, 8.0f, motion_t);
-        float static_alpha   = lerp(0.018f, 0.20f, motion_t);
+        float static_max_age = lerp(k_max_history_frames, 6.0f, motion_t);
+        float static_alpha   = lerp(0.018f, 0.28f, motion_t);
         float responsive     = max(dyn_blend, shadow_react * lerp(1.0f, 0.15f, is_static_px));
-        float max_age        = lerp(static_max_age, 4.0f, responsive);
+        float max_age        = lerp(static_max_age, 2.5f, responsive);
         history_len          = min(prev_age + 1.0f, max_age);
-        float alpha          = max(rcp(history_len), lerp(static_alpha, 0.45f, responsive));
+        float alpha          = max(rcp(history_len), lerp(static_alpha, 0.65f, responsive));
 
         result = lerp(clamped_prev, cur_sample, alpha);
     }

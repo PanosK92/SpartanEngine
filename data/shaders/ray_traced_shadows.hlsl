@@ -281,10 +281,17 @@ void ray_gen()
             float blocker = SHADOW_RAY_MAX_DISTANCE;
             bool blocked = false;
             uint sun_samples = checkerboard ? 1u : 2u;
+            // Contiguous checkerboard cell coordinates keep the 2D blue-noise spectrum high-frequency
+            // without stride-2 aliasing into low-frequency shadow-edge clumps.
+            uint2 cell         = checkerboard ? launch_id : pixel;
+            uint  sample_cycle = checkerboard ? (buffer_frame.frame >> 2u) : buffer_frame.frame;
+            float2 bn          = noise_blue2(float2(cell), false);
             [loop] for (uint i = 0; i < sun_samples; ++i)
             {
-                uint disk_index = checkerboard ? (((pixel.x >> 1u) ^ (pixel.y >> 1u)) & 1u) : i;
-                float2 disk = disk_index == 0 ? float2(0.5f, 0.5f) : float2(-0.5f, -0.5f);
+                float sample_idx = float(sample_cycle * sun_samples + i);
+                float r          = sqrt(frac(bn.x + sample_idx * 0.7548776662f));
+                float theta      = frac(bn.y + sample_idx * 0.5698402910f) * PI2;
+                float2 disk      = float2(cos(theta), sin(theta)) * r;
                 float3 sample_dir = sample_sun_direction(light_dir, disk, SUN_ANGULAR_RADIUS);
                 float normal_sign = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
                 float sample_offset = max(base_offset, rt_lod_shadow_offset(camera_distance));

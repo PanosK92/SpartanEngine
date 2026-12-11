@@ -537,26 +537,30 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         {
             float3 prev_rad       = prev_rad_sum / prev_wsum;
             float  prev_dist      = prev_dist_sum / prev_wsum;
-            // soft-compress single-frame stray sky/emitter spikes relative to converged history in exposure-aware units
-            // so indoor probes peeking through narrow gaps or hitting LED filaments never pop into glowing clouds
-            float  paper_white    = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
-            float  prev_luma      = luminance(prev_rad);
-            float  spike_cap      = used_lock
-                ? max(prev_luma * 2.2f + paper_white * 0.15f, paper_white * 0.25f)
-                : max(prev_luma * 3.0f + paper_white * 0.25f, paper_white * 0.40f);
-            final_rad             = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
-            float  history_weight = used_lock ? 0.97f : (0.86f * saturate(prev_wsum * 2.0f));
-            // on unlocked probes, gently accelerate convergence on large near-distance shifts without flushing to 0
-            // (0.55 converges 95% in 5 frames for moving cars while preventing 1-ray silhouette boiling in interiors)
-            if (!used_lock)
+            float  min_d          = min(final_dist, prev_dist);
+            float  max_d          = max(max(final_dist, prev_dist), 1e-3f);
+            float  d_jump         = abs(final_dist - prev_dist) / max_d;
+            // A near occluder (< 4m, e.g. a moving car chassis) suddenly clearing to open sky or distant geometry
+            // is a genuine disocclusion, NOT a stray firefly spike; never compress true radiance against stale dark history.
+            bool   occluder_cleared = !used_lock && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
+            if (!occluder_cleared)
             {
-                float min_d  = min(final_dist, prev_dist);
-                float max_d  = max(max(final_dist, prev_dist), 1e-3f);
-                float d_jump = abs(final_dist - prev_dist) / max_d;
-                if (min_d < 5.0f && d_jump > 0.55f)
-                {
-                    history_weight *= lerp(1.0f, 0.65f, smoothstep(0.55f, 0.85f, d_jump));
-                }
+                // soft-compress single-frame stray sky/emitter spikes relative to converged history in exposure-aware units
+                // so indoor probes peeking through narrow gaps or hitting LED filaments never pop into glowing clouds
+                float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+                float prev_luma   = luminance(prev_rad);
+                float spike_cap   = used_lock
+                    ? max(prev_luma * 2.2f + paper_white * 0.15f, paper_white * 0.25f)
+                    : max(prev_luma * 3.0f + paper_white * 0.25f, paper_white * 0.40f);
+                final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
+            }
+            float  history_weight = used_lock ? 0.97f : (0.86f * saturate(prev_wsum * 2.0f));
+            // On unlocked probes, aggressively drop stale history when a near dynamic occluder arrives or departs
+            // so moving vehicles never leave dark GI trails behind them on static asphalt.
+            if (!used_lock && min_d < 5.0f && d_jump > 0.55f)
+            {
+                float drop_floor = (min_d < 4.0f && d_jump > 0.75f) ? 0.10f : 0.45f;
+                history_weight  *= lerp(1.0f, drop_floor, smoothstep(0.55f, 0.85f, d_jump));
             }
             // keep hit-distance filtering uniform (not radiance-weighted) so a single bright sky ray cannot
             // hijack final_dist to 100m and isolate the probe from its spatial neighbors in rt_gi_probe_filter
