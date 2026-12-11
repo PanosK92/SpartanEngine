@@ -286,18 +286,24 @@ namespace spartan
             settings.hitDistanceParameters.A            = 3.0f;
             settings.hitDistanceParameters.B            = 0.1f;
             settings.hitDistanceParameters.C            = 20.0f;
-            settings.antilagSettings.luminanceSigmaScale  = 5.0f;
-            settings.antilagSettings.luminanceSensitivity = 5.0f;
+            settings.antilagSettings.luminanceSigmaScale  = 3.5f;
+            settings.antilagSettings.luminanceSensitivity = 3.5f;
+            // Let near-mirror lobes (nrd roughness < 0.08, e.g. clearcoat/glass/turntable) shed moving-reflection
+            // ghosting quickly while keeping rough/brushed surfaces at full accumulation for rock-solid stability.
+            settings.responsiveAccumulationSettings.roughnessThreshold     = 0.08f;
+            settings.responsiveAccumulationSettings.minAccumulatedFrameNum = 3u;
             // the shaders trace the pixel where (x ^ y ^ frame) is even (BLACK); in NRD, checkerboardMode defines
             // the diffuse orientation and specular always uses the opposite cell, so specular-only REBLUR needs WHITE
             settings.checkerboardMode                           = checkerboard ? nrd::CheckerboardMode::WHITE : nrd::CheckerboardMode::OFF;
             settings.specularPrepassBlurRadius                  = 24.0f;
             settings.usePrepassOnlyForSpecularMotionEstimation  = true;
             settings.maxAccumulatedFrameNum                     = get_accumulated_frame_num(1.5f, nrd::REBLUR_MAX_HISTORY_FRAME_NUM, delta_time);
-            settings.maxFastAccumulatedFrameNum                 = (std::min)(settings.maxAccumulatedFrameNum, (std::max)(16u, get_accumulated_frame_num(0.5f, settings.maxAccumulatedFrameNum, delta_time)));
+            // Keep fast history 5-6x shorter than main history at all frame rates (values >= maxAccumulatedFrameNum disable it in NRD).
+            const uint32_t fast_cap                             = (std::max)(4u, settings.maxAccumulatedFrameNum / 5u);
+            settings.maxFastAccumulatedFrameNum                 = (std::min)(fast_cap, (std::max)(6u, get_accumulated_frame_num(0.15f, fast_cap, delta_time)));
             settings.maxStabilizedFrameNum                      = nrd::REBLUR_MAX_HISTORY_FRAME_NUM;
             settings.historyFixFrameNum                         = (std::min)(3u, settings.maxFastAccumulatedFrameNum > 0u ? settings.maxFastAccumulatedFrameNum - 1u : 0u);
-            settings.fastHistoryClampingSigmaScale              = 3.0f;
+            settings.fastHistoryClampingSigmaScale              = 2.5f;
             settings.minHitDistanceWeight                       = 0.1f;
             settings.minBlurRadius                              = 1.0f;
             settings.maxBlurRadius                              = 24.0f;

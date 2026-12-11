@@ -19,6 +19,8 @@ Commercial use requires written permission and negotiated payment terms.
 
 static const float3 k_reblur_hit_dist_params = float3(3.0f, 0.1f, 20.0f);
 
+Texture2D<uint2> tex_normal_previous : register(t87);
+
 // NRD assumes alpha = roughness squared. Convert our specular remap so its
 // filtering and virtual-image reprojection follow the lobe actually traced.
 float get_nrd_roughness(float2 uv)
@@ -145,7 +147,7 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
         if (valid_count >= 1.0f)
         {
             float trimmed_mean;
-            if (valid_count >= 5.0f)
+            if (valid_count >= 5.0f && rough_t > 0.0f)
             {
                 trimmed_mean = (luma_sum - luma_max1 - luma_max2) / (valid_count - 2.0f);
             }
@@ -157,8 +159,12 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             {
                 trimmed_mean = luma_sum;
             }
+            // On mirror/clearcoat surfaces (rough_t near 0), a thin 1-2 px reflected line (neon bar, text stroke)
+            // only has two bright neighbors along the line; keeping luma_max2 as reference preserves crisp lines
+            // while still suppressing isolated single-pixel fireflies. Rough lobes (>= 0.09) use pure trimmed_mean.
+            float ref_luma    = (valid_count >= 2.0f) ? lerp(max(trimmed_mean, luma_max2), trimmed_mean, smoothstep(0.0f, 0.15f, rough_t)) : trimmed_mean;
             float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
-            float luma_cap    = trimmed_mean * lerp(3.5f, 1.20f, rough_t) + paper_white * lerp(0.12f, 0.008f, rough_t);
+            float luma_cap    = ref_luma * lerp(3.5f, 1.20f, rough_t) + paper_white * lerp(0.12f, 0.008f, rough_t);
             float cur_luma    = luminance(radiance);
             if (cur_luma > luma_cap && cur_luma > 1e-6f)
             {
@@ -230,27 +236,59 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float4 velocity       = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
     float2 mv             = velocity.xy * float2(-0.5f, 0.5f);
     // NRD reconstructs previous view depth as view_z + mv.z; velocity.w stores signed previous view depth
-    float3 position_ws    = get_position(depth, render_uv_to_screen_uv(uv));
-    float previous_view_z = abs(velocity.w);
+    float3 position_ws           = get_position(depth, render_uv_to_screen_uv(uv));
+    float  previous_view_z_static = abs(mul(float4(position_ws, 1.0f), buffer_frame.view_previous).z);
+    float  previous_view_z        = abs(velocity.w);
     if (!isfinite(previous_view_z) || previous_view_z <= 0.0f || previous_view_z >= FLT_MAX_16U)
     {
-        previous_view_z = abs(mul(float4(position_ws, 1.0f), buffer_frame.view_previous).z);
+        previous_view_z = previous_view_z_static;
     }
     float depth_motion = previous_view_z - view_z;
 
-    // mark dynamic moving objects (e.g. moving cars in chase/anchor cam) with cameraAttachedReflectionMaterialID (1.0)
-    // so NRD REBLUR does not flush specular history due to static-world virtual motion parallax
-    float4 prev_clip     = mul(float4(position_ws, 1.0f), get_view_projection_previous_unjittered());
-    float  material_id   = 0.0f;
+    float4 prev_clip   = mul(float4(position_ws, 1.0f), get_view_projection_previous_unjittered());
+    float  material_id = 0.0f;
     if (prev_clip.w > 1e-4f)
     {
         float2 prev_uv_static = prev_clip.xy / prev_clip.w * float2(0.5f, -0.5f) + 0.5f;
         float2 curr_uv_static = render_uv_to_screen_uv(uv) - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f);
         float2 mv_static      = prev_uv_static - curr_uv_static;
+        float  static_px      = length(mv_static * float2(active_resolution));
+        float  surf_px        = length(mv * float2(active_resolution));
         float  dyn_px         = length((mv - mv_static) * float2(active_resolution));
-        if (dyn_px > 1.2f)
+
+        // Only mark truly camera-attached reflectors (e.g. driving cars in chase/anchor cam where the
+        // world moves across the screen while the car stays near the camera), not rotating objects in a still view.
+        if (static_px > 1.5f && dyn_px > 1.2f && surf_px < static_px * 0.75f)
         {
             material_id = 1.0f;
+        }
+        else if (dyn_px > 0.25f)
+        {
+            // A flat reflector moving purely inside its own tangent plane (e.g. a rotating turntable disc)
+            // leaves the mirror plane invariant: static environment reflections do not drag with the spin.
+            float2 prev_uv_surf  = curr_uv_static + mv;
+            float2 prev_ndc      = uv_to_ndc(prev_uv_surf);
+            float  proj_x        = max(abs(buffer_frame.projection_previous[0][0]), 1e-4f);
+            float  proj_y        = max(abs(buffer_frame.projection_previous[1][1]), 1e-4f);
+            float3 prev_pos_view = float3(prev_ndc.x * previous_view_z / proj_x, prev_ndc.y * previous_view_z / proj_y, previous_view_z);
+            float3 prev_pos_ws   = buffer_frame.camera_position_previous + mul((float3x3)buffer_frame.view_previous, prev_pos_view);
+            float3 world_delta   = position_ws - prev_pos_ws;
+            float  world_move    = length(world_delta);
+            float3 plane_normal  = dot(geo_normal, geo_normal) > 0.25f ? normalize(geo_normal) : normal_ws;
+            float  normal_move   = abs(dot(world_delta, plane_normal));
+            bool   same_plane    = false;
+            if (is_valid_uv(prev_uv_surf))
+            {
+                uint2  prev_npack  = tex_normal_previous[gbuffer_texel(screen_uv_to_render_uv(prev_uv_surf))];
+                float3 prev_geo    = gbuffer_unpack_geometric_normal(prev_npack);
+                float3 prev_normal = dot(prev_geo, prev_geo) > 0.25f ? normalize(prev_geo) : gbuffer_unpack_normal(prev_npack);
+                same_plane         = dot(plane_normal, prev_normal) > 0.995f;
+            }
+            if (same_plane && world_move > 1e-4f && normal_move < max(world_move * 0.06f, 0.002f))
+            {
+                mv           = mv_static;
+                depth_motion = previous_view_z_static - view_z;
+            }
         }
     }
 

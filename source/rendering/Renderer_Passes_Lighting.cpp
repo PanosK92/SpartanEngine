@@ -323,6 +323,10 @@ namespace spartan
             pass.CommonTextures(eye_layer, false);
             pass.Shader(shader_pack, "nrd_pack_reflections");
             pass.Bind(Renderer_BindingsSrv::tex, tex_reflections);
+            if (RHI_Texture* tex_norm_prev = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous))
+            {
+                pass.Bind(Renderer_BindingsSrv::gbuffer_normal_previous, tex_norm_prev);
+            }
             pass.Bind(Renderer_BindingsUav::tex, tex_mv);
             pass.Bind(Renderer_BindingsUav::tex2, tex_normal);
             pass.Bind(Renderer_BindingsUav::tex3, tex_view_z);

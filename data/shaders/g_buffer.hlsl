@@ -2159,6 +2159,47 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // previous surface depth lets temporal reconstruction validate object motion along the view axis.
     float previous_depth = vertex.position_previous.w > 0.0f ?
         min(linearize_depth(vertex.position_previous.z / vertex.position_previous.w), FLT_MAX_16U) : 0.0f;
+
+    // A smooth, featureless mirror/clearcoat surface spinning purely in its own tangent plane around a
+    // stationary origin (e.g. a showroom turntable disc) leaves its silhouette and reflection plane invariant;
+    // writing tangential spin velocity makes DLSS/TAAU and motion blur drag and jitter stationary reflections.
+    float refl_coat      = get_rt_reflection_coat(material.clearcoat * (1.0f - decal_coverage), metalness);
+    float refl_roughness = lerp(roughness, material.clearcoat_roughness, refl_coat);
+    if (vertex.view_id == 0u && !material.has_texture_normal() && refl_roughness < 0.20f && (!material.has_texture_albedo() || luminance(albedo.rgb) < 0.08f) && previous_depth > 0.0f && previous_depth < FLT_MAX_16U && abs(dot(normal, face_normal)) > 0.995f)
+    {
+        float4 prev_clip_static = mul(float4(position_world, 1.0f), get_view_projection_previous_unjittered());
+        if (prev_clip_static.w > 1e-4f)
+        {
+            float2 prev_ndc_static = prev_clip_static.xy / prev_clip_static.w;
+            float2 vel_static      = position_ndc - prev_ndc_static;
+            float2 vel_diff        = velocity - vel_static;
+            if (dot(vel_diff, vel_diff) > 1e-10f)
+            {
+                float  proj_x        = max(abs(buffer_frame.projection_previous[0][0]), 1e-4f);
+                float  proj_y        = max(abs(buffer_frame.projection_previous[1][1]), 1e-4f);
+                float3 prev_pos_view = float3(position_ndc_previous.x * previous_depth / proj_x, position_ndc_previous.y * previous_depth / proj_y, previous_depth);
+                float3 prev_pos_ws   = buffer_frame.camera_position_previous + mul((float3x3)buffer_frame.view_previous, prev_pos_view);
+                float3 world_delta   = position_world - prev_pos_ws;
+                float  world_move    = length(world_delta);
+                float  normal_move   = abs(dot(world_delta, face_normal));
+                bool   origin_still  = true;
+#ifdef VISIBILITY_RESOLVE
+                float3 origin_delta  = _draw.transform[3].xyz - _draw.transform_previous[3].xyz;
+                origin_still         = _draw.instance_offset == 0u && dot(origin_delta, origin_delta) < 1e-6f;
+#else
+                float static_len     = length(vel_static);
+                float surf_len       = length(velocity);
+                origin_still         = !(static_len > 0.003f && surf_len < static_len * 0.75f);
+#endif
+                if (origin_still && world_move > 1e-4f && normal_move < max(world_move * 0.05f, 0.001f))
+                {
+                    velocity       = vel_static;
+                    previous_depth = min(linearize_depth(prev_clip_static.z / prev_clip_static.w), FLT_MAX_16U);
+                }
+            }
+        }
+    }
+
     // the depth sign identifies cutout coverage without another mask texture.
     if (material.is_alpha_tested() || surface.is_foliage() || surface.is_hair())
         previous_depth = -previous_depth;
