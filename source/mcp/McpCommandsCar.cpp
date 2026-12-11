@@ -231,14 +231,19 @@ namespace spartan
             {
                 const AiDriverStats& stats = driver->GetStats();
                 json += ",\"ai_driver\":{\"track_id\":" + json_string(std::to_string(driver->GetLine()->GetTrackEntityId()));
+                json += ",\"difficulty\":" + json_string(AiDifficultyToString(driver->GetSettings().difficulty));
                 json += ",\"skill\":" + std::to_string(driver->GetSettings().skill);
+                json += ",\"aggression\":" + std::to_string(driver->GetSettings().aggression);
                 json += ",\"lap\":" + std::to_string(stats.lap) + ",\"resets\":" + std::to_string(stats.resets);
+                json += ",\"overtakes\":" + std::to_string(stats.overtakes);
                 json += ",\"lap_time\":" + std::to_string(stats.lap_time) + ",\"last_lap_time\":" + std::to_string(stats.last_lap_time);
                 json += ",\"best_lap_time\":" + std::to_string(stats.best_lap_time) + ",\"ideal_lap\":" + std::to_string(stats.ideal_lap);
                 json += ",\"distance\":" + std::to_string(stats.distance) + ",\"travelled\":" + std::to_string(stats.travelled) + ",\"line_error\":" + std::to_string(stats.line_error);
                 json += ",\"tracking_error\":" + std::to_string(stats.tracking_error) + ",\"max_tracking_error\":" + std::to_string(stats.max_tracking_error);
                 json += ",\"road_clearance\":" + std::to_string(stats.road_clearance) + ",\"offroad_time\":" + std::to_string(stats.offroad_time);
+                json += ",\"lateral_g\":" + std::to_string(stats.lateral_g) + ",\"longitudinal_g\":" + std::to_string(stats.longitudinal_g);
                 json += ",\"following\":" + json_bool(stats.following) + ",\"passing\":" + json_bool(stats.passing);
+                json += ",\"defending\":" + json_bool(stats.defending) + ",\"slipstreaming\":" + json_bool(stats.slipstreaming);
                 json += ",\"target_kmh\":" + std::to_string(stats.target_kmh) + "}";
             }
             else
@@ -309,6 +314,53 @@ namespace spartan
                 return json_error("vehicle ai requires play mode");
             }
 
+            // Fleet-wide live difficulty / restart control when all=true is passed
+            bool apply_all = false;
+            if (const std::optional<std::string> value = get_argument(request, "all"))
+            {
+                if (!parse_bool(*value, apply_all))
+                {
+                    return json_error("invalid all");
+                }
+            }
+            if (apply_all)
+            {
+                if (const std::optional<std::string> diff_str = get_argument(request, "difficulty"))
+                {
+                    AiDifficulty diff = AiDifficulty::Pro;
+                    if (!AiDifficultyFromString(*diff_str, diff))
+                    {
+                        return json_error("invalid difficulty (use rookie, club, pro, expert, alien)");
+                    }
+                    RaceDriver::SetAllDifficulty(diff);
+                }
+                if (const std::optional<std::string> agg_str = get_argument(request, "aggression"))
+                {
+                    float agg = 0.65f;
+                    if (!parse_float(*agg_str, agg))
+                    {
+                        return json_error("invalid aggression");
+                    }
+                    for (Entity* entity : World::GetEntities())
+                    {
+                        RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr;
+                        if (driver)
+                        {
+                            driver->SetAggression(agg);
+                        }
+                    }
+                }
+                bool restart = false;
+                if (const std::optional<std::string> val = get_argument(request, "restart"))
+                {
+                    if (parse_bool(*val, restart) && restart)
+                    {
+                        RaceDriver::RestartAllRaces();
+                    }
+                }
+                return "{\"ok\":true,\"difficulty\":" + json_string(AiDifficultyToString(RaceDriver::GetCurrentRaceDifficulty())) + "}";
+            }
+
             std::string error;
             Car* car = find_car_from_request(request, error);
             if (car == nullptr)
@@ -330,14 +382,28 @@ namespace spartan
                 return car_status_json(car);
             }
 
-            std::shared_ptr<RacingLine> line = find_racing_line(get_argument(request, "track"), error);
-            if (!line)
+            AiDriver* existing = car->GetAiDriver();
+            AiDriverSettings settings = existing ? existing->GetSettings() : AiDriverSettings{};
+            const std::optional<std::string> diff_str = get_argument(request, "difficulty");
+            if (diff_str)
             {
-                return json_error(error);
+                AiDifficulty diff = AiDifficulty::Pro;
+                if (!AiDifficultyFromString(*diff_str, diff))
+                {
+                    return json_error("invalid difficulty (use rookie, club, pro, expert, alien)");
+                }
+                settings.difficulty = diff;
+                settings.skill      = AiDifficultyDefaultSkill(diff);
+                settings.aggression = AiDifficultyDefaultAggression(diff);
             }
 
-            AiDriverSettings settings;
-            const std::pair<const char*, float*> floats[] = { { "skill", &settings.skill }, { "max_speed", &settings.max_speed }, { "launch_delay", &settings.launch_delay } };
+            const std::pair<const char*, float*> floats[] =
+            {
+                { "skill",        &settings.skill },
+                { "aggression",   &settings.aggression },
+                { "max_speed",    &settings.max_speed },
+                { "launch_delay", &settings.launch_delay }
+            };
             for (const auto& [name, target] : floats)
             {
                 if (const std::optional<std::string> value = get_argument(request, name))
@@ -345,6 +411,10 @@ namespace spartan
                     if (!parse_float(*value, *target))
                     {
                         return json_error(std::string("invalid ") + name);
+                    }
+                    if (!diff_str && std::string(name) == "skill")
+                    {
+                        settings.difficulty = AiDifficultyFromSkill(settings.skill);
                     }
                 }
             }
@@ -358,6 +428,19 @@ namespace spartan
                         return json_error(std::string("invalid ") + name);
                     }
                 }
+            }
+
+            const std::optional<std::string> track_arg = get_argument(request, "track");
+            if (existing && !track_arg)
+            {
+                existing->ApplySettings(settings);
+                return car_status_json(car);
+            }
+
+            std::shared_ptr<RacingLine> line = find_racing_line(track_arg, error);
+            if (!line)
+            {
+                return json_error(error);
             }
 
             car->SetAiDriver(std::make_unique<AiDriver>(line, settings));

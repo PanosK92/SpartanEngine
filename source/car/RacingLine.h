@@ -29,13 +29,20 @@ namespace spartan
             math::Vector3 direction;      // cached heading along the line
             math::Vector3 segment;        // horizontal vector to the next line point
             float inverse_segment_length_squared = 0.0f;
-            float half_width = 0.0f;
-            float room_left  = 0.0f;      // from the centerline to the edge of the drivable road on the left, where cars can pass
-            float room_right = 0.0f;
-            float offset     = 0.0f;      // racing line distance right of the centerline
-            float distance   = 0.0f;      // arc length along the racing line from the start
-            float step       = 0.0f;      // racing line length to the next point
-            float curvature  = 0.0f;      // positive turns right
+            float half_width       = 0.0f;
+            float room_left        = 0.0f; // from the centerline to the edge of the drivable road on the left, where cars can pass
+            float room_right       = 0.0f;
+            float offset           = 0.0f; // racing line distance right of the centerline
+            float distance         = 0.0f; // arc length along the racing line from the start
+            float step             = 0.0f; // racing line length to the next point
+            float curvature        = 0.0f; // positive turns right
+            float peak_curvature   = 0.0f; // signed peak curvature within a short window, prevents hairpin smearing
+            float grade            = 0.0f; // sin(slope) along the line, positive uphill
+            float banking          = 0.0f; // -deck_right.y, positive banks a right turn
+            float straight_ahead   = 0.0f; // meters of low-curvature track ahead
+            float corner_distance  = 0.0f; // meters ahead to next corner apex (0 when inside a corner)
+            float corner_direction = 0.0f; // +1 right, -1 left, 0 straight (current or imminent corner)
+            bool in_corner         = false;
         };
 
         // where a position sits relative to the line
@@ -72,6 +79,9 @@ namespace spartan
         size_t Wrap(int64_t index) const;
         size_t IndexAt(float distance, float& fraction) const;
         float CurvatureAt(float distance) const;
+        float PeakCurvatureAt(float distance) const;
+        float GradeAt(float distance) const;
+        float BankingAt(float distance) const;
         math::Vector3 DirectionAt(size_t index) const;
 
         // hint is the index from the previous frame, the search then only looks a little behind and ahead of it

@@ -21,93 +21,150 @@ namespace spartan
     class Physics;
     class RacingLine;
 
+    enum class AiDifficulty : uint32_t
+    {
+        Rookie = 0,
+        Club   = 1,
+        Pro    = 2,
+        Expert = 3,
+        Alien  = 4
+    };
+
+    const char* AiDifficultyToString(AiDifficulty difficulty);
+    const char* AiDifficultyDisplayName(AiDifficulty difficulty);
+    bool AiDifficultyFromString(const std::string& text, AiDifficulty& out);
+    AiDifficulty AiDifficultyFromSkill(float skill);
+    float AiDifficultyDefaultSkill(AiDifficulty difficulty);
+    float AiDifficultyDefaultAggression(AiDifficulty difficulty);
+
     struct AiDriverSettings
     {
-        float skill        = 1.0f;  // 0 to 1, how much of the measured grip and braking it dares to use
-        float max_speed    = 95.0f; // m/s
-        float launch_delay = 0.0f;  // seconds on the handbrake after taking over, a grid start
-        bool learning      = true;  // relearn every corner's grip after each lap
-        bool verbose       = false; // log the driver's state every second
+        AiDifficulty difficulty = AiDifficulty::Pro;
+        float skill             = 0.78f;  // 0 to 1, fine-tunes pace and precision
+        float aggression        = 0.65f;  // 0 to 1, overtaking boldness, dive-bombs, and defense
+        float max_speed         = 110.0f; // m/s
+        float launch_delay      = 0.0f;   // seconds on the handbrake after taking over, a grid start
+        bool learning           = true;   // relearn every corner's grip after each lap
+        bool verbose            = false;  // log the driver's state every second
+    };
+
+    // Derived driving parameters for a given difficulty, skill, and aggression
+    struct AiDriverProfile
+    {
+        float corner_grip_use   = 0.89f; // share of measured cornering grip planned
+        float brake_use         = 0.93f; // share of measured braking capacity planned
+        float accel_use         = 0.98f; // share of acceleration capability used
+        float reaction_time     = 0.11f; // braking lookahead reaction buffer (seconds)
+        float throttle_commit   = 0.94f; // how fast and hard the driver gets to 100% throttle
+        float trail_brake_blend = 0.82f; // how cleanly brakes bleed off into the apex
+        float steer_precision   = 0.94f; // steering tracking crispness
+        float line_wander       = 0.08f; // meters of subtle organic apex/line variance
+        float pass_clearance    = 0.72f; // extra lateral clearance beside a rival's body (meters)
+        float follow_headway_s  = 0.22f; // closed-circuit slipstream headway (seconds)
+        float overtake_boldness = 0.65f; // willingness to dive-bomb / hold outside / chain-pass
+        float defense_strength  = 0.55f; // willingness to defend the inside line before braking
+        float lane_change_rate  = 5.0f;  // max lateral lane-change speed on straights (m/s)
+        float late_brake_bonus  = 0.04f; // extra braking commitment when out-braking a rival
     };
 
     struct AiDriverStats
     {
-        uint32_t lap        = 0;
-        uint32_t resets     = 0;
-        float lap_time      = 0.0f;
-        float last_lap_time = 0.0f;
-        float best_lap_time = 0.0f;
-        float speed_kmh     = 0.0f;
-        float target_kmh    = 0.0f;
-        float distance      = 0.0f; // along the racing line
-        float travelled     = 0.0f; // meters along the line since taking over, every lap included
-        float line_error    = 0.0f;
-        float tracking_error = 0.0f; // relative to the chosen passing path
-        float road_clearance = 0.0f; // signed clearance of the body from the nearest road edge
-        float offroad_time   = 0.0f; // seconds with the body outside the road, cumulative
+        uint32_t lap             = 0;
+        uint32_t resets          = 0;
+        uint32_t overtakes       = 0;
+        float lap_time           = 0.0f;
+        float last_lap_time      = 0.0f;
+        float best_lap_time      = 0.0f;
+        float speed_kmh          = 0.0f;
+        float target_kmh         = 0.0f;
+        float distance           = 0.0f; // along the racing line
+        float travelled          = 0.0f; // meters along the line since taking over, every lap included
+        float line_error         = 0.0f;
+        float tracking_error     = 0.0f; // relative to the chosen passing path
+        float road_clearance     = 0.0f; // signed clearance of the body from the nearest road edge
+        float offroad_time       = 0.0f; // seconds with the body outside the road, cumulative
         float max_tracking_error = 0.0f;
-        float ideal_lap     = 0.0f; // lap time the current speed plan predicts
-        float cornering_g   = 0.0f; // usable cornering grip at 30 m/s
-        float braking_g     = 0.0f; // usable braking at 30 m/s
-        float front_use     = 0.0f; // share of the peak force the front axle is using
-        float rear_use      = 0.0f;
-        float body_slip     = 0.0f; // radians between where the car points and where it goes
-        bool finished       = false; // an open line was driven to its end, the car is parked there
-        bool following      = false; // held back by a slower car in its path
-        bool passing        = false; // off the line to get by a slower car
+        float ideal_lap          = 0.0f; // lap time the current speed plan predicts
+        float cornering_g        = 0.0f; // usable cornering grip at 30 m/s
+        float braking_g          = 0.0f; // usable braking at 30 m/s
+        float lateral_g          = 0.0f;
+        float longitudinal_g     = 0.0f;
+        float front_use          = 0.0f; // share of the peak force the front axle is using
+        float rear_use           = 0.0f;
+        float body_slip          = 0.0f; // radians between where the car points and where it goes
+        bool finished            = false; // an open line was driven to its end, the car is parked there
+        bool following           = false; // held back by a slower car in its path
+        bool passing             = false; // off the line to get by a slower car
+        bool defending           = false; // holding an inside defensive line into a corner
+        bool slipstreaming       = false; // drafting closely behind a rival on a straight
     };
 
-    // racing driver that takes any car around a racing line with the same pedals and steering a player has
-    // nothing about the car is assumed: the tires report the grip they could make, the driver fits it against speed (downforce) and measures
-    // how much of it the chassis can use before one axle gives up, so any car, surface or tire state gets its own limits
-    // hand one to a car with Car::SetAiDriver, the car owns and ticks it, and gets its controls back when it is replaced or cleared
-    // on an open line (a route) it drives from where it is to the end, stops there and holds the car
-    // other cars on the line are followed at a safe gap and passed where the road beside them is clear, oncoming traffic included
+    // Physics-authentic racing driver that controls any vehicle around a closed circuit or open route
+    // using the exact same steering, throttle, brake, handbrake, and DRS inputs available to a player.
     class AiDriver
     {
     public:
         AiDriver(std::shared_ptr<RacingLine> line, const AiDriverSettings& settings = {});
         ~AiDriver();
 
-        Car* GetCar() const                         { return m_car; }
+        Car* GetCar() const                                { return m_car; }
         const std::shared_ptr<RacingLine>& GetLine() const { return m_line; }
-        const AiDriverSettings& GetSettings() const { return m_settings; }
-        const AiDriverStats& GetStats() const       { return m_stats; }
-        bool IsHolding() const                      { return m_grid_waiting || m_hold_time > 0.0f; }
-        void SetGridWaiting(bool waiting)           { m_grid_waiting = waiting; }
-        bool IsFinished() const                     { return m_stats.finished; }
+        const AiDriverSettings& GetSettings() const        { return m_settings; }
+        const AiDriverProfile& GetProfile() const          { return m_profile; }
+        const AiDriverStats& GetStats() const              { return m_stats; }
+        AiDifficulty GetDifficulty() const                 { return m_settings.difficulty; }
+        float GetAggression() const                        { return m_settings.aggression; }
+        bool IsHolding() const                             { return m_grid_waiting || m_hold_time > 0.0f; }
+        void SetGridWaiting(bool waiting)                  { m_grid_waiting = waiting; }
+        bool IsFinished() const                            { return m_stats.finished; }
+
+        // Live runtime difficulty/settings updates (rebuilds speed profile immediately)
+        void SetDifficulty(AiDifficulty difficulty);
+        void ApplySettings(const AiDriverSettings& settings);
+
+        static AiDriverProfile BuildProfile(const AiDriverSettings& settings);
 
     private:
         friend class Car;
 
-        // what the driver believes the car can do, seeded from its spec and replaced by measurements
+        // What the driver believes the car can do, seeded accurately from its spec and refined live from telemetry
         struct CarModel
         {
             void Seed(Physics* physics);
             void Measure(Physics* physics, float delta_time, float speed, bool on_road);
             float CorneringLimit(float speed) const; // m/s^2 the car can corner with at this speed
             float BrakingLimit(float speed) const;   // m/s^2 the car can stop with at this speed
-            float Key() const;                       // moves when the plan is out of date
+            float AccelLimit(float speed) const;     // m/s^2 net forward acceleration at this speed
+            float AeroDragDecel(float speed) const;  // m/s^2 aerodynamic + rolling drag at this speed
+            float Key() const;                       // moves when the speed plan is out of date
 
-            // all four tires' peak cornering force over mass, fitted as grip + grip * aero * v^2
-            float grip_lateral     = 9.81f;   // m/s^2 at standstill
-            float aero             = 0.0f;    // fractional grip gain per (m/s)^2
-            float aero_prior       = 0.0f;    // from the car's lift coefficients, holds the fit until fast samples arrive
-            float long_ratio       = 1.0f;    // peak drive and brake force over peak cornering force
-            float balance          = 0.85f;   // share of the tires' total grip the chassis reaches before an axle saturates
-            float brake_efficiency = 0.5f;    // conservative until an actual stop measures the brakes and abs
-            float roll_limit       = 1000.0f; // m/s^2, tall cars tip before the tires give up
-            float mass             = 1500.0f;
-            float length           = 4.6f;
-            float width            = 2.0f;
-            float peak_slip        = 0.1f;    // slip ratio where the tires make their most braking force
-            float slip_normal      = 0.08f;   // radians of body slip the car shows cornering at the limit without sliding
-            float understeer       = 0.0005f; // extra curvature gain per (m/s)^2
+            // Tire peak cornering acceleration over mass, fitted as grip_lateral * (1 + aero * v^2)
+            float grip_lateral      = 10.5f;   // m/s^2 at standstill
+            float aero              = 0.0f;    // fractional grip gain per (m/s)^2
+            float aero_prior        = 0.0f;    // from the car's lift/ground-effect coefficients
+            float drag_coeff_mass   = 0.0003f; // 0.5 * rho * Cd * A / mass (1/m)
+            float rolling_decel     = 0.14f;   // m/s^2
+            float long_ratio        = 1.0f;    // peak drive/brake force over peak cornering force
+            float balance           = 0.92f;   // share of total tire grip chassis achieves before one axle saturates
+            float brake_efficiency  = 0.88f;   // seeded realistically for ABS-equipped cars and refined on stops
+            float peak_power_w      = 350000.0f; // peak wheel power (W) for forward acceleration pass
+            float traction_ratio    = 0.65f;   // share of vehicle weight on driven axle(s) for launch/low-speed accel
+            float roll_limit        = 1000.0f; // m/s^2 dynamic rollover ceiling (critical for tall UTVs)
+            float mass              = 1500.0f;
+            float length            = 4.6f;
+            float width             = 2.0f;
+            float peak_slip         = 0.11f;   // slip ratio where tires make peak braking force
+            float slip_normal       = 0.08f;   // radians of body slip at limit cornering
+            float understeer        = 0.0003f; // extra curvature gain per (m/s)^2
+            float steering_rate     = 1.5f;    // rack speed in input units / second
+            float relaxation_length = 0.35f;   // tire relaxation length (m)
+            bool drs_available      = false;
+            bool is_awd             = false;
 
-            // tire use, smoothed like a driver feels it through the seat
+            // Smoothed tire utilization telemetry
             float front_use   = 0.0f;
             float rear_use    = 0.0f;
-            float lateral_use = 0.0f; // cornering force over cornering peak on the busier axle
+            float lateral_use = 0.0f;
 
         private:
             void SolveFit();
@@ -118,15 +175,17 @@ namespace spartan
             float fit_xy     = 0.0f;
         };
 
-        // per racing line point
+        // Per racing-line point
         struct Plan
         {
-            float speed      = 0.0f; // target in m/s
-            float grip_scale = 1.0f; // learned, scales the cornering grip here
-            bool trouble     = false; // this lap the car slid, ran wide or left the road here
+            float speed          = 0.0f;  // target speed in m/s
+            float grip_scale     = 1.0f;  // learned local grip scale
+            float max_use_seen   = 0.0f;  // highest tire use observed here this lap
+            float max_error_seen = 0.0f;  // worst tracking error observed here this lap
+            bool trouble         = false; // this lap the car slid, ran wide, or left the road here
         };
 
-        // the controls the driver changes, handed back as they were
+        // Controls temporarily overridden by the AI and restored on handback
         struct Handback
         {
             bool externally_controlled     = false;
@@ -135,34 +194,38 @@ namespace spartan
             bool abs                       = true;
             bool tc                        = true;
             bool yaw_control               = true;
+            bool drs_active                = false;
             float steering_speed_reduction = 0.0f;
         };
 
-        // another car as the driver sees it, velocity from how it moved since traffic far from the camera is moved without physics
+        // Tracked rival/traffic car state
         struct TrafficCar
         {
             math::Vector3 position;
             math::Vector3 velocity;
-            size_t index = 0;
+            size_t index           = 0;
+            float last_along       = 0.0f;
+            bool was_ahead         = false;
         };
 
-        // the closest car in the path the driver is taking
+        // Closest rival/obstacle in the active driving corridor
         struct Blocker
         {
-            bool found  = false;
-            float gap   = 0.0f; // bumper to bumper, meters
-            float speed = 0.0f; // along the line, m/s, negative when it comes the other way
-            bool is_car = false;
+            bool found    = false;
+            float gap     = 0.0f; // bumper to bumper, meters
+            float speed   = 0.0f; // along the line, m/s (negative if oncoming)
+            bool is_car   = false;
+            bool drafting = false;
         };
 
         void Possess(Car* car);
         void Release();
         void Tick(float delta_time);
-        void WatchTraffic(float delta_time, float speed, float plan_speed);
+        void WatchTrafficOpenRoad(float delta_time, float speed, float plan_speed);
+        void WatchTrafficRace(float delta_time, float speed, float plan_speed);
         float ObstacleGap(float offset, float speed) const;
 
         Physics* GetPhysics() const;
-        float Margin() const;
         float SpeedAt(float distance) const;
         void BuildPlan();
         void PlaceOnLine(size_t index);
@@ -170,6 +233,7 @@ namespace spartan
 
         std::shared_ptr<RacingLine> m_line;
         AiDriverSettings m_settings;
+        AiDriverProfile m_profile;
         AiDriverStats m_stats;
         CarModel m_model;
         Handback m_handback;
@@ -177,50 +241,57 @@ namespace spartan
         Car* m_car = nullptr;
         std::string m_name;
 
-        // where the car is
+        // Pose on the racing line
         size_t m_index        = 0;
         float m_distance      = 0.0f;
         float m_line_error    = 0.0f;
         float m_center_offset = 0.0f;
         float m_yaw_rate      = 0.0f;
 
-        // controls
-        float m_steering      = 0.0f;
-        float m_throttle      = 0.0f;
-        float m_brake_limit   = 1.0f; // most pedal the tires take before a wheel locks, found by feel like threshold braking
-        float m_hold_time     = 0.0f;
+        // Control state
+        float m_steering          = 0.0f;
+        float m_throttle          = 0.0f;
+        float m_brake             = 0.0f;
+        float m_brake_limit       = 1.0f;
+        float m_hold_time         = 0.0f;
+        float m_race_clock        = 0.0f; // seconds since launch (for organic humanization wave & grid sorting)
         float m_light_sample_time = 0.0f;
-        int m_light_dark          = -1; // last dusk/daylight verdict, -1 until sampled, the lamps switch only when it flips
-        bool m_grid_waiting   = false; // race organizer holds the countdown until every car is ready
-        bool m_timing         = false; // the lap in progress started at the line
+        int m_light_dark          = -1;
+        bool m_grid_waiting       = false;
+        bool m_timing             = false;
+        uint32_t m_seed           = 1;
 
-        // traffic
+        // Traffic & racecraft state
         std::unordered_map<const Car*, TrafficCar> m_traffic;
         Blocker m_blocker;
-        const Car* m_pass_car = nullptr; // compared by identity only; never dereferenced
-        float m_pass_target  = 0.0f; // meters right of the racing line the car wants to drive at, 0 is on the line
-        float m_pass_offset  = 0.0f; // where it drives now, eased toward the target
-        float m_pass_rate    = 0.0f; // m/s the offset moves at
-        float m_pass_commit  = 0.0f; // finish a lane change before reconsidering the racing line
-        float m_obstacle_gap = 1000.0f;
-        float m_obstacle_time = 0.0f;
-        float m_corridor_speed = 150.0f;
+        const Car* m_pass_car   = nullptr; // compared by identity only; never dereferenced
+        float m_pass_target     = 0.0f;    // meters right of the racing line the car wants to drive at
+        float m_pass_offset     = 0.0f;    // current smoothed lane offset
+        float m_pass_rate       = 0.0f;    // lateral offset velocity (m/s)
+        float m_pass_commit     = 0.0f;    // lane commitment timer
+        float m_defend_commit   = 0.0f;    // defensive move timer (one clean move per braking zone)
+        float m_defend_cooldown = 0.0f;
+        float m_attack_bonus    = 0.0f;    // temporary extra late-braking aggression when out-braking a rival
+        float m_obstacle_gap    = 1000.0f;
+        float m_obstacle_time   = 0.0f;
+        float m_corridor_speed  = 150.0f;
 
-        // learning and recovery timers
-        float m_previous_speed  = 0.0f;
-        float m_decel           = 0.0f;
-        float m_full_brake_time = 0.0f;
-        float m_saturated_time  = 0.0f;
-        float m_stuck_time      = 0.0f;
-        float m_upside_time     = 0.0f;
-        float m_wrong_way_time  = 0.0f;
+        // Learning & recovery timers
+        float m_previous_speed      = 0.0f;
+        float m_decel               = 0.0f;
+        float m_accel               = 0.0f;
+        float m_full_brake_time     = 0.0f;
+        float m_saturated_time      = 0.0f;
+        float m_stuck_time          = 0.0f;
+        float m_upside_time         = 0.0f;
+        float m_wrong_way_time      = 0.0f;
         float m_recovery_retry_time = 0.0f;
-        float m_rebuild_time    = 0.0f;
-        float m_log_time        = 0.0f;
-        float m_trace_time      = 0.0f;
-        FILE* m_trace           = nullptr; // verbose drivers write ai_driver_trace.csv in the working directory
-        float m_plan_key        = 0.0f; // car model the plan was last built with
-        float m_lap_error_max   = 0.0f;
-        bool m_excursion        = false;
+        float m_rebuild_time        = 0.0f;
+        float m_log_time            = 0.0f;
+        float m_trace_time          = 0.0f;
+        FILE* m_trace               = nullptr;
+        float m_plan_key            = 0.0f;
+        float m_lap_error_max       = 0.0f;
+        bool m_excursion            = false;
     };
 }

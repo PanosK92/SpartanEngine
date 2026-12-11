@@ -188,9 +188,11 @@ namespace spartan
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_track_entity_id, uint64_t);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_car_file, string);
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_car_prefab, SetCarPrefab, string);
-        SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_skill, float);
-        SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_max_speed, float);
-        SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_edge_margin, float);
+        SP_REGISTER_ATTRIBUTE_VALUE_SET(m_difficulty, SetDifficultyIndex, uint32_t);
+        SP_REGISTER_ATTRIBUTE_VALUE_SET(m_skill, SetSkill, float);
+        SP_REGISTER_ATTRIBUTE_VALUE_SET(m_aggression, SetAggression, float);
+        SP_REGISTER_ATTRIBUTE_VALUE_SET(m_max_speed, SetMaxSpeed, float);
+        SP_REGISTER_ATTRIBUTE_VALUE_SET(m_edge_margin, SetEdgeMargin, float);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_start_distance, float);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_start_offset, float);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_grid_start, bool);
@@ -201,12 +203,14 @@ namespace spartan
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_car_spawns, uint32_t);
         SP_REGISTER_DRIVER_STAT(lap, uint32_t);
         SP_REGISTER_DRIVER_STAT(resets, uint32_t);
+        SP_REGISTER_DRIVER_STAT(overtakes, uint32_t);
         SP_REGISTER_DRIVER_STAT(lap_time, float);
         SP_REGISTER_DRIVER_STAT(last_lap_time, float);
         SP_REGISTER_DRIVER_STAT(best_lap_time, float);
         SP_REGISTER_DRIVER_STAT(speed_kmh, float);
         SP_REGISTER_DRIVER_STAT(target_kmh, float);
         SP_REGISTER_DRIVER_STAT(line_error, float);
+        SP_REGISTER_DRIVER_STAT(offroad_time, float);
         SP_REGISTER_DRIVER_STAT(travelled, float);
         SP_REGISTER_DRIVER_STAT(ideal_lap, float);
         SP_REGISTER_DRIVER_STAT(cornering_g, float);
@@ -214,6 +218,8 @@ namespace spartan
         SP_REGISTER_DRIVER_STAT(front_use, float);
         SP_REGISTER_DRIVER_STAT(rear_use, float);
         SP_REGISTER_DRIVER_STAT(body_slip, float);
+        SP_REGISTER_DRIVER_STAT(defending, bool);
+        SP_REGISTER_DRIVER_STAT(slipstreaming, bool);
     }
 
     RaceDriver::~RaceDriver()
@@ -237,11 +243,77 @@ namespace spartan
     AiDriverSettings RaceDriver::GetDriverSettings() const
     {
         AiDriverSettings settings;
-        settings.skill     = m_skill;
-        settings.max_speed = m_max_speed;
-        settings.learning  = m_learning;
-        settings.verbose   = m_verbose;
+        settings.difficulty = static_cast<AiDifficulty>(clamp<uint32_t>(m_difficulty, 0u, static_cast<uint32_t>(AiDifficulty::Alien)));
+        settings.skill      = m_skill;
+        settings.aggression = m_aggression;
+        settings.max_speed  = m_max_speed;
+        settings.learning   = m_learning;
+        settings.verbose    = m_verbose;
         return settings;
+    }
+
+    void RaceDriver::SetDifficulty(AiDifficulty difficulty)
+    {
+        m_difficulty = static_cast<uint32_t>(difficulty);
+        m_skill      = AiDifficultyDefaultSkill(difficulty);
+        m_aggression = AiDifficultyDefaultAggression(difficulty);
+        if (car_alive(m_car) && m_car->GetAiDriver())
+        {
+            m_car->GetAiDriver()->ApplySettings(GetDriverSettings());
+        }
+    }
+
+    void RaceDriver::SetAggression(float aggression)
+    {
+        m_aggression = clamp(aggression, 0.0f, 1.0f);
+        if (car_alive(m_car) && m_car->GetAiDriver())
+        {
+            m_car->GetAiDriver()->ApplySettings(GetDriverSettings());
+        }
+    }
+
+    Color RaceDriver::GetPaintColor() const
+    {
+        return race_car_paint(GetEntity());
+    }
+
+    void RaceDriver::SetAllDifficulty(AiDifficulty difficulty)
+    {
+        for (Entity* entity : World::GetEntities())
+        {
+            if (RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr)
+            {
+                driver->SetDifficulty(difficulty);
+            }
+        }
+    }
+
+    AiDifficulty RaceDriver::GetCurrentRaceDifficulty()
+    {
+        for (Entity* entity : World::GetEntities())
+        {
+            if (RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr)
+            {
+                return driver->GetDifficulty();
+            }
+        }
+        return AiDifficulty::Pro;
+    }
+
+    void RaceDriver::RestartAllRaces()
+    {
+        vector<RaceDriver*> drivers;
+        for (Entity* entity : World::GetEntities())
+        {
+            if (RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr)
+            {
+                drivers.push_back(driver);
+            }
+        }
+        for (RaceDriver* driver : drivers)
+        {
+            driver->Start();
+        }
     }
 
     void RaceDriver::Start()
@@ -570,7 +642,9 @@ namespace spartan
         node.append_attribute("track_entity_id") = m_track_entity_id;
         node.append_attribute("car_file")        = m_car_file.c_str();
         node.append_attribute("car_prefab")      = m_car_prefab.c_str();
+        node.append_attribute("difficulty")      = AiDifficultyToString(GetDifficulty());
         node.append_attribute("skill")           = m_skill;
+        node.append_attribute("aggression")      = m_aggression;
         node.append_attribute("max_speed")       = m_max_speed;
         node.append_attribute("edge_margin")     = m_edge_margin;
         node.append_attribute("start_distance")  = m_start_distance;
@@ -587,6 +661,13 @@ namespace spartan
         m_car_file        = node.attribute("car_file").as_string(m_car_file.c_str());
         m_car_prefab      = node.attribute("car_prefab").as_string(m_car_prefab.c_str());
         m_skill           = clamp(node.attribute("skill").as_float(m_skill), 0.0f, 1.0f);
+        AiDifficulty parsed_difficulty = AiDifficultyFromSkill(m_skill);
+        if (const pugi::xml_attribute attr = node.attribute("difficulty"))
+        {
+            AiDifficultyFromString(attr.as_string(), parsed_difficulty);
+        }
+        m_difficulty      = static_cast<uint32_t>(parsed_difficulty);
+        m_aggression      = clamp(node.attribute("aggression").as_float(AiDifficultyDefaultAggression(parsed_difficulty)), 0.0f, 1.0f);
         m_max_speed       = clamp(node.attribute("max_speed").as_float(m_max_speed), 5.0f, 150.0f);
         m_edge_margin     = max(node.attribute("edge_margin").as_float(m_edge_margin), 0.0f);
         m_start_distance  = node.attribute("start_distance").as_float(m_start_distance);

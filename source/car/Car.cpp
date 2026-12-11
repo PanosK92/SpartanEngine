@@ -4085,15 +4085,12 @@ namespace spartan
             return;
         }
 
-        // one car draws the list per frame: the viewed car while its telemetry is up, on foot the first drivable car
+        // one car draws the race hud and car list per frame: the viewed car while viewing, on foot the first drivable car
         Car* viewed = GetViewed();
+        bool is_hud_owner = false;
         if (viewed)
         {
-            s_car_picker_on_foot = false;
-            if (viewed != this || !m_show_telemetry)
-            {
-                return;
-            }
+            is_hud_owner = (viewed == this);
         }
         else
         {
@@ -4106,10 +4103,39 @@ namespace spartan
                     break;
                 }
             }
-            if (owner != this)
+            is_hud_owner = (owner == this);
+        }
+        if (!is_hud_owner)
+        {
+            return;
+        }
+
+        // Live race leaderboard & difficulty switcher is always available while RaceDriver cars are active
+        Car* race_chosen = car_hud::draw_race_hud(viewed);
+        if (race_chosen && race_chosen != viewed)
+        {
+            race_chosen->SetShowTelemetry(false);
+            if (race_chosen->IsExternallyControlled())
+            {
+                race_chosen->Spectate();
+            }
+            else
+            {
+                race_chosen->Enter();
+            }
+            return;
+        }
+
+        if (viewed)
+        {
+            s_car_picker_on_foot = false;
+            if (!m_show_telemetry)
             {
                 return;
             }
+        }
+        else
+        {
             if (Input::GetKeyDownUnblocked(KeyCode::F3) || Input::GetKeyDown(KeyCode::Touchpad))
             {
                 s_car_picker_on_foot = !s_car_picker_on_foot;

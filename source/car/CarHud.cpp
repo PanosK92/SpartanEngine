@@ -16,11 +16,16 @@ Commercial use requires written permission and negotiated payment terms.
 #include "CarSimulation.h"
 #include "CarPresets.h"
 #include "CarPaints.h"
+#include "AiDriver.h"
 #include "../commands/console/ConsoleCommands.h"
+#include "../world/World.h"
 #include "../world/components/Physics.h"
+#include "../world/components/RaceDriver.h"
 #include "../world/Entity.h"
 #include "imgui/source/imgui.h"
 #include "widgets/Viewport.h"
+#include <algorithm>
+#include <cstdio>
 #include <string_view>
 //==========================================
 
@@ -1237,6 +1242,278 @@ namespace spartan::car_hud
                 }
             }
             ImGui::PopFont();
+        }
+        ImGui::End();
+        ImGui::PopStyleColor(5);
+        ImGui::PopStyleVar(3);
+
+        return chosen;
+    }
+
+    Car* draw_race_hud(Car* viewed)
+    {
+        struct Entrant
+        {
+            RaceDriver* driver = nullptr;
+            Car* car           = nullptr;
+            const AiDriver* ai = nullptr;
+            float progress     = 0.0f;
+            float speed_ms     = 0.0f;
+            Color paint        = Color(0.8f, 0.8f, 0.8f, 1.0f);
+            std::string label;
+        };
+
+        std::vector<Entrant> entrants;
+        for (Entity* entity : World::GetEntities())
+        {
+            RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr;
+            if (!driver)
+            {
+                continue;
+            }
+            Car* car           = driver->GetCar();
+            const AiDriver* ai = car ? car->GetAiDriver() : nullptr;
+            if (!car || !ai)
+            {
+                continue;
+            }
+            const AiDriverStats& stats = ai->GetStats();
+            Entrant e;
+            e.driver   = driver;
+            e.car      = car;
+            e.ai       = ai;
+            e.progress = stats.travelled;
+            e.speed_ms = stats.speed_kmh / 3.6f;
+            e.paint    = driver->GetPaintColor();
+            e.label    = car->GetDisplayName();
+            entrants.push_back(std::move(e));
+        }
+
+        if (entrants.empty())
+        {
+            return nullptr;
+        }
+
+        std::sort(entrants.begin(), entrants.end(), [](const Entrant& a, const Entrant& b)
+        {
+            return a.progress > b.progress;
+        });
+
+        ImVec2 region_pos;
+        ImVec2 region_size;
+        float scale = 1.0f;
+        if (!hud_region(region_pos, region_size, scale))
+        {
+            return nullptr;
+        }
+
+        static bool collapsed  = false;
+        const float width      = region_size.x / scale;
+        const float height     = region_size.y / scale;
+        const float margin     = 24.0f;
+        const float panel_w    = 356.0f;
+        const float header_h   = 28.0f;
+        const float diff_h     = 32.0f;
+        const float col_h      = 18.0f;
+        const float row_h      = 23.0f;
+        const size_t max_rows  = std::min<size_t>(entrants.size(), 8u);
+        const float panel_h    = collapsed ? header_h : (header_h + diff_h + col_h + row_h * static_cast<float>(max_rows) + 10.0f);
+        const bool telem_open  = viewed && viewed->GetShowTelemetry();
+        const float panel_x    = telem_open ? (width - panel_w) * 0.5f : margin;
+        const float panel_y    = telem_open ? (height - panel_h - 16.0f) : 8.0f;
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(83 / 255.0f, 216 / 255.0f, 229 / 255.0f, 0.22f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(83 / 255.0f, 216 / 255.0f, 229 / 255.0f, 0.32f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(83 / 255.0f, 216 / 255.0f, 229 / 255.0f, 0.45f));
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse;
+
+        Car* chosen = nullptr;
+        ImGui::SetNextWindowPos(ImVec2(region_pos.x + panel_x * scale, region_pos.y + panel_y * scale), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(panel_w * scale, panel_h * scale), ImGuiCond_Always);
+        if (ImGui::Begin("##race_hud", nullptr, flags))
+        {
+            const telemetry::painter panel{ ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), scale, IM_COL32(14, 22, 31, 208) };
+            panel.rect(0, 0, panel_w, panel_h, panel.fill, 10);
+
+            // Header: title, live difficulty badge, restart & collapse buttons
+            const AiDifficulty active_diff = RaceDriver::GetCurrentRaceDifficulty();
+            panel.text(12, 7, 13, telemetry::cyan, "AI RACE");
+            panel.text(76, 8, 12, telemetry::amber, AiDifficultyDisplayName(active_diff));
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (!collapsed)
+            {
+                const float rx = panel_w - 86.0f;
+                const float ry = 4.0f;
+                const float rw = 54.0f;
+                const float rh = 20.0f;
+                ImGui::SetCursorScreenPos(panel.point(rx, ry));
+                if (ImGui::Selectable("##race_reset", false, ImGuiSelectableFlags_None, ImVec2(rw * scale, rh * scale)))
+                {
+                    RaceDriver::RestartAllRaces();
+                }
+                dl->AddRect(panel.point(rx, ry), panel.point(rx + rw, ry + rh), IM_COL32(53, 73, 90, 200), 4 * scale);
+                panel.text(rx + 8.0f, ry + 4.0f, 11, IM_COL32(190, 205, 215, 255), "RESET");
+            }
+
+            {
+                const float cx = panel_w - 26.0f;
+                const float cy = 4.0f;
+                const float cw = 18.0f;
+                const float ch = 20.0f;
+                ImGui::SetCursorScreenPos(panel.point(cx, cy));
+                if (ImGui::Selectable("##race_collapse", false, ImGuiSelectableFlags_None, ImVec2(cw * scale, ch * scale)))
+                {
+                    collapsed = !collapsed;
+                }
+                dl->AddRect(panel.point(cx, cy), panel.point(cx + cw, cy + ch), IM_COL32(53, 73, 90, 200), 4 * scale);
+                panel.text(cx + 5.0f, cy + 3.0f, 13, telemetry::ink, collapsed ? "+" : "-");
+            }
+
+            if (!collapsed)
+            {
+                // Difficulty selector bar
+                panel.line(10, header_h, panel_w - 10, header_h, IM_COL32(53, 73, 90, 160));
+                static constexpr const char* tier_labels[5] = { "ROOKIE", "CLUB", "PRO", "EXPERT", "ALIEN" };
+                const float btn_y   = header_h + 5.0f;
+                const float btn_h   = 21.0f;
+                const float gap     = 4.0f;
+                const float total_w = panel_w - 20.0f;
+                const float btn_w   = (total_w - gap * 4.0f) / 5.0f;
+                for (int i = 0; i < 5; ++i)
+                {
+                    const AiDifficulty tier = static_cast<AiDifficulty>(i);
+                    const bool selected     = tier == active_diff;
+                    const float bx          = 10.0f + static_cast<float>(i) * (btn_w + gap);
+                    ImGui::PushID(100 + i);
+                    ImGui::SetCursorScreenPos(panel.point(bx, btn_y));
+                    if (ImGui::Selectable("##diff", selected, ImGuiSelectableFlags_None, ImVec2(btn_w * scale, btn_h * scale)))
+                    {
+                        RaceDriver::SetAllDifficulty(tier);
+                    }
+                    const ImVec2 bmin = panel.point(bx, btn_y);
+                    const ImVec2 bmax = panel.point(bx + btn_w, btn_y + btn_h);
+                    if (selected)
+                    {
+                        dl->AddRectFilled(bmin, bmax, IM_COL32(83, 216, 229, 45), 4 * scale);
+                    }
+                    const ImU32 edge   = selected ? telemetry::cyan : IM_COL32(53, 73, 90, 190);
+                    dl->AddRect(bmin, bmax, edge, 4 * scale);
+                    const float fsize  = 11.0f * scale;
+                    const ImVec2 tsize = ImGui::GetFont()->CalcTextSizeA(fsize, FLT_MAX, 0, tier_labels[i]);
+                    const ImVec2 tpos  = ImVec2((bmin.x + bmax.x - tsize.x) * 0.5f, (bmin.y + bmax.y - tsize.y) * 0.5f);
+                    dl->AddText(nullptr, fsize, tpos, selected ? telemetry::ink : IM_COL32(165, 180, 192, 255), tier_labels[i]);
+                    ImGui::PopID();
+                }
+
+                // Column header
+                const float col_y = header_h + diff_h;
+                panel.line(10, col_y, panel_w - 10, col_y, IM_COL32(53, 73, 90, 140));
+                panel.text(12, col_y + 3, 10, telemetry::muted, "POS");
+                panel.text(48, col_y + 3, 10, telemetry::muted, "CAR (CLICK TO WATCH)");
+                panel.right(panel_w - 118, col_y + 3, 10, telemetry::muted, "SPD");
+                panel.right(panel_w - 64, col_y + 3, 10, telemetry::muted, "GAP");
+                panel.right(panel_w - 12, col_y + 3, 10, telemetry::muted, "STATE");
+
+                // Standings rows
+                const float leader_progress = entrants.front().progress;
+                const float rows_y          = col_y + col_h;
+                for (size_t idx = 0; idx < max_rows; ++idx)
+                {
+                    const Entrant& e           = entrants[idx];
+                    const AiDriverStats& stats = e.ai->GetStats();
+                    const bool is_viewed       = e.car == viewed;
+                    const float ry             = rows_y + static_cast<float>(idx) * row_h;
+
+                    ImGui::PushID(e.car);
+                    ImGui::SetCursorScreenPos(panel.point(6, ry));
+                    if (ImGui::Selectable("##entrant", is_viewed, ImGuiSelectableFlags_None, ImVec2((panel_w - 12) * scale, row_h * scale)) && !is_viewed)
+                    {
+                        chosen = e.car;
+                    }
+
+                    char pos_buf[8];
+                    snprintf(pos_buf, sizeof(pos_buf), "P%zu", idx + 1);
+                    const ImU32 pos_col = idx == 0 ? telemetry::amber : (is_viewed ? telemetry::green : telemetry::ink);
+                    panel.text(12, ry + 4, 12, pos_col, pos_buf);
+
+                    const ImU32 swatch = IM_COL32(
+                        static_cast<int>(std::clamp(e.paint.r, 0.0f, 1.0f) * 255.0f),
+                        static_cast<int>(std::clamp(e.paint.g, 0.0f, 1.0f) * 255.0f),
+                        static_cast<int>(std::clamp(e.paint.b, 0.0f, 1.0f) * 255.0f),
+                        255);
+                    const ImVec2 dot = panel.point(39, ry + row_h * 0.5f);
+                    dl->AddCircleFilled(dot, 4.0f * scale, swatch);
+                    dl->AddCircle(dot, 4.0f * scale, IM_COL32(230, 240, 248, 160), 12, 1.0f);
+
+                    std::string short_name = e.label;
+                    if (short_name.size() > 16)
+                    {
+                        short_name.resize(15);
+                        short_name += ".";
+                    }
+                    char name_buf[40];
+                    snprintf(name_buf, sizeof(name_buf), "%s L%u", short_name.c_str(), stats.lap + 1);
+                    panel.text(48, ry + 4, 12, is_viewed ? telemetry::green : IM_COL32(215, 225, 232, 255), name_buf);
+
+                    char spd_buf[16];
+                    snprintf(spd_buf, sizeof(spd_buf), "%.0f", std::max(stats.speed_kmh, 0.0f));
+                    panel.right(panel_w - 118, ry + 4, 12, telemetry::ink, spd_buf);
+
+                    char gap_buf[20];
+                    if (idx == 0)
+                    {
+                        if (stats.best_lap_time > 0.0f)
+                        {
+                            snprintf(gap_buf, sizeof(gap_buf), "%.1fs", stats.best_lap_time);
+                        }
+                        else
+                        {
+                            snprintf(gap_buf, sizeof(gap_buf), "LEAD");
+                        }
+                    }
+                    else
+                    {
+                        const float gap_m = std::max(leader_progress - e.progress, 0.0f);
+                        const float gap_s = gap_m / std::max(e.speed_ms, 12.0f);
+                        snprintf(gap_buf, sizeof(gap_buf), "+%.1fs", gap_s);
+                    }
+                    panel.right(panel_w - 64, ry + 4, 12, idx == 0 ? telemetry::amber : telemetry::muted, gap_buf);
+
+                    const char* state_txt = "PACE";
+                    ImU32 state_col       = IM_COL32(130, 148, 162, 255);
+                    if (e.ai->IsHolding())
+                    {
+                        state_txt = "GRID";
+                        state_col = telemetry::amber;
+                    }
+                    else if (stats.defending)
+                    {
+                        state_txt = "DEF";
+                        state_col = IM_COL32(255, 110, 90, 255);
+                    }
+                    else if (stats.passing)
+                    {
+                        state_txt = "PASS";
+                        state_col = telemetry::green;
+                    }
+                    else if (stats.slipstreaming)
+                    {
+                        state_txt = "DRAFT";
+                        state_col = telemetry::cyan;
+                    }
+                    panel.right(panel_w - 12, ry + 4, 11, state_col, state_txt);
+
+                    ImGui::PopID();
+                }
+            }
         }
         ImGui::End();
         ImGui::PopStyleColor(5);
