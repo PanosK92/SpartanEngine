@@ -3671,6 +3671,7 @@ namespace spartan
             Vector3 axis;
             float angle      = 0.0f; // radians this frame, whole revolutions included
             float radius     = 0.0f;
+            float rim_radius = 0.0f; // inner metallic rim/spoke radius (excludes rubber tire)
             float half_width = 0.0f;
             bool tire        = false;
             uint32_t id      = 0;    // the motion id its pixels carry
@@ -3694,7 +3695,27 @@ namespace spartan
 
         // The cylinder a part sweeps. The face centers of its mesh box lie on its rim and on its axis
         // whatever the spin, unlike the corners or a world box.
-        auto grow_cylinder = [](Render* render, SpinRecord& record)
+        auto is_rubber_part = [](Render* render) -> bool
+        {
+            auto has_rubber_tag = [](const string& name) -> bool
+            {
+                string lower = name;
+                for (char& c : lower)
+                {
+                    c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+                }
+                return lower.find("rubber") != string::npos || lower.find("sidewall") != string::npos || lower.find("tire") != string::npos || lower.find("tyre") != string::npos;
+            };
+            if (Material* material = render->GetMaterial())
+            {
+                if (has_rubber_tag(material->GetObjectName()))
+                {
+                    return true;
+                }
+            }
+            return render->GetEntity() && has_rubber_tag(render->GetEntity()->GetObjectName());
+        };
+        auto grow_cylinder = [&](Render* render, SpinRecord& record)
         {
             const BoundingBox& box = render->GetBoundingBoxMesh();
             if (box.IsInfinite())
@@ -3703,6 +3724,8 @@ namespace spartan
             const Matrix& transform = render->GetEntity()->GetMatrix();
             const Vector3 center    = box.GetCenter();
             const Vector3 extents   = box.GetExtents();
+            float part_radius       = 0.0f;
+            float part_half_width   = 0.0f;
             for (uint32_t face = 0; face < 6; face++)
             {
                 const uint32_t axis    = face / 2;
@@ -3710,8 +3733,14 @@ namespace spartan
                 const Vector3 offset   = Vector3(axis == 0 ? extents.x * sign : 0.0f, axis == 1 ? extents.y * sign : 0.0f, axis == 2 ? extents.z * sign : 0.0f);
                 const Vector3 to_face  = transform * (center + offset) - record.pivot;
                 const float along      = to_face.Dot(record.axis);
-                record.radius          = max(record.radius, (to_face - record.axis * along).Length());
-                record.half_width      = max(record.half_width, fabsf(along));
+                part_radius            = max(part_radius, (to_face - record.axis * along).Length());
+                part_half_width        = max(part_half_width, fabsf(along));
+            }
+            record.radius     = max(record.radius, part_radius);
+            record.half_width = max(record.half_width, part_half_width);
+            if (!is_rubber_part(render))
+            {
+                record.rim_radius = max(record.rim_radius, part_radius);
             }
         };
 
@@ -3885,9 +3914,14 @@ namespace spartan
                 travel.y = -0.5f * (clip_previous.y / clip_previous.w - clip.y / clip.w);
             }
 
+            const float rim_radius = (record.tire && record.rim_radius > 0.0f && record.rim_radius < record.radius * 0.92f)
+                ? clamp(record.rim_radius, record.radius * 0.35f, record.radius * 0.88f)
+                : (record.tire ? record.radius * 0.78f : 0.0f);
+
             Renderer::view().frame.radial_blur_hubs[i]    = Vector4(record.pivot.x, record.pivot.y, record.pivot.z, record.angle);
             Renderer::view().frame.radial_blur_axes[i]    = Vector4(record.axis.x, record.axis.y, record.axis.z, static_cast<float>(record.id));
             Renderer::view().frame.radial_blur_extents[i] = Vector4(record.tire ? -record.radius : record.radius, record.half_width, travel.x, travel.y);
+            Renderer::view().frame.radial_blur_details[i] = Vector4(rim_radius, 0.0f, 0.0f, 0.0f);
             bounds.x = min(bounds.x, record.bounds.x);
             bounds.y = min(bounds.y, record.bounds.y);
             bounds.z = max(bounds.z, record.bounds.z);

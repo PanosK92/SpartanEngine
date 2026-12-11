@@ -24,17 +24,13 @@ static const float SHUTTER_CENTER_SCALE     = 0.5f;
 static const float NEIGHBORHOOD_RADIUS_PIXELS = 16.0f;
 
 // spinning objects, any whose pose turned this frame (see Renderer::UpdateFrameCb_RadialBlurHubs)
-static const int   SPIN_MAX_TAPS        = 32;        // dense arc sampling prevents spoke aliasing and static blue-noise speckle on spinning wheels
+static const int   SPIN_MAX_TAPS        = 48;        // dense arc sampling prevents spoke aliasing and tread strobing on spinning wheels
 static const float SPIN_MAX_HALF_ANGLE  = 0.785398f; // past 45 degrees each way a streak reads the same
-static const float SPIN_RIM_FRACTION    = 0.8f;      // of the radius, where open spokes give way to solid tire
-static const float SPIN_TIRE_FADE       = 0.12f;     // width of that transition, fraction of the rim radius
-// rubber keeps its shape and lettering: it takes color only from the slow part of its sweep and its streaks taper
-static const float SPIN_TIRE_MAX_SPEED  = 9.5f;      // m/s
-static const float SPIN_TIRE_TAIL_MIN   = 0.12f;
-static const float SPIN_TIRE_TAIL_POWER = 0.85f;
-// tread blocks stand past the tire outline by this fraction of the radius, searched for in this many steps
+static const float SPIN_RIM_FRACTION    = 0.78f;     // fallback fraction of outer radius when rim radius is unmeasured
+static const float SPIN_TIRE_FADE       = 0.08f;     // width of rim-to-rubber transition, fraction of the rim radius
+// tread notches sit inside the bounding cylinder by up to this fraction of the radius, searched inward in this many steps
 static const float SPIN_LUG_REACH       = 0.08f;
-static const int   SPIN_LUG_STEPS       = 2;
+static const int   SPIN_LUG_STEPS       = 4;
 
 // soft depth comparison, linear depth larger is farther, returns 1 when depth_a is closer or equal
 float soft_depth_compare(float depth_a, float depth_b)
@@ -319,6 +315,7 @@ struct spinner
     float3 axis;
     float  angle;      // radians this frame
     float  radius;     // 0 when unmeasured
+    float  rim_radius; // inner metallic rim/spoke radius (excludes tire rubber)
     float  half_width;
     bool   tire;
     bool   disc;       // flat and turning about its own axis, so its spokes sweep over what shows between them
@@ -330,6 +327,7 @@ spinner spinner_load(uint index)
     float4 hub     = buffer_frame.radial_blur_hubs[index];
     float4 axis    = buffer_frame.radial_blur_axes[index];
     float4 extents = buffer_frame.radial_blur_extents[index];
+    float4 details = buffer_frame.radial_blur_details[index];
 
     spinner s;
     s.id         = pack_material_index((uint)axis.w);
@@ -339,15 +337,22 @@ spinner spinner_load(uint index)
     s.radius     = abs(extents.x);
     s.half_width = extents.y;
     s.tire       = extents.x < 0.0f;
+    s.rim_radius = details.x > 0.0f ? details.x : s.radius * SPIN_RIM_FRACTION;
     s.disc       = s.radius > 0.0f && s.half_width <= 0.75f * s.radius;
     s.travel_uv  = extents.zw;
     return s;
 }
 
+// maps an unjittered post-upscale output uv to the jittered g-buffer uv
+float2 gbuffer_uv(float2 uv)
+{
+    return uv + buffer_frame.taa_jitter_current * float2(0.5f, -0.5f);
+}
+
 // every draw writes its motion id, the sign only says whether its material asked for radial blur
 float motion_id(float2 uv)
 {
-    return abs(tex_velocity.SampleLevel(samplers[sampler_point_clamp], uv * get_render_uv_scale(), 0).z);
+    return abs(tex_velocity.SampleLevel(samplers[sampler_point_clamp], gbuffer_uv(uv) * get_render_uv_scale(), 0).z);
 }
 
 bool spinner_find(float id, out uint index)
@@ -375,12 +380,12 @@ bool spinner_covers(spinner s, float2 uv)
 
 float depth_raw(float2 uv)
 {
-    return tex_depth.SampleLevel(samplers[sampler_point_clamp], uv * get_render_uv_scale(), 0).r;
+    return tex_depth.SampleLevel(samplers[sampler_point_clamp], gbuffer_uv(uv) * get_render_uv_scale(), 0).r;
 }
 
 float3 view_point(float2 uv, float depth)
 {
-    return get_position(depth, uv) - get_camera_position();
+    return get_position(depth, gbuffer_uv(uv)) - get_camera_position();
 }
 
 float4 view_clip(float3 position)
@@ -389,12 +394,12 @@ float4 view_clip(float3 position)
     return mul(float4(position + get_camera_position(), 1.0f), view_projection);
 }
 
-// view_depth is not positive behind the camera
+// unjittered output uv (matches post-upscale color texture); view_depth is not positive behind the camera
 float2 screen_point(float3 position, out float view_depth)
 {
     float4 clip = view_clip(position);
     view_depth  = clip.w;
-    return clip.w > 1e-6f ? ndc_to_uv(clip.xy / clip.w + buffer_frame.taa_jitter_current) : 0.0f;
+    return clip.w > 1e-6f ? ndc_to_uv(clip.xy / clip.w) : 0.0f;
 }
 
 float3 scene_point(float2 uv)
@@ -440,7 +445,7 @@ bool face_hit(spinner s, float3 direction, out float t)
     float side  = dot(s.pivot, s.axis) <= 0.0f ? 1.0f : -1.0f;
     float plane = dot(s.pivot, s.axis) + s.half_width * side;
     t = plane / facing;
-    return t > 0.0f && axle_distance(s, direction * t) < s.radius * SPIN_RIM_FRACTION;
+    return t > 0.0f && axle_distance(s, direction * t) < s.rim_radius;
 }
 
 // the closest a view ray comes to the axle while it is between the two sides, and where
@@ -471,25 +476,26 @@ float axle_approach(spinner s, float3 direction, out float t)
     return length(ray_across * t - pivot_across);
 }
 
-// Past the rim the only openings are between the tread blocks of the tire outline. A ray grazing the
-// outline looks through one when tire shows a little further in, and the blocks sweep it at that depth.
+// Past the rim the only openings are notches between tread blocks strictly inside s.radius (already the
+// outermost lug-tip radius). Step toward the tire center so both radial outer notches (side view) and
+// lateral shoulder notches (rear/chase view) are caught without extending outside the tire cylinder.
 bool lug_hit(spinner s, float3 direction, out float t)
 {
-    float reach   = s.radius * SPIN_LUG_REACH;
     float closest = axle_approach(s, direction, t);
-    if (closest >= s.radius + reach)
+    if (closest >= s.radius)
         return false;
 
+    float reach   = s.radius * SPIN_LUG_REACH;
     float3 graze  = direction * t;
     float3 offset = graze - s.pivot;
-    float3 inward = (s.axis * dot(s.axis, offset) - offset) * (reach / (max(closest, 1e-4f) * SPIN_LUG_STEPS));
+    float dist    = max(length(offset), 1e-4f);
+    float3 inward = (-offset / dist) * (reach / SPIN_LUG_STEPS);
     for (int i = 1; i <= SPIN_LUG_STEPS; ++i)
     {
         float view_depth;
         float2 uv = screen_point(graze + inward * i, view_depth);
         if (view_depth > 0.0f && is_valid_uv(uv) && spinner_covers(s, uv))
         {
-            t = dot(scene_point(uv), direction);
             return true;
         }
     }
@@ -519,7 +525,7 @@ bool spinner_in_front(float2 uv, out spinner nearest, out float3 anchor)
         if (!s.disc)
             continue;
 
-        float bound = s.radius * (1.0f + SPIN_LUG_REACH) + s.half_width;
+        float bound = s.radius + s.half_width;
         float3 miss = cross(direction, s.pivot);
         if (dot(miss, miss) > bound * bound)
             continue;
@@ -574,12 +580,16 @@ float3 sweep_point(sweep w, float t)
     float3 position = w.anchor - w.anchor_drift * t;
     float3 ray      = w.ray - w.ray_drift * t;
 
-    // under perspective the point stays in the plane of its circle, near edge on a constant depth stands in
-    float facing = dot(ray, w.axis);
-    if (facing * facing > 0.0025f * dot(ray, ray))
+    // under perspective a face-on disc stays in the plane of its circle; at grazing chase-camera angles
+    // dividing by dot(ray, axis) amplifies drift, so blend smoothly to the direct 3D anchor shift
+    float ray_len    = max(length(ray), 1e-6f);
+    float facing_raw = dot(ray, w.axis);
+    float planar     = smoothstep(0.25f, 0.45f, abs(facing_raw) / ray_len);
+    if (planar > 0.0f)
     {
-        float distance = dot(w.center, w.axis) / facing;
-        position = distance > 0.0f ? ray * distance : position;
+        float distance = dot(w.center, w.axis) / facing_raw;
+        if (distance > 0.0f)
+            position = lerp(position, ray * distance, planar);
     }
 
     float3 offset = position - w.center;
@@ -613,11 +623,13 @@ float sweep_length_px(sweep w, float2 uv, float2 resolution)
     return longest;
 }
 
-// 0 once the swept point went round to the far side of the spinner. Spokes passing over gaps are real,
-// so only depth steps on the scale of the orbit are rejected.
-float near_side(float behind, float orbit)
+// 0 once the swept point went round to the far side of the spinner or behind a foreground occluder.
+// Edge-on chase views use a tight rubber tolerance so horizon wraps do not sample the far side,
+// while side-on views allow staggered outer/inner shoulder lugs spanning the tire width.
+float near_side(float behind, float orbit, float rubber, float half_width, float side_view)
 {
-    float tolerance = 0.1f + 0.5f * orbit;
+    float rubber_tol = lerp(0.08f, max(0.12f, half_width * 1.5f), smoothstep(0.25f, 0.70f, side_view));
+    float tolerance  = lerp(0.1f + 0.5f * orbit, rubber_tol, rubber);
     return saturate((behind + 2.0f * tolerance) / tolerance);
 }
 
@@ -637,10 +649,7 @@ struct backdrop
     float  weight;
 };
 
-// Integrates a spinner pixel, or a pixel its spokes sweep over (a gap), over the exposure. Each tap finds
-// the surface point that covers the pixel at one moment and looks where it is shown now. It finds that
-// point (it covers the pixel), something behind it (the pixel shows its background at that moment), or
-// something in front of it like a fender or a caliper (nothing can be said and nothing bleeds in).
+// Integrates a spinner pixel, or a pixel its spokes/lugs sweep over (a gap), over the exposure.
 // clear_color is what the pixel shows while nothing of the spinner covers it.
 float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spinner s, float3 anchor, bool is_gap, float3 clear_color)
 {
@@ -652,35 +661,45 @@ float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spin
     float3 orbit_offset = anchor - w.center;
     float  orbit        = length(orbit_offset);
     // the rim barrel, the spokes and the brake all sit at their own distance behind the anchor
-    float own_behind     = scene_range(uv) - length(anchor);
-    float reveal_behind  = is_gap ? -0.03f : own_behind;
+    float own_behind    = scene_range(uv) - length(anchor);
+    float reveal_behind = is_gap ? -0.03f : own_behind;
 
-    // rubber, 0 on the rim and 1 on the tread, and the part of the sweep it takes its color from
-    float rubber      = 0.0f;
-    float color_reach = 1.0f;
+    // rubber, 0 on the open rim/spokes and 1 on the solid tire sidewall/tread
+    float rubber = 0.0f;
     if (s.tire && s.radius > 0.0f)
     {
-        float rim   = s.radius * SPIN_RIM_FRACTION;
-        rubber      = smoothstep(rim, rim * (1.0f + SPIN_TIRE_FADE), orbit);
-        float speed = abs(s.angle) / max(buffer_frame.delta_time, MIN_FRAME_TIME) * orbit;
-        color_reach = lerp(1.0f, min(1.0f, SPIN_TIRE_MAX_SPEED / max(speed, 1e-6f)), rubber);
+        float rim = s.rim_radius;
+        rubber    = smoothstep(rim * (1.0f - SPIN_TIRE_FADE * 0.5f), rim * (1.0f + SPIN_TIRE_FADE), orbit);
     }
-    // a surface closer to the axle than the view ray ever gets can never cross it
-    float t_closest;
-    float slack = max(orbit - axle_approach(s, normalize(w.ray), t_closest), 0.0f);
 
-    int   taps       = clamp((int)ceil(length_px * 1.5f), 16, SPIN_MAX_TAPS);
+    // closest approach of this pixel's view ray to the axle; rays inside the carcass never reveal background,
+    // while outer tread tips (radial) and lateral shoulder lugs (axial) can reveal background between blocks
+    float3 ray_dir       = normalize(w.ray);
+    float  side_view     = abs(dot(ray_dir, s.axis));
+    float  t_closest;
+    float  closest       = axle_approach(s, ray_dir, t_closest);
+    float  along_frac    = s.half_width > 1e-4f ? abs(dot(anchor - s.pivot, s.axis)) / s.half_width : 0.0f;
+    float  lug_zone_rad  = smoothstep(s.radius * 0.88f, s.radius * 0.96f, closest);
+    float  edge_on       = 1.0f - smoothstep(0.55f, 0.80f, side_view);
+    float  lug_zone_side = smoothstep(0.68f, 0.80f, along_frac) * smoothstep(s.rim_radius * 1.05f, s.rim_radius * 1.25f, orbit) * edge_on;
+    float  lug_zone      = rubber * max(lug_zone_rad, lug_zone_side);
+
+    int   taps       = clamp((int)ceil(length_px * 1.5f), 20, SPIN_MAX_TAPS);
     float tap_step   = rcp((float)taps);
     float spacing_sq = max(4.0f * length_px * length_px * tap_step * tap_step, 1.0f);
 
-    float3 covered_color  = 0.0f;
-    float  covered_tint   = 0.0f; // weight of the colors, the rubber takes fewer of them than it covers
-    float  covered        = 0.0f;
-    backdrop still        = (backdrop)0; // things that do not turn
-    backdrop deeper       = (backdrop)0; // spinner surfaces further back, the brake disc behind the spokes
+    float3 covered_color = 0.0f;
+    float  covered       = 0.0f;
+    backdrop still       = (backdrop)0; // things that do not turn
+    backdrop deeper      = (backdrop)0; // spinner surfaces further back, the brake disc behind the spokes
     for (int i = 0; i < taps; ++i)
     {
-        float  t        = lerp(-1.0f, 1.0f, ((float)i + 0.25f + 0.5f * noise) * tap_step);
+        float  t         = lerp(-1.0f, 1.0f, ((float)i + 0.25f + 0.5f * noise) * tap_step);
+        // smooth Tukey shutter window avoids box-filter double-edge ringing on fast spokes and lugs
+        float  shutter_w = smoothstep(1.0f, 0.82f, abs(t));
+        if (shutter_w <= 1e-4f)
+            continue;
+
         float3 position = sweep_point(w, t);
         float  view_depth;
         float2 tap_uv   = screen_point(position, view_depth);
@@ -688,21 +707,22 @@ float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spin
             continue;
 
         // what the frame shows along the same view ray, distances along a ray scale with view depth
-        float range     = length(position);
-        float raw       = depth_raw(tap_uv);
-        float scene     = raw > 0.0f ? min(range * linearize_depth(raw) / max(view_depth, 1e-6f), 1e6f) : 1e6f;
-        float behind    = scene - range;
-        float3 surface  = position * (scene / max(range, 1e-6f));
-        float affinity  = tap_affinity(tap_uv, uv, resolution, spacing_sq);
-        float r_tap     = axle_distance(s, position);
-        float r_surface = axle_distance(s, surface);
+        float range    = length(position);
+        float raw      = depth_raw(tap_uv);
+        float scene    = raw > 0.0f ? min(range * linearize_depth(raw) / max(view_depth, 1e-6f), 1e6f) : 1e6f;
+        float behind   = scene - range;
+        float affinity = tap_affinity(tap_uv, uv, resolution, spacing_sq);
 
         if (!spinner_covers(s, tap_uv))
         {
-            // the road a tire presses into lies inside its circle, the tire yields to it
-            float pressed = saturate((r_tap - r_surface) / 0.02f) * step(abs(dot(s.axis, surface - s.pivot)), s.half_width);
-            float exposed = max(saturate((behind - reveal_behind) / 0.02f + 0.5f), rubber * pressed);
-            still.weight += exposed;
+            // A pixel piercing the solid tire carcass never reveals background behind it; taps that step off
+            // the curved horizon simply wrapped onto the far side while solid rubber still covers this pixel.
+            if (!is_gap && rubber > 0.5f && lug_zone < 0.01f)
+                continue;
+
+            float reveal_mask = is_gap ? 1.0f : lerp(1.0f, lug_zone, rubber);
+            float exposed     = saturate((behind - reveal_behind) / 0.02f + 0.5f) * reveal_mask * shutter_w;
+            still.weight     += exposed;
             if (!is_gap && exposed > 0.0f)
             {
                 still.color    += color_at(tap_uv) * (exposed * affinity);
@@ -711,37 +731,20 @@ float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spin
             continue;
         }
 
-        // the tread between two blocks of the outline never reaches out to the view ray
-        float visible  = near_side(behind, orbit);
-        float coverage = visible * lerp(1.0f, saturate((r_surface - r_tap + slack) / 0.02f + 1.5f), rubber);
-        still.weight  += visible - coverage;
+        // tap landed on this spinning wheel: near_side rejects far-side horizon wraps while accepting
+        // all visible lugs, tread valleys, spokes and brake surfaces on the camera-facing side
+        float coverage = near_side(behind, orbit, rubber, s.half_width, side_view);
 
-        // a disc turning behind a caliper never covers it, behind a spoke it shows only where nothing still hides it
-        float hidden  = is_gap ? 1.0f - saturate((own_behind - behind) / 0.01f) : saturate((behind - own_behind) / 0.02f - 1.0f);
-        float back    = coverage * hidden;
-        float tail    = lerp(SPIN_TIRE_TAIL_MIN, 1.0f, pow(saturate(1.0f - abs(t) / color_reach), SPIN_TIRE_TAIL_POWER));
-        float tint    = (coverage - back) * max(abs(t) < color_reach ? lerp(1.0f, tail, rubber) : 0.0f, 1e-3f);
-        float3 color  = color_at(tap_uv);
-        covered_color += color * tint;
-        covered_tint  += tint;
-        covered       += coverage - back;
+        // a brake disc turning behind spokes shows only through the open rim, never through solid tire rubber
+        float hidden = (1.0f - rubber) * (is_gap ? 1.0f - saturate((own_behind - behind) / 0.01f) : saturate((behind - own_behind) / 0.02f - 1.0f));
+        float back   = coverage * hidden * shutter_w;
+        float front  = (coverage - coverage * hidden) * shutter_w;
+        float3 color = color_at(tap_uv);
+        covered_color   += color * front;
+        covered         += front;
         deeper.color    += color * back;
         deeper.affinity += back * affinity;
         deeper.weight   += back;
-    }
-
-    // what shows just past the tire outline most likely hides between its tread blocks too
-    if (!is_gap && rubber > 0.0f)
-    {
-        float3 beyond = w.center + orbit_offset * (1.0f + s.radius * SPIN_LUG_REACH / max(orbit, 1e-4f));
-        float  view_depth;
-        float2 beyond_uv = screen_point(beyond, view_depth);
-        if (view_depth > 0.0f && is_valid_uv(beyond_uv) && !spinner_covers(s, beyond_uv) && scene_range(beyond_uv) > length(beyond))
-        {
-            float affinity  = tap_affinity(beyond_uv, uv, resolution, spacing_sq);
-            still.color    += color_at(beyond_uv) * affinity;
-            still.affinity += affinity;
-        }
     }
 
     // a gap shows itself while uncovered, a spinner pixel whatever the taps nearest to it saw behind it
@@ -749,18 +752,18 @@ float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spin
     float  opened = still.weight + deeper.weight;
     if (!is_gap)
     {
-        float seen = still.affinity + deeper.affinity;
+        float seen          = still.affinity + deeper.affinity;
         float3 still_color  = still.color / max(still.affinity, 1e-30f);
         float3 deeper_color = deeper.color / max(deeper.weight, 1e-5f);
-        clear  = lerp(deeper_color, still_color, still.affinity / max(seen, 1e-30f));
-        opened = seen > 0.0f ? opened : 0.0f;
+        clear               = lerp(deeper_color, still_color, still.affinity / max(seen, 1e-30f));
+        opened              = seen > 0.0f ? opened : 0.0f;
     }
 
     float total = covered + opened;
     if (total <= 1e-5f)
         return clear_color;
 
-    return (covered_color * (covered / max(covered_tint, 1e-8f)) + clear * opened) / total;
+    return (covered_color + clear * opened) / total;
 }
 
 // blurs along the motion vectors
@@ -993,7 +996,7 @@ float4 motion_blur_reconstruction(
     if (exposure > 0.0f && all(uv >= buffer_frame.radial_blur_bounds.xy) && all(uv <= buffer_frame.radial_blur_bounds.zw))
     {
         uint index;
-        if (spinner_find(abs(velocity_sample.z), index))
+        if (spinner_find(motion_id(uv), index))
         {
             s        = spinner_load(index);
             spinning = abs(swept_half_angle(s, exposure)) >= 1e-4f;
