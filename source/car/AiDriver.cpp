@@ -84,7 +84,7 @@ namespace spartan
             case AiDifficulty::Club:   return "club";
             case AiDifficulty::Pro:    return "pro";
             case AiDifficulty::Expert: return "expert";
-            case AiDifficulty::Alien:  return "alien";
+            case AiDifficulty::Senna:  return "senna";
             default:                   return "pro";
         }
     }
@@ -97,7 +97,7 @@ namespace spartan
             case AiDifficulty::Club:   return "Club";
             case AiDifficulty::Pro:    return "Pro";
             case AiDifficulty::Expert: return "Expert";
-            case AiDifficulty::Alien:  return "Alien";
+            case AiDifficulty::Senna:  return "Senna";
             default:                   return "Pro";
         }
     }
@@ -125,9 +125,9 @@ namespace spartan
             out = AiDifficulty::Expert;
             return true;
         }
-        if (lower == "alien" || lower == "legend" || lower == "ace" || lower == "4")
+        if (lower == "senna" || lower == "alien" || lower == "legend" || lower == "ace" || lower == "4")
         {
-            out = AiDifficulty::Alien;
+            out = AiDifficulty::Senna;
             return true;
         }
         return false;
@@ -151,7 +151,7 @@ namespace spartan
         {
             return AiDifficulty::Expert;
         }
-        return AiDifficulty::Alien;
+        return AiDifficulty::Senna;
     }
 
     float AiDifficultyDefaultSkill(AiDifficulty difficulty)
@@ -162,7 +162,7 @@ namespace spartan
             case AiDifficulty::Club:   return 0.50f;
             case AiDifficulty::Pro:    return 0.78f;
             case AiDifficulty::Expert: return 0.92f;
-            case AiDifficulty::Alien:  return 1.00f;
+            case AiDifficulty::Senna:  return 1.00f;
             default:                   return 0.78f;
         }
     }
@@ -175,14 +175,14 @@ namespace spartan
             case AiDifficulty::Club:   return 0.42f;
             case AiDifficulty::Pro:    return 0.68f;
             case AiDifficulty::Expert: return 0.84f;
-            case AiDifficulty::Alien:  return 0.96f;
+            case AiDifficulty::Senna:  return 0.96f;
             default:                   return 0.68f;
         }
     }
 
     AiDriverProfile AiDriver::BuildProfile(const AiDriverSettings& settings)
     {
-        // Base curves indexed by AiDifficulty (Rookie .. Alien), then fine-tuned by skill & aggression
+        // Base curves indexed by AiDifficulty (Rookie .. Senna), then fine-tuned by skill & aggression
         static constexpr AiDriverProfile presets[5] =
         {
             // Rookie: smooth, predictable, leaves clear pace and space for beginners
@@ -193,7 +193,7 @@ namespace spartan
             { 0.88f, 0.88f, 0.97f, 0.11f, 0.93f, 0.78f, 0.94f, 0.06f, 0.72f, 0.24f, 0.68f, 0.55f, 4.4f, 0.025f },
             // Expert: near-limit qualifying pace, aggressive late-braking dive-bombs, proactive defense
             { 0.93f, 0.92f, 1.00f, 0.07f, 0.98f, 0.90f, 0.98f, 0.02f, 0.60f, 0.18f, 0.85f, 0.80f, 5.0f, 0.035f },
-            // Alien: maximum physical tire utilization, razor-sharp trail braking, ruthless clean racecraft
+            // Senna: maximum physical tire utilization, razor-sharp trail braking, ruthless clean racecraft
             { 0.965f, 0.95f, 1.00f, 0.04f, 1.00f, 0.98f, 1.00f, 0.00f, 0.52f, 0.13f, 0.96f, 0.95f, 5.4f, 0.045f }
         };
 
@@ -1586,7 +1586,7 @@ namespace spartan
             WatchTrafficOpenRoad(delta_time, speed, plan_lookahead_speed);
         }
 
-        // Subtle organic humanization wave on lower tiers (zero on Alien)
+        // Subtle organic humanization wave on lower tiers (zero on Senna)
         const float wander_offset = m_profile.line_wander > 0.005f
             ? m_profile.line_wander * sinf(m_distance * 0.017f + static_cast<float>(m_seed % 97u) * 0.37f)
             : 0.0f;

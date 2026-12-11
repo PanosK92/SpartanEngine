@@ -243,7 +243,7 @@ namespace spartan
     AiDriverSettings RaceDriver::GetDriverSettings() const
     {
         AiDriverSettings settings;
-        settings.difficulty = static_cast<AiDifficulty>(clamp<uint32_t>(m_difficulty, 0u, static_cast<uint32_t>(AiDifficulty::Alien)));
+        settings.difficulty = static_cast<AiDifficulty>(clamp<uint32_t>(m_difficulty, 0u, static_cast<uint32_t>(AiDifficulty::Senna)));
         settings.skill      = m_skill;
         settings.aggression = m_aggression;
         settings.max_speed  = m_max_speed;

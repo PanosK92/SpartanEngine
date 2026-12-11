@@ -243,7 +243,7 @@ namespace spartan::player_body
                 return false;
             }
             Physics* physics = parent->GetComponent<Physics>();
-            return physics && physics->GetBodyType() == BodyType::Controller;
+            return physics && physics->GetBodyType() == BodyType::Controller && physics->IsEnabled();
         }
 
         inline bool read_car_driver_motion(uint64_t car_id, float& out_seated)
@@ -885,9 +885,10 @@ namespace spartan::player_body
             return;
         }
 
-        Car* car     = get_occupied_car();
-        Entity* seat = car ? car->GetDriverAnchor("seat") : nullptr;
-        const bool on_foot_active = !car && is_player_camera(camera);
+        Car* car                  = get_occupied_car();
+        Entity* seat              = car ? car->GetDriverAnchor("seat") : nullptr;
+        const bool spectating_car = !car && (Car::GetViewed() != nullptr || Car::IsCameraControlled(camera_entity));
+        const bool on_foot_active = !car && !spectating_car && is_player_camera(camera);
         const bool in_car_active  = car != nullptr && seat != nullptr;
 
         if (!on_foot_active && !in_car_active)

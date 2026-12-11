@@ -8,10 +8,21 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ========
 #include "pch.h"
 #include "Input.h"
+#include "../core/Engine.h"
 SP_WARNINGS_OFF
 #include <SDL3/SDL.h>
 SP_WARNINGS_ON
 //===================
+
+#ifdef _WIN32
+extern "C"
+{
+    __declspec(dllimport) void* __stdcall GetForegroundWindow();
+    __declspec(dllimport) unsigned long __stdcall GetWindowThreadProcessId(void* hWnd, unsigned long* lpdwProcessId);
+    __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
+    __declspec(dllimport) short __stdcall GetAsyncKeyState(int vKey);
+}
+#endif
 
 //= NAMESPACES ===============
 using namespace std;
@@ -82,5 +93,29 @@ namespace spartan
         {
             m_keys[i] = key_states[keyboard_scancodes[i]];
         }
+
+        #ifdef _WIN32
+        // function keys (e.g. F3 telemetry) can be dropped by SDL when an ImGui viewport or Windows hook intercepts WM_KEYDOWN;
+        // mirror VK_F1..VK_F15 directly while our process owns the foreground window
+        if (!Engine::IsHeadless())
+        {
+            unsigned long foreground_pid = 0;
+            if (void* foreground = GetForegroundWindow())
+            {
+                GetWindowThreadProcessId(foreground, &foreground_pid);
+            }
+            if (foreground_pid == GetCurrentProcessId())
+            {
+                constexpr int vk_f1 = 0x70;
+                for (uint32_t i = 0; i < 15; i++)
+                {
+                    if ((GetAsyncKeyState(vk_f1 + static_cast<int>(i)) & 0x8000) != 0)
+                    {
+                        m_keys[i] = true;
+                    }
+                }
+            }
+        }
+        #endif
     }
 }

@@ -330,7 +330,7 @@ namespace spartan
                     AiDifficulty diff = AiDifficulty::Pro;
                     if (!AiDifficultyFromString(*diff_str, diff))
                     {
-                        return json_error("invalid difficulty (use rookie, club, pro, expert, alien)");
+                        return json_error("invalid difficulty (use rookie, club, pro, expert, senna)");
                     }
                     RaceDriver::SetAllDifficulty(diff);
                 }
@@ -390,7 +390,7 @@ namespace spartan
                 AiDifficulty diff = AiDifficulty::Pro;
                 if (!AiDifficultyFromString(*diff_str, diff))
                 {
-                    return json_error("invalid difficulty (use rookie, club, pro, expert, alien)");
+                    return json_error("invalid difficulty (use rookie, club, pro, expert, senna)");
                 }
                 settings.difficulty = diff;
                 settings.skill      = AiDifficultyDefaultSkill(diff);

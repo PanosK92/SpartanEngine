@@ -1350,6 +1350,26 @@ namespace spartan::car_hud
             ImDrawList* dl = ImGui::GetWindowDrawList();
             if (!collapsed)
             {
+                if (viewed)
+                {
+                    const bool telem_on = viewed->GetShowTelemetry();
+                    const float tx = panel_w - 144.0f;
+                    const float ty = 4.0f;
+                    const float tw = 54.0f;
+                    const float th = 20.0f;
+                    ImGui::SetCursorScreenPos(panel.point(tx, ty));
+                    if (ImGui::Selectable("##race_telem", telem_on, ImGuiSelectableFlags_None, ImVec2(tw * scale, th * scale)))
+                    {
+                        viewed->SetShowTelemetry(!telem_on);
+                    }
+                    if (telem_on)
+                    {
+                        dl->AddRectFilled(panel.point(tx, ty), panel.point(tx + tw, ty + th), IM_COL32(83, 216, 229, 45), 4 * scale);
+                    }
+                    dl->AddRect(panel.point(tx, ty), panel.point(tx + tw, ty + th), telem_on ? telemetry::cyan : IM_COL32(53, 73, 90, 200), 4 * scale);
+                    panel.text(tx + 7.0f, ty + 4.0f, 11, telem_on ? telemetry::ink : IM_COL32(190, 205, 215, 255), "TELEM");
+                }
+
                 const float rx = panel_w - 86.0f;
                 const float ry = 4.0f;
                 const float rw = 54.0f;
@@ -1381,7 +1401,7 @@ namespace spartan::car_hud
             {
                 // Difficulty selector bar
                 panel.line(10, header_h, panel_w - 10, header_h, IM_COL32(53, 73, 90, 160));
-                static constexpr const char* tier_labels[5] = { "ROOKIE", "CLUB", "PRO", "EXPERT", "ALIEN" };
+                static constexpr const char* tier_labels[5] = { "ROOKIE", "CLUB", "PRO", "EXPERT", "SENNA" };
                 const float btn_y   = header_h + 5.0f;
                 const float btn_h   = 21.0f;
                 const float gap     = 4.0f;

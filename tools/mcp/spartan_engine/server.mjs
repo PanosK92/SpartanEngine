@@ -7034,11 +7034,11 @@ register_tool(
 register_tool(
   server,
   "vehicle_ai",
-  "Hand any car to the racing ai in play mode, or tune active race drivers live. Supports difficulty tiers (rookie, club, pro, expert, alien), aggression (0..1), skill (0..1), max_speed (m/s), launch_delay, learning, verbose, stop, or all: true to update every RaceDriver live (optionally with restart: true).",
+  "Hand any car to the racing ai in play mode, or tune active race drivers live. Supports difficulty tiers (rookie, club, pro, expert, senna), aggression (0..1), skill (0..1), max_speed (m/s), launch_delay, learning, verbose, stop, or all: true to update every RaceDriver live (optionally with restart: true).",
   {
     id: z.string().optional(),
     track: z.string().optional(),
-    difficulty: z.enum(["rookie", "club", "pro", "expert", "alien"]).optional(),
+    difficulty: z.enum(["rookie", "club", "pro", "expert", "senna"]).optional(),
     aggression: z.number().min(0).max(1).optional(),
     skill: z.number().min(0).max(1).optional(),
     max_speed: z.number().positive().optional(),

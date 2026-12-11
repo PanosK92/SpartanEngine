@@ -226,13 +226,13 @@ namespace spartan
         }
 
         const uint32_t index = static_cast<uint32_t>(key);
-        return (m_keys[index] && !keys_previous_frame[index]) || keys_pressed_this_frame[index];
+        return (m_keys[index] || keys_pressed_this_frame[index]) && !keys_previous_frame[index];
     }
 
     bool Input::GetKeyDownUnblocked(const KeyCode key)
     {
         const uint32_t index = static_cast<uint32_t>(key);
-        return (m_keys[index] && !keys_previous_frame[index]) || keys_pressed_this_frame[index];
+        return (m_keys[index] || keys_pressed_this_frame[index]) && !keys_previous_frame[index];
     }
 
     bool Input::GetKeyUp(const KeyCode key)

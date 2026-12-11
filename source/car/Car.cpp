@@ -3209,7 +3209,7 @@ namespace spartan
 
         // lazy camera finding - needed because parallel entity loading means camera might not exist during prefab creation
         // prefer the player flycam (camera under a controller body) over cinematic sequence cameras
-        if (m_camera_follows && !default_camera)
+        if (m_is_drivable && !default_camera)
         {
             std::vector<Entity*> root_entities;
             World::GetRootEntities(root_entities);
@@ -4114,7 +4114,7 @@ namespace spartan
         Car* race_chosen = car_hud::draw_race_hud(viewed);
         if (race_chosen && race_chosen != viewed)
         {
-            race_chosen->SetShowTelemetry(false);
+            race_chosen->SetShowTelemetry(viewed ? viewed->GetShowTelemetry() : false);
             if (race_chosen->IsExternallyControlled())
             {
                 race_chosen->Spectate();

@@ -27,7 +27,7 @@ namespace spartan
         Club   = 1,
         Pro    = 2,
         Expert = 3,
-        Alien  = 4
+        Senna  = 4
     };
 
     const char* AiDifficultyToString(AiDifficulty difficulty);
