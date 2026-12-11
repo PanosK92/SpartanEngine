@@ -113,8 +113,8 @@ float2 area_shadow_rect_uv(uint sample_index, uint loop_index, float width, floa
     uint ny = AREA_SHADOW_SAMPLES / nx;
 
     // 128x128 RG blue noise on contiguous checkerboard cell coordinates keeps spatial error isotropic
-    // at high frequencies so light.hlsl's bilateral blur removes it cleanly with zero diagonal stripes.
-    float2 bn          = noise_blue2(float2(cell), true);
+    // at high frequencies so light.hlsl's bilateral blur removes it cleanly without temporal flicker.
+    float2 bn          = noise_blue2(float2(cell), false);
     float2 jitter      = frac(bn + float(loop_index) * float2(0.75487766625f, 0.56984029100f)) - 0.5f;
     float2 cell_center = float2(sample_index % nx, sample_index / nx) + 0.5f;
     return (cell_center + jitter * 0.90f) / float2(nx, ny) - 0.5f;
@@ -280,32 +280,28 @@ void ray_gen()
             float3 transmission = 0.0f;
             float blocker = SHADOW_RAY_MAX_DISTANCE;
             bool blocked = false;
-            uint sun_samples = checkerboard ? 1u : 2u;
-            // Contiguous checkerboard cell coordinates keep the 2D blue-noise spectrum high-frequency
-            // without stride-2 aliasing into low-frequency shadow-edge clumps.
-            uint2 cell         = checkerboard ? launch_id : pixel;
-            uint  sample_cycle = checkerboard ? (buffer_frame.frame >> 2u) : buffer_frame.frame;
-            float2 bn          = noise_blue2(float2(cell), false);
-            [loop] for (uint i = 0; i < sun_samples; ++i)
+            const uint sun_samples = 2u;
+            float2 bn              = noise_blue2(float2(pixel), false);
+            [unroll] for (uint i = 0; i < sun_samples; ++i)
             {
-                float sample_idx = float(sample_cycle * sun_samples + i);
-                float r          = sqrt(frac(bn.x + sample_idx * 0.7548776662f));
-                float theta      = frac(bn.y + sample_idx * 0.5698402910f) * PI2;
-                float2 disk      = float2(cos(theta), sin(theta)) * r;
-                float3 sample_dir = sample_sun_direction(light_dir, disk, SUN_ANGULAR_RADIUS);
-                float normal_sign = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
+                float  sample_idx  = float(buffer_frame.frame * sun_samples + i);
+                float  r           = sqrt(frac(bn.x + sample_idx * 0.7548776662f));
+                float  theta       = frac(bn.y + sample_idx * 0.5698402910f) * PI2;
+                float2 disk        = float2(cos(theta), sin(theta)) * r;
+                float3 sample_dir  = sample_sun_direction(light_dir, disk, SUN_ANGULAR_RADIUS);
+                float normal_sign  = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
                 float sample_offset = max(base_offset, rt_lod_shadow_offset(camera_distance));
-                float3 origin = pos_ws + offset_normal * (sample_offset * normal_sign);
-                float2 vis = camera_distance > 35.0f
+                float3 origin      = pos_ws + offset_normal * (sample_offset * normal_sign);
+                float2 vis         = camera_distance > 35.0f
                     ? trace_fast_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE)
                     : (thin_foliage
                         ? rt_trace_canopy_transmission(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE)
                         : trace_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE));
-                float4 glass = (vis.x > 0.0f && camera_distance < 12.0f)
+                float4 glass       = (vis.x > 0.0f && camera_distance < 12.0f)
                     ? trace_glass_shadow(vis.x, origin, sample_dir, min(SHADOW_RAY_MAX_DISTANCE, 12.0f))
                     : float4(vis.x.xxx, -1.0f);
-                transmission += glass.rgb;
-                float distance = shadow_blocker_distance(vis.x < 0.99f, vis.y, glass.w);
+                transmission      += glass.rgb;
+                float distance     = shadow_blocker_distance(vis.x < 0.99f, vis.y, glass.w);
                 if (distance > 0.0f)
                 {
                     blocker = min(blocker, distance);

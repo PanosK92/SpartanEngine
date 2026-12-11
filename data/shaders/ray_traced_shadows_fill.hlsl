@@ -82,38 +82,115 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
         offset_normal = -offset_normal;
     }
 
-    float2 bn        = noise_blue2(float2(pixel), false);
-    float sample_idx = float(buffer_frame.frame);
-    float r          = sqrt(frac(bn.x + sample_idx * 0.7548776662f));
-    float theta      = frac(bn.y + sample_idx * 0.5698402910f) * PI2;
-    float2 disk      = float2(cos(theta), sin(theta)) * r;
-    float3 sample_dir = fill_sample_sun_direction(light_dir, disk, fill_sun_radius);
-    float normal_sign = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
-    float sample_off  = max(base_offset, rt_lod_shadow_offset(camera_distance));
-    float3 origin     = pos_ws + offset_normal * (sample_off * normal_sign);
+    // Matches ray_traced_shadows.hlsl R2 blue-noise sequence so penumbra pixels match traced pixels identically
+    const uint sun_samples = 2u;
+    float2 bn              = noise_blue2(float2(pixel), false);
+    float  sample_off      = max(base_offset, rt_lod_shadow_offset(camera_distance));
 
-    float2 vis;
-    if (camera_distance > 35.0f)
+    float3 transmission = 0.0f;
+    float  blocker      = fill_shadow_ray_max;
+    bool   blocked      = false;
+    [unroll] for (uint i = 0; i < sun_samples; ++i)
     {
-        vis = fill_trace_fast_opaque_shadow(origin, sample_dir, fill_shadow_ray_max);
+        float  sample_idx = float(buffer_frame.frame * sun_samples + i);
+        float  r          = sqrt(frac(bn.x + sample_idx * 0.7548776662f));
+        float  theta      = frac(bn.y + sample_idx * 0.5698402910f) * PI2;
+        float2 disk       = float2(cos(theta), sin(theta)) * r;
+        float3 sample_dir = fill_sample_sun_direction(light_dir, disk, fill_sun_radius);
+        float normal_sign = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
+        float3 origin     = pos_ws + offset_normal * (sample_off * normal_sign);
+
+        float2 vis;
+        if (camera_distance > 35.0f)
+        {
+            vis = fill_trace_fast_opaque_shadow(origin, sample_dir, fill_shadow_ray_max);
+        }
+        else if (thin_foliage)
+        {
+            vis = rt_trace_canopy_transmission(origin, sample_dir, fill_shadow_ray_max);
+        }
+        else
+        {
+            float hit_d = rt_trace_foliage_shadow(origin, sample_dir, fill_shadow_ray_max);
+            vis         = hit_d >= 0.0f ? float2(0.0f, hit_d) : float2(1.0f, 0.0f);
+        }
+
+        float3 ray_trans = vis.x.xxx;
+        float  ray_dist  = vis.x < 0.99f ? vis.y : 0.0f;
+        if (vis.x > 0.0f && camera_distance < 12.0f)
+        {
+            RtTransmittance glass = rt_trace_transmittance(origin, sample_dir, min(fill_shadow_ray_max, 12.0f));
+            ray_trans             = vis.x * glass.color;
+            if (vis.x >= 0.99f && glass.distance > 0.0f)
+            {
+                ray_dist = glass.distance;
+            }
+        }
+
+        transmission += ray_trans;
+        if (ray_dist > 0.0f)
+        {
+            blocker = min(blocker, ray_dist);
+            blocked = true;
+        }
     }
-    else if (thin_foliage)
+
+    return shadow_mask_pack(transmission / sun_samples, blocked ? blocker : 0.0f);
+}
+
+// Inline exact local point/spot shadow ray for boundary pixels where traced neighbours disagree
+float4 fill_trace_local_edge(LightParameters light, float2 uv, float3 pos_ws, float3 normal_ws)
+{
+    MaterialParameters material = material_parameters[get_material_index(uv)];
+    bool has_scattering = material.subsurface_scattering > 0.0f;
+    bool thin_foliage   = has_scattering && ((material.flags & (1u << 11)) != 0u);
+
+    float3 to_light      = light.position - pos_ws;
+    float  dist_to_light = length(to_light);
+    if (dist_to_light < 0.001f || dist_to_light >= light.range)
     {
-        vis = rt_trace_canopy_transmission(origin, sample_dir, fill_shadow_ray_max);
+        return shadow_mask_pack(1.0f, 0.0f);
     }
-    else
+
+    if (pass_bool(pass_ray_traced_shadows::light_culling) && !has_scattering && dot(normal_ws, to_light) < -0.001f)
     {
-        float hit_d = rt_trace_foliage_shadow(origin, sample_dir, fill_shadow_ray_max);
+        return shadow_mask_pack(0.0f, 0.0f);
+    }
+
+    float3 to_camera      = get_camera_position() - pos_ws;
+    float camera_distance = length(to_camera);
+    float3 offset_normal  = get_geometric_normal(uv);
+    if (dot(offset_normal, offset_normal) == 0.0f)
+    {
+        offset_normal = normal_ws;
+    }
+    if (dot(offset_normal, to_camera) < 0.0f)
+    {
+        offset_normal = -offset_normal;
+    }
+
+    float3 light_dir   = to_light / dist_to_light;
+    float local_offset = max(0.001f + min(camera_distance * 0.00001f, 0.002f), rt_lod_shadow_offset(camera_distance));
+    float normal_sign  = thin_foliage && dot(offset_normal, light_dir) < 0.0f ? -1.0f : 1.0f;
+    float3 origin      = pos_ws + offset_normal * (local_offset * normal_sign);
+
+    float3 to_target = light.position - origin;
+    float  distance  = length(to_target);
+    float  ray_max   = min(max(distance - 0.01f, 0.001f), fill_shadow_ray_max);
+    float2 vis       = float2(1.0f, 0.0f);
+    if (distance > 0.011f)
+    {
+        float hit_d = rt_trace_foliage_shadow(origin, to_target / distance, ray_max);
         vis         = hit_d >= 0.0f ? float2(0.0f, hit_d) : float2(1.0f, 0.0f);
     }
 
     float3 transmission = vis.x.xxx;
-    float blocker       = vis.x < 0.99f ? vis.y : 0.0f;
-    if (vis.x > 0.0f && camera_distance < 12.0f)
+    float  blocker      = vis.x < 0.99f ? vis.y : 0.0f;
+    if (vis.x > 0.0f && camera_distance < 10.0f && distance < 8.0f)
     {
-        RtTransmittance glass = rt_trace_transmittance(origin, sample_dir, min(fill_shadow_ray_max, 12.0f));
+        RtTransmittance glass = rt_trace_transmittance(origin, to_target / max(distance, 0.001f), ray_max);
         transmission          = vis.x * glass.color;
-        if (glass.distance > 0.0f)
+        if (vis.x >= 0.99f && glass.distance > 0.0f)
         {
             blocker = glass.distance;
         }
@@ -265,23 +342,80 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float tie_threshold = lerp(0.48f, 0.52f, noise_blue(float2(pixel), false));
 
     float4 samples[4];
-    bool   has_lit     = false;
-    bool   has_blocked = false;
     [unroll]
     for (uint i = 0; i < 4; i++)
     {
-        samples[i]     = tex_uav[neighbours[i]];
+        samples[i] = tex_uav[neighbours[i]];
+    }
+
+    // Check the 4 immediate traced neighbours first, then the symmetric outer ring (+/-2..3 px) so
+    // every parity sees equal coverage on all sides while staying fully unrolled and fast.
+    bool has_lit     = false;
+    bool has_blocked = false;
+    bool has_partial = false;
+    [unroll]
+    for (uint i = 0; i < 4; i++)
+    {
         float3 vis     = shadow_mask_unpack(samples[i]);
         float  max_vis = max(vis.r, max(vis.g, vis.b));
         bool   is_lit  = all(vis >= 0.99f) || (samples[i].g <= 0.0f && max_vis > 0.5f);
+        bool   is_dark = max_vis <= 0.01f;
         has_lit        = has_lit || is_lit;
-        has_blocked    = has_blocked || !is_lit;
+        has_blocked    = has_blocked || is_dark;
+        has_partial    = has_partial || (!is_lit && !is_dark);
     }
 
-    // Refine only the ~1-2% of pixels on shadow boundaries or thin geometry silhouettes with an exact
-    // inline ray, eliminating 2x2 staircases and moving-car dappled-shadow mottling while keeping 98%+ zero-ray fill.
-    bool need_edge_trace = (has_lit && has_blocked) || (raw_weight_sum <= 0.05f);
-    if (need_edge_trace && depth < 80.0f)
+    bool need_edge_trace = (has_lit && has_blocked) || has_partial || (raw_weight_sum <= 0.05f);
+    if (!need_edge_trace)
+    {
+        int2 ring_lo = lower - 2;
+        int2 ring_hi = upper + 2;
+        int2 ring_taps[12] =
+        {
+            int2(ring_lo.x, ring_lo.y),
+            int2(lower.x,   ring_lo.y),
+            int2(upper.x,   ring_lo.y),
+            int2(ring_hi.x, ring_lo.y),
+            int2(ring_lo.x, lower.y),
+            int2(ring_hi.x, lower.y),
+            int2(ring_lo.x, upper.y),
+            int2(ring_hi.x, upper.y),
+            int2(ring_lo.x, ring_hi.y),
+            int2(lower.x,   ring_hi.y),
+            int2(upper.x,   ring_hi.y),
+            int2(ring_hi.x, ring_hi.y)
+        };
+        [unroll]
+        for (uint r = 0; r < 12; r++)
+        {
+            uint2 tap      = uint2(clamp(ring_taps[r], first, last));
+            float4 s       = tex_uav[tap];
+            float3 vis     = shadow_mask_unpack(s);
+            float  max_vis = max(vis.r, max(vis.g, vis.b));
+            bool   is_lit  = all(vis >= 0.99f) || (s.g <= 0.0f && max_vis > 0.5f);
+            bool   is_dark = max_vis <= 0.01f;
+            has_lit        = has_lit || is_lit;
+            has_blocked    = has_blocked || is_dark;
+            has_partial    = has_partial || (!is_lit && !is_dark);
+        }
+        need_edge_trace = (has_lit && has_blocked) || has_partial;
+    }
+
+    LightParameters sun = light_parameters[0];
+    bool sun_casts      = (sun.flags & (1u << 0)) != 0u && (sun.flags & (1u << 3)) != 0u && sun.intensity > 0.0f;
+    MaterialParameters fill_mat = material_parameters[get_material_index(uv)];
+    bool fill_scattering = fill_mat.subsurface_scattering > 0.0f;
+    bool sun_backfacing  = sun_casts && !fill_scattering && dot(normal, normalize(-sun.direction)) <= 0.0f;
+
+    if (!sun_casts)
+    {
+        tex_uav[pixel] = shadow_mask_pack(1.0f, 0.0f);
+    }
+    else if (sun_backfacing)
+    {
+        tex_uav[pixel] = shadow_mask_pack(0.0f, 0.0f);
+    }
+    else if (need_edge_trace && depth < fill_shadow_ray_max)
     {
         tex_uav[pixel] = fill_trace_sun_edge(pixel, uv, pos_ws, normal);
     }
@@ -292,17 +426,53 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     for (uint slice = 0; slice < slices; slice++)
     {
-        // Unassigned slots have no consumers.
-        if (pass_uint(pass_ray_traced_shadows::local_shadow_lights + slice) == 0u)
+        uint light_i = pass_uint(pass_ray_traced_shadows::local_shadow_lights + slice);
+        if (light_i == 0u || light_i >= buffer_frame.cluster_light_count)
         {
             continue;
         }
 
+        LightParameters light = light_parameters[light_i];
+        bool is_area          = (light.flags & (1u << 6)) != 0u;
+
+        bool local_lit     = false;
+        bool local_blocked = false;
+        bool local_partial = false;
         [unroll]
         for (uint i = 0; i < 4; i++)
         {
-            samples[i] = tex_uav_rt_shadows_local[uint3(neighbours[i], slice)];
+            samples[i]     = tex_uav_rt_shadows_local[uint3(neighbours[i], slice)];
+            float3 vis     = shadow_mask_unpack(samples[i]);
+            float  max_vis = max(vis.r, max(vis.g, vis.b));
+            bool   is_lit  = all(vis >= 0.99f) || (samples[i].g <= 0.0f && max_vis > 0.5f);
+            bool   is_dark = max_vis <= 0.01f;
+            local_lit      = local_lit || is_lit;
+            local_blocked  = local_blocked || is_dark;
+            local_partial  = local_partial || (!is_lit && !is_dark);
         }
-        tex_uav_rt_shadows_local[uint3(pixel, slice)] = fill_signal(samples, weights, tie_threshold);
+
+        if (is_area)
+        {
+            // Area lights bypass SIGMA and store continuous 4-stratum visibility; blend linearly
+            // with bilateral weights instead of binary snapping to avoid 4-frame staircase crawl.
+            float3 vis_sum = 0.0f;
+            [unroll]
+            for (uint i = 0; i < 4; i++)
+            {
+                vis_sum += shadow_mask_unpack(samples[i]) * weights[i];
+            }
+            tex_uav_rt_shadows_local[uint3(pixel, slice)] = shadow_mask_pack(vis_sum, 0.0f);
+            continue;
+        }
+
+        bool local_edge = (local_lit && local_blocked) || local_partial || (raw_weight_sum <= 0.05f);
+        if (local_edge && depth < fill_shadow_ray_max)
+        {
+            tex_uav_rt_shadows_local[uint3(pixel, slice)] = fill_trace_local_edge(light, uv, pos_ws, normal);
+        }
+        else
+        {
+            tex_uav_rt_shadows_local[uint3(pixel, slice)] = fill_signal(samples, weights, tie_threshold);
+        }
     }
 }
