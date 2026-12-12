@@ -1692,6 +1692,11 @@ namespace spartan
         vector<uint32_t>& indices
     )
     {
+        // A growing terrain chunk may need a new allocation. Reject it
+        // before building meshlets that AddGeometry would have to build again.
+        if (vertices.size() > m_global_vertex_capacity || indices.size() > m_global_index_capacity)
+            return false;
+
         vector<Sb_MeshletBounds> meshlets;
         vector<uint32_t> unique_vertices;
         vector<uint32_t> micro_indices;
@@ -1707,8 +1712,6 @@ namespace spartan
         );
 
         if (
-            vertices.size() > m_global_vertex_capacity ||
-            indices.size() > m_global_index_capacity ||
             meshlets.size() > m_global_meshlet_capacity ||
             unique_vertices.size() > m_global_meshlet_vertex_capacity ||
             micro_indices.size() > m_global_meshlet_micro_capacity
@@ -1762,9 +1765,9 @@ namespace spartan
             m_cpu_geometry_released = false;
             m_vertices              = vertices;
             m_indices               = indices;
-            m_meshlets              = meshlets;
-            m_meshlet_vertices      = unique_vertices;
-            m_meshlet_micro_indices = micro_indices;
+            m_meshlets              = move(meshlets);
+            m_meshlet_vertices      = move(unique_vertices);
+            m_meshlet_micro_indices = move(micro_indices);
 
             m_sub_meshes[0].parent_page.reset();
             GeometryRange& range      = m_sub_meshes[0].root;

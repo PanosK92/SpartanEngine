@@ -142,8 +142,10 @@ namespace spartan
             (string("cpu_indirect_draw_args_") + to_string(i)).c_str()
         );
 
+        // Draw records and instance tasks are shader inputs only. Mapped
+        // instance buffers avoid a staging copy for both streams on D3D12.
         fr.indirect_draw_data = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_DrawData)),
+            RHI_Buffer_Type::Instance, static_cast<uint32_t>(sizeof(Sb_DrawData)),
             indirect_draw_capacity, nullptr, true,
             (string("indirect_draw_data_") + to_string(i)).c_str()
         );
@@ -172,7 +174,7 @@ namespace spartan
         );
 
         fr.cull_tasks = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_CullTask)),
+            RHI_Buffer_Type::Instance, static_cast<uint32_t>(sizeof(Sb_CullTask)),
             cull_task_capacity, nullptr, true,
             (string("cull_tasks_") + to_string(i)).c_str()
         );
@@ -217,9 +219,14 @@ namespace spartan
                 return;
             uint32_t capacity = buffer->GetElementCount();
             while (capacity < count) capacity *= 2;
-            buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, buffer->GetStride(), capacity, nullptr,
+            buffer = make_shared<RHI_Buffer>(buffer->GetType(), buffer->GetStride(), capacity, nullptr,
                 mappable, (string(name) + "_" + to_string(m_frame_resource_index)).c_str());
         };
+        // Dense scatter can double the draw list when the first nearby clusters
+        // refine. Reserve that headroom before driving reaches those clusters,
+        // avoiding four consecutive mapped buffer allocations on the render path.
+        if (!reduced && instances >= renderer_max_instance_cull_entries / 2u)
+            draws = max(draws, 32u * 1024u);
         grow(frame.indirect_draw_data, draws, "indirect_draw_data", true);
         grow(frame.surviving_instances, static_cast<uint32_t>(min<uint64_t>(instances, max_instances)), "surviving_instances");
         grow(frame.impostor_instances, static_cast<uint32_t>(min<uint64_t>(instances, max_instances)), "impostor_instances");

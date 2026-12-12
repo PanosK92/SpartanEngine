@@ -66,7 +66,7 @@
   <Resource file="textures/cloth_velvet_curtain_packed_slot0.tex_packed.texture" />
   <Resource file="textures/cloth_velvet_curtain_packed_slot0.tex_packed_2.texture" />
  </OwnedResources>
- <Environment utc_days="9665.2506397366524" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="4.5" wind_y="0" wind_z="-2.5" puddliness="0" rain="0" cloud_coverage="0.800000012" />
+ <Environment utc_days="9665.11" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="4.5" wind_y="0" wind_z="-2.5" puddliness="0" rain="0" cloud_coverage="0.35" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -75,15 +75,15 @@
   <Variable name="r.grid" value="0.000000" />
  </ConsoleVariables>
  <Entities>
-  <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0.455778 2.15336 41.5937" rotation="0 0 0 1" scale="1 1 1">
+  <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 2.15 38" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0.000108383 0.999542 -0.0300518 0.0036049" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="1.068652e-18 0.9998477 -0.01745241 6.122301e-17" scale="1 1 1">
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.3613568" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="-0.00090951 0.870061 0.00160532 0.492941" scale="1 1 1">
    <light flags="3" light_type="0" color_r="0.760870039" color_g="1.00591183" color_b="1.64558065" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="2" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
-   <script file_path="project/scripts/sun.lua" rot_roll="0" preset="dusk" rot_pitch="0" Initialize="" volumetric="false" override_rotation="false" rot_yaw="0" />
+   <script file_path="project/scripts/sun.lua" rot_roll="0" preset="day" rot_pitch="0" Initialize="" volumetric="false" override_rotation="false" rot_yaw="0" />
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 0 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -871,15 +871,15 @@
    </Entity>
   </Entity>
   <Entity name="labels" id="9675109218977940119" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-   <Entity name="label_hub_title" id="17575115025872537479" active="true" position="0 4.6 15.8" rotation="0 1 -0 -6.22985e-08" scale="1 1 1">
+   <Entity name="label_hub_title" id="17575115025872537479" active="true" position="0 5.52 15.8" rotation="0 1 -0 -6.22985e-08" scale="1 1 1">
     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="pe_label" material_path="project/physics_example_resources/materials/pe_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="PHYSICS PLAYGROUND" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="1.10000002" depth="0.119999997" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
    </Entity>
-   <Entity name="label_hub_follow" id="5317327052594336147" active="true" position="0 3.8 15.8" rotation="0 1 -0 -6.22985e-08" scale="1 1 1">
+   <Entity name="label_hub_follow" id="5317327052594336147" active="true" position="0 4.68 15.8" rotation="0 1 -0 -6.22985e-08" scale="1 1 1">
     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="pe_label" material_path="project/physics_example_resources/materials/pe_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Follow a coloured path to a station, then click a red button" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.340000004" depth="0.0500000007" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
    </Entity>
-   <Entity name="label_hub_controls" id="5431418651506487129" active="true" position="0 3.3 15.8" rotation="0 1 -0 -6.22985e-08" scale="1 1 1">
+   <Entity name="label_hub_controls" id="5431418651506487129" active="true" position="0 4.1 15.8" rotation="0 1 -0 -6.22985e-08" scale="1 1 1">
     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="pe_label" material_path="project/physics_example_resources/materials/pe_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Left Click: press a button        Alt + Left Click: grab anything        Alt + Right Click + Left Click: shoot a cube" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.239999995" depth="0.0399999991" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
    </Entity>
@@ -1743,6 +1743,163 @@
     <Entity name="wrecking_ball" id="13702435043958416891" active="true" position="0 -0.38 0" rotation="0 0 0 1" scale="0.2 0.2 0.2">
      <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="pe_chain_steel" material_path="project/physics_example_resources/materials/pe_chain_steel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="Welcome concourse" id="6829112000000150000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Cypress" id="6829112000000150001" active="true" position="-13 0 -20" rotation="-0 0.9990482 -0 -0.04361939" scale="1.313538 1.313538 1.313538">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150002" active="true" position="-19 0 -17.47559" rotation="0 0.9333144 -0 0.3590602" scale="0.9459354 0.9459354 0.9459354">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150003" active="true" position="-25 0 -17.27211" rotation="0 0.433456 -0 0.9011748" scale="1.271107 1.271107 1.271107">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150004" active="true" position="-31 0 -19.57664" rotation="0 -0.6279826 0 0.7782274" scale="0.9948751 0.9948751 0.9948751">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150005" active="true" position="-37 0 -22.27041" rotation="-0 -0.9573272 0 -0.2890061" scale="1.216638 1.216638 1.216638">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150006" active="true" position="-43 0 -22.87677" rotation="-0 -0.391493 0 -0.9201811" scale="1.053782 1.053782 1.053782">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150007" active="true" position="-49 0 -20.83825" rotation="-0 0.0806355 -0 -0.9967437" scale="1.154472 1.154472 1.154472">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150008" active="true" position="-11.7 0 13" rotation="0 0.386711 -0 0.922201" scale="0.58 0.58 0.58">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150009" active="true" position="-11.7 0 31" rotation="-0 0.07410849 -0 -0.9972502" scale="0.58 0.58 0.58">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150010" active="true" position="13 0 -20" rotation="0 -0.953717 0 0.3007058" scale="1.313538 1.313538 1.313538">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150011" active="true" position="19 0 -17.47559" rotation="0 -0.105266 0 0.9944441" scale="0.9459354 0.9459354 0.9459354">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150012" active="true" position="25 0 -17.27211" rotation="0 0.6519275 -0 0.7582813" scale="1.271107 1.271107 1.271107">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150013" active="true" position="31 0 -19.57664" rotation="0 0.9142438 -0 0.4051646" scale="0.9948751 0.9948751 0.9948751">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150014" active="true" position="37 0 -22.27041" rotation="0 0.9995074 -0 0.03138396" scale="1.216638 1.216638 1.216638">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150015" active="true" position="43 0 -22.87677" rotation="-0 0.7875008 -0 -0.6163136" scale="1.053782 1.053782 1.053782">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150016" active="true" position="49 0 -20.83825" rotation="-0 -0.1800883 0 -0.9836504" scale="1.154472 1.154472 1.154472">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150017" active="true" position="11.7 0 13" rotation="-0 -0.3131638 0 -0.9496991" scale="0.58 0.58 0.58">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000150018" active="true" position="11.7 0 31" rotation="0 -0.1521234 0 0.9883615" scale="0.58 0.58 0.58">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Direction panel" id="6829112000000150019" active="true" position="1.629685 2.85 15.07343" rotation="0 0.993373 -0 0.1149351" scale="1.52 0.76 0.12">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_dark" material_path="project/physics_example_resources/materials/pe_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Direction panel" id="6829112000000150020" active="true" position="7.326918 2.85 23.62814" rotation="0 0.625923 -0 0.7798849" scale="4.208 0.76 0.12">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_dark" material_path="project/physics_example_resources/materials/pe_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Direction panel" id="6829112000000150021" active="true" position="-7.326918 2.85 23.62814" rotation="0 -0.625923 0 0.7798849" scale="4.208 0.76 0.12">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_dark" material_path="project/physics_example_resources/materials/pe_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Direction panel" id="6829112000000150022" active="true" position="6.103136 2.85 26.67914" rotation="0 0.442289 -0 0.8968726" scale="2.192 0.76 0.12">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_dark" material_path="project/physics_example_resources/materials/pe_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Direction panel" id="6829112000000150023" active="true" position="-6.103136 2.85 26.67914" rotation="0 -0.442289 0 0.8968726" scale="2.192 0.76 0.12">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_dark" material_path="project/physics_example_resources/materials/pe_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Direction panel" id="6829112000000150024" active="true" position="6.103136 2.85 17.32086" rotation="0 0.896873 -0 0.4422882" scale="3.088 0.76 0.12">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_dark" material_path="project/physics_example_resources/materials/pe_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Directory" id="6829112000000150025" active="true" position="0 4.96 15.53" rotation="0 0 -0 1" scale="16.8 3.35 0.23">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_dark" material_path="project/physics_example_resources/materials/pe_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Support" id="6829112000000150026" active="true" position="-7.45 1.7 15.53" rotation="0 0 -0 1" scale="0.24 3.4 0.24">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cloth_demo_steel" material_path="project/physics_example_resources/materials/cloth_demo_steel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Edge" id="6829112000000150027" active="true" position="0 3.3 15.68" rotation="0 0 -0 1" scale="15.2 0.07 0.07">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_teal" material_path="project/physics_example_resources/materials/pe_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Index" id="6829112000000150028" active="true" position="-7.1 4.96 15.67" rotation="0 0 -0 1" scale="0.125 1.04 0.06">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Index" id="6829112000000150029" active="true" position="-7.39 4.96 15.67" rotation="0 0 -0 1" scale="0.125 1.04 0.06">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Index" id="6829112000000150030" active="true" position="-7.68 4.96 15.67" rotation="0 0 -0 1" scale="0.125 1.04 0.06">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Index" id="6829112000000150031" active="true" position="-7.97 4.96 15.67" rotation="0 0 -0 1" scale="0.125 1.04 0.06">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Approach" id="6829112000000150032" active="true" position="-2.3 0.074 33.6" rotation="0 0 -0 1" scale="0.13 0.02 8.95">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_teal" material_path="project/physics_example_resources/materials/pe_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150033" active="true" position="-2.58 0.074 30" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150034" active="true" position="-2.58 0.074 31.25" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150035" active="true" position="-2.58 0.074 32.5" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150036" active="true" position="-2.58 0.074 33.75" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150037" active="true" position="-2.58 0.074 35" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150038" active="true" position="-2.58 0.074 36.25" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Support" id="6829112000000150039" active="true" position="7.45 1.7 15.53" rotation="0 0 -0 1" scale="0.24 3.4 0.24">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cloth_demo_steel" material_path="project/physics_example_resources/materials/cloth_demo_steel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Edge" id="6829112000000150040" active="true" position="0 6.62 15.68" rotation="0 0 -0 1" scale="15.2 0.07 0.07">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_teal" material_path="project/physics_example_resources/materials/pe_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Index" id="6829112000000150041" active="true" position="7.1 4.96 15.67" rotation="0 0 -0 1" scale="0.125 1.04 0.06">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Index" id="6829112000000150042" active="true" position="7.39 4.96 15.67" rotation="0 0 -0 1" scale="0.125 1.04 0.06">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Index" id="6829112000000150043" active="true" position="7.68 4.96 15.67" rotation="0 0 -0 1" scale="0.125 1.04 0.06">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Index" id="6829112000000150044" active="true" position="7.97 4.96 15.67" rotation="0 0 -0 1" scale="0.125 1.04 0.06">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Approach" id="6829112000000150045" active="true" position="2.3 0.074 33.6" rotation="0 0 -0 1" scale="0.13 0.02 8.95">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_teal" material_path="project/physics_example_resources/materials/pe_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150046" active="true" position="2.58 0.074 30" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150047" active="true" position="2.58 0.074 31.25" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150048" active="true" position="2.58 0.074 32.5" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150049" active="true" position="2.58 0.074 33.75" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150050" active="true" position="2.58 0.074 35" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Marker" id="6829112000000150051" active="true" position="2.58 0.074 36.25" rotation="0 0 -0 1" scale="0.25 0.02 0.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pe_yellow" material_path="project/physics_example_resources/materials/pe_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

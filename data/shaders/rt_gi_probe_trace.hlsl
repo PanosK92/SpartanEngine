@@ -66,10 +66,15 @@ float4 rt_gi_trace_single_ray(
         bool has_emission = any(hit.emission > 1e-4f);
 
         // far-field converged radiance cache shortcut avoids extra shadow rays on distant hits
-        float  cache_conf;
-        float  cache_open;
-        float3 cache_direct;
-        float3 cache_bounced = radiance_cache_lookup(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
+        const bool feedback_probe = !has_emission && ((probe_index + buffer_frame.frame) % 8u) == 0u;
+        float  cache_conf    = 0.0f;
+        float  cache_open    = 0.0f;
+        float3 cache_direct  = 0.0f;
+        float3 cache_bounced = 0.0f;
+        // Near hits only use this unfiltered sample for cache feedback.
+        [branch]
+        if (hit_dist > 10.0f || feedback_probe)
+            cache_bounced = radiance_cache_lookup(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
 
         bool cache_direct_trusted = any(cache_direct > 0.0f) || (light_count == 0u);
         if (cache_conf >= 0.75f && hit_dist > 10.0f && cache_direct_trusted)
@@ -81,7 +86,7 @@ float4 rt_gi_trace_single_ray(
         {
             // Wavefront-coherent 1/8 probe stride avoids per-lane SIMD divergence inside the 8x8 workgroup
             // while preserving the exact same off-screen radiance-cache bootstrap rate across frames.
-            const bool bootstrap_cache = !has_emission && cache_conf < 0.25f && ((probe_index + buffer_frame.frame) % 8u) == 0u;
+            const bool bootstrap_cache = feedback_probe && cache_conf < 0.25f;
             if (bootstrap_cache)
             {
                 float3 hit_diffuse   = hit.albedo * (1.0f - hit.metallic);

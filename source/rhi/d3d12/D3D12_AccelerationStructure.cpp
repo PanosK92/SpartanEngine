@@ -366,7 +366,13 @@ namespace spartan
                 for (size_t i = 0; i < deferred_frees.size(); i++)
                 {
                     DeferredFree& entry = deferred_frees[i];
-                    if (force || !entry.ready || entry.ready->IsComplete())
+                    // World streaming can release a BLAS while the render thread
+                    // is still opening command lists that use the previous TLAS.
+                    // Capture once at the next BLAS build/compaction, after that
+                    // frame has finished recording, before recycling its storage.
+                    if (!force && !entry.ready)
+                        entry.ready = RHI_CommandList::CapturePendingWork();
+                    if (force || entry.ready->IsComplete())
                     {
                         return_slice_to_page(entry.slice);
                         any_freed = true;
@@ -452,7 +458,7 @@ namespace spartan
                 {
                     return;
                 }
-                deferred_frees.push_back({ slice, RHI_CommandList::CapturePendingWork() });
+                deferred_frees.push_back({ slice, nullptr });
             }
 
             void destroy_all()

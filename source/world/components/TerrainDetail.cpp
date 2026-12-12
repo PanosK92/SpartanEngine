@@ -51,6 +51,7 @@ namespace spartan
     {
         // metres between page samples, rounded so a coarse cell holds whole subdivisions
         const float detail_sample_spacing = 1.0f;
+        constexpr uint32_t detail_max_subdivisions = 32;
         // coarse cells per side of one detail render chunk
         const uint32_t detail_chunk_cells = 8;
         // how far the coarse mesh stays under the pages
@@ -132,7 +133,7 @@ namespace spartan
     {
         const TerrainGridMapping mapping = GetGridMapping();
         const float cell = max(mapping.scale_x, mapping.scale_z);
-        return clamp(static_cast<uint32_t>(roundf(cell / detail_sample_spacing)), 1u, 32u);
+        return clamp(static_cast<uint32_t>(roundf(cell / detail_sample_spacing)), 1u, detail_max_subdivisions);
     }
 
     bool Terrain::IsDetailCell(uint32_t cell_x, uint32_t cell_z) const
@@ -161,6 +162,11 @@ namespace spartan
         }
 
         shared_lock lock(m_detail_mutex);
+        return SampleDetailLocalLocked(local_x, local_z, height_out);
+    }
+
+    bool Terrain::SampleDetailLocalLocked(float local_x, float local_z, float& height_out) const
+    {
         if (m_detail_pages.empty())
         {
             return false;
@@ -333,8 +339,29 @@ namespace spartan
             }
         }
 
-        // the window streams a chunk at a time within a small budget, nearest first, at least one per frame
-        if (!m_detail_window_queue.empty())
+        // The renderer uploads the previous frame's new chunks and builds
+        // their acceleration structures. Give it a frame between expensive
+        // batches on the distant rim, without delaying nearby collision.
+        bool defer_rim = false;
+        if (m_detail_stream_cooldown && !m_detail_window_queue.empty())
+        {
+            const uint64_t key = m_detail_window_queue.front();
+            const int32_t x = static_cast<int32_t>(key & 0xffffffffu);
+            const int32_t z = static_cast<int32_t>(key >> 32);
+            const TerrainGridMapping mapping = GetGridMapping();
+            const float span_x = detail_chunk_cells * mapping.scale_x;
+            const float span_z = detail_chunk_cells * mapping.scale_z;
+            if ((abs(x - m_detail_window_x) - 1) * span_x > detail_cook_distance ||
+                (abs(z - m_detail_window_z) - 1) * span_z > detail_cook_distance)
+            {
+                const float x0 = x * span_x - mapping.offset_x;
+                const float z0 = z * span_z - mapping.offset_z;
+                const BoundingBox bounds(Vector3(x0, -10000.0f, z0), Vector3(x0 + span_x, 10000.0f, z0 + span_z));
+                defer_rim = !PhysicsWorld::IsCollisionRelevant(bounds * m_entity_ptr->GetMatrix());
+            }
+        }
+        m_detail_stream_cooldown = false;
+        if (!m_detail_window_queue.empty() && !defer_rim)
         {
             SP_PROFILE_CPU_START("detail_window_stream");
             const auto start = chrono::steady_clock::now();
@@ -355,12 +382,12 @@ namespace spartan
                     m_detail_textures_stale = RebuildDetailRegion(x, z, x1, z1, false) || m_detail_textures_stale;
                     m_detail_cook_pending.insert(key);
                 }
-            } while (!m_detail_window_queue.empty() && chrono::duration<double, milli>(chrono::steady_clock::now() - start).count() < 1.5);
+            } while (!m_detail_window_queue.empty() && chrono::duration<double, milli>(chrono::steady_clock::now() - start).count() < 0.5);
             SP_PROFILE_CPU_END();
-            if (chrono::duration<double, milli>(chrono::steady_clock::now() - start).count() < 1.5)
-            {
+            const bool spent_budget = chrono::duration<double, milli>(chrono::steady_clock::now() - start).count() >= 0.5;
+            m_detail_stream_cooldown = spent_budget && !m_detail_window_queue.empty();
+            if (!spent_budget)
                 CookNearbyDetailChunks();
-            }
         }
         else
         {
@@ -392,9 +419,7 @@ namespace spartan
         Physics* physics = child->GetComponent<Physics>();
         if (!physics)
         {
-            physics = child->AddComponent<Physics>();
-            physics->SetUseConvexHull(false);
-            physics->SetBodyType(BodyType::Mesh);
+            World::AttachTerrainCollision(child);
         }
         else
         {
@@ -529,9 +554,40 @@ namespace spartan
             }
         }
 
-        // the road segments that reach each candidate cell, for the edge test below
+        // Grading needs the full shoulder, but only the narrow band at the road
+        // edge can require a new page. Filter once per cell, before testing its samples.
         SP_PROFILE_CPU_START("detail_road_segments");
-        unordered_map<uint32_t, vector<pair<const RoadCarveJob*, uint32_t>>> cell_segments;
+        // A streaming request is at most one chunk plus its one-cell halo.
+        // Index that small rectangle directly and test chunk membership once
+        // per cell. Large editor brushes still use sparse storage.
+        struct RoadCell
+        {
+            vector<pair<const RoadCarveJob*, uint32_t>> grading;
+            vector<pair<const RoadCarveJob*, uint32_t>> edge;
+            bool enabled = false;
+        };
+        constexpr size_t span = detail_chunk_cells + 2;
+        const bool small = want.size() <= span * span;
+        // Reuse segment capacity as the road window moves. Capture the
+        // caller's storage explicitly so page workers all read the same cells.
+        static thread_local array<RoadCell, span * span> scratch;
+        RoadCell* const local_cells = scratch.data();
+        unordered_map<size_t, RoadCell> sparse_cells;
+        auto on_road = [&](int32_t x, int32_t z)
+        {
+            return m_detail_road_chunks.contains(detail_chunk_key(static_cast<uint32_t>(x) / detail_chunk_cells, static_cast<uint32_t>(z) / detail_chunk_cells));
+        };
+        if (small)
+        {
+            for (int32_t z = rz0; z <= rz1; ++z)
+                for (int32_t x = rx0; x <= rx1; ++x)
+                {
+                    RoadCell& cell = local_cells[static_cast<size_t>(z - rz0) * region_w + (x - rx0)];
+                    cell.grading.clear();
+                    cell.edge.clear();
+                    cell.enabled = on_road(x, z);
+                }
+        }
         for (const auto& [id, job] : m_road_carve_jobs)
         {
             if (job.bounds[1] < rx0 || job.bounds[0] > rx1 + 1 || job.bounds[3] < rz0 || job.bounds[2] > rz1 + 1)
@@ -541,9 +597,20 @@ namespace spartan
 
             for (size_t s = 0; s + 1 < job.points.size(); s++)
             {
+                if (s % RoadCarveJob::segments_per_block == 0)
+                {
+                    const auto& bounds = job.segment_bounds[s / RoadCarveJob::segments_per_block];
+                    if (bounds[1] < rx0 || bounds[0] > rx1 || bounds[3] < rz0 || bounds[2] > rz1)
+                    {
+                        s += RoadCarveJob::segments_per_block - 1;
+                        continue;
+                    }
+                }
                 const Vector3& a = job.points[s];
                 const Vector3& b = job.points[s + 1];
                 const float reach = max(job.half_widths[s], job.half_widths[s + 1]) + job.shoulder + half_diag;
+                // Allow for the difference between grid and subdivided sample coordinates.
+                const float edge_reach = max(job.half_widths[s], job.half_widths[s + 1]) + detail_road_band + half_diag + 0.05f;
                 const int32_t sx0 = max(static_cast<int32_t>(floorf((min(a.x, b.x) - reach + mapping.offset_x) / sx)), rx0);
                 const int32_t sz0 = max(static_cast<int32_t>(floorf((min(a.z, b.z) - reach + mapping.offset_z) / sz)), rz0);
                 const int32_t sx1 = min(static_cast<int32_t>(floorf((max(a.x, b.x) + reach + mapping.offset_x) / sx)), rx1);
@@ -555,8 +622,9 @@ namespace spartan
                 {
                     for (int32_t x = sx0; x <= sx1; x++)
                     {
-                        uint8_t& slot = want[static_cast<size_t>(z - rz0) * region_w + (x - rx0)];
-                        if (slot != 1 && m_detail_road_chunks.find(detail_chunk_key(static_cast<uint32_t>(x) / detail_chunk_cells, static_cast<uint32_t>(z) / detail_chunk_cells)) == m_detail_road_chunks.end())
+                        const size_t index = static_cast<size_t>(z - rz0) * region_w + (x - rx0);
+                        uint8_t& slot = want[index];
+                        if (slot != 1 && !(small ? local_cells[index].enabled : on_road(x, z)))
                         {
                             continue;
                         }
@@ -566,13 +634,16 @@ namespace spartan
                         const float t  = length_sq > 1e-8f ? clamp(((center_x - a.x) * dx + (center_z - a.z) * dz) / length_sq, 0.0f, 1.0f) : 0.0f;
                         const float ox = center_x - (a.x + dx * t);
                         const float oz = center_z - (a.z + dz * t);
-                        if (ox * ox + oz * oz <= reach * reach)
+                        const float distance_squared = ox * ox + oz * oz;
+                        if (distance_squared <= reach * reach)
                         {
-                            if (slot != 1)
+                            RoadCell& cell = small ? local_cells[index] : sparse_cells[index];
+                            if (slot != 1 && distance_squared <= edge_reach * edge_reach)
                             {
                                 slot = 2;
+                                cell.edge.emplace_back(&job, static_cast<uint32_t>(s));
                             }
-                            cell_segments[static_cast<uint32_t>(z) * cells_x + x].emplace_back(&job, static_cast<uint32_t>(s));
+                            cell.grading.emplace_back(&job, static_cast<uint32_t>(s));
                         }
                     }
                 }
@@ -588,7 +659,7 @@ namespace spartan
 
         // page heights before any edge is pinned, the road candidates decide here whether they need one
         SP_PROFILE_CPU_START("detail_pages");
-        unordered_map<uint32_t, vector<float>> raw;
+        unordered_map<uint32_t, vector<float>> fresh;
         const float plateau = max(sub_x, sub_z);
         vector<uint32_t> candidates;
         for (int32_t z = rz0; z <= rz1; z++)
@@ -612,57 +683,58 @@ namespace spartan
             {
                 const int32_t x = static_cast<int32_t>(candidates[c] % cells_x);
                 const int32_t z = static_cast<int32_t>(candidates[c] / cells_x);
-                const uint8_t slot = want[static_cast<size_t>(z - rz0) * region_w + (x - rx0)];
+                const size_t index = static_cast<size_t>(z - rz0) * region_w + (x - rx0);
+                const uint8_t slot = want[index];
+                const RoadCell* cell = small ? &local_cells[index] : (sparse_cells.contains(index) ? &sparse_cells.at(index) : nullptr);
 
                 // a road cell needs a page where the coarse triangles leave the envelope the road grades to,
                 // a floating deck edge or ground poking through it, near the edge where the deck shows it
                 if (slot == 2)
                 {
-                    const auto segments = cell_segments.find(static_cast<uint32_t>(z) * cells_x + x);
+                    const auto& segments = cell->edge;
                     const float h00 = coarse(x, z);
                     const float h10 = coarse(x + 1, z);
                     const float h01 = coarse(x, z + 1);
                     const float h11 = coarse(x + 1, z + 1);
+                    // Walk the segments once per row. Each sample still sees
+                    // them in the same order, with the same global coordinates.
+                    constexpr uint32_t max_stride = detail_max_subdivisions + 1;
+                    float sample_x[max_stride], lowest[max_stride], highest[max_stride];
+                    for (uint32_t i = 0; i < stride; ++i)
+                        sample_x[i] = static_cast<float>(static_cast<uint32_t>(x) * n + i) * sub_x - mapping.offset_x;
                     bool needed = false;
-                    for (uint32_t j = 0; j < stride && !needed && segments != cell_segments.end(); j++)
+                    for (uint32_t j = 0; j < stride && !needed; ++j)
                     {
                         const float lz = static_cast<float>(static_cast<uint32_t>(z) * n + j) * sub_z - mapping.offset_z;
-                        for (uint32_t i = 0; i < stride && !needed; i++)
+                        fill_n(lowest, stride, numeric_limits<float>::max());
+                        fill_n(highest, stride, -numeric_limits<float>::max());
+                        for (const auto& [job, s] : segments)
                         {
-                            const float lx = static_cast<float>(static_cast<uint32_t>(x) * n + i) * sub_x - mapping.offset_x;
-                            float lowest  = numeric_limits<float>::max();
-                            float highest = -numeric_limits<float>::max();
-                            bool near_edge = false;
-                            for (const auto& [job, s] : segments->second)
+                            const Vector3& a = job->points[s];
+                            const Vector3& b = job->points[s + 1];
+                            const float dx = b.x - a.x;
+                            const float dz = b.z - a.z;
+                            const float length_sq = dx * dx + dz * dz;
+                            const float half_a = job->half_widths[s];
+                            const float half_delta = job->half_widths[s + 1] - half_a;
+                            for (uint32_t i = 0; i < stride; ++i)
                             {
-                                const Vector3& a = job->points[s];
-                                const Vector3& b = job->points[s + 1];
-                                const float dx = b.x - a.x;
-                                const float dz = b.z - a.z;
-                                const float length_sq = dx * dx + dz * dz;
-                                const float t  = length_sq > 1e-8f ? clamp(((lx - a.x) * dx + (lz - a.z) * dz) / length_sq, 0.0f, 1.0f) : 0.0f;
+                                const float lx = sample_x[i];
+                                const float t = length_sq > 1e-8f ? clamp(((lx - a.x) * dx + (lz - a.z) * dz) / length_sq, 0.0f, 1.0f) : 0.0f;
                                 const float ox = lx - (a.x + dx * t);
                                 const float oz = lz - (a.z + dz * t);
-                                const float half = job->half_widths[s] + (job->half_widths[s + 1] - job->half_widths[s]) * t;
-                                const float over = sqrtf(ox * ox + oz * oz) - half;
+                                const float over = sqrtf(ox * ox + oz * oz) - (half_a + half_delta * t);
                                 if (over > detail_road_band)
-                                {
                                     continue;
-                                }
-
-                                near_edge = true;
                                 const float bed = a.y + (b.y - a.y) * t - job->bed_drop;
-                                highest = max(highest, bed - max(over, 0.0f) * job->fill_slope);
-                                lowest  = min(lowest, bed + max(over - plateau, 0.0f) * job->cut_slope);
+                                highest[i] = max(highest[i], bed - max(over, 0.0f) * job->fill_slope);
+                                lowest[i] = min(lowest[i], bed + max(over - plateau, 0.0f) * job->cut_slope);
                             }
-
-                            if (!near_edge)
-                            {
-                                continue;
-                            }
-
+                        }
+                        for (uint32_t i = 0; i < stride && !needed; ++i)
+                        {
                             const float surface = terrain_placement::triangle_height(h00, h10, h01, h11, static_cast<float>(i) / n, static_cast<float>(j) / n);
-                            const float target  = min(max(surface, highest), lowest);
+                            const float target = min(max(surface, highest[i]), lowest[i]);
                             needed = fabsf(surface - target) > detail_road_tolerance;
                         }
                     }
@@ -727,10 +799,9 @@ namespace spartan
                 page_mapping.offset_x = mapping.offset_x - static_cast<float>(static_cast<uint32_t>(x) * n) * sub_x;
                 page_mapping.offset_z = mapping.offset_z - static_cast<float>(static_cast<uint32_t>(z) * n) * sub_z;
                 // every segment that reaches a sample is within half a diagonal of the cell centre, the list above holds them all
-                const auto page_segments = cell_segments.find(static_cast<uint32_t>(z) * cells_x + x);
-                if (page_segments != cell_segments.end())
+                if (cell && !cell->grading.empty())
                 {
-                    ApplyRoadHeightConstraints(grid, stride, page_mapping, 0, 0, static_cast<int32_t>(n), static_cast<int32_t>(n), plateau, nullptr, &page_segments->second);
+                    ApplyRoadHeightConstraints(grid, stride, page_mapping, 0, 0, static_cast<int32_t>(n), static_cast<int32_t>(n), plateau, nullptr, &cell->grading);
                 }
 
                 vector<float>& heights = computed[c];
@@ -752,7 +823,7 @@ namespace spartan
             }
             else
             {
-                raw.emplace(candidates[c], move(computed[c]));
+                fresh.emplace(candidates[c], move(computed[c]));
             }
         }
 
@@ -781,13 +852,13 @@ namespace spartan
         SP_PROFILE_CPU_END();
 
         SP_PROFILE_CPU_START("detail_pin_and_drops");
-        unordered_map<uint32_t, vector<float>> fresh;
-        for (const auto& [key, raw_heights] : raw)
+        // Pin page boundaries in place. A corner touching any coarse cell always
+        // takes the exact coarse height, regardless of the two incident edges.
+        unordered_map<uint32_t, float> drops;
+        for (auto& [key, heights] : fresh)
         {
             const int32_t x = static_cast<int32_t>(key % cells_x);
             const int32_t z = static_cast<int32_t>(key / cells_x);
-
-            // pin every edge that borders a coarse cell to the coarse edge, and every corner a coarse cell uses
             const float h00 = coarse(x, z);
             const float h10 = coarse(x + 1, z);
             const float h01 = coarse(x, z + 1);
@@ -796,61 +867,30 @@ namespace spartan
             const bool right  = !is_page(x + 1, z);
             const bool bottom = !is_page(x, z - 1);
             const bool top    = !is_page(x, z + 1);
-            const bool c00 = !corner_interior(x, z);
-            const bool c10 = !corner_interior(x + 1, z);
-            const bool c01 = !corner_interior(x, z + 1);
-            const bool c11 = !corner_interior(x + 1, z + 1);
-
-            vector<float> heights(static_cast<size_t>(stride) * stride);
-            for (uint32_t j = 0; j < stride; j++)
+            for (uint32_t i = 1; i < n; ++i)
             {
-                const float tz = static_cast<float>(j) / static_cast<float>(n);
-                for (uint32_t i = 0; i < stride; i++)
-                {
-                    const float tx = static_cast<float>(i) / static_cast<float>(n);
-                    float y = raw_heights[static_cast<size_t>(j) * stride + i];
-                    if (i == 0 && left)        y = h00 + (h01 - h00) * tz;
-                    else if (i == n && right)  y = h10 + (h11 - h10) * tz;
-                    else if (j == 0 && bottom) y = h00 + (h10 - h00) * tx;
-                    else if (j == n && top)    y = h01 + (h11 - h01) * tx;
-
-                    if (i == 0 && j == 0 && c00) y = h00;
-                    if (i == n && j == 0 && c10) y = h10;
-                    if (i == 0 && j == n && c01) y = h01;
-                    if (i == n && j == n && c11) y = h11;
-
-                    heights[static_cast<size_t>(j) * stride + i] = y;
-                }
+                const float t = static_cast<float>(i) / static_cast<float>(n);
+                if (left)   heights[i * stride]     = h00 + (h01 - h00) * t;
+                if (right)  heights[i * stride + n] = h10 + (h11 - h10) * t;
+                if (bottom) heights[i]              = h00 + (h10 - h00) * t;
+                if (top)    heights[n * stride + i] = h01 + (h11 - h01) * t;
             }
 
-            fresh.emplace(key, move(heights));
-        }
-
-        // how far each interior coarse vertex has to sink so no coarse triangle reaches above a page,
-        // lowering a vertex only ever lowers the triangles around it, so the largest demand satisfies all
-        unordered_map<uint32_t, float> drops;
-        for (const auto& [key, heights] : fresh)
-        {
-            const int32_t x = static_cast<int32_t>(key % cells_x);
-            const int32_t z = static_cast<int32_t>(key / cells_x);
             const bool i00 = corner_interior(x, z);
             const bool i10 = corner_interior(x + 1, z);
             const bool i01 = corner_interior(x, z + 1);
             const bool i11 = corner_interior(x + 1, z + 1);
+            if (!i00) heights[0]              = h00;
+            if (!i10) heights[n]              = h10;
+            if (!i01) heights[n * stride]     = h01;
+            if (!i11) heights[n * stride + n] = h11;
             if (!i00 && !i10 && !i01 && !i11)
-            {
                 continue;
-            }
 
-            const float h00 = coarse(x, z);
-            const float h10 = coarse(x + 1, z);
-            const float h01 = coarse(x, z + 1);
-            const float h11 = coarse(x + 1, z + 1);
-            const uint32_t v00 = static_cast<uint32_t>(z) * width + x;
-            const uint32_t v10 = v00 + 1;
-            const uint32_t v01 = v00 + width;
-            const uint32_t v11 = v01 + 1;
-
+            // All movable vertices of a coarse triangle receive the same drop.
+            // Reduce locally before merging shared vertices across pages.
+            float lower_drop = -1.0f;
+            float upper_drop = -1.0f;
             for (uint32_t j = 0; j < stride; j++)
             {
                 const float fz = static_cast<float>(j) / static_cast<float>(n);
@@ -861,21 +901,21 @@ namespace spartan
 
                     // the same diagonal the coarse mesh uses, br to tl
                     float w[3];
-                    uint32_t v[3];
                     bool in[3];
                     float surface = 0.0f;
-                    if (fx + fz <= 1.0f)
+                    const bool lower = fx + fz <= 1.0f;
+                    if (lower)
                     {
-                        w[0] = 1.0f - fx - fz; v[0] = v00; in[0] = i00;
-                        w[1] = fx;             v[1] = v10; in[1] = i10;
-                        w[2] = fz;             v[2] = v01; in[2] = i01;
+                        w[0] = 1.0f - fx - fz; in[0] = i00;
+                        w[1] = fx;             in[1] = i10;
+                        w[2] = fz;             in[2] = i01;
                         surface = h00 * w[0] + h10 * w[1] + h01 * w[2];
                     }
                     else
                     {
-                        w[0] = fx + fz - 1.0f; v[0] = v11; in[0] = i11;
-                        w[1] = 1.0f - fx;      v[1] = v01; in[1] = i01;
-                        w[2] = 1.0f - fz;      v[2] = v10; in[2] = i10;
+                        w[0] = fx + fz - 1.0f; in[0] = i11;
+                        w[1] = 1.0f - fx;      in[1] = i01;
+                        w[2] = 1.0f - fz;      in[2] = i10;
                         surface = h11 * w[0] + h01 * w[1] + h10 * w[2];
                     }
 
@@ -897,16 +937,22 @@ namespace spartan
                     }
 
                     const float drop = min(excess / movable, 500.0f);
-                    for (uint32_t k = 0; k < 3; k++)
-                    {
-                        if (in[k])
-                        {
-                            float& slot = drops[v[k]];
-                            slot = max(slot, drop);
-                        }
-                    }
+                    float& peak = lower ? lower_drop : upper_drop;
+                    peak = max(peak, drop);
                 }
             }
+
+            const uint32_t v00 = static_cast<uint32_t>(z) * width + x;
+            auto merge_drop = [&](uint32_t vertex, float drop)
+            {
+                if (drop < 0.0f) return;
+                float& slot = drops[vertex];
+                slot = max(slot, drop);
+            };
+            if (i00) merge_drop(v00, lower_drop);
+            if (i10) merge_drop(v00 + 1, max(lower_drop, upper_drop));
+            if (i01) merge_drop(v00 + width, max(lower_drop, upper_drop));
+            if (i11) merge_drop(v00 + width + 1, upper_drop);
         }
         SP_PROFILE_CPU_END();
 
@@ -1107,7 +1153,19 @@ namespace spartan
         SP_PROFILE_CPU_START("detail_chunk_vertices");
         vector<RHI_Vertex_PosTexNorTan> vertices;
         vector<uint32_t> indices;
+        // Count the page grids and exposed skirt edges before emitting them.
+        // A fully populated chunk otherwise reallocates and copies both arrays
+        // several times while the camera crosses the streaming boundary.
+        struct Page
+        {
+            const float* heights;
+            uint32_t x, z, flags, vertex_offset, index_offset;
+        };
+        Page pages[detail_chunk_cells * detail_chunk_cells];
+        uint32_t page_count = 0;
+        uint32_t edge_count = 0;
         vector<uint32_t> topology = {n, x_end - x_begin, z_end - z_begin};
+        topology.reserve(3 + detail_chunk_cells * detail_chunk_cells);
         for (uint32_t z = z_begin; z < z_end; z++)
         {
             for (uint32_t x = x_begin; x < x_end; x++)
@@ -1124,9 +1182,29 @@ namespace spartan
                 const bool bottom = !has_page(x, static_cast<int64_t>(z) - 1);
                 const bool top    = !has_page(x, static_cast<int64_t>(z) + 1);
                 topology.push_back(1u | (left << 1) | (right << 2) | (bottom << 3) | (top << 4));
+                pages[page_count] = { page->second.data(), x, z, topology.back(),
+                    page_count * stride * stride + edge_count * n * 2,
+                    page_count * n * n * 6 + edge_count * n * 12 };
+                ++page_count;
+                edge_count += left + right + bottom + top;
+            }
+        }
 
-                const uint32_t base = static_cast<uint32_t>(vertices.size());
-                const float* heights = page->second.data();
+        // Each job owns the same grid and skirt ranges the serial traversal
+        // would append. Shared border samples only read published heights.
+        vertices.resize(page_count * stride * stride + edge_count * n * 2);
+        indices.resize(page_count * n * n * 6 + edge_count * n * 12);
+        auto emit_pages = [&](uint32_t begin, uint32_t end)
+        {
+            for (uint32_t page = begin; page < end; ++page)
+            {
+                const auto& [heights, x, z, flags, base, index_offset] = pages[page];
+                uint32_t vertex_cursor = base;
+                uint32_t* index_cursor = indices.data() + index_offset;
+                const bool left   = (flags & 2u) != 0;
+                const bool right  = (flags & 4u) != 0;
+                const bool bottom = (flags & 8u) != 0;
+                const bool top    = (flags & 16u) != 0;
                 for (uint32_t j = 0; j < stride; j++)
                 {
                     const float lz = static_cast<float>(z * n + j) * sub_z - mapping.offset_z;
@@ -1156,7 +1234,7 @@ namespace spartan
 
                         RHI_Vertex_PosTexNorTan vertex(Vector3(lx - origin_x, y, lz - origin_z), Vector2((lx + mapping.offset_x) / extent_x, (lz + mapping.offset_z) / extent_z));
                         write_tangent(vertex, normal);
-                        vertices.push_back(vertex);
+                        vertices[vertex_cursor++] = vertex;
                     }
                 }
 
@@ -1168,7 +1246,8 @@ namespace spartan
                         const uint32_t br = bl + 1;
                         const uint32_t tl = bl + stride;
                         const uint32_t tr = tl + 1;
-                        indices.insert(indices.end(), { br, bl, tl, br, tl, tr });
+                        const uint32_t quad[] = { br, bl, tl, br, tl, tr };
+                        index_cursor = copy_n(quad, 6, index_cursor);
                     }
                 }
 
@@ -1183,11 +1262,12 @@ namespace spartan
                         RHI_Vertex_PosTexNorTan low_b = vertices[b];
                         low_a.pos[1] -= detail_skirt;
                         low_b.pos[1] -= detail_skirt;
-                        const uint32_t la = static_cast<uint32_t>(vertices.size());
-                        vertices.push_back(low_a);
-                        vertices.push_back(low_b);
+                        const uint32_t la = vertex_cursor;
+                        vertices[vertex_cursor++] = low_a;
+                        vertices[vertex_cursor++] = low_b;
                         const uint32_t lb = la + 1;
-                        indices.insert(indices.end(), { a, b, lb, a, lb, la, a, lb, b, a, la, lb });
+                        const uint32_t wall[] = { a, b, lb, a, lb, la, a, lb, b, a, la, lb };
+                        index_cursor = copy_n(wall, 12, index_cursor);
                     }
                 };
                 if (bottom) skirt(0, 1);
@@ -1195,7 +1275,11 @@ namespace spartan
                 if (left)   skirt(0, stride);
                 if (right)  skirt(n, stride);
             }
-        }
+        };
+        if (page_count > 1 && vertices.size() >= 1024)
+            ThreadPool::ParallelLoop(emit_pages, page_count);
+        else
+            emit_pages(0, page_count);
         SP_PROFILE_CPU_END();
 
         const string name  = detail_chunk_name(chunk_x, chunk_z);
@@ -1205,6 +1289,8 @@ namespace spartan
         {
             if (child)
             {
+                // Collision streaming runs again before deferred deletion.
+                child->SetActive(false);
                 if (Render* render = child->GetComponent<Render>())
                 {
                     render->ClearMesh();
@@ -1226,11 +1312,7 @@ namespace spartan
         SP_PROFILE_CPU_START("detail_chunk_mesh");
         if (!child)
         {
-            child = World::CreateEntity();
-            child->SetObjectName(name);
-            child->SetTransient(true);
-            child->SetParent(m_entity_ptr);
-            World::ProcessPendingAdditions();
+            child = World::CreateTerrainDetail(m_entity_ptr, name);
         }
         child->SetPositionLocal(Vector3(origin_x, 0.0f, origin_z));
 
@@ -1298,6 +1380,8 @@ namespace spartan
             {
                 if (child && child->GetObjectName().rfind("terrain_detail_", 0) == 0)
                 {
+                    // Collision streaming runs again before deferred deletion.
+                    child->SetActive(false);
                     if (Render* render = child->GetComponent<Render>())
                     {
                         render->ClearMesh();
@@ -1322,6 +1406,7 @@ namespace spartan
         m_detail_window_x = INT32_MIN;
         m_detail_window_z = INT32_MIN;
         m_detail_window_queue.clear();
+        m_detail_stream_cooldown = false;
         m_detail_window_queued.clear();
         m_detail_cook_pending.clear();
         m_detail_textures_stale = false;

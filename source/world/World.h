@@ -104,6 +104,8 @@ namespace spartan
 
         // entities
         static Entity* CreateEntity();
+        static Entity* CreateTerrainDetail(Entity* terrain, const std::string& name);
+        static void AttachTerrainCollision(Entity* child);
 
         // drain freshly created entities into the live lists, a caller that must render what it just
         // built in the same frame has to do this because the renderer only reads the live lists
@@ -138,6 +140,7 @@ namespace spartan
         static const std::vector<Entity*>& GetEntitiesWithIcon();
         static const std::vector<Entity*>& GetEntitiesWithParticles();
         static const std::vector<Entity*>& GetEntitiesWithVolume();
+        static const std::vector<Entity*>& GetRaceDriverCandidates();
 
         // true while play mode is still spreading Entity::Start across frames
         static bool IsPlayBooting();

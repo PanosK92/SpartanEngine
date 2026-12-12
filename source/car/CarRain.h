@@ -57,6 +57,7 @@ namespace spartan
         // car local
         using Conditions = water_drops::Conditions;
 
+        static void PrepareAtlas(Entity* root);
         static void Tick(Entity* root, const Conditions& conditions, float delta_time);
         static void Clear();
         static bool IsActive();

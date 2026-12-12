@@ -176,7 +176,7 @@ namespace spartan
                 Color(0.04f, 0.045f, 0.055f, 1.0f), Color(0.7f, 0.035f, 0.3f, 1.0f)
             };
             size_t rank = 0;
-            for (Entity* entity : World::GetEntities())
+            for (Entity* entity : World::GetRaceDriverCandidates())
                 if (entity->GetComponent<RaceDriver>() && entity->GetObjectId() < driver->GetObjectId())
                     ++rank;
             return palette[rank % size(palette)];
@@ -279,7 +279,7 @@ namespace spartan
 
     void RaceDriver::SetAllDifficulty(AiDifficulty difficulty)
     {
-        for (Entity* entity : World::GetEntities())
+        for (Entity* entity : World::GetRaceDriverCandidates())
         {
             if (RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr)
             {
@@ -290,7 +290,7 @@ namespace spartan
 
     AiDifficulty RaceDriver::GetCurrentRaceDifficulty()
     {
-        for (Entity* entity : World::GetEntities())
+        for (Entity* entity : World::GetRaceDriverCandidates())
         {
             if (RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr)
             {
@@ -303,7 +303,7 @@ namespace spartan
     void RaceDriver::RestartAllRaces()
     {
         vector<RaceDriver*> drivers;
-        for (Entity* entity : World::GetEntities())
+        for (Entity* entity : World::GetRaceDriverCandidates())
         {
             if (RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr)
             {
@@ -391,7 +391,7 @@ namespace spartan
             {
                 vector<RaceDriver*> grid;
                 bool ready = true;
-                for (Entity* entity : World::GetEntities())
+                for (Entity* entity : World::GetRaceDriverCandidates())
                 {
                     RaceDriver* driver = entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr;
                     if (driver && driver->m_grid_start && driver->m_line && driver->m_line->GetTrackEntityId() == m_line->GetTrackEntityId())

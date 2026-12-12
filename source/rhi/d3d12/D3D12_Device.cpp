@@ -375,7 +375,9 @@ namespace spartan
         struct BindlessVersion
         {
             vector<RHI_Work> consumers;
+            bool textures_dirty = true;
         };
+        uint32_t texture_extent = bindless_textures_count;
         array<BindlessVersion, bindless_version_count> bindless_versions;
         uint32_t bindless_version = UINT32_MAX;
         bool bindless_dirty = true;
@@ -443,6 +445,7 @@ namespace spartan
         {
             pipelines.clear();
             bindless_versions = {};
+            texture_extent = bindless_textures_count;
             bindless_version = UINT32_MAX;
             bindless_dirty = true;
             ring_pages.clear();
@@ -1366,7 +1369,12 @@ namespace spartan::d3d12_descriptors
             bindless_versions[next].consumers.clear();
             auto destination = heap_cbv_srv_uav->GetCPUDescriptorHandleForHeapStart();
             destination.ptr += static_cast<SIZE_T>(next) * bindless_count * cbv_srv_uav_descriptor_size;
-            RHI_Context::device->CopyDescriptorsSimple(bindless_count, destination, GetBindlessCpuHandle(0), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            // Rotating frame buffers change every frame. Reuse this version's texture
+            // descriptors until the staging table receives a material or residency update.
+            const uint32_t offset = bindless_versions[next].textures_dirty ? 0u : bindless_textures_count;
+            destination.ptr += static_cast<SIZE_T>(offset) * cbv_srv_uav_descriptor_size;
+            RHI_Context::device->CopyDescriptorsSimple(bindless_count - offset, destination, GetBindlessCpuHandle(offset), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            bindless_versions[next].textures_dirty = false;
             auto samplers = heap_sampler->GetCPUDescriptorHandleForHeapStart();
             samplers.ptr += static_cast<SIZE_T>(next) * sampler_count * sampler_descriptor_size;
             RHI_Context::device->CopyDescriptorsSimple(sampler_count, samplers, GetBindlessSamplerCpuHandle(0), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
@@ -1660,7 +1668,15 @@ namespace spartan
             const uint32_t base    = d3d12_descriptors::GetBindlessTexturesBase();
             const uint32_t cap     = d3d12_descriptors::GetBindlessTexturesCount();
             const uint32_t count   = static_cast<uint32_t>(textures->size());
-            const uint32_t to_copy = (count < cap) ? count : cap;
+            // Initialize all null descriptors once. When a table shrinks, clear the
+            // removed slots too, but leave the already-null tail untouched.
+            uint32_t extent = min(count, cap);
+            while (extent && !(*textures)[extent - 1])
+                --extent;
+            const uint32_t to_copy = max(extent, descriptors::texture_extent);
+            descriptors::texture_extent = extent;
+            for (auto& version : descriptors::bindless_versions)
+                version.textures_dirty = true;
 
             for (uint32_t i = 0; i < to_copy; i++)
             {

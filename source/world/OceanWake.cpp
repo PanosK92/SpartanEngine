@@ -930,7 +930,7 @@ namespace spartan
             s.obstacles_dirty = false;
         }
 
-        void reset_cell(State& s, Terrain* terrain, int32_t cx, int32_t cz)
+        void reset_cell_depth(State& s, int32_t cx, int32_t cz, float depth)
         {
             const size_t i      = cell_index(cx, cz);
             s.height[i]         = 0.0f;
@@ -940,10 +940,6 @@ namespace spartan
             s.flux_z[i]         = 0.0f;
             s.flux_x_next[i]    = 0.0f;
             s.flux_z_next[i]    = 0.0f;
-            s.flux_x[cell_index(cx - 1, cz)]      = 0.0f;
-            s.flux_x_next[cell_index(cx - 1, cz)] = 0.0f;
-            s.flux_z[cell_index(cx, cz - 1)]      = 0.0f;
-            s.flux_z_next[cell_index(cx, cz - 1)] = 0.0f;
             s.foam[i]           = 0.0f;
             s.foam_next[i]      = 0.0f;
             s.bubbles[i]        = 0.0f;
@@ -951,16 +947,47 @@ namespace spartan
             s.turbulence[i]     = 0.0f;
             s.turb_next[i]      = 0.0f;
 
-            float depth = s.depth_key;
-            float bed   = 0.0f;
-            if (terrain && terrain->SampleHeight((cx + 0.5f) * cell_size, (cz + 0.5f) * cell_size, bed))
-            {
-                depth = s.sea_level - bed;
-            }
             const float spd = depth > depth_dry ? gravity * min(depth, s.depth_key) : 0.0f;
             s.bed_speed2[i] = spd;
             s.speed2[i]     = spd;
             s.obstacle[i]   = spd > 0.0f ? 0u : 1u;
+        }
+
+        void reset_region(State& s, Terrain* terrain, int32_t x0, int32_t z0, int32_t width, int32_t height)
+        {
+            // Each worker owns whole rows, including the positive face of each cell.
+            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+            {
+                for (uint32_t row = first; row < last; ++row)
+                {
+                    const int32_t z = z0 + static_cast<int32_t>(row);
+                    float bed[res];
+                    const bool sampled = terrain && terrain->SampleHeightRow(
+                        (x0 + 0.5f) * cell_size, (z + 0.5f) * cell_size, cell_size,
+                        std::span<float>(bed, static_cast<size_t>(width)));
+                    for (int32_t x = 0; x < width; ++x)
+                        reset_cell_depth(s, x0 + x, z, sampled ? s.sea_level - bed[x] : s.depth_key);
+                }
+            }, static_cast<uint32_t>(height));
+
+            // Only the negative borders have faces owned outside the strip.
+            // Full-width and full-height resets already cover them by wrapping.
+            if (width < res)
+            {
+                for (int32_t z = z0; z < z0 + height; ++z)
+                {
+                    const size_t i = cell_index(x0 - 1, z);
+                    s.flux_x[i] = s.flux_x_next[i] = 0.0f;
+                }
+            }
+            if (height < res)
+            {
+                for (int32_t x = x0; x < x0 + width; ++x)
+                {
+                    const size_t i = cell_index(x, z0 - 1);
+                    s.flux_z[i] = s.flux_z_next[i] = 0.0f;
+                }
+            }
         }
 
         void reset_columns(State& s, Terrain* terrain, int32_t cx0, int32_t cx1)
@@ -978,11 +1005,8 @@ namespace spartan
                         s.needs_upload       = true;
                     }
                 }
-                for (int32_t cz = s.origin_z; cz < s.origin_z + res; cz++)
-                {
-                    reset_cell(s, terrain, cx, cz);
-                }
             }
+            reset_region(s, terrain, cx0, s.origin_z, cx1 - cx0, res);
         }
 
         void reset_rows(State& s, Terrain* terrain, int32_t cz0, int32_t cz1)
@@ -1000,11 +1024,8 @@ namespace spartan
                         s.needs_upload       = true;
                     }
                 }
-                for (int32_t cx = s.origin_x; cx < s.origin_x + res; cx++)
-                {
-                    reset_cell(s, terrain, cx, cz);
-                }
             }
+            reset_region(s, terrain, s.origin_x, cz0, res, cz1 - cz0);
         }
 
         void update_sponge(State& s);
@@ -1049,7 +1070,7 @@ namespace spartan
                 }
                 else
                 {
-                    reset_rows(s, terrain, s.origin_z, s.origin_z + res);
+                    reset_region(s, terrain, s.origin_x, s.origin_z, res, res);
                 }
                 memset(s.tile_dirty_pack, 1u, sizeof(s.tile_dirty_pack));
                 memset(s.tile_dirty_gpu,  3u, sizeof(s.tile_dirty_gpu));

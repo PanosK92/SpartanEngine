@@ -40,10 +40,8 @@ namespace spartan
             const uint64_t frame         = Renderer::view().frame.frame;
             const bool sky_state_changed =
                 m_pass_state.sky.state_changed_this_frame;
-            const bool refresh_sky_view_lut =
-                sky_state_changed ||
-                m_pass_state.sky.warmup_this_frame ||
-                (frame & 7u) == 0u;
+            const bool full_panorama = sky_state_changed || m_pass_state.sky.warmup_this_frame;
+            const bool refresh_sky_view_lut = full_panorama || (frame & 7u) == 0u;
 
             // the cloud shadow map is centered on a texel snapped anchor that the shaders derive from
             // the camera and the sun, see cloud_shadow_plane_uv in cloud_shadow.hlsl. the map has to be
@@ -123,9 +121,10 @@ namespace spartan
                 pass.Bind(Renderer_BindingsSrv::tex6, tex_grid  ? tex_grid  : GetStandardTexture(Renderer_StandardTexture::Black));
 
                 // 0.0 in steady state selects the partial dispatch mode in the shader
-                pass.Set(pass_skysphere::warmup_blend, m_pass_state.sky.warmup_this_frame ? m_pass_state.sky.warmup_blend : 0.0f);
+                const float blend = m_pass_state.sky.warmup_this_frame ? m_pass_state.sky.warmup_blend : 1.0f;
+                pass.Set(pass_skysphere::warmup_blend, full_panorama ? blend : 0.0f);
 
-                if (m_pass_state.sky.warmup_this_frame)
+                if (full_panorama)
                 {
                     pass.Dispatch(tex_skysphere);
                     if (!pass.Ready())
@@ -151,7 +150,7 @@ namespace spartan
 
             // averaging downsampler aligned with the 16-frame 4x4 tile refresh cycle, the ggx prefilter below is warmup only since clouds mostly drive diffuse ibl
             {
-                const bool do_downscale = m_pass_state.sky.warmup_this_frame || ((frame & 15u) == 1u);
+                const bool do_downscale = full_panorama || ((frame & 15u) == 1u);
                 if (do_downscale)
                 {
                     Pass_Downscale(tex_skysphere, Renderer_DownsampleFilter::Average);
@@ -506,21 +505,31 @@ namespace spartan
     void Renderer::Pass_CarRain()
     {
         SurfaceWaterState& state = m_pass_state.surface_water;
-        if (!Renderer::GetSurfaceWater().active)
+        const SurfaceWater& water = Renderer::GetSurfaceWater();
+        if (!water.width || !water.height)
             return;
 
-        // a new bake or a reset, the textures are rebuilt from the cpu copies, which already hold this frame's changes
-        if (!state.uploaded || Renderer::GetSurfaceWater().version != state.version || Renderer::GetSurfaceWater().entity_id != state.entity_id)
+        // A prepared atlas has no viewed vehicle yet. Upload it once and reuse
+        // the same version when the camera switches to that car.
+        const bool changed_car = state.entity_id && water.entity_id && state.entity_id != water.entity_id;
+        if (!state.uploaded || water.version != state.version || changed_car)
         {
-            state.version = Renderer::GetSurfaceWater().version;
-            state.entity_id = Renderer::GetSurfaceWater().entity_id;
+            state.version = water.version;
             state.uploaded = true;
-            CreateCarRainTargets(Renderer::GetSurfaceWater().width, Renderer::GetSurfaceWater().height, Renderer::GetSurfaceWater().surface.data(), Renderer::GetSurfaceWater().micro.data());
+            CreateCarRainTargets(water.width, water.height, water.surface.data(), water.micro.data());
 
-            // the dirt shares the atlas, its targets are sized with it so a wash or a soil only refills them
-            CreateCarDirtTargets(Renderer::GetSurfaceWater().width, Renderer::GetSurfaceWater().height, nullptr, nullptr, nullptr);
-            state.dirt_uploaded = false;
+            // Initialize dirt from its CPU copy directly, avoiding a second full upload.
+            const size_t count = static_cast<size_t>(water.width) * water.height;
+            state.dirt_uploaded = water.dirt_color.size() == count && water.dirt_state.size() == count && water.dirt_wear.size() == count;
+            state.dirt_version = water.dirt_version;
+            state.dirt_width = water.width;
+            state.dirt_height = water.height;
+            CreateCarDirtTargets(water.width, water.height, state.dirt_uploaded ? water.dirt_color.data() : nullptr,
+                state.dirt_uploaded ? water.dirt_state.data() : nullptr, state.dirt_uploaded ? water.dirt_wear.data() : nullptr);
         }
+        state.entity_id = water.entity_id;
+        if (!water.active)
+            return;
 
         RHI_Texture* tex_micro     = GetRenderTarget(Renderer_RenderTarget::car_rain_micro);
         RHI_Texture* tex_ids       = GetRenderTarget(Renderer_RenderTarget::car_rain_ids);
@@ -573,7 +582,6 @@ namespace spartan
         }
 
         // the dirt and the paint damage in the same atlas, rebuilt from the cpu copy after a wash or a new bake, patched with this frame's changes otherwise
-        const SurfaceWater& water = Renderer::GetSurfaceWater();
         if (!water.dirt_active || water.dirt_color.size() != static_cast<size_t>(width) * height || water.dirt_state.size() != water.dirt_color.size() || water.dirt_wear.size() != water.dirt_color.size())
             return;
 

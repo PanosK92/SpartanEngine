@@ -1147,6 +1147,7 @@ struct DrawData
 // One CPU record describes up to 64 consecutive instances of a geometry range. GPU
 // lanes expand the range; this avoids per-instance CPU writes and uploads.
 #define INSTANCE_CULL_BATCH_SIZE 64u
+#define INSTANCE_CULL_LATE_TASKS 32u
 // CullTask.refinement_draw stores this tag plus a resident refinement draw index.
 #define CULL_TASK_CLUSTER_REFINEMENT 0x40000000u
 #define CULL_TASK_LEVEL_SHIFT 20u
@@ -1156,8 +1157,9 @@ struct CullTask
 {
     SHARED_UINT draw_index     SHARED_DEFAULT(0);
     SHARED_UINT canopy_draw SHARED_DEFAULT(0); // index + 1; bit 31 marks sibling ranges
-    SHARED_UINT instance_index SHARED_DEFAULT(0);
-    SHARED_UINT instance_count SHARED_DEFAULT(1);
+    // Every batch starts at a multiple of INSTANCE_CULL_BATCH_SIZE. Its inclusive
+    // end identifies both the aligned base and the valid lanes in the last batch.
+    SHARED_UINT last_instance SHARED_DEFAULT(0);
     SHARED_UINT refinement_draw SHARED_DEFAULT(0); // optional tagged refinement draw
 };
 

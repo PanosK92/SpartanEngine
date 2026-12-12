@@ -613,6 +613,7 @@ namespace spartan
         uint32_t resident_page_count = 0;
         atomic<uint32_t> resident_requests_this_frame{0};
         bool page_pool_reserved = false;
+        string capacity_resources;
         GeometryBuffer::PageStatistics page_statistics;
 
         uint64_t cached_frame = 0;
@@ -1393,17 +1394,31 @@ namespace spartan
 
     void GeometryBuffer::SaveWorldLoadCapacity(const string& resources)
     {
+        capacity_resources = resources;
         vector<uint32_t> counts;
         {
             lock_guard<mutex> lock(buffer_mutex);
             counts = {vertices.size(), indices.size(), meshlet_bounds.size(), meshlet_vertices.size(), meshlet_micro_indices.size(), instances.size()};
         }
+        // The next load adds its own pool budget. Count allocated slices, including
+        // evicted slots, so repeated runs never compound the pool reservation.
+        const uint32_t slots = static_cast<uint32_t>(count_if(page_slots.begin(), page_slots.end(),
+            [](const GeometryPageSlot& slot) { return slot.allocated; }));
+        for (uint32_t i : {0u, 1u, 3u, 4u})
+            counts[i] -= slots * GeometryPage::max_corners;
+        counts[2] -= slots * GeometryPage::max_triangles;
         constexpr uint64_t key = 1;
         generated_cache::Save(generated_cache::Path(resources, "geometry_capacity", key), key, counts);
     }
 
     void GeometryBuffer::Shutdown()
     {
+        // Include geometry created during gameplay, after world preparation.
+        if (!capacity_resources.empty() && !oom_logged)
+        {
+            SaveWorldLoadCapacity(capacity_resources);
+        }
+        capacity_resources.clear();
         page_requests.clear();
         page_statistics = {};
         for (auto& slot : page_slots)

@@ -280,6 +280,7 @@ void evaluate_forward_light(
     }
 }
 
+[earlydepthstencil]
 transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 {
     pass_load_draw_data_from_vertex(vertex.material_index);
@@ -408,6 +409,13 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         roughness                      = fast_sqrt(saturate(roughness * roughness + kernel));
     }
 
+#if defined(API_D3D12) && !defined(API_METAL) && defined(RAY_TRACING_ENABLED)
+    // All material samples and derivatives are complete. Helper lanes no
+    // longer contribute and can skip the inline rays and light loops.
+    if (IsHelperLane())
+        return (transparent_output)0;
+#endif
+
     // keep shading normal in the viewer's hemisphere so grazing glass never goes black
     if (dot(normal, view_dir) < 0.0f)
     {
@@ -501,7 +509,11 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
 
     float surf_sky_openness = 1.0f;
 #ifdef RAY_TRACING_ENABLED
-    if (pass_bool(pass_transparent::ray_traced_reflections))
+    // Close, smooth glass uses the traced result even on a miss. Only the
+    // fallback reflection and non-glass diffuse lighting need surface openness.
+    float rt_weight = (1.0f - smoothstep(0.20f, 0.35f, surface.roughness)) * (1.0f - smoothstep(28.0f, 40.0f, distance));
+    [branch]
+    if (pass_bool(pass_transparent::ray_traced_reflections) && (!is_glass || rt_weight < 1.0f))
     {
         float  surf_conf;
         float  surf_open;
@@ -598,8 +610,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             traced *= glass_refl_cap / traced_luma;
         }
 
-        float rt_weight = (1.0f - smoothstep(0.20f, 0.35f, surface.roughness)) * (1.0f - smoothstep(28.0f, 40.0f, distance));
-        reflection      = lerp(reflection, traced, rt_weight);
+        reflection = rt_weight == 1.0f ? traced : lerp(reflection, traced, rt_weight);
     }
 #endif
 

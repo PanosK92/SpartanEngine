@@ -92,7 +92,6 @@ namespace spartan
 
         uint32_t rain_version = ~0u;
         uint32_t dirt_version = 0;
-        Entity* owner         = nullptr;
         float clock           = 0.0f;
         bool active           = false;
         bool dirty            = false;
@@ -130,16 +129,15 @@ namespace spartan
         }
 
         // follows the rain atlas, a new bake or a new car starts clean
-        bool sync(Entity* root)
+        // Each new body bake has its own version, even before the first view.
+        bool sync_atlas()
         {
-            if (!root || root != CarRain::GetBakedRoot())
-                return false;
-
             const uint32_t texel_count = CarRain::GetTexelCount();
-            if (CarRain::GetVersion() != rain_version || owner != root || color.size() != texel_count)
+            if (!texel_count)
+                return false;
+            if (CarRain::GetVersion() != rain_version || color.size() != texel_count)
             {
                 rain_version = CarRain::GetVersion();
-                owner        = root;
                 color.assign(texel_count, 0u);
                 state.assign(texel_count, 0u);
                 wear.assign(texel_count, 0u);
@@ -150,7 +148,12 @@ namespace spartan
                 dirty = false;
                 dirt_version++;
             }
-            return texel_count > 0;
+            return true;
+        }
+
+        bool sync(Entity* root)
+        {
+            return root && root == CarRain::GetBakedRoot() && sync_atlas();
         }
 
         float cut_of(uint32_t w)
@@ -978,8 +981,7 @@ namespace spartan
     {
         frame.clear();
 
-        Entity* root = CarRain::GetBakedRoot();
-        active       = root && CarRain::IsActive() && sync(root);
+        active = sync_atlas() && CarRain::IsActive();
         if (!active)
             return;
 
@@ -1046,7 +1048,6 @@ namespace spartan
         pending_slot.clear();
         pending.clear();
         frame.clear();
-        owner          = nullptr;
         rain_version   = ~0u;
         active         = false;
         dirty          = false;

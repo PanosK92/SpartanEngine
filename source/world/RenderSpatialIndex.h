@@ -7,6 +7,7 @@ Licensed under the Spartan Engine License. See license.md in the repository root
 #include "components/Render.h"
 #include "components/Camera.h"
 #include "Entity.h"
+#include "../core/ThreadPool.h"
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
@@ -104,6 +105,15 @@ namespace spartan
                 }
             }
         }
+        void AddLoose(const RenderSceneData* data)
+        {
+            Render* render = data->render;
+            render->SetSpatiallyDynamic(false);
+            leaves[render] = {loose, render->GetObjectId(), data, static_cast<uint32_t>(loose_entries.size())};
+            loose_entries.push_back(data);
+            loose_renders.push_back(render);
+            static_members.insert(data);
+        }
         uint32_t BuildNode(uint32_t begin, uint32_t end, uint32_t parent)
         {
             const uint32_t id = static_cast<uint32_t>(nodes.size());
@@ -148,6 +158,11 @@ namespace spartan
                 for (uint32_t i = node.begin; i < node.end; ++i)
                     if (entries[i]) result.push_back(entries[i]);
         }
+        bool CanRetainTree() const
+        {
+            return tombstones + loose_entries.size() <= std::max<size_t>(256, entries.size() / 4);
+        }
+
     public:
         void Build(const std::vector<const RenderSceneData*>& source)
         {
@@ -177,14 +192,54 @@ namespace spartan
             moving_members.insert(moving.begin(), moving.end());
             if (!entries.empty()) BuildNode(0, static_cast<uint32_t>(entries.size()), UINT32_MAX);
         }
+        // Terrain publishes new renders at the end and records erasures in
+        // order. Replay the same edits on the snapshot without reclassifying
+        // unrelated moving entities. Removed components may already be gone.
+        bool UpdateTerrain(const std::vector<const RenderSceneData*>& source, const std::vector<size_t>& removed)
+        {
+            for (size_t i : removed)
+            {
+                if (i >= previous.size() || previous_dynamic[i]) return false;
+                auto leaf = leaves.find(previous_renders[i]);
+                if (leaf == leaves.end() || leaf->second.id != previous_ids[i]) return false;
+                RemoveLeaf(leaf->first, leaf->second);
+                leaves.erase(leaf);
+                previous.erase(previous.begin() + i);
+                previous_ids.erase(previous_ids.begin() + i);
+                previous_renders.erase(previous_renders.begin() + i);
+                previous_dynamic.erase(previous_dynamic.begin() + i);
+            }
+
+            if (previous.size() > source.size()) return false;
+            for (size_t i = previous.size(); i < source.size(); ++i)
+            {
+                const RenderSceneData* data = source[i];
+                if (data->entity->IsDynamic()) return false;
+                data->render->UpdateAabb();
+                AddLoose(data);
+                previous.push_back(data);
+                previous_ids.push_back(data->render->GetObjectId());
+                previous_renders.push_back(data->render);
+                previous_dynamic.push_back(0);
+            }
+            return CanRetainTree();
+        }
+
         // Applies a membership change without rebuilding the tree: removed static renders leave
         // a hole, new ones join a loose list that is culled one by one. Renders that joined are
         // written to added, their bounds have never been computed. Returns false when the holes
         // and the loose list have grown enough that a Build is the cheaper option.
-        bool Update(const std::vector<const RenderSceneData*>& source, std::vector<Render*>& added)
+        bool Update(const std::vector<const RenderSceneData*>& source, const std::vector<uint64_t>& ids, std::vector<Render*>& added)
         {
             added.clear();
             if (nodes.empty() && loose_entries.empty()) return false;
+
+            // Static collision streaming frequently republishes the same render list.
+            // Compare contiguous snapshots before chasing pointers across the scene.
+            // As below, only moving entries need their classification checked again.
+            if (moving.size() < 512 && source == previous && ids == previous_ids &&
+                std::all_of(moving.begin(), moving.end(), [](const RenderSceneData* data) { return data->entity->IsDynamic(); }))
+                return CanRetainTree();
 
             // the world keeps entity order, removals close up and additions append, so the two lists match
             // in step except where something changed, only those entries pay for a lookup
@@ -198,15 +253,16 @@ namespace spartan
             for (size_t i = 0; i < source.size(); ++i)
             {
                 const RenderSceneData* data = source[i];
-                scratch_renders[i] = data->render;
-                const uint64_t id = scratch_ids[i] = data->render->GetObjectId();
+                const uint64_t id = scratch_ids[i] = ids[i];
                 if (j < previous.size() && previous[j] == data && previous_ids[j] == id)
                 {
+                    scratch_renders[i] = previous_renders[j];
                     scratch_state[i] = previous_dynamic[j] ? known_moving : known_static;
                     ++j;
                     continue;
                 }
 
+                scratch_renders[i] = data->render;
                 const auto found = leaves.find(data->render);
                 if (found != leaves.end() && found->second.id == id && found->second.data == data) scratch_state[i] = known_static;
                 else if (moving_members.count(data)) scratch_state[i] = known_moving;
@@ -228,40 +284,50 @@ namespace spartan
                 leaves.erase(found);
             }
 
-            // moving renders are few, they are the only known ones whose classification is re-read
+            // A car can own hundreds of separate renders. Check their parent
+            // chains in parallel, then publish the results in source order.
+            previous_dynamic.resize(source.size());
+            auto classify = [&](uint32_t begin, uint32_t end)
+            {
+                for (uint32_t i = begin; i < end; ++i)
+                {
+                    previous_dynamic[i] = scratch_state[i] != known_static && source[i]->entity->IsDynamic();
+                }
+            };
+            const uint32_t count = static_cast<uint32_t>(source.size());
+            if (moving.size() >= 512 && count > 0)
+                ThreadPool::ParallelLoop(classify, count);
+            else
+                classify(0, count);
+
             scratch_next_moving.clear();
-            previous_dynamic.assign(source.size(), 0);
             for (size_t i = 0; i < source.size(); ++i)
             {
                 const RenderSceneData* data = source[i];
                 if (scratch_state[i] == known_static) continue;
-                if (data->entity->IsDynamic())
+                if (previous_dynamic[i])
                 {
                     data->render->SetSpatiallyDynamic(true);
                     scratch_next_moving.push_back(data);
-                    previous_dynamic[i] = 1;
                     continue;
                 }
 
-                Render* render = data->render;
-                render->SetSpatiallyDynamic(false);
-                leaves[render] = {loose, render->GetObjectId(), data, static_cast<uint32_t>(loose_entries.size())};
-                loose_entries.push_back(data);
-                loose_renders.push_back(render);
-                static_members.insert(data);
-                added.push_back(render);
+                AddLoose(data);
+                added.push_back(data->render);
             }
 
-            moving.swap(scratch_next_moving);
-            moving_members.clear();
-            moving_members.insert(moving.begin(), moving.end());
+            if (moving != scratch_next_moving)
+            {
+                moving.swap(scratch_next_moving);
+                moving_members.clear();
+                moving_members.insert(moving.begin(), moving.end());
+            }
 
             previous = source;
             previous_renders.swap(scratch_renders);
             previous_ids.swap(scratch_ids);
 
-            const size_t churn = tombstones + loose_entries.size();
-            return churn <= std::max<size_t>(256, entries.size() / 4);
+            return CanRetainTree();
         }
         // Pointer-only lookups, safe for borrowed pointers whose component may be gone.
         bool IsStatic(Render* render) const { return leaves.find(render) != leaves.end(); }

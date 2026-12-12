@@ -43,6 +43,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Text3D.h"
 #include "components/Animator.h"
 #include "components/Ragdoll.h"
+#include "components/RaceDriver.h"
 #include "../resource/ResourceCache.h"
 #include "../rhi/RHI_Texture.h"
 #include "../rendering/Material.h"
@@ -265,12 +266,14 @@ namespace spartan
         WorldWorkCounters work_counters;
         vector<Entity*> entities;
         bool memory_steady_log_pending = false;
+        uint32_t meshes_released = 0;
 
-        void release_uploaded_cpu_geometry()
+        uint32_t release_uploaded_cpu_geometry(size_t first, size_t end)
         {
             uint32_t released = 0;
-            for (Entity* entity : entities)
+            for (size_t i = first; i < end; ++i)
             {
+                Entity* entity = entities[i];
                 Render* render = entity ? entity->GetComponent<Render>() : nullptr;
                 Mesh* mesh     = render ? render->GetMesh() : nullptr;
                 if (mesh && mesh->ReleaseCpuGeometry())
@@ -278,6 +281,11 @@ namespace spartan
                     released++;
                 }
             }
+            return released;
+        }
+
+        void log_geometry_release(uint32_t released)
+        {
             if (released > 0)
             {
                 SP_LOG_INFO("Released cpu geometry of %u uploaded meshes, %u restores so far", released, Mesh::GetCpuGeometryRestoreCount());
@@ -459,6 +467,8 @@ namespace spartan
 
         RenderSpatialIndex render_spatial_index;
         bool render_spatial_rebuild = true;
+        bool terrain_spatial_update = false;
+        vector<size_t> terrain_spatial_erasures;
         mutex render_bounds_mutex;
         vector<Render*> render_bounds_pending;
         vector<const RenderSceneData*> render_candidates;
@@ -469,27 +479,32 @@ namespace spartan
         // removal together so no view can retain a destroyed entity.
         struct EntityViews
         {
-            vector<Entity*> lights, render, ragdolls, logic, icons, particles, volumes, terrains, ambient;
+            vector<Entity*> lights, render, ragdolls, race_drivers, logic, icons, particles, volumes, terrains, ambient;
             vector<Entity::PreTickGate*> pretick;
             vector<const RenderSceneData*> render_data;
+            vector<uint64_t> render_ids;
             vector<Entity*> render_followups;
             atomic<bool> render_dirty{true};
 
             void Clear()
             {
-                for (auto* list : {&lights, &render, &ragdolls, &logic, &icons, &particles, &volumes, &terrains, &ambient})
+                for (auto* list : {&lights, &render, &ragdolls, &race_drivers, &logic, &icons, &particles, &volumes, &terrains, &ambient})
                     list->clear();
                 pretick.clear();
                 render_data.clear();
+                render_ids.clear();
+                render_followups.clear();
                 render_dirty.store(true, memory_order_relaxed);
             }
 
             void Remove(Entity* entity)
             {
-                for (auto* list : {&lights, &render, &ragdolls, &logic, &icons, &particles, &volumes, &terrains, &ambient})
+                for (auto* list : {&lights, &ragdolls, &race_drivers, &logic, &icons, &particles, &volumes, &terrains, &ambient})
                     erase(*list, entity);
                 erase_if(pretick, [entity](const Entity::PreTickGate* gate) { return gate->entity == entity; });
-                render_dirty.store(true, memory_order_relaxed);
+                // A resolve may already have excluded the queued removal.
+                if (erase(render, entity))
+                    render_dirty.store(true, memory_order_relaxed);
             }
         } views;
         string file_path;
@@ -531,6 +546,14 @@ namespace spartan
         set<uint64_t> pending_remove;
         uint32_t audio_source_count = 0;
         atomic<bool> resolve = false;
+        // Only the owner thread, after the render tick, can publish terrain
+        // changes without rebuilding unrelated component views.
+        thread_local bool streaming_detail = false;
+        thread_local bool attaching_detail_render = false;
+        thread_local bool attaching_detail_collision = false;
+        vector<uint64_t> detail_collisions;
+        vector<uint64_t> detail_additions;
+        vector<uint64_t> detail_removals;
         enum class WorldIoState : uint8_t { Idle, Saving, Loading, Preparing };
         struct WorldIoOperation
         {
@@ -829,35 +852,54 @@ namespace spartan
         // Also covers removals queued in edit mode before the play queue existed.
         play.CancelStarts(pending_remove);
 
-        // If play is active, lazily snapshot any authored subtrees about to be deleted so Play Stop can restore them without reloading the world.
-        if (play.IsActive())
+        // Streaming usually removes just a few chunks. Search the contiguous pointer
+        // array instead of fetching every entity's id, preserving publication order.
+        vector<size_t> indices;
+        auto collect_removed = [&]()
         {
-            vector<Entity*> doomed;
-            for (Entity* entity : entities)
+            indices.clear();
+            removed.clear();
+            if (pending_remove.size() <= 8)
             {
-                if (entity && pending_remove.count(entity->GetObjectId()) > 0)
+                for (uint64_t id : pending_remove)
                 {
-                    doomed.push_back(entity);
+                    auto found = entities_by_id.find(id);
+                    if (found == entities_by_id.end() || found->second->GetObjectId() != id)
+                        break;
+                    auto it = find(entities.begin(), entities.end(), found->second);
+                    if (it == entities.end())
+                        break;
+                    indices.push_back(it - entities.begin());
                 }
             }
-            if (!doomed.empty())
+            if (indices.size() == pending_remove.size())
             {
-                const set<uint64_t> doomed_ids = pending_remove;
-                lock.unlock();
-                play.CaptureDeletedAuthored(doomed, doomed_ids);
-                lock.lock();
+                sort(indices.begin(), indices.end());
             }
+            else
+            {
+                indices.clear();
+                for (size_t i = 0; i < entities.size(); ++i)
+                    if (entities[i] && pending_remove.count(entities[i]->GetObjectId()))
+                        indices.push_back(i);
+            }
+            for (size_t index : indices)
+                removed.push_back(entities[index]);
+        };
+        collect_removed();
+
+        if (play.IsActive() && any_of(removed.begin(), removed.end(), [](Entity* e) { return !e->IsTransient(); }))
+        {
+            const set<uint64_t> doomed_ids = pending_remove;
+            lock.unlock();
+            play.CaptureDeletedAuthored(removed, doomed_ids);
+            lock.lock();
+            collect_removed();
         }
 
-        // unlink doomed entities from survivors first, everything is still alive
-        // here so no surviving entity is left holding a freed parent or child
-        for (Entity* entity : entities)
+        // Unlink while all the parents and children are still alive.
+        for (Entity* entity : removed)
         {
-            if (!entity || pending_remove.count(entity->GetObjectId()) == 0)
-            {
-                continue;
-            }
-
             if (Entity* parent = entity->GetParent())
             {
                 if (pending_remove.count(parent->GetObjectId()) == 0)
@@ -881,29 +923,35 @@ namespace spartan
             }
         }
 
-        for (auto it = entities.begin(); it != entities.end(); )
+        for (Entity* entity : removed)
         {
-            uint64_t id = (*it)->GetObjectId();
-            if (pending_remove.count(id) > 0)
-            {
-                // strip cache lists before delete, pretick still runs this frame before resolve
-                untrack_entity(*it);
+            untrack_entity(entity);
 
-                Renderer::ResetSceneChanges();
-                removed.push_back(*it);
-                it = entities.erase(it);
+            // Streamed detail chunks share their terrain's material. Refresh the
+            // borrowed list without evicting every material and light on the island.
+            if (entity->IsTransient() && entity->GetObjectName().starts_with("terrain_detail_") && !entity->GetComponent<Light>())
+            {
+                // RemoveEntity requested a resolve. If it already ran, the chunk
+                // was excluded then and there is no second scene change.
+                Renderer::InvalidateMaterialList();
             }
             else
             {
-                ++it;
+                Renderer::ResetSceneChanges();
+                resolve = true;
             }
         }
 
+        // Close each gap once, moving only the surviving ranges.
+        for (size_t i = 0; i < indices.size(); ++i)
+        {
+            const size_t end = i + 1 < indices.size() ? indices[i + 1] : entities.size();
+            std::move(entities.begin() + indices[i] + 1, entities.begin() + end, entities.begin() + indices[i] - i);
+        }
+        entities.resize(entities.size() - indices.size());
+
         pending_remove.clear();
 
-        // the tracked lists still point at the entities that were just freed, RemoveEntity
-        // only flagged a resolve for the frame that queued the removal, not for this one
-        resolve = true;
         lock.unlock();
         for (Entity* entity : removed)
         {
@@ -954,6 +1002,7 @@ namespace spartan
         ThreadPool::Flush();
         play.Reset();
         io.preparation.Reset();
+        meshes_released = 0;
 
         io.defer_scripts.store(false, memory_order_release);
         {
@@ -1245,7 +1294,7 @@ namespace spartan
             GeometryBuffer::SaveWorldLoadCapacity(GetResourceDirectory());
             GeometryBuffer::BuildIfDirty();
             SP_LOG_INFO("World preparation complete: %.2f ms", io.preparation.ElapsedMs());
-            release_uploaded_cpu_geometry();
+            log_geometry_release(release_uploaded_cpu_geometry(0, entities.size()));
             log_gpu_geometry("world ready");
             memory_steady_log_pending = true;
             for (const string& line : generated_cache::GetStatistics()) SP_LOG_INFO("Bake cache %s", line.c_str());
@@ -1264,14 +1313,22 @@ namespace spartan
             }
         #endif
         }
-        else if (work_counter_tick % 1800 == 0)
+        else
         {
-            // meshes built after the world became ready, e.g. edited roads
-            release_uploaded_cpu_geometry();
-            if (memory_steady_log_pending)
+            // Sweep meshes built or restored after load over the same 1800 ticks.
+            // Recompute ranges from the live list so no entity pointer survives a tick.
+            constexpr size_t period = 1800;
+            const size_t phase = (work_counter_tick - 1) % period;
+            meshes_released += release_uploaded_cpu_geometry(entities.size() * phase / period, entities.size() * (phase + 1) / period);
+            if (phase + 1 == period)
             {
-                memory_steady_log_pending = false;
-                log_cpu_memory("steady");
+                log_geometry_release(meshes_released);
+                meshes_released = 0;
+                if (memory_steady_log_pending)
+                {
+                    memory_steady_log_pending = false;
+                    log_cpu_memory("steady");
+                }
             }
         }
 
@@ -1373,7 +1430,18 @@ namespace spartan
             // the tree, removed leaves become holes and new ones are culled loose. Drop
             // only borrowed pointers that no longer belong to the index, without reading them.
             static vector<Render*> spatial_added;
-            if (render_spatial_rebuild && cvar_spatial_render.GetValue() != 0 && render_spatial_index.Update(all_render_entries, spatial_added))
+            if (terrain_spatial_update)
+            {
+                if (!render_spatial_rebuild && cvar_spatial_render.GetValue() != 0)
+                {
+                    render_spatial_rebuild = !render_spatial_index.UpdateTerrain(all_render_entries, terrain_spatial_erasures);
+                    if (!terrain_spatial_erasures.empty())
+                        erase_if(changed, [](Render* render) { return !render_spatial_index.IsStatic(render); });
+                }
+                terrain_spatial_update = false;
+                terrain_spatial_erasures.clear();
+            }
+            if (render_spatial_rebuild && cvar_spatial_render.GetValue() != 0 && render_spatial_index.Update(all_render_entries, views.render_ids, spatial_added))
             {
                 erase_if(changed, [](Render* render) { return !render_spatial_index.IsStatic(render); });
                 erase_if(render_previous_candidates, [](const RenderSceneData* data) { return !render_spatial_index.Contains(data); });
@@ -1441,9 +1509,10 @@ namespace spartan
             SP_PROFILE_CPU_END();
 
             const uint32_t work_count = static_cast<uint32_t>(render_candidates.size());
+            const uint32_t jobs = min(work_count, 64u);
+            std::array<uint32_t, 64> visible_end;
             if (work_count)
             {
-                const uint32_t jobs = min(work_count, 64u);
                 std::array<WorldWorkCounters, 64> batch_work;
                 std::atomic<uint32_t> next_job{0};
                 ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
@@ -1452,13 +1521,18 @@ namespace spartan
                         job = next_job.fetch_add(1, memory_order_relaxed))
                     {
                         ScopedWorldWork batch_scope(batch_work[job]);
-                        for (uint32_t i = work_count * job / jobs; i < work_count * (job + 1) / jobs; ++i)
+                        // Compact each disjoint range while its visibility data is
+                        // hot. No job writes beyond the entry it just consumed.
+                        uint32_t out = work_count * job / jobs;
+                        for (uint32_t i = out; i < work_count * (job + 1) / jobs; ++i)
                         {
                             const auto* data = render_candidates[i];
                             if (!data->active.load(memory_order_relaxed)) continue;
                             CountWorldWork(WorldWork::render_entities);
                             data->render->Tick();
+                            if (data->is_visible) render_candidates[out++] = data;
                         }
+                        visible_end[job] = out;
                     }
                 }, min(jobs, max(ThreadPool::GetThreadCount(), 1u)));
                 for (const auto& batch : batch_work) work_counters.Merge(batch);
@@ -1474,8 +1548,9 @@ namespace spartan
                 }
             }
             render_previous_candidates.clear();
-            for (auto* data : render_candidates)
-                if (data->is_visible) render_previous_candidates.push_back(data);
+            for (uint32_t job = 0; job < jobs; ++job)
+                render_previous_candidates.insert(render_previous_candidates.end(),
+                    render_candidates.begin() + work_count * job / jobs, render_candidates.begin() + visible_end[job]);
             if (cvar_spatial_render.GetValue() == 2)
             {
                 uint32_t mismatches = 0;
@@ -1496,6 +1571,7 @@ namespace spartan
             SP_PROFILE_CPU_END();
             SP_PROFILE_CPU_END();
             SP_PROFILE_CPU_START("world_logic_tick");
+            streaming_detail = Engine::IsPlayingUnpaused() && !ProgressTracker::IsLoading();
             for (Entity* entity : views.logic)
             {
                 if (entity->GetActive())
@@ -1505,6 +1581,7 @@ namespace spartan
                 }
             }
 
+            streaming_detail = false;
             Animator::FlushSkinningBatch();
             Spline::ProcessPendingRoadMeshes();
             Spline::RebuildRoadJunctions();
@@ -1538,6 +1615,65 @@ namespace spartan
 
         ProcessPendingAdditions();
 
+        // A streamed static shape is serviced by the collision grid, not
+        // the ordered pre-tick list. Register it at the normal resolve point.
+        if (!resolve)
+        {
+            for (uint64_t id : detail_collisions)
+            {
+                if (pending_remove.count(id)) continue;
+                if (Entity* entity = GetEntityById(id))
+                {
+                    collision_grid.Update(entity, BoundingBox::Infinite);
+                    NotifyCollisionChanged(entity);
+                }
+            }
+        }
+        detail_collisions.clear();
+
+        // Apply additions in publication order. Other scene edits supersede
+        // these changes with a full resolve.
+        if (!detail_additions.empty() || !detail_removals.empty())
+        {
+            if (!resolve && !views.render_dirty.load(memory_order_relaxed))
+            {
+                for (uint64_t id : detail_additions)
+                {
+                    if (pending_remove.count(id)) continue;
+                    Entity* entity = GetEntityById(id);
+                    Render* render = entity ? entity->GetComponent<Render>() : nullptr;
+                    if (!render || !entity->CanTickWithParallelRender())
+                    {
+                        resolve = true;
+                        break;
+                    }
+                    views.render.push_back(entity);
+                    views.render_data.push_back(&render->GetSceneData());
+                    views.render_ids.push_back(render->GetObjectId());
+                    if (entity->GetActive()) bounding_box.Merge(render->GetBoundingBox());
+                }
+                for (uint64_t id : detail_removals)
+                {
+                    Entity* entity = GetEntityById(id);
+                    auto it = find(views.render.begin(), views.render.end(), entity);
+                    if (it == views.render.end()) continue;
+                    const auto index = it - views.render.begin();
+                    terrain_spatial_erasures.push_back(index);
+                    erase(render_previous_candidates, views.render_data[index]);
+                    views.render.erase(it);
+                    views.render_data.erase(views.render_data.begin() + index);
+                    views.render_ids.erase(views.render_ids.begin() + index);
+                }
+                terrain_spatial_update = true;
+            }
+            else
+            {
+                resolve = true;
+            }
+            detail_additions.clear();
+            detail_removals.clear();
+        }
+
         // resolve if needed
         if (resolve)
         {
@@ -1554,6 +1690,11 @@ namespace spartan
                 light              = nullptr;
                 audio_source_count = 0;
                 views.Clear();
+                // Gather the render view during the parallel scan. A streamed collider
+                // can trigger a resolve even when every render on the island is unchanged.
+                // A later component edit still invalidates the published view as usual.
+                views.render_dirty.store(false, memory_order_relaxed);
+                render_spatial_rebuild = true;
                 bounding_box = BoundingBox::Unit;
 
                 struct ResolveBatch
@@ -1563,8 +1704,12 @@ namespace spartan
                     vector<Entity*> volumes;
                     vector<Entity*> lights;
                     vector<Entity*> render;
+                    vector<const RenderSceneData*> render_data;
+                    vector<uint64_t> render_ids;
+                    vector<Entity*> render_followups;
                     vector<Entity*> logic;
                     vector<Entity*> ragdolls;
+                    vector<Entity*> race_drivers;
                     vector<Entity::PreTickGate*> pretick;
                     vector<Entity*> particles;
                     vector<Entity*> icons;
@@ -1584,8 +1729,12 @@ namespace spartan
                         volumes.clear();
                         lights.clear();
                         render.clear();
+                        render_data.clear();
+                        render_ids.clear();
+                        render_followups.clear();
                         logic.clear();
                         ragdolls.clear();
+                        race_drivers.clear();
                         pretick.clear();
                         particles.clear();
                         icons.clear();
@@ -1692,6 +1841,9 @@ namespace spartan
                         if (has_render)
                         {
                             batch.render.push_back(entity);
+                            batch.render_data.push_back(&collider_render->GetSceneData());
+                            batch.render_ids.push_back(collider_render->GetObjectId());
+                            if (!entity->CanTickWithParallelRender()) batch.render_followups.push_back(entity);
                         }
                         else if (entity->GetComponentCount() > 0)
                         {
@@ -1699,6 +1851,7 @@ namespace spartan
                             batch.logic.push_back(entity);
                         }
 
+                        if (entity->GetComponent<RaceDriver>()) batch.race_drivers.push_back(entity);
                         if (entity->GetComponent<Ragdoll>())
                         {
                             batch.ragdolls.push_back(entity);
@@ -1746,8 +1899,12 @@ namespace spartan
                     views.volumes.insert(views.volumes.end(), batch.volumes.begin(), batch.volumes.end());
                     views.lights.insert(views.lights.end(), batch.lights.begin(), batch.lights.end());
                     views.render.insert(views.render.end(), batch.render.begin(), batch.render.end());
+                    views.render_data.insert(views.render_data.end(), batch.render_data.begin(), batch.render_data.end());
+                    views.render_ids.insert(views.render_ids.end(), batch.render_ids.begin(), batch.render_ids.end());
+                    views.render_followups.insert(views.render_followups.end(), batch.render_followups.begin(), batch.render_followups.end());
                     views.logic.insert(views.logic.end(), batch.logic.begin(), batch.logic.end());
                     views.ragdolls.insert(views.ragdolls.end(), batch.ragdolls.begin(), batch.ragdolls.end());
+                    views.race_drivers.insert(views.race_drivers.end(), batch.race_drivers.begin(), batch.race_drivers.end());
                     views.pretick.insert(views.pretick.end(), batch.pretick.begin(), batch.pretick.end());
                     views.particles.insert(views.particles.end(), batch.particles.begin(), batch.particles.end());
                     views.icons.insert(views.icons.end(), batch.icons.begin(), batch.icons.end());
@@ -3453,6 +3610,52 @@ namespace spartan
         return entity;
     }
 
+    Entity* World::CreateTerrainDetail(Entity* terrain, const string& name)
+    {
+        const bool append = streaming_detail && !entity_batch && !resolve;
+        Entity* child = append ? new Entity() : CreateEntity();
+        child->SetObjectName(name);
+        child->SetTransient(true);
+        child->SetParent(terrain);
+        ProcessPendingAdditions();
+        if (append)
+        {
+            // The new render is private until its component is initialized.
+            // A worker publishing another batch still requests a full resolve.
+            attaching_detail_render = true;
+            child->AddComponent<Render>();
+            attaching_detail_render = false;
+            lock_guard lock(entity_access_mutex);
+            entities_by_id[child->GetObjectId()] = child;
+            entities.push_back(child);
+            detail_additions.push_back(child->GetObjectId());
+        }
+        return child;
+    }
+
+    void World::AttachTerrainCollision(Entity* child)
+    {
+        const bool incremental = streaming_detail && !entity_batch && !resolve &&
+            child->IsTransient() && child->GetComponentCount() == 1 && child->GetComponent<Render>();
+        attaching_detail_collision = incremental;
+        Physics* physics = child->AddComponent<Physics>();
+        physics->SetUseConvexHull(false);
+        physics->SetBodyType(BodyType::Mesh);
+        // The terrain queue has already selected one nearby chunk for this frame.
+        // Finish deferred creation here so crossing the generic preparation radius
+        // cannot trigger a whole row of pending cooks at once.
+        if (streaming_detail && physics->NeedsRunningPreTick())
+            physics->Rebuild();
+        attaching_detail_collision = false;
+        if (incremental)
+        {
+            if (physics->StreamsCollision() && physics->GetBodyType() == BodyType::Mesh)
+                detail_collisions.push_back(child->GetObjectId());
+            else
+                resolve = true;
+        }
+    }
+
     bool World::IsDeferringScriptInit()
     {
         return io.defer_scripts.load(memory_order_acquire);
@@ -3477,6 +3680,8 @@ namespace spartan
 
         lock_guard<mutex> lock(entity_access_mutex);
 
+        const bool terrain_child = streaming_detail && entity_to_remove->GetParent() &&
+            entity_to_remove->GetParent()->GetComponent<Terrain>();
         // remove the entity and all of its children
         {
             // get the root entity and its descendants
@@ -3512,6 +3717,27 @@ namespace spartan
             }
         }
 
+        // An interior terrain chunk cannot shrink the world bounds. Its
+        // streamed static collision stays registered until normal destruction.
+        if (terrain_child && !resolve && entity_to_remove->IsTransient() &&
+            !entity_to_remove->HasTag("terrain_canopy") && !entity_to_remove->HasTag("terrain_scrub") &&
+            entity_to_remove->GetObjectName().starts_with("terrain_detail_") &&
+            entity_to_remove->GetChildrenCount() == 0 && entity_to_remove->CanTickWithParallelRender())
+        {
+            Render* render = entity_to_remove->GetComponent<Render>();
+            Physics* physics = entity_to_remove->GetComponent<Physics>();
+            if (render && (!physics || (physics->StreamsCollision() && physics->GetBodyType() != BodyType::Custom)))
+            {
+                const BoundingBox& box = render->GetBoundingBox();
+                const Vector3 low = box.GetMin() - bounding_box.GetMin();
+                const Vector3 high = bounding_box.GetMax() - box.GetMax();
+                if (low.x > 0 && low.y > 0 && low.z > 0 && high.x > 0 && high.y > 0 && high.z > 0)
+                {
+                    detail_removals.push_back(entity_to_remove->GetObjectId());
+                    return;
+                }
+            }
+        }
         resolve = true;
     }
 
@@ -3775,17 +4001,20 @@ namespace spartan
 
     void World::InvalidateRenderSceneData()
     {
+        if (attaching_detail_render) return;
         views.render_dirty.store(true, memory_order_relaxed);
     }
 
     void World::InvalidateEntityViews()
     {
+        if (attaching_detail_render || attaching_detail_collision) return;
         views.render_dirty.store(true, memory_order_relaxed);
         resolve = true;
     }
 
     void World::InvalidateNonRenderEntityViews()
     {
+        if (attaching_detail_collision) return;
         resolve = true;
     }
 
@@ -3798,11 +4027,13 @@ namespace spartan
             render_spatial_rebuild = true;
             views.render_followups.clear();
             views.render_data.clear();
+            views.render_ids.clear();
             views.render_data.reserve(views.render.size());
             for (Entity* entity : views.render)
                 if (Render* render = entity->GetComponent<Render>())
                 {
                     views.render_data.push_back(&render->GetSceneData());
+                    views.render_ids.push_back(render->GetObjectId());
                     if (!entity->CanTickWithParallelRender()) views.render_followups.push_back(entity);
                 }
         }
@@ -3822,6 +4053,12 @@ namespace spartan
     const vector<Entity*>& World::GetEntitiesWithParticles()
     {
         return views.particles;
+    }
+
+    const vector<Entity*>& World::GetRaceDriverCandidates()
+    {
+        // The HUD runs in PreTick, before pending component changes are resolved.
+        return resolve ? GetEntities() : views.race_drivers;
     }
 
     const vector<Entity*>& World::GetEntitiesWithVolume()

@@ -12,7 +12,7 @@
   <Resource file="textures/material_ground_packed_slot0.tex_packed.texture" />
   <Resource file="textures/normal.texture" />
  </OwnedResources>
- <Environment utc_days="9665.2506397366524" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.800000012" />
+ <Environment utc_days="9665.11" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.35" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -24,12 +24,12 @@
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 2 -10" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <Entity name="component_camera" id="1001000000000000002" active="true" position="0 17.4998 -9" rotation="0.381572 0 0 0.924339" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.4486233" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="-0.00090951 0.870061 0.00160532 0.492941" scale="1 1 1">
    <light flags="3" light_type="0" color_r="0.760870039" color_g="1.00591183" color_b="1.64558065" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="2" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
-   <script file_path="project/scripts/sun.lua" override_rotation="false" Initialize="" rot_yaw="0" rot_roll="0" volumetric="false" preset="dusk" rot_pitch="0" />
+   <script file_path="project/scripts/sun.lua" override_rotation="false" Initialize="" rot_yaw="0" rot_roll="0" volumetric="false" preset="day" rot_pitch="0" />
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 -0.15 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -96,6 +96,170 @@
   </Entity>
   <Entity name="arena_camera" id="14878202194976903125" active="true" position="0 19.5 -19" rotation="0.390731 0 0 0.920505" scale="1 1 1">
    <camera flags="16" preset="0" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="200" fov_horizontal="1.2566371" aspect_ratio_override="0" near_plane="0.100000001" far_plane="100000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+  </Entity>
+  <Entity name="Match markings" id="6829112000000100000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Kick off" id="6829112000000100001" active="true" position="0 0.052 2.5" rotation="0 0 -0 1" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100002" active="true" position="0.6470476 0.052 2.414815" rotation="0 0.1305262 -0 0.9914449" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100003" active="true" position="1.25 0.052 2.165064" rotation="0 0.258819 -0 0.9659258" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100004" active="true" position="1.767767 0.052 1.767767" rotation="0 0.3826834 -0 0.9238795" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100005" active="true" position="2.165064 0.052 1.25" rotation="0 0.5 -0 0.8660254" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100006" active="true" position="2.414815 0.052 0.6470476" rotation="0 0.6087614 -0 0.7933533" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100007" active="true" position="2.5 0.052 1.530808e-16" rotation="0 0.7071068 -0 0.7071068" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100008" active="true" position="2.414815 0.052 -0.6470476" rotation="0 0.7933533 -0 0.6087614" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100009" active="true" position="2.165064 0.052 -1.25" rotation="0 0.8660254 -0 0.5" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100010" active="true" position="1.767767 0.052 -1.767767" rotation="0 0.9238795 -0 0.3826834" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100011" active="true" position="1.25 0.052 -2.165064" rotation="0 0.9659258 -0 0.258819" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100012" active="true" position="0.6470476 0.052 -2.414815" rotation="0 0.9914449 -0 0.1305262" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100013" active="true" position="3.061617e-16 0.052 -2.5" rotation="0 1 -0 6.123234e-17" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100014" active="true" position="-0.6470476 0.052 -2.414815" rotation="-0 0.9914449 -0 -0.1305262" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100015" active="true" position="-1.25 0.052 -2.165064" rotation="-0 0.9659258 -0 -0.258819" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100016" active="true" position="-1.767767 0.052 -1.767767" rotation="-0 0.9238795 -0 -0.3826834" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100017" active="true" position="-2.165064 0.052 -1.25" rotation="-0 0.8660254 -0 -0.5" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100018" active="true" position="-2.414815 0.052 -0.6470476" rotation="-0 0.7933533 -0 -0.6087614" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100019" active="true" position="-2.5 0.052 -4.592425e-16" rotation="-0 0.7071068 -0 -0.7071068" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100020" active="true" position="-2.414815 0.052 0.6470476" rotation="-0 0.6087614 -0 -0.7933533" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100021" active="true" position="-2.165064 0.052 1.25" rotation="-0 0.5 -0 -0.8660254" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100022" active="true" position="-1.767767 0.052 1.767767" rotation="-0 0.3826834 -0 -0.9238795" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100023" active="true" position="-1.25 0.052 2.165064" rotation="-0 0.258819 -0 -0.9659258" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kick off" id="6829112000000100024" active="true" position="-0.6470476 0.052 2.414815" rotation="-0 0.1305262 -0 -0.9914449" scale="0.6582625 0.009 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Sideline" id="6829112000000100025" active="true" position="0 0.05 -8.52" rotation="0 0 -0 1" scale="27 0.009 0.09">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="End line" id="6829112000000100026" active="true" position="-13.48 0.05 0" rotation="0 0 -0 1" scale="0.09 0.009 17.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Box" id="6829112000000100027" active="true" position="-10 0.05 0" rotation="0 0 -0 1" scale="0.09 0.009 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Box return" id="6829112000000100028" active="true" position="-11.75 0.05 -4" rotation="0 0 -0 1" scale="3.5 0.009 0.09">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100029" active="true" position="-11 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="project/multiplayer_example_resources/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100030" active="true" position="-11.53 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="project/multiplayer_example_resources/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100031" active="true" position="-12.06 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="project/multiplayer_example_resources/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Box return" id="6829112000000100032" active="true" position="-11.75 0.05 4" rotation="0 0 -0 1" scale="3.5 0.009 0.09">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100033" active="true" position="-11 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="project/multiplayer_example_resources/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100034" active="true" position="-11.53 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="project/multiplayer_example_resources/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100035" active="true" position="-12.06 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="project/multiplayer_example_resources/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Goal fascia" id="6829112000000100036" active="true" position="-14.15 0.64 0" rotation="0 0 -0 1" scale="0.33 0.09 6">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="project/multiplayer_example_resources/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Terrace" id="6829112000000100037" active="true" position="0 0.12 -10" rotation="0 0 -0 1" scale="29 0.49 0.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="project/multiplayer_example_resources/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Terrace" id="6829112000000100038" active="true" position="0 0.35 -10.8" rotation="0 0 -0 1" scale="30.55 0.95 0.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="project/multiplayer_example_resources/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Terrace" id="6829112000000100039" active="true" position="0 0.58 -11.6" rotation="0 0 -0 1" scale="32.1 1.41 0.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="project/multiplayer_example_resources/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Sideline" id="6829112000000100040" active="true" position="0 0.05 8.52" rotation="0 0 -0 1" scale="27 0.009 0.09">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="End line" id="6829112000000100041" active="true" position="13.48 0.05 0" rotation="0 0 -0 1" scale="0.09 0.009 17.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Box" id="6829112000000100042" active="true" position="10 0.05 0" rotation="0 0 -0 1" scale="0.09 0.009 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Box return" id="6829112000000100043" active="true" position="11.75 0.05 -4" rotation="0 0 -0 1" scale="3.5 0.009 0.09">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100044" active="true" position="11 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100045" active="true" position="11.53 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100046" active="true" position="12.06 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Box return" id="6829112000000100047" active="true" position="11.75 0.05 4" rotation="0 0 -0 1" scale="3.5 0.009 0.09">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100048" active="true" position="11 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100049" active="true" position="11.53 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Team stripe" id="6829112000000100050" active="true" position="12.06 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="project/multiplayer_example_resources/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Goal fascia" id="6829112000000100051" active="true" position="14.15 0.64 0" rotation="0 0 -0 1" scale="0.33 0.09 6">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="project/multiplayer_example_resources/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Terrace" id="6829112000000100052" active="true" position="0 0.12 10" rotation="0 0 -0 1" scale="29 0.49 0.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="project/multiplayer_example_resources/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Terrace" id="6829112000000100053" active="true" position="0 0.35 10.8" rotation="0 0 -0 1" scale="30.55 0.95 0.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="project/multiplayer_example_resources/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Terrace" id="6829112000000100054" active="true" position="0 0.58 11.6" rotation="0 0 -0 1" scale="32.1 1.41 0.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="project/multiplayer_example_resources/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
   </Entity>
  </Entities>
 </World>

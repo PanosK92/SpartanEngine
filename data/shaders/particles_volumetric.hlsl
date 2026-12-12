@@ -312,7 +312,7 @@ void splat_voxel(uint3 voxel, Particle particle, EmitterParams emitter, float fa
 {
     uint index = volume_index(voxel);
     float density = saturate(particle.color.a) * max(emitter.volume_density, 0.0f) * falloff;
-    if (!isfinite(density) || !(density > 0.0001f))
+    if (!isfinite(density) || !(density > 0.0001f) || density * max(volume_density_scale, volume_color_scale) < 1.0f)
     {
         return;
     }
@@ -451,28 +451,36 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         }
     }
 
-    int3 radius = int3((int)ceil(radius_x), (int)ceil(radius_y), (int)ceil(radius_d));
-    int3 c = int3(floor(center));
+    // All five fixed-point sums truncate to zero below one unit. Invert the
+    // squared falloff to bound contributing voxels, with a rounding margin.
+    float peak = saturate(particle.color.a) * max(emitter.volume_density, 0.0f)
+               * (float)stride * mass_scale * max(volume_density_scale, volume_color_scale);
+    if (peak < 0.9999f)
+        return;
+    float cutoff = saturate(1.00001f - sqrt(0.9999f / peak));
+    float3 radii = float3(radius_x, radius_y, radius_d) * sqrt(cutoff);
+    int3 lo = max(int3(ceil(center - radii - 0.501f)), 0);
+    int3 hi = min(int3(floor(center + radii - 0.499f)), int3(volume_width, volume_height, volume_depth) - 1);
 
     [loop]
-    for (int z = -radius.z; z <= radius.z; z++)
+    for (int z = lo.z; z <= hi.z; z++)
     {
+        float dz = (float(z) + 0.5f - center.z) / radius_d;
         [loop]
-        for (int y = -radius.y; y <= radius.y; y++)
+        for (int y = lo.y; y <= hi.y; y++)
         {
-            [loop]
-            for (int x = -radius.x; x <= radius.x; x++)
-            {
-                int3 v = c + int3(x, y, z);
-                if (any(v < 0) || v.x >= (int)volume_width || v.y >= (int)volume_height || v.z >= (int)volume_depth)
-                {
-                    continue;
-                }
+            float dy = (float(y) + 0.5f - center.y) / radius_y;
+            float span_sq = cutoff - (dy * dy + dz * dz);
+            if (span_sq < 0.0f)
+                continue;
 
-                float3 voxel_center = float3(v) + 0.5f;
-                float3 delta = float3((voxel_center.x - center.x) / max(radius_x, 0.001f),
-                                      (voxel_center.y - center.y) / max(radius_y, 0.001f),
-                                      (voxel_center.z - center.z) / max(radius_d, 0.001f));
+            float span = radius_x * sqrt(span_sq);
+            int first = max(lo.x, (int)ceil(center.x - span - 0.501f));
+            int last = min(hi.x, (int)floor(center.x + span - 0.499f));
+            [loop]
+            for (int x = first; x <= last; x++)
+            {
+                float3 delta = float3((float(x) + 0.5f - center.x) / radius_x, dy, dz);
                 float dist_sq = dot(delta, delta);
                 if (!(dist_sq < 1.0f))
                 {
@@ -483,7 +491,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
                 // space voxel index so it sat still in front of the camera while the smoke moved through
                 // it, a fixed screen door at grid frequency rather than structure belonging to the plume
                 float falloff = (1.0f - dist_sq) * (1.0f - dist_sq);
-                splat_voxel((uint3)v, particle, emitter, falloff * (float)stride * mass_scale, particle_age);
+                splat_voxel(uint3(x, y, z), particle, emitter, falloff * (float)stride * mass_scale, particle_age);
             }
         }
     }

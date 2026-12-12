@@ -45,8 +45,8 @@
  <Entities>
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="-0.0205791 0.876472 1.22695" rotation="0 -0.992115 0 0.125333" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="0.0628933 0.873528 -0.327704" rotation="-0.00635931 0.12533 -0.000803366 -0.992094" scale="1 1 1">
-    <camera flags="0" preset="0" exposure_mode="0" auto_exposure_adaptation_speed="4.5" auto_exposure_compensation="0" aperture="4.5" shutter_speed="0.00426756218" iso="400" fov_horizontal="0.418879032" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0.0628933 0.873528 -0.327704" rotation="-0.01904606 -0.1253101 -0.002406078 0.9919319" scale="1 1 1">
+    <camera flags="0" preset="0" exposure_mode="0" auto_exposure_adaptation_speed="4.5" auto_exposure_compensation="0" aperture="4.5" shutter_speed="0.00426756218" iso="400" fov_horizontal="0.4712389" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="false" position="0 2 0" rotation="-0.0401059 -0.959192 -0.215762 0.178295" scale="1 1 1">
@@ -79,10 +79,10 @@
    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="pedestal_black" material_path="project/human_example_resources/materials/pedestal_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="light_key_softbox" id="11045378371802866757" active="true" position="-0.96 2.08 1.12" rotation="0.0403209 0.93153 -0.108998 0.344595" scale="1 1 1">
-   <light flags="1" light_type="3" color_r="1.14414608" color_g="0.973521233" color_b="0.83784169" temperature="5500" intensity="8" intensity_photometric="38000" range="8" angle="0.52359879" preset="5" area_width="1.85000002" area_height="1.64999998" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
+   <light flags="1" light_type="3" color_r="1.14414608" color_g="0.973521233" color_b="0.83784169" temperature="5500" intensity="8" intensity_photometric="45500" range="8" angle="0.52359879" preset="5" area_width="1.85000002" area_height="1.64999998" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
   </Entity>
   <Entity name="light_fill" id="11045479156147042128" active="true" position="1.24 1.48 1.24" rotation="-0.0270728 -0.921565 -0.0653596 0.381725" scale="1 1 1">
-   <light flags="0" light_type="3" color_r="1.0710448" color_g="0.988405883" color_b="0.905650556" temperature="6000" intensity="8" intensity_photometric="8200" range="8" angle="0.52359879" preset="5" area_width="2" area_height="1.35000002" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
+   <light flags="0" light_type="3" color_r="1.0710448" color_g="0.988405883" color_b="0.905650556" temperature="6000" intensity="8" intensity_photometric="11600" range="8" angle="0.52359879" preset="5" area_width="2" area_height="1.35000002" draw_distance="80" distance_shadows="60" distance_volumetric="32" />
   </Entity>
   <Entity name="light_rim_right" id="11045722931907212058" active="true" position="0.66 2.04 -1.08" rotation="0.115331 -0.268898 0.0324501 0.955688" scale="1 1 1">
    <light flags="1" light_type="3" color_r="1.02057099" color_g="0.998567522" color_b="0.953616321" temperature="6400" intensity="8" intensity_photometric="48000" range="6" angle="0.52359879" preset="5" area_width="0.550000012" area_height="1.14999998" draw_distance="70" distance_shadows="50" distance_volumetric="32" />

@@ -943,6 +943,7 @@ namespace spartan
             ray_tracing_instanced_renders.clear();
             ray_tracing_pending_blas = false;
             const bool reference = Renderer::IsPathTracingActive();
+            const bool finest = needs_finest_blas(reference);
             const bool full_transport = reference || (cvar_restir_pt.GetValueAs<bool>() && !Renderer::IsStereoView());
             const bool show_text_3d = cvar_text_3d.GetValueAs<bool>();
             const Entity* ocean_entity = Renderer::m_pass_state.ocean ? Renderer::m_pass_state.ocean->GetEntity() : nullptr;
@@ -982,7 +983,7 @@ namespace spartan
                     // Prepare resident geometry independently of TLAS visibility. Otherwise
                     // travelling across a culling boundary starts another BLAS burst and
                     // temporarily disables ray-traced lighting for the whole frame.
-                    const bool missing = !render->HasAccelerationStructure(needs_finest_blas(reference));
+                    const bool missing = !render->HasAccelerationStructure(finest);
                     batch.missing |= missing;
                     if (missing) batch.builds.push_back(render);
                     // Keep the same off-screen shadow/reflection visibility budget.
@@ -1886,7 +1887,19 @@ namespace spartan
                     }
                 }
             }
+            // The scene is stable here. Gather TLAS candidates while the main thread
+            // uploads draw buffers, then join before frame constants consume the result.
+            ray_tracing_prepared_at = -1.0;
+            future<void> rt_candidates;
+            if (m_tlas && !Xr::IsSessionRunning() && !secondary_render_root_active && !IsPathTracingActive())
+                rt_candidates = ThreadPool::AddTask(prepare_ray_tracing_renders);
             TickUploadBindlessDependencies();
+            if (rt_candidates.valid())
+            {
+                SP_PROFILE_CPU_START("rt_collect_wait");
+                rt_candidates.get();
+                SP_PROFILE_CPU_END();
+            }
             UpdatePersistentLines();
             AddLinesToBeRendered();
         }
@@ -2590,16 +2603,22 @@ namespace spartan
             uint64_t shadow_set               = 1469598103934665603ull;
             bool has_shadowed_lights          = false;
             // ray traced shadows empty the atlas and its resolution sizes the slices, either one changing asks for a new packing
-            shadow_set = (shadow_set ^ ((IsRayTracedShadowsActive() || IsRestirActive()) ? 1ull : 0ull)) * 1099511628211ull;
+            const bool trace_shadows = IsRayTracedShadowsActive() || IsRestirActive();
+            shadow_set = (shadow_set ^ (trace_shadows ? 1ull : 0ull)) * 1099511628211ull;
             shadow_set = (shadow_set ^ GetRenderTarget(Renderer_RenderTarget::shadow_atlas)->GetWidth()) * 1099511628211ull;
-            for (Entity* entity : light_entities())
+            // The atlas stays empty while tracing. Clear it on transition, but
+            // moving lights cannot change the packing or require a second upload.
+            if (!trace_shadows)
             {
-                Light* light = entity->GetComponent<Light>();
-                if (light && light->GetIndex() != numeric_limits<uint32_t>::max() && light->IsShadowEffective())
+                for (Entity* entity : light_entities())
                 {
-                    has_shadowed_lights = true;
-                    shadow_set = (shadow_set ^ entity->GetObjectId()) * 1099511628211ull;
-                    shadow_set = (shadow_set ^ light->GetSliceCount()) * 1099511628211ull;
+                    Light* light = entity->GetComponent<Light>();
+                    if (light && light->GetIndex() != numeric_limits<uint32_t>::max() && light->IsShadowEffective())
+                    {
+                        has_shadowed_lights = true;
+                        shadow_set = (shadow_set ^ entity->GetObjectId()) * 1099511628211ull;
+                        shadow_set = (shadow_set ^ light->GetSliceCount()) * 1099511628211ull;
+                    }
                 }
             }
 
@@ -2806,7 +2825,7 @@ namespace spartan
             {
                 uint32_t capacity = frame.cull_tasks->GetElementCount();
                 while (capacity < m_cull_task_count) capacity *= 2;
-                frame.cull_tasks = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(Sb_CullTask),
+                frame.cull_tasks = make_shared<RHI_Buffer>(RHI_Buffer_Type::Instance, sizeof(Sb_CullTask),
                     capacity, nullptr, true, (string("cull_tasks_") + to_string(m_frame_resource_index)).c_str());
                 BindFrameResource(m_frame_resource_index);
             }
@@ -3530,7 +3549,7 @@ namespace spartan
         bool pending_blas = frame_is_loading;
         if (ray_tracing_allowed && RHI_Device::Caps().ray_tracing && (!frame_is_loading || tlas_available))
         {
-            prepare_ray_tracing_renders();
+            if (ray_tracing_prepared_at != Timer::GetTimeMs()) prepare_ray_tracing_renders();
             pending_blas = ray_tracing_pending_blas;
         }
 
@@ -5284,23 +5303,6 @@ namespace spartan
             ++count;
         };
     
-        auto update_entities = [&update_material]()
-        {
-            for (Entity* entity : render_entities())
-            {
-                Render* render = entity->GetComponent<Render>();
-                if (!render)
-                {
-                    continue;
-                }
-
-                if (Material* material = render->GetMaterial())
-                {
-                    update_material(material);
-                }
-            }
-        };
-    
         // slots past the previous upload were never written since their last reset
         fill(properties.begin(), properties.begin() + previous_count, Sb_Material{});
         m_bindless_textures.fill(nullptr);
@@ -5402,7 +5404,9 @@ namespace spartan
             }
         }
 
-        update_entities();
+        // The change scan already gathered these in first-use order from the same render view.
+        for (Material* material : GetSceneMaterials())
+            update_material(material);
         for (Entity* entity : secondary_render_entities)
         {
             if (Material* material = entity->GetComponent<Render>()->GetMaterial())
@@ -6390,8 +6394,7 @@ namespace spartan
                 {
                     task->draw_index               = plan.draw_base;
                     task->canopy_draw = 0;
-                    task->instance_index           = inst;
-                    task->instance_count           = min(INSTANCE_CULL_BATCH_SIZE, plan.inst_n - inst);
+                    task->last_instance = min(inst + INSTANCE_CULL_BATCH_SIZE, plan.inst_n) - 1u;
                     task->refinement_draw         = 0;
                 }
             }
@@ -6621,10 +6624,9 @@ namespace spartan
         return flags;
     }
 
-    static void build_tlas_instance(
+    static void init_tlas_instance(
         Render* render,
         Material* material,
-        const Matrix& world,
         uint64_t blas_address,
         RHI_AccelerationStructureInstance& instance,
         Sb_GeometryInfo& geometry_info
@@ -6640,17 +6642,25 @@ namespace spartan
         instance.flags                                       = flags;
         instance.device_address                              = blas_address;
 
-        // row-major 3x4 transform (transpose 3x3 because vulkan uses column vectors)
-        const Matrix& m = world;
-        instance.transform[0]  = m.m00; instance.transform[1]  = m.m10; instance.transform[2]  = m.m20; instance.transform[3]  = m.m30;
-        instance.transform[4]  = m.m01; instance.transform[5]  = m.m11; instance.transform[6]  = m.m21; instance.transform[7]  = m.m31;
-        instance.transform[8]  = m.m02; instance.transform[9]  = m.m12; instance.transform[10] = m.m22; instance.transform[11] = m.m32;
-
         geometry_info                = {};
         const GeometryRange range    = render->GetMesh()->GetBlasRange(render->GetSubMeshIndex());
         geometry_info.vertex_offset  = range.vertex_offset;
         geometry_info.index_offset   = range.index_offset;
         geometry_info.material_index = instance.instance_custom_index;
+#if defined(API_GRAPHICS_WEBGPU)
+        static_assert(sizeof(Sb_GeometryInfo) == 160, "RT geometry buffer layout must match HLSL"); // std430 aligns the float4 rows to 16
+#else
+        static_assert(sizeof(Sb_GeometryInfo) == 152, "RT geometry buffer layout must match HLSL");
+#endif
+        fill_uv_draw_fields_from_render(geometry_info, render);
+    }
+
+    static void set_tlas_transform(const Matrix& m, RHI_AccelerationStructureInstance& instance, Sb_GeometryInfo& geometry_info)
+    {
+        // row-major 3x4 transform (transpose 3x3 because vulkan uses column vectors)
+        instance.transform[0]  = m.m00; instance.transform[1]  = m.m10; instance.transform[2]  = m.m20; instance.transform[3]  = m.m30;
+        instance.transform[4]  = m.m01; instance.transform[5]  = m.m11; instance.transform[6]  = m.m21; instance.transform[7]  = m.m31;
+        instance.transform[8]  = m.m02; instance.transform[9]  = m.m12; instance.transform[10] = m.m22; instance.transform[11] = m.m32;
         const Matrix inverse = m.Inverted();
         geometry_info.object_to_world_0 = Vector4(m.m00, m.m01, m.m02, m.m30);
         geometry_info.object_to_world_1 = Vector4(m.m10, m.m11, m.m12, m.m31);
@@ -6658,12 +6668,19 @@ namespace spartan
         geometry_info.world_to_object_0 = Vector4(inverse.m00, inverse.m01, inverse.m02, 0.0f);
         geometry_info.world_to_object_1 = Vector4(inverse.m10, inverse.m11, inverse.m12, 0.0f);
         geometry_info.world_to_object_2 = Vector4(inverse.m20, inverse.m21, inverse.m22, 0.0f);
-#if defined(API_GRAPHICS_WEBGPU)
-        static_assert(sizeof(Sb_GeometryInfo) == 160, "RT geometry buffer layout must match HLSL"); // std430 aligns the float4 rows to 16
-#else
-        static_assert(sizeof(Sb_GeometryInfo) == 152, "RT geometry buffer layout must match HLSL");
-#endif
-        fill_uv_draw_fields_from_render(geometry_info, render);
+    }
+
+    static void build_tlas_instance(
+        Render* render,
+        Material* material,
+        const Matrix& world,
+        uint64_t blas_address,
+        RHI_AccelerationStructureInstance& instance,
+        Sb_GeometryInfo& geometry_info
+    )
+    {
+        init_tlas_instance(render, material, blas_address, instance, geometry_info);
+        set_tlas_transform(world, instance, geometry_info);
     }
 
     // instanced renders (terrain scatter) enter the tlas one instance each, culled around the
@@ -6729,16 +6746,21 @@ namespace spartan
         vector<uint32_t> source_indices;
     };
 
-    // true when the cache must be rebuilt, its header is then updated and its instance lists cleared
-    static bool begin_instanced_tlas_refresh(InstancedTlasCache& cache, Render* render, Material* material, const Vector3& camera_position, uint32_t& distance_refresh_budget)
+    enum class TlasRefresh : uint8_t { Current, Clear, Required, Distance };
+
+    static TlasRefresh check_instanced_tlas(InstancedTlasCache& cache, Render* render, const Vector3& camera_position, bool full_transport, float& radius)
     {
+        Material* material = render->GetMaterial();
+        const uint64_t blas_address = material ? render->GetAccelerationStructureDeviceAddress() : 0;
+        if (!blas_address)
+            return TlasRefresh::Clear;
+
         constexpr float hysteresis = instanced_tlas_hysteresis;
         constexpr float radius_max = 500.0f;
-        const float distance       = (Renderer::IsPathTracingActive() || Renderer::IsRestirActive()) ? max(render->GetMaxRenderDistance(), render->GetMaxShadowDistance()) : render->GetMaxShadowDistance();
-        const float radius         = max(0.0f, min(distance, radius_max));
+        const float distance = full_transport ? max(render->GetMaxRenderDistance(), render->GetMaxShadowDistance()) : render->GetMaxShadowDistance();
+        radius = max(0.0f, min(distance, radius_max));
 
-        Entity* entity               = render->GetEntity();
-        const uint64_t blas_address  = render->GetAccelerationStructureDeviceAddress();
+        Entity* entity = render->GetEntity();
         const bool structural_stale =
             cache.render_id != render->GetObjectId() ||
             cache.blas_address != blas_address ||
@@ -6752,27 +6774,36 @@ namespace spartan
             cache.transform_revision != entity->GetTransformRevision() ||
             cache.instance_revision != render->GetInstanceRevision();
         const float drift_sq = Vector3::DistanceSquared(cache.cull_center, camera_position);
-        const bool distance_stale = drift_sq > hysteresis * hysteresis;
-        if (!structural_stale && !distance_stale)
+        if (structural_stale)
+            return TlasRefresh::Required;
+        if (drift_sq >= (hysteresis * 1.5f) * (hysteresis * 1.5f))
         {
-            return false;
-        }
-        // Pace purely camera-drift refreshes across frames unless the camera teleported well past the hysteresis shell.
-        if (!structural_stale && drift_sq < (hysteresis * 1.5f) * (hysteresis * 1.5f))
-        {
-            if (distance_refresh_budget == 0)
+            // Thousands of distant renders can expire on the same frame. Each
+            // worker owns its cache, so confirm empty sets here with the same
+            // padded group test used by the serial collection below.
+            if (!cache.instances.empty())
+                return TlasRefresh::Required;
+            const float reach = radius + hysteresis;
+            for (const auto& group : render->GetInstanceBoundsGroups())
             {
-                return false;
+                if (Vector3::DistanceSquared(camera_position, group.bounds.GetClosestPoint(camera_position)) <= reach * reach)
+                    return TlasRefresh::Required;
             }
-            --distance_refresh_budget;
+            cache.cull_center = camera_position;
+            return TlasRefresh::Current;
         }
+        return drift_sq > hysteresis * hysteresis ? TlasRefresh::Distance : TlasRefresh::Current;
+    }
 
+    static void begin_instanced_tlas_refresh(InstancedTlasCache& cache, Render* render, Material* material, const Vector3& camera_position, float radius)
+    {
+        Entity* entity = render->GetEntity();
         cache.cull_center    = camera_position;
         cache.render_id      = render->GetObjectId();
         cache.transform_revision = entity->GetTransformRevision();
         cache.instance_revision  = render->GetInstanceRevision();
         cache.cull_radius    = radius;
-        cache.blas_address   = blas_address;
+        cache.blas_address   = render->GetAccelerationStructureDeviceAddress();
         cache.material_index = material->GetIndex();
         cache.material_revision = material->GetRevision();
         cache.material_id    = material->GetObjectId();
@@ -6782,7 +6813,6 @@ namespace spartan
         cache.instances.clear();
         cache.geometry_infos.clear();
         cache.source_indices.clear();
-        return true;
     }
 
     static void build_instanced_tlas_group(InstancedTlasGroupWork& work, const InstancedTlasCache& cache)
@@ -6795,6 +6825,10 @@ namespace spartan
         const float cull_radius     = cache.cull_radius + instanced_tlas_hysteresis;
         const float cull_radius_sq  = cull_radius * cull_radius;
         const Render::InstanceBoundsGroup& group = *work.group;
+        // Instances in this group share their BLAS, hit material and UV overrides.
+        // Initialize the template lazily because a boundary group can be fully culled.
+        RHI_AccelerationStructureInstance instance;
+        Sb_GeometryInfo geometry;
         for (uint32_t j = group.offset; j < group.offset + group.count; ++j)
         {
             const uint32_t index      = render->GetGroupedInstanceIndex(j);
@@ -6810,7 +6844,9 @@ namespace spartan
                 continue;
             }
 
-            build_tlas_instance(render, work.material, world, cache.blas_address, work.instances.emplace_back(), work.geometry_infos.emplace_back());
+            if (work.instances.empty())
+                init_tlas_instance(render, work.material, cache.blas_address, instance, geometry);
+            set_tlas_transform(world, work.instances.emplace_back(instance), work.geometry_infos.emplace_back(geometry));
             work.source_indices.push_back(index);
         }
     }
@@ -7109,12 +7145,29 @@ namespace spartan
                 uint32_t group_work_count = 0;
                 uint32_t distance_refresh_budget = 3;
                 const float cull_margin   = instanced_tlas_hysteresis;
-                for (size_t i = 0; i < ray_tracing_instanced_renders.size(); ++i)
+                // Check independent headers in parallel, then spend the drift budget in scene order.
+                struct Refresh { TlasRefresh reason; float radius; };
+                static vector<Refresh> refresh;
+                const uint32_t count = static_cast<uint32_t>(ray_tracing_instanced_renders.size());
+                refresh.resize(count);
+                const bool full_transport = IsPathTracingActive() || IsRestirActive();
+                auto check = [&](uint32_t first, uint32_t last)
                 {
-                    Render* render = ray_tracing_instanced_renders[i];
+                    for (uint32_t i = first; i < last; ++i)
+                        refresh[i].reason = check_instanced_tlas(instanced_tlas_caches[i], ray_tracing_instanced_renders[i], camera_position, full_transport, refresh[i].radius);
+                };
+                if (count >= 256)
+                    ThreadPool::ParallelLoop(check, count);
+                else
+                    check(0, count);
+
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const TlasRefresh reason = refresh[i].reason;
+                    if (reason == TlasRefresh::Current)
+                        continue;
                     InstancedTlasCache& cache = instanced_tlas_caches[i];
-                    Material* material = render->GetMaterial();
-                    if (!material || render->GetAccelerationStructureDeviceAddress() == 0)
+                    if (reason == TlasRefresh::Clear)
                     {
                         const bool cleared = !cache.instances.empty();
                         structural_tlas_rebuild |= cleared;
@@ -7123,12 +7176,16 @@ namespace spartan
                         continue;
                     }
 
-                    if (!begin_instanced_tlas_refresh(cache, render, material, camera_position, distance_refresh_budget))
+                    if (reason == TlasRefresh::Distance)
                     {
-                        continue;
+                        if (!distance_refresh_budget)
+                            continue;
+                        --distance_refresh_budget;
                     }
-                    structural_tlas_rebuild = true;
-                    tlas_scene_changed      = true;
+                    Render* render = ray_tracing_instanced_renders[i];
+                    Material* material = render->GetMaterial();
+                    const bool empty_before = cache.instances.empty();
+                    begin_instanced_tlas_refresh(cache, render, material, camera_position, refresh[i].radius);
 
                     const float cull_radius    = cache.cull_radius + cull_margin;
                     const float cull_radius_sq = cull_radius * cull_radius;
@@ -7144,6 +7201,12 @@ namespace spartan
                         candidate_groups.emplace_back(dist_sq, &group);
                         candidate_instance_count += group.count;
                     }
+
+                    // A budgeted distance refresh that stays empty changes no TLAS slots.
+                    if (reason == TlasRefresh::Distance && empty_before && candidate_groups.empty())
+                        continue;
+                    structural_tlas_rebuild = true;
+                    tlas_scene_changed      = true;
 
                     // bound per-render collection to the tlas geometry table capacity, keeping the nearest groups first
                     if (geometry_capacity > 0 && candidate_instance_count > geometry_capacity)
@@ -8521,12 +8584,16 @@ namespace spartan
         const auto environment = World::GetEnvironment();
         const bool celestial_changed = (environment.moon - m_pass_state.cloud_environment.sky_moon).LengthSquared() > 0.0001f ||
             (environment.equatorial_x - m_pass_state.cloud_environment.sky_equatorial_x).LengthSquared() > 0.0001f;
-        const bool cloud_state_changed   = !m_pass_state.atmosphere_lut_produced || !m_pass_state.cloud_noise_produced || celestial_changed || m_pass_state.sky.first_frame || light_changed || wind_changed || seed_changed || time_discontinuous || camera_teleported;
-        m_pass_state.sky.state_changed_this_frame =
-            cloud_state_changed;
-        if (cloud_state_changed)
+        const bool environment_changed = !m_pass_state.atmosphere_lut_produced || !m_pass_state.cloud_noise_produced ||
+            celestial_changed || m_pass_state.sky.first_frame || light_changed || wind_changed || seed_changed || time_discontinuous;
+        m_pass_state.sky.state_changed_this_frame = environment_changed || camera_teleported;
+        if (m_pass_state.sky.state_changed_this_frame)
         {
-            m_pass_state.sky.frames_remaining     = temporal_convergence_frames;
+            // A camera cut invalidates cloud history, but an already converged sky
+            // can refresh its panorama once with the usual steady-state mip chain.
+            if (environment_changed || IsPathTracingActive() || m_pass_state.sky.frames_remaining > 0)
+                m_pass_state.sky.frames_remaining = temporal_convergence_frames;
+
             m_pass_state.cloud_history.valid      = false;
             m_pass_state.cloud_environment.environment_dirty = true;
         }

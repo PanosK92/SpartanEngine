@@ -112,7 +112,8 @@ namespace spartan
 
     Render::~Render()
     {
-        World::InvalidateRenderSceneData();
+        // Entity::RemoveComponentByType invalidates component edits. Whole-entity
+        // removal invalidates the view only if the render was still published.
         Renderer::InvalidateMaterialList();
         GetEntity()->WakePhysicsPreTick();
         m_scene->mesh = nullptr;

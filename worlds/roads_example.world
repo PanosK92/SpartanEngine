@@ -25,7 +25,7 @@
   <Resource file="textures/roads_example_asphalt_packed_slot0.tex_packed.texture" />
   <Resource file="textures/roads_example_road_paint_packed_slot0.tex_packed.texture" />
  </OwnedResources>
- <Environment utc_days="9664.9499999880791" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.800000012" />
+ <Environment utc_days="9665.08" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.31" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -34,14 +34,14 @@
   <Variable name="r.grid" value="0.000000" />
  </ConsoleVariables>
  <Entities>
-  <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="14 2 9" rotation="0 -0.300706 0 0.953717" scale="1 1 1">
+  <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="5.45 1.85 43" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.772391 0" rotation="-1.8205e-05 0 0 1" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.772391 0" rotation="0.01721306 -0.1650225 0.002880478 0.9861354" scale="1 1 1">
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.3439035" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="0.609797 0.0661207 -0.0511589 0.788136" scale="1 1 1">
-   <light flags="3" light_type="0" color_r="0.760870039" color_g="1.00591183" color_b="1.64558065" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
+   <light flags="3" light_type="0" color_r="1.144" color_g="0.974" color_b="0.838" temperature="5500" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -263,6 +263,632 @@
     <Entity name="wheel" id="913958392224482444" active="true" position="-1.15 0.5 -3.6" rotation="0 0 0.707107 0.707107" scale="1 0.32 1">
      <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="roads_tyre" material_path="project/roads_example_resources/materials/roads_tyre.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="Transit district" id="6829112000000160000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Pavement" id="6829112000000160001" active="true" position="-5.8 0.14 37.2" rotation="0 0 -0 1" scale="2.28 0.16 29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kerb" id="6829112000000160002" active="true" position="-4.64 0.167 37.2" rotation="0 0 -0 1" scale="0.14 0.17 29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160003" active="true" position="-8.45 0.1 49" rotation="0 -0.1197037 0 0.9928097" scale="0.51 0.51 0.51">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160004" active="true" position="-8.45 0.1 39" rotation="-0 -0.9994646 0 -0.03271908" scale="0.58 0.58 0.58">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160005" active="true" position="-8.45 0.1 29" rotation="-0 -0.0545145 0 -0.998513" scale="0.65 0.65 0.65">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160006" active="true" position="-7 0.1 4" rotation="0 -0.3173047 0 0.9483237" scale="1.04 1.04 1.04">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160007" active="true" position="-18 0.1 0.6341161" rotation="-0 -0.7704018 0 -0.6375586" scale="0.7709321 0.7709321 0.7709321">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160008" active="true" position="-29 0.1 0.3628103" rotation="-0 0.565199 -0 -0.8249546" scale="0.7258077 0.7258077 0.7258077">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160009" active="true" position="-40 0.1 3.43552" rotation="0 0.999903 -0 0.01392868" scale="1.032432 1.032432 1.032432">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160010" active="true" position="-51 0.1 7.02721" rotation="0 0.6050339 -0 0.7961997" scale="0.822355 0.822355 0.822355">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160011" active="true" position="-62 0.1 7.835697" rotation="0 -0.6211009 0 0.7837306" scale="0.6905764 0.6905764 0.6905764">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Pavement" id="6829112000000160012" active="true" position="-5.8 0.14 82.8" rotation="0 0 -0 1" scale="2.28 0.16 29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kerb" id="6829112000000160013" active="true" position="-4.64 0.167 82.8" rotation="0 0 -0 1" scale="0.14 0.17 29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160014" active="true" position="-8.45 0.1 71" rotation="-0 -0.00218166 0 -0.9999976" scale="0.51 0.51 0.51">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160015" active="true" position="-8.45 0.1 81" rotation="-0 -0.9963825 0 -0.08498218" scale="0.58 0.58 0.58">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160016" active="true" position="-8.45 0.1 91" rotation="0 -0.1714992 0 0.9851843" scale="0.65 0.65 0.65">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160017" active="true" position="-7 0.1 116" rotation="-0 -0.551937 0 -0.8338858" scale="1.04 1.04 1.04">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160018" active="true" position="-18 0.1 119.3659" rotation="-0 0.3484082 -0 -0.9373429" scale="0.7709321 0.7709321 0.7709321">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160019" active="true" position="-29 0.1 119.6372" rotation="0 0.982987 -0 0.1836749" scale="0.7258077 0.7258077 0.7258077">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160020" active="true" position="-40 0.1 116.5645" rotation="0 -0.4878889 0 0.8729057" scale="1.032432 1.032432 1.032432">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160021" active="true" position="-51 0.1 112.9728" rotation="-0 -0.6124755 0 -0.7904896" scale="0.822355 0.822355 0.822355">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160022" active="true" position="-62 0.1 112.1643" rotation="-0 0.7837306 -0 -0.6211009" scale="0.6905764 0.6905764 0.6905764">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160023" active="true" position="-77 0.1 20" rotation="0 -0.7372773 0 0.6755902" scale="1.1 1.1 1.1">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160024" active="true" position="-77 0.1 35" rotation="0 0.9848078 -0 0.1736482" scale="1.318782 1.318782 1.318782">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160025" active="true" position="-77 0.1 50" rotation="-0 -0.4617486 0 -0.8870108" scale="1.336417 1.336417 1.336417">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160026" active="true" position="-77 0.1 65" rotation="0 -0.4226183 0 0.9063078" scale="1.136691 1.136691 1.136691">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160027" active="true" position="-77 0.1 80" rotation="-0 0.976296 -0 -0.2164396" scale="0.9032314 0.9032314 0.9032314">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160028" active="true" position="-77 0.1 95" rotation="-0 -0.7660444 0 -0.6427876" scale="0.8506797 0.8506797 0.8506797">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Pavement" id="6829112000000160029" active="true" position="5.8 0.14 37.2" rotation="0 0 -0 1" scale="2.28 0.16 29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kerb" id="6829112000000160030" active="true" position="4.64 0.167 37.2" rotation="0 0 -0 1" scale="0.14 0.17 29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160031" active="true" position="8.45 0.1 49" rotation="-0 0.8671142 -0 -0.4981094" scale="0.51 0.51 0.51">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160032" active="true" position="8.45 0.1 39" rotation="0 0.571788 -0 0.8204014" scale="0.58 0.58 0.58">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160033" active="true" position="8.45 0.1 29" rotation="0 -0.767445 0 0.6411148" scale="0.65 0.65 0.65">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160034" active="true" position="7 0.1 4" rotation="0 0.9981348 -0 0.06104854" scale="1.04 1.04 1.04">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160035" active="true" position="18 0.1 0.6341161" rotation="-0 0.6375586 -0 -0.7704018" scale="0.7709321 0.7709321 0.7709321">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160036" active="true" position="29 0.1 0.3628103" rotation="-0 -0.6505607 0 -0.7594543" scale="0.7258077 0.7258077 0.7258077">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160037" active="true" position="40 0.1 3.43552" rotation="0 -0.5120141 0 0.8589771" scale="1.032432 1.032432 1.032432">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160038" active="true" position="51 0.1 7.02721" rotation="0 0.9908218 -0 0.1351746" scale="0.822355 0.822355 0.822355">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160039" active="true" position="62 0.1 7.835697" rotation="-0 0.1460239 -0 -0.9892811" scale="0.6905764 0.6905764 0.6905764">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Pavement" id="6829112000000160040" active="true" position="5.8 0.14 82.8" rotation="0 0 -0 1" scale="2.28 0.16 29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Kerb" id="6829112000000160041" active="true" position="4.64 0.167 82.8" rotation="0 0 -0 1" scale="0.14 0.17 29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160042" active="true" position="8.45 0.1 71" rotation="0 -0.7999466 0 0.6000712" scale="0.51 0.51 0.51">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160043" active="true" position="8.45 0.1 81" rotation="0 0.5280679 -0 0.8492022" scale="0.58 0.58 0.58">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160044" active="true" position="8.45 0.1 91" rotation="-0 0.8919949 -0 -0.4520455" scale="0.65 0.65 0.65">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160045" active="true" position="7 0.1 116" rotation="0 -0.66262 0 0.7489557" scale="1.04 1.04 1.04">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160046" active="true" position="18 0.1 119.3659" rotation="0 0.9373429 -0 0.3484082" scale="0.7709321 0.7709321 0.7709321">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160047" active="true" position="29 0.1 119.6372" rotation="-0 0.4318321 -0 -0.901954" scale="0.7258077 0.7258077 0.7258077">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160048" active="true" position="40 0.1 116.5645" rotation="-0 -0.5120141 0 -0.8589771" scale="1.032432 1.032432 1.032432">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160049" active="true" position="51 0.1 112.9728" rotation="-0 -0.9920461 0 -0.1258749" scale="0.822355 0.822355 0.822355">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160050" active="true" position="62 0.1 112.1643" rotation="0 -0.3681801 0 0.9297545" scale="0.6905764 0.6905764 0.6905764">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160051" active="true" position="77 0.1 20" rotation="0 0.4617486 -0 0.8870108" scale="1.1 1.1 1.1">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160052" active="true" position="77 0.1 35" rotation="-0 0.4226183 -0 -0.9063078" scale="1.318782 1.318782 1.318782">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160053" active="true" position="77 0.1 50" rotation="0 -0.976296 0 0.2164396" scale="1.336417 1.336417 1.336417">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160054" active="true" position="77 0.1 65" rotation="0 0.7660444 -0 0.6427876" scale="1.136691 1.136691 1.136691">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160055" active="true" position="77 0.1 80" rotation="-0 0.04361939 -0 -0.9990482" scale="0.9032314 0.9032314 0.9032314">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000160056" active="true" position="77 0.1 95" rotation="0 -0.819152 0 0.5735764" scale="0.8506797 0.8506797 0.8506797">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160057" active="true" position="-15 3 43" rotation="0 0 -0 1" scale="9 6 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160058" active="true" position="-10.49 1.58 41.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160059" active="true" position="-10.49 1.58 44.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160060" active="true" position="-10.16 3.2 43" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160061" active="true" position="-13.74 0.12 43" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160062" active="true" position="-15 5.02 43" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160063" active="true" position="-15 6.11 43" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160064" active="true" position="-15 3.2 47.84" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160065" active="true" position="-16.95 1.55 47.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160066" active="true" position="-13.05 1.55 47.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160067" active="true" position="-27 5 38" rotation="0 0 -0 1" scale="9 10 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160068" active="true" position="-22.49 1.58 36.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160069" active="true" position="-22.49 1.58 39.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160070" active="true" position="-22.16 3.2 38" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160071" active="true" position="-27 0.12 38" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160072" active="true" position="-27 9.02 38" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160073" active="true" position="-27 10.11 38" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160074" active="true" position="-27 3.2 42.84" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160075" active="true" position="-28.95 1.55 42.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160076" active="true" position="-25.05 1.55 42.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160077" active="true" position="-39 2.5 37" rotation="0 0 -0 1" scale="9 5 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160078" active="true" position="-34.49 1.58 35.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160079" active="true" position="-34.49 1.58 38.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160080" active="true" position="-34.16 3.2 37" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160081" active="true" position="-39 0.12 37" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160082" active="true" position="-39 4.02 37" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160083" active="true" position="-39 5.11 37" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160084" active="true" position="-39 3.2 41.84" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160085" active="true" position="-40.95 1.55 41.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160086" active="true" position="-37.05 1.55 41.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160087" active="true" position="-6.7 2.9 50" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160088" active="true" position="-5.88 5.76 50" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160089" active="true" position="-6.7 2.9 41" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160090" active="true" position="-5.88 5.76 41" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160091" active="true" position="-6.7 2.9 32" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160092" active="true" position="-5.88 5.76 32" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160093" active="true" position="-15 3 77" rotation="0 0 -0 1" scale="9 6 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160094" active="true" position="-10.49 1.58 75.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160095" active="true" position="-10.49 1.58 78.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160096" active="true" position="-10.16 3.2 77" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160097" active="true" position="-13.74 0.12 77" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160098" active="true" position="-15 5.02 77" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160099" active="true" position="-15 6.11 77" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160100" active="true" position="-15 3.2 72.16" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160101" active="true" position="-16.95 1.55 72.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160102" active="true" position="-13.05 1.55 72.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160103" active="true" position="-27 5 80" rotation="0 0 -0 1" scale="9 10 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160104" active="true" position="-22.49 1.58 78.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160105" active="true" position="-22.49 1.58 81.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160106" active="true" position="-22.16 3.2 80" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160107" active="true" position="-27 0.12 80" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160108" active="true" position="-27 9.02 80" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160109" active="true" position="-27 10.11 80" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160110" active="true" position="-27 3.2 75.16" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160111" active="true" position="-28.95 1.55 75.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160112" active="true" position="-25.05 1.55 75.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160113" active="true" position="-39 2.5 79" rotation="0 0 -0 1" scale="9 5 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160114" active="true" position="-34.49 1.58 77.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160115" active="true" position="-34.49 1.58 80.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160116" active="true" position="-34.16 3.2 79" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160117" active="true" position="-39 0.12 79" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160118" active="true" position="-39 4.02 79" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160119" active="true" position="-39 5.11 79" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160120" active="true" position="-39 3.2 74.16" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160121" active="true" position="-40.95 1.55 74.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160122" active="true" position="-37.05 1.55 74.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160123" active="true" position="-6.7 2.9 70" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160124" active="true" position="-5.88 5.76 70" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160125" active="true" position="-6.7 2.9 79" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160126" active="true" position="-5.88 5.76 79" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160127" active="true" position="-6.7 2.9 88" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160128" active="true" position="-5.88 5.76 88" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160129" active="true" position="15 3 43" rotation="0 0 -0 1" scale="9 6 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160130" active="true" position="10.49 1.58 41.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160131" active="true" position="10.49 1.58 44.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160132" active="true" position="10.16 3.2 43" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160133" active="true" position="13.74 0.12 43" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160134" active="true" position="15 5.02 43" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160135" active="true" position="15 6.11 43" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160136" active="true" position="15 3.2 47.84" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160137" active="true" position="13.05 1.55 47.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160138" active="true" position="16.95 1.55 47.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160139" active="true" position="27 5 40" rotation="0 0 -0 1" scale="9 10 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160140" active="true" position="22.49 1.58 38.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160141" active="true" position="22.49 1.58 41.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160142" active="true" position="22.16 3.2 40" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160143" active="true" position="27 0.12 40" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160144" active="true" position="27 9.02 40" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160145" active="true" position="27 10.11 40" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160146" active="true" position="27 3.2 44.84" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160147" active="true" position="25.05 1.55 44.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160148" active="true" position="28.95 1.55 44.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160149" active="true" position="39 2.5 41" rotation="0 0 -0 1" scale="9 5 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160150" active="true" position="34.49 1.58 39.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160151" active="true" position="34.49 1.58 42.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160152" active="true" position="34.16 3.2 41" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160153" active="true" position="39 0.12 41" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160154" active="true" position="39 4.02 41" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160155" active="true" position="39 5.11 41" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160156" active="true" position="39 3.2 45.84" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_yellow" material_path="project/roads_example_resources/materials/roads_paint_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160157" active="true" position="37.05 1.55 45.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160158" active="true" position="40.95 1.55 45.51" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160159" active="true" position="6.7 2.9 50" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160160" active="true" position="5.88 5.76 50" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160161" active="true" position="6.7 2.9 41" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160162" active="true" position="5.88 5.76 41" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160163" active="true" position="6.7 2.9 32" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160164" active="true" position="5.88 5.76 32" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160165" active="true" position="15 3 77" rotation="0 0 -0 1" scale="9 6 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160166" active="true" position="10.49 1.58 75.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160167" active="true" position="10.49 1.58 78.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160168" active="true" position="10.16 3.2 77" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160169" active="true" position="13.74 0.12 77" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160170" active="true" position="15 5.02 77" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160171" active="true" position="15 6.11 77" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160172" active="true" position="15 3.2 72.16" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160173" active="true" position="13.05 1.55 72.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160174" active="true" position="16.95 1.55 72.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160175" active="true" position="27 5 82" rotation="0 0 -0 1" scale="9 10 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160176" active="true" position="22.49 1.58 80.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160177" active="true" position="22.49 1.58 83.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160178" active="true" position="22.16 3.2 82" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160179" active="true" position="27 0.12 82" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160180" active="true" position="27 9.02 82" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160181" active="true" position="27 10.11 82" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160182" active="true" position="27 3.2 77.16" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160183" active="true" position="25.05 1.55 77.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160184" active="true" position="28.95 1.55 77.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pavilion" id="6829112000000160185" active="true" position="39 2.5 83" rotation="0 0 -0 1" scale="9 5 9">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160186" active="true" position="34.49 1.58 81.05" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side glazing" id="6829112000000160187" active="true" position="34.49 1.58 84.95" rotation="0 0 -0 1" scale="0.1 2.84 3.51">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Shopfront" id="6829112000000160188" active="true" position="34.16 3.2 83" rotation="0 0 -0 1" scale="1.38 0.18 8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Forecourt" id="6829112000000160189" active="true" position="39 0.12 83" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_example_asphalt" material_path="./project/roads_example_resources/materials/roads_example_asphalt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Window ribbon" id="6829112000000160190" active="true" position="39 4.02 83" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000160191" active="true" position="39 5.11 83" rotation="0 0 -0 1" scale="9.37 0.25 9.37">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Awning" id="6829112000000160192" active="true" position="39 3.2 78.16" rotation="0 0 -0 1" scale="8 0.18 1.38">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_teal" material_path="project/roads_example_resources/materials/roads_paint_teal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160193" active="true" position="37.05 1.55 78.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Bay" id="6829112000000160194" active="true" position="40.95 1.55 78.49" rotation="0 0 -0 1" scale="3.52 2.84 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_glass" material_path="project/roads_example_resources/materials/roads_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160195" active="true" position="6.7 2.9 70" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160196" active="true" position="5.88 5.76 70" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160197" active="true" position="6.7 2.9 79" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160198" active="true" position="5.88 5.76 79" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Streetlight" id="6829112000000160199" active="true" position="6.7 2.9 88" rotation="0 0 -0 1" scale="0.14 5.7 0.14">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_black" material_path="project/roads_example_resources/materials/roads_paint_black.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Arm" id="6829112000000160200" active="true" position="5.88 5.76 88" rotation="0 0 -0 1" scale="1.82 0.15 0.34">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="roads_paint_white" material_path="project/roads_example_resources/materials/roads_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

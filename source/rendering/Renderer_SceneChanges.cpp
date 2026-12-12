@@ -138,6 +138,9 @@ namespace spartan
         // cached unique materials currently referenced by World::GetRenderSceneData() so
         // per-frame property changes (e.g. brake lamps) and resource polls avoid scanning all 60k renderables
         vector<Material*> cached_scene_materials;
+        // Map element addresses survive rehashing. Only entries outside
+        // this list can expire during the eviction sweep.
+        vector<MaterialState*> cached_material_states;
         atomic<bool> material_list_dirty{ true };
     }
     void Renderer::InvalidateMaterialList()
@@ -147,6 +150,7 @@ namespace spartan
 
     void Renderer::ResetSceneChanges()
     {
+        cached_material_states.clear();
         material_state_hashes.clear();
         cached_scene_materials.clear();
         material_list_dirty.store(true, memory_order_release);
@@ -161,6 +165,11 @@ namespace spartan
     const vector<Material*>& Renderer::GetMaterialsWithChangedValues()
     {
         return materials_with_changed_values;
+    }
+
+    const vector<Material*>& Renderer::GetSceneMaterials()
+    {
+        return cached_scene_materials;
     }
 
     bool Renderer::HaveMaterialsChangedThisFrame()
@@ -190,6 +199,7 @@ namespace spartan
         if (list_dirty || changed || hashes_empty || cached_scene_materials.empty())
         {
             cached_scene_materials.clear();
+            cached_material_states.clear();
             for (const RenderSceneData* data : World::GetRenderSceneData())
             {
                 Material* material = data->material;
@@ -198,45 +208,50 @@ namespace spartan
                     continue;
                 }
                 cached_scene_materials.push_back(material);
+                auto [it, inserted] = material_state_hashes.try_emplace(material->GetObjectId());
+                cached_material_states.push_back(&it->second);
+                if (inserted)
+                {
+                    it->second.hash = compute_material_hash(material);
+                    it->second.revision = material->GetRevision();
+                    slots_changed = true;
+                }
             }
         }
 
-        for (Material* material : cached_scene_materials)
+        for (size_t i = 0; i < cached_scene_materials.size(); ++i)
         {
-            if (!material)
-            {
-                continue;
-            }
-
-            auto [it, inserted] = material_state_hashes.try_emplace(material->GetObjectId());
-            it->second.stamp          = stamp;
-            it->second.last_seen_poll = resource_poll_frame;
-            if (!inserted && !poll_resources && it->second.revision == material->GetRevision())
+            Material* material = cached_scene_materials[i];
+            MaterialState& state = *cached_material_states[i];
+            state.stamp = stamp;
+            state.last_seen_poll = resource_poll_frame;
+            const uint32_t revision = material->GetRevision();
+            if (!poll_resources && state.revision == revision)
                 continue;
             const size_t current_hash = compute_material_hash(material);
-            if (inserted || it->second.hash != current_hash)
+            if (state.hash != current_hash)
             {
-                it->second.hash     = current_hash;
-                it->second.revision = material->GetRevision();
-                changed             = true;
-                slots_changed       = true;
+                state.hash = current_hash;
+                slots_changed = true;
             }
-            else if (it->second.revision != material->GetRevision())
+            else if (state.revision != revision)
             {
-                // a brake lamp easing, a paint edit, the material is the same one with other numbers in it
-                it->second.revision = material->GetRevision();
-                changed             = true;
+                changed = true;
                 materials_with_changed_values.push_back(material);
             }
+            state.revision = revision;
         }
 
         // keep recently used materials resident for a grace window so transient swaps (flickering emissives, switches)
         // do not evict and re-add slots every few frames, world teardown clears the map immediately via ResetSceneChanges
         constexpr uint64_t material_evict_grace_frames = 512;
-        slots_changed |= std::erase_if(material_state_hashes, [stamp](const auto& entry)
+        if (material_state_hashes.size() > cached_scene_materials.size())
         {
-            return entry.second.stamp != stamp && (resource_poll_frame - entry.second.last_seen_poll) > material_evict_grace_frames;
-        }) != 0;
+            slots_changed |= std::erase_if(material_state_hashes, [stamp](const auto& entry)
+            {
+                return entry.second.stamp != stamp && (resource_poll_frame - entry.second.last_seen_poll) > material_evict_grace_frames;
+            }) != 0;
+        }
         changed       |= slots_changed;
         if (slots_changed)
         {

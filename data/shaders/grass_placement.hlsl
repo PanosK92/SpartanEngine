@@ -33,16 +33,47 @@ bool on_road(float2 position)
     if (any(size == 0u)) return false;
     const float2 uv = (position - mapping.xy) * mapping.zw;
     if (any(uv < 0.0f) || any(uv > 1.0f)) return false;
-    const uint2 cell = min(uint2(uv * size), size - 1u);
-    const uint2 range = uint2(terrain_road_exclusions[2u + cell.y * size.x + cell.x].xy);
-    for (uint i = 0; i < range.y; ++i)
+    const float2 grid = uv * size;
+    const uint2 cell = min(uint2(grid), size - 1u);
+    const uint4 range = uint4(terrain_road_exclusions[2u + cell.y * size.x + cell.x]);
+    if (range.y == 0u) return false;
+
+    // Match build_road_masks. Each set bit selects a contiguous block that
+    // may overlap the tile. Test the original edges only for those blocks.
+    uint mask = 1u;
+    uint block_size = range.y;
+    uint word = 0u;
+    uint words = 1u;
+    uint start = 0u;
+    if (range.z != 0u)
     {
-        const float4 ab = terrain_road_exclusions[range.x + i * 2u];
-        const float2 c = terrain_road_exclusions[range.x + i * 2u + 1u].xy;
-        const float e0 = (ab.z - ab.x) * (position.y - ab.y) - (ab.w - ab.y) * (position.x - ab.x);
-        const float e1 = (c.x - ab.z) * (position.y - ab.w) - (c.y - ab.w) * (position.x - ab.z);
-        const float e2 = (ab.x - c.x) * (position.y - c.y) - (ab.y - c.y) * (position.x - c.x);
-        if ((e0 >= -1e-4f && e1 >= -1e-4f && e2 >= -1e-4f) || (e0 <= 1e-4f && e1 <= 1e-4f && e2 <= 1e-4f)) return true;
+        const uint side = range.y > 512u ? 16u : 8u;
+        const uint2 tile = min(uint2((grid - cell) * side), side - 1u);
+        words = range.y > 512u ? (range.y + 127u) / 128u : 1u;
+        start = (tile.y * side + tile.x) * words;
+        mask = asuint(terrain_road_exclusions[range.z + start / 4u])[start % 4u];
+        block_size = range.w;
+    }
+    while (mask != 0u || word + 1u < words)
+    {
+        if (mask == 0u)
+        {
+            const uint index = start + (++word);
+            mask = asuint(terrain_road_exclusions[range.z + index / 4u])[index % 4u];
+            continue;
+        }
+        const uint first = (word * 32u + firstbitlow(mask)) * block_size;
+        mask &= mask - 1u;
+        const uint end = min(first + block_size, range.y);
+        for (uint i = first; i < end; ++i)
+        {
+            const float4 ab = terrain_road_exclusions[range.x + i * 2u];
+            const float2 c = terrain_road_exclusions[range.x + i * 2u + 1u].xy;
+            const float e0 = (ab.z - ab.x) * (position.y - ab.y) - (ab.w - ab.y) * (position.x - ab.x);
+            const float e1 = (c.x - ab.z) * (position.y - ab.w) - (c.y - ab.w) * (position.x - ab.z);
+            const float e2 = (ab.x - c.x) * (position.y - c.y) - (ab.y - c.y) * (position.x - c.x);
+            if ((e0 >= -1e-4f && e1 >= -1e-4f && e2 >= -1e-4f) || (e0 <= 1e-4f && e1 <= 1e-4f && e2 <= 1e-4f)) return true;
+        }
     }
     return false;
 }

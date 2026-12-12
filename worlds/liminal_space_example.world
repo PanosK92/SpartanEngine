@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <World name="liminal_space_example" description="One endless building that keeps changing: backrooms, offices, malls and pool rooms">
  <ConsoleVariables>
-  <Variable name="r.atmosphere.mist_density" value="1.400000" />
+  <Variable name="r.atmosphere.mist_density" value="1.05" />
   <Variable name="r.vhs" value="0.000000" />
   <Variable name="r.film_grain" value="0.000000" />
   <Variable name="r.chromatic_aberration" value="0.000000" />
@@ -10,8 +10,8 @@
   <Entity name="physics_body_camera" id="96622692557092671" active="true" position="2.5 1.2 2.5" rotation="0 0 0 1" scale="1 1 1">
    <audio_source path="project/audio/footsteps/footsteps_carpet.wav" is_3d="false" mute="false" loop="false" play_on_start="false" volume="0.5" pitch="1.16626024" reverb_enabled="true" reverb_room_size="0.45" reverb_decay="0.36" reverb_wet="0.16" />
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" />
-   <Entity name="component_camera" id="96799266697307222" active="true" position="0 0.77 0" rotation="0 0 0 1" scale="1 1 1">
-    <camera exposure_mode="1" aperture="2.8" shutter_speed="0.0166666675" iso="800" fov_horizontal="1.57079637" near_plane="0.100000001" far_plane="10000" projection="0" preset="4" flags="17" />
+   <Entity name="component_camera" id="96799266697307222" active="true" position="0 0.77 0" rotation="0.01668982 0.2923272 -0.00510259 0.9561591" scale="1 1 1">
+    <camera auto_exposure_compensation="0.85" exposure_mode="1" aperture="2.8" shutter_speed="0.0166666675" iso="800" fov_horizontal="1.4486233" near_plane="0.100000001" far_plane="10000" projection="0" preset="4" flags="17" />
     <script file_path="project/scripts/footsteps.lua" />
    </Entity>
   </Entity>

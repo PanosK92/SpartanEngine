@@ -1267,7 +1267,7 @@ namespace spartan::car_hud
         };
 
         std::vector<Entrant> entrants;
-        for (Entity* entity : World::GetEntities())
+        for (Entity* entity : World::GetRaceDriverCandidates())
         {
             RaceDriver* driver = entity && entity->IsActive() ? entity->GetComponent<RaceDriver>() : nullptr;
             if (!driver)

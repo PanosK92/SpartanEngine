@@ -290,6 +290,7 @@ namespace spartan
         void TickDynamicBodies(bool is_playing);
         void TickDistanceActivation();
         void SyncStaticPoses();
+        void ReactivateActor(size_t index);
         struct BuoyancySample
         {
             math::Vector3 center;       // actor space
@@ -310,6 +311,7 @@ namespace spartan
         void* BuildCollisionMesh(bool& out_is_convex);
         bool CreateShapes();
         void CreateBodies();
+        void CreateBodyRange(uint32_t first, uint32_t end, bool defer_distant);
         void RebuildInstanceActors();
         void CreateCloth();
 
@@ -360,6 +362,7 @@ namespace spartan
         bool  m_precooked_mesh_is_convex = false;
         std::vector<void*> m_actors      = { nullptr };
         std::vector<bool> m_actors_active; // tracks which actors are currently in the scene (for distance-based activation)
+        std::vector<math::Vector3> m_static_instance_positions; // world space, independent of the PhysX scene origin
         std::vector<bool> m_instances_suppressed; // per instance, never added to the scene while set
         uint32_t m_actors_active_count = 0; // how many of the above are in the scene, lets a sleeping entity skip its per instance scan
         math::Vector3 m_activation_camera = math::Vector3::Zero;

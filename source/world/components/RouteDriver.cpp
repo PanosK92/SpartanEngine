@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../world/World.h"
 #include "../../world/RoadTrafficWorld.h"
 #include "../../car/Car.h"
+#include "../../car/CarRain.h"
 #include "../../car/RacingLine.h"
 #include "../../core/Engine.h"
 #include "../../core/ProgressTracker.h"
@@ -316,6 +317,11 @@ namespace spartan
         m_retry_time      = 0.2f; // the car's own play start (spawn reset, physics) goes first
         m_status          = "starting";
         EnsureNetwork(false);
+        // Spectating a route car can begin at speed. Rasterize the body atlas
+        // during play startup instead of blocking the first chase-camera frame.
+        if (World::IsPlayBooting())
+            if (Car* car = GetCar())
+                CarRain::PrepareAtlas(car->GetRootEntity());
     }
 
     void RouteDriver::Stop()

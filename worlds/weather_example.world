@@ -9,7 +9,7 @@
   <Resource file="materials/weather_stone.xml" />
   <Resource file="materials/weather_wood.xml" />
  </OwnedResources>
- <Environment utc_days="9665.17" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="1" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.3" />
+ <Environment utc_days="9665.17" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="1" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.52" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -20,8 +20,8 @@
  <Entities>
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 4.1 -33" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0 0 0 1" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="-0.01396218 0 0 0.9999025" scale="1 1 1">
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.2566371" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="0.609797 0.0661207 -0.0511589 0.788136" scale="1 1 1">
@@ -134,13 +134,13 @@
     <render mesh_name="rock_2" mesh_path="project/models/rock_2/model.obj" sub_mesh_index="0" material_name="rock_2_0" material_path="project/models/rock_2/rock_2_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="plan_aleppo_1147" id="7805643317414785266" active="true" position="-15 2.79 12" rotation="0 0 0 1" scale=".68 .68 .68">
-    <prefab file="project/models/trees/plan_aleppo_1147/plan_aleppo_1147.prefab" />
+    <prefab file="project/game_resources/trees/plan_aleppo_1147/plan_aleppo_1147.prefab" />
    </Entity>
    <Entity name="plan_olive_3511" id="7805186466560554846" active="true" position="-19 2.79 3" rotation="0 0 0 1" scale=".8 .8 .8">
-    <prefab file="project/models/trees/plan_olive_3511/plan_olive_3511.prefab" />
+    <prefab file="project/game_resources/trees/plan_olive_3511/plan_olive_3511.prefab" />
    </Entity>
    <Entity name="plan_aleppo_1149" id="7805244876248255590" active="true" position="15 2.79 13" rotation="0 0 0 1" scale=".7 .7 .7">
-    <prefab file="project/models/trees/plan_aleppo_1149/plan_aleppo_1149.prefab" />
+    <prefab file="project/game_resources/trees/plan_aleppo_1149/plan_aleppo_1149.prefab" />
    </Entity>
    <Entity name="lamp_light" id="3666716566556158138" active="true" position="2.6 6.3 -12" rotation="0 0 0 1" scale="1 1 1">
     <light flags="1" light_type="1" color_r="1" color_g="0.819999993" color_b="0.600000024" temperature="3200" intensity="8" intensity_photometric="650" range="16" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="60" distance_shadows="45" distance_volumetric="32" />
@@ -617,6 +617,110 @@
    <Entity name="coastal_outcrop_7" id="6201400000000000082" active="true" position="108 -0.48 102" rotation="0 -0.069756 0 0.997564" scale="22 4 10">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
     <render mesh_name="rock_2" mesh_path="project/models/rock_2/model.obj" sub_mesh_index="0" material_name="rock_2_0" material_path="project/models/rock_2/rock_2_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+  </Entity>
+  <Entity name="Pier lighting" id="6829112000000210000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Lantern foot" id="6829112000000210001" active="true" position="-1.46 4.03 -41" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Diffuser" id="6829112000000210002" active="true" position="-1.46 4.22 -41" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="project/weather_example_resources/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Rain cap" id="6829112000000210003" active="true" position="-1.46 4.39 -41" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lantern foot" id="6829112000000210004" active="true" position="-1.46 4.03 -34" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Diffuser" id="6829112000000210005" active="true" position="-1.46 4.22 -34" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="project/weather_example_resources/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Rain cap" id="6829112000000210006" active="true" position="-1.46 4.39 -34" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lantern foot" id="6829112000000210007" active="true" position="-1.46 4.03 -27" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Diffuser" id="6829112000000210008" active="true" position="-1.46 4.22 -27" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="project/weather_example_resources/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Rain cap" id="6829112000000210009" active="true" position="-1.46 4.39 -27" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lantern foot" id="6829112000000210010" active="true" position="-1.46 4.03 -21.5" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Diffuser" id="6829112000000210011" active="true" position="-1.46 4.22 -21.5" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="project/weather_example_resources/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Rain cap" id="6829112000000210012" active="true" position="-1.46 4.39 -21.5" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210013" active="true" position="-1.6 2.9 -19" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210014" active="true" position="-1.6 2.9 -17.2" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210015" active="true" position="-1.6 2.9 -15.4" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210016" active="true" position="-1.6 2.9 -13.6" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210017" active="true" position="-1.6 2.9 -11.8" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lantern foot" id="6829112000000210018" active="true" position="1.46 4.03 -41" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Diffuser" id="6829112000000210019" active="true" position="1.46 4.22 -41" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="project/weather_example_resources/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Rain cap" id="6829112000000210020" active="true" position="1.46 4.39 -41" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lantern foot" id="6829112000000210021" active="true" position="1.46 4.03 -34" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Diffuser" id="6829112000000210022" active="true" position="1.46 4.22 -34" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="project/weather_example_resources/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Rain cap" id="6829112000000210023" active="true" position="1.46 4.39 -34" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lantern foot" id="6829112000000210024" active="true" position="1.46 4.03 -27" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Diffuser" id="6829112000000210025" active="true" position="1.46 4.22 -27" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="project/weather_example_resources/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Rain cap" id="6829112000000210026" active="true" position="1.46 4.39 -27" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lantern foot" id="6829112000000210027" active="true" position="1.46 4.03 -21.5" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Diffuser" id="6829112000000210028" active="true" position="1.46 4.22 -21.5" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="project/weather_example_resources/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Rain cap" id="6829112000000210029" active="true" position="1.46 4.39 -21.5" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="project/weather_example_resources/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210030" active="true" position="1.6 2.9 -19" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210031" active="true" position="1.6 2.9 -17.2" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210032" active="true" position="1.6 2.9 -15.4" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210033" active="true" position="1.6 2.9 -13.6" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Path sleeper" id="6829112000000210034" active="true" position="1.6 2.9 -11.8" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="project/weather_example_resources/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

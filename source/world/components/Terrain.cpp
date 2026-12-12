@@ -2845,6 +2845,30 @@ namespace spartan
             return false;
         }
 
+        return SampleHeightAt(world_x, world_z, height_out, include_detail, m_platforms, false);
+    }
+
+    // Keep the point sampler's pad priority, including the live pad. Reject
+    // platforms outside the row once and share the terrain read lock across it.
+    bool Terrain::SampleHeightRow(float first_x, float world_z, float spacing, span<float> heights) const
+    {
+        if (!HasHeightfield() || heights.empty()) return false;
+        const float last_x = first_x + static_cast<float>(heights.size() - 1) * spacing;
+        vector<TerrainPlatform> platforms;
+        for (const TerrainPlatform& pad : m_platforms)
+        {
+            const float reach = (fabsf(pad.half_x) + fabsf(pad.half_z)) * 1.000001f + 0.01f;
+            if (fabsf(world_z - pad.center_z) <= reach && min(first_x, last_x) - pad.center_x <= reach && pad.center_x - max(first_x, last_x) <= reach)
+                platforms.push_back(pad);
+        }
+        shared_lock lock(m_detail_mutex);
+        for (size_t i = 0; i < heights.size(); ++i)
+            SampleHeightAt(first_x + static_cast<float>(i) * spacing, world_z, heights[i], true, platforms, true);
+        return true;
+    }
+
+    bool Terrain::SampleHeightAt(float world_x, float world_z, float& height_out, bool include_detail, const vector<TerrainPlatform>& platforms, bool detail_locked) const
+    {
         auto try_pad = [&](const TerrainPlatform& pad) -> bool
         {
             // Any rotated rectangle fits inside this conservative square.
@@ -2873,7 +2897,7 @@ namespace spartan
             return true;
         }
 
-        for (const TerrainPlatform& pad : m_platforms)
+        for (const TerrainPlatform& pad : platforms)
         {
             if (try_pad(pad))
             {
@@ -2902,7 +2926,7 @@ namespace spartan
         }
 
         float local_height = 0.0f;
-        if (!include_detail || !SampleDetailLocal(local_x, local_z, local_height))
+        if (!include_detail || !(detail_locked ? SampleDetailLocalLocked(local_x, local_z, local_height) : SampleDetailLocal(local_x, local_z, local_height)))
         {
             local_height = TerrainSystem::SampleHeight(
                 m_positions,
@@ -3468,6 +3492,27 @@ namespace spartan
             }
 
             job.bounds = to_grid_bounds(min_x, min_z, max_x, max_z);
+            // A single road can cross the entire island. Bound consecutive
+            // segments once so streaming only visits blocks near the new cells.
+            // Include both endpoints and the larger half-width at either end.
+            const float padding = max(mapping.scale_x, mapping.scale_z);
+            for (size_t first = 0; first + 1 < job.points.size(); first += RoadCarveJob::segments_per_block)
+            {
+                const size_t last = min(first + RoadCarveJob::segments_per_block, job.points.size() - 1);
+                Vector3 low = job.points[first], high = low;
+                float half = job.half_widths[first];
+                for (size_t i = first + 1; i <= last; ++i)
+                {
+                    low.x = min(low.x, job.points[i].x);
+                    low.z = min(low.z, job.points[i].z);
+                    high.x = max(high.x, job.points[i].x);
+                    high.z = max(high.z, job.points[i].z);
+                    half = max(half, job.half_widths[i]);
+                }
+                // One cell covers the half-diagonal used by the detail test.
+                const float reach = half + job.shoulder + padding;
+                job.segment_bounds.push_back(to_grid_bounds(low.x - reach, low.z - reach, high.x + reach, high.z + reach));
+            }
             jobs.push_back(move(job));
         }
 
@@ -4532,6 +4577,86 @@ namespace spartan
         };
     }
 
+    // One bit per consecutive block of triangles. The CPU keeps its original ranges,
+    // while scatter can skip entire blocks using a bitset per tile.
+    static uint32_t road_mask_records(uint32_t count)
+    {
+        // Match on_road. Dense junctions need more than one word per tile,
+        // otherwise unrelated triangles in the same block cover the whole cell.
+        return count > 512 ? 64 * ((count + 127) / 128) : 16;
+    }
+
+    static void build_road_masks(vector<Vector4>& data, const Vector4& mapping, uint32_t width)
+    {
+        struct Cell { uint32_t index, offset; };
+        vector<Cell> occupied;
+        size_t size = data.size();
+        for (uint32_t i = 0; i < width * width; ++i)
+        {
+            const uint32_t count = static_cast<uint32_t>(data[2 + i].y);
+            if (count <= 8) continue;
+            const size_t offset = size;
+            size += road_mask_records(count);
+            // Header offsets are floats. Keep the linear test if they would lose precision.
+            if (size > (1u << 24)) return;
+            occupied.push_back({ i, static_cast<uint32_t>(offset) });
+        }
+        if (occupied.empty()) return;
+        data.resize(size);
+        const float guard = 32.0f * numeric_limits<float>::epsilon() *
+            max({1.0f, abs(mapping.x), abs(mapping.y), 1.0f / mapping.z, 1.0f / mapping.w});
+        ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+        {
+            vector<uint32_t> masks;
+            for (uint32_t k = first; k < last; ++k)
+            {
+                const auto [cell, offset] = occupied[k];
+                Vector4& range = data[2 + cell];
+                const uint32_t count = static_cast<uint32_t>(range.y);
+                const uint32_t side = count > 512 ? 16 : 8;
+                const uint32_t block = count > 512 ? 4 : (count + 31) / 32;
+                const uint32_t words = (count + block * 32 - 1) / (block * 32);
+                const float dx = 1.0f / (mapping.z * width * side);
+                const float dz = 1.0f / (mapping.w * width * side);
+                const float x0 = mapping.x + (cell % width) * side * dx;
+                const float z0 = mapping.y + (cell / width) * side * dz;
+                masks.assign(words * side * side, 0);
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const Vector4& ab = data[static_cast<uint32_t>(range.x) + i * 2];
+                    const Vector4& c  = data[static_cast<uint32_t>(range.x) + i * 2 + 1];
+                    const uint32_t bit = 1u << ((i / block) % 32);
+                    // Bound each signed edge over the whole tile. Keep either winding
+                    // and include the shader's tolerance plus projection roundoff.
+                    for (uint32_t z = 0; z < side; ++z)
+                    for (uint32_t x = 0; x < side; ++x)
+                    {
+                        uint32_t& mask = masks[(z * side + x) * words + (i / block) / 32];
+                        if (mask & bit) continue;
+                        const float px = x0 + (x + 0.5f) * dx;
+                        const float pz = z0 + (z + 0.5f) * dz;
+                        bool positive = true, negative = true;
+                        auto edge = [&](float ax, float az, float bx, float bz)
+                        {
+                            const float ex = bx - ax, ez = bz - az;
+                            const float value = ex * (pz - az) - ez * (px - ax);
+                            const float bound = abs(ex) * (0.5f * dz + guard) + abs(ez) * (0.5f * dx + guard) + 1e-4f;
+                            positive &= value >= -bound;
+                            negative &= value <=  bound;
+                        };
+                        edge(ab.x, ab.y, ab.z, ab.w);
+                        edge(ab.z, ab.w, c.x, c.y);
+                        edge(c.x, c.y, ab.x, ab.y);
+                        if (positive || negative) mask |= bit;
+                    }
+                }
+                range.z = static_cast<float>(offset);
+                range.w = static_cast<float>(block);
+                memcpy(data.data() + offset, masks.data(), masks.size() * sizeof(uint32_t));
+            }
+        }, static_cast<uint32_t>(occupied.size()));
+    }
+
     void Terrain::RefreshSplinePropCarves()
     {
         // The biome map is far too coarse to represent a narrow road. Build a
@@ -4541,7 +4666,7 @@ namespace spartan
         if (mapping.z <= 0.0f || mapping.w <= 0.0f) return;
         const Stopwatch timer;
         generated_cache::Hash hash;
-        hash.Add(uint32_t(2)); hash.Add(grid_size); hash.Add(mapping);
+        hash.Add(uint32_t(4)); hash.Add(grid_size); hash.Add(mapping);
         vector<Entity*> roads;
         for (Entity* entity : World::GetEntities())
         {
@@ -4581,7 +4706,9 @@ namespace spartan
         {
             const Vector4& range = cached[2 + i];
             hit = std::isfinite(range.x) && std::isfinite(range.y) && range.x >= 2 + grid_size * grid_size &&
-                range.y >= 0 && double(range.x) + double(range.y) * 2 <= double(cached.size());
+                range.y >= 0 && double(range.x) + double(range.y) * 2 <= double(cached.size()) &&
+                (range.z == 0 || (range.z > 0 && double(range.z) + road_mask_records(static_cast<uint32_t>(range.y)) <= double(cached.size()) &&
+                    range.w == (range.y > 512 ? 4u : (static_cast<uint32_t>(range.y) + 31) / 32)));
         }
         if (hit)
         {
@@ -4631,6 +4758,7 @@ namespace spartan
                 m_road_exclusions[2 + i] = Vector4(static_cast<float>(m_road_exclusions.size()), static_cast<float>(cells[i].size() / 2), 0.0f, 0.0f);
                 m_road_exclusions.insert(m_road_exclusions.end(), cells[i].begin(), cells[i].end());
             }
+            build_road_masks(m_road_exclusions, mapping, grid_size);
             generated_cache::Save(cache_path, hash.value, m_road_exclusions);
         }
         m_road_exclusions_hash = hash.value;

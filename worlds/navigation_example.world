@@ -9,7 +9,7 @@
   <Resource file="materials/nav_ground.xml" />
   <Resource file="materials/nav_wall.xml" />
  </OwnedResources>
- <Environment utc_days="9665.2506397366524" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.800000012" />
+ <Environment utc_days="9665.11" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.35" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -184,6 +184,89 @@
    </Entity>
    <Entity name="chaser_nose" id="525248981592812157" active="true" position="0 1.05 0.4" rotation="0 0 0 1" scale="0.22 0.14 0.36">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_floor" material_path="project/navigation_example_resources/materials/nav_floor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+  </Entity>
+  <Entity name="Wayfinding" id="6829112000000110000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Wall coping" id="6829112000000110001" active="true" position="0 1.035 12.2" rotation="0 0 -0 1" scale="36.835 0.07 0.435">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110002" active="true" position="0 1.035 -12.2" rotation="0 0 -0 1" scale="36.835 0.07 0.435">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110003" active="true" position="18.2 1.035 0" rotation="0 0 -0 1" scale="0.435 0.07 24.035">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110004" active="true" position="-18.2 1.035 0" rotation="0 0 -0 1" scale="0.435 0.07 24.035">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110005" active="true" position="-6 1.035 -9.5" rotation="0 0 -0 1" scale="0.435 0.07 5.035">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110006" active="true" position="-6 1.035 -0.75" rotation="0 0 -0 1" scale="0.435 0.07 7.535">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110007" active="true" position="-6 1.035 8.75" rotation="0 0 -0 1" scale="0.435 0.07 6.535">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110008" active="true" position="6 1.035 -8.75" rotation="0 0 -0 1" scale="0.435 0.07 6.535">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110009" active="true" position="6 1.035 1" rotation="0 0 -0 1" scale="0.435 0.07 8.035">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110010" active="true" position="6 1.035 9.75" rotation="0 0 -0 1" scale="0.435 0.07 4.535">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Wall coping" id="6829112000000110011" active="true" position="13.5 1.035 9" rotation="0 0.258819 -0 0.9659258" scale="5.035 0.07 0.435">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_ground" material_path="project/navigation_example_resources/materials/nav_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Gate marker" id="6829112000000110012" active="true" position="6 1.1 -3.23" rotation="0 0 -0 1" scale="0.55 0.18 0.18">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_door" material_path="project/navigation_example_resources/materials/nav_door.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Gate marker" id="6829112000000110013" active="true" position="6 1.1 -5.27" rotation="0 0 -0 1" scale="0.55 0.18 0.18">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_door" material_path="project/navigation_example_resources/materials/nav_door.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110014" active="true" position="-7 0.009 -6.01" rotation="0 -0.2923717 0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110015" active="true" position="-7 0.009 -5.49" rotation="0 0.2923717 -0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110016" active="true" position="-7.62 0.009 -6.01" rotation="0 -0.2923717 0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110017" active="true" position="-7.62 0.009 -5.49" rotation="0 0.2923717 -0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110018" active="true" position="-8.24 0.009 -6.01" rotation="0 -0.2923717 0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110019" active="true" position="-8.24 0.009 -5.49" rotation="0 0.2923717 -0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Gate marker" id="6829112000000110020" active="true" position="-6 1.1 3.23" rotation="0 0 -0 1" scale="0.55 0.18 0.18">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_door" material_path="project/navigation_example_resources/materials/nav_door.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Gate marker" id="6829112000000110021" active="true" position="-6 1.1 5.27" rotation="0 0 -0 1" scale="0.55 0.18 0.18">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_door" material_path="project/navigation_example_resources/materials/nav_door.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110022" active="true" position="7 0.009 5.49" rotation="0 0.2923717 -0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110023" active="true" position="7 0.009 6.01" rotation="0 -0.2923717 0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110024" active="true" position="7.62 0.009 5.49" rotation="0 0.2923717 -0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110025" active="true" position="7.62 0.009 6.01" rotation="0 -0.2923717 0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110026" active="true" position="8.24 0.009 5.49" rotation="0 0.2923717 -0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Passage chevron" id="6829112000000110027" active="true" position="8.24 0.009 6.01" rotation="0 -0.2923717 0 0.9563048" scale="0.11 0.012 0.64">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="nav_wall" material_path="project/navigation_example_resources/materials/nav_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

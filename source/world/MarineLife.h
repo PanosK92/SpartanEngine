@@ -147,7 +147,7 @@ namespace spartan::marine_life
         return mesh;
     }
 
-    inline Entity* Spawn(Water::Species species, Entity* root, Vector3 position, float size)
+    inline Model& PrepareModel(Water::Species species)
     {
         Model& model = models[species];
         if (!model.body)
@@ -160,6 +160,12 @@ namespace spartan::marine_life
             model.material->SetColor(habitats[species].color);
             model.material->SetProperty(MaterialProperty::Roughness, .42f);
         }
+        return model;
+    }
+
+    inline Entity* Spawn(Water::Species species, Entity* root, Vector3 position, float size)
+    {
+        Model& model = PrepareModel(species);
         auto part = [&](Entity* parent, const char* name, const std::shared_ptr<Mesh>& mesh, Vector3 local)
         {
             Entity* entity = World::CreateEntity();
@@ -204,6 +210,11 @@ namespace spartan::marine_life
             root->SetObjectName("Marine life");
             root_id = root->GetObjectId();
             ocean_id = owner;
+            // Build the small shared meshes before the camera reaches the coast.
+            // Placement stays lazy, including species enabled later in the editor.
+            for (uint32_t i = 0; i < Water::SpeciesCount; ++i)
+                if (water->GetSpeciesMask() & (1u << i))
+                    PrepareModel(static_cast<Water::Species>(i));
         }
         const Vector3 viewer = camera->GetEntity()->GetPosition();
         Terrain* terrain = Terrain::FindActive();

@@ -27,10 +27,10 @@
   <Variable name="r.restir_pt_emissive_pool" value="1.000000" />
  </ConsoleVariables>
  <Entities>
-  <Entity name="physics_body_camera" id="1002000000000000001" active="true" position="-0.188726 2.69402 -10.1991" rotation="0 0 0 1" scale="1 1 1">
+  <Entity name="physics_body_camera" id="1002000000000000001" active="true" position="0 2.35 -10.2" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1002000000000000002" active="true" position="0 0.77 0" rotation="0.0593155 0.0104534 -0.000621299 0.998184" scale="1 1 1">
-    <camera flags="17" preset="0" exposure_mode="0" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="4" shutter_speed="0.0166699998" iso="400" fov_horizontal="1.24999988" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1002000000000000002" active="true" position="0 0.77 0" rotation="0.06975647 0 -0 0.9975641" scale="1 1 1">
+    <camera flags="17" preset="0" exposure_mode="0" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="4" shutter_speed="0.0166699998" iso="400" fov_horizontal="1.3264502" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="gallery" id="6202100000000000001" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
@@ -185,6 +185,71 @@
     <Entity name="metal_picture_light" id="6202100000000000048" active="true" position="0 0.783 -0.16" rotation="0 0 0 1" scale="3.75 0.012 0.039">
      <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_softbox" material_path="project/lighting_example_resources/materials/gallery_softbox.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="Exhibit trim" id="6829112000000080000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Brass reveal" id="6829112000000080001" active="true" position="-4.65 0.81 -0.018" rotation="0 0 -0 1" scale="4.43 0.031 0.03">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Study index" id="6829112000000080002" active="true" position="-6.54 0.52 -0.022" rotation="0 0 -0 1" scale="0.045 0.24 0.036">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Brass reveal" id="6829112000000080003" active="true" position="0 0.81 -0.018" rotation="0 0 -0 1" scale="4.43 0.031 0.03">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Study index" id="6829112000000080004" active="true" position="-1.89 0.52 -0.022" rotation="0 0 -0 1" scale="0.045 0.24 0.036">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Study index" id="6829112000000080005" active="true" position="-1.78 0.52 -0.022" rotation="0 0 -0 1" scale="0.045 0.24 0.036">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Brass reveal" id="6829112000000080006" active="true" position="4.65 0.81 -0.018" rotation="0 0 -0 1" scale="4.43 0.031 0.03">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Study index" id="6829112000000080007" active="true" position="2.76 0.52 -0.022" rotation="0 0 -0 1" scale="0.045 0.24 0.036">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Study index" id="6829112000000080008" active="true" position="2.87 0.52 -0.022" rotation="0 0 -0 1" scale="0.045 0.24 0.036">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Study index" id="6829112000000080009" active="true" position="2.98 0.52 -0.022" rotation="0 0 -0 1" scale="0.045 0.24 0.036">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080010" active="true" position="-7.12 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080011" active="true" position="-7.37 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080012" active="true" position="-7.62 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080013" active="true" position="-7.87 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080014" active="true" position="-8.12 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080015" active="true" position="-8.37 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080016" active="true" position="7.12 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080017" active="true" position="7.37 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080018" active="true" position="7.62 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080019" active="true" position="7.87 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080020" active="true" position="8.12 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Fluting" id="6829112000000080021" active="true" position="8.37 2.4 4.62" rotation="0 0 -0 1" scale="0.082 4.8 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="gallery_brass" material_path="project/lighting_example_resources/materials/gallery_brass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

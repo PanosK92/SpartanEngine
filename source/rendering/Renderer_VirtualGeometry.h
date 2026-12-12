@@ -377,8 +377,7 @@ namespace spartan::Renderer
                 auto& task = tasks_dst[t];
                 task.draw_index = draw;
                 task.canopy_draw = task_canopy;
-                task.instance_index = t * INSTANCE_CULL_BATCH_SIZE;
-                task.instance_count = std::min(INSTANCE_CULL_BATCH_SIZE, instance_count - task.instance_index);
+                task.last_instance = std::min((t + 1u) * INSTANCE_CULL_BATCH_SIZE, instance_count) - 1u;
                 task.refinement_draw = refinement;
             }
         }
@@ -550,8 +549,7 @@ namespace spartan::Renderer
                 auto& task = m_cull_tasks[task_offset + t];
                 task.draw_index = draw;
                 task.canopy_draw = 0;
-                task.instance_index = t * INSTANCE_CULL_BATCH_SIZE;
-                task.instance_count = std::min(INSTANCE_CULL_BATCH_SIZE, instance_count - task.instance_index);
+                task.last_instance = std::min((t + 1u) * INSTANCE_CULL_BATCH_SIZE, instance_count) - 1u;
                 task.refinement_draw = instanced && range.page_count ? (CULL_TASK_CLUSTER_REFINEMENT |
                     ((range.page_count - 1) << CULL_TASK_LEVEL_SHIFT) | first_level) : 0u;
             }

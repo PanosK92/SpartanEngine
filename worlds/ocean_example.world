@@ -50,10 +50,10 @@
   <Variable name="r.grid" value="0.000000" />
  </ConsoleVariables>
  <Entities>
-  <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 2.75 -13.8" rotation="0 0 0 1" scale="1 1 1">
+  <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 2.75 -14.5" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0.0697565 0 0 0.997564" scale="1 1 1">
-    <camera flags="49" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0.08715574 0 -0 0.9961947" scale="1 1 1">
+    <camera flags="49" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.4660766" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="0.307121 0.605605 -0.27292 0.681494" scale="1 1 1">
@@ -229,9 +229,9 @@
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_cyan" material_path="project/ocean_example_resources/materials/ocean_beacon_cyan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
-    <Entity name="podium_sea_state_label" id="7018316451879677423" active="true" position="0 1.34 0" rotation="0 0 0 1" scale="1 1 1">
+    <Entity name="podium_sea_state_label" id="7018316451879677423" active="true" position="0 0.52 -0.45" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="project/ocean_example_resources/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="SEA STATE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="0" />
+     <text_3d text="SEA STATE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
    </Entity>
    <Entity name="podium_clarity" id="8711612126333731584" active="true" position="-0.8 1.65 2.6" rotation="0 0 0 1" scale="1 1 1">
@@ -241,9 +241,9 @@
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_amber" material_path="project/ocean_example_resources/materials/ocean_beacon_amber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
-    <Entity name="podium_clarity_label" id="7018378562234556313" active="true" position="0 1.34 0" rotation="0 0 0 1" scale="1 1 1">
+    <Entity name="podium_clarity_label" id="7018378562234556313" active="true" position="0 0.52 -0.45" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="project/ocean_example_resources/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="CLARITY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="0" />
+     <text_3d text="CLARITY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
    </Entity>
    <Entity name="podium_marine" id="9390124861689569609" active="true" position="0.8 1.65 2.6" rotation="0 0 0 1" scale="1 1 1">
@@ -253,9 +253,9 @@
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_green" material_path="project/ocean_example_resources/materials/ocean_beacon_green.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
-    <Entity name="podium_marine_label" id="7018342644790476483" active="true" position="0 1.34 0" rotation="0 0 0 1" scale="1 1 1">
+    <Entity name="podium_marine_label" id="7018342644790476483" active="true" position="0 0.52 -0.45" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="project/ocean_example_resources/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="MARINE LIFE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="0" />
+     <text_3d text="MARINE LIFE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
    </Entity>
    <Entity name="podium_drop" id="5644317483798191761" active="true" position="2.4 1.65 2.6" rotation="0 0 0 1" scale="1 1 1">
@@ -265,9 +265,9 @@
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
      <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_red" material_path="project/ocean_example_resources/materials/ocean_beacon_red.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
-    <Entity name="podium_drop_label" id="7018336567292701183" active="true" position="0 1.34 0" rotation="0 0 0 1" scale="1 1 1">
+    <Entity name="podium_drop_label" id="7018336567292701183" active="true" position="0 0.52 -0.45" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="project/ocean_example_resources/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="DROP CARGO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="0" />
+     <text_3d text="DROP CARGO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
    </Entity>
   </Entity>
@@ -454,6 +454,32 @@
    </Entity>
    <Entity name="sunken_anchor" id="10160638282479677393" active="true" position="-0.8 -3.55 -2.2" rotation="0.624019 0.149803 -0.0944269 0.76108" scale="1.15 1.15 1.15">
     <render mesh_name="ship_anchor" mesh_path="project/ocean_example_resources/meshes/ship_anchor.mesh" sub_mesh_index="0" material_name="ocean_iron_ballast" material_path="project/ocean_example_resources/materials/ocean_iron_ballast.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+  </Entity>
+  <Entity name="Marine instrument panels" id="6829112000000120000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Legend" id="6829112000000120001" active="true" position="-2.4 2.17 -9.78" rotation="0 0 -0 1" scale="1.45 0.44 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="project/ocean_example_resources/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Indicator" id="6829112000000120002" active="true" position="-2.4 1.987 -9.84" rotation="0 0 -0 1" scale="0.59 0.022 0.025">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_cyan" material_path="project/ocean_example_resources/materials/ocean_beacon_cyan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Legend" id="6829112000000120003" active="true" position="-0.8 2.17 -9.78" rotation="0 0 -0 1" scale="1.45 0.44 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="project/ocean_example_resources/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Indicator" id="6829112000000120004" active="true" position="-0.8 1.987 -9.84" rotation="0 0 -0 1" scale="0.59 0.022 0.025">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_white" material_path="project/ocean_example_resources/materials/ocean_beacon_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Legend" id="6829112000000120005" active="true" position="0.8 2.17 -9.78" rotation="0 0 -0 1" scale="1.45 0.44 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="project/ocean_example_resources/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Indicator" id="6829112000000120006" active="true" position="0.8 1.987 -9.84" rotation="0 0 -0 1" scale="0.59 0.022 0.025">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_green" material_path="project/ocean_example_resources/materials/ocean_beacon_green.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Legend" id="6829112000000120007" active="true" position="2.4 2.17 -9.78" rotation="0 0 -0 1" scale="1.45 0.44 0.095">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="project/ocean_example_resources/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Indicator" id="6829112000000120008" active="true" position="2.4 1.987 -9.84" rotation="0 0 -0 1" scale="0.59 0.022 0.025">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_amber" material_path="project/ocean_example_resources/materials/ocean_beacon_amber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

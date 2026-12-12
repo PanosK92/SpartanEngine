@@ -28,16 +28,13 @@ groupshared uint gs_in_frustum[INSTANCE_CULL_BATCH_SIZE / 32u];
 // the early cull tests last frame's hi-z, the late cull this frame's early depth hi-z, both arrive on the tex slot
 // frustum + hi-z helpers live in common_culling.hlsl
 
-[numthreads(INSTANCE_CULL_BATCH_SIZE, 1, 1)]
-void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
+void cull_task(uint task_index, uint3 thread_id, bool late)
 {
-    uint task_index = group_id.x + group_id.y * INSTANCE_CULL_DISPATCH_WIDTH;
     uint task_count = pass_uint(pass_instance_cull::task_count);
 
     // wave-uniform inputs, the planes are extracted once and the compiler scalarizes the load across the wave
     float max_mip_level = pass_float(pass_instance_cull::max_hiz_mip);
     uint  max_instances = pass_uint(pass_instance_cull::max_instances);
-    bool  late          = pass_bool(pass_instance_cull::late);
     bool  history_hiz   = pass_bool(pass_instance_cull::history_hiz);
     float depth_bias    = pass_float(pass_instance_cull::hiz_depth_bias);
     uint  max_impostors = pass_uint(pass_instance_cull::max_impostors);
@@ -109,7 +106,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
 
     uint meshlet_rows = 1u;
     bool needs_late   = false;
-    if (thread_id.x < task.instance_count)
+    const uint instance_index = (task.last_instance / INSTANCE_CULL_BATCH_SIZE) * INSTANCE_CULL_BATCH_SIZE + thread_id.x;
+    if (instance_index <= task.last_instance)
     {
         // In the late pass, any instance that failed distance/frustum/contribution in the early pass of
         // this same frame (or already finished all its work in early) cannot produce late survivors.
@@ -129,7 +127,6 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
 
         if (!skip_late)
         {
-        task.instance_index += thread_id.x;
         DrawData draw       = base_draw;
         bool wind_animated  = base_wind_animated;
         float max_dist_base = base_max_dist;
@@ -144,7 +141,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         const bool has_packed_inst = is_per_instance && (draw.instance_offset != 0u);
         if (!skip_late && has_packed_inst)
         {
-            packed_inst = geometry_instances[draw.instance_offset + task.instance_index];
+            packed_inst = geometry_instances[draw.instance_offset + instance_index];
             if (!late)
             {
                 float3 inst_pos_w = mul(float4(packed_inst.pos_x, packed_inst.pos_y, packed_inst.pos_z, 1.0f), draw.transform).xyz;
@@ -298,7 +295,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         is_impostor_batch  = (max_impostors > 0u) && ((draw.flags & draw_flag_impostor) != 0u);
 
         if (task_count <= 128u && (draw.flags & 2u) == 0u && meshlet_count >= 256u)
-            meshlet_rows = min((meshlet_count + 63u) / 64u, meshlet_cull_rows);
+            meshlet_rows = min((meshlet_count + meshlet_cull_group_size - 1u) / meshlet_cull_group_size, meshlet_cull_rows);
         if (survives)
         {
             if (late)
@@ -370,6 +367,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         }
     }
 
+    if (!WaveActiveAnyTrue(survives))
+        return;
+
     // impostor survivors bypass phase-b meshlet expansion and compact straight into impostor_instances
     bool impostor_survives = survives && (is_impostor_batch || (crossfade_impostor && !(late && drawn_early)));
     uint imp_count         = WaveActiveCountBits(impostor_survives);
@@ -393,7 +393,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         {
             SurvivingInstance isi;
             isi.draw_index              = crossfade_impostor ? crossfade_proxy_index : task.draw_index;
-            isi.instance_index          = task.instance_index;
+            isi.instance_index          = instance_index;
             impostor_instances[imp_slot] = isi;
         }
     }
@@ -424,9 +424,46 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         return;
 
     SurvivingInstance si;
-    if (meshlet_rows > 1u)
-        InterlockedMax(instance_dispatch_args[0].group_count_y, meshlet_rows);
+    const uint wave_rows = WaveActiveMax(meshlet_rows);
+    if (wave_rows > 1u && WaveIsFirstLane())
+        InterlockedMax(instance_dispatch_args[0].group_count_y, wave_rows);
     si.draw_index     = task.draw_index | (meshlet_rows > 1u ? survivor_split_draw : 0u);
-    si.instance_index = task.instance_index | (drawn_early ? SURVIVING_INSTANCE_DRAWN_EARLY : 0u);
+    si.instance_index = instance_index | (drawn_early ? SURVIVING_INSTANCE_DRAWN_EARLY : 0u);
     surviving_instances[slot] = si;
+}
+
+[numthreads(INSTANCE_CULL_BATCH_SIZE, 1, 1)]
+void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
+{
+    uint task_index = group_id.x + group_id.y * INSTANCE_CULL_DISPATCH_WIDTH;
+    bool late = pass_bool(pass_instance_cull::late);
+#if defined(API_D3D12) && !defined(API_METAL)
+    if (late)
+    {
+        uint count = pass_uint(pass_instance_cull::task_count);
+        uint base = task_index * INSTANCE_CULL_LATE_TASKS;
+        if (base >= count)
+            return;
+
+        // Each wave checks its half of 32 adjacent tasks. A 64-lane wave
+        // combines both masks. Smaller waves replay the original task loop.
+        uint mask = 0xffffffffu;
+        if (WaveGetLaneCount() == 32u || WaveGetLaneCount() == 64u)
+        {
+            uint task = base + (WaveGetLaneIndex() & 31u);
+            uint word = task < count ? instance_visibility[task * 4u + 2u + (thread_id.x >> 5u)] : 0u;
+            uint2 bits = WaveActiveBallot(word != 0u).xy;
+            mask = bits.x | bits.y;
+        }
+        while (mask != 0u)
+        {
+            cull_task(base + firstbitlow(mask), thread_id, true);
+            mask &= mask - 1u;
+        }
+        return;
+    }
+    cull_task(task_index, thread_id, false);
+#else
+    cull_task(task_index, thread_id, late);
+#endif
 }

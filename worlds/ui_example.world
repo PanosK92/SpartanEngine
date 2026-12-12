@@ -13,7 +13,7 @@
   <Resource file="textures/material_ground_packed_slot0.tex_packed.texture" />
   <Resource file="textures/normal.texture" />
  </OwnedResources>
- <Environment utc_days="9665.06" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="1" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage=".25" />
+ <Environment utc_days="9665.12" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="1" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.33" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -24,8 +24,8 @@
  <Entities>
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 1.25 -8" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0 0 0 1" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0.008726535 0 -0 0.9999619" scale="1 1 1">
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.4137167" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="0.609797 0.0661207 -0.0511589 0.788136" scale="1 1 1">
@@ -247,6 +247,134 @@
    </Entity>
    <Entity name="target_stem" id="17601010952656286199" active="true" position="0 0.52 6" rotation="0 0 0 1" scale="0.13 0.44 0.13">
     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" />
+   </Entity>
+  </Entity>
+  <Entity name="Training lanes" id="6829112000000190000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Cypress" id="6829112000000190001" active="true" position="-13.6 0.1 -5" rotation="-0 -0.580703 0 -0.8141155" scale="0.79 0.79 0.79">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190002" active="true" position="-13.6 0.1 0" rotation="-0 -0.9781476 0 -0.2079117" scale="0.7394333 0.7394333 0.7394333">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190003" active="true" position="-13.6 0.1 5" rotation="0 -0.8616292 0 0.5075384" scale="0.6342238 0.6342238 0.6342238">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190004" active="true" position="-13.6 0.1 10" rotation="0 -0.2923717 0 0.9563048" scale="0.5711008 0.5711008 0.5711008">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190005" active="true" position="-13.6 0.1 15" rotation="0 0.4305111 -0 0.9025853" scale="0.6080992 0.6080992 0.6080992">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190006" active="true" position="13.6 0.1 -5" rotation="0 0.8616292 -0 0.5075384" scale="0.79 0.79 0.79">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190007" active="true" position="13.6 0.1 0" rotation="-0 0.9781476 -0 -0.2079117" scale="0.7394333 0.7394333 0.7394333">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190008" active="true" position="13.6 0.1 5" rotation="-0 0.580703 -0 -0.8141155" scale="0.6342238 0.6342238 0.6342238">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190009" active="true" position="13.6 0.1 10" rotation="-0 -0.1218693 0 -0.9925462" scale="0.5711008 0.5711008 0.5711008">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000190010" active="true" position="13.6 0.1 15" rotation="-0 -0.760406 0 -0.649448" scale="0.6080992 0.6080992 0.6080992">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Sign cap" id="6829112000000190011" active="true" position="-4.5 2.37 2.5" rotation="0 0 -0 1" scale="2.03 0.069 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Sign foot" id="6829112000000190012" active="true" position="-4.5 0.22 2.5" rotation="0 0 -0 1" scale="0.53 0.14 0.53">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side stripe" id="6829112000000190013" active="true" position="-10.57 1.81 2" rotation="0 0 -0 1" scale="0.14 0.13 26">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Back stripe" id="6829112000000190014" active="true" position="-6.7 4.19 13" rotation="0 0 -0 1" scale="7.84 0.14 0.46">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Flying buttress" id="6829112000000190015" active="true" position="-7.45 2.85 12.56" rotation="0 0 -0 1" scale="0.39 5.4 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane colour" id="6829112000000190016" active="true" position="-7.45 4.95 12.17" rotation="0 0 -0 1" scale="0.39 0.67 0.08">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Flying buttress" id="6829112000000190017" active="true" position="-8.3 2.85 12.56" rotation="0 0 -0 1" scale="0.39 4.84 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane colour" id="6829112000000190018" active="true" position="-8.3 4.67 12.17" rotation="0 0 -0 1" scale="0.39 0.67 0.08">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Flying buttress" id="6829112000000190019" active="true" position="-9.15 2.85 12.56" rotation="0 0 -0 1" scale="0.39 4.28 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane colour" id="6829112000000190020" active="true" position="-9.15 4.39 12.17" rotation="0 0 -0 1" scale="0.39 0.67 0.08">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Flying buttress" id="6829112000000190021" active="true" position="-10 2.85 12.56" rotation="0 0 -0 1" scale="0.39 3.72 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane colour" id="6829112000000190022" active="true" position="-10 4.11 12.17" rotation="0 0 -0 1" scale="0.39 0.67 0.08">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane" id="6829112000000190023" active="true" position="-6.36 0.16 0.5" rotation="0 0 -0 1" scale="0.068 0.014 6.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Dash" id="6829112000000190024" active="true" position="-6.08 0.161 -2.52" rotation="0 0 -0 1" scale="0.58 0.014 0.063">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane" id="6829112000000190025" active="true" position="-2.64 0.16 0.5" rotation="0 0 -0 1" scale="0.068 0.014 6.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Dash" id="6829112000000190026" active="true" position="-2.92 0.161 -2.52" rotation="0 0 -0 1" scale="0.58 0.014 0.063">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_heal" material_path="project/ui_example_resources/materials/ui_pad_heal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Sign cap" id="6829112000000190027" active="true" position="4.5 2.37 2.5" rotation="0 0 -0 1" scale="2.03 0.069 0.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Sign foot" id="6829112000000190028" active="true" position="4.5 0.22 2.5" rotation="0 0 -0 1" scale="0.53 0.14 0.53">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Side stripe" id="6829112000000190029" active="true" position="10.57 1.81 2" rotation="0 0 -0 1" scale="0.14 0.13 26">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Back stripe" id="6829112000000190030" active="true" position="6.7 4.19 13" rotation="0 0 -0 1" scale="7.84 0.14 0.46">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Flying buttress" id="6829112000000190031" active="true" position="7.45 2.85 12.56" rotation="0 0 -0 1" scale="0.39 5.4 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane colour" id="6829112000000190032" active="true" position="7.45 4.95 12.17" rotation="0 0 -0 1" scale="0.39 0.67 0.08">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Flying buttress" id="6829112000000190033" active="true" position="8.3 2.85 12.56" rotation="0 0 -0 1" scale="0.39 4.84 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane colour" id="6829112000000190034" active="true" position="8.3 4.67 12.17" rotation="0 0 -0 1" scale="0.39 0.67 0.08">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Flying buttress" id="6829112000000190035" active="true" position="9.15 2.85 12.56" rotation="0 0 -0 1" scale="0.39 4.28 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane colour" id="6829112000000190036" active="true" position="9.15 4.39 12.17" rotation="0 0 -0 1" scale="0.39 0.67 0.08">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Flying buttress" id="6829112000000190037" active="true" position="10 2.85 12.56" rotation="0 0 -0 1" scale="0.39 3.72 0.72">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_dark" material_path="project/ui_example_resources/materials/ui_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane colour" id="6829112000000190038" active="true" position="10 4.11 12.17" rotation="0 0 -0 1" scale="0.39 0.67 0.08">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane" id="6829112000000190039" active="true" position="2.64 0.16 0.5" rotation="0 0 -0 1" scale="0.068 0.014 6.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Dash" id="6829112000000190040" active="true" position="2.92 0.161 -2.52" rotation="0 0 -0 1" scale="0.58 0.014 0.063">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Lane" id="6829112000000190041" active="true" position="6.36 0.16 0.5" rotation="0 0 -0 1" scale="0.068 0.014 6.1">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Dash" id="6829112000000190042" active="true" position="6.08 0.161 -2.52" rotation="0 0 -0 1" scale="0.58 0.014 0.063">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ui_pad_hurt" material_path="project/ui_example_resources/materials/ui_pad_hurt.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

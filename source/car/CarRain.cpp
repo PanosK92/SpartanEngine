@@ -104,6 +104,7 @@ namespace spartan
 
         // atlas
         Entity* baked_root         = nullptr;
+        uint64_t prepared_root_id  = 0;
         uint32_t state_version     = 0;
         uint32_t atlas_w           = 0;
         uint32_t atlas_h           = 0;
@@ -1524,6 +1525,17 @@ namespace spartan
         }
     }
 
+    void CarRain::PrepareAtlas(Entity* root)
+    {
+        // There is one resident atlas. Publish the dry surface during boot,
+        // but wait for the actual weather at first use before simulating rain.
+        if (root && !baked_root && !prepared_root_id && bake(root))
+        {
+            prepared_root_id = root->GetObjectId();
+            state_version++;
+        }
+    }
+
     void CarRain::Tick(Entity* root, const Conditions& conditions, float delta_time)
     {
         SP_PROFILE_CPU();
@@ -1538,15 +1550,18 @@ namespace spartan
 
         if (root != baked_root)
         {
+            const bool prepared = prepared_root_id && prepared_root_id == root->GetObjectId();
+            prepared_root_id = 0;
             baked_root = root;
-            if (!bake(root))
+            if (!prepared && !bake(root))
             {
                 active = false;
                 return;
             }
             prewarm(conditions);
             washes.clear();
-            state_version++;
+            if (!prepared || conditions.rain > 0.0f)
+                state_version++;
         }
 
         active = true;
@@ -1564,6 +1579,7 @@ namespace spartan
 
     void CarRain::Clear()
     {
+        prepared_root_id = 0;
         baked_root = nullptr;
         active     = false;
         drops.clear();

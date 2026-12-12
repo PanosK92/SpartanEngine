@@ -191,7 +191,7 @@
  </OwnedResources>
  <Environment utc_days="9665.25" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.800000012" />
  <ConsoleVariables>
-  <Variable name="r.atmosphere.mist_density" value="1.000000" />
+  <Variable name="r.atmosphere.mist_density" value="0.62" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
   <Variable name="r.atmosphere.ground_mist" value="1.000000" />
   <Variable name="r.atmosphere.mist_variation" value="0.650000" />
@@ -230,8 +230,8 @@
   </Entity>
   <Entity name="physics_body_camera" id="9100000000000000002" active="true" position="-3.80491 0.851003 7.61015" rotation="0 0.951862 0 0.306526" scale="1 1 1">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="9100000000000000003" active="true" position="0 0.77 0" rotation="0.033835 0.104468 -0.0035562 0.993946" scale="1 1 1">
-    <camera flags="49" preset="6" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="2.79999995" shutter_speed="0.020833334" iso="400" fov_horizontal="1.08210397" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="9100000000000000003" active="true" position="0 0.77 0" rotation="0.04424748 0.104425 -0.004650597 0.9935371" scale="1 1 1">
+    <camera flags="49" preset="6" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="2.79999995" shutter_speed="0.020833334" iso="400" fov_horizontal="1.1519173" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="turntable_led_ring" id="5628212500599411116" active="true" position="0 0.02 0" rotation="0 0 0 1" scale="1 1 1">

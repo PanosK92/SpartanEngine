@@ -33,10 +33,8 @@ groupshared uint fog_group_air_lights[fog_light_mask_words];
 // Cull local lights once for the entire group's air segments. A cone enclosing
 // the four corner rays and the full depth interval gives a conservative sphere.
 // Large light lists and displaced water samples retain the unrestricted path.
-uint fog_air_light_mask(uint3 group_id, uint first_light)
+bool fog_air_light_visible(uint3 group_id, uint index)
 {
-    if (first_light >= buffer_frame.volumetric_light_count) return 0u;
-    uint count = min(buffer_frame.volumetric_light_count - first_light, 32u);
     float2 uv0 = float2(group_id.xy * 8u) / float2(fog_width, fog_height);
     float2 uv1 = float2(group_id.xy * 8u + 8u) / float2(fog_width, fog_height);
     float3 direction = fog_view_direction((uv0 + uv1) * 0.5f);
@@ -46,49 +44,44 @@ uint fog_air_light_mask(uint3 group_id, uint first_light)
         float2 uv = float2((corner & 1u) ? uv1.x : uv0.x, (corner & 2u) ? uv1.y : uv0.y);
         cosine = min(cosine, dot(direction, fog_view_direction(uv)));
     }
-    if (cosine <= 0.0f) return count == 32u ? 0xffffffffu : (1u << count) - 1u;
+    if (cosine <= 0.0f) return true;
     cosine -= 1e-6f; // keep the cone conservative after normalized-dot roundoff
     float d0 = fog_slice_to_distance(float(group_id.z * 4u) / float(fog_depth));
     float d1 = fog_slice_to_distance(float(group_id.z * 4u + 4u) / float(fog_depth));
     float3 center = get_camera_position() + direction * ((d0 + d1) * 0.5f);
     float radius = (d1 - d0) * 0.5f + d1 * sqrt(max(2.0f * (1.0f - cosine), 0.0f));
     radius += 0.05f + max(max(abs(center.x), abs(center.y)), abs(center.z)) * 1e-6f;
-    uint mask = 0u;
-    [loop] for (uint i = 0u; i < count; ++i)
+    LightParameters light = light_parameters[volumetric_light_indices[index]];
+    float extent = light.range;
+    if ((light.flags & (1u << 6)) != 0u)
+        extent += 0.5f * length(float2(light.area_width, light.area_height));
+    float3 delta = light.position - center;
+    if ((light.flags & 1u) == 0u)
     {
-        LightParameters light = light_parameters[volumetric_light_indices[first_light + i]];
-        float extent = light.range;
-        if ((light.flags & (1u << 6)) != 0u)
-            extent += 0.5f * length(float2(light.area_width, light.area_height));
-        float3 delta = light.position - center;
-        if ((light.flags & 1u) == 0u)
+        if (dot(delta, delta) > (radius + extent) * (radius + extent))
+            return false;
+        // A rectangle emits only on its front side. Every point on its plane
+        // has the same signed distance along the emitter normal.
+        if ((light.flags & (1u << 6)) != 0u &&
+            dot(delta, light.direction) > radius * length(light.direction))
+            return false;
+        // A spotlight's range sphere includes most of the space behind and
+        // beside its beam. Cull that space before every cell constructs the
+        // light and samples its IES profile. Area emitters use a different
+        // attenuation model and retain their expanded range sphere.
+        if ((light.flags & (1u << 2)) != 0u && (light.flags & (1u << 6)) == 0u &&
+            light.angle > 0.0f && light.angle < 1.5697963f &&
+            dot(light.direction, light.direction) > 1e-8f)
         {
-            if (dot(delta, delta) > (radius + extent) * (radius + extent))
-                continue;
-            // A rectangle emits only on its front side. Every point on its plane
-            // has the same signed distance along the emitter normal.
-            if ((light.flags & (1u << 6)) != 0u &&
-                dot(delta, light.direction) > radius * length(light.direction))
-                continue;
-            // A spotlight's range sphere includes most of the space behind and
-            // beside its beam. Cull that space before every cell constructs the
-            // light and samples its IES profile. Area emitters use a different
-            // attenuation model and retain their expanded range sphere.
-            if ((light.flags & (1u << 2)) != 0u && (light.flags & (1u << 6)) == 0u &&
-                light.angle > 0.0f && light.angle < 1.5697963f &&
-                dot(light.direction, light.direction) > 1e-8f)
-            {
-                float angle = lighting_spot_half_angle(light.angle);
-                if (light_ies_slot(light.flags) != 0u)
-                    angle = atan(1.414214f * tan(angle));
-                if (!cone_intersects_sphere(light.position, normalize(light.direction), extent,
-                    cos(angle), sin(angle), center, radius))
-                    continue;
-            }
+            float angle = lighting_spot_half_angle(light.angle);
+            if (light_ies_slot(light.flags) != 0u)
+                angle = atan(1.414214f * tan(angle));
+            if (!cone_intersects_sphere(light.position, normalize(light.direction), extent,
+                cos(angle), sin(angle), center, radius))
+                return false;
         }
-        mask |= 1u << i;
     }
-    return mask;
+    return true;
 }
 
 // Each group samples three elevation bands. Issue all azimuth samples together.
@@ -609,13 +602,19 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID, uin
 {
     if (group_index < 18u)
         fog_sample_sky_band(group_index);
-    // Build separate 32-light masks in parallel. Busy streets must not fall
-    // back to evaluating every headlight in every air cell after light 32.
     if (group_index < fog_light_mask_words)
-        fog_group_air_lights[group_index] = fog_air_light_mask(group_id, group_index * 32u);
+        fog_group_air_lights[group_index] = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (group_index == 0u)
         fog_group_sky = fog_build_sky_probe();
+
+    // Each lane tests one light while the first wave reduces the sky probe.
+    uint light_count = min(buffer_frame.volumetric_light_count, fog_light_mask_words * 32u);
+    for (uint i = group_index; i < light_count; i += 128u)
+    {
+        if (fog_air_light_visible(group_id, i))
+            InterlockedOr(fog_group_air_lights[i >> 5u], 1u << (i & 31u));
+    }
     GroupMemoryBarrierWithGroupSync();
     // Retain the CPU's 8x8x4 cell tiling with fewer resident threads per group.
     bool water_cache_valid = false;

@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #define SPARTAN_COMMON_CULLING
 
 // Spread a large mesh across multiple workgroups when there are few instance batches.
+static const uint meshlet_cull_group_size = 32u;
 static const uint meshlet_cull_rows = 64u;
 static const uint survivor_split_draw = 0x80000000u;
 
@@ -50,9 +51,9 @@ bool sphere_in_side_planes(float3 center, float radius, float4 plane_l, float4 p
     return min_dist >= -radius;
 }
 
-// Expand in base-level pixels BEFORE selecting a mip. The resulting rectangle
-// spans at most two cells on either axis, so four integer loads cover every cell.
-// Expanding by a mip texel after choosing the level can skip interior cells.
+// Expand in base-level pixels before selecting a mip. Two levels finer than
+// a four-tap test keeps small depth gaps outside the box from exposing whole
+// trees. A span of four texels can touch five cells, including both endpoints.
 float hiz_min_depth_over_box(Texture2D hiz_tex, float2 min_uv, float2 max_uv, float max_mip_level)
 {
     uint width, height;
@@ -62,18 +63,22 @@ float hiz_min_depth_over_box(Texture2D hiz_tex, float2 min_uv, float2 max_uv, fl
     min_uv = clamp(min_uv * uv_scale - 1.0f / size, 0.0f, uv_scale);
     max_uv = clamp(max_uv * uv_scale + 1.0f / size, 0.0f, uv_scale);
     float2 size_px = (max_uv - min_uv) * size;
-    uint mip = (uint)clamp(ceil(log2(max(max(size_px.x, size_px.y), 1.0f))), 0.0f, max_mip_level);
-
-    uint mip_width, mip_height, levels;
-    hiz_tex.GetDimensions(mip, mip_width, mip_height, levels);
-    uint2 mip_size = uint2(mip_width, mip_height);
+    uint mip = (uint)clamp(ceil(log2(max(max(size_px.x, size_px.y), 1.0f))) - 2.0f, 0.0f, max_mip_level);
+    uint2 mip_size = max(uint2(width, height) >> mip, 1u);
     uint2 lo = min((uint2)(min_uv * mip_size), mip_size - 1u);
     uint2 hi = min((uint2)(max_uv * mip_size), mip_size - 1u);
-    float d0 = hiz_tex.Load(int3(lo, mip)).r;
-    float d1 = hiz_tex.Load(int3(hi.x, lo.y, mip)).r;
-    float d2 = hiz_tex.Load(int3(lo.x, hi.y, mip)).r;
-    float d3 = hiz_tex.Load(int3(hi, mip)).r;
-    return min(min(d0, d1), min(d2, d3));
+    // If precision or a truncated mip chain exceeds that bound, keep the object.
+    if (any(hi - lo > 4u))
+        return 0.0f;
+    float result = 1.0f;
+    [unroll]
+    for (uint y = 0; y < 5; y++)
+    {
+        [unroll]
+        for (uint x = 0; x < 5; x++)
+            result = min(result, hiz_tex.Load(int3(min(lo + uint2(x, y), hi), mip)).r);
+    }
+    return result;
 }
 
 // projection status for a world space sphere against the current view projection
@@ -86,7 +91,7 @@ float hiz_min_depth_over_box(Texture2D hiz_tex, float2 min_uv, float2 max_uv, fl
 // this replaces the per-thread 8-corner cube projection in the meshlet path, the bound is also tighter than the cube
 // projection that surrounds the sphere, so it culls more aggressively and chooses a smaller hi-z footprint
 // shared by the hi-z and contribution tests so both agree on the projected footprint
-uint sphere_project_ndc_vp(matrix vp, float3 center_world, float radius_world, out float2 min_ndc, out float2 max_ndc, out float closest_z)
+uint sphere_project_ndc_vp(bool occlusion, matrix vp, float3 center_world, float radius_world, out float2 min_ndc, out float2 max_ndc, out float closest_z)
 {
     min_ndc   = 0.0f;
     max_ndc   = 0.0f;
@@ -120,6 +125,20 @@ uint sphere_project_ndc_vp(matrix vp, float3 center_world, float radius_world, o
     float inv_w_close = 1.0f / (cw - rw);
     float inv_w_far   = 1.0f / (cw + rw);
 
+    if (occlusion)
+    {
+        // For a displacement d inside the sphere, projected x changes by
+        // dot(ax_x - p.x * ax_w, d) / (cw + dot(ax_w, d)). Bound that
+        // numerator as one vector to keep off-axis boxes tight. The same
+        // denominator bound applies to both axes and to asymmetric views.
+        float2 p = float2(cx, cy) / cw;
+        float2 extent = (radius_world * inv_w_close) * float2(length(ax_x - p.x * ax_w), length(ax_y - p.y * ax_w));
+        min_ndc = p - extent;
+        max_ndc = p + extent;
+        closest_z = (cz + rz) * inv_w_close;
+        return SPHERE_PROJECT_VALID;
+    }
+
     float xlc = (cx - rx) * inv_w_close;
     float xlf = (cx - rx) * inv_w_far;
     float xhc = (cx + rx) * inv_w_close;
@@ -140,7 +159,7 @@ uint sphere_project_ndc_vp(matrix vp, float3 center_world, float radius_world, o
 
 uint sphere_project_ndc(float3 center_world, float radius_world, out float2 min_ndc, out float2 max_ndc, out float closest_z)
 {
-    return sphere_project_ndc_vp(buffer_frame.view_projection, center_world, radius_world, min_ndc, max_ndc, closest_z);
+    return sphere_project_ndc_vp(false, buffer_frame.view_projection, center_world, radius_world, min_ndc, max_ndc, closest_z);
 }
 
 // fast analytical hi-z for a world-space sphere, vp is the view projection the pyramid was rendered with
@@ -149,7 +168,7 @@ bool sphere_hiz_visible_vp(Texture2D hiz_tex, matrix vp, float3 center_world, fl
 {
     float2 min_ndc, max_ndc;
     float  closest_box_z;
-    uint   status = sphere_project_ndc_vp(vp, center_world, radius_world, min_ndc, max_ndc, closest_box_z);
+    uint   status = sphere_project_ndc_vp(true, vp, center_world, radius_world, min_ndc, max_ndc, closest_box_z);
 
     // for the current view the side-frustum has already rejected the behind case
     if (status == SPHERE_PROJECT_BEHIND)

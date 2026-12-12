@@ -63,8 +63,8 @@
  <Entities>
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 1 -9" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0.025 0 0 0.999687" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="0.02617695 0 -0 0.9996573" scale="1 1 1">
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.4835299" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="0.412601 0.196161 -0.0914713 0.884825" scale="1 1 1">
@@ -502,6 +502,128 @@
    <Entity name="MATERIAL GALLERY" id="7008400000000000115" active="true" position="0 4.44 22.295" rotation="0 0 0 1" scale="1 1 1">
     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="MATERIAL GALLERY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.39" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
+   </Entity>
+  </Entity>
+  <Entity name="Daylight gallery" id="6829112000000140000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Parapet" id="6829112000000140001" active="true" position="-8.4 3.59 10" rotation="0 0 -0 1" scale="0.59 0.16 25">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140002" active="true" position="-8.13 2.22 -2.24" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140003" active="true" position="-8.13 3.24 -2.24" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140004" active="true" position="-7.22 4.38 -2.24" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140005" active="true" position="-8.13 2.22 2.58" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140006" active="true" position="-8.13 3.24 2.58" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140007" active="true" position="-7.22 4.38 2.58" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140008" active="true" position="-8.13 2.22 7.4" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140009" active="true" position="-8.13 3.24 7.4" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140010" active="true" position="-7.22 4.38 7.4" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140011" active="true" position="-8.13 2.22 12.22" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140012" active="true" position="-8.13 3.24 12.22" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140013" active="true" position="-7.22 4.38 12.22" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140014" active="true" position="-8.13 2.22 17.04" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140015" active="true" position="-8.13 3.24 17.04" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140016" active="true" position="-7.22 4.38 17.04" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140017" active="true" position="-8.13 2.22 21.86" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140018" active="true" position="-8.13 3.24 21.86" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140019" active="true" position="-7.22 4.38 21.86" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Picture rail" id="6829112000000140020" active="true" position="-8.16 1 10" rotation="0 0 -0 1" scale="0.12 0.14 25">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Parapet" id="6829112000000140021" active="true" position="8.4 3.59 10" rotation="0 0 -0 1" scale="0.59 0.16 25">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140022" active="true" position="8.13 2.22 -2.24" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140023" active="true" position="8.13 3.24 -2.24" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140024" active="true" position="7.22 4.38 -2.24" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140025" active="true" position="8.13 2.22 2.58" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140026" active="true" position="8.13 3.24 2.58" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140027" active="true" position="7.22 4.38 2.58" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140028" active="true" position="8.13 2.22 7.4" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140029" active="true" position="8.13 3.24 7.4" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140030" active="true" position="7.22 4.38 7.4" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140031" active="true" position="8.13 2.22 12.22" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140032" active="true" position="8.13 3.24 12.22" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140033" active="true" position="7.22 4.38 12.22" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140034" active="true" position="8.13 2.22 17.04" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140035" active="true" position="8.13 3.24 17.04" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140036" active="true" position="7.22 4.38 17.04" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Pier" id="6829112000000140037" active="true" position="8.13 2.22 21.86" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Return" id="6829112000000140038" active="true" position="8.13 3.24 21.86" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Light baffle" id="6829112000000140039" active="true" position="7.22 4.38 21.86" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Picture rail" id="6829112000000140040" active="true" position="8.16 1 10" rotation="0 0 -0 1" scale="0.12 0.14 25">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

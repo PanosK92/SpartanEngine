@@ -70,6 +70,10 @@ namespace spartan::scripting
             lua_state->collect_gc();
         }
 
+        // Most per-tick allocations are temporary vectors and component wrappers.
+        // Collect young objects after 6% heap growth to keep their finalizers in small batches.
+        lua_gc(lua_state->lua_state(), LUA_GCGEN, 6, 0);
+
         lua_state->open_libraries(
             sol::lib::base,
             sol::lib::package,

@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <deque>
 #include <functional>
 #include <shared_mutex>
+#include <span>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -337,6 +338,7 @@ namespace spartan
         bool Raycast(const math::Ray& ray, math::Vector3& hit_out) const;
         // without detail the coarse grid answers, road pages come and go with the camera
         bool SampleHeight(float world_x, float world_z, float& height_out, bool include_detail = true) const;
+        bool SampleHeightRow(float first_x, float world_z, float spacing, std::span<float> heights) const;
         // fine height pages over the coarse cells a pad reshapes, the terrain surface itself, not an
         // overlay, the coarse mesh sinks just under them and its collision gets a hole per page cell
         bool IsDetailCell(uint32_t cell_x, uint32_t cell_z) const;
@@ -413,6 +415,8 @@ namespace spartan
         void LoadFromFile(const char* file_path);
 
     private:
+        bool SampleHeightAt(float world_x, float world_z, float& height_out, bool include_detail, const std::vector<TerrainPlatform>& platforms, bool detail_locked) const;
+        bool SampleDetailLocalLocked(float local_x, float local_z, float& height_out) const;
         void Clear();
         // clear mesh refs on tile renders before deferred entity delete frees geometry
         void DetachTileMeshes();
@@ -662,6 +666,8 @@ namespace spartan
         std::unordered_map<uint64_t, std::array<int32_t, 4>> m_road_carve_bounds;
         struct RoadCarveJob
         {
+            static constexpr uint32_t segments_per_block = 32;
+            std::vector<std::array<int32_t, 4>> segment_bounds;
             uint64_t id = 0;
             std::vector<math::Vector3> points;
             std::vector<float> half_widths;
@@ -792,6 +798,7 @@ namespace spartan
         int32_t m_detail_window_z = INT32_MIN;
         // chunks the window entered or left, rebuilt a few per frame so a shift never lands in one frame
         std::deque<uint64_t> m_detail_window_queue;
+        bool m_detail_stream_cooldown = false;
         std::unordered_set<uint64_t> m_detail_window_queued;
         // chunks whose collision waits for the camera to come near
         std::unordered_set<uint64_t> m_detail_cook_pending;

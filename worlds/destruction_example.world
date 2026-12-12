@@ -24,7 +24,7 @@
   <Resource file="materials/de_steel.xml" />
   <Resource file="materials/de_wood.xml" />
  </OwnedResources>
- <Environment utc_days="9664.919999986887" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="2.5" wind_y="0" wind_z="-1.5" puddliness="0" rain="0" cloud_coverage="0.449999988" />
+ <Environment utc_days="9665.08" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="2.5" wind_y="0" wind_z="-1.5" puddliness="0" rain="0" cloud_coverage="0.26" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -35,8 +35,8 @@
  <Entities>
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 1.1 -12.5" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.767977 0" rotation="3.46398e-05 0 0 1" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.57079637" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.767977 0" rotation="0 0 -0 1" scale="1 1 1">
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.5184364" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="0.288492 -0.340828 0.110742 0.887888" scale="1 1 1">
@@ -653,6 +653,248 @@
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="de_label_text" material_path="project/destruction_example_resources/materials/de_label_text.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <text_3d text="DROP HAMMER + SECONDARY FRACTURE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.219999999" depth="0.0299999993" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="Testing yard" id="6829112000000030000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="Perimeter beam" id="6829112000000030001" active="true" position="-36 2 23" rotation="0 0 -0 1" scale="1 4 73">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete_dark" material_path="project/destruction_example_resources/materials/de_concrete_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030002" active="true" position="-35.3 2.56 -10" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030003" active="true" position="-35.3 4.45 -10" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030004" active="true" position="-35.3 2.56 -2" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030005" active="true" position="-35.3 4.45 -2" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030006" active="true" position="-35.3 2.56 6" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030007" active="true" position="-35.3 4.45 6" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030008" active="true" position="-35.3 2.56 14" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030009" active="true" position="-35.3 4.45 14" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030010" active="true" position="-35.3 2.56 22" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030011" active="true" position="-35.3 4.45 22" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030012" active="true" position="-35.3 2.56 30" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030013" active="true" position="-35.3 4.45 30" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030014" active="true" position="-35.3 2.56 38" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030015" active="true" position="-35.3 4.45 38" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030016" active="true" position="-35.3 2.56 46" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030017" active="true" position="-35.3 4.45 46" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030018" active="true" position="-35.3 2.56 54" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030019" active="true" position="-35.3 4.45 54" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Apron edge" id="6829112000000030020" active="true" position="-5.55 0.151 -4" rotation="0 0 -0 1" scale="0.52 0.019 9.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete_dark" material_path="project/destruction_example_resources/materials/de_concrete_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030021" active="true" position="-5.55 0.167 -8.32" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030022" active="true" position="-5.55 0.167 -7.37" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030023" active="true" position="-5.55 0.167 -6.42" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030024" active="true" position="-5.55 0.167 -5.47" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030025" active="true" position="-5.55 0.167 -4.52" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030026" active="true" position="-5.55 0.167 -3.57" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030027" active="true" position="-5.55 0.167 -2.62" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030028" active="true" position="-5.55 0.167 -1.67" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030029" active="true" position="-5.55 0.167 -0.72" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030030" active="true" position="-5.55 0.167 0.23" rotation="0 -0.2164396 0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Perimeter beam" id="6829112000000030031" active="true" position="36 2 23" rotation="0 0 -0 1" scale="1 4 73">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete_dark" material_path="project/destruction_example_resources/materials/de_concrete_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030032" active="true" position="35.3 2.56 -10" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030033" active="true" position="35.3 4.45 -10" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030034" active="true" position="35.3 2.56 -2" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030035" active="true" position="35.3 4.45 -2" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030036" active="true" position="35.3 2.56 6" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030037" active="true" position="35.3 4.45 6" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030038" active="true" position="35.3 2.56 14" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030039" active="true" position="35.3 4.45 14" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030040" active="true" position="35.3 2.56 22" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030041" active="true" position="35.3 4.45 22" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030042" active="true" position="35.3 2.56 30" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030043" active="true" position="35.3 4.45 30" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030044" active="true" position="35.3 2.56 38" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030045" active="true" position="35.3 4.45 38" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030046" active="true" position="35.3 2.56 46" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030047" active="true" position="35.3 4.45 46" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Buttress" id="6829112000000030048" active="true" position="35.3 2.56 54" rotation="0 0 -0 1" scale="1 5 1.2">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete" material_path="project/destruction_example_resources/materials/de_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Band" id="6829112000000030049" active="true" position="35.3 4.45 54" rotation="0 0 -0 1" scale="1.07 0.29 1.27">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Apron edge" id="6829112000000030050" active="true" position="5.55 0.151 -4" rotation="0 0 -0 1" scale="0.52 0.019 9.8">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete_dark" material_path="project/destruction_example_resources/materials/de_concrete_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030051" active="true" position="5.55 0.167 -8.32" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030052" active="true" position="5.55 0.167 -7.37" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030053" active="true" position="5.55 0.167 -6.42" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030054" active="true" position="5.55 0.167 -5.47" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030055" active="true" position="5.55 0.167 -4.52" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030056" active="true" position="5.55 0.167 -3.57" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030057" active="true" position="5.55 0.167 -2.62" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030058" active="true" position="5.55 0.167 -1.67" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030059" active="true" position="5.55 0.167 -0.72" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Hazard inlay" id="6829112000000030060" active="true" position="5.55 0.167 0.23" rotation="0 0.2164396 -0 0.976296" scale="0.48 0.012 0.32">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_hazard_yellow" material_path="project/destruction_example_resources/materials/de_hazard_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030061" active="true" position="-4 0.1 64" rotation="-0 0.4383711 -0 -0.898794" scale="1.49 1.49 1.49">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030062" active="true" position="-9 0.1 68.20735" rotation="-0 0.4654212 -0 -0.8850893" scale="1.393463 1.393463 1.393463">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030063" active="true" position="-14 0.1 68.54649" rotation="-0 0.8858383 -0 -0.4639941" scale="1.192609 1.192609 1.192609">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030064" active="true" position="-19 0.1 64.7056" rotation="0 0.737249 -0 0.6756211" scale="1.072102 1.072102 1.072102">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030065" active="true" position="-24 0.1 60.21599" rotation="0 -0.4719986 0 0.8815993" scale="1.142735 1.142735 1.142735">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030066" active="true" position="-29 0.1 59.20538" rotation="0 -0.9624755 0 0.2713685" scale="1.339569 1.339569 1.339569">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030067" active="true" position="-34 0.1 62.60292" rotation="0 -0.9922783 0 0.1240317" scale="1.481636 1.481636 1.481636">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030068" active="true" position="-39 0.1 67.28493" rotation="0 -0.9865096 0 0.1637036" scale="1.438319 1.438319 1.438319">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030069" active="true" position="-44 0.1 68.94679" rotation="-0 -0.9704969 0 -0.2411136" scale="1.249445 1.249445 1.249445">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030070" active="true" position="4 0.1 64" rotation="-0 -0.5591929 0 -0.8290376" scale="1.49 1.49 1.49">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030071" active="true" position="9 0.1 68.20735" rotation="0 -0.9549551 0 0.2967502" scale="1.393463 1.393463 1.393463">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030072" active="true" position="14 0.1 68.54649" rotation="0 -0.5351614 0 0.8447498" scale="1.192609 1.192609 1.192609">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030073" active="true" position="19 0.1 64.7056" rotation="0 -0.4617858 0 0.8869915" scale="1.072102 1.072102 1.072102">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030074" active="true" position="24 0.1 60.21599" rotation="0 -0.4719986 0 0.8815993" scale="1.142735 1.142735 1.142735">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030075" active="true" position="29 0.1 59.20538" rotation="0 0.01301487 -0 0.9999153" scale="1.339569 1.339569 1.339569">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030076" active="true" position="34 0.1 62.60292" rotation="0 0.921354 -0 0.3887245" scale="1.481636 1.481636 1.481636">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030077" active="true" position="39 0.1 67.28493" rotation="-0 0.5818117 -0 -0.8133235" scale="1.438319 1.438319 1.438319">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="Cypress" id="6829112000000030078" active="true" position="44 0.1 68.94679" rotation="-0 -0.276438 0 -0.9610318" scale="1.249445 1.249445 1.249445">
+    <prefab file="project/models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+   </Entity>
+   <Entity name="End wall" id="6829112000000030079" active="true" position="0 2 59" rotation="0 0 -0 1" scale="73 4 1">
+    <physics is_static="true" body_type="0" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="de_concrete_dark" material_path="project/destruction_example_resources/materials/de_concrete_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

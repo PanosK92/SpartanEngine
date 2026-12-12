@@ -19,57 +19,64 @@ float4 ocean_twiddle_mul(float2 w, float4 v)
     return float4(ocean_cmul(v.xy, w), ocean_cmul(v.zw, w));
 }
 
-[numthreads(512, 1, 1)]
+// One lane computes both outputs of a butterfly. Fuse the first and last
+// stages with texture access so only intermediate stages need shared storage.
+[numthreads(256, 1, 1)]
 void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThreadID)
 {
-    uint i          = group_thread_id.x;
-    uint line_index = group_id.y;
-    uint cascade    = group_id.z;
-
-    // load with bit reversal so the natural-order butterflies below produce a natural-order result
-    uint rev = reversebits(i) >> (32 - OCEAN_LOG2N);
+    uint i = group_thread_id.x;
 #if defined(HORIZONTAL)
-    uint3 coord_load = uint3(rev, line_index, cascade);
+    uint3 origin = uint3(0, group_id.y, group_id.z);
+    uint3 axis   = uint3(1, 0, 0);
 #else
-    uint3 coord_load = uint3(line_index, rev, cascade);
+    uint3 origin = uint3(group_id.y, 0, group_id.z);
+    uint3 axis   = uint3(0, 1, 0);
 #endif
-    sh_a[0][i] = tex_ocean_fft_a_uav[coord_load];
-    sh_b[0][i] = tex_ocean_fft_b_uav[coord_load];
+
+    // Stockham autosort keeps both input halves contiguous at every stage.
+    float4 a0 = tex_ocean_fft_a_uav[origin + axis * i];
+    float4 b0 = tex_ocean_fft_b_uav[origin + axis * i];
+    float4 a1 = tex_ocean_fft_a_uav[origin + axis * (i + 256u)];
+    float4 b1 = tex_ocean_fft_b_uav[origin + axis * (i + 256u)];
+    sh_a[1][2u * i]      = a0 + a1;
+    sh_b[1][2u * i]      = b0 + b1;
+    sh_a[1][2u * i + 1u] = a0 - a1;
+    sh_b[1][2u * i + 1u] = b0 - b1;
     GroupMemoryBarrierWithGroupSync();
 
-    // double-buffered groupshared eliminates the second barrier per stage (10 barriers total vs 19)
-    [unroll] for (uint s = 1; s <= OCEAN_LOG2N; ++s)
+    [unroll] for (uint s = 2; s <= OCEAN_LOG2N; ++s)
     {
         uint ping   = (s - 1u) & 1u;
         uint pong   = s & 1u;
         uint m      = 1u << s;
         uint half_m = m >> 1;
-        uint k      = i & (half_m - 1);
-        bool low    = (i & half_m) == 0;
-        uint a_idx  = low ? i : i - half_m;
-        uint b_idx  = low ? i + half_m : i;
+        uint k      = i & (half_m - 1u);
+        uint a_idx  = 2u * i - k;
+        uint b_idx  = a_idx + half_m;
 
-        float angle = (2.0 * OCEAN_PI / (float)m) * (float)k; // positive sign for the inverse transform
+        float angle = (2.0 * OCEAN_PI / (float)m) * (float)k;
         float2 w;
         sincos(angle, w.y, w.x);
+        float4 ua = sh_a[ping][i];
+        float4 ta = ocean_twiddle_mul(w, sh_a[ping][i + 256u]);
+        float4 ub = sh_b[ping][i];
+        float4 tb = ocean_twiddle_mul(w, sh_b[ping][i + 256u]);
 
-        float4 ua = sh_a[ping][a_idx];
-        float4 ta = ocean_twiddle_mul(w, sh_a[ping][b_idx]);
-        float4 ub = sh_b[ping][a_idx];
-        float4 tb = ocean_twiddle_mul(w, sh_b[ping][b_idx]);
-
-        sh_a[pong][i] = low ? ua + ta : ua - ta;
-        sh_b[pong][i] = low ? ub + tb : ub - tb;
-        GroupMemoryBarrierWithGroupSync();
+        if (s == OCEAN_LOG2N)
+        {
+            // Physical scaling is already included in the spectrum.
+            tex_ocean_fft_a_uav[origin + axis * a_idx] = ua + ta;
+            tex_ocean_fft_b_uav[origin + axis * a_idx] = ub + tb;
+            tex_ocean_fft_a_uav[origin + axis * b_idx] = ua - ta;
+            tex_ocean_fft_b_uav[origin + axis * b_idx] = ub - tb;
+        }
+        else
+        {
+            sh_a[pong][a_idx] = ua + ta;
+            sh_b[pong][a_idx] = ub + tb;
+            sh_a[pong][b_idx] = ua - ta;
+            sh_b[pong][b_idx] = ub - tb;
+            GroupMemoryBarrierWithGroupSync();
+        }
     }
-
-    // no 1/N^2 factor, tessendorf's height field is the plain sum over modes, the physical scale lives in the spectrum's dk term
-    uint final_buf = OCEAN_LOG2N & 1u;
-#if defined(HORIZONTAL)
-    uint3 coord_store = uint3(i, line_index, cascade);
-#else
-    uint3 coord_store = uint3(line_index, i, cascade);
-#endif
-    tex_ocean_fft_a_uav[coord_store] = sh_a[final_buf][i];
-    tex_ocean_fft_b_uav[coord_store] = sh_b[final_buf][i];
 }

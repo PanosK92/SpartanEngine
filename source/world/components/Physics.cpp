@@ -216,25 +216,38 @@ namespace spartan
         uint32_t BuildNode(uint32_t first, uint32_t count, const vector<bool>& active)
         {
             Vector3 lo = entries[first].position, hi = lo;
-            uint32_t active_count = 0;
-            for (uint32_t i = first; i < first + count; ++i)
+            for (uint32_t i = first + 1; i < first + count; ++i)
             {
                 lo = Vector3::Min(lo, entries[i].position);
                 hi = Vector3::Max(hi, entries[i].position);
-                active_count += active[entries[i].actor];
             }
             const auto index = static_cast<uint32_t>(nodes.size());
-            nodes.push_back({BoundingBox(lo, hi), first, count, active_count});
+            nodes.push_back({BoundingBox(lo, hi), first, count, 0});
             if (count > 12)
             {
                 const Vector3 span = hi - lo;
                 const int axis = span.x >= span.y && span.x >= span.z ? 0 : span.y > span.z ? 1 : 2;
-                const uint32_t half = count / 2;
                 auto coordinate = [axis](const Vector3& p) { return axis == 0 ? p.x : axis == 1 ? p.y : p.z; };
-                nth_element(entries.begin() + first, entries.begin() + first + half, entries.begin() + first + count,
-                    [&](const Entry& a, const Entry& b) { return coordinate(a.position) < coordinate(b.position); });
-                nodes[index].left = BuildNode(first, half, active);
-                nodes[index].right = BuildNode(first + half, count - half, active);
+                // One partition suffices for uniformly scattered vegetation.
+                // Fall back to a median split for outliers or coincident points.
+                const float midpoint = coordinate(lo) + coordinate(span) * 0.5f;
+                auto begin = entries.begin() + first;
+                const auto split = partition(begin, begin + count, [&](const Entry& entry) { return coordinate(entry.position) < midpoint; });
+                uint32_t left = static_cast<uint32_t>(split - begin);
+                if (left < count / 4 || count - left < count / 4)
+                {
+                    left = count / 2;
+                    nth_element(begin, begin + left, begin + count,
+                        [&](const Entry& a, const Entry& b) { return coordinate(a.position) < coordinate(b.position); });
+                }
+                nodes[index].left = BuildNode(first, left, active);
+                nodes[index].right = BuildNode(first + left, count - left, active);
+                nodes[index].active = nodes[nodes[index].left].active + nodes[nodes[index].right].active;
+            }
+            else
+            {
+                for (uint32_t i = first; i < first + count; ++i)
+                    nodes[index].active += active[entries[i].actor];
             }
             return index;
         }
@@ -403,6 +416,7 @@ namespace spartan
             }
         }
         m_actors.clear();
+        m_static_instance_positions.clear();
         m_buoyancy_samples.clear();
         m_buoyancy_in_water.clear();
         m_controller_in_water = false;
@@ -471,6 +485,30 @@ namespace spartan
         GetEntity()->RefreshPreTickGate();
     }
 
+    void Physics::ReactivateActor(size_t index)
+    {
+        if (!m_actors[index])
+        {
+            // A distant static copy only owns an index entry until first use.
+            Render* render = GetEntity()->GetComponent<Render>();
+            if (!m_static_instance_positions.empty() && render && index < render->GetInstanceCount())
+                CreateBodyRange(static_cast<uint32_t>(index), static_cast<uint32_t>(index + 1), false);
+            return;
+        }
+        auto* actor = static_cast<PxRigidActor*>(m_actors[index]);
+        if (!m_static_instance_positions.empty())
+        {
+            // PhysX only shifts actors in the scene. Restore the detached copy
+            // from its world position once, even after many origin changes.
+            PxTransform pose = actor->getGlobalPose();
+            pose.p = to_px_vec3(PhysicsWorld::ToPhysicsPosition(m_static_instance_positions[index]));
+            actor->setGlobalPose(pose);
+        }
+        PhysicsWorld::AddActor(actor);
+        m_actors_active[index] = true;
+        ++m_actors_active_count;
+    }
+
     void Physics::SetInstanceSuppressed(uint32_t index, bool suppressed)
     {
         if (index >= m_instances_suppressed.size())
@@ -490,11 +528,9 @@ namespace spartan
             m_actors_active[index] = false;
             m_actors_active_count--;
         }
-        else if (!suppressed && !m_distance_streaming && index < m_actors.size() && index < m_actors_active.size() && m_actors[index] && !m_actors_active[index])
+        else if (!suppressed && !m_distance_streaming && index < m_actors.size() && index < m_actors_active.size() && !m_actors_active[index])
         {
-            PhysicsWorld::AddActor(static_cast<PxRigidActor*>(m_actors[index]));
-            m_actors_active[index] = true;
-            m_actors_active_count++;
+            ReactivateActor(index);
         }
         if (StreamsCollision()) World::NotifyCollisionChanged(GetEntity());
         // distance activation adds a streamed actor back once it is in range
@@ -503,9 +539,10 @@ namespace spartan
 
     bool Physics::PrepareWorld()
     {
-        // The world loader has joined its worker before calling this. Prepare only the
-        // nearby collision that would otherwise consume the first editor frames.
-        if (!m_needs_creation || (m_is_static && m_body_type == BodyType::Mesh && m_distance_streaming && outside_collision_prepare_range(GetEntity()))) return true;
+        // Consume prewarmed meshes before gameplay. CreateBodies keeps distant
+        // static actors out of the scene until collision streaming needs them.
+        if (!m_needs_creation || (!m_precooked_mesh && m_is_static && m_body_type == BodyType::Mesh &&
+            m_distance_streaming && outside_collision_prepare_range(GetEntity()))) return true;
         m_needs_creation = false;
         Create();
         return true;
@@ -686,9 +723,7 @@ namespace spartan
             }
             else if (active && !m_actors_active[i] && !streamed && !IsInstanceSuppressed(static_cast<uint32_t>(i)))
             {
-                PhysicsWorld::AddActor(actor);
-                m_actors_active[i] = true;
-                m_actors_active_count++;
+                ReactivateActor(i);
             }
         }
         m_activation_valid = false;
@@ -733,11 +768,9 @@ namespace spartan
             // bring back every actor the camera streamed out, and create collision that was deferred for being far away
             for (size_t i = 0; i < m_actors.size() && i < m_actors_active.size(); i++)
             {
-                if (!m_actors_active[i] && m_actors[i] && !IsInstanceSuppressed(static_cast<uint32_t>(i)))
+                if (!m_actors_active[i] && !IsInstanceSuppressed(static_cast<uint32_t>(i)))
                 {
-                    PhysicsWorld::AddActor(static_cast<PxRigidActor*>(m_actors[i]));
-                    m_actors_active[i] = true;
-                    m_actors_active_count++;
+                    ReactivateActor(i);
                 }
             }
             GetEntity()->WakePhysicsPreTick();
@@ -1096,6 +1129,11 @@ namespace spartan
         }
         for (Physics* component : buoyancy::bodies)
         {
+            // Active static instances have already moved with the scene.
+            // Detached ones are restored lazily by ReactivateActor.
+            if (!component->m_static_instance_positions.empty())
+                continue;
+
             for (void* entry : component->m_actors)
             {
                 auto* actor = static_cast<PxRigidActor*>(entry);
@@ -1398,7 +1436,10 @@ namespace spartan
 
             // an instanced render owns one actor per copy, writing the entity matrix into all of them
             // stacks every hull on the entity origin instead of leaving them where they were scattered
-            actor->setGlobalPose(to_px_transform(instanced ? render->GetInstance(i, true) : matrix));
+            const Matrix transform = instanced ? render->GetInstance(i, true) : matrix;
+            if (!m_static_instance_positions.empty())
+                m_static_instance_positions[i] = transform.GetTranslation();
+            actor->setGlobalPose(to_px_transform(transform));
         }
     }
 
@@ -1435,6 +1476,7 @@ namespace spartan
 
         if (m_actors_active_count == 0 && box_distance_squared > distance_activate_squared && !PhysicsWorld::IsCollisionRelevant(bounds))
         {
+            m_needs_activation_retry = false;
             CountWorldWork(WorldWork::physics_activation_box_skips);
             return;
         }
@@ -1463,7 +1505,7 @@ namespace spartan
         const uint64_t instance_revision = render->GetInstanceRevision();
         const bool same_geometry = m_activation_valid && world == m_activation_world &&
             instance_revision == m_activation_instance_revision && bounds == m_activation_bounds;
-        if (same_geometry && m_activation_collision_revision == interest_revision &&
+        if (same_geometry && !m_needs_activation_retry && m_activation_collision_revision == interest_revision &&
             (camera_pos == m_activation_camera ||
              Vector3::DistanceSquared(camera_pos, m_activation_camera) < m_activation_slack * m_activation_slack))
         {
@@ -1505,9 +1547,7 @@ namespace spartan
                     return false;
                 }
                 CountWorldWork(WorldWork::physics_actors_activated);
-                PhysicsWorld::AddActor(static_cast<PxRigidActor*>(m_actors[i]));
-                m_actors_active[i] = true;
-                ++m_actors_active_count;
+                ReactivateActor(i);
                 if (distance_squared > urgent_activation_radius_sq)
                 {
                     ++activation_budget_added;
@@ -1526,8 +1566,9 @@ namespace spartan
                 index.nodes.clear();
                 index.actor_count = count;
                 index.entries.reserve(count);
+                index.nodes.reserve(count / 3);
                 for (uint32_t i = 0; i < count; ++i)
-                    if (m_actors[i] && !IsInstanceSuppressed(i))
+                    if ((m_actors[i] || !m_static_instance_positions.empty()) && !IsInstanceSuppressed(i))
                         index.entries.push_back({render->GetInstancePosition(i, world), i});
                 if (!index.entries.empty())
                     index.BuildNode(0, static_cast<uint32_t>(index.entries.size()), m_actors_active);
@@ -1576,7 +1617,9 @@ namespace spartan
         m_activation_bounds = bounds;
         // Round conservatively at the boundary; a false miss only costs a rescan.
         m_activation_slack = max(0.0f, activation_slack - 0.001f);
-        m_activation_valid = !m_needs_activation_retry;
+        // The index tracks actual active counts, including actors deferred by
+        // the budget. A retry must visit it again, but the geometry is valid.
+        m_activation_valid = true;
     }
 
     void Physics::Save(pugi::xml_node& node)
@@ -2351,6 +2394,8 @@ namespace spartan
         if (!m_actors.empty() && m_actors[0])
         {
             PxRigidActor* actor = static_cast<PxRigidActor*>(m_actors[0]);
+            if (!m_static_instance_positions.empty())
+                m_static_instance_positions[0] = position;
             PxTransform pose = to_px_transform(position, rotation);
             actor->setGlobalPose(pose);
 
@@ -3231,17 +3276,25 @@ namespace spartan
                 mesh_desc.triangles.data   = indices.data();
 
                 // create
-                PxTriangleMeshCookingResult::Enum condition;
-                PxDefaultMemoryOutputStream output;
-                const bool success = PxCookTriangleMesh(params, mesh_desc, output, &condition);
-                if (success && condition == PxTriangleMeshCookingResult::eSUCCESS)
+                PxTriangleMeshCookingResult::Enum condition = PxTriangleMeshCookingResult::eFAILURE;
+                if (is_terrain_detail && !use_disk_cache)
                 {
-                    cooked.assign(output.getData(), output.getData() + output.getSize());
-                    mesh = load_cooked();
+                    // Streamed chunks never persist cooked bytes. Insert the cooked BVH directly.
+                    auto* px = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+                    mesh = PxCreateTriangleMesh(params, mesh_desc, px->getPhysicsInsertionCallback(), &condition);
                 }
-                if (!mesh || !success || condition != PxTriangleMeshCookingResult::eSUCCESS)
+                else
                 {
-                    SP_LOG_ERROR("Failed to create triangle mesh: %d", condition);
+                    PxDefaultMemoryOutputStream output;
+                    if (PxCookTriangleMesh(params, mesh_desc, output, &condition) && condition == PxTriangleMeshCookingResult::eSUCCESS)
+                    {
+                        cooked.assign(output.getData(), output.getData() + output.getSize());
+                        mesh = load_cooked();
+                    }
+                }
+                if (!mesh || condition != PxTriangleMeshCookingResult::eSUCCESS)
+                {
+                    SP_LOG_ERROR("Failed to create triangle mesh for %s: %d", GetEntity()->GetObjectName().c_str(), condition);
                     if (mesh)
                     {
                         static_cast<PxTriangleMesh*>(mesh)->release();
@@ -3317,14 +3370,13 @@ namespace spartan
             {
                 continue;
             }
-            if (body->m_is_static && body->m_distance_streaming && outside_collision_prepare_range(body->GetEntity()))
-            {
+            Entity* entity = body->GetEntity();
+            Render* render = entity ? entity->GetComponent<Render>() : nullptr;
+            if (!render) continue;
+            // Cook individual structures, roads and rivers in parallel while
+            // their CPU geometry is resident. Keep large scatter batches lazy.
+            if (render->HasInstancing() && body->m_is_static && body->m_distance_streaming && outside_collision_prepare_range(entity))
                 continue;
-            }
-            if (!body->GetEntity() || !body->GetEntity()->GetComponent<Render>())
-            {
-                continue;
-            }
             eligible.push_back(body);
         }
 
@@ -3860,8 +3912,7 @@ namespace spartan
     void Physics::CreateBodies()
     {
         m_activation_valid = false;
-        PxPhysics* physics      = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
-        Render* render  = GetEntity()->GetComponent<Render>();
+        Render* render = GetEntity()->GetComponent<Render>();
 
         // determine instance count - use render if available, otherwise single instance
         const uint32_t instance_count = render ? render->GetInstanceCount() : 1;
@@ -3870,6 +3921,15 @@ namespace spartan
         m_actors.resize(instance_count, nullptr);
         m_actors_active.assign(instance_count, false);
         m_actors_active_count = 0;
+        m_static_instance_positions.resize(IsStatic() && render && render->HasInstancing() ? instance_count : 0);
+        CreateBodyRange(0, instance_count, true);
+        m_instances_dirty = false;
+    }
+
+    void Physics::CreateBodyRange(uint32_t first, uint32_t end, bool defer_distant)
+    {
+        PxPhysics* physics = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+        Render* render = GetEntity()->GetComponent<Render>();
         Camera* camera = World::GetCamera();
         const bool stream_static = IsStatic() && render && camera && m_distance_streaming;
         const Vector3 camera_position = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
@@ -3883,8 +3943,18 @@ namespace spartan
         const float wtx = world.m30;
         const float wty = world.m31;
         const float wtz = world.m32;
-        for (uint32_t i = 0; i < instance_count; i++)
+        // Leave small batches eager, including single waterline obstacles
+        // whose bounds are registered immediately after construction.
+        const bool lazy_mesh = defer_distant && stream_static && has_instancing && end >= 32 && m_body_type == BodyType::Mesh;
+        for (uint32_t i = first; i < end; i++)
         {
+            if (lazy_mesh)
+            {
+                const Vector3 point = render->GetInstancePosition(i, world);
+                if (Vector3::DistanceSquared(camera_position, point) > distance_deactivate_squared &&
+                    !PhysicsWorld::IsCollisionRelevant(BoundingBox(point, point), distance_deactivate - distance_activate))
+                    continue;
+            }
             PxTransform pose;
             Vector3 inst_scale = Vector3::One;
             Vector3 inst_world_pos;
@@ -3894,6 +3964,8 @@ namespace spartan
                 const Instance& inst = render->GetInstanceData(i);
                 inst_world_pos = Vector3(inst.position_x + wtx, inst.position_y + wty, inst.position_z + wtz);
                 pose           = to_px_transform(inst_world_pos, inst.GetRotation());
+                if (!m_static_instance_positions.empty())
+                    m_static_instance_positions[i] = inst_world_pos;
                 inst_scale     = Vector3(inst.scale_x, inst.scale_y, inst.scale_z);
             }
             else if (has_instancing)
@@ -3901,6 +3973,8 @@ namespace spartan
                 const Instance& inst = render->GetInstanceData(i);
                 const math::Matrix transform = render->GetInstance(i, true);
                 pose           = to_px_transform(transform);
+                if (!m_static_instance_positions.empty())
+                    m_static_instance_positions[i] = transform.GetTranslation();
                 inst_scale     = Vector3(inst.scale_x, inst.scale_y, inst.scale_z);
                 inst_world_pos = render->GetInstancePosition(i, world);
             }
@@ -4041,7 +4115,7 @@ namespace spartan
                                       : render->GetBoundingBox().GetClosestPoint(camera_position))
                     : camera_position;
                 const BoundingBox interest_bounds = stream_static && !render->HasInstancing() ? render->GetBoundingBox() : BoundingBox(closest_point, closest_point);
-                const bool in_range = !stream_static || Vector3::DistanceSquared(camera_position, closest_point) <= distance_deactivate_squared || PhysicsWorld::IsCollisionRelevant(interest_bounds, distance_deactivate - distance_activate);
+                const bool in_range = !defer_distant || !stream_static || Vector3::DistanceSquared(camera_position, closest_point) <= distance_deactivate_squared || PhysicsWorld::IsCollisionRelevant(interest_bounds, distance_deactivate - distance_activate);
                 if (in_range && !IsInstanceSuppressed(i))
                 {
                     PhysicsWorld::AddActor(actor);
@@ -4052,9 +4126,6 @@ namespace spartan
 
             m_actors[i] = actor;
         }
-
-        // the actors now match the instance list, a notification raised before this point is stale
-        m_instances_dirty = false;
     }
 
     // a scattered prop owns one actor per render instance, when the terrain hides, restores or snaps
@@ -4100,6 +4171,7 @@ namespace spartan
             }
         }
         m_actors.clear();
+        m_static_instance_positions.clear();
         m_buoyancy_samples.clear();
         m_actors_active.clear();
         m_actors_active_count = 0;

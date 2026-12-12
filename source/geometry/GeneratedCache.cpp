@@ -608,8 +608,8 @@ namespace spartan::generated_cache
 
         bool IsPackableCategory(const std::string& category)
         {
-            // Keep checksums and imported_models (.mesh sidecars) as loose files.
-            return category != "checksums" && category != "imported_models";
+            // Mutable hints must stay loose or a packed copy masks later writes on the next launch.
+            return category != "checksums" && category != "imported_models" && category != "geometry_capacity";
         }
 
         bool DecodeLooseEntryForPack(const std::filesystem::path& path, uint64_t expected_key, uint64_t& out_checksum,
@@ -730,7 +730,9 @@ namespace spartan::generated_cache
         try
         {
             const uint64_t id_hash = PathIdentityHash(path);
-            if (TryReadFromPack(path, id_hash, key, bytes))
+            // Older packs may contain a stale pre-play capacity under the same key.
+            const bool mutable_hint = key == 1 && path.parent_path().filename() == "geometry_capacity";
+            if (!mutable_hint && TryReadFromPack(path, id_hash, key, bytes))
             {
                 MarkTouchedId(id_hash);
                 return true;

@@ -431,8 +431,10 @@ namespace spartan::geometry_processing
         const size_t max_meshlets = meshopt_buildMeshletsBound(index_count, meshlet_max_vertices, meshlet_max_triangles);
 
         std::vector<meshopt_Meshlet> meshlets(max_meshlets);
-        std::vector<unsigned int> meshlet_vertices(max_meshlets * meshlet_max_vertices);
-        std::vector<unsigned char> meshlet_triangles(max_meshlets * meshlet_max_triangles * 3);
+        // meshoptimizer emits a contiguous remap and one byte per input index.
+        auto& meshlet_vertices = unique_vertices_out;
+        meshlet_vertices.resize(std::min(index_count, max_meshlets * meshlet_max_vertices));
+        std::vector<unsigned char> meshlet_triangles(index_count);
 
         // cone_weight 0.5 biases meshlet builds toward triangles with similar normals so cone backface culling is effective
         const size_t meshlet_count = scan ? meshopt_buildMeshletsScan(
@@ -454,65 +456,67 @@ namespace spartan::geometry_processing
 
         if (meshlet_count == 0)
         {
+            meshlet_vertices.clear();
             return;
         }
 
-        // trim the worst-case allocation and tightly-pack the last meshlet (per meshopt docs)
         const meshopt_Meshlet& last = meshlets[meshlet_count - 1];
         meshlet_vertices.resize(last.vertex_offset + last.vertex_count);
-        meshlet_triangles.resize(last.triangle_offset + ((last.triangle_count * 3 + 3) & ~3));
-        meshlets.resize(meshlet_count);
-
-        // repack the lod's index buffer so each meshlet occupies a contiguous range (vs fallback path)
-        // also keep unique verts + micro indices for the mesh shader path
-        std::vector<uint32_t> repacked;
-        repacked.reserve(index_count);
-        unique_vertices_out.reserve(meshlet_vertices.size());
-        micro_indices_out.reserve(index_count);
+        micro_indices_out.assign(meshlet_triangles.begin(), meshlet_triangles.end());
         meshlets_out.reserve(meshlet_count);
 
         for (size_t m = 0; m < meshlet_count; ++m)
         {
             const meshopt_Meshlet& meshlet = meshlets[m];
-
             Sb_MeshletBounds bounds       = {};
-            const uint32_t first_index    = static_cast<uint32_t>(repacked.size());
-            const uint32_t first_vertex   = static_cast<uint32_t>(unique_vertices_out.size());
-            const uint32_t first_micro    = static_cast<uint32_t>(micro_indices_out.size());
+            const uint32_t first_index    = meshlet.triangle_offset;
+            const uint32_t first_vertex   = meshlet.vertex_offset;
+            const uint32_t first_micro    = meshlet.triangle_offset;
             const uint32_t triangle_count = meshlet.triangle_count;
             const uint32_t vertex_count_m = meshlet.vertex_count;
 
-            // unique vertex remap for mesh shaders
-            for (uint32_t v = 0; v < vertex_count_m; ++v)
+            // Scan preserves triangle order. Only clustered builds need to
+            // reorder the fallback index buffer after meshoptimizer finishes.
+            if (!scan)
             {
-                unique_vertices_out.push_back(meshlet_vertices[meshlet.vertex_offset + v]);
-            }
-
-            // emit absolute indices for the vs fallback and micro indices for the mesh path
-            for (uint32_t t = 0; t < triangle_count; ++t)
-            {
-                const uint8_t i0 = meshlet_triangles[meshlet.triangle_offset + t * 3 + 0];
-                const uint8_t i1 = meshlet_triangles[meshlet.triangle_offset + t * 3 + 1];
-                const uint8_t i2 = meshlet_triangles[meshlet.triangle_offset + t * 3 + 2];
-
-                repacked.push_back(meshlet_vertices[meshlet.vertex_offset + i0]);
-                repacked.push_back(meshlet_vertices[meshlet.vertex_offset + i1]);
-                repacked.push_back(meshlet_vertices[meshlet.vertex_offset + i2]);
-
-                micro_indices_out.push_back(i0);
-                micro_indices_out.push_back(i1);
-                micro_indices_out.push_back(i2);
+                for (uint32_t i = first_index; i < first_index + triangle_count * 3; ++i)
+                    indices[i] = meshlet_vertices[first_vertex + meshlet_triangles[i]];
             }
 
             // bounding sphere for hi-z meshlet culling
-            meshopt_Bounds meshlet_bounds = meshopt_computeMeshletBounds(
-                &meshlet_vertices[meshlet.vertex_offset],
-                &meshlet_triangles[meshlet.triangle_offset],
-                triangle_count,
-                &vertices[0].pos[0],
-                vertex_count,
-                sizeof(RHI_Vertex_PosTexNorTan)
-            );
+            meshopt_Bounds meshlet_bounds = {};
+            if (scan)
+            {
+                // Procedural grids use the same conservative sphere as a vertex
+                // refit. Avoid fitting a normal cone that deformation invalidates.
+                const uint32_t* remap = meshlet_vertices.data() + meshlet.vertex_offset;
+                const auto& p = vertices[remap[0]].pos;
+                math::Vector3 lo(p[0], p[1], p[2]), hi = lo;
+                for (uint32_t v = 1; v < vertex_count_m; ++v)
+                {
+                    const auto& q = vertices[remap[v]].pos;
+                    const math::Vector3 point(q[0], q[1], q[2]);
+                    lo = math::Vector3::Min(lo, point);
+                    hi = math::Vector3::Max(hi, point);
+                }
+                const math::Vector3 center = (lo + hi) * 0.5f;
+                meshlet_bounds.center[0] = center.x;
+                meshlet_bounds.center[1] = center.y;
+                meshlet_bounds.center[2] = center.z;
+                meshlet_bounds.radius = (hi - lo).Length() * 0.5f;
+                meshlet_bounds.cone_cutoff_s8 = 127;
+            }
+            else
+            {
+                meshlet_bounds = meshopt_computeMeshletBounds(
+                    &meshlet_vertices[meshlet.vertex_offset],
+                    &meshlet_triangles[meshlet.triangle_offset],
+                    triangle_count,
+                    &vertices[0].pos[0],
+                    vertex_count,
+                    sizeof(RHI_Vertex_PosTexNorTan)
+                );
+            }
 
             pack_culling_bounds(bounds, meshlet_bounds, geometry_bounds_out.GetMin(), extent, diagonal);
 
@@ -529,9 +533,6 @@ namespace spartan::geometry_processing
 
             meshlets_out.push_back(bounds);
         }
-
-        // commit repacked index buffer
-        indices = std::move(repacked);
     }
 
     void split_grid_into_tiles(

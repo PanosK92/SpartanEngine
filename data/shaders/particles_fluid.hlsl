@@ -85,6 +85,17 @@ bool fluid_in_grid(int3 cell)
     return all(cell >= 0) && all(cell < int3(fluid_resolution));
 }
 
+float fluid_neighbour_pressure(int3 cell, uint i, uint mask, float centre)
+{
+    int3 neighbour = cell + fluid_neighbours[i];
+    // D3D texture loads already yield zero beyond an open face.
+#if !defined(API_D3D12)
+    if (!fluid_in_grid(neighbour) && (mask & (1u << i)) == 0u)
+        return 0.0f;
+#endif
+    return (mask & (1u << i)) != 0u ? centre : tex_fluid_pressure.Load(int4(neighbour, 0));
+}
+
 float3 fluid_cell_center(uint3 cell)
 {
     return fluid_origin() + (float3(cell) + 0.5f) * fluid_cell_size();
@@ -513,15 +524,7 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     [unroll]
     for (uint i = 0u; i < 6u; i++)
     {
-        int3 neighbour = cell + fluid_neighbours[i];
-        if ((mask & (1u << i)) != 0u)
-        {
-            sum += centre;
-        }
-        else if (fluid_in_grid(neighbour))
-        {
-            sum += tex_fluid_pressure.Load(int4(neighbour, 0));
-        }
+        sum += fluid_neighbour_pressure(cell, i, mask, centre);
     }
 
     tex_fluid_pressure_uav[id] = (sum - h * h * aux.x) / 6.0f;
@@ -552,16 +555,7 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     [unroll]
     for (uint i = 0u; i < 6u; i++)
     {
-        int3 neighbour = cell + fluid_neighbours[i];
-        p[i] = 0.0f;
-        if ((mask & (1u << i)) != 0u)
-        {
-            p[i] = centre;
-        }
-        else if (fluid_in_grid(neighbour))
-        {
-            p[i] = tex_fluid_pressure.Load(int4(neighbour, 0));
-        }
+        p[i] = fluid_neighbour_pressure(cell, i, mask, centre);
     }
 
     float3 flow = velocity.xyz - float3(p[1] - p[0], p[3] - p[2], p[5] - p[4]) * (0.5f / h);
