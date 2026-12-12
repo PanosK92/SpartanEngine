@@ -39,7 +39,7 @@ namespace spartan::layered_road_surface
         {
             directory /= "baked";
             if (!std::filesystem::is_regular_file(directory / "asphalt_diff.jpg"))
-                directory=std::filesystem::path(ResourceCache::GetResourceDirectory(ResourceDirectory::Textures)) / "island_roads";
+                directory="project/game_resources/textures/island_roads";
             prefix=layer==0 ? "asphalt_" : "paint_";
             suffix=".jpg";
         }

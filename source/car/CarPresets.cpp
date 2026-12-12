@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../file_system/FileSystem.h"
 #include "../io/pugixml.hpp"
 #include <algorithm>
+#include <filesystem>
 #include <sstream>
 #include <utility>
 #include <mutex>
@@ -197,18 +198,11 @@ namespace car
 
         void load_vehicle_packaging(pugi::xml_node root, const string& car_path, car_preset& preset)
         {
-            // Explicit vehicle data wins. The tracked catalogue supplies packaging
-            // for the bundled asset pack, whose .car files live outside source control.
+            // A car can override the catalogue in its parent cars directory.
             if (auto node = root.child("packaging")) { load_packaging(node, preset); return; }
-            string directory = spartan::FileSystem::GetExecutableDirectory();
+            const auto catalogue_path = filesystem::path(car_path).parent_path().parent_path() / "packaging.xml";
             pugi::xml_document catalogue;
-            for (int level = 0; level < 8; ++level)
-            {
-                if (catalogue.load_file((directory + "/data/cars/packaging.xml").c_str())) break;
-                const string parent = spartan::FileSystem::GetParentDirectory(directory);
-                if (parent == directory) break;
-                directory = parent;
-            }
+            catalogue.load_file(catalogue_path.c_str());
             const string file = spartan::FileSystem::GetFileNameFromFilePath(car_path);
             for (auto node : catalogue.child("vehicle_packaging").children("car"))
                 if (file == node.attribute("file").as_string()) { load_packaging(node, preset); return; }
@@ -1190,6 +1184,9 @@ namespace car
 
         // register for the hud preset selector
         stored.performance.name = stored.name.c_str();
+        if (root.attribute("traffic_only").as_bool(false))
+            return &stored;
+
         auto registered = find_if(preset_registry.begin(), preset_registry.end(), [&path](const preset_entry& entry)
         {
             return entry.definition && entry.definition->file_path == path;

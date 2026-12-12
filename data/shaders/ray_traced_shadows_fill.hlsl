@@ -16,22 +16,13 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ================
 #include "common.hlsl"
 #include "rt_visibility.hlsl"
+#include "ray_traced_shadows_sampling.hlsl"
 //===========================
 
 static const float fill_depth_edge       = 0.05f;   // relative depth spread of the four neighbours that counts as an edge
 static const float fill_normal_power     = 8.0f;    // sharpness of the normal weight
 static const float fill_weight_epsilon   = 1e-4f;
-static const float fill_sun_radius       = 0.00465f;
 static const float fill_shadow_ray_max   = 200.0f;
-
-float3 fill_sample_sun_direction(float3 light_dir, float2 disk_sample, float penumbra_angle)
-{
-    float3 up        = abs(light_dir.y) < 0.999f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-    float3 tangent   = normalize(cross(up, light_dir));
-    float3 bitangent = cross(light_dir, tangent);
-    float2 offset    = disk_sample * penumbra_angle;
-    return normalize(light_dir + tangent * offset.x + bitangent * offset.y);
-}
 
 float2 fill_trace_fast_opaque_shadow(float3 origin, float3 direction, float t_max)
 {
@@ -82,9 +73,8 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
         offset_normal = -offset_normal;
     }
 
-    // Matches ray_traced_shadows.hlsl R2 blue-noise sequence so penumbra pixels match traced pixels identically
     const uint sun_samples = 2u;
-    float2 bn              = noise_blue2(float2(pixel), false);
+    float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir);
     float  sample_off      = max(base_offset, rt_lod_shadow_offset(camera_distance));
 
     float3 transmission = 0.0f;
@@ -92,11 +82,7 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
     bool   blocked      = false;
     [unroll] for (uint i = 0; i < sun_samples; ++i)
     {
-        float  sample_idx = float(buffer_frame.frame * sun_samples + i);
-        float  r          = sqrt(frac(bn.x + sample_idx * 0.7548776662f));
-        float  theta      = frac(bn.y + sample_idx * 0.5698402910f) * PI2;
-        float2 disk       = float2(cos(theta), sin(theta)) * r;
-        float3 sample_dir = fill_sample_sun_direction(light_dir, disk, fill_sun_radius);
+        float3 sample_dir = normalize(light_dir + (i == 0u ? disk_offset : -disk_offset));
         float normal_sign = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
         float3 origin     = pos_ws + offset_normal * (sample_off * normal_sign);
 

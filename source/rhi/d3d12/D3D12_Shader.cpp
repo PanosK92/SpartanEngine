@@ -119,7 +119,12 @@ namespace spartan
                 m_input_layout->Create(m_vertex_type);
             }
 
+            // Includes can change without changing the compiled program. Key PSOs by
+            // the actual DXIL, stage and input layout, including on disk cache hits.
             m_object_size = shader_buffer->GetBufferSize();
+            m_hash = std::hash<std::string_view>{}(std::string_view(static_cast<const char*>(bytecode_ptr), m_object_size));
+            m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(m_shader_type));
+            m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(m_vertex_type));
 
             // keep the blob alive, the deletion queue releases it via release_bytecode_blob on destroy
             d3d12_shader::register_bytecode_blob(bytecode_ptr, shader_buffer);

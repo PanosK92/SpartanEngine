@@ -60,7 +60,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // guides without modifying them.
     if (!is_local)
     {
-        float3 normal_ws = get_normal(uv);
+        // Filter visibility along the receiver plane, independent of normal map detail.
+        float3 normal_ws = get_geometric_normal(uv);
+        if (dot(normal_ws, normal_ws) == 0.0f)
+        {
+            normal_ws = get_normal(uv);
+        }
+
         float4 velocity  = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
         float2 mv        = velocity.xy * float2(-0.5f, 0.5f);
         // NRD reconstructs previous view depth as view_z + mv.z; supply true object depth motion so moving cars keep SIGMA history

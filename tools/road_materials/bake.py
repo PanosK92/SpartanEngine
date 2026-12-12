@@ -89,7 +89,7 @@ def bake(ctx, source, output, paint):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("binaries/project/materials/island_roads"))
-    parser.add_argument("--output", type=Path, default=Path("data/textures/island_roads"))
+    parser.add_argument("--output", type=Path, default=Path("binaries/project/game_resources/textures/island_roads"))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     context = moderngl.create_standalone_context(require=430)

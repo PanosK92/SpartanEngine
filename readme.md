@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/PanosK92/SpartanEngine/master/data/textures/banner.bmp" alt="Spartan Engine" width="100%"/>
 </p>
 
-<h3 align="center">AAA-scale worlds, open source.</h3>
+<h3 align="center">AAA-scale worlds, full source access.</h3>
 <p align="center"><i>Started before AI and developed alongside me while in the game industry.</i></p>
 
 <p align="center">

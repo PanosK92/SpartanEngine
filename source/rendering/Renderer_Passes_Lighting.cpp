@@ -378,7 +378,7 @@ namespace spartan
         RHI_Texture* tex_shadows       = GetRenderTarget(Renderer_RenderTarget::ray_traced_shadows);
         RHI_Texture* tex_shadows_local = GetRenderTarget(Renderer_RenderTarget::ray_traced_shadows_local);
 
-        if (tex_shadows && (tex_shadows->GetWidth() < min_rt_dimension || tex_shadows->GetHeight() < min_rt_dimension))
+        if (!tex_shadows || tex_shadows->GetWidth() < min_rt_dimension || tex_shadows->GetHeight() < min_rt_dimension)
         {
             return;
         }
@@ -386,10 +386,7 @@ namespace spartan
         // the mask is traced from the left eye only, in stereo the light pass traces each eye inline instead
         if (IsStereoView())
         {
-            if (tex_shadows)
-            {
-                RHI_CommandList::ClearTexture(tex_shadows, Color::standard_white);
-            }
+            RHI_CommandList::ClearTexture(tex_shadows, Color::standard_white);
             m_pass_state.cleared_rt_shadows = false;
             return;
         }
@@ -426,6 +423,17 @@ namespace spartan
         if (!shader_rgen->IsCompiled() || !shader_miss->IsCompiled() || !shader_hit->IsCompiled())
         {
             return;
+        }
+
+        // Keep the last resolved mask available for reprojection while tracing
+        // into the other texture. Both have the same dimensions and format.
+        auto& targets = GetRenderTargets();
+        auto& history = targets[static_cast<uint32_t>(Renderer_RenderTarget::sun_shadow_history)];
+        if (history && m_pass_state.sun_history_id == tex_shadows->GetObjectId())
+        {
+            auto& current = targets[static_cast<uint32_t>(Renderer_RenderTarget::ray_traced_shadows)];
+            swap(current, history);
+            tex_shadows = current.get();
         }
 
         // the trace and its spatiotemporal denoiser are wrapped in one timeblock so they show up
@@ -524,10 +532,11 @@ namespace spartan
         RHI_Texture* tex_view_z        = GetRenderTarget(Renderer_RenderTarget::nrd_screen_viewz);
         RHI_Texture* tex_in            = GetRenderTarget(Renderer_RenderTarget::nrd_in_penumbra);
         RHI_Texture* tex_out           = GetRenderTarget(Renderer_RenderTarget::nrd_out_shadow);
+        RHI_Texture* sun_history       = GetRenderTarget(Renderer_RenderTarget::sun_shadow_history);
         // sigma's translucency input borrows the reflections denoiser's input, both live within their own pass, the
         // shadows run on compute b and the graphics queue waits for it before the reflections denoise starts
         RHI_Texture* tex_translucency  = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
-        if (!tex_shadows || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out || !tex_translucency)
+        if (!sun_history || !tex_shadows || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out || !tex_translucency)
         {
             return;
         }
@@ -577,10 +586,17 @@ namespace spartan
             }
 
             {
+                // A zero depth rejects every history sample after a cut, resize or skipped resolve.
+                if (!is_local && (m_pass_state.sun_history_frame + 1 != GetFrameNumber() || m_pass_state.sun_history_id != sun_history->GetObjectId()))
+                {
+                    RHI_CommandList::ClearTexture(sun_history, Color::standard_transparent);
+                }
+
                 RenderPass pass(is_local ? "nrd_unpack_shadows_local" : "nrd_unpack_shadows", shader_unpack, false);
                 pass.CommonTextures();
                 pass.Set(pass_nrd_shadows::local_slice, slice);
                 pass.Set(pass_nrd_shadows::is_local, is_local);
+                pass.Bind(Renderer_BindingsSrv::tex2, sun_history);
                 pass.Bind(Renderer_BindingsSrv::tex, output);
                 pass.Bind(Renderer_BindingsUav::tex, tex_shadows);
                 if (tex_shadows_local)
@@ -588,6 +604,11 @@ namespace spartan
                     pass.Bind(Renderer_BindingsUav::rt_shadows_local, tex_shadows_local);
                 }
                 pass.Dispatch(tex_shadows, GetResolutionScale());
+                if (!is_local && pass.Ready())
+                {
+                    m_pass_state.sun_history_frame = GetFrameNumber();
+                    m_pass_state.sun_history_id    = tex_shadows->GetObjectId();
+                }
             }
             return true;
         };

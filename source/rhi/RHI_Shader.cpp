@@ -92,6 +92,19 @@ namespace spartan
         // load
         LoadFromDrive(file_path);
 
+        // Source identity is the fallback for backends without compiled bytecode.
+        // Loading editor text alone must never change a live module's key.
+        {
+            hash<string> hasher;
+            m_hash = 0;
+            m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(m_preprocessed_source)));
+            for (const auto& it : m_defines)
+            {
+                m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(it.first)));
+                m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(it.second)));
+            }
+        }
+
         // compile
         m_compilation_state = RHI_ShaderCompilationState::Compiling;
         m_allow_fast_pass   = allow_fast_pass;
@@ -164,7 +177,9 @@ namespace spartan
             return;
         }
 
-        const bool allow_fast_pass = async && !Engine::HasArgument("--bake-shaders") && !Engine::IsStartupSmokeTest();
+        // A preview RT library would trigger another expensive state object build.
+        const bool ray_library = shader_type == RHI_Shader_Type::RayGeneration || shader_type == RHI_Shader_Type::RayMiss || shader_type == RHI_Shader_Type::RayHit;
+        const bool allow_fast_pass = async && !ray_library && !Engine::HasArgument("--bake-shaders") && !Engine::IsStartupSmokeTest();
 
         // a live shader must never be seen half compiled: clearing its reflection or changing its hash
         // mid frame caches pipelines built from the old module under the new hash, which then never rebuild
@@ -177,9 +192,10 @@ namespace spartan
 
             shared_ptr<RHI_Shader> staged = make_shared<RHI_Shader>();
             staged->m_defines = m_defines;
-            auto reload = [this, staged, shader_type, file_path, vertex_type, allow_fast_pass]()
+            auto reload = [this, staged, shader_type, file_path, vertex_type]()
             {
-                staged->CompileSync(shader_type, file_path, vertex_type, allow_fast_pass);
+                // The current pipeline remains usable. Publish only the final module.
+                staged->CompileSync(shader_type, file_path, vertex_type, false);
                 m_reload       = staged;
                 m_reload_ready = true;
             };
@@ -260,12 +276,6 @@ namespace spartan
         }
 
         m_reloading = false;
-
-        // if a hot-reload applied a fast pass 1 preview, queue the optimized pass 2 in the background
-        if (!m_reload_failed && m_is_fast_pass)
-        {
-            QueueOptimizationPass();
-        }
     }
 
     void RHI_Shader::PreprocessIncludeDirectives(const string& file_path, set<string>& processed_files)
@@ -377,18 +387,6 @@ namespace spartan
         // construct the source by recursively processing all include directives, starting from the actual file path.
         set<string> processed_files;
         PreprocessIncludeDirectives(file_path, processed_files);
-
-        // update hash
-        {
-            hash<string> hasher;
-            m_hash = 0;
-            m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(m_preprocessed_source)));
-            for (const auto& it : m_defines)
-            {
-                m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(it.first)));
-                m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(it.second)));
-            }
-        }
 
         // reverse the vectors so they have the main shader before the subsequent include directives.
         // this also helps with the editor's shader editor where you are interested more in the first source.

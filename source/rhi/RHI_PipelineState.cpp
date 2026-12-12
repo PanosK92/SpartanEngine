@@ -219,13 +219,13 @@ namespace spartan
         }
         auto compile_fn = [this, descriptor_set_layout]()
         {
-            SP_LOG_INFO("Compiling PSO '%s'", m_state.name);
+            SP_LOG_INFO("Preparing PSO '%s'", m_state.name);
             const Stopwatch compile_timer;
             try
             {
                 Create(m_state, descriptor_set_layout);
                 if (m_rhi_resource)
-                    SP_LOG_INFO("Compiled PSO '%s' in %.2f ms", m_state.name, compile_timer.GetElapsedTimeMs());
+                    SP_LOG_INFO("Prepared PSO '%s' in %.2f ms", m_state.name, compile_timer.GetElapsedTimeMs());
             }
             catch (const std::exception& error)
             {

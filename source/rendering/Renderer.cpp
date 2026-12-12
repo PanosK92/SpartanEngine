@@ -432,20 +432,32 @@ namespace spartan
                     return submitted_this_frame < max_per_frame && RHI_Compiler::Pipelines().GetPendingCount() < max_queued_pipelines;
                 };
 
-                // when no world is loaded yet, skip temporary pass-1 (-Od) PSOs so we go straight to
-                // final optimized PSOs as soon as pass-2 finishes (cached clean shaders prewarm immediately)
+                // Prewarm final modules only. An active pass can still request its
+                // preview on demand while optimized shaders compile.
                 const auto& shaders     = Renderer::GetShaders();
                 const auto& rts         = Renderer::GetRenderTargets();
+
+                // Defer the inactive lighting paths until requested. They still
+                // use the normal on-demand pipeline lookup on the first active frame.
+                const bool prewarm_restir = cvar_restir_pt.GetValueAs<bool>();
+                const bool prewarm_gi     = cvar_ray_traced_gi.GetValueAs<bool>() && !prewarm_restir;
 
                 // 1. compute PSOs (100% deterministic from each compute shader)
                 for (size_t i = 0; i < shaders.size() && can_submit(); ++i)
                 {
+                    const auto slot = static_cast<Renderer_Shader>(i);
+                    if ((!prewarm_restir && slot >= Renderer_Shader::restir_pt_temporal_c && slot <= Renderer_Shader::restir_pt_repair_c) ||
+                        (!prewarm_gi && slot >= Renderer_Shader::rt_gi_probe_place_c && slot <= Renderer_Shader::rt_gi_denoise_c))
+                    {
+                        continue;
+                    }
+
                     RHI_Shader* shader = shaders[i].get();
                     if (!shader || shader->GetShaderStage() != RHI_Shader_Type::Compute || !shader->IsCompiled() || !shader->GetRhiResource())
                     {
                         continue;
                     }
-                    if (!world_loaded && shader->IsFastPass())
+                    if (shader->IsFastPass())
                     {
                         continue;
                     }
@@ -474,6 +486,11 @@ namespace spartan
                     for (size_t i = 0; i < sizeof(rt_recipes) / sizeof(rt_recipes[0]) && can_submit(); ++i)
                     {
                         const RtRecipe& rt = rt_recipes[i];
+                        if (!prewarm_restir && rt.raygen == Renderer_Shader::restir_pt_ray_generation_r)
+                        {
+                            continue;
+                        }
+
                         RHI_Shader* raygen = shaders[static_cast<size_t>(rt.raygen)].get();
                         RHI_Shader* miss   = shaders[static_cast<size_t>(rt.miss)].get();
                         RHI_Shader* hit    = shaders[static_cast<size_t>(rt.hit)].get();
@@ -485,7 +502,7 @@ namespace spartan
                         {
                             continue;
                         }
-                        if (!world_loaded && (raygen->IsFastPass() || miss->IsFastPass() || hit->IsFastPass()))
+                        if (raygen->IsFastPass() || miss->IsFastPass() || hit->IsFastPass())
                         {
                             continue;
                         }
@@ -551,7 +568,7 @@ namespace spartan
                             ready = false;
                             break;
                         }
-                        if (!world_loaded && shader->IsFastPass())
+                        if (shader->IsFastPass())
                         {
                             ready = false;
                             break;
@@ -9417,15 +9434,38 @@ namespace spartan
         }
         const bool apply_restir_reload = restir_reload_pending && !restir_reload_waiting && !restir_reload_failed;
 
-        // Hot reloaded shaders swap before this frame builds any pipelines.
-        for (const auto& shader : GetShaders())
+        // The stages of each RT library compile on independent workers. Avoid
+        // creating intermediate state objects from a mix of old and new stages.
+        const auto& shaders = GetShaders();
+        array<bool, static_cast<size_t>(Renderer_Shader::max)> defer_reload = {};
+        for (const auto& recipe : pso_prewarm::rt_recipes)
         {
-            if (shader && (!is_restir_shader(shader) || apply_restir_reload))
+            const size_t slots[] = { static_cast<size_t>(recipe.raygen), static_cast<size_t>(recipe.miss), static_cast<size_t>(recipe.hit) };
+            for (size_t slot : slots)
             {
-                shader->ApplyReload();
+                const auto& stage = shaders[slot];
+                if (stage && stage->IsReloading() && !stage->IsReloadReady())
+                {
+                    for (size_t member : slots)
+                        defer_reload[member] = true;
+                    break;
+                }
             }
         }
-        if (apply_restir_reload)
+
+        // Hot reloaded shaders swap before this frame builds any pipelines.
+        bool restir_changed = false;
+        for (size_t i = 0; i < shaders.size(); ++i)
+        {
+            const auto& shader = shaders[i];
+            if (shader && !defer_reload[i] && shader->IsReloadReady() && (!is_restir_shader(shader) || apply_restir_reload))
+            {
+                const uint64_t previous_hash = shader->GetHash();
+                shader->ApplyReload();
+                restir_changed |= is_restir_shader(shader) && previous_hash != shader->GetHash();
+            }
+        }
+        if (restir_changed)
         {
             m_pass_state.restir.reservoirs_initialized = false;
             m_pass_state.restir.history_invalid = true;

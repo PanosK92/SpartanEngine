@@ -849,7 +849,17 @@ bool TreeCreator::SaveSpecies(const string& json, string& path, string& error)
         return false;
     }
 
-    const string directory = trees::species_directory() + "/" + sanitize(recipe.region) + "/";
+    // Keep edits to project species alongside the original instead of copying them into engine data.
+    string root = trees::species_directory();
+    for (const auto& existing : m_species)
+    {
+        if (existing.id == recipe.id && !existing.file_path.empty())
+        {
+            root = FileSystem::GetParentDirectory(FileSystem::GetParentDirectory(existing.file_path));
+            break;
+        }
+    }
+    const string directory = root + "/" + sanitize(recipe.region) + "/";
     FileSystem::CreateDirectory_(directory);
     path = directory + recipe.id + ".json";
     ofstream file(path, ios::binary | ios::trunc);

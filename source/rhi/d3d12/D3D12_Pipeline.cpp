@@ -167,7 +167,7 @@ namespace spartan
         void* resource = nullptr;
         const bool allow_library   = !is_fast_pass_pso(state);
         ID3D12PipelineLibrary* lib = allow_library ? static_cast<ID3D12PipelineLibrary*>(RHI_Device::GetPipelineCache()) : nullptr;
-        if (lib && d3d12_pipeline_library::can_load())
+        if (lib && d3d12_pipeline_library::can_load(state.GetHash()))
         {
             std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
             HRESULT hr_load = lib->LoadComputePipeline(pso_name, &desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)));
@@ -178,6 +178,7 @@ namespace spartan
             }
         }
 
+        SP_LOG_INFO("Compiling PSO '%s'", state.name);
         HRESULT hr = RHI_Context::device->CreateComputePipelineState(&desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)));
         if (FAILED(hr))
         {
@@ -186,7 +187,10 @@ namespace spartan
         else if (lib && resource)
         {
             std::unique_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
-            lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource));
+            if (SUCCEEDED(lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource))))
+            {
+                d3d12_pipeline_library::record_store(state.GetHash());
+            }
         }
         pipeline->SetRhiResource(resource);
     }
@@ -418,7 +422,7 @@ namespace spartan
             stream_desc.pPipelineStateSubobjectStream    = &stream;
 
             Microsoft::WRL::ComPtr<ID3D12PipelineLibrary1> lib1;
-            if (lib && SUCCEEDED(lib->QueryInterface(IID_PPV_ARGS(&lib1))) && d3d12_pipeline_library::can_load())
+            if (lib && SUCCEEDED(lib->QueryInterface(IID_PPV_ARGS(&lib1))) && d3d12_pipeline_library::can_load(state.GetHash()))
             {
                 std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
                 if (SUCCEEDED(lib1->LoadPipeline(pso_name, &stream_desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)))))
@@ -428,6 +432,7 @@ namespace spartan
                 }
             }
 
+            SP_LOG_INFO("Compiling PSO '%s'", state.name);
             HRESULT hr = RHI_Context::device->CreatePipelineState(&stream_desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)));
             if (FAILED(hr))
             {
@@ -436,7 +441,10 @@ namespace spartan
             else if (lib && resource)
             {
                 std::unique_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
-                lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource));
+                if (SUCCEEDED(lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource))))
+                {
+                    d3d12_pipeline_library::record_store(state.GetHash());
+                }
             }
             pipeline->SetRhiResource(resource);
             return;
@@ -476,7 +484,7 @@ namespace spartan
             stream_desc.pPipelineStateSubobjectStream    = &stream;
 
             Microsoft::WRL::ComPtr<ID3D12PipelineLibrary1> lib1;
-            if (lib && SUCCEEDED(lib->QueryInterface(IID_PPV_ARGS(&lib1))) && d3d12_pipeline_library::can_load())
+            if (lib && SUCCEEDED(lib->QueryInterface(IID_PPV_ARGS(&lib1))) && d3d12_pipeline_library::can_load(state.GetHash()))
             {
                 std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
                 if (SUCCEEDED(lib1->LoadPipeline(pso_name, &stream_desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)))))
@@ -486,6 +494,7 @@ namespace spartan
                 }
             }
 
+            SP_LOG_INFO("Compiling PSO '%s'", state.name);
             HRESULT hr = RHI_Context::device->CreatePipelineState(&stream_desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)));
             if (FAILED(hr))
             {
@@ -494,7 +503,10 @@ namespace spartan
             else if (lib && resource)
             {
                 std::unique_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
-                lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource));
+                if (SUCCEEDED(lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource))))
+                {
+                    d3d12_pipeline_library::record_store(state.GetHash());
+                }
             }
             pipeline->SetRhiResource(resource);
             return;
@@ -505,7 +517,7 @@ namespace spartan
             SP_LOG_ERROR("Multiview pipeline '%s' requires view instancing, which this device does not support", state.name ? state.name : "?");
         }
 
-        if (lib && d3d12_pipeline_library::can_load())
+        if (lib && d3d12_pipeline_library::can_load(state.GetHash()))
         {
             std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
             HRESULT hr_load = lib->LoadGraphicsPipeline(pso_name, &desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)));
@@ -516,6 +528,7 @@ namespace spartan
             }
         }
 
+        SP_LOG_INFO("Compiling PSO '%s'", state.name);
         HRESULT hr = RHI_Context::device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(reinterpret_cast<ID3D12PipelineState**>(&resource)));
         if (FAILED(hr))
         {
@@ -524,7 +537,10 @@ namespace spartan
         else if (lib && resource)
         {
             std::unique_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
-            lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource));
+            if (SUCCEEDED(lib->StorePipeline(pso_name, static_cast<ID3D12PipelineState*>(resource))))
+            {
+                d3d12_pipeline_library::record_store(state.GetHash());
+            }
         }
         pipeline->SetRhiResource(resource);
     }
@@ -884,6 +900,7 @@ namespace spartan
         state_object_desc.pSubobjects   = subobjects;
 
         ID3D12StateObject* state_object = nullptr;
+        SP_LOG_INFO("Compiling PSO '%s'", state.name);
         HRESULT hr = RHI_Context::device->CreateStateObject(&state_object_desc, IID_PPV_ARGS(&state_object));
         if (FAILED(hr))
         {

@@ -42,6 +42,44 @@ namespace spartan
 
         constexpr float steering_samples[] = { -1.0f, -0.72f, -0.48f, -0.3f, -0.18f, -0.08f, 0.0f, 0.08f, 0.18f, 0.3f, 0.48f, 0.72f, 1.0f };
 
+        enum class Model { Sedan, Hatchback, Van, Taxi };
+        constexpr const char* fleet[] =
+        {
+            "project/game_resources/cars/traffic/sedan.car",
+            "project/game_resources/cars/traffic/hatchback.car",
+            "project/game_resources/cars/traffic/van.car",
+            "project/game_resources/cars/traffic/taxi.car"
+        };
+
+        void select_traffic_car(Car::Config& config, uint32_t index)
+        {
+            // Stable across recycling, independent of the random stream used for routing.
+            constexpr Model mix[] = { Model::Taxi, Model::Sedan, Model::Van, Model::Hatchback,
+                                      Model::Sedan, Model::Hatchback, Model::Sedan, Model::Hatchback };
+            static const Color paints[] =
+            {
+                { 0.76f, 0.78f, 0.79f, 1.0f }, // white
+                { 0.13f, 0.16f, 0.19f, 1.0f }, // graphite
+                { 0.47f, 0.50f, 0.53f, 1.0f }, // silver
+                { 0.025f, 0.085f, 0.19f, 1.0f }, // blue
+                { 0.28f, 0.021f, 0.032f, 1.0f }, // burgundy
+                { 0.029f, 0.135f, 0.105f, 1.0f }, // green
+                { 0.55f, 0.45f, 0.32f, 1.0f }, // champagne
+                { 0.019f, 0.022f, 0.026f, 1.0f } // black
+            };
+            const Model model = mix[index % size(mix)];
+            config.car_file = fleet[static_cast<size_t>(model)];
+            if (model == Model::Taxi)
+            {
+                config.paint_color = Color(1.0f, 0.58f, 0.008f, 1.0f);
+                return;
+            }
+
+            const size_t paint = (index + 3 * (index / size(mix))) % size(paints);
+            config.paint_color = paints[paint];
+            config.paint_preset = paint == 0 ? MaterialPaintPreset::GlossSolid : MaterialPaintPreset::Metallic;
+        }
+
         Physics* find_physics(Entity* entity)
         {
             for (Entity* current = entity; current; current = current->GetParent())
@@ -366,7 +404,7 @@ namespace spartan
         }
 
         m_car_path = car_file;
-        if (!World::GetFilePath().empty())
+        if (!car_file.empty() && !World::GetFilePath().empty())
         {
             const string relative_path = FileSystem::GetDirectoryFromFilePath(World::GetFilePath()) + car_file;
             if (FileSystem::Exists(relative_path))
@@ -392,26 +430,30 @@ namespace spartan
         ThreadPool::AddTask([state, car_path]()
         {
             World::EntityBatch entity_batch;
-            bool succeeded = false;
-            if (!state->cancelled.load(std::memory_order_acquire))
+            auto preload = [&](const string& path)
             {
-                const car::car_definition* definition = car::load_car_file(car_path);
-                if (definition)
-                {
-                    car::load_car_directory(FileSystem::GetDirectoryFromFilePath(car_path));
+                if (state->cancelled.load(std::memory_order_acquire))
+                    return false;
 
-                    uint32_t mesh_flags = Mesh::GetDefaultFlags();
-                    mesh_flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
-                    // Retain authored LOD 0, but let distant traffic use generated LODs.
+                const car::car_definition* definition = car::load_car_file(path);
+                if (!definition)
+                    return false;
 
-                    const bool body_loaded =
-                        definition->body_model.empty() ||
-                        ResourceCache::Load<Mesh>(definition->body_model, mesh_flags) != nullptr;
-                    const bool wheel_loaded =
-                        definition->wheel_model.empty() ||
-                        ResourceCache::Load<Mesh>(definition->wheel_model, mesh_flags) != nullptr;
-                    succeeded = body_loaded && wheel_loaded;
-                }
+                car::load_car_directory(FileSystem::GetDirectoryFromFilePath(path));
+                const uint32_t flags = Mesh::GetDefaultFlags() & ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
+                return (definition->body_model.empty() || ResourceCache::Load<Mesh>(definition->body_model, flags)) &&
+                       (definition->wheel_model.empty() || ResourceCache::Load<Mesh>(definition->wheel_model, flags));
+            };
+
+            bool succeeded = true;
+            if (car_path.empty())
+            {
+                for (const char* path : fleet)
+                    succeeded &= preload(path);
+            }
+            else
+            {
+                succeeded = preload(car_path);
             }
 
             entity_batch.Commit();
@@ -429,7 +471,7 @@ namespace spartan
 
         if (!m_preload_state->succeeded.load(std::memory_order_acquire))
         {
-            SP_LOG_ERROR("Traffic failed to preload car: %s", m_car_path.c_str());
+            SP_LOG_ERROR("Traffic failed to preload %s", m_car_path.empty() ? "the built-in fleet" : m_car_path.c_str());
             m_preload_state.reset();
             return;
         }
@@ -461,10 +503,12 @@ namespace spartan
         config.car_file = m_car_path;
         config.drivable = true;
         config.vehicle_sim_mode = VehicleSimMode::Cheap;
-        // Match the garage prefab's finish, including its surface presets and subtle body normals.
         config.customize_materials = true;
         config.paint_preset = MaterialPaintPreset::GlossSolid;
         config.paint_color = Color(0.42f, 0.012f, 0.008f, 1.0f);
+
+        if (m_car_path.empty())
+            select_traffic_car(config, index);
 
         Car* car = Car::Create(config);
         if (!car)

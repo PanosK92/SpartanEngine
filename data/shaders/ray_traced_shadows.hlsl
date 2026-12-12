@@ -8,9 +8,8 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ===============
 #include "common.hlsl"
 #include "rt_visibility.hlsl"
+#include "ray_traced_shadows_sampling.hlsl"
 //==========================
-
-static const float SUN_ANGULAR_RADIUS = 0.00465f;
 
 // blockers beyond this distance are treated as non occluding, prunes traversal through the far tlas
 static const float SHADOW_RAY_MAX_DISTANCE = 200.0f;
@@ -20,22 +19,6 @@ struct [raypayload] ShadowPayload
     float hit_distance : read(caller) : write(caller, closesthit, miss);
     float shadow_alpha : read(caller) : write(caller, closesthit, miss); // how much light is blocked (0 = transparent, 1 = opaque)
 };
-
-void create_orthonormal_basis(float3 n, out float3 tangent, out float3 bitangent)
-{
-    float3 up = abs(n.y) < 0.999f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-    tangent   = normalize(cross(up, n));
-    bitangent = cross(n, tangent);
-}
-
-float3 sample_sun_direction(float3 light_dir, float2 disk_sample, float penumbra_angle)
-{
-    float3 tangent, bitangent;
-    create_orthonormal_basis(light_dir, tangent, bitangent);
-    
-    float2 offset = disk_sample * penumbra_angle;
-    return normalize(light_dir + tangent * offset.x + bitangent * offset.y);
-}
 
 // inline query so alpha tested foliage resolves its cutouts, the hit group below stays for the pipeline
 float2 trace_opaque_shadow(float3 origin, float3 direction, float t_max)
@@ -258,8 +241,6 @@ void ray_gen()
         offset_normal = -offset_normal;
     }
 
-    // Full-rate tracing samples both sides of the solar disk. In checkerboard
-    // mode neighboring traced pixels share the pair and SIGMA filters their signals.
     {
         // slot 0 holds a local light when the world has no sun, and a sun that is off, dark or shadowless is never
         // shadowed by the lighting pass, the denoise makes the same call from the same entry
@@ -281,14 +262,10 @@ void ray_gen()
             float blocker = SHADOW_RAY_MAX_DISTANCE;
             bool blocked = false;
             const uint sun_samples = 2u;
-            float2 bn              = noise_blue2(float2(pixel), false);
+            float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir);
             [unroll] for (uint i = 0; i < sun_samples; ++i)
             {
-                float  sample_idx  = float(buffer_frame.frame * sun_samples + i);
-                float  r           = sqrt(frac(bn.x + sample_idx * 0.7548776662f));
-                float  theta       = frac(bn.y + sample_idx * 0.5698402910f) * PI2;
-                float2 disk        = float2(cos(theta), sin(theta)) * r;
-                float3 sample_dir  = sample_sun_direction(light_dir, disk, SUN_ANGULAR_RADIUS);
+                float3 sample_dir  = normalize(light_dir + (i == 0u ? disk_offset : -disk_offset));
                 float normal_sign  = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
                 float sample_offset = max(base_offset, rt_lod_shadow_offset(camera_distance));
                 float3 origin      = pos_ws + offset_normal * (sample_offset * normal_sign);

@@ -158,14 +158,14 @@ Cars are `.car` XML files, loaded by `car::load_car_file` in [`CarPresets.cpp`](
 - `body`: the model, scale, orientation and parts to hide.
 - `wheels`: wheel meshes and materials.
 - Tuning sections for the engine, gearbox, differentials, suspension, tires, brakes, aerodynamics and mass.
-- `packaging`: powertrain layout. When missing, [`data/cars/packaging.xml`](../data/cars/packaging.xml) supplies estimates per car file.
+- `packaging`: powertrain layout. When missing, `binaries/project/game_resources/cars/packaging.xml` supplies estimates per car file.
 
 The drivable car, with its paint, lights, exhaust and tire effects, is wrapped in a prefab that lives in the car's own folder next to its `.car` preset and model, `project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.prefab`. Every car in the bundled worlds is an instance of it with per-scene overrides.
 
 To add a car:
 
 1. Write `project/game_resources/cars/<car>/<car>.car` with its tuning, and put its body model in the same folder.
-2. Add a `packaging` section, or an entry in `data/cars/packaging.xml`.
+2. Add a `packaging` section, or an entry in `binaries/project/game_resources/cars/packaging.xml`.
 3. Make a prefab for it (copy the existing one), or reference the `.car` from `RaceDriver`, `RouteDriver` or `Traffic`.
 4. Validate it through the MCP bridge with `vehicle_validate` and `vehicle_dyno`, then drive it.
 

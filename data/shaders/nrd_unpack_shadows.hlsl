@@ -15,6 +15,98 @@ Commercial use requires written permission and negotiated payment terms.
 // pass_f3_value.z = 0 sun, 1 local light
 // tex     = out_shadow_translucency
 // tex_uav = ray_traced_shadows
+// tex2    = previous resolved sun mask, linear depth in g
+
+float3 sigma_visibility(uint2 pixel)
+{
+    // x is opaque visibility, yzw carries transmission through glass.
+    float4 shadow = saturate(SIGMA_BackEnd_UnpackShadow(tex[pixel]));
+    return lerp(shadow.yzw, 1.0f, shadow.x);
+}
+
+// Smooth residual sampling noise only inside solar penumbras. Keep contacts
+// and silhouettes sharp by rejecting other receivers and large visibility jumps.
+float3 filter_sun_visibility(uint2 pixel, uint2 extent, float2 resolution, float depth, float3 center)
+{
+    float2 uv         = (float2(pixel) + 0.5f) / resolution;
+    float3 normal     = get_geometric_normal(uv);
+    float view_z      = linearize_depth(depth);
+    float depth_scale = 50.0f / view_z; // reject a 2% depth jump
+    float3 sum        = center * 4.0f;
+    float weight_sum  = 4.0f;
+    [unroll]
+    for (int y = -1; y <= 1; y++)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; x++)
+        {
+            if (x == 0 && y == 0)
+            {
+                continue;
+            }
+
+            uint2 tap     = uint2(clamp(int2(pixel) + int2(x, y), 0, int2(extent) - 1));
+            float2 tap_uv = (float2(tap) + 0.5f) / resolution;
+            float z       = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), tap_uv, 0).r;
+            float3 value  = sigma_visibility(tap);
+            float3 delta  = value - center;
+            float weight  = (x == 0 || y == 0) ? 2.0f : 1.0f;
+            weight *= saturate(10.0f * dot(normal, get_geometric_normal(tap_uv)) - 9.0f);
+            weight *= saturate(1.0f - depth_scale * abs(linearize_depth(z) - view_z));
+            weight *= exp2(-2.0f * dot(delta, delta));
+            sum += value * weight;
+            weight_sum += weight;
+        }
+    }
+    return sum / weight_sum;
+}
+
+// Track the receiver across the unjittered pixel grid. The temporal average
+// already integrates the subpixel jitter, including when the camera is still.
+float3 stabilize_sun(uint2 pixel, float2 uv, uint2 extent, float depth, float3 current)
+{
+    if (buffer_frame.resolution_scale != buffer_frame.resolution_scale_previous)
+        return current;
+
+    float4 velocity = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
+    float2 motion = velocity.xy * float2(-0.5f, 0.5f) * float2(extent);
+    float2 previous = float2(pixel) + motion;
+    if (!all(isfinite(previous)) || any(previous < 0.0f) || any(previous > float2(extent - 1u)))
+        return current;
+
+    // Match the previous depth used by SIGMA, including motion along the view axis.
+    float previous_z = abs(velocity.w);
+    if (!isfinite(previous_z) || previous_z <= 0.0f || previous_z >= FLT_MAX_16U)
+    {
+        float3 position = get_position(depth, render_uv_to_screen_uv(uv));
+        previous_z = abs(mul(float4(position, 1.0f), buffer_frame.view_previous).z);
+    }
+
+    // Reject disocclusions per tap before interpolation so a foreground edge
+    // cannot contaminate the background through a bilinear sample.
+    uint2 base = uint2(previous);
+    float2 f = frac(previous);
+    float3 sum = 0.0f;
+    float weight_sum = 0.0f;
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+        uint2 offset = uint2(i & 1u, i >> 1u);
+        float4 tap = tex2[min(base + offset, extent - 1u)];
+        float2 w = lerp(1.0f - f, f, float2(offset));
+        float weight = abs(tap.g - previous_z) < previous_z * 0.015f ? w.x * w.y : 0.0f;
+        sum += shadow_mask_unpack(tap) * weight;
+        weight_sum += weight;
+    }
+
+    float3 history = sum / max(weight_sum, 1e-5f);
+    // A moving caster can change visibility without moving the receiver.
+    float3 delta = abs(current - history);
+    float change = max(delta.r, max(delta.g, delta.b));
+    float trust = weight_sum * (1.0f - smoothstep(0.12f, 0.42f, change));
+    float retention = lerp(31.0f / 32.0f, 0.90f, smoothstep(0.01f, 0.5f, length(motion)));
+    return lerp(current, history, trust * retention);
+}
 
 [numthreads(8, 8, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
@@ -44,16 +136,22 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    // x is the opaque shadow, 1 where nothing blocks, yzw the colour that reaches the pixels x calls blocked,
-    // zero behind an opaque blocker and the glass colour behind glass, combined the way nrd's own sample does
-    float4 shadow     = saturate(SIGMA_BackEnd_UnpackShadow(tex[thread_id.xy]));
-    float3 visibility = lerp(shadow.yzw, 1.0f, shadow.x);
+    float3 visibility = sigma_visibility(thread_id.xy);
     if (is_local)
     {
         tex_uav_rt_shadows_local[uint3(thread_id.xy, local_slice)] = shadow_mask_pack(visibility, 0.0f);
     }
     else
     {
-        tex_uav[thread_id.xy] = shadow_mask_pack(visibility, 0.0f);
+        float luminance = dot(visibility, srgb_color_space_coefficient);
+        [branch]
+        if (luminance > 0.001f && luminance < 0.999f)
+        {
+            visibility = filter_sun_visibility(thread_id.xy, active_resolution, float2(resolution), depth, visibility);
+        }
+        visibility = stabilize_sun(thread_id.xy, uv, active_resolution, depth, visibility);
+        // Lighting consumes only visibility. Reuse the spent blocker channel
+        // for next frame's receiver depth.
+        tex_uav[thread_id.xy] = shadow_mask_pack(visibility, linearize_depth(depth));
     }
 }

@@ -200,6 +200,8 @@ namespace spartan
             bool cleared_reflections     = false;
             bool cleared_rt_reflections  = false;
             bool cleared_rt_shadows      = false;
+            uint64_t sun_history_frame   = 0;
+            uint64_t sun_history_id      = 0;
             bool cleared_reactivity      = false;
             bool skip_rt_trace           = false;
             // set by the reflections trace, shade and denoise must agree with the layout it wrote
@@ -353,6 +355,7 @@ namespace spartan
 
             void ResetCameraHistory()
             {
+                sun_history_id = 0;
                 ssao_history.Reset();
                 rt_gi_history.Reset();
                 rt_gi_prev_frame_valid = false;
@@ -362,6 +365,7 @@ namespace spartan
 
             void ResetResolutionHistory()
             {
+                sun_history_id = 0;
                 cloud_history.Reset();
                 cloud_environment.environment_dirty = true;
                 ssao_history.Reset();

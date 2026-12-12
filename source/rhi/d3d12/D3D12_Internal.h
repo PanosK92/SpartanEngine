@@ -201,10 +201,11 @@ namespace spartan::d3d12_state
     void RemoveState(ID3D12Resource* resource);
 }
 
-// true when pipeline_cache_d3d12.bin was loaded, skip Load*Pipeline when false to avoid nameless cache spam
+// Only query the driver for names present in the serialized library.
 namespace spartan::d3d12_pipeline_library
 {
-    bool can_load();
+    bool can_load(uint64_t hash);
+    void record_store(uint64_t hash);
 }
 
 // shader bytecode lifetime, the IDxcBlob backing a compiled shader is kept alive in a registry

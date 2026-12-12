@@ -25,7 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <mutex>
 #include <atomic>
 #include <vector>
-#include <fstream>
+#include "../../geometry/GeneratedCache.h"
 //================================
 
 // pix3blob marker encoding constants, hard-coded so we don't need the winpixeventruntime header pack
@@ -311,21 +311,22 @@ namespace spartan
         void destroy_resource(RHI_Resource_Type type, void* resource);
     }
 
-    // pipeline library, load/save pipeline_cache_d3d12.bin to mirror vulkan's vkPipelineCache
+    // D3D12 borrows the serialized bytes for the library lifetime. Keep its
+    // immutable key index separate from additions made by pipeline workers.
     namespace pipeline_library
     {
         ID3D12PipelineLibrary* lib = nullptr;
         std::vector<uint8_t>   cache_bytes;
         std::once_flag         init_flag;
-        bool                   has_disk_cache = false;
-        const char*            cache_path = "cache/pipeline_cache_d3d12_v2.bin";
+        vector<uint64_t>       disk_keys;
+        vector<uint64_t>       new_keys;
+        constexpr uint64_t     cache_version = 3;
+        constexpr const char*  cache_path = "cache/pipeline_cache_d3d12_v3.bin";
 
         void save()
         {
-            if (!lib)
-            {
+            if (!lib || new_keys.empty())
                 return;
-            }
 
             const SIZE_T size = lib->GetSerializedSize();
             if (size == 0)
@@ -339,18 +340,22 @@ namespace spartan
                 return;
             }
 
-            ofstream file(cache_path, ios::binary);
-            if (file.is_open())
-            {
-                file.write(reinterpret_cast<const char*>(blob.data()), static_cast<streamsize>(size));
-            }
+            disk_keys.insert(disk_keys.end(), new_keys.begin(), new_keys.end());
+            sort(disk_keys.begin(), disk_keys.end());
+            generated_cache::Save(cache_path, cache_version, disk_keys, blob);
         }
     }
 
-    bool d3d12_pipeline_library::can_load()
+    bool d3d12_pipeline_library::can_load(uint64_t hash)
     {
-        // disabled, cold-start load spam and stale caches are not worth it, create always stores into the library
-        return false;
+        const auto& keys = pipeline_library::disk_keys;
+        return binary_search(keys.begin(), keys.end(), hash);
+    }
+
+    void d3d12_pipeline_library::record_store(uint64_t hash)
+    {
+        // Called under the pipeline library's exclusive store lock.
+        pipeline_library::new_keys.push_back(hash);
     }
 
     namespace descriptors
@@ -2121,21 +2126,16 @@ namespace spartan
         // create pipeline library from disk cache on first request, empty blob is valid when no cache exists
         std::call_once(pipeline_library::init_flag, []()
         {
-            // seeding from disk while loads are disabled makes every store collide with an existing name
-            if (d3d12_pipeline_library::can_load())
+            // The library has no eviction API. Start fresh periodically rather
+            // than growing without bound as shader edits add new versions.
+            using namespace pipeline_library;
+            constexpr size_t max_cache_bytes = 256ull * 1024 * 1024;
+            error_code ec;
+            if (filesystem::file_size(cache_path, ec) > max_cache_bytes || ec ||
+                !generated_cache::Load(cache_path, cache_version, disk_keys, cache_bytes) || cache_bytes.empty())
             {
-                ifstream file(pipeline_library::cache_path, ios::binary | ios::ate);
-                if (file.is_open())
-                {
-                    const size_t size = static_cast<size_t>(file.tellg());
-                    if (size > 0)
-                    {
-                        pipeline_library::cache_bytes.resize(size);
-                        file.seekg(0, ios::beg);
-                        file.read(reinterpret_cast<char*>(pipeline_library::cache_bytes.data()), static_cast<streamsize>(size));
-                        pipeline_library::has_disk_cache = true;
-                    }
-                }
+                disk_keys.clear();
+                cache_bytes.clear();
             }
 
             const void* initial_data  = pipeline_library::cache_bytes.empty() ? nullptr : pipeline_library::cache_bytes.data();
@@ -2145,7 +2145,7 @@ namespace spartan
             {
                 // stale cache from another driver/device, fall back to an empty library
                 pipeline_library::cache_bytes.clear();
-                pipeline_library::has_disk_cache = false;
+                pipeline_library::disk_keys.clear();
                 hr = RHI_Context::device->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&pipeline_library::lib));
             }
 
@@ -2153,7 +2153,7 @@ namespace spartan
             {
                 // unsupported, drivers without pipeline library support fail this with ERROR_UNSUPPORTED
                 pipeline_library::lib = nullptr;
-                pipeline_library::has_disk_cache = false;
+                pipeline_library::disk_keys.clear();
             }
         });
 

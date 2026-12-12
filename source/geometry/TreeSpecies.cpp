@@ -433,33 +433,23 @@ namespace spartan::trees
     vector<species> load_all_species(string* errors)
     {
         vector<species> result;
-        const string directory = species_directory();
-        error_code ec;
-        if (!filesystem::is_directory(directory, ec))
+        for (const string& directory : { species_directory(), string("project/game_resources/trees/species") })
         {
-            if (errors)
-            {
-                *errors = "species directory not found: " + directory;
-            }
-            return result;
-        }
-
-        for (const filesystem::directory_entry& entry : filesystem::recursive_directory_iterator(directory, ec))
-        {
-            if (!entry.is_regular_file() || entry.path().extension() != ".json")
-            {
+            error_code ec;
+            if (!filesystem::is_directory(directory, ec))
                 continue;
-            }
 
-            species loaded;
-            string error;
-            if (load_species(entry.path().generic_string(), loaded, error))
+            for (const auto& entry : filesystem::recursive_directory_iterator(directory, ec))
             {
-                result.push_back(move(loaded));
-            }
-            else if (errors)
-            {
-                *errors += error + "\n";
+                if (!entry.is_regular_file() || entry.path().extension() != ".json")
+                    continue;
+
+                species loaded;
+                string error;
+                if (load_species(entry.path().generic_string(), loaded, error))
+                    result.push_back(move(loaded));
+                else if (errors)
+                    *errors += error + "\n";
             }
         }
 
