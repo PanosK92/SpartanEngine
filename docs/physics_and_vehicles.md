@@ -177,6 +177,22 @@ Hot brake rotors glow. `Car::TickBrakeGlow` gives each wheel its own copy of the
 
 Engine sound is synthesized procedurally ([`CarEngineSoundSynthesis.cpp`](../source/car/CarEngineSoundSynthesis.cpp)), as is tire squeal. Rain beads on the paint, dirt and scratches accumulate on the body, and the camera lens gets wet ([`CarRain.cpp`](../source/car/CarRain.cpp), [`CarDirt.cpp`](../source/car/CarDirt.cpp), [`CarLens.cpp`](../source/car/CarLens.cpp)). Wet roads feed tire grip.
 
+### Road races
+
+A race meet is a drive-up entry point. Each course under the meet uses ordered anchors on the existing road network. The meet can sit in a parking area away from the grid.
+
+1. Aim the editor camera at a stopping area. Right-click in the world hierarchy and choose **Race Meet**. Adjust the transform to place the entry arch at ground level.
+2. In Properties choose **Add sprint** or **Add circuit**. Rename the course to set its in-game title. Choose **Two laps** for a longer circuit or **Keep civilian traffic** for an open event. The starting grid always clears for launch.
+3. Aim at a road and use **Append point at camera aim**. Start with a straight stretch for the grid. Add points in driving order along the desired branches. Move a point with the transform gizmo or delete it from the hierarchy. The green preview follows the road between points.
+4. Use at least two points for a sprint or three for a circuit. A route needs at least 250 m of connected road. Circuits return to the first point automatically. Leave 40 m from the first point to the start line and 105 m beyond the sprint finish for braking.
+5. Save the world. In play mode, drive slowly under the arch, choose an event with Left/Right or the D-pad and press X. The grid, opponents, gates and bend markers exist only for the event.
+
+| Action | Keyboard | Xbox controller |
+|---|---|---|
+| Enter, recover to the previous gate or return from results | X | X |
+| Abandon and return to the meet | Backspace | D-pad Right |
+| Continue in free roam after finishing | Enter | A |
+
 ### AI
 
 | Component | Behavior |

@@ -630,6 +630,15 @@ namespace spartan
         }
     }
 
+    void AiDriver::RecoverAt(size_t index)
+    {
+        if (!m_car || !m_line || index >= m_line->GetCount())
+            return;
+        PlaceOnLine(index);
+        m_car->PlaceAt(m_line->GetPoint(index).position, Quaternion::FromLookRotation(m_line->DirectionAt(index), Vector3::Up));
+        ++m_stats.resets;
+    }
+
     void AiDriver::PlaceOnLine(size_t index)
     {
         m_index               = index;
@@ -2061,9 +2070,7 @@ namespace spartan
                 BuildPlan();
             }
             plan_here.trouble = true;
-            PlaceOnLine(index);
-            m_car->PlaceAt(m_line->GetPoint(index).position, Quaternion::FromLookRotation(m_line->DirectionAt(index), Vector3::Up));
-            m_stats.resets++;
+            RecoverAt(index);
             return;
         }
 

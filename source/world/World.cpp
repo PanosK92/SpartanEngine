@@ -361,6 +361,9 @@ namespace spartan
         Vector3 collision_position;
         bool collision_had_camera = false;
         bool collision_was_playing = false;
+        bool tracking_controller = false;
+
+        void update_controller_interest(bool playing);
 
         // Only the owner thread touches the grid. Worker notifications contain
         // pointer identities only and are checked against live membership first.
@@ -390,8 +393,9 @@ namespace spartan
             }
             Camera* camera = World::GetCamera();
             const Vector3 position = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
-            const uint64_t revision = PhysicsWorld::GetCollisionInterestRevision();
             const bool playing = Engine::IsFlagSet(EngineMode::Playing);
+            update_controller_interest(playing);
+            const uint64_t revision = PhysicsWorld::GetCollisionInterestRevision();
             const bool state_changed = collision_had_camera != bool(camera) || collision_was_playing != playing;
             // Deactivation already has a wide hysteresis margin over activation; only re-query the spatial grid once the camera moves >= 2 m.
             const bool camera_moved = camera && (!collision_had_camera || Vector3::DistanceSquared(collision_position, position) >= 4.0f);
@@ -443,7 +447,11 @@ namespace spartan
                 collision_revision = revision;
             }
             collision_had_camera = camera != nullptr;
-            collision_position = position;
+            // Measure cumulative motion since the last camera query. Dirty
+            // entities, cook retries and moving AI can generate work every
+            // frame even as the player descends through the activation radius.
+            if (camera_moved || state_changed)
+                collision_position = position;
             collision_was_playing = playing;
             CountWorldWork(WorldWork::physics_streaming_candidates, work.size());
             for (Entity* entity : work)
@@ -577,6 +585,24 @@ namespace spartan
         Entity* camera              = nullptr;
         Entity* camera_override     = nullptr; // set by the sequencer or gameplay, takes precedence over the default camera
         Entity* light               = nullptr;
+
+        // The default camera belongs to the player capsule. A menu or
+        // cinematic can take the view kilometres away while gravity continues.
+        void update_controller_interest(bool playing)
+        {
+            Entity* body = playing && camera && camera->GetActive() ? camera->GetParent() : nullptr;
+            Physics* physics = body ? body->GetComponent<Physics>() : nullptr;
+            if (physics && physics->GetBodyType() == BodyType::Controller && physics->IsEnabled())
+            {
+                PhysicsWorld::SetCollisionInterest(&tracking_controller, body->GetPosition(), Physics::activation_distance);
+                tracking_controller = true;
+            }
+            else if (tracking_controller)
+            {
+                PhysicsWorld::RemoveCollisionInterest(&tracking_controller);
+                tracking_controller = false;
+            }
+        }
 
         struct SaveStateReset
         {
@@ -1022,6 +1048,7 @@ namespace spartan
         // cars hold entity pointers, drop them before entity delete
         if (callbacks.before_entities_destroyed) callbacks.before_entities_destroyed();
 
+        update_controller_interest(false);
         // Detach ownership under the lock; destructors may call back into World.
         vector<Entity*> to_delete;
         vector<Entity*> pending_to_delete;

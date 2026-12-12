@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "WorldSystems.h"
+#include "RoadRace.h"
 #include "World.h"
 #include "TerrainSystem.h"
 #include "CameraController.h"
@@ -115,6 +116,7 @@ namespace spartan::world_systems
             // takes the camera on Start owns the very first frame of play
             const float dt = static_cast<float>(Timer::GetDeltaTimeSec());
             companion_tick(dt);
+            road_race::Tick(dt);
             player_body::Tick(dt);
         });
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldUnloading, [](const sp_variant&) {
@@ -131,7 +133,7 @@ namespace spartan::world_systems
             progress.SetDetail("Roadside details and guardrails");
             return road_details::PrepareWorld();
         };
-        callbacks.before_entities_destroyed = [] { companion_clear(); player_body::Clear(); Car::ShutdownAll(); };
+        callbacks.before_entities_destroyed = [] { road_race::Clear(); companion_clear(); player_body::Clear(); Car::ShutdownAll(); };
         callbacks.after_entities_destroyed = [] {
             vehicle_particle_wake::Clear();
             vehicle_particle_fluid::Clear();
@@ -145,6 +147,7 @@ namespace spartan::world_systems
             landscape_prepared = false;
         };
         callbacks.stop_play = [] {
+            road_race::Clear();
             player_body::Stop();
             scripting::companion_stop();
             breakable_trees::RestoreAll();

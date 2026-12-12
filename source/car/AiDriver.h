@@ -119,6 +119,7 @@ namespace spartan
         bool IsFinished() const                            { return m_stats.finished; }
 
         // Live runtime difficulty/settings updates (rebuilds speed profile immediately)
+        void RecoverAt(size_t index);
         void SetDifficulty(AiDifficulty difficulty);
         void ApplySettings(const AiDriverSettings& settings);
 

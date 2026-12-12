@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../../car/CarPhysics.h"
 #include "RouteDriver.h"
+#include "../RoadRace.h"
 #include "../../world/components/Physics.h"
 #include "../../physics/PhysicsWorld.h"
 #include "../../world/Entity.h"
@@ -252,6 +253,112 @@ namespace spartan
             }
             return best;
         }
+    }
+
+    shared_ptr<RacingLine> road_race::BuildCourse(const Network& network, const vector<Vector3>& markers, bool circuit, bool traffic)
+    {
+        if (markers.size() < (circuit ? 3u : 2u))
+            return nullptr;
+
+        // Solve each leg with the arrival lane of the previous leg fixed. Try
+        // both initial directions, including the matching return lane on a loop.
+        vector<vector<LanePoint>> candidates;
+        for (const Vector3& p : markers)
+        {
+            const auto lanes = both_directions(network, nearest_lane(network, p), p);
+            if (lanes.empty())
+                return nullptr;
+            const auto& lane = network.edges[lanes.front().edge].lane;
+            if (Vector3::Distance(lane.Sample(lanes.front().distance).position, p) > 55.0f)
+                return nullptr;
+            candidates.push_back(lanes);
+        }
+
+        struct Span { size_t edge; float from, to; };
+        vector<Span> route;
+        float shortest = numeric_limits<float>::max();
+        for (LanePoint start : candidates.front())
+        {
+            vector<Span> spans;
+            LanePoint current = start;
+            float length = 0;
+            bool valid = true;
+            for (size_t i = 1; i < candidates.size() + circuit; ++i)
+            {
+                const vector<LanePoint> ends = i == candidates.size() ? vector<LanePoint>{start} : candidates[i];
+                vector<size_t> chain;
+                size_t last = 0;
+                length += shortest_chain(network, current, ends, chain, last);
+                if (chain.empty() || length >= shortest)
+                {
+                    valid = false;
+                    break;
+                }
+                for (size_t k = 0; k < chain.size(); ++k)
+                {
+                    const Edge& edge = network.edges[chain[k]];
+                    const float from = k == 0 ? current.distance : 0;
+                    const float to = k + 1 == chain.size() ? ends[last].distance : edge.lane.Length();
+                    if (!spans.empty() && spans.back().edge == edge.reverse)
+                        valid = false;
+                    if (to - from > 0.05f)
+                        spans.push_back({chain[k], from, to});
+                }
+                current = ends[last];
+            }
+            if (valid && length < shortest)
+            {
+                route = move(spans);
+                shortest = length;
+            }
+        }
+        if (route.empty() || shortest < 250)
+            return nullptr;
+
+        vector<RacingLine::Sample> samples;
+        vector<uint64_t> roads;
+        road_traffic::Path path;
+        auto add = [&](const Vector3& p, float half)
+        {
+            path.Add(p);
+            if (path.points.size() > samples.size())
+                samples.push_back({p, half, half, half});
+        };
+        road_traffic::Pose previous;
+        for (const Span& span : route)
+        {
+            const Edge& edge = network.edges[span.edge];
+            if (find(roads.begin(), roads.end(), edge.road) == roads.end())
+                roads.push_back(edge.road);
+
+            const float half = traffic ? lane_half_width(edge) : edge.width * 0.5f;
+            auto pose = [&](float d)
+            {
+                auto p = edge.lane.Sample(d);
+                p.tangent = planar_direction(p.tangent);
+                if (!traffic)
+                    p.position -= Vector3::Up.Cross(p.tangent) * road_cross_section::TrafficOffset(edge.width);
+                return p;
+            };
+            const auto begin = pose(span.from);
+            if (!samples.empty() && Vector3::Distance(previous.position, begin.position) > 1.0f)
+            {
+                road_traffic::Path junction;
+                append_curve(junction, previous, begin);
+                const float room = min(half, samples.back().half_width);
+                for (const auto& p : junction.points)
+                    add(p, room);
+            }
+            for (float d = span.from; d < span.to; d += 2.0f)
+                add(pose(d).position, half);
+            previous = pose(span.to);
+            add(previous.position, half);
+        }
+        if (circuit && Vector3::Distance(samples.front().center, samples.back().center) > 1.0f)
+            return nullptr;
+        // Keep the optimized line away from roadside trees and rail ends.
+        // Narrow roads naturally converge to the middle of the usable lane.
+        return RacingLine::BuildRoute(samples, roads, traffic ? 1.65f : 4.5f, circuit);
     }
 
     RouteDriver::RouteDriver(Entity* entity) : Component(entity)
@@ -807,7 +914,7 @@ namespace spartan
     void RouteDriver::Launch(Car* car, float launch_delay)
     {
         Route route;
-        m_line = BuildRoute(car, route) ? RacingLine::BuildOpen(route.samples, route.roads, m_edge_margin) : nullptr;
+        m_line = BuildRoute(car, route) ? RacingLine::BuildRoute(route.samples, route.roads, m_edge_margin) : nullptr;
         if (!m_line)
         {
             SP_LOG_ERROR("route_driver: %s, trying again in 5 s", m_status.c_str());
@@ -865,7 +972,7 @@ namespace spartan
             {
                 Route route;
                 m_preview.clear();
-                const shared_ptr<RacingLine> line = BuildRoute(car, route) ? RacingLine::BuildOpen(route.samples, route.roads, m_edge_margin) : nullptr;
+                const shared_ptr<RacingLine> line = BuildRoute(car, route) ? RacingLine::BuildRoute(route.samples, route.roads, m_edge_margin) : nullptr;
                 for (size_t i = 0; line && i < line->GetCount(); i++)
                 {
                     m_preview.push_back(line->GetPoint(i).position);

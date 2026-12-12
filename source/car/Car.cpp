@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "CarPhysics.h"
 #include "../world/CameraController.h"
 #include "Car.h"
+#include "../world/RoadRace.h"
 #include "AiDriver.h"
 #include "../profiling/Profiler.h"
 #include "../physics/PhysicsWorld.h"
@@ -779,6 +780,8 @@ namespace spartan
 
     void Car::PrepareForPlayStop()
     {
+        if (m_is_occupied)
+            PhysicsWorld::RemoveCollisionInterest(this);
         if (m_is_occupied) Input::GamepadStopFeedback();
         m_haptic_initialized = false;
         if (m_visualization_preset != CarVisualizationPreset::Full)
@@ -995,7 +998,11 @@ namespace spartan
         }
     }
 
-    Car::~Car() = default;
+    Car::~Car()
+    {
+        if (m_is_occupied)
+            PhysicsWorld::RemoveCollisionInterest(this);
+    }
 
     void Car::SetAiDriver(std::unique_ptr<AiDriver> driver)
     {
@@ -1113,6 +1120,7 @@ namespace spartan
         }
 
         m_is_occupied = true;
+        PhysicsWorld::SetCollisionInterest(this, GetRootEntity()->GetPosition(), Physics::activation_distance);
         m_haptic_initialized = false;
         m_haptic_left = m_haptic_right = m_haptic_shift = 0.0f;
         m_chase_camera = {};
@@ -1145,6 +1153,7 @@ namespace spartan
             return;
         }
 
+        PhysicsWorld::RemoveCollisionInterest(this);
         m_is_occupied = false;
         m_externally_controlled = false;
         m_camera_scripted = false;
@@ -1504,6 +1513,8 @@ namespace spartan
         }
         m_vehicle_entity->SetPosition(position);
         m_vehicle_entity->SetRotation(rotation);
+        if (m_is_occupied)
+            PhysicsWorld::SetCollisionInterest(this, position, Physics::activation_distance);
         m_chase_camera = {};
     }
 
@@ -1570,6 +1581,8 @@ namespace spartan
         }
         m_vehicle_entity->SetPosition(position);
         m_vehicle_entity->SetRotation(rotation);
+        if (m_is_occupied)
+            PhysicsWorld::SetCollisionInterest(this, position, Physics::activation_distance);
         m_chase_camera = {};
     }
 
@@ -3190,6 +3203,9 @@ namespace spartan
             return;
         }
 
+        // Keep collision under the driver even when another camera owns the view.
+        if (m_is_occupied && Engine::IsFlagSet(EngineMode::Playing))
+            PhysicsWorld::SetCollisionInterest(this, GetRootEntity()->GetPosition(), Physics::activation_distance);
         TickLamps();
         TickBrakeGlow();
 
@@ -3504,7 +3520,7 @@ namespace spartan
         }
 
         // reset to spawn
-        if (driving && (Input::GetKeyDown(KeyCode::R) || Input::GetKeyDown(KeyCode::Button_South)))
+        if (driving && !road_race::ConsumesCarInput() && (Input::GetKeyDown(KeyCode::R) || Input::GetKeyDown(KeyCode::Button_South)))
         {
             ResetToSpawn();
         }
@@ -3519,7 +3535,7 @@ namespace spartan
         {
             m_controller_feedback_enabled = !m_controller_feedback_enabled;
         }
-        if (driving && Input::GetKeyDown(KeyCode::DPad_Left))
+        if (driving && !road_race::ConsumesCarInput() && Input::GetKeyDown(KeyCode::DPad_Left))
         {
             if (auto* simulation = CarPhysics::Get(*physics).GetVehicleSimulation())
                 simulation->set_manual_transmission(!simulation->get_manual_transmission());
@@ -3999,7 +4015,7 @@ namespace spartan
 
         // keyboard: E, gamepad: west button (X on xbox, square on playstation)
         // halfway through a scripted way in or out the key waits, a car whose script owns entry only gets asked
-        if (!m_camera_scripted && (Input::GetKeyDown(KeyCode::E) || Input::GetKeyDown(KeyCode::Button_West)))
+        if (!m_camera_scripted && (Input::GetKeyDown(KeyCode::E) || (Input::GetKeyDown(KeyCode::Button_West) && !road_race::ConsumesCarInput())))
         {
             if (m_is_occupied)
             {

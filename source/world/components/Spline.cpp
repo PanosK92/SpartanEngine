@@ -3380,7 +3380,15 @@ namespace spartan
             }
             else
             {
+                // Wide graded surfaces can exceed PhysX's triangle size limit. Keep
+                // the same strip count at both ends of a tapered road.
+                const float max_width = max(m_road_width, m_road_width_end);
+                const uint32_t strips = static_cast<uint32_t>(ceilf(clamp(max_width / 64.0f, 1.0f, 256.0f)));
                 profile.emplace_back(-half_width, 0.0f);
+                for (uint32_t i = 1; i < strips; ++i)
+                {
+                    profile.emplace_back(-half_width + width * (static_cast<float>(i) / strips), 0.0f);
+                }
                 profile.emplace_back( half_width, 0.0f);
             }
             break;

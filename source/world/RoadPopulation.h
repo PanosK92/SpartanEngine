@@ -4,9 +4,31 @@
 // Commercial use requires written permission and negotiated payment terms.
 #pragma once
 #include "RoadTraffic.h"
+#include "RoadRace.h"
 
 namespace spartan::road_traffic
 {
+    // A closed rural course may have no available local spawn. Move the
+    // agent to a distant lane until ordinary population recycling resumes.
+    template<typename Agent>
+    bool RelocateOutsideRace(const Network& network, const Vector3& focus, size_t seed, Agent& agent, Pose& pose)
+    {
+        for (size_t j = 0; j < network.edges.size(); ++j)
+        {
+            const size_t index = (seed + j) % network.edges.size();
+            const Path& lane = network.edges[index].lane;
+            const float distance = lane.Length() * .5f;
+            pose = lane.Sample(distance);
+            if (Vector3::DistanceSquared(pose.position, focus) < 800.f * 800.f || road_race::Reserves(pose.position))
+                continue;
+            agent.road_edge = index;
+            agent.road_path = lane;
+            agent.road_progress = distance;
+            return true;
+        }
+        return false;
+    }
+
     // A bounded, player-local sampling table. Clip segments, rather than
     // selecting whole edges: a kilometre-long edge can pass beside the player.
     class LocalPopulation

@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world/components/Physics.h"
 #include "world/components/Terrain.h"
 #include "world/components/Camera.h"
+#include "physics/PhysicsWorld.h"
 #include "world/components/ParticleSystem.h"
 #include "commands/CommandStack.h"
 #include "../EditorHistory.h"
@@ -1259,6 +1260,24 @@ void WorldViewer::PopupContextMenu() const
     if (ImGui::MenuItem("Create Empty"))
     {
         ActionEntityCreateEmpty();
+    }
+
+    if (!Engine::IsFlagSet(EngineMode::Playing) && ImGui::MenuItem("Race Meet"))
+    {
+        if (Camera* camera = World::GetCamera())
+        {
+            Entity* eye = camera->GetEntity();
+            math::Vector3 position;
+            if (!PhysicsWorld::RaycastStatic(eye->GetPosition(), eye->GetForward(), 2000.f, position))
+                position = eye->GetPosition() + eye->GetForward() * 10.f;
+
+            Entity* meet = World::CreateEntity();
+            meet->SetObjectName("Race Meet");
+            meet->AddTag("race_meet");
+            meet->SetPosition(position);
+            editor_history::Created(meet);
+            spartan::Selection::SetSelectedEntity(meet);
+        }
     }
 
     // 3D OBJECTS

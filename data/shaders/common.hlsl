@@ -155,13 +155,13 @@ float3 night_sky_radiance(float up_y)
 float3 get_ocean_scattering()
 {
     float suspended = max(buffer_frame.ocean_turbidity, 0.0f);
-    return float3(0.002f, 0.004f, 0.008f) + suspended * float3(0.018f, 0.024f, 0.022f);
+    return float3(0.002f, 0.004f, 0.008f) + suspended * float3(0.012f, 0.016f, 0.015f);
 }
 
 float3 get_ocean_extinction()
 {
     float3 absorption = float3(0.18f, 0.045f, 0.016f)
-        + max(buffer_frame.ocean_turbidity, 0.0f) * float3(0.008f, 0.012f, 0.030f);
+        + max(buffer_frame.ocean_turbidity, 0.0f) * float3(0.012f, 0.046f, 0.140f);
     return absorption + get_ocean_scattering();
 }
 

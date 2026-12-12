@@ -25,6 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world/components/Physics.h"
 #include "world/components/Spline.h"
 #include "world/components/RaceDriver.h"
+#include "world/RoadRace.h"
 #include "world/components/Camera.h"
 #include "rendering/Renderer.h"
 #include "physics/PhysicsWorld.h"
@@ -257,6 +258,10 @@ namespace spartan
         // the racing line of a spline road, shared with a race on that road or with earlier drivers so every car races the same line
         std::shared_ptr<RacingLine> find_racing_line(const std::optional<std::string>& track, std::string& error)
         {
+            if (!track)
+                if (auto course = road_race::ActiveLine())
+                    return course;
+
             Entity* track_entity = nullptr;
             if (track)
             {

@@ -40,6 +40,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world/Weather.h"
 #include "core/ThreadPool.h"
 #include "world/components/Camera.h"
+#include "world/RoadRace.h"
+#include "physics/PhysicsWorld.h"
 #include "world/components/Volume.h"
 #include "rendering/Renderer.h"
 #include "resource/IResource.h"
@@ -1284,6 +1286,101 @@ void Properties::ClearMaterialInspection()
     inspected_material.reset();
 }
 
+static void show_road_race(Entity* entity)
+{
+    if (Engine::IsFlagSet(EngineMode::Playing))
+        return;
+
+    const bool meet = entity->HasTag("race_meet");
+    Entity* course = entity->HasTag("race_point") ? entity->GetParent() : entity;
+    if (!meet && (!course || (!course->HasTag("race_sprint") && !course->HasTag("race_circuit"))))
+        return;
+
+    auto add = [](Entity* parent, const string& name, const char* tag, Vector3 position)
+    {
+        Entity* child = World::CreateEntity();
+        child->SetObjectName(name);
+        child->AddTag(tag);
+        child->SetParent(parent);
+        child->SetPosition(position);
+        editor_history::Created(child);
+        Selection::SetSelectedEntity(child);
+    };
+
+    if (meet)
+    {
+        ImGui::TextWrapped("Place the meet on the road where drivers can stop to enter.");
+        if (ImGui::Button("Add sprint"))
+            add(entity, "Sprint", "race_sprint", entity->GetPosition());
+        ImGui::SameLine();
+        if (ImGui::Button("Add circuit"))
+            add(entity, "Circuit", "race_circuit", entity->GetPosition());
+        for (Entity* child : entity->GetChildren())
+        {
+            if (child->HasTag("race_sprint") || child->HasTag("race_circuit"))
+            {
+                ImGui::PushID(child);
+                if (ImGui::Selectable(child->GetObjectName().c_str()))
+                    Selection::SetSelectedEntity(child);
+                ImGui::PopID();
+            }
+        }
+        return;
+    }
+
+    if (course != entity)
+    {
+        if (ImGui::Button("Edit course"))
+            Selection::SetSelectedEntity(course);
+    }
+    else
+    {
+        bool circuit = course->HasTag("race_circuit");
+        if (ImGui::Checkbox("Circuit", &circuit))
+        {
+            course->RemoveTag(circuit ? "race_sprint" : "race_circuit");
+            course->AddTag(circuit ? "race_circuit" : "race_sprint");
+        }
+        auto option = [course](const char* label, const char* tag)
+        {
+            bool value = course->HasTag(tag);
+            if (ImGui::Checkbox(label, &value))
+            {
+                if (value)
+                    course->AddTag(tag);
+                else
+                    course->RemoveTag(tag);
+            }
+        };
+        if (circuit)
+            option("Two laps", "race_two_laps");
+        option("Keep civilian traffic", "race_live");
+    }
+    ImGui::TextWrapped("Aim the camera at the road. Append points in driving order at the start, junctions and finish. Circuits close automatically.");
+    if (ImGui::Button("Append point at camera aim"))
+    {
+        if (Camera* camera = World::GetCamera())
+        {
+            Entity* eye = camera->GetEntity();
+            Vector3 hit;
+            if (PhysicsWorld::RaycastStatic(eye->GetPosition(), eye->GetForward(), 2000.f, hit))
+                add(course, "Anchor " + to_string(course->GetChildrenCount() + 1), "race_point", hit);
+            else
+                ImGui::OpenPopup("No surface");
+        }
+    }
+    if (ImGui::BeginPopup("No surface"))
+    {
+        ImGui::TextUnformatted("Move closer and aim down at the road.");
+        ImGui::EndPopup();
+    }
+    const float length = road_race::Preview(course);
+    if (length > 0)
+        ImGui::Text("%.2f km   /   %u points", length / 1000.f, course->GetChildrenCount());
+    else
+        ImGui::TextWrapped("No usable route yet. Check road connections and point spacing.");
+}
+
 void Properties::ShowEntity(Entity* entity) const
 {
     // the header says where the entity lives, in the world or under a parent
@@ -1301,6 +1398,8 @@ void Properties::ShowEntity(Entity* entity) const
         }
         component_summary(summary, entity->GetActive() ? ImVec4(0, 0, 0, 0) : ImGui::Style::color_warning);
     }
+
+    show_road_race(entity);
 
     if (component_begin("Transform", design::accent_entity(), nullptr, true, false, true))
     {

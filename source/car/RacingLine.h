@@ -66,11 +66,12 @@ namespace spartan
             float room_right = 0.0f;
         };
 
-        // an open line that starts at the first sample and ends at the last
+        // A closed route repeats the first sample at the end.
         // roads are the entities whose collision the line needs, the first one is reported as the track
-        static std::shared_ptr<RacingLine> BuildOpen(const std::vector<Sample>& samples, const std::vector<uint64_t>& roads, float edge_margin);
+        static std::shared_ptr<RacingLine> BuildRoute(const std::vector<Sample>& samples, const std::vector<uint64_t>& roads, float edge_margin, bool closed = false);
 
         uint64_t GetTrackEntityId() const { return m_road_entity_ids.empty() ? 0 : m_road_entity_ids.front(); }
+        const std::vector<uint64_t>& GetRoads() const { return m_road_entity_ids; }
         bool IsClosed() const             { return m_closed; }
         float GetLength() const           { return m_length; }
         size_t GetCount() const           { return m_points.size(); }

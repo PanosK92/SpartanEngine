@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../../profiling/Profiler.h"
 #include "Pedestrians.h"
+#include "../RoadRace.h"
 #include "../../world/components/Navigation.h"
 #include "../../navigation/NavigationWorld.h"
 #include "../../world/RoadTrafficWorld.h"
@@ -645,6 +646,7 @@ namespace spartan
             size_t edge;float progress;
             if (!m_population.Sample(m_random_state,edge,progress)) return false;
             const auto pose=m_road_network.edges[edge].lane.Sample(progress);
+            if (road_race::Reserves(pose.position)) continue;
             const float distance=(pose.position-focus).Length();
             if (distance<25 || distance>240) continue;
             if (distance<140 && camera->IsInViewFrustum(BoundingBox(pose.position-Vector3(1,0,1),pose.position+Vector3(1,2,1)))) continue;
@@ -675,14 +677,23 @@ namespace spartan
         }
         if (m_recycle_timer<.1f) return;
         m_recycle_timer=0;
+        bool recycled = false;
         for (Walker& walker:m_walkers)
         {
             if (!walker.entity) continue;
             const Vector3 old=walker.entity->GetPosition();
             const float distance=(old-focus).Length();
-            if (distance<330 || (distance<650 && camera->IsInViewFrustum(BoundingBox(old-Vector3(1),old+Vector3(1,2,1))))) continue;
+            const bool reserved = road_race::Reserves(old);
+            if (!reserved && (recycled || distance<330 || (distance<650 && camera->IsInViewFrustum(BoundingBox(old-Vector3(1),old+Vector3(1,2,1)))))) continue;
             Vector3 position,heading;
-            if (!FindRoadSpawn(m_random_state,walker,position,heading)) continue;
+            if (!FindRoadSpawn(m_random_state,walker,position,heading))
+            {
+                road_traffic::Pose pose;
+                if (!reserved || !road_traffic::RelocateOutsideRace(m_road_network, focus, m_random_state, walker, pose))
+                    continue;
+                position = pose.position;
+                heading = planar_normalize(pose.tangent);
+            }
             if (m_navigation)
             {
                 m_navigation->GetMesh().RemoveAgent(walker.navigation_agent);
@@ -696,7 +707,7 @@ namespace spartan
                 Quaternion::FromLookRotation(-heading,Vector3::Up));
             if (walker.animator) walker.animator->Pause();
             walker.animating=false;walker.blocked_timer=0;
-            break;
+            if (!reserved) recycled = true;
         }
     }
 

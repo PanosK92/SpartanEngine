@@ -82,7 +82,7 @@ float ocean_phillips(float2 k, float2 wind_dir, float wind_speed, float amplitud
     float k_dot_w     = dot(normalize(k), wind_dir);
     float cos2        = k_dot_w * k_dot_w;
     float long_lobe   = (8.0 / 5.0) * cos2 * cos2 * cos2;
-    float short_lobe  = 0.22 + 0.56 * cos2;
+    float short_lobe  = 0.10 + 0.80 * cos2;
     float relative_k  = sqrt(k2) * largest;
     float directional = lerp(long_lobe, short_lobe, smoothstep(2.0, 12.0, relative_k));
 

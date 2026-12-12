@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../car/CarPhysics.h"
 #include "../../profiling/Profiler.h"
 #include "Traffic.h"
+#include "../RoadRace.h"
 #include "../../world/components/Camera.h"
 #include "../../world/RoadTrafficWorld.h"
 #include "../../world/components/Physics.h"
@@ -594,6 +595,7 @@ namespace spartan
             size_t edge;float d;
             if (!m_population.Sample(m_random_state,edge,d)) return false;
             const auto pose=edges[edge].lane.Sample(d);
+            if (road_race::Reserves(pose.position)) continue;
             const float distance=(pose.position-focus).Length();
             if (distance<65 || distance>500) continue;
             if (camera && distance<300 && camera->IsInViewFrustum(BoundingBox(pose.position-Vector3(4),pose.position+Vector3(4)))) continue;
@@ -629,21 +631,30 @@ namespace spartan
         }
         if (m_recycle_timer<.1f) return;
         m_recycle_timer=0;
+        bool recycled = false;
         for (Driver& driver:m_drivers)
         {
             if (!driver.entity || !driver.physics) continue;
             const Vector3 old=driver.entity->GetPosition();
             const float distance=(old-focus).Length();
-            if (distance<650 || (distance<1200 && camera && camera->IsInViewFrustum(BoundingBox(old-Vector3(4),old+Vector3(4))))) continue;
+            const bool reserved = road_race::Reserves(old);
+            if (!reserved && (recycled || distance<650 || (distance<1200 && camera && camera->IsInViewFrustum(BoundingBox(old-Vector3(4),old+Vector3(4)))))) continue;
             Vector3 position;Quaternion rotation;
-            if (!FindRoadSpawn(m_random_state,driver,position,rotation)) continue;
+            if (!FindRoadSpawn(m_random_state,driver,position,rotation))
+            {
+                road_traffic::Pose pose;
+                if (!reserved || !road_traffic::RelocateOutsideRace(m_road_network, focus, m_random_state, driver, pose))
+                    continue;
+                position = pose.position + Vector3::Up * .65f;
+                rotation = Quaternion::FromLookRotation(pose.tangent);
+            }
             SetPhysicsActive(driver,false);
             driver.entity->SetPositionAndRotation(position,rotation);
             driver.physics->SetBodyTransform(position,rotation);
             driver.spline_speed=driver.cruise_speed;driver.transition_time=2.0f;
             driver.road_elapsed = 0.0f;
             driver.last_position=position;driver.visits.clear();
-            break; // recycle one existing car, never rebuild the entire pool
+            if (!reserved) recycled = true;
         }
     }
 

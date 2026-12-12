@@ -11,5 +11,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/Pedestrians.cpp"
 #include "../world/components/Ragdoll.cpp"
 #include "../world/components/RouteDriver.cpp"
+#include "../world/RoadRace.cpp"
 #include "../world/components/SkidMarks.cpp"
 #include "../world/components/Water.cpp"

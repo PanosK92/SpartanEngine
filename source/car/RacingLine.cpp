@@ -89,7 +89,7 @@ namespace spartan
                 const float half_width = (spline->GetRoadWidth() + (spline->GetRoadWidthEnd() - spline->GetRoadWidth()) * dense_t[i]) * 0.5f;
                 samples.push_back({dense[i], half_width, half_width, half_width});
             }
-            return BuildOpen(samples, {spline_entity->GetObjectId()}, edge_margin);
+            return BuildRoute(samples, {spline_entity->GetObjectId()}, edge_margin);
         }
 
         // a closed loop repeats its first point at the end
@@ -286,7 +286,7 @@ namespace spartan
         return line;
     }
 
-    shared_ptr<RacingLine> RacingLine::BuildOpen(const vector<Sample>& samples, const vector<uint64_t>& roads, float edge_margin)
+    shared_ptr<RacingLine> RacingLine::BuildRoute(const vector<Sample>& samples, const vector<uint64_t>& roads, float edge_margin, bool closed)
     {
         if (samples.size() < 2)
         {
@@ -310,11 +310,11 @@ namespace spartan
         const float spacing = total / static_cast<float>(count - 1);
 
         shared_ptr<RacingLine> line = make_shared<RacingLine>();
-        line->m_closed              = false;
+        line->m_closed              = closed;
         line->m_road_entity_ids     = roads;
-        line->m_points.resize(count);
+        line->m_points.resize(count - (closed ? 1 : 0));
         size_t segment = 0;
-        for (size_t i = 0; i < count; i++)
+        for (size_t i = 0; i < line->m_points.size(); i++)
         {
             const float distance = spacing * static_cast<float>(i);
             while (segment + 2 < samples.size() && distances[segment + 1] < distance)
