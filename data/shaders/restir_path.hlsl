@@ -471,7 +471,9 @@ PathSample trace_path_from_primary(PathSurface camera_hit, float3 view, float3 c
         if (ocean_medium && light.direction.y > 0.0f)
         {
             float submerged_depth = max(buffer_frame.ocean_sea_level - current.hit_position.y, 0.0f);
-            ocean_sun_attenuation = exp(-get_ocean_extinction() * (submerged_depth / max(light.direction.y, 0.15f)));
+            float underwater;
+            float transmission = ocean_entry_transmission(light.direction.y, underwater);
+            ocean_sun_attenuation = transmission * exp(-get_ocean_extinction() * (submerged_depth / underwater));
             light.radiance_sum *= ocean_sun_attenuation;
             light.incident *= ocean_sun_attenuation;
             light.endpoint_radiance *= ocean_sun_attenuation;

@@ -252,7 +252,9 @@ namespace spartan::trees
         {
             const float base   = 2.5f + 14.0f * sqrt(max(radius, 0.0f));
             const uint32_t cap = trunk ? detail.max_sides : max(3u, detail.max_sides - 2);
-            return clamp(static_cast<uint32_t>(round(base * detail.sides_scale)), 3u, cap);
+            // Preserve the silhouette at eye level when the branch budget gets tight.
+            const uint32_t minimum = trunk ? min(cap, radius > 0.18f ? 16u : 10u) : 3u;
+            return clamp(static_cast<uint32_t>(round(base * detail.sides_scale)), minimum, cap);
         }
 
         void mesh_stem(const stem& s, const species& sp, const bark_detail& detail, geometry& output)
@@ -325,26 +327,58 @@ namespace spartan::trees
                 tangent = ring_tangent;
                 const Vector3 binormal = Vector3::Cross(tangent, normal);
 
-                const float height = s.points[i].y;
-                // subtle, natural root flare decaying smoothly over ~1.8 trunk radii (never a steep cone skirt)
-                const float flare  = s.flare ? min(sp.trunk_flare, 0.45f) * exp(-max(height, 0.0f) / max(base_r * 1.85f, 0.02f)) : 0.0f;
-                const float v      = v_length / max(tile_width, 0.01f);
+                // Sink the open rim into the soil. Keep UV distance in metres even on narrow limbs.
+                const float depth = s.flare && k == 0 ? base_r * 0.72f : 0.0f;
+                const float v = (v_length - depth) / max(tile_width, 0.01f);
+                const float distance = v_length / max(base_r, 0.01f);
+                const float flare = s.flare ? min(sp.trunk_flare, 0.65f) * exp(-distance * 0.40f) : 0.0f;
+                const float collar = s.fork_collar ? 0.18f * exp(-distance * 0.45f) : 0.0f;
+                const float phase = s.points[1].x * 11.0f + s.points[1].z * 7.0f + base_r * 19.0f;
                 for (uint32_t j = 0; j <= sides; j++)
                 {
-                    const float angle      = tau * static_cast<float>(j) / static_cast<float>(sides);
-                    const Vector3 radial   = normal * cos(angle) + binormal * sin(angle);
-                    // root buttresses: five organic lobes that merge smoothly into the ground without a conical skirt
-                    const float lobes      = flare > 0.0f ? 1.0f + flare * (0.42f + 0.58f * pow(max(0.0f, cos(angle * 5.0f + 0.7f)), 2.2f)) : 1.0f;
-                    const float fluting    = (trunk && sp.trunk_gnarl > 0.35f) ? 1.0f + (0.032f + 0.038f * sp.trunk_twist) * sin(angle * 5.0f + v * (0.9f + sp.trunk_twist * 1.1f)) : 1.0f;
-                    const float radius     = s.radii[i] * lobes * fluting;
-                    const Vector3 position = s.points[i] + radial * radius;
-                    const Vector3 surface_tangent = Vector3::Cross(tangent, radial);
-                    const float u = static_cast<float>(j) / static_cast<float>(sides) * u_repeat + twist * v * 0.055f;
-                    output.vertices.emplace_back(position, Vector2(u, -v), radial, surface_tangent);
+                    const float fraction = static_cast<float>(j) / static_cast<float>(sides);
+                    const float angle = j == sides ? 0.0f : tau * fraction;
+                    const Vector3 radial = normal * cos(angle) + binormal * sin(angle);
+                    float profile = 1.0f + collar;
+                    if (trunk)
+                    {
+                        // Asymmetric buttresses flow into twisting ridges higher up the bole.
+                        const float grain = angle + phase + twist * distance * 0.16f;
+                        const float ridge = cos(4.0f * grain + 0.65f * sin(3.0f * angle + phase));
+                        const float oval = sin(2.0f * grain + phase);
+                        profile += flare * (0.52f + 0.63f * ridge + 0.24f * oval);
+                        profile += sp.trunk_gnarl * (0.13f * oval + 0.10f * ridge + 0.06f * sin(3.0f * grain + distance * 0.42f));
+                    }
+                    const Vector3 position = s.points[i] + radial * (s.radii[i] * profile) - Vector3::Up * depth;
+                    const float u = fraction * u_repeat + twist * v * 0.055f + phase - floor(phase);
+                    output.vertices.emplace_back(position, Vector2(u, -v), radial, Vector3::Cross(tangent, radial));
                 }
             }
 
+            // Differentiate across the UV seam so both copies share the same lighting frame.
             const uint32_t ring = sides + 1;
+            if (trunk || s.fork_collar)
+            {
+                for (size_t k = 0; k < kept.size(); k++)
+                {
+                    auto point = [&](size_t row, uint32_t col)
+                    {
+                        return output.vertices[first_vertex + row * ring + col].get_position();
+                    };
+                    for (uint32_t j = 0; j <= sides; j++)
+                    {
+                        const Vector3 around_ring = point(k, (j + 1) % sides) - point(k, (j + sides - 1) % sides);
+                        const Vector3 along = point(min(k + 1, kept.size() - 1), j) - point(k > 0 ? k - 1 : 0, j);
+                        auto& vertex = output.vertices[first_vertex + k * ring + j];
+                        const Vector3 face = Vector3::Cross(around_ring, along);
+                        if (Vector3::Dot(face, vertex.get_normal()) > 1e-8f)
+                        {
+                            vertex.set_normal(face.Normalized());
+                            vertex.set_tangent(around_ring.Normalized());
+                        }
+                    }
+                }
+            }
             for (uint32_t k = 0; k + 1 < kept.size(); k++)
             {
                 for (uint32_t j = 0; j < sides; j++)
@@ -621,7 +655,7 @@ namespace spartan::trees
                     stem_settings.radius_tip    = stem_settings.radius_base * s.trunk_taper;
                     stem_settings.segments      = max(7u, s.trunk_segments);
                     stem_settings.flare         = true;
-                    stem_settings.fork_collar   = false;
+                    stem_settings.fork_collar   = true;
                     stem_settings.start_dir     = Vector3::Zero;
                     stem_settings.curve         = 0.0f;
 
@@ -663,7 +697,7 @@ namespace spartan::trees
                     stem_settings.radius_tip    = stem_settings.radius_base * s.trunk_taper;
                     stem_settings.segments      = max(7u, static_cast<uint32_t>(s.trunk_segments * (1.0f - t_attach)) + 3);
                     stem_settings.flare         = false;
-                    stem_settings.fork_collar   = false;
+                    stem_settings.fork_collar   = true;
                     stem_settings.start_dir     = split_dir;
                     stem_settings.curve         = -angle / deg_to_rad * 0.34f;
 
@@ -782,6 +816,7 @@ namespace spartan::trees
                         grow_settings settings;
                         settings.length      = length;
                         settings.radius_base = radius;
+                        settings.fork_collar = level == 0 && radius > 0.045f;
                         settings.radius_tip  = last_level ? max(0.002f, radius * 0.18f) : radius * 0.32f;
                         settings.segments    = spec.segments;
                         settings.curve       = spec.curve * clamp(wild, 0.6f, 1.6f);
@@ -1130,10 +1165,14 @@ namespace spartan::trees
         return tree;
     }
 
-    shared_ptr<Mesh> build_mesh(result& tree, const string& name, const bool cache_mesh)
+    shared_ptr<Mesh> build_mesh(result& tree, const string& name, const bool cache_mesh, const string& mesh_path)
     {
         shared_ptr<Mesh> mesh = make_shared<Mesh>();
         mesh->SetObjectName(name);
+        if (!mesh_path.empty())
+        {
+            mesh->SetResourceFilePath(mesh_path);
+        }
         // no scale normalisation, a tree is authored in metres. a preview skips the cache, every slider move
         // is a new tree, an export can reuse the cooked mesh
         uint32_t flags =

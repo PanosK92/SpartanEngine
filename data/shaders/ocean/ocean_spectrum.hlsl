@@ -52,6 +52,11 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     }
     // The Nyquist axes mirror onto themselves. Dropping these sub-pixel modes
     // avoids an asymmetric directional spectrum violating Hermitian symmetry.
+    // Use a circular passband. Diagonal modes outside the axial Nyquist
+    // frequency otherwise add grid-aligned sparkle to the shortest ripples.
+    float nyquist = OCEAN_PI * OCEAN_N / length_m;
+    window *= 1.0 - smoothstep(0.65 * nyquist, nyquist, k_len);
+
     if (window <= 0.0 || id.x == 0u || id.y == 0u)
     {
         tex_ocean_spectrum_uav[id] = float4(0.0, 0.0, 0.0, 0.0);
@@ -64,7 +69,10 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     // per-mode amplitude is sqrt(p(k) * dk^2) = sqrt(p(k)) * dk, the k-space cell area a cascade sample covers
     // without this factor a band's energy scales with the patch length squared, starving the fine cascades and leaving only coarse blobs
     float delta_k = 2.0 * OCEAN_PI / length_m;
-    float scale   = delta_k * w_amp * amplitude;
+    // Keep swell height linear. Short wind waves saturate as they steepen
+    // and retain some texture on low swells. Zero amplitude stays flat.
+    float ripple = smoothstep(2.0, 12.0, k_len);
+    float scale = delta_k * w_amp * lerp(amplitude, sqrt(amplitude), ripple);
 
     // h0(k) from the spectrum modulated by complex gaussian noise, the user amplitude scales the height linearly
     uint seed     = id.x + id.y * OCEAN_N + cascade * OCEAN_N * OCEAN_N + 0x9e3779b9u;
@@ -100,7 +108,10 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     // deep water dispersion relation, quantized to a loop period so the phase stays bounded over long runtimes and the animation repeats seamlessly
     const float loop_period = 200.0;
     float w0 = 2.0 * OCEAN_PI / loop_period;
-    float w  = floor(sqrt(OCEAN_G * k_len) / w0) * w0;
+    // Deep-water gravity-capillary dispersion, surface tension / seawater
+    // density in m^3/s^2. Nearest harmonic avoids slowing every swell.
+    float omega = sqrt(k_len * (OCEAN_G + 7.2e-5 * k_len * k_len));
+    float w = round(omega / w0) * w0;
     float t  = fmod((float)buffer_frame.time, loop_period);
 
     float4 seed       = tex_ocean_spectrum_uav[id];

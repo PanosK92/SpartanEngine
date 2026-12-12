@@ -657,7 +657,7 @@ namespace pass_ocean
     static const SHARED_UINT amplitude          = 8;  // float
     static const SHARED_UINT choppiness         = 9;  // float
     static const SHARED_UINT displacement_scale = 10; // float
-    static const SHARED_UINT normal_strength    = 11; // float
+    static const SHARED_UINT elapsed            = 11; // seconds since previous FFT update
 }
 
 namespace pass_ssao

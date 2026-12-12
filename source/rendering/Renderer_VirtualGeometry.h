@@ -32,7 +32,9 @@ namespace spartan::Renderer
         const float pixels = std::max(0.1f, geometry_error_pixels.GetValue());
         if (render && render->GetMesh() && (render->GetMesh()->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)))
         {
-            return (render->GetSubMeshIndex() == 1 ? 1.65f : 1.35f) * pixels;
+            const uint32_t impostor_sub = render->GetMesh()->GetImpostorSubMesh();
+            const uint32_t canopy_sub   = impostor_sub < render->GetMesh()->GetSubMeshCount() ? impostor_sub : 1u;
+            return (render->GetSubMeshIndex() == canopy_sub ? 1.65f : 1.35f) * pixels;
         }
         return pixels;
     }
@@ -282,10 +284,12 @@ namespace spartan::Renderer
         if (instanced && m_indirect_draw_count < capacity)
         {
             Mesh* mesh = render->GetMesh();
+            const uint32_t impostor_sub = mesh->GetImpostorSubMesh();
             const bool tree = (mesh->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) != 0;
-            const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() == 0 &&
-                mesh->GetSubMeshCount() > 1 && mesh->GetSubMesh(1).parent_page && mesh->GetSubMesh(1).parent_page->baked_rgba;
-            const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(1).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;
+            const uint32_t canopy_sub = impostor_sub < mesh->GetSubMeshCount() ? impostor_sub : 1u;
+            const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() != canopy_sub &&
+                canopy_sub < mesh->GetSubMeshCount() && mesh->GetSubMesh(canopy_sub).parent_page && mesh->GetSubMesh(canopy_sub).parent_page->baked_rgba;
+            const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(canopy_sub).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;
             if (proxy)
             {
                 const uint32_t vertices = proxy->uses_root_vertices ? render->GetVertexOffset() : proxy->vertices;
@@ -389,11 +393,13 @@ namespace spartan::Renderer
             return;
         }
         Mesh* mesh = render->GetMesh();
+        const uint32_t impostor_sub = mesh->GetImpostorSubMesh();
         const bool tree = (mesh->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) != 0;
-        const bool canopy = tree && render->GetSubMeshIndex() == 1;
-        const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() == 0 &&
-            mesh->GetSubMeshCount() > 1 && mesh->GetSubMesh(1).parent_page && mesh->GetSubMesh(1).parent_page->baked_rgba;
-        const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(1).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;
+        const uint32_t canopy_sub = impostor_sub < mesh->GetSubMeshCount() ? impostor_sub : 1u;
+        const bool canopy = tree && render->GetSubMeshIndex() == canopy_sub;
+        const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() != canopy_sub &&
+            canopy_sub < mesh->GetSubMeshCount() && mesh->GetSubMesh(canopy_sub).parent_page && mesh->GetSubMesh(canopy_sub).parent_page->baked_rgba;
+        const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(canopy_sub).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;
         const uint32_t vertices = proxy->uses_root_vertices ? render->GetVertexOffset() : proxy->vertices;
         const uint32_t index = slot.proxy_draw;
         const uint32_t base_canopy_draw  = bark_covered_by_impostor ? ((index + 1) | 0x80000000u) : (index + 1);
@@ -571,11 +577,13 @@ namespace spartan::Renderer
     {
         const float diameter_pixels = GetTreeProxyCanopyPixels();
         Mesh* mesh = render->GetMesh();
+        const uint32_t impostor_sub = mesh->GetImpostorSubMesh();
         const bool tree = (mesh->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) != 0;
-        const bool canopy = tree && render->GetSubMeshIndex() == 1;
-        const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() == 0 &&
-            mesh->GetSubMeshCount() > 1 && mesh->GetSubMesh(1).parent_page && mesh->GetSubMesh(1).parent_page->baked_rgba;
-        const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(1).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;
+        const uint32_t canopy_sub = impostor_sub < mesh->GetSubMeshCount() ? impostor_sub : 1u;
+        const bool canopy = tree && render->GetSubMeshIndex() == canopy_sub;
+        const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() != canopy_sub &&
+            canopy_sub < mesh->GetSubMeshCount() && mesh->GetSubMesh(canopy_sub).parent_page && mesh->GetSubMesh(canopy_sub).parent_page->baked_rgba;
+        const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(canopy_sub).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;
         if (!proxy || !render->HasInstancing() || m_indirect_draw_count >= capacity) return;
         const uint32_t vertices = proxy->uses_root_vertices ? render->GetVertexOffset() : proxy->vertices;
         if (!bark_covered_by_impostor && !GeometryBuffer::IsResident(vertices + proxy->vertex_count, proxy->indices + proxy->index_count)) return;

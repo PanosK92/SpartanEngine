@@ -40,7 +40,7 @@ namespace spartan
     namespace
     {
         constexpr uint32_t k_max_guides  = 400;
-        constexpr uint32_t k_max_strands = 22000;
+        constexpr uint32_t k_max_strands = 34000;
         constexpr float    k_two_pi      = 6.28318530718f;
 
         inline float smoothstep_f(float e0, float e1, float x)
@@ -1517,7 +1517,7 @@ namespace spartan
             const Vector3 to_cam = cam_head - pts[1];
             const float cam_dist = max(to_cam.Length(), 0.05f);
             const Vector3 view_dir = to_cam * (1.0f / cam_dist);
-            const float aa_floor_base = cam_dist * (bs.is_perimeter ? 0.000028f : 0.000044f); // true fine 0.06mm individual brow hairs with translucent perimeter
+            const float aa_floor_base = cam_dist * (bs.is_perimeter ? 0.000036f : 0.000060f); // true fine 0.06mm individual brow hairs with translucent perimeter
 
             const uint32_t v_base = i * (k_nodes_per_brow * 2);
 
@@ -1545,7 +1545,7 @@ namespace spartan
                 {
                     const float geom_hw = bs.width_root * k_brow_width[k] * 0.5f;
                     const float floor_w = aa_floor_base * k_brow_aa_fade[k];
-                    half_w = max(geom_hw, floor_w);
+                    half_w = sqrtf(geom_hw * geom_hw + floor_w * floor_w);
                 }
 
                 Vector3 base_n = bs.normal_head - tangent * Vector3::Dot(bs.normal_head, tangent);
@@ -2322,11 +2322,11 @@ namespace spartan
         {
             const uint32_t si       = order[oi];
             const ExtractedStrip& s = strips[si];
-            uint32_t sub_count = 2u;
+            uint32_t sub_count = 3u;
             if (s.is_short_side)
             {
-                // Full, rich short side/temple hair split into 3 sleek individual strands per card (never shaved bare, never chunky carpet!)
-                sub_count = 3u;
+                // Full, rich short side/temple hair split into 5 finer strands per card (never shaved bare, never chunky carpet!)
+                sub_count = 5u;
             }
             else if (s.is_fade)
             {
@@ -2335,11 +2335,11 @@ namespace spartan
             else if (s.is_bang)
             {
                 // Split front bangs into finer, staggered individual locks so the forehead hairline reads softly instead of thick triangular clumps
-                sub_count = (s.width_root > 0.0065f) ? 5u : 4u;
+                sub_count = (s.width_root > 0.0065f) ? 9u : 7u;
             }
             else if (s.is_outer && s.width_root > 0.0075f)
             {
-                sub_count = 3u;
+                sub_count = 5u;
             }
 
             uint16_t g_idx[2];
@@ -2397,17 +2397,16 @@ namespace spartan
                 else if (s.is_short_side)
                 {
                     // Full-coverage short tapered side & temple hair matching the exact color, sheen & silky strand texture of the main haircut
-                    cs.width_root  = (0.00036f + 0.00020f * r0) * face_scale;
+                    cs.width_root  = (0.00021f + 0.00015f * r0) * face_scale;
                     cs.melanin_col = static_cast<uint8_t>(hash_u32(seed + 9u) % 3u);
                 }
                 else
                 {
-                    const float width_boost = (sub_count == 2u && !s.is_bang && !s.is_sideburn) ? 1.18f : 1.0f;
                     const float bang_w      = s.is_bang ? 0.66f : 1.0f;
                     const float sideburn_w  = s.is_sideburn ? 0.72f : 1.0f;
-                    const float min_w       = (s.is_sideburn || s.is_bang) ? 0.00044f : 0.00076f;
-                    const float max_w       = s.is_sideburn ? 0.00105f : (s.is_bang ? 0.00112f : 0.00178f);
-                    const float base_w      = clamp((s.width_root / static_cast<float>(sub_count)) * 0.86f * width_boost * sideburn_w * bang_w, min_w, max_w);
+                    const float min_w       = (s.is_sideburn || s.is_bang) ? 0.00019f : 0.00042f;
+                    const float max_w       = s.is_sideburn ? 0.00055f : (s.is_bang ? 0.00052f : 0.00108f);
+                    const float base_w      = clamp((s.width_root / static_cast<float>(sub_count)) * 0.86f * sideburn_w * bang_w, min_w, max_w);
                     cs.width_root           = base_w * (0.86f + 0.28f * r0);
                     // Columns 0..2 are solid flicker-free main fibers; soft translucent col 3 feathers outer hairline borders & bang edges
                     const bool soft_edge = (s.is_sideburn && s.is_edge_feather) || (s.is_bang && (c == 0u || c + 1u == sub_count));
@@ -2510,7 +2509,7 @@ namespace spartan
             fly.guide_idx[1] = g_idx[1];
             fly.guide_w[0]   = 0.85f;
             fly.guide_w[1]   = 0.15f;
-            fly.width_root   = 0.00068f + 0.00024f * r0;
+            fly.width_root   = 0.00018f + 0.00014f * r0;
             fly.clump_weight = 0.10f;
             fly.melanin_col  = (r0 > 0.42f) ? 2u : 1u;
             fly.is_flyaway   = 1u;
@@ -3064,7 +3063,7 @@ namespace spartan
                 const Vector3 to_cam   = cam_head - pts[2];
                 const float cam_dist   = max(to_cam.Length(), 0.05f);
                 const Vector3 view_dir = to_cam * (1.0f / cam_dist);
-                const float aa_base    = cam_dist * (cs.is_fade ? 0.00020f : ((cs.is_flyaway || cs.is_sideburn) ? 0.00028f : 0.00046f));
+                const float aa_base    = cam_dist * (cs.is_fade ? 0.00012f : ((cs.is_flyaway || cs.is_sideburn) ? 0.00014f : 0.00021f));
 
                 const uint32_t v_base = s * (k_nodes_per_strand * 2);
 

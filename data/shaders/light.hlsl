@@ -13,7 +13,94 @@ Commercial use requires written permission and negotiated payment terms.
 #include "light_cluster.hlsl"
 #include "subsurface_scattering.hlsl"
 #include "rt_visibility.hlsl"
+#include "common_particle_fluid.hlsl"
 //============================
+
+// Soft ground/car-cast shadow attenuation through active smoke/dust fluid and froxel density grids
+float particle_shadow_transmittance(float3 world_pos, float3 light_dir, float max_dist, uint2 pixel)
+{
+    bool has_fluid  = fluid_enabled();
+    bool has_volume = pass_bool(pass_particles_fluid::history_valid);
+    if (!has_fluid && !has_volume)
+    {
+        return 1.0f;
+    }
+
+    float trace_len = min(max_dist, 6.0f);
+    if (trace_len <= 0.15f)
+    {
+        return 1.0f;
+    }
+
+    // Fast spatial rejection: skip the 4-tap 3D texture raymarch for pixels outside both the fluid box and froxel range
+    float3 ray_end  = world_pos + light_dir * trace_len;
+    bool hit_fluid  = false;
+    if (has_fluid)
+    {
+        float3 box_min = fluid_origin();
+        float3 box_max = box_min + fluid_size();
+        float3 seg_min = min(world_pos, ray_end);
+        float3 seg_max = max(world_pos, ray_end);
+        hit_fluid      = all(seg_max >= box_min) && all(seg_min <= box_max);
+    }
+
+    bool hit_volume = false;
+    if (has_volume)
+    {
+        float3 cam_pos = get_camera_position();
+        float  max_r   = 64.0f + trace_len;
+        float3 d0      = world_pos - cam_pos;
+        hit_volume     = dot(d0, d0) < (max_r * max_r);
+    }
+
+    if (!hit_fluid && !hit_volume)
+    {
+        return 1.0f;
+    }
+
+    float jitter      = noise_blue(float2(pixel));
+    float step_len    = trace_len * 0.25f;
+    float optical_dep = 0.0f;
+    float k           = 64.0f / 0.5f;
+    float inv_log_k   = 1.0f / log(k);
+
+    [unroll]
+    for (uint i = 0u; i < 4u; i++)
+    {
+        float  d = ((float)i + 0.25f + jitter * 0.75f) * step_len;
+        float3 p = world_pos + light_dir * d;
+
+        float density = 0.0f;
+        if (hit_fluid)
+        {
+            density += fluid_sample_density(p);
+        }
+        if (hit_volume)
+        {
+            float4 clip = mul(float4(p, 1.0f), buffer_frame.view_projection);
+            if (clip.w > 0.05f)
+            {
+                float2 uv = (clip.xy / clip.w) * float2(0.5f, -0.5f) + 0.5f;
+                if (all(uv > 0.0f) && all(uv < 1.0f))
+                {
+                    float cam_dist = distance(p, get_camera_position());
+                    if (cam_dist < 64.0f)
+                    {
+                        float slice = saturate(log(max(cam_dist, 0.0f) / 64.0f * (k - 1.0f) + 1.0f) * inv_log_k);
+                        float frox  = tex3d.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), float3(uv, slice), 0.0f).a;
+                        if (isfinite(frox))
+                        {
+                            density += max(frox, 0.0f);
+                        }
+                    }
+                }
+            }
+        }
+        optical_dep += density * step_len;
+    }
+
+    return exp(-optical_dep * 1.15f);
+}
 
 #ifdef RAY_TRACING_ENABLED
 // one alpha tested ray from the surface to the light, for local lights without a denoised slot
@@ -420,6 +507,20 @@ void evaluate_light(
             if (light.is_directional())
             {
                 L_shadow_primary *= cloud_shadow_sample(tex5, GET_SAMPLER(sampler_bilinear_clamp), surface.position, normalize(-light.forward), get_camera_position());
+                if (surface.is_opaque())
+                {
+                    L_shadow_primary *= particle_shadow_transmittance(surface.position + surface.normal * 0.08f, normalize(-light.forward), 8.0f, pixel_xy);
+                }
+            }
+            else if (want_shadows && surface.is_opaque() && any(L_shadow_primary > 0.001f))
+            {
+                float3 target   = light.is_area() ? light.compute_closest_point_on_area(surface.position) : light.position;
+                float3 to_light = target - surface.position;
+                float  dist     = length(to_light);
+                if (dist > 0.35f)
+                {
+                    L_shadow_primary *= particle_shadow_transmittance(surface.position + surface.normal * 0.08f, to_light / dist, dist - 0.15f, pixel_xy);
+                }
             }
 
             // contact shadows apply on top of whatever produced the primary term, ray traced included.

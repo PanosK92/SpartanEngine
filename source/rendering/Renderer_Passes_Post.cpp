@@ -963,15 +963,15 @@ namespace spartan
             // the smoke fluid, see particles_fluid.hlsl
             constexpr float particle_fluid_cell_size = 0.14f; // metres, the box comes out about twenty across and under seven tall
             // odd, so the relaxation ends in the texture the projection and the next warm start read
-            constexpr uint32_t particle_fluid_pressure_iterations = 6;
+            constexpr uint32_t particle_fluid_pressure_iterations = 7;
             // seconds without an emitter feeding it before the air is left alone, long enough for the smoke to thin out
             constexpr float particle_fluid_quiet_limit = 3.5f;
             // matches the record layout in particles_fluid.hlsl
             constexpr uint32_t particle_fluid_box_offset      = 0;
             constexpr uint32_t particle_fluid_wheel_offset    = 16;
             constexpr uint32_t particle_fluid_source_offset   = 32;
-            constexpr uint32_t particle_fluid_source_capacity = 16;
-            constexpr uint32_t particle_fluid_record_count    = 48;
+            constexpr uint32_t particle_fluid_source_capacity = 24;
+            constexpr uint32_t particle_fluid_record_count    = 56;
             static_assert(particle_fluid::box_capacity * 2 <= particle_fluid_wheel_offset - particle_fluid_box_offset);
             static_assert(particle_fluid::wheel_capacity <= particle_fluid_source_offset - particle_fluid_wheel_offset);
 
@@ -981,10 +981,10 @@ namespace spartan
                 uint64_t id = 0;
                 Vector3 position;
                 Vector3 velocity;
+                Vector3 color      = Vector3(0.85f, 0.85f, 0.85f);
                 float radius       = 0.0f;
                 float density_rate = 0.0f; // density times cubic metres per second
                 float heat         = 0.0f; // the lift it gives, metres per second squared
-                float shade        = 1.0f;
             };
 
             // steps the air around the watched car by one frame, returns false while the fluid is not running
@@ -1037,10 +1037,12 @@ namespace spartan
                     {
                         state.velocity[i] = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, width, height, depth, 1, RHI_Format::R16G16B16A16_Float, flags, i == 0 ? "particle_fluid_velocity_a" : "particle_fluid_velocity_b");
                         state.scalar[i]   = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, width, height, depth, 1, RHI_Format::R16G16B16A16_Float, flags, i == 0 ? "particle_fluid_scalar_a" : "particle_fluid_scalar_b");
+                        state.color[i]    = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, width, height, depth, 1, RHI_Format::R8G8B8A8_Unorm,     flags, i == 0 ? "particle_fluid_color_a" : "particle_fluid_color_b");
                         // the pressure gradient is a difference of large neighbouring values, half floats would turn it into noise
                         state.pressure[i] = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, width, height, depth, 1, RHI_Format::R32_Float, flags, i == 0 ? "particle_fluid_pressure_a" : "particle_fluid_pressure_b");
                         RHI_CommandList::ClearTexture(state.velocity[i].get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
                         RHI_CommandList::ClearTexture(state.scalar[i].get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
+                        RHI_CommandList::ClearTexture(state.color[i].get(), Color(0.85f, 0.85f, 0.85f, 1.0f));
                         RHI_CommandList::ClearTexture(state.pressure[i].get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
                     }
                     state.aux   = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, width, height, depth, 1, RHI_Format::R16G16B16A16_Float, flags, "particle_fluid_aux");
@@ -1121,8 +1123,8 @@ namespace spartan
                     Sb_ParticleFluidRecord& record = records[particle_fluid_source_offset + i];
                     record.a = Vector4(source.position.x, source.position.y, source.position.z, radius);
                     record.b = Vector4(source.velocity.x, source.velocity.y, source.velocity.z, source.density_rate);
-                    record.c = Vector4(source.heat, source.shade, 18.0f, 0.0f);
-                    record.d = Vector4(previous.x, previous.y, previous.z, 0.0f);
+                    record.c = Vector4(source.heat, source.color.x, 18.0f, source.color.y);
+                    record.d = Vector4(previous.x, previous.y, previous.z, source.color.z);
                 }
                 state.source_positions = move(source_positions);
 
@@ -1154,8 +1156,10 @@ namespace spartan
                     pass.Bind("particle_fluid_scene", state.scene.get());
                     pass.Bind("tex_fluid_velocity", state.velocity[read].get());
                     pass.Bind("tex_fluid_scalar", state.scalar[read].get());
+                    pass.Bind("tex_fluid_color", state.color[read].get());
                     pass.Bind("tex_fluid_velocity_uav", state.velocity[write].get());
                     pass.Bind("tex_fluid_scalar_uav", state.scalar[write].get());
+                    pass.Bind("tex_fluid_color_uav", state.color[write].get());
                     set_fluid_constants(pass);
                     pass.Dispatch(groups_x, groups_y, groups_z);
                     all_ready = all_ready && pass.Ready();
@@ -1247,10 +1251,12 @@ namespace spartan
                     }
                     pass.Bind("tex_fluid_velocity", state.idle.get());
                     pass.Bind("tex_fluid_scalar", state.idle.get());
+                    pass.Bind("tex_fluid_color", state.idle.get());
                     return;
                 }
                 pass.Bind("tex_fluid_velocity", state.velocity[state.current].get());
                 pass.Bind("tex_fluid_scalar", state.scalar[state.current].get());
+                pass.Bind("tex_fluid_color", state.color[state.current].get());
             }
 
             struct ParticleEmitterSnapshot
@@ -1276,7 +1282,8 @@ namespace spartan
                 float delta_time                = 0.0f;
                 math::Vector2 volume_uv_min     = math::Vector2(1.0f, 1.0f);
                 math::Vector2 volume_uv_max     = math::Vector2(0.0f, 0.0f);
-                RHI_Texture* tex_volume_write   = nullptr;
+                RHI_Texture* tex_volume_write     = nullptr;
+                RHI_Texture* tex_volume_age_write = nullptr;
                 RHI_AccelerationStructure* tlas_collision = nullptr;
                 vector<ParticleSystem*> emitters;
                 vector<ParticleEmitterSnapshot> emitter_snapshots;
@@ -1299,8 +1306,9 @@ namespace spartan
         s_particle_frame.has_work         = false;
         s_particle_frame.volume_ready     = false;
         s_particle_frame.volume_present   = false;
-        s_particle_frame.volume_resolved  = false;
-        s_particle_frame.tex_volume_write = nullptr;
+        s_particle_frame.volume_resolved      = false;
+        s_particle_frame.tex_volume_write     = nullptr;
+        s_particle_frame.tex_volume_age_write = nullptr;
         s_particle_frame.emitter_count    = 0;
         s_particle_frame.total_particles  = 0;
         s_particle_frame.fluid_sources.clear();
@@ -1352,13 +1360,15 @@ namespace spartan
         RHI_Buffer* buf_emitter         = GetBuffer(Renderer_Buffer::ParticleEmitter);
         RHI_Buffer* buf_volume_density  = GetBuffer(Renderer_Buffer::ParticleVolumeDensity);
         RHI_Buffer* buf_volume_color    = GetBuffer(Renderer_Buffer::ParticleVolumeColor);
-        RHI_Texture* tex_volume         = GetRenderTarget(Renderer_RenderTarget::particle_volume);
-        RHI_Texture* tex_volume_history = GetRenderTarget(Renderer_RenderTarget::particle_volume_history);
+        RHI_Texture* tex_volume             = GetRenderTarget(Renderer_RenderTarget::particle_volume);
+        RHI_Texture* tex_volume_history     = GetRenderTarget(Renderer_RenderTarget::particle_volume_history);
+        RHI_Texture* tex_volume_age         = GetRenderTarget(Renderer_RenderTarget::particle_volume_age);
+        RHI_Texture* tex_volume_age_history = GetRenderTarget(Renderer_RenderTarget::particle_volume_age_history);
         if (!buf_a || !buf_counter || !buf_emitter)
         {
             return;
         }
-        volume_shaders_ready = volume_shaders_ready && buf_volume_density && buf_volume_color && tex_volume && tex_volume_history;
+        volume_shaders_ready = volume_shaders_ready && buf_volume_density && buf_volume_color && tex_volume && tex_volume_history && tex_volume_age && tex_volume_age_history;
 
         auto environmental = [](ParticleSystem* emitter) {
             return emitter->GetRenderMode() >= ParticleRenderMode::Leaf;
@@ -1545,7 +1555,7 @@ namespace spartan
 
         {
             const float volume_max_distance  = 64.0f;
-            const uint32_t volumetric_budget = 8;
+            const uint32_t volumetric_budget = 12;
 
             vector<uint32_t> candidates;
             candidates.reserve(emitter_count);
@@ -1631,12 +1641,12 @@ namespace spartan
                 source.velocity     = params.emission_direction * params.start_speed + params.emitter_velocity * params.velocity_inheritance;
                 source.radius       = params.radius;
                 source.density_rate = static_cast<float>(emit_counts[index]) / delta_time * parcel;
-                if (source.density_rate < 0.08f)
+                if (source.density_rate < 0.04f)
                 {
                     continue;
                 }
                 source.heat  = max(params.thermal_strength, 0.0f);
-                source.shade = clamp(params.start_color.r * 0.2126f + params.start_color.g * 0.7152f + params.start_color.b * 0.0722f, 0.0f, 1.0f);
+                source.color = Vector3(clamp(params.start_color.r, 0.0f, 1.0f), clamp(params.start_color.g, 0.0f, 1.0f), clamp(params.start_color.b, 0.0f, 1.0f));
                 s_particle_frame.fluid_sources.push_back(source);
             }
         }
@@ -1677,6 +1687,8 @@ namespace spartan
         RHI_Buffer* buf_volume_color        = GetBuffer(Renderer_Buffer::ParticleVolumeColor);
         RHI_Texture* tex_volume             = GetRenderTarget(Renderer_RenderTarget::particle_volume);
         RHI_Texture* tex_volume_history     = GetRenderTarget(Renderer_RenderTarget::particle_volume_history);
+        RHI_Texture* tex_volume_age         = GetRenderTarget(Renderer_RenderTarget::particle_volume_age);
+        RHI_Texture* tex_volume_age_history = GetRenderTarget(Renderer_RenderTarget::particle_volume_age_history);
         const uint32_t emitter_count        = s_particle_frame.emitter_count;
         const uint32_t total_particles      = s_particle_frame.total_particles;
         const bool volume_shaders_ready     = s_particle_frame.volume_ready;
@@ -1736,7 +1748,8 @@ namespace spartan
         for (uint32_t i = 0; i < emitter_count; i++)
         {
             const auto mode = snapshots[i].render_mode;
-            emitter_params[i].collision_traced = tlas_collision && (mode == ParticleRenderMode::Leaf || mode == ParticleRenderMode::LeafLitter) ? 1u : 0u;
+            const bool allow_traced = mode == ParticleRenderMode::Leaf || mode == ParticleRenderMode::LeafLitter || (emitter_params[i].rain_occluded == 0u && mode == ParticleRenderMode::Billboard);
+            emitter_params[i].collision_traced = tlas_collision && allow_traced ? 1u : 0u;
         }
 
         buf_emitter->ResetOffset();
@@ -1749,10 +1762,12 @@ namespace spartan
 
         uint32_t thread_group = 256;
 
-        bool resolve_ran              = false;
-        RHI_Texture* tex_volume_write = nullptr;
-        bool fluid_running            = false;
-        const auto& fluid             = m_pass_state.particle_fluid;
+        bool resolve_ran                  = false;
+        RHI_Texture* tex_volume_write     = nullptr;
+        RHI_Texture* tex_volume_age_write = nullptr;
+        bool fluid_running                = false;
+        m_pass_state.particle_fluid.resolved_volume = nullptr;
+        const auto& fluid                 = m_pass_state.particle_fluid;
         {
             RenderPass pass_particles("particles");
 
@@ -1832,9 +1847,11 @@ namespace spartan
 
                 // the resolve accumulates against the previous frame's grid, so the two swap roles each frame,
                 // a secondary view has no history of its own and its reprojection belongs to the primary
-                const bool use_history       = m_pass_state.particle_volume_history.valid && !IsSecondaryViewActive();
-                tex_volume_write             = m_pass_state.particle_volume_history.SelectWrite(tex_volume, tex_volume_history);
-                RHI_Texture* tex_volume_read = m_pass_state.particle_volume_history.SelectRead(tex_volume, tex_volume_history);
+                const bool use_history           = m_pass_state.particle_volume_history.valid && !IsSecondaryViewActive();
+                tex_volume_write                 = m_pass_state.particle_volume_history.SelectWrite(tex_volume, tex_volume_history);
+                RHI_Texture* tex_volume_read     = m_pass_state.particle_volume_history.SelectRead(tex_volume, tex_volume_history);
+                tex_volume_age_write             = m_pass_state.particle_volume_history.SelectWrite(tex_volume_age, tex_volume_age_history);
+                RHI_Texture* tex_volume_age_read = m_pass_state.particle_volume_history.SelectRead(tex_volume_age, tex_volume_age_history);
 
                 bool clear_ran = false;
                 {
@@ -1863,6 +1880,8 @@ namespace spartan
                     pass.Bind(Renderer_BindingsUav::particle_volume_color,   buf_volume_color);
                     pass.Bind(Renderer_BindingsUav::tex3d,                   tex_volume_write);
                     pass.Bind(Renderer_BindingsSrv::tex3d,                   tex_volume_read);
+                    pass.Bind("tex_volume_age_uav",                          tex_volume_age_write);
+                    pass.Bind("tex_volume_age",                              tex_volume_age_read);
                     pass.Set(pass_particles_volumetric::reset_history, !use_history);
                     pass.Dispatch((renderer_particle_volume_width + 7) / 8, (renderer_particle_volume_height + 7) / 8, (renderer_particle_volume_depth + 3) / 4);
                     resolve_ran = pass.Ready();
@@ -1870,18 +1889,20 @@ namespace spartan
             }
         }
 
-        s_particle_frame.has_work         = true;
-        s_particle_frame.volume_ready     = volume_shaders_ready;
-        s_particle_frame.volume_resolved  = resolve_ran;
-        s_particle_frame.volume_rect_full = volume_rect_full;
-        s_particle_frame.emitter_count    = emitter_count;
-        s_particle_frame.total_particles  = total_particles;
-        s_particle_frame.volume_uv_min    = volume_uv_min;
-        s_particle_frame.volume_uv_max    = volume_uv_max;
-        s_particle_frame.tex_volume_write = tex_volume_write;
-        s_particle_frame.tlas_collision   = tlas_collision;
-        s_particle_frame.fluid_origin     = fluid_running ? fluid.origin : Vector3::Zero;
-        s_particle_frame.fluid_cell_size  = fluid_running ? fluid.cell_size : 0.0f;
+        s_particle_frame.has_work             = true;
+        s_particle_frame.volume_ready         = volume_shaders_ready;
+        s_particle_frame.volume_resolved      = resolve_ran;
+        s_particle_frame.volume_rect_full     = volume_rect_full;
+        s_particle_frame.emitter_count        = emitter_count;
+        s_particle_frame.total_particles      = total_particles;
+        s_particle_frame.volume_uv_min        = volume_uv_min;
+        s_particle_frame.volume_uv_max        = volume_uv_max;
+        s_particle_frame.tex_volume_write     = tex_volume_write;
+        s_particle_frame.tex_volume_age_write = tex_volume_age_write;
+        s_particle_frame.tlas_collision       = tlas_collision;
+        s_particle_frame.fluid_origin         = fluid_running ? fluid.origin : Vector3::Zero;
+        s_particle_frame.fluid_cell_size      = fluid_running ? fluid.cell_size : 0.0f;
+        m_pass_state.particle_fluid.resolved_volume = resolve_ran ? tex_volume_write : nullptr;
     }
 
     void Renderer::Pass_Particles_Render()
@@ -1930,24 +1951,19 @@ namespace spartan
         constexpr float billboard_cull_distance          = 85.0f;
 
         // render, each particle becomes a camera facing quad with the emitter selected blend mode
-        // one draw per emitter so each can bind its own smoke texture and only its own range is drawn
+        // sort billboard emitters to eliminate blend thrashing and ensure clean back-to-front alpha overdraw ordering
         RHI_Texture* tex_white  = GetStandardTexture(Renderer_StandardTexture::White);
         RHI_Texture* tex_render = GetRenderTarget(Renderer_RenderTarget::frame_render);
         {
-            RenderPass pass("particle_render");
-            bool state_bound                   = false;
-            RHI_BlendMode last_blend           = RHI_BlendMode::Max;
-            RHI_Texture* last_particle_texture = nullptr;
-
+            static vector<uint32_t> draw_order;
+            draw_order.clear();
+            draw_order.reserve(emitter_count);
             for (uint32_t i = 0; i < emitter_count; i++)
             {
-                // Traffic cars retain their smoke emitters even when idle. Keep
-                // their buffer slices stable, but don't draw thousands of dead quads.
                 if (range_counts[i] == 0 || !snapshots[i].has_live_particles || emitter_distance[i] > billboard_cull_distance)
                 {
                     continue;
                 }
-                // demoted emitters draw as billboards, only the ones that kept a volumetric slot are skipped here
                 if (volume_shaders_ready && emitter_params[i].render_mode == static_cast<uint32_t>(ParticleRenderMode::Volumetric))
                 {
                     continue;
@@ -1956,7 +1972,36 @@ namespace spartan
                 {
                     continue;
                 }
+                draw_order.push_back(i);
+            }
 
+            std::sort(draw_order.begin(), draw_order.end(), [&](uint32_t a, uint32_t b)
+            {
+                const bool add_a = snapshots[a].blend_mode == ParticleBlendMode::Additive;
+                const bool add_b = snapshots[b].blend_mode == ParticleBlendMode::Additive;
+                if (add_a != add_b)
+                {
+                    return !add_a; // alpha/premultiplied back-to-front first, additive sparks/flames last
+                }
+                if (!add_a)
+                {
+                    return emitter_distance[a] > emitter_distance[b];
+                }
+                // additive is order-independent: group by texture to reduce descriptor/state switches
+                if (snapshots[a].texture != snapshots[b].texture)
+                {
+                    return snapshots[a].texture < snapshots[b].texture;
+                }
+                return emitter_distance[a] < emitter_distance[b];
+            });
+
+            RenderPass pass("particle_render");
+            bool state_bound                   = false;
+            RHI_BlendMode last_blend           = RHI_BlendMode::Max;
+            RHI_Texture* last_particle_texture = nullptr;
+
+            for (uint32_t i : draw_order)
+            {
                 RHI_Texture* tex_particle  = snapshots[i].texture;
                 bool has_texture           = tex_particle != nullptr;
                 RHI_Texture* bound_texture = has_texture ? tex_particle : tex_white;
@@ -2009,7 +2054,7 @@ namespace spartan
             }
         }
 
-        if (volume_shaders_ready && s_particle_frame.volume_resolved && s_particle_frame.tex_volume_write && shader_volume_composite)
+        if (volume_shaders_ready && s_particle_frame.volume_resolved && s_particle_frame.tex_volume_write && s_particle_frame.tex_volume_age_write && shader_volume_composite)
         {
             {
                 RenderPass pass("particle_volume_composite", shader_volume_composite);
@@ -2025,10 +2070,15 @@ namespace spartan
                     m_pass_state.cleared_reactivity = false;
                 }
                 pass.Bind(Renderer_BindingsSrv::tex3d,                 s_particle_frame.tex_volume_write);
+                pass.Bind("tex_volume_age",                            s_particle_frame.tex_volume_age_write);
                 pass.Bind(Renderer_BindingsSrv::tex2,                  Renderer_RenderTarget::shadow_atlas);
                 pass.Bind(Renderer_BindingsSrv::gbuffer_depth,         Renderer_RenderTarget::gbuffer_depth);
                 pass.Bind(Renderer_BindingsUav::cluster_light_grid,    Renderer_Buffer::ClusterLightGrid);
                 pass.Bind(Renderer_BindingsUav::cluster_light_indices, Renderer_Buffer::ClusterLightIndices);
+                if (tlas_collision)
+                {
+                    pass.Bind(Renderer_BindingsSrv::tlas, tlas_collision);
+                }
                 bind_particle_fluid(pass, s_particle_frame.fluid_origin, s_particle_frame.fluid_cell_size);
                 const uint32_t width         = GetScaledDimension(tex_render->GetWidth(), GetResolutionScale());
                 const uint32_t height        = GetScaledDimension(tex_render->GetHeight(), GetResolutionScale());

@@ -11,6 +11,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "light_cluster.hlsl"
 #include "common_particle_fluid.hlsl"
 
+Texture3D<float> tex_volume_age : register(t56);
+[[vk::image_format("unknown")]] RWTexture3D<float> tex_volume_age_uav : register(u83);
+
 static const uint particle_render_billboard   = 0u;
 static const uint particle_render_volumetric  = 1u;
 static const uint volume_width                = 160u;
@@ -36,25 +39,23 @@ static const float volume_shadow_min_light    = 0.12f;
 // and the warm beam takes over again
 static const float volume_sky_fill            = 0.18f;
 // marching toward the light is what puts a lit face and a shaded core on the plume, and that gradient
-// is the main thing the eye reads as volume, a metre and a half covers one billow
-static const uint  volume_shadow_taps         = 2u;
-static const float volume_shadow_length       = 1.60f;
+// is the main thing the eye reads as volume, two metres covers a full rolling billow
+static const uint  volume_shadow_taps         = 3u;
+static const uint  volume_shadow_taps_local   = 2u;
+static const float volume_shadow_length       = 2.00f;
+static const float volume_shadow_length_local = 1.65f;
 // a multiplier on the view ray extinction rather than an absolute density, the old three point two was
 // there to make a field clamped at one cast a visible shadow at all, and with the clamp gone it would
 // darken the medium three times harder than the same medium attenuates the camera, which is not a
 // property any medium has
-static const float volume_shadow_density      = 1.0f;
+static const float volume_shadow_density      = 1.15f;
 // the grid is 160x90 across the screen, a twelve pixel block per voxel at 1080p and trilinear
 // filtering smears it wider, so nothing finer can ever live in it and a plume resolves as a smooth
 // ball however many particles feed it, the grid carries the coarse envelope only and these drive the
 // structure carved in per ray sample instead, in world space, at full pixel resolution
-// cell size is the reciprocal of this, so the octaves land near thirty, thirteen and six centimetres,
-// which is the scale of the wisps in a real burnout, at one and a half the first octave was two thirds of
-// a metre and those cells were the round lumps, the march has to step finer than this or the detail just
-// integrates back into flat haze
-static const float volume_detail_frequency    = 3.2f;
-static const float volume_detail_amount       = 0.55f;
-static const float volume_detail_contrast     = 0.65f;
+static const float volume_detail_frequency    = 2.75f;
+static const float volume_detail_amount       = 0.58f;
+static const float volume_detail_contrast     = 0.62f;
 static const float volume_detail_drift        = 0.22f;
 static const float3 volume_detail_drift_axis  = float3(0.0f, -1.0f, 0.0f);
 // how far a parcel's noise phase travels over a full lifetime, a little over one cell of the base octave,
@@ -290,8 +291,10 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
 
     particle_volume_density[index]         = 0u;
-    particle_volume_color[index * 2u + 0u] = 0u;
-    particle_volume_color[index * 2u + 1u] = 0u;
+    particle_volume_color[index * 4u + 0u] = 0u;
+    particle_volume_color[index * 4u + 1u] = 0u;
+    particle_volume_color[index * 4u + 2u] = 0u;
+    particle_volume_color[index * 4u + 3u] = 0u;
 }
 
 #elif defined(VOLUME_SPLAT)
@@ -314,17 +317,10 @@ void splat_voxel(uint3 voxel, Particle particle, EmitterParams emitter, float fa
         return;
     }
 
-    // the composite marches toward the light for a real shadow, and it applies to every volumetric
-    // emitter, so darkening a voxel by its own density here as well only doubles it up and the medium
-    // ends up flat, this carried a per particle guess at something the volume as a whole answers
-    //
-    // a scalar shade rather than three channels of colour, every volumetric effect authored here is a
-    // neutral grey to within a couple of percent, so the two channels that buys are better spent on the
-    // parcel age the march reads to give each parcel a noise phase of its own
-    float shade = saturate(dot(particle.color.rgb, float3(0.2126f, 0.7152f, 0.0722f)));
-    if (!isfinite(shade))
+    float3 rgb = saturate(particle.color.rgb);
+    if (!all(isfinite(rgb)))
     {
-        shade = 0.0f;
+        rgb = 0.0f;
     }
     if (!isfinite(age))
     {
@@ -332,12 +328,16 @@ void splat_voxel(uint3 voxel, Particle particle, EmitterParams emitter, float fa
     }
 
     uint density_u = (uint)min(density * volume_density_scale, 65535.0f);
-    uint shade_u   = (uint)min(shade * density * volume_color_scale, 65535.0f);
+    uint r_u       = (uint)min(rgb.r * density * volume_color_scale, 65535.0f);
+    uint g_u       = (uint)min(rgb.g * density * volume_color_scale, 65535.0f);
+    uint b_u       = (uint)min(rgb.b * density * volume_color_scale, 65535.0f);
     uint age_u     = (uint)min(saturate(age) * density * volume_color_scale, 65535.0f);
 
     InterlockedAdd(particle_volume_density[index], density_u);
-    InterlockedAdd(particle_volume_color[index * 2u + 0u], shade_u);
-    InterlockedAdd(particle_volume_color[index * 2u + 1u], age_u);
+    InterlockedAdd(particle_volume_color[index * 4u + 0u], r_u);
+    InterlockedAdd(particle_volume_color[index * 4u + 1u], g_u);
+    InterlockedAdd(particle_volume_color[index * 4u + 2u], b_u);
+    InterlockedAdd(particle_volume_color[index * 4u + 3u], age_u);
 }
 
 [numthreads(256, 1, 1)]
@@ -506,26 +506,25 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     // could only ever be haze, and the carved structure had no range to work in either, r16 float carries
     // four orders of magnitude past this
     float density = (float)density_u / volume_density_scale;
-    float shade = 0.0f;
-    float age   = 0.0f;
+    float3 rgb = 0.0f;
+    float  age = 0.0f;
     if (density_u > 0u)
     {
-        // both channels were accumulated density weighted, so dividing by the density recovers the mean
+        // all four channels were accumulated density weighted, so dividing by the density recovers the mean
         float norm = (float)density_u * volume_color_scale / volume_density_scale;
-        shade = (float)particle_volume_color[index * 2u + 0u] / norm;
-        age   = (float)particle_volume_color[index * 2u + 1u] / norm;
+        rgb = float3((float)particle_volume_color[index * 4u + 0u],
+                     (float)particle_volume_color[index * 4u + 1u],
+                     (float)particle_volume_color[index * 4u + 2u]) / norm;
+        age = (float)particle_volume_color[index * 4u + 3u] / norm;
     }
 
-    // r shade, g mean parcel age, b spare, a density
-    float4 current = float4(saturate(shade), saturate(age), 0.0f, density);
+    // rgb albedo, a density; age lives in the companion R8_Unorm volume
+    float4 current     = float4(saturate(rgb), density);
+    float  current_age = saturate(age);
 
-    // the splat pass only deposits an evenly spaced subset of the live particles and scales the survivors
-    // up to carry the rest, so one frame of this grid is a sparse unbiased sample of the medium rather
-    // than the medium, and a few fat smooth ellipsoids is exactly what a sparse sample of a plume looks
-    // like, accumulating against a reprojected history averages successive subsets into a dense field for
-    // the price of a texture read, which is what the rotating stride in the splat is there to feed
     bool reset_history = pass_bool(pass_particles_volumetric::reset_history);
-    float4 result = current;
+    float4 result     = current;
+    float  result_age = current_age;
     if (!reset_history)
     {
         float3 world_position = volume_world_position(dispatch_thread_id);
@@ -538,26 +537,32 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
             float  prev_w    = volume_distance_to_slice(prev_dist);
             if (is_valid_uv(prev_uv) && prev_w > 0.0f && prev_w < 1.0f)
             {
-                float4 history = tex3d.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), float3(prev_uv, prev_w), 0.0f);
-                if (all(isfinite(history)))
+                float4 history     = tex3d.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), float3(prev_uv, prev_w), 0.0f);
+                float  history_age = tex_volume_age.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), float3(prev_uv, prev_w), 0.0f);
+                if (all(isfinite(history)) && isfinite(history_age))
                 {
-                    history.rg = saturate(history.rg);
-                    history.a  = max(history.a, 0.0f);
+                    history.rgb = saturate(history.rgb);
+                    history.a   = max(history.a, 0.0f);
+                    history_age = saturate(history_age);
 
-                    // smoke is a medium that moves on its own, so history lags it and holding too much of it
-                    // drags a ghost behind the plume, and a voxel the camera swept across has history that
-                    // belongs to a different part of the world entirely, so both cut the weight
                     float2 uv_delta = prev_uv - float2((float2(dispatch_thread_id.xy) + 0.5f) / float2((float)volume_width, (float)volume_height));
                     float voxel_motion = length(uv_delta * float2((float)volume_width, (float)volume_height));
                     float keep = lerp(volume_history_keep, volume_history_keep_moving, saturate(voxel_motion * 0.5f));
 
-                    result = lerp(current, history, keep);
+                    float new_density = lerp(current.a, history.a, keep);
+                    float w_cur       = current.a * (1.0f - keep);
+                    float w_hist      = history.a * keep;
+                    float w_sum       = w_cur + w_hist;
+                    float3 blended_rgb = w_sum > 0.0001f ? (current.rgb * w_cur + history.rgb * w_hist) / w_sum : current.rgb;
+                    result     = float4(saturate(blended_rgb), new_density);
+                    result_age = w_sum > 0.0001f ? (current_age * w_cur + history_age * w_hist) / w_sum : current_age;
                 }
             }
         }
     }
 
-    tex3d_uav[dispatch_thread_id] = result;
+    tex3d_uav[dispatch_thread_id]          = result;
+    tex_volume_age_uav[dispatch_thread_id] = result_age;
 }
 
 #elif defined(VOLUME_COMPOSITE)
@@ -573,58 +578,89 @@ float3 volume_uv_from_world(float3 world_position)
     return float3(uv, volume_distance_to_slice(distance(world_position, get_camera_position())));
 }
 
-// the medium at a point, r = shade, g = age, a = density
-//
-// two fields hold it. the froxel grid is what the particles were splatted into, and the fluid grid is the
-// smoke the solver carries around the car, which is where the shape of a burnout actually lives. the
-// two never hold the same smoke, the splat fades its particles out exactly where the fluid fades in, so
-// they add, and the shade and the age come out as the density weighted mean of the two
-float4 volume_medium(float3 uvw, float3 world_position)
+// the medium at a point: full RGB albedo, parcel age, and combined density from froxels + fluid
+void volume_medium_rgb(float3 uvw, float3 world_position, out float3 albedo, out float age, out float density)
 {
-    float4 medium = tex3d.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0);
-    if (!all(isfinite(medium)))
+    float4 froxel = tex3d.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0);
+    float  f_age  = tex_volume_age.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0);
+    if (!all(isfinite(froxel)) || !isfinite(f_age))
     {
-        medium = 0.0f;
+        albedo  = 0.0f;
+        age     = 0.0f;
+        density = 0.0f;
     }
     else
     {
-        medium.rg = saturate(medium.rg);
-        medium.a  = max(medium.a, 0.0f);
-    }
-    float4 fluid  = fluid_sample_medium(world_position);
-    if (fluid.a > 0.0f)
-    {
-        float total = medium.a + fluid.a;
-        medium.rg   = (medium.rg * medium.a + fluid.rg * fluid.a) / max(total, 0.0001f);
-        medium.a    = total;
+        albedo  = saturate(froxel.rgb);
+        age     = saturate(f_age);
+        density = max(froxel.a, 0.0f);
     }
 
-    return medium;
+    float3 fluid_albedo;
+    float  fluid_age;
+    float  fluid_density;
+    fluid_sample_medium_rgb(world_position, fluid_albedo, fluid_age, fluid_density);
+    if (fluid_density > 0.0f)
+    {
+        float total = density + fluid_density;
+        float inv   = 1.0f / max(total, 0.0001f);
+        albedo      = (albedo * density + fluid_albedo * fluid_density) * inv;
+        age         = (age * density + fluid_age * fluid_density) * inv;
+        density     = total;
+    }
 }
 
-// how much of the beam survives the medium between this point and the light, without this every voxel
-// is lit as if it were on the surface of the plume and the whole thing reads as an evenly bright cloud
-// with no interior, which is the single biggest reason smoke fails to look like smoke
-float volume_self_shadow(float3 position, float3 light_dir, float time)
+float volume_self_shadow_ex(float3 position, float3 light_dir, float time, uint taps, float shadow_len, float jitter)
 {
-    float step_length = volume_shadow_length / (float)volume_shadow_taps;
+    float step_length   = shadow_len / (float)taps;
     float optical_depth = 0.0f;
 
-    [unroll]
-    for (uint i = 0u; i < volume_shadow_taps; i++)
+    [loop]
+    for (uint i = 0u; i < taps; i++)
     {
-        float3 p = position + light_dir * (((float)i + 0.5f) * step_length);
+        float3 p   = position + light_dir * (((float)i + jitter) * step_length);
         float3 uvw = volume_uv_from_world(p);
-        // the grid carries the mean parcel age alongside the density, so each tap gets the noise phase
-        // belonging to the smoke actually standing there rather than the phase of the sample we came from
-        float4 s = volume_medium(uvw, p);
-        optical_depth += volume_carve_density_coarse(s.a, p, time, s.g) * step_length;
+        float3 dummy_albedo;
+        float  s_age;
+        float  s_density;
+        volume_medium_rgb(uvw, p, dummy_albedo, s_age, s_density);
+        if (s_density > 0.0005f)
+        {
+            optical_depth += volume_carve_density_coarse(s_density, p, time, s_age) * step_length;
+        }
     }
 
     return exp(-optical_depth * volume_shadow_density * volume_extinction_scale);
 }
 
-float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_direction, uint2 pixel, float2 uv, bool self_shadow, float time)
+#ifdef RAY_TRACING_ENABLED
+float trace_volume_shadow_ray(Light light, float3 sample_pos, float3 light_dir)
+{
+    float t_max = 60.0f;
+    if (!light.is_directional())
+    {
+        float3 target   = light.is_area() ? light.compute_closest_point_on_area(sample_pos) : light.position;
+        float  dist     = length(target - sample_pos);
+        if (dist <= 0.22f)
+        {
+            return 1.0f;
+        }
+        t_max = max(dist - 0.16f, 0.01f);
+    }
+
+    RayDesc ray;
+    ray.Origin    = sample_pos + light_dir * 0.06f;
+    ray.Direction = light_dir;
+    ray.TMin      = 0.001f;
+    ray.TMax      = t_max;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
+    query.Proceed();
+    return query.CommittedStatus() == COMMITTED_NOTHING ? 1.0f : 0.0f;
+}
+#endif
+
+float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_direction, uint2 pixel, float2 uv, bool self_shadow, bool local_self_shadow, float time, float jitter)
 {
     Surface surface = build_volume_surface(sample_pos, ray_direction, pixel, uv);
 
@@ -639,7 +675,13 @@ float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_dir
         return 0.0f;
     }
 
-    surface.normal = light_dir;
+    // Soft near-field knee prevents inverse-square spikes when taillights or exhaust flashes sit inside dense smoke
+    if (!light.is_directional())
+    {
+        local_atten = local_atten / (1.0f + local_atten * 0.22f);
+    }
+
+    surface.normal      = light_dir;
     surface.bent_normal = light_dir;
 
     float visibility = 1.0f;
@@ -648,7 +690,8 @@ float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_dir
     #ifdef RAY_TRACING_ENABLED
         if (is_ray_traced_shadows_enabled() || is_restir_pt_enabled())
         {
-            visibility = 1.0f;
+            // Keep inline RT occlusion for the dominant directional light; local lights rely on attenuation + self-shadowing
+            visibility = light.is_directional() ? trace_volume_shadow_ray(light, sample_pos, light_dir) : 1.0f;
         }
         else
     #endif
@@ -656,28 +699,35 @@ float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_dir
             visibility = compute_shadow(surface, light);
         }
     }
-    float phase      = volume_phase(dot(ray_direction, light_dir), light.is_directional() ? volume_phase_directional : volume_phase_local);
+    if (visibility <= 0.001f)
+    {
+        return 0.0f;
+    }
+
+    float phase = volume_phase(dot(ray_direction, light_dir), light.is_directional() ? volume_phase_directional : volume_phase_local);
 
     if (self_shadow)
     {
-        visibility *= volume_self_shadow(sample_pos, light_dir, time);
+        visibility *= volume_self_shadow_ex(sample_pos, light_dir, time, volume_shadow_taps, volume_shadow_length, jitter);
+    }
+    else if (local_self_shadow && (local_atten * light.intensity) > 0.04f)
+    {
+        visibility *= volume_self_shadow_ex(sample_pos, light_dir, time, volume_shadow_taps_local, volume_shadow_length_local, jitter);
     }
 
     return light.color * light.intensity * local_atten * visibility * phase;
 }
 
-float3 evaluate_volume_lighting(float3 sample_pos, float3 ray_direction, uint2 pixel, float2 uv, float time)
+float3 evaluate_volume_lighting(float3 sample_pos, float3 ray_direction, uint2 pixel, float2 uv, float time, float jitter)
 {
-    // skylight, the old fill was the extincted sun color at two and a half percent, so the only thing
-    // lighting the medium was the warm beam and white smoke came out brown
-    float3 lighting = get_sky_fill_radiance() * volume_sky_fill;
+    // skylight plus subtle night sky / stadium-haze ambient floor so unlit night plumes stay softly legible instead of crushing to black
+    float3 night    = (night_sky_radiance(0.35f) + night_airglow_rad * 1.15f) * 1.45f;
+    float3 lighting = get_sky_fill_radiance() * volume_sky_fill + night;
     uint total_lights = buffer_frame.cluster_light_count;
 
     if (total_lights > 0u)
     {
-        // only the dominant light pays for a light march, it is the one that carries the shape and four
-        // extra taps per local light would multiply the cost of the whole composite
-        lighting += evaluate_volume_light(0u, sample_pos, ray_direction, pixel, uv, true, time);
+        lighting += evaluate_volume_light(0u, sample_pos, ray_direction, pixel, uv, true, false, time, jitter);
     }
 
     if (total_lights > 1u)
@@ -687,16 +737,15 @@ float3 evaluate_volume_lighting(float3 sample_pos, float3 ray_direction, uint2 p
         uint flat_id = cluster_flat(cid);
         uint2 range  = cluster_light_grid[flat_id];
 
-        // this runs once per ray march step per pixel, so an uncapped cluster multiplies the whole
-        // composite by the local light count, the nearest few carry the look
-        const uint max_local_lights = 2u;
+        // 4 nearest local lights cover headlights, taillights, brake lights, and nearby floodlights
+        const uint max_local_lights = 4u;
         uint light_count = min(range.y, max_local_lights);
 
         [loop]
         for (uint k = 0u; k < light_count; k++)
         {
             uint light_index = cluster_light_indices[range.x + k];
-            lighting += evaluate_volume_light(light_index, sample_pos, ray_direction, pixel, uv, false, time);
+            lighting += evaluate_volume_light(light_index, sample_pos, ray_direction, pixel, uv, false, k < 2u, time, jitter);
         }
     }
 
@@ -714,20 +763,9 @@ float4 march_particle_volume(uint2 pixel, float3 scene_pos, float scene_distance
     float transmittance = 1.0f;
     float3 scattering = 0.0f;
     float3 ray_direction = normalize(scene_pos - get_camera_position());
-    // the drift offset gets multiplied by the octave frequency, so an unwrapped clock runs out of
-    // fractional precision after a while and the field starts to quantise, ten minutes is long enough
-    // that the repeat never reads as a loop
     float time = fmod((float)buffer_frame.time, 600.0f);
-
-    // the carved density carries structure finer than a step length, so evenly spaced samples land on
-    // the same features every frame and read as depth banding, offsetting each ray by a fraction of a
-    // step turns that into noise which taa resolves
     float jitter = noise_blue(float2(pixel));
 
-    // a fixed fraction of the distance to the scene spends nearly every sample in empty air, the plume is
-    // a few metres deep in a shot that is twenty five to the wall behind it, so the samples that actually
-    // landed inside the smoke sat half a metre apart and nothing finer than that could resolve however
-    // fine the noise got, step long through empty space and short once inside the medium instead
     const uint  max_steps     = 32u;
     const float enter_density = 0.002f;
     float initial_step = max(0.38f, volume_slice_thickness(0.0f) * 3.5f);
@@ -740,15 +778,18 @@ float4 march_particle_volume(uint2 pixel, float3 scene_pos, float scene_distance
     [loop]
     for (uint i = 0u; i < max_steps; i++)
     {
-        if (t >= scene_distance || transmittance < 0.025f)
+        if (t >= scene_distance || transmittance < 0.03f)
         {
             break;
         }
 
         float3 sample_pos = get_camera_position() + ray_direction * t;
-        float4 sample = volume_medium(float3(uv, volume_distance_to_slice(t)), sample_pos);
-        float empty_step = max(0.38f, volume_slice_thickness(t) * 3.5f);
-        if (sample.a <= enter_density)
+        float3 sample_albedo;
+        float  sample_age;
+        float  sample_density;
+        volume_medium_rgb(float3(uv, volume_distance_to_slice(t)), sample_pos, sample_albedo, sample_age, sample_density);
+        float empty_step = max(0.35f, volume_slice_thickness(t) * 3.2f);
+        if (sample_density <= enter_density)
         {
             t += empty_step;
             light_phase = 0u;
@@ -762,35 +803,35 @@ float4 march_particle_volume(uint2 pixel, float3 scene_pos, float scene_distance
             in_medium = true;
             float back_t = max(t - 0.5f * empty_step, 0.0f);
             float3 back_pos = get_camera_position() + ray_direction * back_t;
-            float4 back_sample = volume_medium(float3(uv, volume_distance_to_slice(back_t)), back_pos);
-            if (back_sample.a > enter_density)
+            float3 back_albedo;
+            float  back_age;
+            float  back_density;
+            volume_medium_rgb(float3(uv, volume_distance_to_slice(back_t)), back_pos, back_albedo, back_age, back_density);
+            if (back_density > enter_density)
             {
-                t = back_t;
-                sample_pos = back_pos;
-                sample = back_sample;
+                t              = back_t;
+                sample_pos     = back_pos;
+                sample_albedo  = back_albedo;
+                sample_age     = back_age;
+                sample_density = back_density;
             }
         }
 
         // Resolve dense billows cleanly while spending fewer samples in thin fringes.
-        float slice_fraction = lerp(1.4f, 0.75f, saturate(sample.a * 2.0f));
-        float fine_step = clamp(volume_slice_thickness(t) * slice_fraction, 0.08f, 0.65f);
-        float density = volume_carve_density(sample.a, sample_pos, time, sample.g);
+        float slice_fraction = lerp(1.25f, 0.65f, saturate(sample_density * 2.0f));
+        float fine_step = clamp(volume_slice_thickness(t) * slice_fraction, 0.06f, 0.38f);
+        float density = volume_carve_density(sample_density, sample_pos, time, sample_age);
 
         if (density > 0.0001f)
         {
-            // the light march is the expensive part and the beam does not change much across a tenth of a
-            // metre, so it is refreshed every fourth sample and reused in between
             if (light_phase == 0u)
             {
-                lighting = evaluate_volume_lighting(sample_pos, ray_direction, pixel, uv, time);
+                lighting = evaluate_volume_lighting(sample_pos, ray_direction, pixel, uv, time, jitter);
             }
-            light_phase = (light_phase + 1u) % 4u;
+            light_phase = (light_phase + 1u) % 3u;
 
             float optical_depth = density * fine_step * volume_extinction_scale;
 
-            // successive scattering orders, each dimmer and reaching deeper because light that has already
-            // bounced is scattered out of the beam less readily, summing a few lifts the inside of the
-            // plume out of shadow without a second light evaluation
             float3 in_scatter = 0.0f;
             float order_extinction = 1.0f;
             float order_gain = 1.0f;
@@ -803,11 +844,9 @@ float4 march_particle_volume(uint2 pixel, float3 scene_pos, float scene_distance
                 order_gain       *= volume_scatter_gain;
             }
 
-            // the grid holds a scalar shade rather than three channels of colour, the smoke authored here
-            // is neutral to within a couple of percent and the channels that buys pay for the age above
             FogTransport fog = sample_fog_volume(render_uv_to_screen_uv(uv), t);
             float step_transmittance = exp(-optical_depth);
-            scattering += transmittance * (fog.transmittance * sample.r * in_scatter
+            scattering += transmittance * (fog.transmittance * sample_albedo * in_scatter
                 + fog.scattering * (1.0f - step_transmittance));
             transmittance *= step_transmittance;
         }

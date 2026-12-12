@@ -4545,9 +4545,13 @@ namespace spartan
         vector<Entity*> roads;
         for (Entity* entity : World::GetEntities())
         {
-            Spline* spline = entity ? entity->GetComponent<Spline>() : nullptr;
-            if (!spline || !entity->GetActive() || !spline->GetMeshEnabled() || spline->GetProfile() != SplineProfile::Road) continue;
-            for (Entity* part : {entity, entity->GetChildByName("spline_sidewalk"), entity->GetChildByName("spline_road_shoulder")})
+            if (!entity || !entity->GetActive()) continue;
+            Spline* spline = entity->GetComponent<Spline>();
+            const bool road = spline && spline->GetMeshEnabled() && spline->GetProfile() == SplineProfile::Road;
+            // A tagged foundation blocks scatter under buildings without carving the terrain height.
+            if (!road && !entity->HasTag("terrain_no_scatter")) continue;
+            for (Entity* part : {entity, road ? entity->GetChildByName("spline_sidewalk") : nullptr,
+                                        road ? entity->GetChildByName("spline_road_shoulder") : nullptr})
             {
                 if (!part || !part->GetActive()) continue;
                 Render* render = part->GetComponent<Render>();

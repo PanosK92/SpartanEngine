@@ -1257,7 +1257,6 @@ namespace car
             actor->setLinearDamping(0.0f);
             actor->setAngularDamping(0.0f);
             actor->setSolverIterationCounts(suspension_position_iterations, suspension_velocity_iterations);
-            actor->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_CCD, true);
             multibody.scene->addActor(*actor);
             register_multibody_actor(actor);
             return actor;
@@ -3199,6 +3198,80 @@ namespace car
     }
 
 
+    void Simulation::invalidate_precomputed_probes()
+    {
+        for (int i = 0; i < wheel_count; i++)
+        {
+            precomputed_probes[i].valid = false;
+        }
+    }
+
+    void Simulation::precompute_suspension_probes(PxScene* scene, float dt)
+    {
+        invalidate_precomputed_probes();
+        if (!body || !scene || !std::isfinite(dt) || dt <= 0.0f || dyno.mounted || vehicle_sleeping)
+        {
+            return;
+        }
+
+        PxTransform pose = body->getGlobalPose();
+        if (!is_finite_vec(pose.p) || !std::isfinite(pose.q.x) || !std::isfinite(pose.q.y) || !std::isfinite(pose.q.z) || !std::isfinite(pose.q.w))
+        {
+            return;
+        }
+
+        PxVec3 local_down = pose.q.rotate(PxVec3(0, -1, 0));
+        PxVec3 local_up   = -local_down;
+
+        PxQueryFilterData filter;
+        filter.flags = PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::ePREFILTER;
+        self_filter.ignore = body;
+
+        const int row_count      = PxClamp(spec.tire_probe_rows, 1, max_tire_probe_rows);
+        const int column_count   = PxClamp(spec.tire_probe_columns, 1, max_tire_probe_columns);
+        const float arc          = PxClamp(spec.tire_probe_arc, 0.0f, 0.7f);
+        const float rows_inverse = 1.0f / static_cast<float>(row_count);
+
+        for (int i = 0; i < wheel_count; i++)
+        {
+            float wr_raw            = cfg.wheel_radius_for(i);
+            float wheel_radius      = (std::isfinite(wr_raw) && wr_raw > 0.0f) ? PxMax(wr_raw, 0.05f) : 0.34f;
+            float wheel_width       = PxMax(cfg.wheel_width_for(i), 0.05f);
+            PxRigidDynamic* wheel_actor = multibody.corners[i].wheel_body;
+            PxTransform wheel_pose  = wheel_actor ? wheel_actor->getGlobalPose() : PxTransform(pose.transform(wheel_offsets[i]), pose.q);
+            if (!wheel_pose.isFinite())
+            {
+                return;
+            }
+            PxVec3 wheel_center     = wheel_pose.p;
+            PxQuat query_rotation   = wheel_pose.q;
+            PxVec3 wheel_axis       = query_rotation.rotate(PxVec3(1.0f, 0.0f, 0.0f));
+            PxVec3 plane_down       = local_down - wheel_axis * local_down.dot(wheel_axis);
+            if (plane_down.normalize() < 1e-4f)
+            {
+                plane_down = local_down;
+            }
+
+            float downward_speed    = wheel_actor ? PxMax(wheel_actor->getLinearVelocity().dot(local_down), 0.0f) : PxMax(body->getLinearVelocity().dot(local_down), 0.0f);
+            float predicted_travel  = PxMax(downward_speed * dt, 0.005f);
+            float max_penetration   = PxMin(wheel_radius * 0.25f, 0.05f);
+            float ray_length        = wheel_radius + PxMax(0.08f, predicted_travel);
+            float crown             = PxClamp(spec.tire_crown_drop, 0.0f, wheel_radius * 0.15f);
+
+            precomputed_wheel_probes& out = precomputed_probes[i];
+            out.hit_count = 0;
+            for (int r = 0; r < row_count; r++)
+            {
+                float offset       = (static_cast<float>(r) + 0.5f) * rows_inverse - 0.5f;
+                float row_radius   = wheel_radius + crown * (1.0f / 3.0f - 4.0f * offset * offset);
+                out.row_centers[r] = wheel_center + wheel_axis * (offset * wheel_width);
+                out.rows[r]        = probe_tread_row(scene, out.row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, column_count, arc, filter);
+                out.hit_count     += out.rows[r].hit ? 1 : 0;
+            }
+            out.valid = true;
+        }
+    }
+
     void Simulation::update_suspension(PxScene* scene, float dt, bool apply_forces)
     {
             PxTransform pose = body->getGlobalPose();
@@ -3273,15 +3346,28 @@ namespace car
                 tire_probe_row rows[max_tire_probe_rows];
                 PxVec3 row_centers[max_tire_probe_rows];
                 int hit_count = 0;
-                for (int r = 0; r < row_count; r++)
+                if (precomputed_probes[i].valid)
                 {
-                    float offset = (static_cast<float>(r) + 0.5f) * rows_inverse - 0.5f;
-                    // a tread is crowned, and the mean radius is held at nominal so a flat road at zero
-                    // camber still loads exactly as the single point model did before
-                    float row_radius = wheel_radius + crown * (1.0f / 3.0f - 4.0f * offset * offset);
-                    row_centers[r] = wheel_center + wheel_axis * (offset * wheel_width);
-                    rows[r] = probe_tread_row(scene, row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, column_count, arc, filter);
-                    hit_count += rows[r].hit ? 1 : 0;
+                    for (int r = 0; r < row_count; r++)
+                    {
+                        row_centers[r] = precomputed_probes[i].row_centers[r];
+                        rows[r]        = precomputed_probes[i].rows[r];
+                    }
+                    hit_count = precomputed_probes[i].hit_count;
+                    precomputed_probes[i].valid = false;
+                }
+                else
+                {
+                    for (int r = 0; r < row_count; r++)
+                    {
+                        float offset = (static_cast<float>(r) + 0.5f) * rows_inverse - 0.5f;
+                        // a tread is crowned, and the mean radius is held at nominal so a flat road at zero
+                        // camber still loads exactly as the single point model did before
+                        float row_radius = wheel_radius + crown * (1.0f / 3.0f - 4.0f * offset * offset);
+                        row_centers[r] = wheel_center + wheel_axis * (offset * wheel_width);
+                        rows[r] = probe_tread_row(scene, row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, column_count, arc, filter);
+                        hit_count += rows[r].hit ? 1 : 0;
+                    }
                 }
 
                 if (hit_count == 0)
@@ -6485,6 +6571,7 @@ namespace car
                 }
                 else
                 {
+                    invalidate_precomputed_probes();
                     const PxTransform recovered = last_finite_chassis_pose_valid ? last_finite_chassis_pose : PxTransform(PxVec3(0.0f, 1.0f, 0.0f));
                     if (pose_bad)
                     {

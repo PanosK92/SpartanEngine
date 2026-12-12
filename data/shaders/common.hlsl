@@ -453,6 +453,18 @@ float get_ocean_height(float2 world_xz)
 }
 
 // One sunlight path for surface caustics and the participating water medium.
+// Air-to-water unpolarized Fresnel transmission. The refracted cosine also
+// determines the length of the submerged path through a vertical column.
+float ocean_entry_transmission(float incident, out float underwater)
+{
+    const float n = 1.333f;
+    float c = saturate(incident);
+    underwater = sqrt(1.0f - (1.0f - c * c) / (n * n));
+    float rs = (c - n * underwater) / (c + n * underwater);
+    float rp = (n * c - underwater) / (n * c + underwater);
+    return 1.0f - 0.5f * (rs * rs + rp * rp);
+}
+
 // The wave slope Jacobian focuses the refracted beam; absorption removes light
 // along that same path. Apply this to incident light before the surface BRDF.
 float3 get_ocean_sun_transmission(float3 position, float3 to_sun, float footprint, bool integrate_disk = true)
@@ -474,9 +486,10 @@ float3 get_ocean_sun_transmission(float3 position, float3 to_sun, float footprin
         return 1.0f;
     if (to_sun.y <= 0.0f)
         return 0.0f;
-    float3 refracted = -refract(-to_sun, float3(0.0f, 1.0f, 0.0f), 1.0f / 1.333f);
-    float travel = depth / max(refracted.y, 0.05f);
-    float2 entry = position.xz + refracted.xz * travel;
+    float underwater;
+    float transmission = ocean_entry_transmission(to_sun.y, underwater);
+    float travel = depth / underwater;
+    float2 entry = position.xz + to_sun.xz * (travel / 1.333f);
     // Unresolved wave focus averages to one. Sampling centimetre caustics in
     // kilometre-away fog cells creates flickering dots instead of light shafts.
     float focus = 1.0f;
@@ -506,7 +519,7 @@ float3 get_ocean_sun_transmission(float3 position, float3 to_sun, float footprin
         // brightness that flickers with the waves, cells wider than the pattern take its mean of one
         focus = lerp(1.0f, resolved_focus, saturate(buffer_frame.ocean_caustics_intensity) * wave_detail * caustic_detail);
     }
-    return lerp(1.0f.xxx, exp(-get_ocean_extinction() * travel) * focus, saturate(depth / 0.08f));
+    return lerp(1.0f.xxx, transmission * exp(-get_ocean_extinction() * travel) * focus, saturate(depth / 0.08f));
 }
 
 // fast 1d hash
@@ -583,7 +596,7 @@ float ocean_whitecap_coverage(float foam, float2 world_xz)
     }
     float coastal_fade = smoothstep(0.15f, 1.5f, max(get_ocean_water_depth(world_xz), 0.0f));
     foam               = saturate(foam);
-    return foam * sqrt(foam) * coastal_fade;
+    return smoothstep(0.025f, 0.85f, foam) * coastal_fade;
 }
 
 float ocean_foam_footprint(float view_distance)
@@ -639,7 +652,6 @@ float get_ocean_foam(float2 grid_xz, float3 water_position, float view_distance,
 void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_distance, float pixel_footprint, out float3 normal, out float foam, out float resolved, out float wake_turbulence)
 {
     uint cascades     = buffer_frame.ocean_cascade_count;
-    uint foam_carrier = min(1u, max(cascades, 1u) - 1u);
     float2 slope      = 0.0f;
     float depth       = get_ocean_water_depth(grid_xz);
     foam              = 0.0f;
@@ -649,19 +661,19 @@ void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_dist
     [loop] for (uint c = 0; c < cascades; ++c)
     {
         float L    = buffer_frame.ocean_cascade_length[c];
-        // coarser cascades are band limited to a tenth of their patch, the finest one runs to its nyquist texel and has no mips
-        bool finest = c + 1 == cascades;
-        float fade  = finest
-            ? 1.0f - smoothstep(L / 256.0f, L / 32.0f, pixel_footprint)
-            : 1.0f - smoothstep(L / 64.0f, L / 16.0f, pixel_footprint);
+        // The k^-4 tail contributes equal slope variance per octave.
+        // Integrate up to the pixel Nyquist frequency, then transfer the
+        // missing variance to the BRDF. Amplitudes scale as sqrt(variance).
+        float low = c == 0u ? 1.0f : 3.5f;
+        float high = c + 1u == cascades ? 192.0f : 14.0f;
+        float weight = log2(high / low);
+        float limit = L / max(2.0f * pixel_footprint, 1e-5f);
+        float fraction = saturate(log2(max(limit / low, 1.0f)) / weight);
+        float fade = sqrt(fraction) * smoothstep(0.0f, 0.25f, fraction);
+        resolved += fade * fade * weight;
+        weight_sum += weight;
 
-        // slope variance grows with wave number, so the short cascades carry most of it
-        float weight = 1.0f / L;
-        resolved    += fade * weight;
-        weight_sum  += weight;
-
-        // skip sampling cascades whose slope has fully faded out (only the foam carrier writes non-zero whitecaps)
-        if (fade <= 1e-4f && c != foam_carrier)
+        if (fade <= 1e-4f && c >= 2u)
         {
             continue;
         }

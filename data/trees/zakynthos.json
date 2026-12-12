@@ -1,0 +1,70 @@
+{
+  "export_directory": "project/game_resources/trees",
+  "lod_note": "Virtual geometry with clustered foliage cards and a whole-tree impostor baked from bark and foliage materials.",
+  "generator": "Tree Creator",
+  "recipes": [
+    {
+      "age": 0.65,
+      "branchiness": 0.65,
+      "leafiness": 1,
+      "name": "plan_aleppo",
+      "quality": "standard",
+      "seed": 1147,
+      "wildness": 0.5,
+      "season": "summer",
+      "variations": 3,
+      "species": "zakynthos_aleppo_pine"
+    },
+    {
+      "age": 0.55,
+      "branchiness": 0.5,
+      "leafiness": 1,
+      "name": "plan_olive",
+      "quality": "standard",
+      "seed": 3511,
+      "wildness": 0.5,
+      "season": "summer",
+      "variations": 3,
+      "species": "zakynthos_olive"
+    },
+    {
+      "age": 0.55,
+      "branchiness": 0.5,
+      "leafiness": 1,
+      "name": "plan_cypress",
+      "quality": "standard",
+      "seed": 421,
+      "wildness": 0.5,
+      "season": "summer",
+      "variations": 2,
+      "species": "mediterranean_cypress"
+    },
+    {
+      "age": 0.5,
+      "branchiness": 0.5,
+      "leafiness": 1,
+      "name": "plan_carob",
+      "quality": "standard",
+      "seed": 6173,
+      "wildness": 0.5,
+      "season": "summer",
+      "variations": 2,
+      "species": "carob"
+    },
+    {
+      "age": 0.05,
+      "branchiness": 0.5,
+      "leafiness": 1,
+      "name": "plan_aleppo_young",
+      "quality": "standard",
+      "seed": 9281,
+      "wildness": 0.5,
+      "season": "summer",
+      "variations": 2,
+      "species": "zakynthos_aleppo_pine"
+    }
+  ],
+  "world": "game",
+  "export_note": "Run tree_export with reset=true for each recipe. Move each named folder from project/models/trees to the export directory and update the prefab and material paths. Refresh foliage overrides in home_garage/materials and clear their obsolete packed texture references.",
+  "species_sources": "data/trees/species/greece"
+}

@@ -299,6 +299,39 @@ namespace spartan
             return TerrainDeformation::SampleOffset(point.x, point.z);
         }
 
+        mutex active_vehicles_mutex;
+        vector<CarPhysics*> active_vehicles;
+
+        void register_active_vehicle(CarPhysics* vehicle)
+        {
+            bool register_callback = false;
+            {
+                lock_guard<mutex> lock(active_vehicles_mutex);
+                if (find(active_vehicles.begin(), active_vehicles.end(), vehicle) == active_vehicles.end())
+                {
+                    active_vehicles.push_back(vehicle);
+                }
+                register_callback = active_vehicles.size() == 1;
+            }
+            if (register_callback)
+            {
+                PhysicsWorld::RegisterStepCallback(&active_vehicles, CarPhysics::TickAllVehiclesSubstep);
+            }
+        }
+
+        void unregister_active_vehicle(CarPhysics* vehicle)
+        {
+            bool unregister_callback = false;
+            {
+                lock_guard<mutex> lock(active_vehicles_mutex);
+                active_vehicles.erase(remove(active_vehicles.begin(), active_vehicles.end(), vehicle), active_vehicles.end());
+                unregister_callback = active_vehicles.empty();
+            }
+            if (unregister_callback)
+            {
+                PhysicsWorld::UnregisterStepCallback(&active_vehicles);
+            }
+        }
     }
     car::Simulation* CarPhysics::EnsureVehicleSimulation()
     {
@@ -429,6 +462,69 @@ namespace spartan
             if (VehicleState().car)
             {
                 VehicleState().car->Tick();
+            }
+        }
+    }
+
+    void CarPhysics::TickAllVehiclesSubstep(float dt)
+    {
+        static vector<CarPhysics*> vehicles;
+        static vector<car::Simulation*> probe_sims;
+        vehicles.clear();
+        {
+            lock_guard<mutex> lock(active_vehicles_mutex);
+            vehicles = active_vehicles;
+        }
+        if (vehicles.empty())
+        {
+            return;
+        }
+
+        probe_sims.clear();
+        PxScene* scene = nullptr;
+        for (CarPhysics* car : vehicles)
+        {
+            if (!car || !car->m_vehicle)
+            {
+                continue;
+            }
+            auto& state = car->VehicleState();
+            car::Simulation* sim = state.vehicle_simulation.get();
+            if (!state.vehicle_simulation_active || state.vehicle_distance_paused || state.vehicle_sim_mode != VehicleSimMode::Full || !sim || !sim->get_body() || sim->dyno.mounted)
+            {
+                continue;
+            }
+            if (!state.wheel_offsets_synced)
+            {
+                car->SyncWheelOffsetsFromEntities();
+                state.wheel_offsets_synced = true;
+            }
+            sim->surface_resolver       = classify_ground_actor;
+            sim->water_resolver         = resolve_water_depth;
+            sim->ground_offset_resolver = resolve_ground_offset;
+            if (!scene)
+            {
+                scene = sim->get_body()->getScene();
+            }
+            probe_sims.push_back(sim);
+        }
+
+        if (scene && probe_sims.size() > 1)
+        {
+            ThreadPool::ParallelLoop([scene, dt](uint32_t start, uint32_t end)
+            {
+                for (uint32_t i = start; i < end; ++i)
+                {
+                    probe_sims[i]->precompute_suspension_probes(scene, dt);
+                }
+            }, static_cast<uint32_t>(probe_sims.size()));
+        }
+
+        for (CarPhysics* car : vehicles)
+        {
+            if (car && car->m_vehicle)
+            {
+                car->TickVehicleSubstep(dt);
             }
         }
     }
@@ -2422,7 +2518,7 @@ namespace spartan
         // Cheap/distant traffic keeps its undeformed mesh. Only physical tires
         // near the camera need skinning; restore the original if leaving range.
         if (Camera* camera = World::GetCamera())
-            grounded &= Vector3::DistanceSquared(camera->GetEntity()->GetPosition(), wheel_entity->GetPosition()) < 40.0f * 40.0f;
+            grounded &= Vector3::DistanceSquared(camera->GetEntity()->GetPosition(), wheel_entity->GetPosition()) < 18.0f * 18.0f;
         grounded &= state.grounded && state.tire_load > 0;
         auto& visual = VehicleState().tire_visuals[wheel_index];
         if (!visual && !grounded) return;
@@ -2840,7 +2936,7 @@ namespace spartan
             }
 
             // run the vehicle force model in lockstep with the fixed physics step
-            PhysicsWorld::RegisterStepCallback(this, [this](float dt) { TickVehicleSubstep(dt); });
+            register_active_vehicle(this);
         }
         else
         {
@@ -2851,7 +2947,7 @@ namespace spartan
     }
     void CarPhysics::Remove()
     {
-        PhysicsWorld::UnregisterStepCallback(this);
+        unregister_active_vehicle(this);
         if (!m_vehicle) return;
         if (VehicleState().vehicle_simulation && VehicleState().vehicle_simulation->get_body())
         {

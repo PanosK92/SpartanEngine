@@ -8,7 +8,7 @@ species look like itself lives in these files.
 
 - `id`, `name`, `scientific`, `region`, `description`: identity, the region string groups the species list.
 - `class`: `broadleaf`, `conifer`, `palm` or `shrub`, picks defaults and the impostor style.
-- `budget`: lod 0 triangle target at the standard quality, foliage gets about 70% of it.
+- `budget`: source triangle target at the standard quality, foliage gets about 70% of it.
 - `height`, `height_var`: metres at age 0.5.
 - `trunk`: radius (fraction of height), taper, flare, lean, gnarl, twist, multi stem split.
 - `crown`: envelope shape and base height, leaves outside it are pruned.

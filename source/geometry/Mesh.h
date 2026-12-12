@@ -238,6 +238,7 @@ namespace spartan
         // root entity
         Entity* GetRootEntity() { return m_root_entity; }
         void SetRootEntity(Entity* entity) { m_root_entity = entity; }
+        uint32_t GetImpostorSubMesh() const { return m_impostor_sub_mesh; }
 
         // mesh type
         MeshType GetType() const          { return m_type; }
@@ -366,8 +367,9 @@ namespace spartan
 
         // misc
         std::mutex m_mutex;
-        Entity* m_root_entity = nullptr;
-        MeshType m_type       = MeshType::Max;
+        Entity* m_root_entity        = nullptr;
+        uint32_t m_impostor_sub_mesh = UINT32_MAX;
+        MeshType m_type              = MeshType::Max;
         bool m_dynamic        = false;
         std::shared_ptr<Skeleton> m_skeleton;
         std::unique_ptr<SkeletalMeshBinding> m_skeletal_mesh_binding;

@@ -6,17 +6,17 @@
   "description": "Dense coastal Aleppo pine for the Zakynthos woodland, with an irregular spreading crown and economical branch geometry.",
   "class": "conifer",
   "evergreen": true,
-  "budget": 58000,
+  "budget": 54000,
   "height": 15.0,
   "height_var": 0.2,
   "trunk": {
     "radius": 0.022,
     "taper": 0.12,
-    "flare": 0.28,
+    "flare": 0.42,
     "lean": 9,
-    "gnarl": 0.44,
+    "gnarl": 0.32,
     "twist": 0.10,
-    "segments": 16
+    "segments": 22
   },
   "crown": {
     "shape": "hemispherical",
@@ -33,7 +33,7 @@
       "down_angle": 64,
       "down_angle_tip": 42,
       "down_angle_var": 16,
-      "whorl": 3,
+      "whorl": 2,
       "rotate": 110,
       "curve": -22,
       "curve_var": 28,
@@ -69,20 +69,20 @@
   "leaves": {
     "shape": "needle",
     "size": 0.105,
-    "card_size": 0.35,
+    "card_size": 0.37,
     "density": 10.2,
     "start": 0.14,
     "tilt": 0.35,
     "per_card": 12,
     "color": [
-      0.052,
-      0.122,
-      0.024
+      0.057,
+      0.110,
+      0.035
     ],
     "color_back": [
-      0.128,
-      0.210,
-      0.038
+      0.145,
+      0.192,
+      0.055
     ],
     "color_var": 0.24,
     "translucency": 0.56
@@ -99,7 +99,7 @@
       0.045,
       0.030
     ],
-    "scale": 0.48,
+    "scale": 1.12,
     "roughness": 0.90
   }
 }

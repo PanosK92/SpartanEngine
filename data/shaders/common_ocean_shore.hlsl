@@ -267,103 +267,74 @@ float3 ocean_shore_surface(float2 grid_xz, float time, float spacing = 0.0f)
     return float3(grid_xz.x + o.displacement.x, y, grid_xz.y + o.displacement.z);
 }
 
-// organic multi-octave turbulent foam field, fades each octave to its mean as the pixel footprint grows
-// so close water shows crisp frothy curds and wind-drawn wisps while distant swells never shimmer
-float ocean_foam_fbm(float2 q, float footprint, out float fine_froth)
+// Signed distance to the nearest opening in a film of bubbles, in cell units.
+// The four nearest lattice points suffice because jitter + radius + edge
+// width stays below one cell. One hash provides centre and radius.
+float ocean_foam_pores(float2 p, float pixel, int salt)
 {
-    // two-scale eddy domain warp breaks up grid alignment and gives foam trails turbulent shear
-    const float warp_coarse = 1.05f;
-    float warp_fade_0 = 1.0f - smoothstep(0.15f, 0.70f, footprint / warp_coarse);
-    if (warp_fade_0 > 0.0f)
+    float detail = 1.0f - smoothstep(0.12f, 0.55f, pixel);
+    if (detail <= 0.0f)
+        return 0.5f;
+
+    int2 base = int2(floor(p));
+    float2 f = frac(p);
+    float gap = 1.0f;
+    [unroll] for (int i = 0; i < 4; ++i)
     {
-        float2 warp0 = float2(
-            ocean_shore_noise(q / warp_coarse + float2(3.1f, 7.4f), 29),
-            ocean_shore_noise(q / warp_coarse + float2(11.7f, 2.3f), 31)
-        ) - 0.5f;
-        q += warp0 * (0.55f * warp_fade_0);
+        int2 offset = int2(i & 1, i >> 1);
+        int2 cell = base + offset;
+        uint bits = ocean_shore_hash_u(uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u ^ uint(salt));
+        float2 jitter = (float2(bits & 1023u, (bits >> 10u) & 1023u) / 1023.0f - 0.5f) * 0.56f;
+        float radius = 0.20f + 0.32f * float(bits >> 20u) / 4095.0f;
+        gap = min(gap, length(f - offset - jitter) - radius);
     }
-
-    const float warp_fine = 0.26f;
-    float warp_fade_1 = 1.0f - smoothstep(0.15f, 0.70f, footprint / warp_fine);
-    if (warp_fade_1 > 0.0f)
-    {
-        float2 warp1 = float2(
-            ocean_shore_noise(q / warp_fine + float2(5.7f, 1.9f), 37),
-            ocean_shore_noise(q / warp_fine + float2(8.3f, 6.1f), 39)
-        ) - 0.5f;
-        q += warp1 * (0.12f * warp_fade_1);
-    }
-
-    // macro billowing foam mats and wind streaks (stays resolved out to mid-distant swells)
-    const float s0 = 2.60f;
-    float fade0 = smoothstep(0.15f, 0.70f, footprint / s0);
-    float n0 = fade0 < 1.0f ? lerp(ocean_shore_noise(q / s0, 41), 0.5f, fade0) : 0.5f;
-
-    // medium turbulent curds and ragged edges, rotated to avoid axis repetition
-    const float s1 = 0.68f;
-    float fade1 = smoothstep(0.15f, 0.70f, footprint / s1);
-    float2 q1 = float2(q.x * 0.80f - q.y * 0.60f, q.x * 0.60f + q.y * 0.80f);
-    float n1 = fade1 < 1.0f ? lerp(ocean_shore_noise(q1 / s1, 47), 0.5f, fade1) : 0.5f;
-
-    // fine frothy tufts and mottled sea-spray clusters
-    const float s2 = 0.18f;
-    float fade2 = smoothstep(0.15f, 0.70f, footprint / s2);
-    float2 q2 = float2(q.x * 0.36f + q.y * 0.93f, -q.x * 0.93f + q.y * 0.36f);
-    float n2 = fade2 < 1.0f ? lerp(ocean_shore_noise(q2 / s2, 53), 0.5f, fade2) : 0.5f;
-
-    // crisp micro-bubble spume visible up close
-    const float s3 = 0.048f;
-    float fade3 = smoothstep(0.15f, 0.70f, footprint / s3);
-    float n3 = fade3 < 1.0f ? lerp(ocean_shore_noise(q1 / s3, 59), 0.5f, fade3) : 0.5f;
-
-    fine_froth = n2 * 0.60f + n3 * 0.40f;
-    return n0 * 0.30f + n1 * 0.28f + n2 * 0.24f + n3 * 0.18f;
+    float width = min(0.18f, 0.035f + 0.6f * pixel);
+    float film = smoothstep(-width, width, gap);
+    // A thin scattering rim surrounds each clear opening.
+    float rim = 1.0f - smoothstep(0.0f, width + 0.045f, abs(gap));
+    return lerp(0.5f, 0.78f * film + 0.38f * rim, detail);
 }
 
-// dense whitewater forms a creamy frothy cap that thins into turbulent patches, wispy trails and scattered spray
-// unresolved detail fades to its mean so distant swells and surf never shimmer
-// p is where the foam sits on the water that carries it, along is the axis it is drawn out on, the surf, the
-// whitecaps, the wakes and the foam around objects all share this profile so they read as the same water
+float ocean_foam_band(float2 p, float spacing, float footprint, int salt)
+{
+    float detail = 1.0f - smoothstep(0.12f, 0.65f, footprint / spacing);
+    return detail > 0.0f ? (ocean_shore_noise(p / spacing, salt) - 0.5f) * detail : 0.0f;
+}
+
+// Foam history describes the likelihood of breaking across a whole FFT texel.
+// Resolve it into wind-stretched filaments, turbulent clumps and bubble films.
+// Filter each layer independently so a distant cap retains its larger gaps.
 float ocean_foam_raft(float foam, float2 p, float2 along, float footprint)
 {
     if (foam <= 0.0f)
-    {
         return 0.0f;
-    }
 
-    // stretch gently along the wind / swell axis for natural wind-driven froth streaks
-    float2 q = float2(dot(p, float2(-along.y, along.x)), dot(p, along) * 0.55f);
+    float density = saturate(foam);
+    float mean = density * lerp(0.055f, 0.24f, density);
+    if (footprint >= 1.5f)
+        return mean;
 
-    float fine_froth = 0.5f;
-    float froth      = ocean_foam_fbm(q, footprint, fine_froth);
-
-    // fine bubble stipple breaks up both the thick crest and thinning skirt so foam reads as aerated froth
-    const float grain_spacing = 0.018f;
-    float grain_detail = 1.0f - smoothstep(0.15f, 0.65f, footprint / grain_spacing);
-    float grain_noise  = grain_detail > 0.0f ? ocean_shore_noise(q / grain_spacing, 93) : 0.5f;
-    float grain        = 1.0f + grain_detail * 0.30f * (grain_noise - 0.5f);
-
-    // sharpen the erosion transition up close so foam edges read as crisp frothy curds rather than soft mist,
-    // relaxing smoothly to a realistic coverage mean at distance so far swells never turn into solid white bands
-    float close_sharp = 1.0f - smoothstep(0.05f, 0.40f, footprint);
-    float resolved    = 1.0f - smoothstep(0.35f, 1.80f, footprint);
-    float density     = saturate(foam);
-    float threshold   = lerp(0.72f, 0.28f, density);
-    float softness    = lerp(lerp(0.18f, 0.28f, density), lerp(0.07f, 0.14f, density), close_sharp);
-    float patchy      = smoothstep(threshold - softness, threshold + softness, froth);
-
-    // scattered fine spume flecks along the thinning edges
-    float fleck_threshold = lerp(0.80f, 0.36f, density);
-    float flecks          = smoothstep(fleck_threshold - 0.09f, fleck_threshold + 0.09f, fine_froth) * saturate(density * 1.15f) * close_sharp;
-
-    // wispy translucent aerated sheen holds residual froth between tufts without forming geometric rings
-    float wisps  = density * density * lerp(0.25f, 0.85f, froth);
-    float core   = smoothstep(0.60f, 0.98f, density) * lerp(0.55f, 0.88f, fine_froth);
-    float shaped = max(max(patchy * saturate(density * 1.25f), flecks * 0.62f), max(wisps * 0.45f, core));
-    float mean   = density * density * lerp(0.45f, 0.85f, froth);
-    float alpha  = lerp(mean, shaped, resolved);
-
-    return saturate(alpha * grain);
+    float2 q = float2(dot(p, float2(-along.y, along.x)), dot(p, along));
+    q += 0.63f * float2(ocean_foam_band(q, 0.81f, footprint, 29), ocean_foam_band(q, 0.81f, footprint, 31));
+    q += 0.14f * float2(ocean_foam_band(q, 0.16f, footprint, 37), ocean_foam_band(q, 0.16f, footprint, 39));
+    float2 streak = q * float2(1.0f, 0.42f);
+    float2 r = float2(q.x * 0.8f - q.y * 0.6f, q.x * 0.6f + q.y * 0.8f);
+    float eddy = ocean_foam_band(streak, 1.35f, footprint, 41)
+               + ocean_foam_band(streak, 0.39f, footprint, 47)
+               + ocean_foam_band(r, 0.105f, footprint, 53);
+    float tuft = ocean_foam_band(q, 0.042f, footprint, 59)
+               + ocean_foam_band(r, 0.012f, footprint, 93);
+    float field = eddy + 0.72f * tuft;
+    float edge = 0.065f + 0.26f * smoothstep(0.004f, 0.24f, footprint);
+    float threshold = lerp(0.42f, 0.025f, density);
+    float clumps = smoothstep(threshold - edge, threshold + edge, field);
+    float strands = 1.0f - smoothstep(0.0f, edge + 0.045f, abs(field - threshold + 0.19f));
+    float film = ocean_foam_pores(r / 0.063f, footprint / 0.063f, 71);
+    float bubbles = ocean_foam_pores(q / 0.017f, footprint / 0.017f, 83);
+    float grain = ocean_foam_band(r, 0.005f, footprint, 101);
+    float pores = (0.28f + 0.72f * film) * (0.45f + 0.55f * bubbles);
+    float coverage = max(clumps, 0.64f * strands) * pores * saturate(0.84f + tuft * 0.48f + grain);
+    return lerp(density * coverage, mean, smoothstep(0.19f, 1.5f, footprint));
 }
 
 float ocean_shore_foam_shape(OceanShore o, float2 world_xz, float footprint)

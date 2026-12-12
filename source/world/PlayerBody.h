@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Physics.h"
 #include "components/Render.h"
 #include "../car/Car.h"
+#include "../car/CarPresets.h"
 #include "../car/CarPhysics.h"
 #include "../car/CarSimulation.h"
 #include "../core/Engine.h"
@@ -33,7 +34,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cstdlib>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <vector>
 //======================================
 
@@ -62,7 +62,6 @@ namespace spartan::player_body
         constexpr float ball_along      = 0.12f;
         constexpr float sole_depth      = 0.09f;
 
-        constexpr float hand_travel     = 80.0f; // degrees of wheel a hand follows, past that the rim slides through it
         constexpr float reach_time      = 0.35f; // seconds for hands and feet to settle on the controls
 
         struct BindFrame
@@ -71,10 +70,111 @@ namespace spartan::player_body
             math::Quaternion frame    = math::Quaternion::Identity;
         };
 
+        inline float smoothstep(float x)
+        {
+            x = std::clamp(x, 0.0f, 1.0f);
+            return x * x * (3.0f - 2.0f * x);
+        }
+
+        // Angles are measured from nine and three o'clock, positive about the
+        // column towards the driver. Only the travelling hand can leave the rim.
+        struct SteeringHands
+        {
+            float angle[2] = {};
+            float wheel = 0.0f;
+            float prediction = 0.0f;
+            float still = 0.0f;
+            float phase = 0.0f;
+            float start = 0.0f;
+            float finish = 0.0f;
+            int moving = -1;
+            bool ready = false;
+
+            void advance(float current, float dt, float home, bool shifting)
+            {
+                if (!ready)
+                {
+                    angle[0] = home;
+                    angle[1] = -home;
+                    wheel = current;
+                    ready = true;
+                }
+
+                // Animator consumes this target next frame. Predict in angle space so the
+                // wrist and its orientation stay on the same circle during rapid steering.
+                const float delta = std::remainder(current - wheel, 360.0f);
+                const float ahead = std::clamp(delta, -12.0f, 12.0f);
+                const float travel = delta + ahead - prediction;
+                prediction = ahead;
+                wheel = current;
+                still = std::abs(delta) < 2.0f * dt ? still + dt : 0.0f;
+                // Subdivide fast rack movement so a hitch cannot skip a handoff.
+                const int count = 1 + static_cast<int>(std::abs(travel) / 5.0f);
+                const float step = travel / count;
+                const float direction = travel >= 0.0f ? 1.0f : -1.0f;
+                for (int n = 0; n < count; ++n)
+                {
+                    if (shifting && moving < 0)
+                    {
+                        // The right hand is at the lever. Aim its return at a fresh grip.
+                        angle[1] = -home;
+                        angle[0] += step;
+                        continue;
+                    }
+                    if (moving < 0)
+                    {
+                        int lead = direction * angle[0] > direction * angle[1] ? 0 : 1;
+                        const bool settle = still > 0.22f;
+                        if (settle)
+                            lead = std::abs(angle[0] - home) > std::abs(angle[1] + home) ? 0 : 1;
+                        const float rest = lead == 0 ? home : -home;
+                        const bool release = settle ? std::abs(angle[lead] - rest) > 8.0f :
+                            (step != 0.0f && direction * angle[lead] >= 48.0f);
+                        if (release)
+                        {
+                            moving = lead;
+                            start = angle[lead];
+                            finish = settle ? rest : -direction * 48.0f;
+                            phase = 0.0f;
+                        }
+                    }
+
+                    for (int i = 0; i < 2; ++i)
+                        if (i != moving)
+                            angle[i] += step;
+
+                    if (moving >= 0)
+                    {
+                        // A reversal during the reach changes where the free hand must land.
+                        // Redirect it while open so both wrists never catch at the same limit.
+                        if (step != 0.0f && direction * finish > 0.0f && still == 0.0f)
+                        {
+                            start = angle[moving];
+                            finish = -direction * 48.0f;
+                            phase = std::min(phase, 0.12f);
+                        }
+                        // Quicken the catch as the supporting arm approaches full travel.
+                        const float remaining = 78.0f - direction * angle[1-moving];
+                        const float hurry = std::abs(step) / std::max(std::abs(step) + remaining, 0.01f);
+                        phase = std::min(1.0f, phase + std::max(dt / (count * 0.24f), hurry * (1.0f - phase)));
+                        const float u = smoothstep((phase - 0.12f) / 0.76f);
+                        if (phase > 0.88f)
+                            finish += step;
+                        angle[moving] = start + (finish - start) * u;
+                        if (phase >= 1.0f)
+                            moving = -1;
+                    }
+                }
+            }
+        };
+
         struct ColumnFrame
         {
             math::Vector3 position = math::Vector3::Zero;
             math::Vector3 axis     = math::Vector3::Forward;
+            math::Vector3 left     = math::Vector3::Right;
+            float radius = 0.0f;
+            float tube = 0.0f;
         };
 
         struct PreloadState
@@ -107,7 +207,7 @@ namespace spartan::player_body
             std::string mode;
             float speed                   = 0.0f;
             float reach                   = 0.0f;
-            float wheel_angle             = 0.0f;
+            SteeringHands hands;
             float brake                   = 0.0f;
             float clutch                  = 0.0f;
             int last_gear                 = -1;
@@ -121,16 +221,9 @@ namespace spartan::player_body
             float stand_height            = eye_height;
             bool has_lean                 = false;
             float lean                    = 0.0f;
-            std::unordered_map<std::string, math::Vector3> last_hands;
         };
 
         inline State state;
-
-        inline float smoothstep(float x)
-        {
-            x = std::clamp(x, 0.0f, 1.0f);
-            return x * x * (3.0f - 2.0f * x);
-        }
 
         inline bool is_head_part_name(const std::string& name)
         {
@@ -416,11 +509,9 @@ namespace spartan::player_body
             state.mode.clear();
             state.speed            = 0.0f;
             state.reach            = 0.0f;
-            state.wheel_angle      = 0.0f;
             state.brake            = 0.0f;
             state.clutch           = 0.0f;
             state.has_last_camera  = false;
-            state.last_hands.clear();
             state.has_stand_height = false;
             state.stand_height     = eye_height;
             state.has_lean         = false;
@@ -594,36 +685,26 @@ namespace spartan::player_body
             out_rotation                    = turned * bind.frame.Inverse() * bind.rotation;
         }
 
-        // the wheel's angle from straight ahead, in degrees and past a full turn, read off the wheel anchor against the column anchor
-        inline bool track_wheel(Car* car, ColumnFrame& out_column)
+        inline bool track_wheel(Car* car, ColumnFrame& out_column, float dt)
         {
             Entity* wheel  = car->GetDriverAnchor("wheel");
             Entity* column = car->GetDriverAnchor("column");
-            if (!wheel || !column)
+            const auto* definition = car->GetDefinition();
+            if (!wheel || !column || !definition || definition->rim_radius <= 0.0f || definition->rim_tube <= 0.0f)
             {
-                state.wheel_angle = 0.0f;
+                state.hands = {};
                 return false;
             }
             const math::Vector3 axis = column->GetRotation() * math::Vector3::Forward;
             const math::Vector3 zero = column->GetRotation() * math::Vector3::Up;
             const math::Vector3 now  = wheel->GetRotation() * math::Vector3::Up;
-            const float angle        = std::atan2(math::Vector3::Dot(math::Vector3::Cross(zero, now), axis), math::Vector3::Dot(zero, now)) * math::rad_to_deg;
-
-            float wrapped = std::fmod(state.wheel_angle, 360.0f);
-            if (wrapped < 0.0f)
-            {
-                wrapped += 360.0f;
-            }
-            float step = std::fmod(angle - wrapped + 180.0f, 360.0f);
-            if (step < 0.0f)
-            {
-                step += 360.0f;
-            }
-            step -= 180.0f;
-            state.wheel_angle += step;
-
-            out_column.position = column->GetPosition();
-            out_column.axis     = axis;
+            const float angle = std::atan2(math::Vector3::Dot(math::Vector3::Cross(zero, now), axis), math::Vector3::Dot(zero, now)) * math::rad_to_deg;
+            out_column.position = column->GetPosition() + axis * definition->rim_offset;
+            out_column.axis = axis;
+            out_column.left = math::Vector3::Cross(zero, axis);
+            out_column.radius = definition->rim_radius;
+            out_column.tube = definition->rim_tube;
+            state.hands.advance(angle, dt, 26.0f, state.shift > 0.5f);
             return true;
         }
 
@@ -633,19 +714,29 @@ namespace spartan::player_body
             if (!anchor || weight <= 0.0f)
             {
                 state.animator->SetLimbIk(limb, math::Vector3::Zero, math::Quaternion::Identity, 0.0f);
-                state.last_hands.erase(name);
+                state.animator->SetHandGrip(limb, 0.0f, 0.0f, 0.0f);
                 return;
             }
             math::Vector3 position    = anchor->GetPosition();
             math::Quaternion rotation = anchor->GetRotation();
-
-            // past its travel the hand stays where it was and the rim slides through it
-            const float excess = state.wheel_angle - std::clamp(state.wheel_angle, -hand_travel, hand_travel);
-            if (column && excess != 0.0f)
+            float opening = 0.0f;
+            if (column)
             {
-                const math::Quaternion back = math::Quaternion::FromAxisAngle(column->axis, -excess * math::deg_to_rad * axis_turn_sign());
-                position = column->position + back * (position - column->position);
-                rotation = back * rotation;
+                const int side = limb == IkLimb::HandLeft ? 0 : 1;
+                const float angle = state.hands.angle[side] * math::deg_to_rad * axis_turn_sign();
+                const math::Vector3 radial = math::Quaternion::FromAxisAngle(column->axis, angle) * (side == 0 ? column->left : -column->left);
+                float lift = 0.0f;
+                if (state.hands.moving == side)
+                {
+                    const float t = state.hands.phase;
+                    opening = smoothstep(t / 0.20f) * smoothstep((1.0f - t) / 0.20f);
+                    lift = std::sin(math::pi * t);
+                }
+                rotation = math::Quaternion::FromLookRotation(-column->axis, radial);
+                // Express the wrist in the same frame as the finger tangent solve.
+                const math::Vector3 wrist = column->position + radial * (column->radius + column->tube + 0.019f + lift * 0.039f)
+                                          + column->axis * (0.063f + lift * 0.075f);
+                position = wrist - column->axis * palm_along - radial * palm_depth;
             }
 
             float blend = 0.0f;
@@ -663,18 +754,8 @@ namespace spartan::player_body
             math::Quaternion turned;
             limb_target(bind, position, rotation, palm_along, palm_depth, joint, turned);
 
-            // the pose is solved a frame after it is asked for, so ask for where the rim will be
-            auto it = state.last_hands.find(name);
-            if (it != state.last_hands.end())
-            {
-                const math::Vector3 previous = it->second;
-                it->second = joint;
-                joint      = joint + (joint - previous) * (1.0f - blend);
-            }
-            else
-            {
-                state.last_hands.emplace(name, joint);
-            }
+            const float release = std::max(opening, std::sin(math::pi * blend));
+            state.animator->SetHandGrip(limb, column ? column->tube : 0.0f, 1.0f - release, column ? weight * (1.0f - blend) : 0.0f);
             state.animator->SetLimbIk(limb, joint, turned, weight);
         }
 
@@ -726,12 +807,11 @@ namespace spartan::player_body
             if (state.mode != "in_car")
             {
                 state.mode        = "in_car";
+                state.hands       = {};
                 state.reach       = 0.0f;
-                state.wheel_angle = 0.0f;
                 state.last_gear   = -1;
                 state.shift_hold  = 0.0f;
                 state.shift       = 0.0f;
-                state.last_hands.clear();
                 animator->SetFootIkEnabled(false);
                 animator->SetBlendDuration(0.25f);
             }
@@ -769,7 +849,7 @@ namespace spartan::player_body
             // hands on the rim, feet on the pedals the driver is using
             const float weight = smoothstep(state.reach);
             ColumnFrame column;
-            const bool has_column = track_wheel(car, column);
+            const bool has_column = track_wheel(car, column, dt);
             Physics* physics = car_root ? car_root->GetComponent<Physics>() : nullptr;
             float brake_target  = 0.0f;
             float clutch_target = 0.0f;
@@ -805,9 +885,12 @@ namespace spartan::player_body
             state.brake      += (brake_target - state.brake) * ease;
             state.clutch     += (clutch_target - state.clutch) * ease;
             state.shift_hold  = std::max(0.0f, state.shift_hold - dt);
-            state.shift       = state.shift_hold > 0.0f
+            // Keep a hand on the wheel through a gear change.
+            const bool can_shift = !has_column || (state.hands.moving < 0 && std::abs(state.hands.angle[0]) < 42.0f && std::abs(state.hands.prediction) < 2.0f);
+            const float return_time = can_shift ? 0.22f : 0.075f;
+            state.shift       = state.shift_hold > 0.0f && can_shift
                 ? std::min(1.0f, state.shift + dt / 0.12f)
-                : std::max(0.0f, state.shift - dt / 0.22f);
+                : std::max(0.0f, state.shift - dt / return_time);
 
             const math::Vector3 seat_up = seat->GetRotation() * math::Vector3::Up;
             tick_hand(car, has_column ? &column : nullptr, "hand_left",  state.bind_hand_left,  IkLimb::HandLeft,  weight);
@@ -821,9 +904,8 @@ namespace spartan::player_body
             show_head(show_driver_head);
             if (state.animator)
             {
-                // in exterior views the driver sits inside the cabin behind glass, so 1/3 cadence avoids
-                // skinning and uploading the full character mesh (including 97k-vert hair) every single frame
-                state.animator->SetMinSkinInterval(show_driver_head ? 3u : 1u);
+                // Keep the skin in sync with the rim during an exchange even through the windscreen.
+                state.animator->SetMinSkinInterval(show_driver_head && state.hands.moving < 0 && state.hands.still > 0.22f ? 3u : 1u);
             }
         }
     }
@@ -846,7 +928,6 @@ namespace spartan::player_body
         state.last_gear  = -1;
         state.shift_hold = 0.0f;
         state.shift      = 0.0f;
-        state.last_hands.clear();
     }
 
     inline void Clear()

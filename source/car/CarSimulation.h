@@ -255,6 +255,14 @@ namespace car
         bool environment_enabled = false;
         float ambient_temperature = 20, road_temperature = 20, ambient_pressure = 101325, air_density = 1.225f;
         PxVec3 wind_velocity = PxVec3(0);
+        struct precomputed_wheel_probes
+        {
+            tire_probe_row rows[max_tire_probe_rows];
+            PxVec3 row_centers[max_tire_probe_rows];
+            int hit_count = 0;
+            bool valid    = false;
+        };
+        precomputed_wheel_probes precomputed_probes[wheel_count];
         void shift_origin(const PxVec3& shift); // call after PxScene::shiftOrigin, actors are already shifted
         PxVec3 get_scene_origin() const { return scene_origin; }
         double get_distance_m() const { return distance_m; }
@@ -473,6 +481,8 @@ namespace car
         bool is_parked() const { return parked; }
         void update_parking_hold();
         void update_input(float dt);
+        void precompute_suspension_probes(PxScene* scene, float dt);
+        void invalidate_precomputed_probes();
         void tick(float dt);
         float get_speed_kmh();
         float get_throttle();

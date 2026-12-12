@@ -33,6 +33,7 @@ Texture3D<float>  tex_fluid_pressure : register(t54);
 [[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_aux_uav      : register(u79);
 [[vk::image_format("unknown")]] RWTexture3D<float>  tex_fluid_pressure_uav : register(u80);
 RWStructuredBuffer<ParticleFluidRecord> particle_fluid_scene : register(u81);
+[[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_color_uav    : register(u82);
 
 // keep in sync with the record layout of particle_fluid in ParticleFluid.h and Renderer::Pass_Particles_Fluid
 static const uint fluid_body_offset   = 0u;  // two records per box
@@ -47,14 +48,14 @@ static const float fluid_settle_rate      = 0.22f;
 // cold air and the grid already does that on its own, so this is only what radiates and conducts
 static const float fluid_cooling_rate     = 1.1f;
 // smoke thins as it spreads below what the grid can hold, this is the tail of that
-static const float fluid_dissipation_rate = 0.16f;
+static const float fluid_dissipation_rate = 0.14f;
 // the emitters hand over the smoke their particles would have carried, a parcel thins out by fading over
 // its life while the grid keeps what it is given, this is the share of it that stays visible
-static const float fluid_source_gain      = 0.35f;
+static const float fluid_source_gain      = 0.38f;
 // seconds over which the age that drives the detail noise runs from zero to one
 static const float fluid_age_span         = 6.0f;
 // vorticity confinement, scales the force that spins existing eddies back up
-static const float fluid_confinement      = 2.4f;
+static const float fluid_confinement      = 3.0f;
 // thickness in cells of the layer of air a surface carries with it
 static const float fluid_boundary_cells   = 1.6f;
 // the gap between a tread and its arch in cells, narrower than the grid can hold air in and the tire would
@@ -199,6 +200,18 @@ float4 fluid_previous_scalar(float3 position)
     return all(isfinite(scalar)) ? scalar : 0.0f;
 }
 
+float3 fluid_previous_color(float3 position)
+{
+    float3 uvw = fluid_previous_uvw(position);
+    if (!all(isfinite(uvw)) || any(uvw < 0.0f) || any(uvw > 1.0f))
+    {
+        return float3(0.85f, 0.85f, 0.85f);
+    }
+
+    float3 color = tex_fluid_color.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0.0f).rgb;
+    return all(isfinite(color)) ? saturate(color) : float3(0.85f, 0.85f, 0.85f);
+}
+
 [numthreads(8, 8, 4)]
 void main_cs(uint3 id : SV_DispatchThreadID)
 {
@@ -218,22 +231,27 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     {
         // the filter reads across the surface, a floor holding nothing would bleed the smoke lying on
         // it away one sample at a time, so the ground keeps a copy of what rests on top of it
-        float4 resting = 0.0f;
+        float4 resting       = 0.0f;
+        float3 resting_color = float3(0.85f, 0.85f, 0.85f);
         if (solid.ground && history)
         {
             float3 normal = pass_float4(pass_particles_fluid::ground_plane).xyz;
-            resting = fluid_previous_scalar(position + normal * (floor(-solid.distance / h) + 1.0f) * h);
+            float3 above  = position + normal * (floor(-solid.distance / h) + 1.0f) * h;
+            resting       = fluid_previous_scalar(above);
+            resting_color = fluid_previous_color(above);
         }
 
         tex_fluid_velocity_uav[id] = float4(solid.velocity, 1.0f);
         tex_fluid_scalar_uav[id]   = resting;
+        tex_fluid_color_uav[id]    = float4(resting_color, 1.0f);
         return;
     }
 
     // semi lagrangian, follow the flow back to where this parcel of air came from and take what was
     // there, a midpoint step so a parcel going around a tire is traced around it rather than through it
-    float3 velocity = ambient;
-    float4 scalar   = 0.0f;
+    float3 velocity  = ambient;
+    float4 scalar    = 0.0f;
+    float3 color_rgb = float3(0.85f, 0.85f, 0.85f);
     if (history)
     {
         float3 v0   = fluid_previous_velocity(position, ambient);
@@ -241,6 +259,7 @@ void main_cs(uint3 id : SV_DispatchThreadID)
         float3 from = position - v1 * dt;
         velocity    = fluid_previous_velocity(from, ambient);
         scalar      = max(fluid_previous_scalar(from), 0.0f);
+        color_rgb   = fluid_previous_color(from);
     }
 
     // hot gas climbs, and gives the heat up as it goes
@@ -275,12 +294,16 @@ void main_cs(uint3 id : SV_DispatchThreadID)
         }
 
         // divided by the volume of the kernel, so what arrives is the same whatever its width
-        float falloff = exp(-0.5f * d2);
-        float volume  = 15.75f * radius * radius * radius + sqrt(length2) * 6.283f * radius * radius;
-        float deposit = source.b.w * fluid_source_gain * dt * falloff / volume;
+        float  falloff    = exp(-0.5f * d2);
+        float  volume     = 15.75f * radius * radius * radius + sqrt(length2) * 6.283f * radius * radius;
+        float  deposit    = source.b.w * fluid_source_gain * dt * falloff / volume;
+        float3 source_rgb = saturate(float3(source.c.y, source.c.w, source.d.w));
+        float  source_lum = dot(source_rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        float  old_d      = scalar.r;
 
         scalar.r += deposit;
-        scalar.a += deposit * source.c.y;
+        color_rgb = (color_rgb * old_d + source_rgb * deposit) / max(scalar.r, 0.0001f);
+        scalar.a += deposit * source_lum;
         scalar.g  = max(scalar.g, source.c.x * falloff);
         velocity  = lerp(velocity, source.b.xyz, saturate(falloff * source.c.z * dt));
     }
@@ -321,8 +344,14 @@ void main_cs(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    if (!all(isfinite(color_rgb)))
+    {
+        color_rgb = float3(0.85f, 0.85f, 0.85f);
+    }
+
     tex_fluid_velocity_uav[id] = float4(velocity, 0.0f);
     tex_fluid_scalar_uav[id]   = scalar;
+    tex_fluid_color_uav[id]    = float4(saturate(color_rgb), 1.0f);
 }
 
 #elif defined(FLUID_VORTICITY)

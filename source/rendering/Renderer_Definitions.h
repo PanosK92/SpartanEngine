@@ -641,6 +641,8 @@ namespace spartan
         fog_sky_visibility,
         particle_volume,
         particle_volume_history,
+        particle_volume_age,
+        particle_volume_age_history,
         frame_render,
         frame_render_opaque,
         frame_output,

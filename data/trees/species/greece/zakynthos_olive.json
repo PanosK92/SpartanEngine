@@ -6,20 +6,20 @@
   "description": "Compact silver-green olive for Ionian groves, retaining a gnarled closed trunk and a dense rounded crown.",
   "class": "broadleaf",
   "evergreen": true,
-  "budget": 52000,
+  "budget": 49000,
   "height": 7.2,
   "height_var": 0.16,
   "trunk": {
-    "radius": 0.036,
-    "taper": 0.28,
-    "flare": 0.24,
+    "radius": 0.043,
+    "taper": 0.14,
+    "flare": 0.48,
     "lean": 7,
     "gnarl": 0.55,
-    "twist": 0.35,
-    "segments": 16,
+    "twist": 0.52,
+    "segments": 21,
     "stems": 3,
-    "split_height": 0.27,
-    "split_angle": 24
+    "split_height": 0.215,
+    "split_angle": 30
   },
   "crown": {
     "shape": "hemispherical",
@@ -73,20 +73,20 @@
   "leaves": {
     "shape": "lanceolate",
     "size": 0.068,
-    "card_size": 0.31,
+    "card_size": 0.33,
     "density": 9.2,
     "start": 0.15,
     "tilt": 0.35,
     "per_card": 24,
     "color": [
-      0.058,
-      0.118,
-      0.034
+      0.080,
+      0.129,
+      0.058
     ],
     "color_back": [
-      0.168,
-      0.216,
-      0.118
+      0.203,
+      0.247,
+      0.156
     ],
     "spring_color": [
       0.120,
@@ -114,7 +114,7 @@
       0.062,
       0.052
     ],
-    "scale": 0.46,
+    "scale": 0.91,
     "roughness": 0.90
   }
 }

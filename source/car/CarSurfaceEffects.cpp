@@ -83,31 +83,69 @@ namespace spartan
             else if (wheel.contact_surface == car::surface_grass) { layer = "grass"; s.loose = 1.0f; }
             else if (wheel.contact_surface == car::surface_dirt) { layer = "dirt"; s.loose = 1.0f; }
             else if (wheel.contact_surface == car::surface_gravel) { layer = "gravel"; s.loose = 0.5f; }
-            std::transform(layer.begin(), layer.end(), layer.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (layer.find("grass") != std::string::npos || layer.find("moss") != std::string::npos)
+            if (s.loose <= 0.0f)
             {
-                s.color = Color(0.042f, 0.075f, 0.016f, 0.8f); s.grass = 1.0f; s.size = 0.035f;
-                s.dirt = Vector3(0.07f, 0.095f, 0.03f); s.dust = Vector3(0.30f, 0.27f, 0.20f); s.coarse = 0.8f;
+                std::string hint = ground->GetObjectName();
+                if (Render* r = ground->GetComponent<Render>())
+                {
+                    if (Material* mat = r->GetMaterial())
+                    {
+                        hint += " ";
+                        hint += mat->GetObjectName();
+                    }
+                }
+                std::transform(hint.begin(), hint.end(), hint.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (hint.find("meadow") != std::string::npos || hint.find("grass") != std::string::npos || hint.find("turf") != std::string::npos)
+                {
+                    layer = "grass";
+                    s.loose = 1.0f;
+                }
+                else if (hint.find("dirt") != std::string::npos || hint.find("soil") != std::string::npos || hint.find("mud") != std::string::npos)
+                {
+                    layer = "dirt";
+                    s.loose = 1.0f;
+                }
+                else if (hint.find("sand") != std::string::npos)
+                {
+                    layer = "sand";
+                    s.loose = 1.0f;
+                }
+                else if (hint.find("gravel") != std::string::npos)
+                {
+                    layer = "gravel";
+                    s.loose = 0.7f;
+                }
+            }
+            std::transform(layer.begin(), layer.end(), layer.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (layer.find("grass") != std::string::npos || layer.find("moss") != std::string::npos || layer.find("meadow") != std::string::npos)
+            {
+                s.color = Color(0.11f, 0.13f, 0.045f, 0.85f); s.grass = 1.0f; s.size = 0.045f;
+                s.dirt = Vector3(0.14f, 0.12f, 0.055f); s.dust = Vector3(0.46f, 0.39f, 0.27f); s.coarse = 0.8f;
             }
             else if (layer.find("sand") != std::string::npos)
             {
-                s.color = Color(0.42f, 0.30f, 0.15f, 0.55f); s.size = 0.012f;
-                s.dirt = Vector3(0.46f, 0.37f, 0.25f); s.dust = Vector3(0.55f, 0.47f, 0.35f); s.coarse = 0.25f;
+                s.color = Color(0.56f, 0.44f, 0.26f, 0.75f); s.size = 0.022f;
+                s.dirt = Vector3(0.52f, 0.42f, 0.28f); s.dust = Vector3(0.64f, 0.54f, 0.38f); s.coarse = 0.25f;
             }
             else if (layer.find("snow") != std::string::npos || layer.find("ice") != std::string::npos)
             {
-                s.color = Color(0.72f, 0.79f, 0.85f, 0.7f); s.size = 0.035f;
-                s.dirt = Vector3(0.70f, 0.75f, 0.80f); s.dust = s.dirt; s.coarse = 0.5f;
+                s.color = Color(0.78f, 0.84f, 0.90f, 0.8f); s.size = 0.04f;
+                s.dirt = Vector3(0.75f, 0.80f, 0.86f); s.dust = s.dirt; s.coarse = 0.5f;
             }
             else if (layer.find("rock") != std::string::npos || layer.find("gravel") != std::string::npos)
             {
-                s.color = Color(0.19f, 0.17f, 0.14f, 0.45f); s.loose = 0.2f; s.size = 0.014f;
-                s.dirt = Vector3(0.25f, 0.23f, 0.20f); s.dust = Vector3(0.42f, 0.40f, 0.36f); s.coarse = 0.4f;
+                s.color = Color(0.28f, 0.25f, 0.21f, 0.7f); s.loose = std::max(s.loose, 0.55f); s.size = 0.032f;
+                s.dirt = Vector3(0.30f, 0.27f, 0.23f); s.dust = Vector3(0.48f, 0.44f, 0.38f); s.coarse = 0.45f;
             }
             else if (layer.find("forest") != std::string::npos)
             {
-                s.color = Color(0.08f, 0.05f, 0.018f, 0.8f); s.grass = 0.25f;
-                s.dirt = Vector3(0.11f, 0.075f, 0.042f); s.dust = Vector3(0.30f, 0.25f, 0.19f); s.coarse = 0.7f;
+                s.color = Color(0.14f, 0.095f, 0.045f, 0.85f); s.grass = 0.25f; s.size = 0.042f;
+                s.dirt = Vector3(0.16f, 0.11f, 0.06f); s.dust = Vector3(0.40f, 0.32f, 0.22f); s.coarse = 0.7f;
+            }
+            else if (s.loose > 0.0f)
+            {
+                s.color = Color(0.22f, 0.15f, 0.085f, 0.85f); s.size = 0.04f;
+                s.dirt = Vector3(0.24f, 0.17f, 0.10f); s.dust = Vector3(0.48f, 0.38f, 0.26f); s.coarse = 0.65f;
             }
             s.color.r *= 1.0f - s.wet * 0.55f;
             s.color.g *= 1.0f - s.wet * 0.55f;
@@ -224,7 +262,8 @@ namespace spartan
 
     struct CarSurfaceEffects::State
     {
-        std::array<uint64_t, 8> emitters = {};
+        // 0..3: tire_debris, 4..7: tire_dust, 8..11: brake_sparks, 12..15: brake_dust
+        std::array<uint64_t, 16> emitters = {};
         std::array<float, 4> remainder = {};
         std::vector<Receiver> receivers;
         std::vector<Drop> drops;
@@ -306,21 +345,97 @@ namespace spartan
                 emitters[index] = e->GetObjectId();
                 auto* p = e->AddComponent<ParticleSystem>();
                 p->ApplyPreset(ParticlePreset::Dust);
-                p->SetRenderMode(ParticleRenderMode::Billboard);
+                p->SetRenderMode(dust ? ParticleRenderMode::Volumetric : ParticleRenderMode::Billboard);
                 p->SetLightingMode(ParticleLightingMode::Lit);
                 p->SetBlendMode(ParticleBlendMode::Alpha);
-                p->SetMaxParticles(dust ? 96 : 128);
+                p->SetMaxParticles(dust ? 384 : 320);
                 p->SetEmissionRate(0.0f);
-                p->SetLifetime(dust ? 1.1f : 0.55f);
-                p->SetEmissionRadius(dust ? 0.12f : 0.10f);
+                p->SetLifetime(dust ? 2.6f : 0.95f);
+                p->SetEmissionRadius(dust ? 0.20f : 0.12f);
                 p->SetDirectionalBlend(1.0f);
-                p->SetEmissionConeAngle(dust ? 0.30f : 0.18f);
-                p->SetVelocityInheritance(1.0f);
-                p->SetGravityModifier(dust ? -0.2f : -1.0f);
-                p->SetDrag(dust ? 1.4f : 0.8f);
-                p->SetTurbulenceStrength(dust ? 0.12f : 0.0f);
-                p->SetWindInfluence(dust ? 0.15f : 0.0f);
+                p->SetEmissionConeAngle(dust ? 0.42f : 0.26f);
+                p->SetVelocityInheritance(dust ? 0.20f : 0.38f);
+                p->SetGravityModifier(dust ? -0.06f : -1.15f);
+                p->SetDrag(dust ? 1.65f : 0.45f);
+                p->SetTurbulenceStrength(dust ? 0.85f : 0.18f);
+                p->SetWindInfluence(dust ? 0.75f : 0.22f);
                 p->SetEmissiveStrength(0.0f);
+                if (dust)
+                {
+                    p->SetVolumeDensity(1.65f);
+                    p->SetVolumeAnisotropy(0.45f);
+                    p->SetRollupStrength(2.2f);
+                    p->SetThermalStrength(0.35f);
+                    p->SetChurnStrength(0.045f);
+                    p->SetSoftDepthScale(3.5f);
+                    p->SetTexture("project/materials/smoke/tire_smoke.png");
+                }
+            }
+            return e->GetComponent<ParticleSystem>();
+        }
+
+        ParticleSystem* BrakeEmitter(Entity* vehicle, int index, bool sparks)
+        {
+            Entity* e = World::GetEntityById(emitters[index]);
+            if (!e)
+            {
+                e = World::CreateEntity();
+                e->SetObjectName(sparks ? "brake_sparks" : "brake_dust");
+                e->SetParent(vehicle);
+                e->SetTransient(true);
+                emitters[index] = e->GetObjectId();
+                auto* p = e->AddComponent<ParticleSystem>();
+                p->ApplyPreset(sparks ? ParticlePreset::Sparks : ParticlePreset::Smoke);
+                p->SetEmissionRate(0.0f);
+                p->SetDirectionalBlend(1.0f);
+                if (sparks)
+                {
+                    p->SetRenderMode(ParticleRenderMode::Billboard);
+                    p->SetLightingMode(ParticleLightingMode::Emissive);
+                    p->SetBlendMode(ParticleBlendMode::Additive);
+                    p->SetMaxParticles(280);
+                    p->SetLifetime(0.48f);
+                    p->SetEmissionRadius(0.07f);
+                    p->SetEmissionConeAngle(0.40f);
+                    p->SetStartSize(0.026f);
+                    p->SetEndSize(0.002f);
+                    p->SetStartColor(Color(1.0f, 0.88f, 0.58f, 1.0f));
+                    p->SetEndColor(Color(1.0f, 0.22f, 0.02f, 0.0f));
+                    p->SetEmissiveStrength(9.0f);
+                    p->SetVelocityStretch(1.85f);
+                    p->SetVelocityInheritance(0.35f);
+                    p->SetGravityModifier(-1.15f);
+                    p->SetDrag(0.70f);
+                    p->SetTurbulenceStrength(1.5f);
+                    p->SetWindInfluence(0.30f);
+                    p->SetSoftDepthScale(20.0f);
+                }
+                else
+                {
+                    p->SetRenderMode(ParticleRenderMode::Volumetric);
+                    p->SetLightingMode(ParticleLightingMode::Lit);
+                    p->SetBlendMode(ParticleBlendMode::Alpha);
+                    p->SetMaxParticles(220);
+                    p->SetLifetime(1.8f);
+                    p->SetEmissionRadius(0.14f);
+                    p->SetEmissionConeAngle(0.55f);
+                    p->SetStartSize(0.18f);
+                    p->SetEndSize(1.35f);
+                    p->SetStartColor(Color(0.20f, 0.19f, 0.21f, 0.52f));
+                    p->SetEndColor(Color(0.30f, 0.29f, 0.31f, 0.0f));
+                    p->SetEmissiveStrength(0.0f);
+                    p->SetVolumeDensity(1.35f);
+                    p->SetVolumeAnisotropy(0.35f);
+                    p->SetVelocityInheritance(0.22f);
+                    p->SetGravityModifier(0.05f);
+                    p->SetThermalStrength(0.95f);
+                    p->SetDrag(1.85f);
+                    p->SetTurbulenceStrength(0.75f);
+                    p->SetWindInfluence(0.70f);
+                    p->SetChurnStrength(0.04f);
+                    p->SetSoftDepthScale(4.0f);
+                    p->SetTexture("project/materials/smoke/tire_smoke.png");
+                }
             }
             return e->GetComponent<ParticleSystem>();
         }
@@ -558,6 +673,8 @@ namespace spartan
         float dust_grains_total   = 0.0f;
         Vector3 dust_color_sum    = Vector3::Zero;
         Vector3 dust_vel_sum      = Vector3::Zero;
+        const float brake_pedal = sim->get_brake();
+        const float handbrake   = sim->get_handbrake();
         for (int i = 0; i < 4; ++i)
         {
             const auto& wheel = sim->get_wheel_state(i);
@@ -565,52 +682,105 @@ namespace spartan
             const auto wi = static_cast<WheelIndex>(i);
             const Vector3 point = CarPhysics::Get(*physics).GetWheelContactPoint(wi);
             const Vector3 normal = CarPhysics::Get(*physics).GetWheelContactNormal(wi).Normalized();
-            Surface surface = sample_surface(wheel, point);
-            if (surface.loose <= 0.0f) { s.remainder[i] = 0; continue; }
             Vector3 axle = vehicle->GetRight();
             if (auto* body = sim->get_multibody_state().corners[i].wheel_body)
             { const auto axis = body->getGlobalPose().q.rotate(physx::PxVec3(1,0,0)); axle = Vector3(axis.x,axis.y,axis.z); }
             const Vector3 forward = axle.Cross(normal).Normalized();
             const Vector3 hub_velocity(wheel.hub_linear_velocity.x, wheel.hub_linear_velocity.y, wheel.hub_linear_velocity.z);
-            const float tread = wheel.angular_velocity * std::max(wheel.effective_radius, CarPhysics::Get(*physics).GetWheelRadius());
+            const float radius = std::max(wheel.effective_radius, CarPhysics::Get(*physics).GetWheelRadius());
+            const float width = CarPhysics::Get(*physics).GetWheelWidth(wi);
+            const float tread = wheel.angular_velocity * radius;
             const float longitudinal = hub_velocity.Dot(forward);
             const float lateral = hub_velocity.Dot(axle);
             const float slip_speed = fabsf(tread - longitudinal) + fabsf(lateral);
             const float motion = std::max(fabsf(tread), hub_velocity.Length());
+            const float sign = fabsf(tread) > 0.5f ? (tread > 0 ? 1.0f : -1.0f) : (longitudinal >= 0 ? 1.0f : -1.0f);
+
+            // Per-wheel GPU brake particles: incandescent bouncing rotor sparks + dark charcoal volumetric brake dust/pad smoke
+            {
+                const float wheel_brake = (i >= 2) ? std::max(brake_pedal, handbrake) : brake_pedal;
+                const float wheel_speed = fabsf(tread);
+                const float brake_temp  = sim->get_wheel_brake_temp(i);
+                const float front_bias  = (i < 2) ? 1.0f : 0.65f;
+                const Vector3 wheel_hub = point + normal * radius;
+                const Vector3 outboard  = (wheel_hub - vehicle->GetPosition()).Dot(axle) >= 0.0f ? axle : -axle;
+                const Vector3 caliper   = wheel_hub - forward * sign * (radius * 0.42f) - normal * (radius * 0.35f) + outboard * (width * 0.24f);
+
+                if (wheel_brake > 0.35f && wheel_speed > 5.0f)
+                {
+                    const float brake_energy = std::clamp((wheel_brake - 0.32f) / 0.68f, 0.0f, 1.0f) * std::clamp((wheel_speed - 4.5f) / 26.0f, 0.0f, 1.0f);
+                    const float heat_boost   = 0.55f + 1.45f * std::clamp((brake_temp - 120.0f) / 480.0f, 0.0f, 1.0f);
+                    const float spark_rate   = brake_energy * heat_boost * front_bias * 220.0f;
+                    if (spark_rate > 1.0f)
+                    {
+                        auto* sparks = s.BrakeEmitter(vehicle, 8 + i, true);
+                        const Vector3 dir = (-forward * sign * (0.85f + wheel_speed * 0.015f) - normal * 0.24f + outboard * 0.30f).Normalized();
+                        sparks->GetEntity()->SetPosition(caliper);
+                        sparks->SetEmissionDirection(dir);
+                        sparks->SetStartSpeed(std::clamp(6.5f + wheel_speed * 0.42f, 6.5f, 24.0f));
+                        sparks->SetEmissionRate(spark_rate);
+                        sparks->SetGroundPlane(Vector4(normal.x, normal.y, normal.z, -normal.Dot(point)));
+                        const float hot_t = std::clamp((brake_temp - 180.0f) / 520.0f, 0.0f, 1.0f);
+                        sparks->SetStartColor(Color(1.0f, 0.86f + 0.12f * hot_t, 0.52f + 0.35f * hot_t, 1.0f));
+                        sparks->SetEmissiveStrength(8.0f + 5.0f * hot_t);
+                    }
+                }
+
+                const float active_dust   = (wheel_brake > 0.30f && wheel_speed > 3.5f)
+                    ? std::clamp((wheel_brake - 0.25f) / 0.75f, 0.0f, 1.0f) * std::clamp((wheel_speed - 3.0f) / 22.0f, 0.0f, 1.0f) * 58.0f : 0.0f;
+                const float hot_pad_smoke = (brake_temp > 260.0f)
+                    ? std::clamp((brake_temp - 260.0f) / 450.0f, 0.0f, 1.0f) * 28.0f : 0.0f;
+                const float pad_rate      = (active_dust + hot_pad_smoke) * front_bias;
+                if (pad_rate > 1.0f)
+                {
+                    auto* pad = s.BrakeEmitter(vehicle, 12 + i, false);
+                    const Vector3 pad_dir = (-forward * sign * 0.65f + normal * 0.35f + outboard * 0.45f).Normalized();
+                    pad->GetEntity()->SetPosition(caliper + outboard * 0.08f);
+                    pad->SetEmissionDirection(pad_dir);
+                    pad->SetStartSpeed(std::clamp(1.6f + wheel_speed * 0.14f, 1.6f, 6.5f));
+                    pad->SetEmissionRate(pad_rate);
+                    pad->SetGroundPlane(Vector4::Zero);
+                }
+            }
+
+            Surface surface = sample_surface(wheel, point);
+            if (surface.loose <= 0.0f) { s.remainder[i] = 0; continue; }
             const float load = std::clamp(wheel.tire_load / 3500.0f, 0.0f, 1.5f);
-            const float rate = std::clamp((motion - 1.0f) * 1.2f + slip_speed * 3.0f, 0.0f, 65.0f) * surface.loose * load;
+            const float rate = std::clamp((motion - 0.8f) * 1.5f + slip_speed * 3.8f, 0.0f, 95.0f) * surface.loose * load;
             if (rate <= 0.0f) continue;
             // Tread ejects backward and upward; lateral slip throws across the car during a slide.
-            const float sign = fabsf(tread) > 0.5f ? (tread > 0 ? 1.0f : -1.0f) : (longitudinal >= 0 ? 1.0f : -1.0f);
-            Vector3 launch = -forward * sign * std::min(6.0f, motion * 0.16f + slip_speed * 0.10f)
-                           - axle * std::clamp(lateral * 0.18f, -2.0f, 2.0f)
-                           + normal * std::min(2.2f, 0.7f + motion * 0.035f + slip_speed * 0.04f);
-            const float radius = std::max(wheel.effective_radius, CarPhysics::Get(*physics).GetWheelRadius());
-            const float width = CarPhysics::Get(*physics).GetWheelWidth(wi);
+            Vector3 launch = -forward * sign * std::min(7.5f, motion * 0.20f + slip_speed * 0.14f)
+                           - axle * std::clamp(lateral * 0.22f, -2.5f, 2.5f)
+                           + normal * std::min(2.8f, 0.9f + motion * 0.045f + slip_speed * 0.055f);
             // Dirt stays on the tread into its trailing arc before centrifugal release.
             // Across-width release lets shoulder spray reach exterior sills instead of only wheel wells.
             const Vector3 origin = point + normal * (radius * 0.42f) - forward * sign * (radius * 0.82f);
             auto* debris = s.Emitter(vehicle, i, false);
             auto* dust = s.Emitter(vehicle, i + 4, true);
-            for (auto* p : {debris, dust})
-            {
-                p->GetEntity()->SetPosition(origin);
-                p->SetEmissionDirection(launch.Normalized());
-                p->SetStartSpeed(launch.Length());
-                p->SetGroundPlane(Vector4(normal.x, normal.y, normal.z, -normal.Dot(point)));
-            }
+            debris->GetEntity()->SetPosition(origin);
+            debris->SetEmissionDirection(launch.Normalized());
+            debris->SetStartSpeed(launch.Length());
+            debris->SetGroundPlane(Vector4(normal.x, normal.y, normal.z, -normal.Dot(point)));
             debris->SetEmissionRadius(width * 0.5f);
-            debris->SetEmissionRate(rate);
+            debris->SetEmissionRate(rate * 1.35f);
             debris->SetStartColor(surface.color);
-            debris->SetEndColor(Color(surface.color.r,surface.color.g,surface.color.b,0.0f));
-            debris->SetStartSize(surface.size * 0.65f * (1.0f + surface.wet));
-            debris->SetEndSize(surface.size * 0.65f);
-            debris->SetVelocityStretch(surface.grass > 0.5f ? 0.3f : 0.08f);
-            dust->SetEmissionRate(rate * (1.0f - surface.wet) * (1.0f - surface.grass * 0.8f) * 0.6f);
-            dust->SetStartSpeed(launch.Length() * 0.25f);
-            dust->SetStartSize(0.06f); dust->SetEndSize(0.35f);
-            dust->SetStartColor(Color(surface.color.r,surface.color.g,surface.color.b,0.08f));
-            dust->SetEndColor(Color(surface.color.r,surface.color.g,surface.color.b,0.0f));
+            debris->SetEndColor(Color(surface.color.r, surface.color.g, surface.color.b, 0.0f));
+            debris->SetStartSize(surface.size * 1.15f * (1.0f + surface.wet * 0.5f));
+            debris->SetEndSize(surface.size * 0.85f);
+            debris->SetVelocityStretch(surface.grass > 0.5f ? 0.35f : 0.15f);
+
+            // Rich RGB volumetric roostertail dust: stays behind the car, curls in the wake, and shadows the ground
+            const float dust_factor = (1.0f - surface.wet * 0.85f) * (1.0f - surface.grass * 0.38f);
+            const float vol_dust_rate = rate * dust_factor * 1.15f;
+            dust->GetEntity()->SetPosition(point + normal * (radius * 0.30f) - forward * sign * (radius * 0.72f));
+            dust->SetEmissionDirection((launch * 0.65f + normal * 0.45f).Normalized());
+            dust->SetStartSpeed(std::clamp(launch.Length() * 0.42f, 1.4f, 6.0f));
+            dust->SetGroundPlane(Vector4::Zero);
+            dust->SetEmissionRate(vol_dust_rate);
+            dust->SetStartSize(0.24f);
+            dust->SetEndSize(2.35f);
+            dust->SetStartColor(Color(surface.dust.x, surface.dust.y, surface.dust.z, 0.62f));
+            dust->SetEndColor(Color(surface.dust.x * 1.05f, surface.dust.y * 1.05f, surface.dust.z * 1.05f, 0.0f));
             if (!collects_dirt) { s.remainder[i] = 0; continue; }
             // The dust the tire raises settles on the body grain by grain, the drier and the less grassy the more of it.
             const float dust_rate = rate * (1.0f - surface.wet) * (1.0f - surface.grass * 0.8f) * 0.6f;

@@ -151,6 +151,8 @@ namespace
         material->SetProperty(MaterialProperty::Normal, 1.0f);
         material->SetProperty(MaterialProperty::Metalness, 0.0f);
         material->SetProperty(MaterialProperty::IsFoliage, 1.0f);
+        // Keep filtered twig coverage at distance, including on non-instanced trees without a proxy.
+        material->SetProperty(MaterialProperty::AlphaCutoff, 0.47f);
         material->SetProperty(MaterialProperty::SubsurfaceScattering, clamp(recipe.translucency, 0.25f, 0.65f));
         material->SetProperty(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
         material->SetProperty(MaterialProperty::WindAnimation, 1.0f);
@@ -718,20 +720,7 @@ bool TreeCreator::ExportOne(const trees::species& recipe, const trees::controls&
         return false;
     }
 
-    // cooked, saved, then loaded back so the prefab references exactly what a world will load
-    const string mesh_path = directory + folder + EXTENSION_MESH;
-    {
-        shared_ptr<Mesh> built = trees::build_mesh(tree, folder, true);
-        built->SetResourceFilePath(mesh_path);
-        built->SaveToFile(mesh_path);
-    }
-    shared_ptr<Mesh> mesh = ResourceCache::Load<Mesh>(mesh_path);
-    if (!mesh || mesh->GetSubMeshCount() == 0)
-    {
-        error = "the mesh did not load back from " + mesh_path;
-        return false;
-    }
-
+    // BuildParentPages reads the material sidecars while creating the whole-tree impostor.
     const string bark_path    = directory + folder + "_bark" + EXTENSION_MATERIAL;
     const string foliage_path = directory + folder + "_foliage" + EXTENSION_MATERIAL;
     shared_ptr<Material> bark    = make_bark_material(recipe, textures.bark_albedo, textures.bark_normal, textures.bark_roughness, textures.bark_occlusion, folder + "_bark");
@@ -742,6 +731,19 @@ bool TreeCreator::ExportOne(const trees::species& recipe, const trees::controls&
     foliage->SaveToFile(foliage_path);
     bark    = ResourceCache::Cache(bark);
     foliage = ResourceCache::Cache(foliage);
+
+    // cooked, saved, then loaded back so the prefab references exactly what a world will load
+    const string mesh_path = directory + folder + EXTENSION_MESH;
+    {
+        shared_ptr<Mesh> built = trees::build_mesh(tree, folder, true, mesh_path);
+        built->SaveToFile(mesh_path);
+    }
+    shared_ptr<Mesh> mesh = ResourceCache::Load<Mesh>(mesh_path);
+    if (!mesh || mesh->GetSubMeshCount() == 0)
+    {
+        error = "the mesh did not load back from " + mesh_path;
+        return false;
+    }
 
     Entity* root = World::CreateEntity();
     root->SetObjectName(folder);

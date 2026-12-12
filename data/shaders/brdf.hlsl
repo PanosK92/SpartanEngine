@@ -175,26 +175,22 @@ float3 BRDF_Specular_Isotropic(inout Surface surface, AngularInfo angular_info)
 
 // Human skin exhibits two specular micro-lobes sharing one lipid Fresnel (F0 ~= 0.028) plus microscopic
 // translucent vellus ("peach fuzz") hairs that catch grazing rim light along cheekbones, jaw, and ears:
-// - Lobe 0 (84%): velvety epidermal roughness following the pore micro-geometry
-// - Lobe 1 (16%): crisp sebum lipid micro-lobe (~0.54x roughness) for realistic T-zone & pore sparkle
-// - Vellus rim:   soft warm grazing velvet sheen that breaks the waxy/silicone CG silhouette
+// Evaluate masking separately for the broad epidermal and narrower oil lobes.
+// A roughness floor on the oil lobe keeps individual pores from flashing under a rim light.
 float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_info)
 {
-    const float lobe0_rough = clamp(surface.roughness, 0.44f, 0.94f);
-    const float lobe1_rough = clamp(surface.roughness * 0.68f, 0.31f, 0.52f);
+    const float lobe0_rough = clamp(surface.roughness, 0.49f, 0.94f);
+    const float lobe1_rough = clamp(surface.roughness * 0.76f, 0.37f, 0.58f);
     const float lobe_mix    = 0.10f;
 
     const float a0  = D_GGX_Alpha(lobe0_rough);
     const float a1  = D_GGX_Alpha(lobe1_rough);
     const float a02 = a0 * a0;
     const float a12 = a1 * a1;
-    const float avg = D_GGX_Alpha(lerp(lobe0_rough, lobe1_rough, lobe_mix));
-    const float av2 = avg * avg;
-
-    const float  D  = lerp(D_GGX(angular_info.n_dot_h, a02), D_GGX(angular_info.n_dot_h, a12), lobe_mix);
-    const float  V  = V_SmithGGX(angular_info.n_dot_v, angular_info.n_dot_l, av2);
+    const float broad = D_GGX(angular_info.n_dot_h, a02) * V_SmithGGX(angular_info.n_dot_v, angular_info.n_dot_l, a02);
+    const float oil   = D_GGX(angular_info.n_dot_h, a12) * V_SmithGGX(angular_info.n_dot_v, angular_info.n_dot_l, a12);
     const float3 F  = F_Schlick(surface.F0, compute_f90(surface.F0), angular_info.v_dot_h);
-    float3       Fr = D * V * F;
+    float3       Fr = lerp(broad, oil, lobe_mix) * F;
 
     Fr                     *= compute_multiscatter_energy(surface.F0, angular_info.n_dot_v, lobe0_rough);
     surface.diffuse_energy *= compute_diffuse_energy(F, surface.metallic);
@@ -202,7 +198,7 @@ float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_in
     // Translucent vellus peach-fuzz grazing rim sheen (strongest on cheeks, jaw, ears under rim/key wrap)
     const float vellus_edge = pow(1.0f - saturate(angular_info.n_dot_v), 3.6f);
     const float vellus_wrap = saturate(angular_info.n_dot_l * 1.15f + 0.25f);
-    Fr += float3(1.0f, 0.91f, 0.83f) * (vellus_edge * vellus_wrap * 0.042f);
+    Fr += float3(1.0f, 0.91f, 0.83f) * (vellus_edge * vellus_wrap * 0.024f);
 
     return Fr;
 }

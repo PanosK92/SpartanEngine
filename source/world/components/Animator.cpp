@@ -369,6 +369,8 @@ namespace spartan
             target = {};
         }
         m_limb_ik_resolved = false;
+        for (HandGrip& grip : m_grips)
+            grip = {};
         ResetSkinnedCloth();
         ResetProceduralEyes();
     }
@@ -1169,8 +1171,80 @@ namespace spartan
         target.has_pole = true;
     }
 
+    void Animator::SetHandGrip(IkLimb limb, float tube_radius, float closure, float weight)
+    {
+        if (limb != IkLimb::HandLeft && limb != IkLimb::HandRight)
+            return;
+
+        HandGrip& grip = m_grips[limb == IkLimb::HandLeft ? 0 : 1];
+        grip.weight = clamp(weight, 0.0f, 1.0f);
+        grip.closure = clamp(closure, 0.0f, 1.0f);
+        if (grip.weight > 0.0f && tube_radius != grip.radius)
+        {
+            if (const Skeleton* skeleton = GetSkeleton())
+            {
+                grip.radius = tube_radius;
+                BuildHandGrip(*skeleton, grip, limb == IkLimb::HandLeft);
+            }
+        }
+    }
+
+    // Build once per rim size. In the driver's T pose X runs along the fingers, Y out of
+    // the back of the hand. Each phalanx follows a tangent to the rim plus its own pad.
+    void Animator::BuildHandGrip(const Skeleton& skeleton, HandGrip& grip, bool left)
+    {
+        const string suffix = left ? ".l" : ".r";
+        const int32_t wrist = FindJointIndex(skeleton, "hand" + suffix);
+        const auto& bind = skeleton.bind_global_matrices;
+        if (wrist < 0 || bind.size() != skeleton.joint_count)
+            return;
+
+        const float side = left ? 1.0f : -1.0f;
+        const char* digits[] = { "index", "middle", "ring", "pinky", "thumb" };
+        for (int digit = 0; digit < 5; ++digit)
+        {
+            const bool thumb = digit == 4;
+            int32_t chain[3];
+            for (int i = 0; i < 3; ++i)
+                chain[i] = FindJointIndex(skeleton, string(digits[digit]) + "_0" + to_string(i + 1) + suffix);
+            if (chain[0] < 0 || chain[1] < 0 || chain[2] < 0)
+                continue;
+
+            Vector3 p = bind[chain[0]].GetTranslation() - bind[wrist].GetTranslation();
+            float x = p.x * side - 0.063f;
+            float y = p.y + grip.radius + 0.019f + p.z * p.z / 0.33f;
+            Quaternion parent = bind[wrist].GetRotation();
+            Quaternion carry = Quaternion::Identity;
+            for (int i = 0; i < 3; ++i)
+            {
+                const Matrix& bone = bind[chain[i]];
+                const Vector3 segment = i < 2 ? bind[chain[i+1]].GetTranslation() - bone.GetTranslation() : bone.GetRotation() * Vector3::Up;
+                const float pad = thumb ? 0.010f : 0.008f - 0.001f * i;
+                const float r = grip.radius + pad;
+                const float h = sqrtf(max(0.0f, x*x + y*y - r*r));
+                Vector3 direction(side * (r*y - h*x), -r*x - h*y, 0.0f);
+                direction.Normalize();
+                if (thumb)
+                {
+                    // Oppose the fingers, keeping the thumb to the index side of the grip.
+                    direction = i == 0 ? Vector3(side * 0.40f, -0.81f, -0.43f) :
+                                i == 1 ? Vector3(side * 0.97f, -0.24f, 0.0f) : Vector3(side * 0.90f, 0.43f, 0.0f);
+                    direction.Normalize();
+                }
+                carry = Quaternion::FromRotation(carry * segment, direction) * carry;
+                const Quaternion turned = carry * bone.GetRotation();
+                grip.joints[digit * 3 + i] = { chain[i], parent.Inverse() * turned };
+                parent = turned;
+                x += direction.x * side * segment.Length();
+                y += direction.y * segment.Length();
+            }
+        }
+    }
+
     void Animator::ClearLimbIk()
     {
+        for (HandGrip& grip : m_grips)
+            grip.weight = 0.0f;
         for (LimbIk& target : m_limb_ik)
         {
             target.weight   = 0.0f;
@@ -1181,6 +1255,7 @@ namespace spartan
     void Animator::ResolveLimbIkJoints(const Skeleton& skeleton)
     {
         m_limb_ik_resolved = true;
+        m_grip_spine = FindJointIndex(skeleton, "spine_01");
 
         // twist and roll joints share the limb's name, fingers hang off the hand and carry its side tag
         static const vector<const char*> upper_words = { "upperarm", "uparm", "shoulder", "arm" };
@@ -1231,6 +1306,41 @@ namespace spartan
         }
 
         m_ik_globals.resize(skeleton.joint_count);
+        // The seat and the driving clip both recline the torso. Pitch about the lumbar
+        // joint just enough for the farther wrist to reach with a little elbow bend.
+        if (m_grip_spine >= 0 && (m_grips[0].weight > 0.0f || m_grips[1].weight > 0.0f))
+        {
+            skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
+            const Matrix& spine = m_ik_globals[m_grip_spine];
+            float lean = 0.0f;
+            for (int i = 0; i < 2; ++i)
+            {
+                const LimbIk& arm = m_limb_ik[i];
+                if (arm.upper < 0 || arm.lower < 0 || arm.end < 0 || arm.weight <= 0.0f)
+                    continue;
+                const Vector3 shoulder = m_ik_globals[arm.upper].GetTranslation();
+                const Vector3 elbow = m_ik_globals[arm.lower].GetTranslation();
+                const float reach = (shoulder - elbow).Length() + (elbow - m_ik_globals[arm.end].GetTranslation()).Length() - 0.032f;
+                const Vector3 a = shoulder - spine.GetTranslation();
+                const Vector3 b = arm.position - spine.GetTranslation();
+                const float dot = a.y * b.y + a.z * b.z;
+                const float cross = a.z * b.y - a.y * b.z;
+                const float limit = dot + 0.5f * ((a - b).LengthSquared() - reach * reach);
+                if (limit > dot && cross > 0.0f)
+                {
+                    const float angle = atan2f(cross, dot) - acosf(clamp(limit / sqrtf(dot*dot + cross*cross), -1.0f, 1.0f));
+                    lean = max(lean, min(angle, 0.85f) * arm.weight);
+                }
+            }
+            if (lean > 0.0f)
+            {
+                const int parent = skeleton.parent_indices[m_grip_spine];
+                const Quaternion turn = Quaternion::FromAxisAngle(Vector3::Right, -lean);
+                const Matrix bent(spine.GetTranslation(), turn * spine.GetRotation(), spine.GetScale());
+                local_matrices[m_grip_spine] = parent < 0 ? bent : bent * m_ik_globals[parent].Inverted();
+            }
+        }
+
         for (const LimbIk& target : m_limb_ik)
         {
             if (target.weight <= 0.001f || target.upper < 0 || target.lower < 0 || target.end < 0)
@@ -1257,6 +1367,21 @@ namespace spartan
             const Quaternion rotation   = Quaternion::Lerp(m_ik_globals[end].GetRotation(), target.rotation, target.weight);
             const Matrix end_global     = Matrix(m_ik_globals[end].GetTranslation(), rotation, m_ik_globals[end].GetScale());
             local_matrices[end]         = end_global * parent_global.Inverted();
+        }
+
+        for (const HandGrip& grip : m_grips)
+        {
+            if (grip.weight <= 0.0f)
+                continue;
+            for (const HandGrip::Joint& joint : grip.joints)
+            {
+                if (joint.index < 0 || static_cast<size_t>(joint.index) >= local_matrices.size())
+                    continue;
+                Matrix& local = local_matrices[joint.index];
+                const Quaternion open = skeleton.bind_local_matrices[joint.index].GetRotation();
+                const Quaternion pose = Quaternion::Lerp(open, joint.closed, grip.closure);
+                local = Matrix(local.GetTranslation(), Quaternion::Lerp(local.GetRotation(), pose, grip.weight), local.GetScale());
+            }
         }
     }
 
@@ -1418,6 +1543,15 @@ namespace spartan
         float desired_yaw   = sinf(tc * 0.34f + 0.5f) * 0.014f;
         float desired_pitch = target_face.head_pitch - 0.022f + sinf(tc * 0.46f) * 0.008f;
         float desired_roll  = target_face.head_tilt  + 0.036f + cosf(tc * 0.28f + 0.9f) * 0.010f;
+        // Let larger glances recruit the neck after the eyes have acquired their target.
+        // A fully weighted look-at remains under caller control.
+        if (m_eye_state.valid)
+        {
+            const float follow = (1.0f - m_look_at_blend) * m_eye_state.gaze_move_t;
+            desired_yaw   += follow * m_eye_state.gaze_yaw * 0.42f;
+            desired_pitch += follow * m_eye_state.gaze_pitch * 0.32f;
+            desired_roll  += follow * m_eye_state.gaze_yaw * 0.09f;
+        }
         if (m_talking_enabled)
         {
             desired_pitch += sinf(tc * 2.4f) * 0.028f + sinf(tc * 4.7f + 0.8f) * 0.014f;
@@ -4030,11 +4164,11 @@ namespace spartan
             m_eye_state.gaze_move_t      = 0.0f;
 
             const float r_type = next_rand();
-            if (r_type < 0.42f)
+            if (fabsf(m_eye_state.gaze_start_yaw) > 0.10f || r_type < 0.62f)
             {
                 // Calm attentive forward gaze with subtle natural offset
-                m_eye_state.gaze_target_yaw   = (next_rand() * 2.0f - 1.0f) * 0.085f; // +/- 4.9 deg
-                m_eye_state.gaze_target_pitch = (next_rand() * 2.0f - 1.0f) * 0.042f; // +/- 2.4 deg
+                m_eye_state.gaze_target_yaw   = (next_rand() * 2.0f - 1.0f) * 0.044f;
+                m_eye_state.gaze_target_pitch = (next_rand() * 2.0f - 1.0f) * 0.026f;
                 m_eye_state.gaze_timer        = 1.2f + next_rand() * 1.6f;
             }
             else
@@ -4043,7 +4177,7 @@ namespace spartan
                 const float dir = (next_rand() < 0.5f) ? -1.0f : 1.0f;
                 m_eye_state.gaze_target_yaw   = dir * (0.11f + next_rand() * 0.11f); // +/- 6.3..12.6 deg
                 m_eye_state.gaze_target_pitch = (next_rand() * 2.0f - 1.0f) * 0.085f; // +/- 4.9 deg
-                m_eye_state.gaze_timer        = 1.0f + next_rand() * 1.4f;
+                m_eye_state.gaze_timer        = 0.45f + next_rand() * 0.85f;
 
                 // Humans naturally trigger a blink on ~45% of larger gaze shifts
                 const float jump = fabsf(m_eye_state.gaze_target_yaw - m_eye_state.gaze_start_yaw);
@@ -4052,7 +4186,8 @@ namespace spartan
                     m_eye_state.blink_timer = 0.0f;
                 }
             }
-            m_eye_state.gaze_move_duration = 0.062f + next_rand() * 0.028f;
+            const float amplitude = fabsf(m_eye_state.gaze_target_yaw - m_eye_state.gaze_start_yaw);
+            m_eye_state.gaze_move_duration = 0.038f + 0.18f * amplitude + next_rand() * 0.012f;
         }
 
         if (m_eye_state.gaze_move_t < 1.0f)
@@ -4097,13 +4232,15 @@ namespace spartan
         {
             // Subtle organic living micro-expressions + permanent human facial asymmetry (no Photoshop-mirrored wax bust!)
             const float tc = m_eye_state.clock;
-            const float micro_brow  = sinf(tc * 0.42f) * 0.055f + sinf(tc * 1.05f + 1.2f) * 0.025f;
+            // A short brow accent as attention shifts, then settle during fixation.
+            const float glance = fabsf(m_eye_state.gaze_yaw) * (1.0f - m_look_at_blend);
+            const float micro_brow = glance * 0.65f + sinf(tc * 0.42f) * 0.022f;
             const float micro_smile = 0.06f + max(0.0f, sinf(tc * 0.29f + 0.8f)) * 0.09f;
             target_face.brow_inner_l +=  0.045f + micro_brow;
             target_face.brow_inner_r += -0.020f + micro_brow * 0.88f;
             target_face.brow_outer_l +=  0.030f + micro_brow * 0.65f;
             target_face.brow_outer_r += -0.012f + micro_brow * 0.58f;
-            target_face.eye_squint   +=  0.14f; // subtle relaxed lower-lid "squinch" (kills blank mannequin stare!)
+            target_face.eye_squint   += 0.055f + micro_smile * 0.45f;
             target_face.smile_l      += micro_smile * 1.08f;
             target_face.smile_r      += micro_smile * 0.86f;
             target_face.cheek_raise  += micro_smile * 0.48f;
@@ -4138,7 +4275,7 @@ namespace spartan
             if (m_eye_state.blink_timer <= 0.0f)
             {
                 m_eye_state.blink_phase    = 0.0f;
-                m_eye_state.blink_duration = 0.175f + next_rand() * 0.030f;
+                m_eye_state.blink_duration = 0.185f + next_rand() * 0.065f;
             }
         }
         else
@@ -4248,7 +4385,9 @@ namespace spartan
             return e_right * rx2 + e_up * ry1 + e_fwd * rz2;
         };
 
-        // 4. Compute live eye look-at residual angle (eyes lead fast while head+neck catch up!) & rotate eyeballs
+        // Converge on nearby targets. Use the projected eye separation so the correction
+        // falls off for oblique views and stays independent of model scale.
+        float convergence = 0.0f;
         if (m_look_at_blend > 0.001f)
         {
             const Matrix world_to_model = m_cached_world_matrix.Inverted();
@@ -4256,11 +4395,14 @@ namespace spartan
             Vector3 to_target = target_local - eye_mid;
             if (to_target.LengthSquared() > 1e-5f)
             {
+                const float target_distance = to_target.Length();
                 to_target = to_target.Normalized();
                 const float tx = Vector3::Dot(to_target, e_right);
                 const float ty = Vector3::Dot(to_target, e_up);
                 const float tz = Vector3::Dot(to_target, e_fwd);
                 const float front_factor = clamp((tz + 0.15f) / 0.45f, 0.0f, 1.0f);
+                const float baseline = Vector3::Dot(center_r - center_l, e_right);
+                convergence = clamp(0.5f * baseline * max(tz, 0.0f) / target_distance, -0.055f, 0.055f) * m_look_at_blend;
                 const float desired_ey = clamp(atan2f(tx, max(tz, 0.20f)), -0.38f, 0.38f) * front_factor;
                 const float desired_ep = clamp(atan2f(-ty, sqrtf(tx * tx + max(tz, 0.20f) * max(tz, 0.20f))), -0.24f, 0.24f) * front_factor;
 
@@ -4283,16 +4425,18 @@ namespace spartan
             m_eye_state.look_eye_pitch *= (1.0f - decay);
         }
 
-        const float live_yaw   = (m_eye_state.gaze_yaw * (1.0f - m_look_at_blend) + m_eye_state.look_eye_yaw * m_look_at_blend) + micro_yaw;
-        const float live_pitch = (m_eye_state.gaze_pitch * (1.0f - m_look_at_blend) + m_eye_state.look_eye_pitch * m_look_at_blend) + micro_pitch;
+        // Retain small refixations at partial tracking weights, suppress them at full lock.
+        const float free_gaze = 1.0f - m_look_at_blend * m_look_at_blend;
+        const float live_yaw   = (m_eye_state.gaze_yaw * free_gaze + m_eye_state.look_eye_yaw * m_look_at_blend) + micro_yaw;
+        const float live_pitch = (m_eye_state.gaze_pitch * free_gaze + m_eye_state.look_eye_pitch * m_look_at_blend) + micro_pitch;
 
         const float cos_ep = cosf(live_pitch);
         const float sin_ep = sinf(live_pitch);
-        const float cos_ey = cosf(live_yaw);
-        const float sin_ey = sinf(live_yaw);
 
-        auto apply_eyeball_rotation = [&](const vector<uint32_t>& verts, const Vector3& center)
+        auto apply_eyeball_rotation = [&](const vector<uint32_t>& verts, const Vector3& center, float yaw)
         {
+            const float cos_ey = cosf(yaw);
+            const float sin_ey = sinf(yaw);
             for (uint32_t gidx : verts)
             {
                 if (gidx >= m_skinned_vertices.size())
@@ -4309,13 +4453,13 @@ namespace spartan
                 v.set_tangent(rotate_in_eye_basis(v.get_tangent(), cos_ep, sin_ep, cos_ey, sin_ey).Normalized());
             }
         };
-        apply_eyeball_rotation(m_eye_state.left_eye_vertices, center_l);
-        apply_eyeball_rotation(m_eye_state.right_eye_vertices, center_r);
+        apply_eyeball_rotation(m_eye_state.left_eye_vertices, center_l, live_yaw + convergence);
+        apply_eyeball_rotation(m_eye_state.right_eye_vertices, center_r, live_yaw - convergence);
 
         // 5. Spherical eyelid blinking + subtle natural upper-eyelid gaze tracking + relaxed human lid tone & subtle L/R asymmetry
         const float lid_gaze_follow = clamp(live_pitch * 0.45f, -0.06f, 0.09f);
         // Clamp eye_widen gently so upper lid lifts cleanly without ever exposing the reddish inner conjunctival margin
-        const float emo_upper = 0.032f + fp.eye_squint * 0.14f - fp.eye_widen * 0.088f;
+        const float emo_upper = 0.008f + fp.eye_squint * 0.14f - fp.eye_widen * 0.088f;
         const float emo_lower = -0.018f - fp.eye_squint * 0.16f + fp.eye_widen * 0.025f;
         const float upper_angle = blink_amount * 0.78f + (lid_gaze_follow + emo_upper) * (1.0f - blink_amount);
         const float lower_angle = -blink_amount * 0.14f + emo_lower * (1.0f - blink_amount);

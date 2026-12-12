@@ -21,6 +21,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../resource/import/ImageImporter.h"
 #include "../rendering/GeometryBuffer.h"
 #include "../rendering/Renderer.h"
+#include "../rendering/Material.h"
+#include "../world/components/Render.h"
 #include "../animation/AnimationEvaluate.h"
 #include "../animation/Skeleton.h"
 #include "GeometryProcessing.h"
@@ -2187,7 +2189,70 @@ namespace spartan
     void Mesh::BuildParentPages()
     {
         if (m_dynamic) return;
-        const bool tree = (m_flags & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) && m_sub_meshes.size() == 2;
+        uint32_t canopy_sub = UINT32_MAX;
+        vector<Material*> sub_materials;
+        bool tree = (m_flags & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) && m_sub_meshes.size() == 2;
+        if (tree)
+        {
+            canopy_sub = 1u;
+            m_impostor_sub_mesh = 1u;
+        }
+        else if (!m_skeleton && m_sub_meshes.size() >= 2 && m_sub_meshes.size() <= 8 && m_root_entity)
+        {
+            sub_materials.assign(m_sub_meshes.size(), nullptr);
+            vector<Entity*> parts;
+            parts.push_back(m_root_entity);
+            m_root_entity->GetDescendants(&parts);
+            for (Entity* part : parts)
+            {
+                if (Render* render = part ? part->GetComponent<Render>() : nullptr)
+                {
+                    if (render->GetMesh() == this && render->GetSubMeshIndex() < m_sub_meshes.size() && render->GetMaterial())
+                    {
+                        sub_materials[render->GetSubMeshIndex()] = render->GetMaterial();
+                    }
+                }
+            }
+
+            uint32_t foliage_count = 0u;
+            uint32_t opaque_count  = 0u;
+            bool has_transparent   = false;
+            for (uint32_t i = 0; i < static_cast<uint32_t>(m_sub_meshes.size()); ++i)
+            {
+                Material* mat = sub_materials[i];
+                if (!mat)
+                {
+                    continue;
+                }
+                if (mat->IsTransparent())
+                {
+                    has_transparent = true;
+                    break;
+                }
+                if (mat->IsAlphaTested() && mat->GetProperty(MaterialProperty::IsFoliage) > 0.5f)
+                {
+                    const string color_path = mat->GetTexturePathByType(MaterialTextureType::Color, 0);
+                    if (!color_path.empty() && filesystem::exists(color_path))
+                    {
+                        canopy_sub = i;
+                        ++foliage_count;
+                    }
+                }
+                else if (!mat->IsAlphaTested())
+                {
+                    ++opaque_count;
+                }
+            }
+
+            if (!has_transparent && foliage_count == 1u && opaque_count >= 1u)
+            {
+                tree = true;
+            }
+            else
+            {
+                canopy_sub = UINT32_MAX;
+            }
+        }
         auto upload = [](GeometryParentPage& proxy, const vector<RHI_Vertex_PosTexNorTan>& surface, vector<uint32_t>& topology)
         {
             vector<uint32_t> remaps, micro;
@@ -2459,34 +2524,58 @@ namespace spartan
             }
             return;
         }
-        if (m_sub_meshes[1].parent_page) return;
+        if (m_sub_meshes[canopy_sub].parent_page) return;
         // Across cluster boundaries the trunk can collapse into a much smaller
         // silhouette. Retain its 3D surface, UVs and normal map.
         vector<uint32_t> bark_indices;
         vector<RHI_Vertex_PosTexNorTan> bark;
-        if (!m_sub_meshes[0].parent_page && ReadGeometry(0, &bark_indices, &bark) && bark_indices.size() > 96)
+        Material* primary_bark_material = nullptr;
+        uint32_t primary_bark_indices   = 0u;
+        for (uint32_t s = 0; s < static_cast<uint32_t>(m_sub_meshes.size()); ++s)
         {
-            auto parent = make_shared<GeometryParentPage>();
-            parent->bounds = BoundingBox(bark.data(), static_cast<uint32_t>(bark.size()));
-            parent->center = parent->bounds.GetCenter();
-            parent->radius = parent->bounds.GetExtents().Length();
-            vector<uint32_t> reduced(bark_indices.size());
-            size_t count = meshopt_simplify(reduced.data(), bark_indices.data(), bark_indices.size(), bark[0].pos,
-                bark.size(), sizeof(bark[0]), 96, parent->radius * 0.08f,
-                meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &parent->error);
-            if (count && count < m_sub_meshes[0].root.index_count)
+            if (s == canopy_sub) continue;
+            vector<uint32_t> sub_indices;
+            vector<RHI_Vertex_PosTexNorTan> sub_verts;
+            if (!ReadGeometry(s, &sub_indices, &sub_verts) || sub_indices.empty()) continue;
+
+            if (!m_sub_meshes[s].parent_page && sub_indices.size() > 96)
             {
-                reduced.resize(count);
-                vector<RHI_Vertex_PosTexNorTan> compact(bark.size());
-                compact.resize(meshopt_optimizeVertexFetch(compact.data(), reduced.data(), reduced.size(),
-                    bark.data(), bark.size(), sizeof(bark[0])));
-                upload(*parent, compact, reduced);
-                m_sub_meshes[0].parent_page = move(parent);
+                auto parent = make_shared<GeometryParentPage>();
+                parent->bounds = BoundingBox(sub_verts.data(), static_cast<uint32_t>(sub_verts.size()));
+                parent->center = parent->bounds.GetCenter();
+                parent->radius = parent->bounds.GetExtents().Length();
+                vector<uint32_t> reduced(sub_indices.size());
+                size_t count = meshopt_simplify(reduced.data(), sub_indices.data(), sub_indices.size(), sub_verts[0].pos,
+                    sub_verts.size(), sizeof(sub_verts[0]), 96, parent->radius * 0.08f,
+                    meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &parent->error);
+                if (count && count < m_sub_meshes[s].root.index_count)
+                {
+                    reduced.resize(count);
+                    vector<RHI_Vertex_PosTexNorTan> compact(sub_verts.size());
+                    compact.resize(meshopt_optimizeVertexFetch(compact.data(), reduced.data(), reduced.size(),
+                        sub_verts.data(), sub_verts.size(), sizeof(sub_verts[0])));
+                    upload(*parent, compact, reduced);
+                    m_sub_meshes[s].parent_page = move(parent);
+                }
+            }
+
+            if (s < sub_materials.size() && sub_materials[s] && sub_indices.size() > primary_bark_indices)
+            {
+                primary_bark_material = sub_materials[s];
+                primary_bark_indices  = static_cast<uint32_t>(sub_indices.size());
+            }
+
+            const uint32_t base_vertex = static_cast<uint32_t>(bark.size());
+            bark.insert(bark.end(), sub_verts.begin(), sub_verts.end());
+            bark_indices.reserve(bark_indices.size() + sub_indices.size());
+            for (uint32_t idx : sub_indices)
+            {
+                bark_indices.push_back(base_vertex + idx);
             }
         }
         vector<uint32_t> indices;
         vector<RHI_Vertex_PosTexNorTan> vertices;
-        if (!ReadGeometry(1, &indices, &vertices) || indices.size() < 12) return;
+        if (!ReadGeometry(canopy_sub, &indices, &vertices) || indices.size() < 12) return;
 
         // read optional sidecar material xmls (<stem>_foliage.xml and <stem>_bark.xml) so trees can pre-bake
         // a whole-tree (bark + canopy) direct-rgba impostor that needs zero runtime texture fetches and lets
@@ -2590,6 +2679,32 @@ namespace spartan
             return true;
         };
 
+        auto populate_from_material = [](Material* mat, MaterialImpostorMaps& out) -> bool
+        {
+            if (!mat)
+            {
+                return false;
+            }
+
+            const string albedo = mat->GetTexturePathByType(MaterialTextureType::Color, 0);
+            if (albedo.empty() || !filesystem::exists(albedo))
+            {
+                return false;
+            }
+
+            out.albedo_path    = albedo;
+            out.normal_path    = mat->GetTexturePathByType(MaterialTextureType::Normal, 0);
+            out.occlusion_path = mat->GetTexturePathByType(MaterialTextureType::Occlusion, 0);
+            out.tint           = Vector3(
+                mat->GetProperty(MaterialProperty::ColorR),
+                mat->GetProperty(MaterialProperty::ColorG),
+                mat->GetProperty(MaterialProperty::ColorB)
+            );
+            const float cutoff = mat->GetProperty(MaterialProperty::AlphaCutoff);
+            out.cutoff         = cutoff > 0.0f ? cutoff : 0.5f;
+            return true;
+        };
+
         auto proxy = make_shared<GeometryParentPage>();
         MaterialImpostorMaps leaf_maps;
         MaterialImpostorMaps bark_maps;
@@ -2604,6 +2719,14 @@ namespace spartan
             if (has_baked_rgba)
             {
                 has_bark_meta = parse_material_meta(base.string() + "_bark.xml", bark_maps);
+            }
+        }
+        if (!has_baked_rgba && canopy_sub < sub_materials.size() && sub_materials[canopy_sub])
+        {
+            has_baked_rgba = populate_from_material(sub_materials[canopy_sub], leaf_maps);
+            if (has_baked_rgba && primary_bark_material)
+            {
+                has_bark_meta = populate_from_material(primary_bark_material, bark_maps);
             }
         }
 
@@ -2737,7 +2860,9 @@ namespace spartan
         const Vector3 extent(r,r,r);
         proxy->bounds = BoundingBox(c - extent, c + extent);
         upload(*proxy, quad, topology);
-        m_sub_meshes[1].parent_page = move(proxy);
+        m_sub_meshes[canopy_sub].parent_page = move(proxy);
+        m_impostor_sub_mesh = canopy_sub;
+        m_flags |= static_cast<uint32_t>(MeshFlags::FoliageCardClusters);
     }
 
     void Mesh::CreateGpuBuffers()

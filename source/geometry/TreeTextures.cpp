@@ -26,7 +26,7 @@ namespace spartan::trees
     namespace
     {
         constexpr float pi = 3.14159265358979f;
-        constexpr const char* texture_version_tag = "v12";
+        constexpr const char* texture_version_tag = "v13";
 
         // integer hash noise, periodic so every map tiles
         uint32_t hash3(int32_t x, int32_t y, uint32_t seed)
@@ -208,13 +208,13 @@ namespace spartan::trees
             float strength      = 5.0f;
             switch (s.bark)
             {
-                case bark_style::furrowed: strength = 6.2f; break;
-                case bark_style::plated:   strength = 6.8f; break;
+                case bark_style::furrowed: strength = 2.45f; break;
+                case bark_style::plated:   strength = 2.65f; break;
                 case bark_style::smooth:   strength = 2.0f; break;
                 case bark_style::birch:    strength = 3.0f; break;
                 case bark_style::peeling:  strength = 3.2f; break;
-                case bark_style::fibrous:  strength = 6.0f; break;
-                case bark_style::twisted:  strength = 6.8f; break;
+                case bark_style::fibrous:  strength = 2.1f; break;
+                case bark_style::twisted:  strength = 2.65f; break;
                 case bark_style::ringed:   strength = 4.2f; break;
             }
 
@@ -394,7 +394,7 @@ namespace spartan::trees
                             {
                                 // Photorealistic ancient Zakynthos olive bark (Olea europaea):
                                 // gnarled swirling rope-like sinews in weathered silver-ash grey with deep ragged twisted grooves & fibrous wood splinters
-                                const float spiral = v * 0.38f + (fbm(u, v, 3, 2, 4, seed + 7u) - 0.5f) * 0.22f + (fbm(u, v, 12, 5, 3, seed + 17u) - 0.5f) * 0.045f;
+                                const float spiral = (fbm(u, v, 3, 2, 4, seed + 7u) - 0.5f) * 0.22f + (fbm(u, v, 12, 5, 3, seed + 17u) - 0.5f) * 0.045f;
                                 const float warp_v = (fbm(u, v, 4, 4, 3, seed + 29u) - 0.5f) * 0.045f;
                                 const float gu     = u + spiral;
                                 const float gv     = v + warp_v;
@@ -444,6 +444,32 @@ namespace spartan::trees
                         }
 
                         const size_t idx = static_cast<size_t>(y) * size + x;
+                        if (s.bark == bark_style::plated || s.bark == bark_style::furrowed ||
+                            s.bark == bark_style::twisted || s.bark == bark_style::fibrous)
+                        {
+                            // Break up continuous furrows with torn edges, exposed heartwood and
+                            // weathered scale faces. All offsets repeat at the texture boundaries.
+                            const bool pine = s.bark == bark_style::plated;
+                            const bool fibrous = s.bark == bark_style::fibrous;
+                            const float grain = u + (fbm(u, v, 5, 3, 4, seed + 311u) - 0.5f) * 0.085f
+                                                  + (fine - 0.5f) * 0.018f + (micro - 0.5f) * 0.006f;
+                            const float cross = v + (fbm(u, v, 13, 9, 3, seed + 317u) - 0.5f) * 0.08f
+                                                  + (fine - 0.5f) * 0.035f;
+                            const cell scale = worley(grain, cross, pine ? 12 : (fibrous ? 42 : 24), pine ? 6 : 4, seed + 323u);
+                            const float edge = scale.f2 - scale.f1;
+                            const float split = (1.0f - smoothstep(0.012f, pine ? 0.13f : 0.085f, edge))
+                                              * smoothstep(0.20f, 0.65f, fine + 0.16f * (micro - 0.5f));
+                            const float flake = static_cast<float>(scale.id & 255u) / 255.0f;
+                            const float chalk = smoothstep(0.45f, 0.77f, fine * 0.55f + micro * 0.25f + flake * 0.20f);
+                            const float fiber = fbm(grain, v, 320, 48, 3, seed + 331u) - 0.5f;
+                            const float relief = (pine ? 0.25f : 0.13f) * (flake - 0.5f) + 0.14f * fiber;
+                            h = saturate(0.60f * h + 0.20f + relief - 0.22f * split + 0.035f * chalk);
+                            ao = (0.45f + 0.55f * ao) * (1.0f - 0.42f * split);
+                            color = mix(color, light, 0.16f) * (0.89f + relief + 0.42f * fiber + 0.30f * (pores - 0.5f));
+                            color = mix(color, Vector3(0.255f, 0.244f, 0.211f), chalk * 0.45f);
+                            color = mix(color, dark * 0.48f, split * 0.84f);
+                            rough_bias += 0.08f * split - 0.07f * chalk;
+                        }
                         height[idx] = h;
                         uint8_t* p  = &albedo[idx * 4];
                         p[0] = to_srgb8(color.x);

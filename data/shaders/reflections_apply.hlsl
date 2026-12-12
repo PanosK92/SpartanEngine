@@ -697,7 +697,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         float3 kT = 1.0f - reflectance;
         // The volume has already integrated incident light along the refracted path.
         // Entrained subsurface bubbles scatter sunlit aquamarine radiance beneath the rippling surface.
-        float bubble_fraction = saturate(0.32f * foam_churn * sqrt(foam_churn));
+        float bubble_fraction = ocean_bubble_fraction(foam_churn, foam);
         float3 whitewater_light = 0.0f;
         if (bubble_fraction > 0.0f || foam > 0.0f)
             whitewater_light = ocean_whitewater_light(surface, thread_id.xy);
@@ -712,7 +712,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         float3 water = tex_uav[thread_id.xy].rgb + surface_color;
         // Foam covers both the mirror and the transmitted column. Its albedo
         // sets the reflected fraction and retains the spectrum of incoming light.
-        float foam_albedo = lerp(0.55f, 0.85f, smoothstep(0.15f, 0.9f, foam));
+        float foam_albedo = ocean_foam_albedo(foam);
         water = lerp(water, whitewater_light * foam_albedo, saturate(foam));
         tex_uav[thread_id.xy] = float4(lerp(background, water, coverage), tex_uav[thread_id.xy].a);
     }

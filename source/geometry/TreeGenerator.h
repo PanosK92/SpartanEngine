@@ -97,5 +97,5 @@ namespace spartan::trees
     result generate(const species& s, const controls& c);
 
     // Bark and foliage are separate virtual submeshes so each can bind its material.
-    std::shared_ptr<Mesh> build_mesh(result& tree, const std::string& name, bool cache_mesh);
+    std::shared_ptr<Mesh> build_mesh(result& tree, const std::string& name, bool cache_mesh, const std::string& mesh_path = {});
 }

@@ -760,7 +760,7 @@ namespace spartan
         // no threads in the browser, the fetch loop runs every task on the caller through Assist
         const uint32_t physics_workers = 0;
 #else
-        const uint32_t physics_workers = clamp(std::thread::hardware_concurrency() / 2u, 1u, 4u);
+        const uint32_t physics_workers = clamp(std::thread::hardware_concurrency() / 2u, 1u, 8u);
 #endif
         scene_desc.cpuDispatcher           = new PhysicsDispatcher(physics_workers);
         scene_desc.filterShader            = collision_filter_shader;

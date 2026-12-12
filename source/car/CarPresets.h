@@ -653,6 +653,10 @@ namespace car
         float       steering_wheel_axis[3] = { 0.0f, 0.0f, 1.0f }; // column axis in the wheel's parent space
         float       steering_wheel_lock    = 0.0f;                  // degrees of wheel rotation at full steering input
         std::vector<body_opening> body_openings;
+        // steering rim in column space, metres to the tube centreline, tube radius and offset towards the driver
+        float rim_radius = 0.0f;
+        float rim_tube   = 0.0f;
+        float rim_offset = 0.0f;
         std::vector<driver_anchor> driver_anchors; // where the driver's body goes, each becomes a driver_<name> entity on the body
         std::vector<std::string>  body_scripts;    // lua that brings the body to life, each runs on its own child of the body
         std::vector<suspension_visual_binding> suspension_visuals; // body meshes driven directly by live physx multibody actors

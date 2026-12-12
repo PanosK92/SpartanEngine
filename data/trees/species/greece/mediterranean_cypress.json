@@ -6,17 +6,17 @@
   "description": "The dark green flame beside every chapel and cemetery. Upright branches hug a straight trunk, the scale leaves form a tight column that tapers to a point.",
   "class": "conifer",
   "evergreen": true,
-  "budget": 44000,
+  "budget": 42000,
   "height": 18.0,
   "height_var": 0.15,
   "trunk": {
     "radius": 0.017,
     "taper": 0.06,
-    "flare": 0.22,
+    "flare": 0.32,
     "lean": 1,
     "gnarl": 0.06,
     "twist": 0.15,
-    "segments": 16
+    "segments": 20
   },
   "crown": {
     "shape": "flame",
@@ -30,7 +30,7 @@
       "end": 0.98,
       "length": 0.22,
       "length_var": 0.2,
-      "down_angle": 22,
+      "down_angle": 19,
       "down_angle_tip": 12,
       "down_angle_var": 6,
       "rotate": 137.5,
@@ -54,20 +54,20 @@
   "leaves": {
     "shape": "scale",
     "size": 0.10,
-    "card_size": 0.30,
+    "card_size": 0.315,
     "density": 8.0,
     "start": 0.10,
     "tilt": 0.1,
     "per_card": 12,
     "color": [
-      0.036,
-      0.092,
-      0.024
+      0.028,
+      0.074,
+      0.033
     ],
     "color_back": [
-      0.088,
-      0.156,
-      0.038
+      0.076,
+      0.137,
+      0.057
     ],
     "color_var": 0.20,
     "translucency": 0.48
@@ -84,7 +84,7 @@
       0.044,
       0.034
     ],
-    "scale": 0.46,
+    "scale": 0.74,
     "roughness": 0.90
   }
 }

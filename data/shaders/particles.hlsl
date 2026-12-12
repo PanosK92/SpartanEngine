@@ -888,7 +888,7 @@ float3 apply_tire_aerodynamics(inout Particle p, EmitterParams emitter, float ag
 // in world space, overlap smoothly, and lose circulation as the wake ages.
 float3 body_wake_velocity(float3 position, EmitterParams emitter)
 {
-    if (emitter.render_mode < 2u || emitter.render_mode > 5u) return 0;
+    if (emitter.rain_occluded != 0u) return 0;
     float3 flow = 0;
     float weights = 0;
     float strongest = 0;
@@ -1290,7 +1290,12 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         return;
     }
 
-    float3 body_flow = body_wake_velocity(p.position, emitter);
+    const bool ballistic = dot(p.ground_plane.xyz, p.ground_plane.xyz) > 0.5;
+    const bool is_nozzle_flame = emitter.lighting_mode == particle_lighting_emissive && emitter.blend_mode == particle_blend_additive && p.max_lifetime < 0.30;
+    float3 body_flow = is_nozzle_flame ? 0.0 : body_wake_velocity(p.position, emitter);
+    // Light smoke/dust curls strongly in passing car wakes; heavy sparks/gravel deflect subtly in slipstreams.
+    float wake_sensitivity = (ballistic || emitter.gravity_modifier < -0.5) ? 0.28 : saturate(0.55 + emitter.drag * 0.45);
+    body_flow *= wake_sensitivity;
 
     // the solved air around the car, where there is any. everything light enough to be carried feels it
     // through its drag, and smoke that also lives in the grid goes further and rides it as a tracer, so
@@ -1390,12 +1395,48 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
 
     // fresh puffs need a short grace period to leave tight emitters such as exhaust tips
-    const bool ballistic = dot(p.ground_plane.xyz, p.ground_plane.xyz) > 0.5;
-    if (ballistic && dot(float4(new_pos, 1.0), p.ground_plane) < 0.0)
+    if (ballistic)
     {
-        p.lifetime = 0.0;
-        particle_buffer_a[index] = p;
-        return;
+        bool  is_spark    = emitter.lighting_mode == particle_lighting_emissive && emitter.blend_mode == particle_blend_additive;
+        float plane_dist  = dot(float4(new_pos, 1.0), p.ground_plane);
+        bool  bounced     = false;
+        float3 hit_pos    = new_pos;
+        float3 hit_normal = p.ground_plane.xyz;
+
+        if (plane_dist < 0.0)
+        {
+            hit_pos = new_pos - hit_normal * plane_dist;
+            bounced = true;
+        }
+        else if (emitter.collision_traced != 0u && age_seconds > 0.025 && distance(p.position, get_camera_position()) < 35.0)
+        {
+            bounced = leaf_trace_contact(p.position, new_pos, emitter, hit_pos, hit_normal, false);
+        }
+
+        if (bounced)
+        {
+            float3 n   = safe_normalize(hit_normal, float3(0, 1, 0));
+            new_pos    = hit_pos + n * 0.015;
+            float  v_n = dot(p.velocity, n);
+            if (v_n < 0.0)
+            {
+                float3 v_t       = p.velocity - n * v_n;
+                float  seed_hash = rng(index * 7919u + emitter.frame * 31u);
+                float  restitution = is_spark ? lerp(0.42, 0.68, seed_hash) : lerp(0.28, 0.46, seed_hash);
+                float  friction    = is_spark ? 0.84 : 0.64;
+                float  scatter     = is_spark ? 0.28 : 0.16;
+                float3 jitter_dir  = random_direction(index * 1664525u + emitter.frame * 1013904223u);
+                float3 tangent_jit = jitter_dir - n * dot(jitter_dir, n);
+                if (!is_spark && abs(v_n) < 0.35 && length(v_t) < 0.45)
+                {
+                    p.velocity = 0.0;
+                }
+                else
+                {
+                    p.velocity = v_t * friction + n * (-v_n * restitution) + tangent_jit * (abs(v_n) * scatter);
+                }
+            }
+        }
     }
     // Tire smoke is born against the road. A lifetime-relative grace period can
     // leave it without collision for a full second, allowing the wake to bury it.
@@ -1403,7 +1444,8 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     if (!ballistic && emitter.rain_occluded == 0u && collision_ready && distance(p.position, emitter.position) > emitter.collision_clearance)
     {
     #ifdef RAY_TRACING_ENABLED
-        if (emitter.collision_traced != 0u)
+        bool run_traced = emitter.collision_traced != 0u && tracer_zone < 0.5 && distance(p.position, get_camera_position()) < 28.0 && (((emitter.frame + index) & 1u) == 0u);
+        if (run_traced)
         {
             apply_traced_collision(p, new_pos, emitter);
         }
@@ -1521,7 +1563,16 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     float4 clip_c          = mul(float4(p.position, 1.0), buffer_frame.view_projection);
     float  camera_distance = distance(p.position, get_camera_position());
 
-    // Early frustum, behind-camera, and fade-distance cull for small atmosphere particles before building quads
+    // Early frustum, behind-camera, tiny-alpha, and opaque-depth occlusion cull before building quads to minimize overdraw
+    if (clip_c.w <= 0.05 || p.color.a < 0.004)
+    {
+        return o;
+    }
+    float cull_pad = max(p.size * (emitter.velocity_stretch > 0.0 ? (1.5 + emitter.velocity_stretch * 2.5) : 1.5), 0.35);
+    if (abs(clip_c.x) > clip_c.w * 1.15 + cull_pad || abs(clip_c.y) > clip_c.w * 1.15 + cull_pad)
+    {
+        return o;
+    }
     if (emitter.render_mode >= 2u)
     {
         float max_dist = emitter.render_mode == 5u ? 60.0 : 160.0;
@@ -1529,14 +1580,20 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         {
             return o;
         }
-        if (clip_c.w <= 0.0)
+    }
+    else if (p.size < 0.35 && emitter.rain_occluded == 0u && emitter.lighting_mode != particle_lighting_emissive && emitter.velocity_stretch <= 0.25)
+    {
+        // Reject small non-luminous, non-stretched debris occluded behind opaque car bodies/barriers before rasterization
+        float2 center_uv = (clip_c.xy / clip_c.w) * float2(0.5, -0.5) + 0.5;
+        if (all(center_uv > 0.0) && all(center_uv < 1.0))
         {
-            return o;
-        }
-        float pad = max(p.size * 2.0, 0.25);
-        if (abs(clip_c.x) > clip_c.w * 1.15 + pad || abs(clip_c.y) > clip_c.w * 1.15 + pad)
-        {
-            return o;
+            int2  px_center  = int2(center_uv * get_render_resolution_active());
+            float scene_z    = linearize_depth(tex_depth.Load(int3(px_center, 0)).r);
+            float particle_z = linearize_depth(clip_c.z / max(clip_c.w, 1e-6));
+            if (particle_z > scene_z + p.size * 2.2 + 0.20)
+            {
+                return o;
+            }
         }
     }
 
@@ -1595,6 +1652,13 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         up    = safe_normalize(cross(buffer_frame.camera_forward, right), up);
         float half_size_x = p.size * (spark ? (0.5 + stretch * 3.8) : (0.5 + stretch * 1.5));
         float half_size_y = p.size * (spark ? 0.34 : (0.5 - saturate(stretch) * 0.2));
+        // Cap non-luminous billboard screen footprint when very close to the camera to bound pixel overdraw
+        if (!luminous && emitter.rain_occluded == 0u)
+        {
+            float max_half = max(camera_distance * 0.45, 0.12);
+            half_size_x    = min(half_size_x, max_half);
+            half_size_y    = min(half_size_y, max_half);
+        }
         // A flame starts at its nozzle and extends downstream. Centred, fully
         // stretched quads put half the jet back over the bumper in a chase view.
         // Preserve foreshortening when looking along the exhaust direction.
@@ -1909,7 +1973,7 @@ float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucen
 
             // a dense city cluster holds dozens of lights, each one costs a shadow lookup on every
             // overlapping smoke pixel, the nearest few carry the look so the tail is dropped
-            const uint max_local_lights = 4u;
+            const uint max_local_lights = 6u;
             uint light_count = min(range.y, max_local_lights);
 
             for (uint k = 0u; k < light_count; k++)
@@ -1920,7 +1984,14 @@ float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucen
         }
     }
 
-    return max(result, ambient);
+    // Subtle self-shadowing on non-leaf lit billboards (top/rim lit, darker underside core)
+    if (translucency <= 0.0)
+    {
+        float core_shade = lerp(0.72, 1.08, saturate(surface.normal.y * 0.5 + 0.5));
+        result *= core_shade;
+    }
+
+    return max(result, ambient * 0.65);
 }
 
 struct particle_output
@@ -2119,6 +2190,13 @@ particle_output main_ps(ps_input input)
             ? lerp(sample.rgb, brightness.xxx, 0.35 * (1.0 - smoothstep(0.1, 0.8, input.age_t))) : sample.rgb;
         base_color   *= texture_color;
         alpha_mask    = sample.a;
+        // Procedural multi-octave wispy erosion for distant/demoted smoke & dust billboards so they never look like repeating cotton sprites
+        if (input.churn > 0.0)
+        {
+            float2 wuv   = tex_uv * 3.8 + float2(input.flipbook.w * 29.3, input.age_t * 1.4);
+            float  wisp  = leaf_noise(wuv) * 0.65 + leaf_noise(wuv * 2.4 + 4.1) * 0.35;
+            alpha_mask  *= smoothstep(0.16 + input.age_t * 0.18, 0.78, wisp);
+        }
     }
 
     // the blade's relief bends the normal through screen derivatives (mikkelsen 2010), so a quad
@@ -2131,9 +2209,9 @@ particle_output main_ps(ps_input input)
     float relief_dx    = ddx(relief);
     float relief_dy    = ddy(relief);
 
-    // Discard transparent quad margin pixels AFTER screen derivatives and BEFORE lighting / RT shadow rays.
+    // Discard near-transparent quad margin pixels AFTER screen derivatives and BEFORE lighting / RT shadow rays.
     float alpha = saturate(alpha_mask * input.alpha * soft_factor * falloff);
-    if (alpha <= 0.0)
+    if (alpha <= 0.006)
     {
         discard;
     }

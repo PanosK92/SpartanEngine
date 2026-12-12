@@ -6,20 +6,20 @@
   "description": "The shade tree of Crete and the Dodecanese, whose seeds gave the carat. A thick, low forking trunk under a wide, dense dome of glossy, rounded leaflets.",
   "class": "broadleaf",
   "evergreen": true,
-  "budget": 52000,
+  "budget": 49000,
   "height": 9.2,
   "height_var": 0.15,
   "trunk": {
     "radius": 0.034,
-    "taper": 0.26,
-    "flare": 0.24,
+    "taper": 0.16,
+    "flare": 0.39,
     "lean": 5,
     "gnarl": 0.42,
     "twist": 0.18,
-    "segments": 16,
+    "segments": 19,
     "stems": 3,
     "split_height": 0.24,
-    "split_angle": 26
+    "split_angle": 29
   },
   "crown": {
     "shape": "hemispherical",
@@ -72,20 +72,20 @@
   "leaves": {
     "shape": "pinnate",
     "size": 0.125,
-    "card_size": 0.32,
+    "card_size": 0.335,
     "density": 8.6,
     "start": 0.14,
     "tilt": 0.45,
     "per_card": 14,
     "color": [
-      0.046,
-      0.116,
-      0.022
+      0.038,
+      0.096,
+      0.025
     ],
     "color_back": [
-      0.122,
-      0.200,
-      0.036
+      0.101,
+      0.172,
+      0.045
     ],
     "color_var": 0.22,
     "translucency": 0.54
@@ -102,7 +102,7 @@
       0.048,
       0.036
     ],
-    "scale": 0.46,
+    "scale": 0.82,
     "roughness": 0.90
   }
 }

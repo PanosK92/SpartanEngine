@@ -1943,6 +1943,24 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::cluster_light_grid, Renderer_Buffer::ClusterLightGrid);
         pass.Bind(Renderer_BindingsUav::cluster_light_indices, Renderer_Buffer::ClusterLightIndices);
 
+        // smoke/dust volumetric & fluid density grids for casting soft particle shadows onto the road and cars
+        auto& fluid = m_pass_state.particle_fluid;
+        if (!fluid.idle)
+        {
+            const uint32_t flags = RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit;
+            fluid.idle = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, 1, 1, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "particle_fluid_idle");
+            RHI_CommandList::ClearTexture(fluid.idle.get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
+        }
+        const bool fluid_active  = fluid.valid && fluid.cell_size > 0.0f && fluid.scalar[fluid.current] != nullptr;
+        const bool volume_active = fluid.resolved_volume != nullptr;
+        pass.Set(pass_particles_fluid::origin,        fluid_active ? fluid.origin : Vector3::Zero);
+        pass.Set(pass_particles_fluid::cell_size,     fluid_active ? fluid.cell_size : 0.0f);
+        pass.Set(pass_particles_fluid::history_valid, volume_active);
+        pass.Bind("tex_fluid_velocity", fluid_active ? fluid.velocity[fluid.current].get() : fluid.idle.get());
+        pass.Bind("tex_fluid_scalar",   fluid_active ? fluid.scalar[fluid.current].get()   : fluid.idle.get());
+        pass.Bind("tex_fluid_color",    fluid_active ? fluid.color[fluid.current].get()    : fluid.idle.get());
+        pass.Bind(Renderer_BindingsSrv::tex3d, volume_active ? fluid.resolved_volume : fluid.idle.get());
+
         // tlas and hit records for the inline local light rays, they alpha test foliage
         if (RHI_Device::Caps().ray_tracing)
         {

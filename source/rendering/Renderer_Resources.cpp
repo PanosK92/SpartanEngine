@@ -483,7 +483,7 @@ namespace spartan
 
         // particle buffers
         const uint32_t particle_max = 200000;
-        const uint32_t particle_counter_max = 64;
+        const uint32_t particle_counter_max = 256;
         uint32_t particle_counter_init[particle_counter_max] = {};
         // Simulation, emission and rendering own these buffers on the GPU.
         // Initialize dead slots explicitly, then keep all reads and atomics in device memory.
@@ -492,15 +492,13 @@ namespace spartan
         vector<Sb_Particle> particles_initial(particle_max);
         at(buffers, Renderer_Buffer::ParticleBufferA)->UploadSubRegion(particles_initial.data(), 0, particles_initial.size() * sizeof(Sb_Particle));
         at(buffers, Renderer_Buffer::ParticleCounter)->UploadSubRegion(particle_counter_init, 0, sizeof(particle_counter_init));
-        const uint32_t particle_emitter_max = 64; // upper bound on simultaneously rendered emitters
+        const uint32_t particle_emitter_max = 256; // upper bound on simultaneously rendered emitters
         at(buffers, Renderer_Buffer::ParticleEmitter) = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_EmitterParams)),  particle_emitter_max, nullptr,           true, "particle_emitter");
         at(buffers, Renderer_Buffer::ParticleWake)    = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_ParticleWake)),   particle_wake::capacity, nullptr,      true, "particle_wake");
         const uint32_t particle_volume_voxel_count = renderer_particle_volume_width * renderer_particle_volume_height * renderer_particle_volume_depth;
         at(buffers, Renderer_Buffer::ParticleVolumeDensity) = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)), particle_volume_voxel_count, nullptr, false, "particle_volume_density");
-        // two channels, not three, the authored colour of every volumetric effect sits within a couple of
-        // percent of neutral so a scalar shade carries it, and the channel that frees holds the mean parcel
-        // age the ray march needs to give each parcel its own noise phase
-        at(buffers, Renderer_Buffer::ParticleVolumeColor)   = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)), particle_volume_voxel_count * 2, nullptr, false, "particle_volume_color");
+        // four channels (r, g, b, age) so colored dirt dust, dark brake soot, and white tire smoke coexist with per-parcel noise phase
+        at(buffers, Renderer_Buffer::ParticleVolumeColor)   = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)), particle_volume_voxel_count * 4, nullptr, false, "particle_volume_color");
 
         // one pool shared by every gpu scatter slot, each slot and lod owns a contiguous range of it
         // GrassInstance keeps full float xyz, the shared packed format quantizes distant positions onto a visible lattice
@@ -1043,6 +1041,8 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::light_diffuse_scattered)     = nullptr;
             at(view_targets(), Renderer_RenderTarget::particle_volume)             = nullptr;
             at(view_targets(), Renderer_RenderTarget::particle_volume_history)     = nullptr;
+            at(view_targets(), Renderer_RenderTarget::particle_volume_age)         = nullptr;
+            at(view_targets(), Renderer_RenderTarget::particle_volume_age_history) = nullptr;
             at(view_targets(), Renderer_RenderTarget::cloud_raw)                   = nullptr;
             at(view_targets(), Renderer_RenderTarget::cloud_raw_distance)          = nullptr;
             at(view_targets(), Renderer_RenderTarget::cloud_resolved_0)            = nullptr;
@@ -1167,11 +1167,13 @@ namespace spartan
             // concurrent sharing, the compute batch writes it and the graphics queue reads it from the blit onward
             at(view_targets(), Renderer_RenderTarget::frame_render)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_render, height_render, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "frame_render");
             at(view_targets(), Renderer_RenderTarget::frame_render_opaque) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_render, height_render, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "frame_render_opaque");
-            at(view_targets(), Renderer_RenderTarget::particle_volume)         = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, renderer_particle_volume_width, renderer_particle_volume_height, renderer_particle_volume_depth, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "particle_volume");
+            at(view_targets(), Renderer_RenderTarget::particle_volume)             = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, renderer_particle_volume_width, renderer_particle_volume_height, renderer_particle_volume_depth, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "particle_volume");
             // the splat only deposits a fixed size subset of the live particles each frame, so a single
             // frame of the grid is a sparse decimated sample of the medium, accumulating it against a
             // reprojected history is what turns that subset into a dense field without splatting more
-            at(view_targets(), Renderer_RenderTarget::particle_volume_history) = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, renderer_particle_volume_width, renderer_particle_volume_height, renderer_particle_volume_depth, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "particle_volume_history");
+            at(view_targets(), Renderer_RenderTarget::particle_volume_history)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, renderer_particle_volume_width, renderer_particle_volume_height, renderer_particle_volume_depth, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "particle_volume_history");
+            at(view_targets(), Renderer_RenderTarget::particle_volume_age)         = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, renderer_particle_volume_width, renderer_particle_volume_height, renderer_particle_volume_depth, 1, RHI_Format::R8_Unorm,           RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "particle_volume_age");
+            at(view_targets(), Renderer_RenderTarget::particle_volume_age_history) = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, renderer_particle_volume_width, renderer_particle_volume_height, renderer_particle_volume_depth, 1, RHI_Format::R8_Unorm,           RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "particle_volume_age_history");
             m_pass_state.particle_volume_history.Reset();
 
             // debug output sits at render resolution so debug raster passes can share gbuffer_depth for read-equal tests

@@ -21,7 +21,6 @@ float  ocean_wind_speed()  { return pass_float(pass_ocean::wind_speed); }
 float  ocean_amplitude()   { return pass_float(pass_ocean::amplitude); }
 float  ocean_choppiness()  { return pass_float(pass_ocean::choppiness); }
 float  ocean_disp_scale()  { return pass_float(pass_ocean::displacement_scale); }
-float  ocean_normal_str()  { return pass_float(pass_ocean::normal_strength); }
 
 float ocean_cascade_length(uint cascade)
 {

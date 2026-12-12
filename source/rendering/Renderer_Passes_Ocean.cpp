@@ -819,7 +819,11 @@ namespace spartan
         pass.Set(pass_ocean::amplitude, water->GetAmplitude());
         pass.Set(pass_ocean::choppiness, water->GetChoppiness());
         pass.Set(pass_ocean::displacement_scale, water->GetDisplacementScale());
-        pass.Set(pass_ocean::normal_strength, water->GetNormalStrength());
+        // Foam evolves on the same clock as the spectrum, including skipped dispatches.
+        const double now = Timer::GetSimTimeSec();
+        const float elapsed = reset_history ? 0.0f : static_cast<float>(now - m_pass_state.ocean_update_time);
+        m_pass_state.ocean_update_time = now;
+        pass.Set(pass_ocean::elapsed, elapsed);
 
         // spectrum init, only when the parameters changed
         if (m_pass_state.ocean_spectrum_dirty)

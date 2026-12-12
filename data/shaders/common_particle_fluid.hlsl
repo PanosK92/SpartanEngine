@@ -26,6 +26,7 @@ static const float fluid_fade_top   = 1.5f;
 
 Texture3D<float4> tex_fluid_velocity : register(t51); // xyz = metres per second, w = one inside a solid
 Texture3D<float4> tex_fluid_scalar   : register(t52); // r = density, g = heat, b = density weighted age, a = density weighted shade
+Texture3D<float4> tex_fluid_color    : register(t55); // rgb = smoke and dust albedo
 
 float3 fluid_origin()
 {
@@ -90,8 +91,25 @@ float4 fluid_sample_scalar(float3 position)
     return all(isfinite(scalar)) ? scalar : 0.0f;
 }
 
+float3 fluid_sample_color(float3 position)
+{
+    float3 color = tex_fluid_color.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), fluid_uvw(position), 0.0f).rgb;
+    return all(isfinite(color)) ? saturate(color) : float3(0.85f, 0.85f, 0.85f);
+}
+
+float fluid_sample_density(float3 position)
+{
+    float weight = fluid_weight(position);
+    if (weight <= 0.0f)
+    {
+        return 0.0f;
+    }
+
+    return max(fluid_sample_scalar(position).r, 0.0f) * weight;
+}
+
 // the smoke standing at a point in the units the volumetric march works in
-// r = shade, g = age from zero to one, a = density, the layout of a froxel of the particle volume
+// r = shade, g = age from zero to one, a = density
 float4 fluid_sample_medium(float3 position)
 {
     float weight = fluid_weight(position);
@@ -105,6 +123,30 @@ float4 fluid_sample_medium(float3 position)
     float  inverse = 1.0f / max(density, 0.0001f);
 
     return float4(saturate(scalar.a * inverse), saturate(scalar.b * inverse), 0.0f, density * weight);
+}
+
+void fluid_sample_medium_rgb(float3 position, out float3 albedo, out float age, out float density)
+{
+    albedo  = 0.0f;
+    age     = 0.0f;
+    density = 0.0f;
+
+    float weight = fluid_weight(position);
+    if (weight <= 0.0f)
+    {
+        return;
+    }
+
+    float4 scalar = fluid_sample_scalar(position);
+    float  raw_d  = max(scalar.r, 0.0f);
+    if (raw_d <= 0.0001f)
+    {
+        return;
+    }
+
+    albedo  = fluid_sample_color(position);
+    age     = saturate(scalar.b / raw_d);
+    density = raw_d * weight;
 }
 
 #endif

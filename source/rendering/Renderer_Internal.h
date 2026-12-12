@@ -299,6 +299,7 @@ namespace spartan
             {
                 std::shared_ptr<RHI_Texture> velocity[2];
                 std::shared_ptr<RHI_Texture> scalar[2];
+                std::shared_ptr<RHI_Texture> color[2];
                 std::shared_ptr<RHI_Texture> pressure[2];
                 std::shared_ptr<RHI_Texture> aux;
                 std::shared_ptr<RHI_Texture> idle; // one texel, bound in place of the grid until something smokes
@@ -310,6 +311,8 @@ namespace spartan
                 float quiet_time       = 0.0f; // seconds since an emitter last fed it
                 // where each emitter was when it last fed the fluid, so a fast one deposits along its path
                 std::unordered_map<uint64_t, math::Vector3> source_positions;
+                // latest resolved froxel density volume from Pass_Particles_Simulate, read by Pass_Light for ground-cast shadows
+                RHI_Texture* resolved_volume = nullptr;
             } particle_fluid;
 
             // tire ruts, the cpu field in TerrainDeformation is the source, this is its gpu mirror
@@ -343,6 +346,7 @@ namespace spartan
             Water*        ocean                              = nullptr;
             bool          ocean_spectrum_dirty               = true;
             bool          ocean_displacement_produced        = false;
+            double        ocean_update_time                  = 0.0;
             TemporalPingPong ocean_history;
             math::Vector3 ocean_wind                         = math::Vector3::Zero;
 

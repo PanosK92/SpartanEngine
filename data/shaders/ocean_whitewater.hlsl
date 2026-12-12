@@ -22,7 +22,7 @@ float ocean_contact_foam(float3 water_position, float footprint, float wave_acti
     if (activity <= 0.0f)
         return 0.0f;
 
-    float reach    = min(crest, 0.35f);
+    float reach    = min(crest + 0.35f * wave_activity, 0.45f);
     float resolved = smoothstep(0.75f, 2.0f, reach / max(footprint, 1e-4f));
     if (resolved <= 0.0f)
     {
@@ -86,7 +86,31 @@ float ocean_contact_foam(float3 water_position, float footprint, float wave_acti
 
     float2 drift = buffer_frame.wind.xz * (float)buffer_frame.time * 0.015f;
     float coverage = saturate(1.0f - nearest / reach);
-    return ocean_foam_raft(0.45f * coverage * coverage * activity * resolved, water_position.xz - drift, wind_axis, footprint);
+    return ocean_foam_raft(0.85f * coverage * activity * resolved, water_position.xz - drift, wind_axis, footprint);
+}
+
+// Break up stretched patches on steep slopes in metres on the displaced
+// surface. A tilted projection keeps detail on the sides of the crest.
+float ocean_spume(float3 position, float footprint)
+{
+    float2 p = position.xz + position.y * float2(0.37f, -0.54f);
+    float2 r = float2(p.x * 0.6f + p.y * 0.8f, p.y * 0.6f - p.x * 0.8f);
+    // Crossfade between fixed world-space octaves. Keep the smallest
+    // surviving wisps several input pixels wide before temporal upscaling.
+    float level = clamp(log2(max(footprint * 2.0f, 0.005f) / 0.005f), 0.0f, 7.0f);
+    float spacing = 0.005f * exp2(floor(level));
+    float blend = smoothstep(0.0f, 1.0f, frac(level));
+    float2 warp = float2(ocean_foam_band(p, 0.12f, footprint, 113),
+                         ocean_foam_band(p, 0.12f, footprint, 127));
+    r += warp * 0.055f;
+    float grain = ocean_shore_noise(r / (0.5f * spacing), 137) - 0.5f;
+    float fine = ocean_shore_noise(r / spacing, 137) - 0.5f;
+    float coarse = ocean_shore_noise(r / (2.0f * spacing), 137) - 0.5f;
+    float flecks = lerp(fine, coarse, blend) * rsqrt(1.0f - 2.0f * blend * (1.0f - blend));
+    float strands = ocean_foam_band(r * float2(1.0f, 0.38f), 0.17f, footprint, 131);
+    float scatter = lerp(grain, fine, blend);
+    float mask = smoothstep(-0.22f, 0.34f, flecks + 0.52f * scatter + 0.58f * strands);
+    return lerp(1.48f * mask, 1.0f, smoothstep(0.075f, 0.21f, footprint));
 }
 
 void ocean_whitewater(Surface surface, out float foam, out float foam_churn)
@@ -103,8 +127,23 @@ void ocean_whitewater(Surface surface, out float foam, out float foam_churn)
         foam = get_ocean_foam(grid_xz, surface.position, view_distance, wave_activity, foam_churn);
         float contact = ocean_contact_foam(surface.position, ocean_foam_footprint(view_distance, surface.position), wave_activity);
         foam = max(foam, contact);
+        float footprint = ocean_foam_footprint(view_distance);
+        if (foam > 0.0f && footprint < 0.21f)
+            foam = saturate(foam * ocean_spume(surface.position, footprint));
         foam_churn = max(foam_churn, contact);
     }
+}
+
+// A dilute plume below a crest should leave the openings in the surface
+// film transparent. Keep a weak residual return for decaying boat wakes.
+float ocean_bubble_fraction(float churn, float foam)
+{
+    return saturate(churn) * (0.014f + 0.10f * foam);
+}
+
+float ocean_foam_albedo(float foam)
+{
+    return lerp(0.36f, 0.68f, saturate(foam));
 }
 
 float ocean_shore_coverage(Surface surface, float2 edge_uv)

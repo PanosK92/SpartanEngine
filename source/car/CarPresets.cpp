@@ -1069,7 +1069,11 @@ namespace car
                 }
             }
 
-            for (pugi::xml_node anchor_node : body.child("driver").children("anchor"))
+            const pugi::xml_node driver = body.child("driver");
+            definition.rim_radius = driver.attribute("rim_radius").as_float();
+            definition.rim_tube   = driver.attribute("rim_tube").as_float();
+            definition.rim_offset = driver.attribute("rim_offset").as_float();
+            for (pugi::xml_node anchor_node : driver.children("anchor"))
             {
                 driver_anchor anchor;
                 anchor.name = anchor_node.attribute("name").as_string("");

@@ -310,7 +310,13 @@ float3 fog_ambient_medium(FogSkyProbe probe, float2 uv, float distance, float3 s
     if (in_water)
     {
         float depth = max(buffer_frame.ocean_sea_level - sample_pos.y, 0.0f);
-        ambient_transmission = exp(-get_ocean_extinction() * depth);
+        // Two-point quadrature of diffuse sky irradiance over the hemisphere.
+        // With u = cos^2(theta) the cosine-weighted measure is uniform.
+        float mu0, mu1;
+        float t0 = ocean_entry_transmission(0.45970084f, mu0);
+        float t1 = ocean_entry_transmission(0.88807383f, mu1);
+        float3 optical_depth = get_ocean_extinction() * depth;
+        ambient_transmission = 0.5f * (t0 * exp(-optical_depth / mu0) + t1 * exp(-optical_depth / mu1));
     }
     return any(ambient_transmission > 1e-5f)
         ? fog_sky_ambient(probe, uv, distance, ray_direction, in_water) * ambient_transmission : 0.0f;
