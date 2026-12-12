@@ -11,6 +11,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "World.h"
 #include "Entity.h"
 #include "RoadTrafficWorld.h"
+#include "Environment.h"
+#include "Weather.h"
 #include "components/Camera.h"
 #include "components/Physics.h"
 #include "components/Render.h"
@@ -57,6 +59,9 @@ namespace spartan::road_race
             vector<uint64_t> pinned;
             unordered_map<uint64_t, vector<Vector3>> closure;
             bool live_traffic = false;
+            float previous_rain = -1.0f;
+            float previous_wetness = 0.0f;
+            float previous_puddles = 0.0f;
             Vector3 home;
             Quaternion orientation;
             string name;
@@ -145,6 +150,11 @@ namespace spartan::road_race
             for (size_t i = 1; i < race.field.size(); ++i)
                 if (alive(race.field[i].car))
                     race.field[i].car->Destroy();
+            if (race.previous_rain >= 0.0f)
+            {
+                Environment::SetRain(race.previous_rain);
+                Weather::SetWetness(race.previous_wetness, race.previous_puddles);
+            }
             remove(race.props);
             for (uint64_t id : race.pinned)
                 if (Entity* road = World::GetEntityById(id))
@@ -166,7 +176,8 @@ namespace spartan::road_race
                 material->SetObjectName(bright ? "race_gate_lime" : "race_gate_ink");
                 material->SetColor(bright ? Color(.68f, 1.0f, .035f) : Color(.012f, .022f, .032f));
                 if (bright)
-                    material->SetPropertyRuntime(MaterialProperty::EmissiveFromAlbedo, .55f);
+                    // A backlit sign (~120 nits), so its reflection stays lime on wet roads.
+                    material->SetPropertyRuntime(MaterialProperty::EmissiveFromAlbedo, .0012f);
             }
             Entity* e = World::CreateEntity();
             e->SetObjectName("race_marker");
@@ -335,6 +346,15 @@ namespace spartan::road_race
                 rival->SetAiDriver(make_unique<AiDriver>(line, settings));
                 rival->GetAiDriver()->SetGridWaiting(true);
                 race.field.push_back({rival});
+            }
+            if (course->HasTag("race_rain"))
+            {
+                // Start on an already wet grid. Otherwise puddles take most of a sprint to form.
+                race.previous_rain = Environment::GetRain();
+                race.previous_wetness = Weather::GetWetness();
+                race.previous_puddles = Weather::GetRainPuddliness();
+                Environment::SetRain(max(race.previous_rain, 0.45f));
+                Weather::SetWetness(1.0f, max(race.previous_puddles, 0.22f));
             }
             dress();
             SP_LOG_INFO("Road race grid: %s, %.0f m, %zu gates, %zu drivers", race.name.c_str(), race.finish - start, race.gates.size(), race.field.size());

@@ -927,9 +927,12 @@ struct vertex_processing
             float3 disp     = 0.0f;
             uint cascades   = buffer_frame.ocean_cascade_count;
 
-            // clipmap rings double their cell every 32 to 64 cells from the camera, waves shorter than a few cells alias and swim
+            // Match generate_ocean_clipmap: 128 cells from centre to edge on
+            // the first two levels, 96 on the transition ring, then 64.
+            // Filter continuously across the joins so shared vertices agree.
             float2 to_camera = world_xz - (time_offset < 0.0f ? buffer_frame.camera_position_previous.xz : buffer_frame.camera_position.xz);
-            float cell       = max(0.25f, max(abs(to_camera.x), abs(to_camera.y)) / 48.0f);
+            float radius     = max(abs(to_camera.x), abs(to_camera.y));
+            float cell       = max(0.125f, radius * lerp(1.0f / 96.0f, 1.0f / 48.0f, smoothstep(32.0f, 64.0f, radius)));
             [loop] for (uint c = 0; c < cascades; ++c)
             {
                 float L     = buffer_frame.ocean_cascade_length[c];
@@ -993,6 +996,19 @@ struct vertex_processing
             }
 
             position_world   += disp;
+            // Depress the displaced surface inside the moving hull. The
+            // pixel cut handles triangles spanning the gunwale at coarse LOD.
+            [loop] for (uint h = 0; h < buffer_frame.ocean_hull_count; ++h)
+            {
+                float4x4 hull = time_offset < 0.0f ? buffer_frame.ocean_hull_previous[h] : buffer_frame.ocean_hull[h];
+                float3 local = mul(float4(position_world, 1.0f), hull).xyz;
+                float up = hull[1][1];
+                if (up > 0.01f && local.y > -0.35f && local.y < 4.0f)
+                {
+                    float inside = 1.0f - smoothstep(-0.28f, 0.015f, ocean_hull_clearance(local));
+                    position_world.y -= inside * (local.y + 0.35f) / up;
+                }
+            }
             position_world.y  = max(position_world.y, floor_y);
             return;
         }

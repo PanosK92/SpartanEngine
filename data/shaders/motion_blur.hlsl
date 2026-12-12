@@ -385,13 +385,19 @@ float depth_raw(float2 uv)
 
 float3 view_point(float2 uv, float depth)
 {
-    return get_position(depth, gbuffer_uv(uv)) - get_camera_position();
+    // The inverse projection is captured before TAA jitter. Keep the ray relative
+    // to the camera: subtracting kilometre-scale positions quantizes a near-plane
+    // ray, and intersecting it with the wheel magnifies that error across the rim.
+    float4 view = mul(float4(uv_to_ndc(uv), depth, 1.0f), get_projection_inverted());
+    return mul(view.xyz / view.w, (float3x3)get_view_inverted());
 }
 
 float4 view_clip(float3 position)
 {
     matrix view_projection = pass_is_right_eye() ? buffer_frame.view_projection_unjittered_right : buffer_frame.view_projection_unjittered;
-    return mul(float4(position + get_camera_position(), 1.0f), view_projection);
+    // Use only the linear part of the unjittered transform and the projection's
+    // homogeneous offset. No round trip through absolute world coordinates.
+    return mul(float4(position, 0.0f), view_projection) + get_projection()[3];
 }
 
 // unjittered output uv (matches post-upscale color texture); view_depth is not positive behind the camera
@@ -521,6 +527,10 @@ bool spinner_in_front(float2 uv, out spinner nearest, out float3 anchor)
     float t_nearest  = 1e30f;
     for (uint i = 0; i < (uint)buffer_frame.radial_blur_hub_count; ++i)
     {
+        // Reject distant wheels before loading their full geometry or testing the disc.
+        float3 bounds = buffer_frame.radial_blur_details[i].yzw;
+        if (any(abs(uv - bounds.xy) > bounds.z))
+            continue;
         spinner s = spinner_load(i);
         if (!s.disc)
             continue;
@@ -651,7 +661,7 @@ struct backdrop
 
 // Integrates a spinner pixel, or a pixel its spokes/lugs sweep over (a gap), over the exposure.
 // clear_color is what the pixel shows while nothing of the spinner covers it.
-float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spinner s, float3 anchor, bool is_gap, float3 clear_color)
+float3 spin_blur(float2 uv, float2 resolution, float exposure, spinner s, float3 anchor, bool is_gap, float3 clear_color)
 {
     sweep w = sweep_create(s, uv, anchor, resolution, exposure);
     float length_px = sweep_length_px(w, uv, resolution);
@@ -694,7 +704,7 @@ float3 spin_blur(float2 uv, float2 resolution, float exposure, float noise, spin
     backdrop deeper      = (backdrop)0; // spinner surfaces further back, the brake disc behind the spokes
     for (int i = 0; i < taps; ++i)
     {
-        float  t         = lerp(-1.0f, 1.0f, ((float)i + 0.25f + 0.5f * noise) * tap_step);
+        float  t         = lerp(-1.0f, 1.0f, ((float)i + 0.5f) * tap_step);
         // smooth Tukey shutter window avoids box-filter double-edge ringing on fast spokes and lugs
         float  shutter_w = smoothstep(1.0f, 0.82f, abs(t));
         if (shutter_w <= 1e-4f)
@@ -1024,14 +1034,14 @@ float4 motion_blur_reconstruction(
 
     if (spinning)
     {
-        return float4(spin_blur(uv, resolution, exposure, noise, s, anchor, false, center_color.rgb), center_color.a);
+        return float4(spin_blur(uv, resolution, exposure, s, anchor, false, center_color.rgb), center_color.a);
     }
 
     // a swept pixel moves with the scene first, the spokes pass over that
     float4 color = motion_blur_linear(uv, resolution, shutter_ratio, noise, center_color, velocity_sample);
     if (swept)
     {
-        color.rgb = spin_blur(uv, resolution, exposure, noise, s, anchor, true, color.rgb);
+        color.rgb = spin_blur(uv, resolution, exposure, s, anchor, true, color.rgb);
     }
     return color;
 }

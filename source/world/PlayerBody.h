@@ -103,7 +103,7 @@ namespace spartan::player_body
                 // Animator consumes this target next frame. Predict in angle space so the
                 // wrist and its orientation stay on the same circle during rapid steering.
                 const float delta = std::remainder(current - wheel, 360.0f);
-                const float ahead = std::clamp(delta, -12.0f, 12.0f);
+                const float ahead = std::clamp(delta, -320.0f * dt, 320.0f * dt);
                 const float travel = delta + ahead - prediction;
                 prediction = ahead;
                 wheel = current;
@@ -153,12 +153,12 @@ namespace spartan::player_body
                             finish = -direction * 48.0f;
                             phase = std::min(phase, 0.12f);
                         }
-                        // Quicken the catch as the supporting arm approaches full travel.
-                        const float remaining = 78.0f - direction * angle[1-moving];
-                        const float hurry = std::abs(step) / std::max(std::abs(step) + remaining, 0.01f);
-                        phase = std::min(1.0f, phase + std::max(dt / (count * 0.24f), hurry * (1.0f - phase)));
-                        const float u = smoothstep((phase - 0.12f) / 0.76f);
-                        if (phase > 0.88f)
+                        // Give the free hand time to cross the rim even on a sudden reversal.
+                        // The visual column is rate limited independently of the steering rack.
+                        constexpr float reach_seconds = 0.26f;
+                        phase = std::min(1.0f, phase + dt / (count * reach_seconds));
+                        const float u = smoothstep((phase - 0.08f) / 0.84f);
+                        if (phase > 0.92f)
                             finish += step;
                         angle[moving] = start + (finish - start) * u;
                         if (phase >= 1.0f)

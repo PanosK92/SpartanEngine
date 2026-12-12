@@ -220,18 +220,30 @@ namespace spartan::geometry_generation
 
 
     // camera centered ocean clipmap, each outer level doubles the cell size and skips the inner block so the rings tile
-    void generate_ocean_clipmap(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, uint32_t resolution, uint32_t levels, float base_cell_size)
+    void generate_ocean_clipmap(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, uint32_t outer_resolution, uint32_t levels, float base_cell_size)
     {
 
         using namespace math;
 
         const Vector3 normal(0, 1, 0);
         const Vector3 tangent(1, 0, 0);
-        const uint32_t verts_per_side = resolution + 1;
-        const uint32_t quarter        = resolution / 4;
+        uint32_t previous_resolution = 0;
 
         for (uint32_t level = 0; level < levels; ++level)
         {
+            // Keep the short wind waves around the camera. A transition ring
+            // returns to the original grid at 64 m without doubling distant work.
+            uint32_t resolution = outer_resolution;
+            if (levels >= 4 && level < 3)
+                resolution += level < 2 ? outer_resolution : outer_resolution / 2;
+
+            const uint32_t verts_per_side = resolution + 1;
+
+            // Each cell spans two of the previous level's cells. Match the
+            // hole to that level's physical extent even when the counts differ.
+            const uint32_t hole_begin = resolution / 2 - previous_resolution / 4;
+            const uint32_t hole_end   = resolution - hole_begin;
+            previous_resolution = resolution;
             const float cell      = base_cell_size * static_cast<float>(1u << level);
             const float half      = resolution * cell * 0.5f;
             const uint32_t v_base = static_cast<uint32_t>(vertices->size());
@@ -267,7 +279,7 @@ namespace spartan::geometry_generation
                 for (uint32_t j = 0; j < resolution; ++j)
                 {
                     // outer levels leave a hole for the finer level nested inside them
-                    const bool inner_hole = level > 0 && i >= quarter && i < quarter * 3 && j >= quarter && j < quarter * 3;
+                    const bool inner_hole = i >= hole_begin && i < hole_end && j >= hole_begin && j < hole_end;
                     if (inner_hole)
                     {
                         continue;

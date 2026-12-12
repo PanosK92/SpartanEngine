@@ -691,6 +691,29 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
 #include "sky/atmosphere.hlsl"
 
+// A visible ocean fragment is the first water crossing. At grazing angles
+// the neighbouring froxel columns can enter the sea many metres earlier.
+// Integrating their water in front of the actual surface hides distant chop.
+// Reconstruct only the air on this segment, retaining local mist and lights.
+FogTransport fog_above_ocean(float2 uv, float distance)
+{
+    FogTransport result;
+    result.scattering = 0.0f;
+    result.transmittance = 1.0f;
+    const uint samples = 6u;
+    float step_length = distance / float(samples);
+    float2 volume_uv = clamp(uv, 0.0f, 1.0f);
+    [unroll] for (uint i = 0u; i < samples; ++i)
+    {
+        float3 coord = float3(volume_uv, fog_distance_to_slice((float(i) + 0.5f) * step_length));
+        float air = max(tex_fog_extinction.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), coord, 0).r, 0.0f);
+        float3 light = tex_fog_air_source.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), coord, 0).rgb;
+        result.scattering += result.transmittance * light * fog_segment_weight(air, step_length);
+        result.transmittance *= exp(-air * step_length);
+    }
+    return result;
+}
+
 // Fast atmosphere source with precomputed phase functions and LUT dimensions hoisted outside the raymarch loop.
 float3 atmosphere_source_precomputed(
     float3 position,
@@ -861,7 +884,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (any(thread_id.xy >= uint2(resolution)))
         return;
 
-    // Only depth and world position are needed here; avoid a full Surface::Build (albedo/normal/material reads).
+    // Only ocean surfaces need the material flag. Avoid a full Surface::Build.
     float2 uv = (float2(thread_id.xy) + 0.5f) / resolution;
     float2 screen_uv = render_uv_to_screen_uv(uv);
     float depth = tex_depth[thread_id.xy].r;
@@ -877,7 +900,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         camera_to_pixel = delta / max(ray_length, 1e-6f);
     }
 
-    FogTransport volume = sample_fog_volume(screen_uv, ray_length);
+    bool ocean_surface = false;
+    if (!is_sky && buffer_frame.ocean_enabled > 0.5f && get_camera_position().y >= buffer_frame.ocean_sea_level)
+    {
+        uint material_index = gbuffer_unpack_material_index(tex_normal[thread_id.xy].x, tex_material[thread_id.xy]);
+        ocean_surface = (material_parameters[material_index].flags & (1u << 13u)) != 0u;
+    }
+    FogTransport volume;
+    [branch] if (ocean_surface)
+        volume = fog_above_ocean(screen_uv, ray_length);
+    else
+        volume = sample_fog_volume(screen_uv, ray_length);
     // The sky already contains its full atmospheric path. Finite geometry
     // needs only the path ending at its depth, including the air before water.
     if (!is_sky && buffer_frame.cluster_light_count > 0u)

@@ -1835,6 +1835,14 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // fft ocean shading, normal from the displaced surface so lighting follows the swell
     if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
     {
+#ifndef VISIBILITY_RESOLVE
+        [loop] for (uint h = 0; h < buffer_frame.ocean_hull_count; ++h)
+        {
+            float3 local = mul(float4(position_world, 1.0f), buffer_frame.ocean_hull[h]).xyz;
+            if (local.y > -0.65f && local.y < 4.0f && ocean_hull_clearance(local) < 0.0f)
+                discard;
+        }
+#endif
         float foam            = 0.0f;
         float resolved        = 1.0f;
         float wake_turbulence = 0.0f;

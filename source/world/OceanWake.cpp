@@ -1235,10 +1235,13 @@ namespace spartan
                 return;
             }
 
-            // hull wave-making intensity: scales with displaced volume^0.45 and dynamic Froude/planing speed
+            // Limit lateral forcing as a fast hull planes. The displaced
+            // volume already drives a wave, and quadratic forcing on top of
+            // it pins both shoulders to the height limiter at cruising speed.
             const float v_cap      = min(bk.speed_h, 24.0f);
             const float vol_factor = powf(clamp(bk.total_volume, 0.02f, 10.0f), 0.45f);
-            const float hull_flux  = strength * vol_factor * v_cap * (1.0f + 0.045f * v_cap) * 1.65f * step_dt;
+            const float froude_sq  = v_cap * v_cap / (gravity * 2.0f * half_len);
+            const float hull_flux  = strength * vol_factor * v_cap * 1.65f * step_dt / sqrtf(1.0f + froude_sq);
 
             // radial outward splash impulse on plunges and high-speed water entries (shot cubes, cargo drops, dives)
             const float plunge_vel  = max(-bk.vy_min, 0.0f) + (entry_impact ? min(bk.speed_3, 28.0f) * 0.72f : 0.0f);

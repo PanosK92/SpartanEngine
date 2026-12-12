@@ -95,6 +95,7 @@ struct LensDrop
     SHARED_FLOAT  padding2;
 };
 
+#define OCEAN_HULL_COUNT 4
 struct FrameBufferData
 {
     SHARED_MATRIX view;
@@ -223,7 +224,7 @@ struct FrameBufferData
     SHARED_FLOAT4 radial_blur_hubs[64];          // xyz = current pivot, w = unwrapped radians/frame
     SHARED_FLOAT4 radial_blur_axes[64];          // xyz = world rotation axis, w = object mask ID
     SHARED_FLOAT4 radial_blur_extents[64];       // x = outer radius (negative for a tire), y = half width, zw = screen uv travel of the pivot, previous minus current
-    SHARED_FLOAT4 radial_blur_details[64];       // x = inner rim radius (0 when unmeasured), yzw = unused
+    SHARED_FLOAT4 radial_blur_details[64];       // x = inner rim radius, yz = screen bounds center, w = uv half extent
     SHARED_FLOAT4 radial_blur_bounds;            // uv rectangle around every wheel on screen, xy = min, zw = max, empty when none spin
     SHARED_FLOAT  radial_blur_hub_count;
     // UTC fraction of the calendar day; the star catalogue uses the ephemeris transform below.
@@ -286,6 +287,12 @@ struct FrameBufferData
     // xy = world xz of the window min, z = 1 / window size, w = 1 while waves are running
     SHARED_FLOAT4 ocean_wake;
     SHARED_FLOAT4 ocean_wake_previous;
+    SHARED_MATRIX ocean_hull[OCEAN_HULL_COUNT];
+    SHARED_MATRIX ocean_hull_previous[OCEAN_HULL_COUNT];
+    SHARED_UINT ocean_hull_count;
+    SHARED_UINT ocean_hull_pad0;
+    SHARED_UINT ocean_hull_pad1;
+    SHARED_UINT ocean_hull_pad2;
 
     // the water on the front element of the camera that follows the car, simulated drop by drop on the gpu (lens_drops.hlsl)
     // what the glass feels comes from the cpu (CarLens.h), all in the camera's frame, x right, y up, z where it looks

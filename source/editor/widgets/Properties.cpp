@@ -1355,6 +1355,7 @@ static void show_road_race(Entity* entity)
         if (circuit)
             option("Two laps", "race_two_laps");
         option("Keep civilian traffic", "race_live");
+        option("Rain", "race_rain");
     }
     ImGui::TextWrapped("Aim the camera at the road. Append points in driving order at the start, junctions and finish. Circuits close automatically.");
     if (ImGui::Button("Append point at camera aim"))

@@ -16737,13 +16737,13 @@
      <Entity name="spline_point_3" id="13836399200872918228" active="true" position="-279 -5.4 483.3" rotation="0 0 0 1" scale="1 1 1" />
     </Entity>
     <Entity name="Airport Races" id="9044800000000000001" active="true" position="6726 15.96 -4529.466" rotation="0 0.96592583 0 0.25881905" scale="1 1 1" tags="race_meet">
-     <Entity name="Airport Express" id="9044800000000000002" active="true" position="0 0 0" rotation="0 -0.96592583 0 0.25881905" scale="1 1 1" tags="race_sprint">
+     <Entity name="Airport Express" id="9044800000000000002" active="true" position="0 0 0" rotation="0 -0.96592583 0 0.25881905" scale="1 1 1" tags="race_sprint,race_rain">
       <Entity name="Anchor 1" id="9044800000000000003" active="true" position="1636.83 1.04 306.576" rotation="0 0 0 1" scale="1 1 1" tags="race_point" />
       <Entity name="Anchor 2" id="9044800000000000004" active="true" position="1311.83 -3.96 869.496" rotation="0 0 0 1" scale="1 1 1" tags="race_point" />
       <Entity name="Anchor 3" id="9044800000000000005" active="true" position="626.05 -3.96 1209.676" rotation="0 0 0 1" scale="1 1 1" tags="race_point" />
       <Entity name="Anchor 4" id="9044800000000000006" active="true" position="-322.45 -5.96 662.056" rotation="0 0 0 1" scale="1 1 1" tags="race_point" />
      </Entity>
-     <Entity name="Airport Loop" id="9044800000000000010" active="true" position="0 0 0" rotation="0 -0.96592583 0 0.25881905" scale="1 1 1" tags="race_circuit,race_two_laps">
+     <Entity name="Airport Loop" id="9044800000000000010" active="true" position="0 0 0" rotation="0 -0.96592583 0 0.25881905" scale="1 1 1" tags="race_circuit,race_two_laps,race_rain">
       <Entity name="Anchor 1" id="9044800000000000011" active="true" position="1636.83 1.04 306.576" rotation="0 0 0 1" scale="1 1 1" tags="race_point" />
       <Entity name="Anchor 2" id="9044800000000000012" active="true" position="1311.83 -3.96 869.496" rotation="0 0 0 1" scale="1 1 1" tags="race_point" />
       <Entity name="Anchor 3" id="9044800000000000013" active="true" position="626.05 -3.96 1209.676" rotation="0 0 0 1" scale="1 1 1" tags="race_point" />

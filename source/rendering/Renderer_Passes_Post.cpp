@@ -2027,6 +2027,8 @@ namespace spartan
                     pass.Bind(Renderer_BindingsUav::cluster_light_indices, Renderer_Buffer::ClusterLightIndices);
                     pass.Bind(Renderer_BindingsSrv::gbuffer_depth,         Renderer_RenderTarget::gbuffer_depth);
                     pass.Bind(Renderer_BindingsSrv::tex2,                  Renderer_RenderTarget::shadow_atlas);
+                    pass.Bind(Renderer_BindingsSrv::tex5,                  Renderer_RenderTarget::sky_sh);
+                    pass.Bind(Renderer_BindingsSrv::tex6,                  Renderer_RenderTarget::cloud_shadow);
 
                     if (tlas_collision)
                     {
@@ -2072,6 +2074,8 @@ namespace spartan
                 pass.Bind(Renderer_BindingsSrv::tex3d,                 s_particle_frame.tex_volume_write);
                 pass.Bind("tex_volume_age",                            s_particle_frame.tex_volume_age_write);
                 pass.Bind(Renderer_BindingsSrv::tex2,                  Renderer_RenderTarget::shadow_atlas);
+                pass.Bind(Renderer_BindingsSrv::tex5,                  Renderer_RenderTarget::sky_sh);
+                pass.Bind(Renderer_BindingsSrv::tex6,                  Renderer_RenderTarget::cloud_shadow);
                 pass.Bind(Renderer_BindingsSrv::gbuffer_depth,         Renderer_RenderTarget::gbuffer_depth);
                 pass.Bind(Renderer_BindingsUav::cluster_light_grid,    Renderer_Buffer::ClusterLightGrid);
                 pass.Bind(Renderer_BindingsUav::cluster_light_indices, Renderer_Buffer::ClusterLightIndices);

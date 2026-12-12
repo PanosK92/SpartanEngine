@@ -21,7 +21,7 @@ namespace spartan::geometry_generation
     void generate_grid(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, uint32_t grid_points_per_dimension, float extent);
 
     // camera centered ocean clipmap, each outer level doubles the cell size and skips the inner block so the rings tile
-    void generate_ocean_clipmap(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, uint32_t resolution, uint32_t levels, float base_cell_size);
+    void generate_ocean_clipmap(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, uint32_t outer_resolution, uint32_t levels, float base_cell_size);
     // flat square ring past the clipmap so the ocean never shows a hard rim from altitude
     void generate_ocean_horizon_skirt(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, float inner_half_extent, float outer_half_extent);
     void generate_sphere(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, float radius = 1.0f, int slices = 20, int stacks = 20);

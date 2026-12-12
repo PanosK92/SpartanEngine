@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_particle_fluid.hlsl"
 #ifdef RENDER
 #include "brdf.hlsl"
+#include "common_particle_lighting.hlsl"
 #include "shadow_mapping.hlsl"
 #include "light_cluster.hlsl"
 #include "rt_visibility.hlsl"
@@ -1670,7 +1671,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         float3 streak_center = p.position;
         if (emitter.rain_occluded != 0u)
         {
-            float3 trail     = flow_velocity * 0.03; // a touch longer than a real shutter so each drop lingers in the eye
+            float3 trail     = flow_velocity * (1.0 / 60.0);
             float3 to_camera = safe_normalize(get_camera_position() - p.position, -buffer_frame.camera_forward);
             right            = safe_normalize(trail, float3(0.0, -1.0, 0.0));
             up               = safe_normalize(cross(right, to_camera), up);
@@ -1684,6 +1685,11 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
             float pixels  = p.size * buffer_frame.projection[1][1] * buffer_frame.resolution_render.y * 0.5 / depth;
             streak_share  = saturate(pixels / 1.5);
             half_size_y  /= max(streak_share, 0.05);
+
+            // Fade into the lens simulation up close. Spread the drop's opacity
+            // over its projected trail instead of shading the entire streak as solid.
+            float travel = length(cross(trail, to_camera));
+            streak_share *= smoothstep(0.5, 2.0, camera_distance) * clamp(4.0 * p.size / max(travel, 1e-5), 0.1, 1.0);
         }
         float longitudinal = c.x + (flame ? 1.0 : 0.0);
         world = streak_center + right * longitudinal * half_size_x + up * c.y * half_size_y;
@@ -1909,6 +1915,9 @@ float3 evaluate_particle_light(uint light_index, uint2 pixel, Surface surface, b
         light.radiance *= shadow;
     }
 
+    if (light.is_directional())
+        light.radiance *= cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), surface.position, normalize(-light.forward), get_camera_position());
+
     // light through a thin blade is filtered twice by its pigment, so it comes out deeper and warmer
     if (transmitted)
     {
@@ -1939,7 +1948,7 @@ float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucen
     // diffuse lobe below
     // the floor is the night sky the clouds and skysphere use, a fixed one outshines a moonlit scene
     // by two orders of magnitude and auto exposure then shows every particle at full daylight
-    float3 sky     = get_sky_fill_radiance() * particle_sky_fill / 3.14159265;
+    float3 sky     = particle_sky_radiance(get_sky_fill_radiance() * particle_sky_fill * INV_PI);
     float3 night   = night_sky_radiance(0.35) + night_airglow_rad * 0.8;
     float3 ambient = surface.albedo * (night + sky);
 
@@ -1948,7 +1957,7 @@ float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucen
     if (translucency > 0.0)
     {
         float hemisphere = surface.occlusion * (0.55 + 0.45 * surface.normal.y);
-        ambient = surface.albedo * (night_sky_radiance(surface.normal.y) + night_airglow_rad + get_sky_fill_radiance() * leaf_sky_fill / 3.14159265) * hemisphere;
+        ambient = surface.albedo * (night_sky_radiance(surface.normal.y) + night_airglow_rad + particle_sky_radiance(get_sky_fill_radiance() * leaf_sky_fill * INV_PI)) * hemisphere;
     }
 
     float3 result  = ambient;

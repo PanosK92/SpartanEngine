@@ -572,6 +572,15 @@ float ocean_foam_noise(float2 p)
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
+// Signed clearance in the shell's local box. A broad transom tapers to
+// the stem along +Z. Keep the cut inside the gunwale even at full roll.
+float ocean_hull_clearance(float3 p)
+{
+    float bow = saturate(p.z);
+    float beam = 1.0f - 0.08f * p.z * p.z - 0.89f * bow * bow * bow;
+    return max(abs(p.x) - 0.94f * beam, (abs(p.z) - 0.985f) * 2.5f);
+}
+
 // the open sea draws its foam out along the wind
 float2 ocean_foam_axis()
 {

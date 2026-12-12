@@ -312,6 +312,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     float3 water_color = through * transmitted + inside * lens_trapped * (1.0f - transmitted);
     water_color       += sparkle / wet;
 
+    // A cap can focus the whole sky or a sign into a few pixels. Roll off only
+    // that excess relative to the surrounding scene before defocus spreads it.
+    float3 scene_mean = tex.Load(int3(0, 0, levels - 1)).rgb;
+    float knee = max(luminance(inside), luminance(scene_mean)) * 2.0f + 1e-5f;
+    float energy = luminance(water_color);
+    float excess = max(energy - knee, 0.0f);
+    water_color *= (knee + excess * knee / (knee + excess)) / max(energy, knee);
+
     tex_uav[thread_id.xy] = float4(water_color * wet, wet);
 }
 #endif

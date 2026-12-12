@@ -3927,8 +3927,9 @@ namespace spartan
             return record.bounds.x > 1.0f || record.bounds.y > 1.0f || record.bounds.z < 0.0f || record.bounds.w < 0.0f;
         });
 
-        // the largest on screen win when more spin than the frame buffer holds; cap to 8 nearest wheels so radial blur bounds stay tight
-        const size_t capacity = min(size(Renderer::view().frame.radial_blur_hubs), size_t(8));
+        // Keep the whole race grid eligible. Dropping individual wheels when their
+        // depth order changes switches them between radial and linear blur.
+        const size_t capacity = size(Renderer::view().frame.radial_blur_hubs);
         if (records.size() > capacity)
         {
             partial_sort(records.begin(), records.begin() + capacity, records.end(), [](const SpinRecord& a, const SpinRecord& b) { return a.coverage > b.coverage; });
@@ -3957,7 +3958,9 @@ namespace spartan
             Renderer::view().frame.radial_blur_hubs[i]    = Vector4(record.pivot.x, record.pivot.y, record.pivot.z, record.angle);
             Renderer::view().frame.radial_blur_axes[i]    = Vector4(record.axis.x, record.axis.y, record.axis.z, static_cast<float>(record.id));
             Renderer::view().frame.radial_blur_extents[i] = Vector4(record.tire ? -record.radius : record.radius, record.half_width, travel.x, travel.y);
-            Renderer::view().frame.radial_blur_details[i] = Vector4(rim_radius, 0.0f, 0.0f, 0.0f);
+            Renderer::view().frame.radial_blur_details[i] = Vector4(rim_radius,
+                (record.bounds.x + record.bounds.z) * 0.5f, (record.bounds.y + record.bounds.w) * 0.5f,
+                max(record.bounds.z - record.bounds.x, record.bounds.w - record.bounds.y) * 0.5f);
             bounds.x = min(bounds.x, record.bounds.x);
             bounds.y = min(bounds.y, record.bounds.y);
             bounds.z = max(bounds.z, record.bounds.z);
@@ -5961,6 +5964,8 @@ namespace spartan
         accepted.clear();
         accepted_motion.clear();
         frame_radial_blur_candidates.clear();
+        auto& frame = Renderer::view().frame;
+        frame.ocean_hull_count = 0;
         Camera* vis_camera = GetViewCamera();
         for (const auto& batch : batches)
         {
@@ -6026,6 +6031,21 @@ namespace spartan
                     continue;
                 }
 
+                // Match the pose used to draw the hull, including roll and pitch.
+                // Use the shell bounds alone so the cabin and propeller do not cut water.
+                if (render->HasFlag(RenderFlags::OceanHull) && frame.ocean_hull_count < OCEAN_HULL_COUNT && !render->HasInstancing())
+                {
+                    const BoundingBox& bounds = render->GetBoundingBoxMesh();
+                    const Vector3 half = bounds.GetExtents();
+                    if (half.x > 0.0f && half.y > 0.0f && half.z > 0.0f)
+                    {
+                        const Entity* entity = render->GetEntity();
+                        const Matrix box = Matrix::CreateScale(half) * Matrix::CreateTranslation(bounds.GetCenter());
+                        const uint32_t slot = frame.ocean_hull_count++;
+                        frame.ocean_hull[slot] = (box * entity->GetMatrix()).Inverted();
+                        frame.ocean_hull_previous[slot] = (box * entity->GetMatrixPrevious()).Inverted();
+                    }
+                }
                 uint32_t motion = motion_id_ungrouped;
                 if (candidate.flags & candidate_grouped)
                 {

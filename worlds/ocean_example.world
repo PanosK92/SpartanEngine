@@ -24,10 +24,28 @@
   <Resource file="materials/ocean_rubber.xml" />
   <Resource file="materials/ocean_steel_dark.xml" />
   <Resource file="materials/ocean_teak.xml" />
+  <Resource file="materials/pelagos_graphite.xml" />
+  <Resource file="materials/pelagos_ivory.xml" />
+  <Resource file="materials/pelagos_orange.xml" />
+  <Resource file="materials/pelagos_shell.xml" />
+  <Resource file="materials/pelagos_steel.xml" />
+  <Resource file="materials/pelagos_tan.xml" />
+  <Resource file="materials/pelagos_teak.xml" />
   <Resource file="meshes/boat_hull.mesh" />
   <Resource file="meshes/boat_windshield.mesh" />
   <Resource file="meshes/nav_buoy.mesh" />
   <Resource file="meshes/ocean_life_ring_v1.mesh" />
+  <Resource file="meshes/pelagos_glass.mesh" />
+  <Resource file="meshes/pelagos_graphite.mesh" />
+  <Resource file="meshes/pelagos_ivory.mesh" />
+  <Resource file="meshes/pelagos_mastlight.mesh" />
+  <Resource file="meshes/pelagos_orange.mesh" />
+  <Resource file="meshes/pelagos_port.mesh" />
+  <Resource file="meshes/pelagos_shell.mesh" />
+  <Resource file="meshes/pelagos_starboard.mesh" />
+  <Resource file="meshes/pelagos_steel.mesh" />
+  <Resource file="meshes/pelagos_tan.mesh" />
+  <Resource file="meshes/pelagos_teak.mesh" />
   <Resource file="meshes/podium_console.mesh" />
   <Resource file="meshes/ship_anchor.mesh" />
   <Resource file="textures/ocean_buoy_green_packed_slot0.tex_packed.texture" />
@@ -272,79 +290,37 @@
    </Entity>
   </Entity>
   <Entity name="ocean_boat" id="11440345467355038840" active="true" position="-1.8 0.28 -3.5" rotation="0 0 0 1" scale="1 1 1">
-   <physics mass="2150" friction="0.349999994" friction_rolling="0.349999994" restitution="0.150000006" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="-0.449999988" center_of_mass_z="-0.150000006" use_convex_hull="false" distance_streaming="true" body_type="5" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <render mesh_name="boat_hull" mesh_path="project/ocean_example_resources/meshes/boat_hull.mesh" sub_mesh_index="0" material_name="ocean_hull_white" material_path="project/ocean_example_resources/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   <Entity name="boat_deck_teak" id="17067375678385972689" active="true" position="0 0.06 -0.9" rotation="0 0 0 1" scale="1.82 0.06 3.95">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_teak" material_path="project/ocean_example_resources/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <physics mass="2150" friction="0.349999994" friction_rolling="0.349999994" restitution="0.150000006" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="-0.449999988" center_of_mass_z="-0.150000006" use_convex_hull="true" distance_streaming="false" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
+   <render mesh_name="pelagos_shell" mesh_path="project/ocean_example_resources/meshes/pelagos_shell.mesh" sub_mesh_index="0" material_name="pelagos_shell" material_path="project/ocean_example_resources/materials/pelagos_shell.xml" material_default="false" flags="65" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_ivory" id="8300000000014330000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_ivory" mesh_path="project/ocean_example_resources/meshes/pelagos_ivory.mesh" sub_mesh_index="0" material_name="pelagos_ivory" material_path="project/ocean_example_resources/materials/pelagos_ivory.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_stripe_port" id="17067055668096652737" active="true" position="-1.14 0.42 -0.65" rotation="0 0 0.0697565 0.997564" scale="0.04 0.14 3.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="project/ocean_example_resources/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_graphite" id="8300000000014330001" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_graphite" mesh_path="project/ocean_example_resources/meshes/pelagos_graphite.mesh" sub_mesh_index="0" material_name="pelagos_graphite" material_path="project/ocean_example_resources/materials/pelagos_graphite.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_stripe_stbd" id="16847018241761306621" active="true" position="1.14 0.42 -0.65" rotation="0 0 -0.0697565 0.997564" scale="0.04 0.14 3.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="project/ocean_example_resources/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_steel" id="8300000000014330002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_steel" mesh_path="project/ocean_example_resources/meshes/pelagos_steel.mesh" sub_mesh_index="0" material_name="pelagos_steel" material_path="project/ocean_example_resources/materials/pelagos_steel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_console_base" id="16845757139341227238" active="true" position="0 0.56 0.22" rotation="0 0 0 1" scale="1.02 0.92 0.78">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="project/ocean_example_resources/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_teak" id="8300000000014330003" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_teak" mesh_path="project/ocean_example_resources/meshes/pelagos_teak.mesh" sub_mesh_index="0" material_name="pelagos_teak" material_path="project/ocean_example_resources/materials/pelagos_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_console_dash" id="16845884307983395711" active="true" position="0 0.98 0.12" rotation="-0.190809 0 0 0.981627" scale="0.94 0.22 0.52">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="project/ocean_example_resources/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_tan" id="8300000000014330004" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_tan" mesh_path="project/ocean_example_resources/meshes/pelagos_tan.mesh" sub_mesh_index="0" material_name="pelagos_tan" material_path="project/ocean_example_resources/materials/pelagos_tan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_chartplotter" id="16846320719355661309" active="true" position="0.16 1.02 0.02" rotation="-0.190809 0 0 0.981627" scale="0.34 0.2 0.04">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_cyan" material_path="project/ocean_example_resources/materials/ocean_beacon_cyan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_orange" id="8300000000014330005" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_orange" mesh_path="project/ocean_example_resources/meshes/pelagos_orange.mesh" sub_mesh_index="0" material_name="pelagos_orange" material_path="project/ocean_example_resources/materials/pelagos_orange.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_wheel_shaft" id="16848243145279224840" active="true" position="-0.22 0.92 -0.18" rotation="0.559193 0 0 0.829038" scale="0.055 0.28 0.055">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="project/ocean_example_resources/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_glass" id="8300000000014330006" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_glass" mesh_path="project/ocean_example_resources/meshes/pelagos_glass.mesh" sub_mesh_index="0" material_name="ocean_glass" material_path="project/ocean_example_resources/materials/ocean_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_throttle_lever" id="16848344498738160546" active="true" position="0.44 1.08 0.02" rotation="0.156434 0 0 0.987688" scale="0.035 0.24 0.035">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="project/ocean_example_resources/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_port" id="8300000000014330007" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_port" mesh_path="project/ocean_example_resources/meshes/pelagos_port.mesh" sub_mesh_index="0" material_name="ocean_beacon_red" material_path="project/ocean_example_resources/materials/ocean_beacon_red.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_seat_base" id="16848386388016118124" active="true" position="0 0.34 -0.92" rotation="0 0 0 1" scale="1.12 0.52 0.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="project/ocean_example_resources/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_starboard" id="8300000000014330008" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_starboard" mesh_path="project/ocean_example_resources/meshes/pelagos_starboard.mesh" sub_mesh_index="0" material_name="ocean_beacon_green" material_path="project/ocean_example_resources/materials/ocean_beacon_green.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="boat_seat_cushion" id="16847604293532734268" active="true" position="0 0.65 -0.92" rotation="0 0 0 1" scale="1.18 0.14 0.62">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_leather_tan" material_path="project/ocean_example_resources/materials/ocean_leather_tan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_seat_back" id="16855097518937611373" active="true" position="0 0.92 -1.18" rotation="-0.104528 0 0 0.994522" scale="1.16 0.46 0.14">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_leather_tan" material_path="project/ocean_example_resources/materials/ocean_leather_tan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_aft_bench" id="16854753294525385081" active="true" position="0 0.46 -2.52" rotation="0 0 0 1" scale="1.72 0.14 0.58">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_leather_tan" material_path="project/ocean_example_resources/materials/ocean_leather_tan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_bow_sunpad" id="16854829757928675832" active="true" position="0 0.72 1.88" rotation="0.052336 0 0 0.99863" scale="1.02 0.1 1.15">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_leather_tan" material_path="project/ocean_example_resources/materials/ocean_leather_tan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_outboard_cowl" id="16855286619421742801" active="true" position="0 0.56 -3.24" rotation="0 0 0 1" scale="0.44 0.58 0.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="project/ocean_example_resources/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_outboard_cap" id="16855522737028780635" active="true" position="0 0.86 -3.22" rotation="0 0 0 1" scale="0.4 0.12 0.5">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="project/ocean_example_resources/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_outboard_leg" id="16855003111967526711" active="true" position="0 -0.06 -3.22" rotation="0 0 0 1" scale="0.16 0.92 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="project/ocean_example_resources/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_stern_mast" id="16854710956532046041" active="true" position="0.86 1.15 -2.72" rotation="0 0 0 1" scale="0.035 1.35 0.035">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="project/ocean_example_resources/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_light_stern" id="16854254743589169885" active="true" position="0.86 1.84 -2.72" rotation="0 0 0 1" scale="0.11 0.13 0.11">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_white" material_path="project/ocean_example_resources/materials/ocean_beacon_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_light_port" id="16857390418981855876" active="true" position="-0.64 0.78 1.95" rotation="0 0 0 1" scale="0.1 0.1 0.1">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_red" material_path="project/ocean_example_resources/materials/ocean_beacon_red.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_light_stbd" id="16859017409461827572" active="true" position="0.64 0.78 1.95" rotation="0 0 0 1" scale="0.1 0.1 0.1">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_green" material_path="project/ocean_example_resources/materials/ocean_beacon_green.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_bow_rail_l" id="16861627485886145100" active="true" position="-0.56 0.88 1.92" rotation="0.644005 0.144005 -0.125182 0.740843" scale="0.028 1.55 0.028">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="project/ocean_example_resources/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_bow_rail_r" id="16866540938170357065" active="true" position="0.56 0.88 1.92" rotation="0.644005 -0.144005 0.125182 0.740843" scale="0.028 1.55 0.028">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="project/ocean_example_resources/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_windshield" id="14244223597326223668" active="true" position="0 1.02 0.34" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="boat_windshield" mesh_path="project/ocean_example_resources/meshes/boat_windshield.mesh" sub_mesh_index="0" material_name="ocean_glass" material_path="project/ocean_example_resources/materials/ocean_glass.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-   </Entity>
-   <Entity name="boat_wheel_rim" id="15479806719690241358" active="true" position="-0.22 0.96 -0.32" rotation="0.559193 0 0 0.829038" scale="0.44 0.44 0.44">
-    <render mesh_name="ocean_life_ring_v1" mesh_path="project/ocean_example_resources/meshes/ocean_life_ring_v1.mesh" sub_mesh_index="0" material_name="ocean_chrome" material_path="project/ocean_example_resources/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <Entity name="boat_mastlight" id="8300000000014330009" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="pelagos_mastlight" mesh_path="project/ocean_example_resources/meshes/pelagos_mastlight.mesh" sub_mesh_index="0" material_name="ocean_beacon_white" material_path="project/ocean_example_resources/materials/ocean_beacon_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="buoyancy_flotilla" id="11346212313471194247" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">

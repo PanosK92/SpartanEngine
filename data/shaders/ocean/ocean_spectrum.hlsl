@@ -72,11 +72,11 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     // Keep swell height linear. Short wind waves saturate as they steepen
     // and retain some texture on low swells. Zero amplitude stays flat.
     float ripple = smoothstep(2.0, 12.0, k_len);
-    // Concentrate wind chop on 0.6-3 m facets. Leave the swell and the
-    // high-frequency tail alone so glints break up without added shimmer.
-    float chop_band = smoothstep(0.8, 2.0, k_len) * (1.0 - smoothstep(10.0, 24.0, k_len));
+    // Concentrate wind chop on 0.5-1.6 m waves, resolved by four or more
+    // cells on the inner grid. Keep the swell and capillary tail unchanged.
+    float chop_band = smoothstep(1.1, 4.0, k_len) * (1.0 - smoothstep(12.0, 22.0, k_len));
     float chop_gain = smoothstep(1.0, 6.0, wind_speed) * chop_band;
-    float scale = delta_k * w_amp * (lerp(amplitude, sqrt(amplitude), ripple) + 0.85 * chop_gain * sqrt(saturate(amplitude)));
+    float scale = delta_k * w_amp * (lerp(amplitude, sqrt(amplitude), ripple) + 1.15 * chop_gain * sqrt(saturate(amplitude)));
 
     // h0(k) from the spectrum modulated by complex gaussian noise, the user amplitude scales the height linearly
     uint seed     = id.x + id.y * OCEAN_N + cascade * OCEAN_N * OCEAN_N + 0x9e3779b9u;

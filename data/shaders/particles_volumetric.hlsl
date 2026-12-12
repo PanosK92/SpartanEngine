@@ -6,6 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "common.hlsl"
+#include "common_particle_lighting.hlsl"
 #include "fog.hlsl"
 #include "shadow_mapping.hlsl"
 #include "light_cluster.hlsl"
@@ -707,6 +708,8 @@ float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_dir
             visibility = compute_shadow(surface, light);
         }
     }
+    if (light.is_directional())
+        visibility *= cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), sample_pos, light_dir, get_camera_position());
     if (visibility <= 0.001f)
     {
         return 0.0f;
@@ -730,7 +733,7 @@ float3 evaluate_volume_lighting(float3 sample_pos, float3 ray_direction, uint2 p
 {
     // skylight plus subtle night sky / stadium-haze ambient floor so unlit night plumes stay softly legible instead of crushing to black
     float3 night    = (night_sky_radiance(0.35f) + night_airglow_rad * 1.15f) * 1.45f;
-    float3 lighting = get_sky_fill_radiance() * volume_sky_fill + night;
+    float3 lighting = particle_sky_radiance(get_sky_fill_radiance() * volume_sky_fill) + night;
     uint total_lights = buffer_frame.cluster_light_count;
 
     if (total_lights > 0u)
