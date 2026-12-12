@@ -585,6 +585,7 @@ namespace spartan
         // gpu procedural grass
         grass_populate_c,
         grass_indirect_args_c,
+        grass_blade_prepare_c,
         grass_gbuffer_v,
         grass_blade_v,
         grass_gbuffer_p,
@@ -867,6 +868,8 @@ namespace spartan
         GrassIndirectArgs,         // one DrawIndexedIndirect entry per slot per lod, written by the args build shader
         GrassMeshGeometry,         // blade lod of every grass draw list for the mesh shader path, see grass_mesh_layout.hlsl
         GrassMeshArgs,             // mesh draw of every grass draw list, written by the args build shader
+        GrassPrepareArgs,          // blade state dispatch of every grass draw list, written by the args build shader
+        GrassBladeState,           // bend, root pressure and interaction of the grass blades, see grass_blade_state.hlsl
         // gpu-driven shadow maps, created and grown on demand by Pass_ShadowMaps
         ShadowCasters,             // one ShadowCaster per shadow casting draw, uploaded per frame
         ShadowTasks,               // (caster, first instance) per 64 instances, uploaded per frame

@@ -3207,6 +3207,7 @@ namespace spartan
             pass.Bind(Renderer_BindingsUav::grass_indirect_args, buf_args);
             pass.Bind("grass_mesh_geometry", Renderer_Buffer::GrassMeshGeometry);
             pass.Bind("grass_mesh_args", Renderer_Buffer::GrassMeshArgs);
+            pass.Bind("grass_prepare_args", Renderer_Buffer::GrassPrepareArgs);
 
             // the args shader clamps each atomic counter against its own lod cap, draw_index is
             // the first args entry of the slot
@@ -3517,22 +3518,6 @@ namespace spartan
         // matches the rest of the geometry stage so the draw lands in the same render pass
         const bool xr_multiview = IsStereoView();
 
-        RenderPass pass("g_buffer_grass");
-        pass.Name("grass_gbuffer");
-        pass.Blend(RHI_BlendMode::Off);
-        pass.Rasterizer(IsViewWireframe() ? RHI_RasterizerMode::Wireframe : RHI_RasterizerMode::Solid);
-        pass.Multiview(xr_multiview);
-        pass.ResolutionScale(true);
-        // grass is the only geometry rasterized a single time, it owns its depth here so it writes and tests against the opaque geometry
-        pass.Depth(RHI_DepthMode::ReadWrite);
-        pass.ColorTargets(
-            GetRenderTarget(Renderer_RenderTarget::gbuffer_color),
-            GetRenderTarget(Renderer_RenderTarget::gbuffer_normal),
-            GetRenderTarget(Renderer_RenderTarget::gbuffer_material),
-            GetRenderTarget(Renderer_RenderTarget::gbuffer_velocity),
-            GetRenderTarget(Renderer_RenderTarget::gbuffer_emissive)
-        );
-        pass.DepthTarget(Renderer_RenderTarget::gbuffer_depth, rhi_depth_load);
 
         // grass blades are double sided and a stone chip is closed, but both are cheap enough that one
         // raster state for every slot is not worth a second pipeline
@@ -3582,6 +3567,97 @@ namespace spartan
         const uint32_t arg_stride      = static_cast<uint32_t>(sizeof(Sb_IndirectDrawArgs));
         const uint32_t mesh_arg_stride = static_cast<uint32_t>(sizeof(uint32_t) * 4);
 
+        // grass blades get the specialized shaders, the blade state pass and the draw loop below agree on it
+        const auto grass_specialized_for = [&](const PassState::GpuScatterSlot& state)
+        {
+            return cvar_grass_specialized.GetValue() && !xr_multiview &&
+                grass_vertex && grass_vertex->IsCompiled() && grass_pixel && grass_pixel->IsCompiled() &&
+                state.params.uv_patch == 0.0f &&
+                state.material->GetProperty(MaterialProperty::IsGrassBlade) != 0.0f &&
+                state.material->GetProperty(MaterialProperty::IsTerrain) == 0.0f &&
+                state.material->GetProperty(MaterialProperty::IsWater) == 0.0f &&
+                state.material->GetProperty(MaterialProperty::IsFlower) == 0.0f &&
+                state.material->GetProperty(MaterialProperty::IsSkidMark) == 0.0f;
+        };
+
+        // a draw list the mesh shader builds, larger custom meshes keep their indexed draws when a single instance
+        // exceeds the shader's export arrays, card rings stay instanced, the card turns to face the camera in the vertex shader
+        const auto mesh_path_for = [&](const PassState::GpuScatterSlot& state, const uint32_t lod)
+        {
+            bool fits_mesh_group = true;
+            for (uint32_t ring = 0; ring < renderer_max_gpu_scatter_lods; ++ring)
+            {
+                fits_mesh_group &= state.vertex_counts[ring] <= GRASS_MESH_MAX_VERTICES &&
+                    state.indirect_args_static[ring].index_count / 3 <= GRASS_MESH_MAX_TRIANGLES;
+            }
+            return grass_specialized_for(state) && grass_mesh_ready && fits_mesh_group && !state.cluster_counts[lod];
+        };
+
+        // the bend, root pressure and interaction of every mesh shader blade, one thread per blade and frame, so the mesh
+        // shader's few blade threads only unpack it, the args build packed the draw lists into the state buffer by this
+        // frame's counts and gave the ones past its capacity no threads, the mesh shader computes those blades itself
+        bool blade_state_ready    = false;
+        RHI_Shader* blade_prepare = GetShader(Renderer_Shader::grass_blade_prepare_c);
+        if (grass_mesh_ready && blade_prepare && blade_prepare->IsCompiled())
+        {
+            RenderPass prepare("grass_blade_prepare");
+            prepare.Shader(Renderer_Shader::grass_blade_prepare_c, "grass_blade_prepare");
+            prepare.Bind(Renderer_BindingsUav::grass_instances, GetBuffer(Renderer_Buffer::GrassInstances));
+            prepare.Bind("grass_mesh_args", buf_mesh_args);
+            prepare.Bind("grass_prepare_args", Renderer_Buffer::GrassPrepareArgs);
+            prepare.Bind("grass_blade_state", Renderer_Buffer::GrassBladeState);
+            prepare.Bind(Renderer_BindingsSrv::tex, tracks.valid ? tracks.fields[tracks.current].get() : fallback);
+            prepare.Bind(Renderer_BindingsSrv::tex2, tracks.valid ? tracks.fields[1 - tracks.current].get() : fallback);
+            for (uint32_t slot = 0; slot < renderer_max_gpu_scatter_slots; slot++)
+            {
+                const PassState::GpuScatterSlot& state = m_pass_state.gpu_scatter[slot];
+                if (!gpu_scatter_ready(state) || !state.args_baked || !state.material || !state.mesh->GetVertexBuffer() || !state.mesh->GetIndexBuffer())
+                {
+                    continue;
+                }
+
+                for (uint32_t lod = 0; lod < renderer_max_gpu_scatter_lods; lod++)
+                {
+                    if (!mesh_path_for(state, lod))
+                    {
+                        continue;
+                    }
+
+                    const uint32_t ring_list = renderer_gpu_scatter_arg_index(slot, lod);
+                    prepare.DrawIndex(ring_list);
+                    prepare.MaterialIndex(0);
+                    prepare.Transparent(false);
+                    prepare.Set(pass_grass_draw::lod_base, renderer_gpu_scatter_base(slot, lod));
+                    for (uint32_t frame = 0; frame < 2; ++frame)
+                    {
+                        const Vector2 origin       = tracks.origins[frame == 0 ? tracks.current : 1 - tracks.current];
+                        const bool valid           = tracks.valid && (frame == 0 || tracks.previous_valid);
+                        const uint32_t slot_tracks = frame == 0 ? pass_grass_draw::tracks : pass_grass_draw::tracks_previous;
+                        prepare.Set(slot_tracks, Vector4(origin.x, origin.y, 1.0f / grass_interaction_size, valid ? 1.0f : 0.0f));
+                    }
+                    prepare.DispatchIndirect(Renderer_Buffer::GrassPrepareArgs, ring_list * mesh_arg_stride);
+                }
+            }
+            blade_state_ready = true;
+        }
+
+        RenderPass pass("g_buffer_grass");
+        pass.Name("grass_gbuffer");
+        pass.Blend(RHI_BlendMode::Off);
+        pass.Rasterizer(IsViewWireframe() ? RHI_RasterizerMode::Wireframe : RHI_RasterizerMode::Solid);
+        pass.Multiview(xr_multiview);
+        pass.ResolutionScale(true);
+        // grass is the only geometry rasterized a single time, it owns its depth here so it writes and tests against the opaque geometry
+        pass.Depth(RHI_DepthMode::ReadWrite);
+        pass.ColorTargets(
+            GetRenderTarget(Renderer_RenderTarget::gbuffer_color),
+            GetRenderTarget(Renderer_RenderTarget::gbuffer_normal),
+            GetRenderTarget(Renderer_RenderTarget::gbuffer_material),
+            GetRenderTarget(Renderer_RenderTarget::gbuffer_velocity),
+            GetRenderTarget(Renderer_RenderTarget::gbuffer_emissive)
+        );
+        pass.DepthTarget(Renderer_RenderTarget::gbuffer_depth, rhi_depth_load);
+
         // when this draw opens the g-buffer, the first pipeline it binds carries the clear, every one after it loads
         bool clear_pending = clear_targets;
         bool cleared       = false;
@@ -3600,24 +3676,10 @@ namespace spartan
                 continue;
             }
 
-            // Both fine and coarse indirect draws use this pipeline. Larger custom meshes
-            // retain their indexed draws when a single instance exceeds the shader's export arrays.
-            bool fits_mesh_group = true;
-            for (uint32_t ring = 0; ring < renderer_max_gpu_scatter_lods; ++ring)
-                fits_mesh_group &= state.vertex_counts[ring] <= GRASS_MESH_MAX_VERTICES &&
-                    state.indirect_args_static[ring].index_count / 3 <= GRASS_MESH_MAX_TRIANGLES;
-
             for (uint32_t lod = 0; lod < renderer_max_gpu_scatter_lods; lod++)
             {
                 const uint32_t lod_base = renderer_gpu_scatter_base(slot, lod);
-                const bool grass_specialized = cvar_grass_specialized.GetValue() && !xr_multiview &&
-                    grass_vertex && grass_vertex->IsCompiled() && grass_pixel && grass_pixel->IsCompiled() &&
-                    state.params.uv_patch == 0.0f &&
-                    state.material->GetProperty(MaterialProperty::IsGrassBlade) != 0.0f &&
-                    state.material->GetProperty(MaterialProperty::IsTerrain) == 0.0f &&
-                    state.material->GetProperty(MaterialProperty::IsWater) == 0.0f &&
-                    state.material->GetProperty(MaterialProperty::IsFlower) == 0.0f &&
-                    state.material->GetProperty(MaterialProperty::IsSkidMark) == 0.0f;
+                const bool grass_specialized = grass_specialized_for(state);
                 RHI_Shader* shader_vertex = grass_specialized ? grass_vertex : GetShader(Renderer_Shader::grass_gbuffer_v);
                 RHI_Shader* shader_pixel  = grass_specialized ? grass_pixel : GetShader(Renderer_Shader::gbuffer_p);
                 if (grass_specialized && opaque_pixel && opaque_pixel->IsCompiled())
@@ -3626,8 +3688,7 @@ namespace spartan
                 {
                     continue;
                 }
-                // card rings stay instanced, the card turns to face the camera in the vertex shader
-                const bool mesh_path    = grass_specialized && grass_mesh_ready && fits_mesh_group && !state.cluster_counts[lod];
+                const bool mesh_path    = mesh_path_for(state, lod);
                 const Color clear_color = clear_pending ? Color::standard_transparent : rhi_color_load;
                 pass.Shaders(mesh_path ? grass_mesh : shader_vertex, shader_pixel);
                 pass.ClearColor(clear_color);
@@ -3644,6 +3705,8 @@ namespace spartan
                 {
                     pass.Bind("grass_mesh_geometry", Renderer_Buffer::GrassMeshGeometry);
                     pass.Bind("grass_mesh_args", buf_mesh_args);
+                    pass.Bind("grass_prepare_args", Renderer_Buffer::GrassPrepareArgs);
+                    pass.Bind("grass_blade_state", Renderer_Buffer::GrassBladeState);
                 }
                 else
                 {
@@ -3659,6 +3722,7 @@ namespace spartan
                 pass.Set(pass_grass_draw::uv_patch, state.params.uv_patch);
                 pass.Set(pass_grass_draw::lod_base, lod_base);
                 pass.Set(pass_grass_draw::lod_distance, max(cvar_grass_lod_distance.GetValue(), 0.0f));
+                pass.Set(pass_grass_draw::blade_state, mesh_path && blade_state_ready);
                 pass.Set(pass_grass_draw::blend_reach, max(cvar_scatter_blend_distance.GetValue(), 0.0f));
                 for (uint32_t frame = 0; frame < 2; ++frame)
                 {

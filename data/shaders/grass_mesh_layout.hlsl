@@ -20,6 +20,13 @@ RWStructuredBuffer<uint4> grass_mesh_args : register(u58);
 StructuredBuffer<uint4> grass_mesh_args : register(t67);
 #endif
 
+// per section, the blade state dispatch, one thread per blade and frame, and in w where its blades start in grass_blade_state
+#if defined(SP_SHADER_STAGE_COMPUTE)
+RWStructuredBuffer<uint4> grass_prepare_args : register(u16);
+#else
+StructuredBuffer<uint4> grass_prepare_args : register(t55);
+#endif
+
 // Small export arrays keep several groups resident while their blades fetch wind and interaction fields.
 static const uint grass_mesh_max_blades    = 16;
 

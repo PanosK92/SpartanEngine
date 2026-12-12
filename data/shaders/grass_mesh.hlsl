@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #define GRASS_BEND_PRECOMPUTED
 #include "g_buffer.hlsl"
 #include "grass_mesh_layout.hlsl"
+#include "grass_blade_state.hlsl"
 //==============================
 
 static const uint grass_mesh_threads = 32;
@@ -57,38 +58,42 @@ void main_ms(
     uint lod_base      = pass_uint(pass_grass_draw::lod_base);
 
     // per blade, the instance transform and the bend of this frame and the previous one, for the motion vectors
-    for (uint blade = thread_index; blade < blade_count; blade += grass_mesh_threads)
+    // split in two tasks per blade, this frame and the previous one, so twice as many threads share the heaviest work in the shader
+    // a blade grass_blade_prepare.hlsl already computed only unpacks it, one past the state buffer computes it here
+    bool  blade_state_ready    = pass_bool(pass_grass_draw::blade_state);
+    uint  state_first          = blade_state_ready ? grass_prepare_args[section].w : GRASS_BLADE_STATE_CAPACITY;
+    float time_offset_previous = buffer_frame.delta_time > 1e-6f ? -buffer_frame.delta_time : 0.0f;
+    for (uint task_index = thread_index; task_index < blade_count * 2u; task_index += grass_mesh_threads)
     {
+        uint          frame       = task_index >= blade_count ? 1u : 0u;
+        uint          blade       = task_index - frame * blade_count;
+        float         time_offset = frame == 0u ? 0.0f : time_offset_previous;
         uint          instance_id = first_blade + blade;
         uint          slot        = lod_base + instance_id;
         GrassInstance gi          = grass_instances[slot];
         float4x4      transform   = compose_instance_transform(gi.pos_x, gi.pos_y, gi.pos_z,
             (gi.normal_yaw_scale >> 16) & 0xFFFFu, (gi.normal_yaw_scale >> 8) & 0xFFu, gi.normal_yaw_scale & 0xFFu);
 
-        float3 root = transform[3].xyz;
-        float  blade_scale = length(transform[1].xyz);
-        float3 up   = transform[1].xyz / max(blade_scale, 1e-6f);
-        Surface surface;
-        surface.flags = 1u << 11; // grass blade
-        float3 pressure0 = grass_root_pressure(surface, root, 0.0f);
-        blade_interactions[0][blade] = sample_vegetation_interaction(root.xz, 0.0f);
-        blade_roots[0][blade]        = float4(pressure0, grass_camera_bias(root, up, transform[2].xyz, pressure0.z, 0.0f));
-        blade_transforms[blade]      = transform;
-        blade_bends_current[blade]   = grass_bend_compute(true, root, up, transform[2].xyz, blade_scale, 0.0f, instance_id);
-
-        if (buffer_frame.delta_time > 1e-6f)
+        grass_blade_frame state;
+        if (state_first + instance_id < GRASS_BLADE_STATE_CAPACITY)
         {
-            float time_offset = -buffer_frame.delta_time;
-            float3 pressure1  = grass_root_pressure(surface, root, time_offset);
-            blade_interactions[1][blade] = sample_vegetation_interaction(root.xz, time_offset);
-            blade_roots[1][blade]        = float4(pressure1, grass_camera_bias(root, up, transform[2].xyz, pressure1.z, time_offset));
-            blade_bends_previous[blade]  = grass_bend_compute(true, root, up, transform[2].xyz, blade_scale, time_offset, instance_id);
+            state = grass_blade_state_load(state_first + instance_id, frame);
         }
         else
         {
-            blade_interactions[1][blade] = blade_interactions[0][blade];
-            blade_roots[1][blade]        = blade_roots[0][blade];
-            blade_bends_previous[blade]  = blade_bends_current[blade];
+            state = grass_blade_frame_compute(transform, time_offset, instance_id);
+        }
+
+        blade_interactions[frame][blade] = state.interaction;
+        blade_roots[frame][blade]        = state.root;
+        if (frame == 0u)
+        {
+            blade_transforms[blade]    = transform;
+            blade_bends_current[blade] = state.bend;
+        }
+        else
+        {
+            blade_bends_previous[blade] = state.bend;
         }
     }
     GroupMemoryBarrierWithGroupSync();

@@ -534,6 +534,15 @@ namespace spartan
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t) * 4),
             renderer_max_gpu_scatter_args, nullptr, false, "grass_mesh_args"
         );
+        at(buffers, Renderer_Buffer::GrassPrepareArgs) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t) * 4),
+            renderer_max_gpu_scatter_args, nullptr, false, "grass_prepare_args"
+        );
+        // four uint4 per blade, blades past the capacity compute their state in the mesh shader
+        at(buffers, Renderer_Buffer::GrassBladeState) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t) * 4),
+            GRASS_BLADE_STATE_CAPACITY * 4, nullptr, false, "grass_blade_state"
+        );
     }
 
     void Renderer::CreateSamplers()
@@ -1853,6 +1862,7 @@ namespace spartan
             { Renderer_Shader::grass_interaction_c,                   RHI_Shader_Type::Compute, "grass_interaction.hlsl"                                                                           },
             { Renderer_Shader::vegetation_interaction_c,              RHI_Shader_Type::Compute, "vegetation_interaction.hlsl"                                                                      },
             { Renderer_Shader::grass_indirect_args_c,                 RHI_Shader_Type::Compute, "grass_indirect_args.hlsl"                                                                         },
+            { Renderer_Shader::grass_blade_prepare_c,                 RHI_Shader_Type::Compute, "grass_blade_prepare.hlsl", RHI_Vertex_Type::Max, "GRASS_INSTANCED", true, false, "GRASS_SPECIALIZED", true },
             { Renderer_Shader::grass_gbuffer_v,                       RHI_Shader_Type::Vertex,  "g_buffer.hlsl",                              RHI_Vertex_Type::PosUvNorTan, "GRASS_INSTANCED"        },
             { Renderer_Shader::grass_blade_v,                         RHI_Shader_Type::Vertex, "g_buffer.hlsl", RHI_Vertex_Type::PosUvNorTan, "GRASS_INSTANCED", true, false, "GRASS_SPECIALIZED" },
             { Renderer_Shader::grass_gbuffer_p,                       RHI_Shader_Type::Pixel, "g_buffer.hlsl", RHI_Vertex_Type::Max, "GRASS_SPECIALIZED"                                        },

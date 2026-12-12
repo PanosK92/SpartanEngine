@@ -66,4 +66,18 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
     grass_indirect_args[entry].instance_count = count;
     write_mesh_args(entry, count);
+
+    // the blade state dispatch, the draw lists of the grass slot follow each other in the state buffer by this frame's
+    // counts, the other slots start past its end and have none, see grass_blade_state.hlsl
+    uint state_first = GRASS_BLADE_STATE_CAPACITY;
+    if (slot_base == 0u)
+    {
+        state_first = 0u;
+        for (uint lod_before = 0; lod_before < lod; lod_before++)
+        {
+            state_first += min(grass_count[slot_base + lod_before], pass_uint(pass_grass_indirect_args::lod_caps + lod_before));
+        }
+    }
+    uint state_blades = min(count, GRASS_BLADE_STATE_CAPACITY - min(state_first, GRASS_BLADE_STATE_CAPACITY));
+    grass_prepare_args[entry] = uint4((state_blades * 2u + 63u) / 64u, 1u, 1u, state_first);
 }

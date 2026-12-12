@@ -381,6 +381,7 @@ namespace pass_grass_draw
     static const SHARED_UINT tracks_previous = 7;  // float4, same layout
     static const SHARED_UINT body            = 11; // float4, active, center xz, contact radius
     static const SHARED_UINT lod_distance    = 15; // float, metres, a mesh shader group past it builds the mid distance blade, 0 never does
+    static const SHARED_UINT blade_state     = 16; // bool, grass_blade_prepare.hlsl ran for this draw list, see grass_blade_state.hlsl
     static const SHARED_UINT blend_reach     = 17; // float, metres, detail past it sinks to its dirt line instead of blending with the ground, 0 blends all of it
 }
 
@@ -1350,6 +1351,7 @@ struct MeshletBounds
 #define MESH_SHADER_NUMTHREADS 32
 #define GRASS_MESH_MAX_VERTICES 64
 #define GRASS_MESH_MAX_TRIANGLES 64
+#define GRASS_BLADE_STATE_CAPACITY (1536 * 1024) // blades, 64 bytes each, 96 MiB, see grass_blade_state.hlsl
 
 // clustered lighting grid dimensions, 16x9 matches a 16:9 aspect ratio and 24 exponential z slices
 // keep these in sync with the cluster_z_scale, cluster_z_bias compute on the cpu
