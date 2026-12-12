@@ -120,6 +120,9 @@ namespace spartan
 
         // prefab scatter paths, the mesh its parts render and the id of the prototype that carries them
         unordered_map<string, pair<Mesh*, uint64_t>> prefab_meshes;
+        // Scatter keeps render parts only. Retain the authored trunk dimensions
+        // before removing the prefab's standalone physics node.
+        unordered_map<uint64_t, Vector3> trunk_capsules;
         unordered_map<string, shared_ptr<Material>> scatter_materials;
 
         shared_ptr<Mesh> build_grass_blade_mesh()
@@ -260,6 +263,8 @@ namespace spartan
                     Render* render = child->GetComponent<Render>();
                     if (!render || !render->GetMesh())
                     {
+                        if (Physics* body = child->GetComponent<Physics>(); body && body->GetBodyType() == BodyType::Capsule && child->GetObjectName() == "trunk_collider")
+                            trunk_capsules[prototype->GetObjectId()] = child->GetScaleLocal();
                         doomed.push_back(child);
                         continue;
                     }
@@ -849,6 +854,7 @@ namespace spartan
 
                 // One representative canopy per plant, never one per submesh.
                 Entity* acoustic_part = nullptr;
+                Entity* trunk_part = nullptr;
                 float acoustic_area = 0.0f;
                 bool representative_is_foliage = false;
                 for (Entity* part : parts)
@@ -958,13 +964,31 @@ namespace spartan
                         );
                     }
 
-                    // only the solid parts are collidable, twigs and leaves would just snag the player
-                    if ((layer.flags & TerrainScatterFlags_Collision) && !foliage)
+                    if (!(layer.flags & TerrainScatterFlags_Collision) || foliage)
+                        continue;
+                    if (layer.flags & TerrainScatterFlags_Canopy)
+                    {
+                        // Bark meshes include the branch network. Its convex hull
+                        // would fill the space between the trunk and the crown.
+                        const string& name = part->GetObjectName();
+                        if (!trunk_part || name == "bark" || name == "trunk")
+                            trunk_part = part;
+                    }
+                    else
                     {
                         Physics* physics = part->AddComponent<Physics>();
                         physics->SetUseConvexHull(true);
                         physics->SetBodyType(BodyType::Mesh);
                     }
+                }
+                if (trunk_part)
+                {
+                    const auto it = trunk_capsules.find(prototype ? prototype->GetObjectId() : 0);
+                    const float height = trunk_part->GetComponent<Render>()->GetGeometryBounds().GetSize().y;
+                    // Unauthored trees use the same slenderness estimate as the breakage model.
+                    const float radius = it != trunk_capsules.end() ? max(it->second.x, it->second.z) * .5f : max(height / 140.f, .03f);
+                    const float length = it != trunk_capsules.end() ? it->second.y : clamp(height * .5f, 1.f, 4.f);
+                    trunk_part->AddComponent<Physics>()->SetInstanceCapsule(radius, length);
                 }
                 if (acoustic_part)
                     acoustic_part->AddTag((layer.flags & TerrainScatterFlags_Canopy) ? "terrain_canopy" : "terrain_scrub");
@@ -1826,6 +1850,7 @@ namespace spartan
         // the caller is expected to disable it first so the renderer drops its references
         builtin_meshes.clear();
         prefab_meshes.clear();
+        trunk_capsules.clear();
         scatter_materials.clear();
         scatter_material_owners.clear();
         scatter_layer_materials.clear();

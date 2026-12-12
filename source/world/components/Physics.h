@@ -175,6 +175,10 @@ namespace spartan
         bool GetUseConvexHull() const { return m_use_convex_hull; }
         void SetUseConvexHull(bool enabled);
 
+        // Runtime scatter geometry. Each instance starts at the base of its vertical capsule.
+        void SetInstanceCapsule(float radius, float height);
+        float GetInstanceCapsuleRadius() const { return m_instance_capsule_radius; }
+
         // the render rewrote its instance list, the per instance actors are rebuilt on the next tick
         void OnInstancesChanged();
         // keeps one instance's actor out of the scene regardless of distance, a broken tree has no trunk to hit
@@ -331,6 +335,9 @@ namespace spartan
         mutable math::Vector3 m_pre_step_velocity = math::Vector3::Zero;
         BodyType m_body_type           = BodyType::Max;
         bool m_use_convex_hull         = false;
+        float m_instance_capsule_radius = 0;
+        float m_instance_capsule_height = 0;
+        bool StreamsGeometry() const { return m_body_type == BodyType::Mesh || (m_body_type == BodyType::Capsule && m_instance_capsule_radius > 0); }
         bool m_controller_was_playing  = false; // tracks the edit to play transition of the character controller
         // a character controller standing on cloth, the physics steps of a frame move a proxy of it, the next tick takes their result
         math::Vector3 m_cloth_proxy_velocity  = math::Vector3::Zero; // the proxy's velocity through this frame's steps

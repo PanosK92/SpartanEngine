@@ -541,7 +541,7 @@ namespace spartan
     {
         // Consume prewarmed meshes before gameplay. CreateBodies keeps distant
         // static actors out of the scene until collision streaming needs them.
-        if (!m_needs_creation || (!m_precooked_mesh && m_is_static && m_body_type == BodyType::Mesh &&
+        if (!m_needs_creation || (!m_precooked_mesh && m_is_static && StreamsGeometry() &&
             m_distance_streaming && outside_collision_prepare_range(GetEntity()))) return true;
         m_needs_creation = false;
         Create();
@@ -550,7 +550,7 @@ namespace spartan
 
     bool Physics::NeedsStreamingRetry() const
     {
-        return m_needs_activation_retry || (m_needs_creation && (m_body_type != BodyType::Mesh || !outside_collision_prepare_range(GetEntity())));
+        return m_needs_activation_retry || (m_needs_creation && (!StreamsGeometry() || !outside_collision_prepare_range(GetEntity())));
     }
 
     void Physics::PreTick()
@@ -578,7 +578,7 @@ namespace spartan
             // Match static collision streaming before cooking, not only after
             // allocating actors for the entire island. Prepare at the outer
             // radius so collision is ready before the 40 m activation boundary.
-            if (m_is_static && m_body_type == BodyType::Mesh && m_distance_streaming && outside_collision_prepare_range(GetEntity(), true))
+            if (m_is_static && StreamsGeometry() && m_distance_streaming && outside_collision_prepare_range(GetEntity(), true))
             {
                 CountWorldWork(WorldWork::physics_creation_far_skips);
                 return;
@@ -596,7 +596,7 @@ namespace spartan
             }
             const bool is_playing = Engine::IsFlagSet(EngineMode::Playing);
             bool allow_defer = !is_playing;
-            if (is_playing && m_is_static && m_body_type == BodyType::Mesh && m_distance_streaming && creation_time_ms >= 1.5f)
+            if (is_playing && m_is_static && StreamsGeometry() && m_distance_streaming && creation_time_ms >= 1.5f)
             {
                 Camera* camera = World::GetCamera();
                 Render* render = GetEntity()->GetComponent<Render>();
@@ -2036,7 +2036,7 @@ namespace spartan
         // Procedural roads and sidewalks set their type during the main-thread
         // world commit. Let PreTick prepare their collision near the camera,
         // instead of blocking the loading frame on every distant road.
-        if (m_is_static && m_body_type == BodyType::Mesh &&
+        if (m_is_static && StreamsGeometry() &&
             (ProgressTracker::IsLoading() || (m_distance_streaming && outside_collision_prepare_range(GetEntity()))))
         {
             Remove();
@@ -2046,6 +2046,16 @@ namespace spartan
             return;
         }
         Create();
+    }
+
+    void Physics::SetInstanceCapsule(float radius, float height)
+    {
+        m_instance_capsule_radius = radius;
+        m_instance_capsule_height = height;
+        if (m_body_type == BodyType::Capsule)
+            Rebuild();
+        else
+            SetBodyType(BodyType::Capsule);
     }
 
     void Physics::SetUseConvexHull(bool enabled)
@@ -3451,6 +3461,19 @@ namespace spartan
         return true;
     }
 
+    // Leave the actor at the instance root for streaming and origin shifts.
+    // Only the shape is raised to put the lower hemisphere at ground level.
+    static PxCapsuleGeometry instance_capsule(const Vector3& scale, float radius, float height)
+    {
+        const float r = clamp(radius * (fabsf(scale.x) + fabsf(scale.z)) * 0.5f, 0.01f, 1.0f);
+        return PxCapsuleGeometry(r, max(0.05f, height * fabsf(scale.y) * 0.5f));
+    }
+
+    static PxTransform capsule_pose(float center)
+    {
+        return PxTransform(PxVec3(0, center, 0), PxQuat(PxHalfPi, PxVec3(0, 0, 1)));
+    }
+
     void Physics::UpdateShapeGeometry()
     {
         Vector3 scale = GetEntity()->GetScale();
@@ -3492,6 +3515,17 @@ namespace spartan
                 }
                 case BodyType::Capsule:
                 {
+                    if (m_instance_capsule_radius > 0)
+                    {
+                        Render* render = GetEntity()->GetComponent<Render>();
+                        if (render && i < render->GetInstanceCount())
+                        {
+                            const auto geometry = instance_capsule(render->GetInstance(i, true).GetScale(), m_instance_capsule_radius, m_instance_capsule_height);
+                            shape->setGeometry(geometry);
+                            shape->setLocalPose(capsule_pose(geometry.halfHeight));
+                        }
+                        break;
+                    }
                     float radius      = max(scale.x, scale.z) * 0.5f;
                     float half_height = scale.y * 0.5f;
                     shape->setGeometry(PxCapsuleGeometry(radius, half_height));
@@ -3945,10 +3979,10 @@ namespace spartan
         const float wtz = world.m32;
         // Leave small batches eager, including single waterline obstacles
         // whose bounds are registered immediately after construction.
-        const bool lazy_mesh = defer_distant && stream_static && has_instancing && end >= 32 && m_body_type == BodyType::Mesh;
+        const bool lazy_instance = defer_distant && stream_static && has_instancing && end >= 32 && StreamsGeometry();
         for (uint32_t i = first; i < end; i++)
         {
-            if (lazy_mesh)
+            if (lazy_instance)
             {
                 const Vector3 point = render->GetInstancePosition(i, world);
                 if (Vector3::DistanceSquared(camera_position, point) > distance_deactivate_squared &&
@@ -4037,12 +4071,13 @@ namespace spartan
                 }
                 case BodyType::Capsule:
                 {
-                    Vector3 scale     = GetEntity()->GetScale();
-                    float radius      = max(scale.x, scale.z) * 0.5f;
-                    float half_height = scale.y * 0.5f;
-                    PxCapsuleGeometry geometry(radius, half_height);
+                    const bool rooted = m_instance_capsule_radius > 0 && has_instancing;
+                    const Vector3 scale = GetEntity()->GetScale();
+                    const auto geometry = rooted ? instance_capsule(inst_scale, m_instance_capsule_radius, m_instance_capsule_height)
+                                                 : PxCapsuleGeometry(max(scale.x, scale.z) * 0.5f, scale.y * 0.5f);
                     shape = physics->createShape(geometry, *material, true);
-                    shape->setLocalPose(PxTransform(PxVec3(0, 0, 0), PxQuat(PxHalfPi, PxVec3(0, 0, 1))));
+                    if (shape)
+                        shape->setLocalPose(capsule_pose(rooted ? geometry.halfHeight : 0.0f));
                     break;
                 }
                 case BodyType::Mesh:

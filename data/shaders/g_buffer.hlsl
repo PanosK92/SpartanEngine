@@ -1838,8 +1838,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float foam            = 0.0f;
         float resolved        = 1.0f;
         float wake_turbulence = 0.0f;
-        float ocean_footprint = max(length(dpdx_world), length(dpdy_world));
-        sample_ocean_surface(vertex.ocean_world_xz, position_world, distance, ocean_footprint, normal, foam, resolved, wake_turbulence);
+        sample_ocean_surface(vertex.ocean_world_xz, position_world, distance, normal, foam, resolved, wake_turbulence);
 
         // slopes the faded cascades no longer draw become microfacet width so far water reads as a glitter sheet, not a mirror
         // cox munk mean square slope for the wind, ggx alpha ~ sqrt(mss) and alpha = roughness^2
@@ -2131,7 +2130,10 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
         float variance  = SPECULAR_AA_SIGMA2 * (dot(dndu, dndu) + dot(dndv, dndv));
         float kernel    = min(2.0f * variance, SPECULAR_AA_KAPPA);
-        roughness       = fast_sqrt(saturate(roughness * roughness + kernel));
+        // FFT water already transfers unresolved slope variance to roughness.
+        // Counting the resolved slopes again blurs the middle distance.
+        if (!surface.is_water() || buffer_frame.ocean_enabled <= 0.5f)
+            roughness = fast_sqrt(saturate(roughness * roughness + kernel));
     }
 
     float hair_tangent_code = 0.0f;

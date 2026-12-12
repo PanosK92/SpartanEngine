@@ -41,7 +41,7 @@
   <Resource file="textures/ocean_reef_sand_packed_slot0.tex_packed.texture" />
   <Resource file="textures/ocean_steel_dark_packed_slot0.tex_packed.texture" />
  </OwnedResources>
- <Environment utc_days="9665.0699999928474" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="5" wind_y="0" wind_z="2.8" puddliness="0" rain="0" cloud_coverage="0.25" />
+ <Environment utc_days="9665.0699999928474" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.5" wind_y="0" wind_z="3.79999995" puddliness="0" rain="0" cloud_coverage="0.25" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -62,7 +62,7 @@
   <Entity name="ocean" id="4386971068186693131" active="true" position="4 0 74.5" rotation="0 0 0 1" scale="1 1 1">
    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="water_fft" material_path="" material_default="false" flags="0" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    <water>
-    <water biome="2" species_mask="31" population="0.850000024" wave_size="1" surf_size="0.300000012" clarity="0.850000024" sea_level="0" />
+    <water biome="2" species_mask="31" population="0.850000024" wave_size="1" surf_size="0.9" clarity="0.850000024" sea_level="0" />
    </water>
   </Entity>
   <Entity name="offshore_pier" id="9977188872145566803" active="true" position="0 0 -12" rotation="0 0 0 1" scale="1 1 1">

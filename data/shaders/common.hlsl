@@ -614,10 +614,37 @@ float ocean_foam_footprint(float view_distance, float3 water_position)
     return ocean_foam_footprint(view_distance) * rsqrt(max(cosine, 0.03f));
 }
 
+// The two travelling shoulders carry foam away from the hull. The lower
+// propeller wash holds mostly submerged bubbles, with islands of surface film.
+float ocean_wake_foam(float4 wake, float2 grid_xz, float footprint)
+{
+    float crest = smoothstep(0.18f, 0.66f, wake.x);
+    float film = saturate(1.8f * wake.y + 0.18f * wake.z);
+    float density = max(0.84f * crest, 0.68f * film);
+    if (density < 0.005f)
+        return 0.0f;
+
+    // Warp metre-scale eddies in the moving wave grid. Resolve their broken
+    // rims separately from the finer bubbles so gaps survive at boat scale.
+    float2 p = grid_xz;
+    p += 0.75f * float2(ocean_foam_band(p, 0.76f, footprint, 151),
+                        ocean_foam_band(p, 0.76f, footprint, 157));
+    p += 0.19f * float2(ocean_foam_band(p, 0.21f, footprint, 163),
+                        ocean_foam_band(p, 0.21f, footprint, 167));
+    float field = ocean_foam_band(p, 0.60f, footprint, 173)
+                + 0.60f * ocean_foam_band(p, 0.22f, footprint, 179)
+                + 0.48f * ocean_foam_band(p, 0.077f, footprint, 181);
+    float edge = field + 0.52f * density - 0.45f;
+    float patches = smoothstep(-0.10f, 0.12f, edge);
+    float lace = 1.0f - smoothstep(0.0f, 0.056f + footprint, abs(edge + 0.12f));
+    float coverage = max(patches, 0.46f * lace);
+    return density * lerp(coverage, 0.55f * density, smoothstep(0.07f, 0.48f, footprint));
+}
+
 // Residual whitewater survives in troughs; only production depends on compression.
 // The beach whitewater comes from the breaking surf and its swash, not from a band around the waterline.
 // churn is the unshaped coverage, where the water was broken up whether or not the lace left foam on this pixel
-float get_ocean_foam(float2 grid_xz, float3 water_position, float view_distance, out float wave_activity, out float churn)
+float get_ocean_foam(float2 grid_xz, float3 water_position, float view_distance, out float wave_activity, out float churn, out float wake)
 {
     float foam   = 0.0f;
     float depth = get_ocean_water_depth(grid_xz);
@@ -641,15 +668,15 @@ float get_ocean_foam(float2 grid_xz, float3 water_position, float view_distance,
     float4 wake_sample  = sample_ocean_wake(water_position.xz);
     float wake_coverage = saturate(wake_sample.y);
     float wake_bubbles  = saturate(wake_sample.z);
-    float wake          = shape_ocean_foam(wake_coverage, water_position.xz, footprint);
+    wake                = ocean_wake_foam(wake_sample, grid_xz, footprint);
     OceanShore shore    = ocean_shore_evaluate(grid_xz, ocean_shore_time(0.0f));
     churn = saturate(max(max(whitecap, max(wake_coverage, wake_bubbles)), shore.foam));
-    return saturate(max(max(shaped, wake), ocean_shore_foam_shape(shore, water_position.xz, footprint)));
+    return saturate(max(shaped, ocean_shore_foam_shape(shore, water_position.xz, footprint)));
 }
 
-// analytic fft slopes, each cascade fades once the pixel footprint (its long axis, which grows at grazing angles) exceeds its shortest waves
+// Analytic FFT slopes, filtered by projected pixel size across the water.
 // resolved is the share of the slope variance still carried by the normal, the rest belongs in roughness
-void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_distance, float pixel_footprint, out float3 normal, out float foam, out float resolved, out float wake_turbulence)
+void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_distance, out float3 normal, out float foam, out float resolved, out float wake_turbulence)
 {
     uint cascades     = buffer_frame.ocean_cascade_count;
     float2 slope      = 0.0f;
@@ -657,6 +684,11 @@ void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_dist
     foam              = 0.0f;
     resolved          = 0.0f;
     float weight_sum  = 0.0f;
+    float footprint = ocean_foam_footprint(view_distance, water_position);
+    // A grazing pixel is long in depth but still resolves waves across the
+    // view. Bias the area width toward the short axis for directional slopes.
+    // Keep the full area width for foam, shore geometry and the wake.
+    float slope_width = sqrt(footprint * ocean_foam_footprint(view_distance));
 
     [loop] for (uint c = 0; c < cascades; ++c)
     {
@@ -667,7 +699,7 @@ void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_dist
         float low = c == 0u ? 1.0f : 3.5f;
         float high = c + 1u == cascades ? 192.0f : 14.0f;
         float weight = log2(high / low);
-        float limit = L / max(2.0f * pixel_footprint, 1e-5f);
+        float limit = L / max(2.0f * slope_width, 1e-5f);
         float fraction = saturate(log2(max(limit / low, 1.0f)) / weight);
         float fade = sqrt(fraction) * smoothstep(0.0f, 0.25f, fraction);
         resolved += fade * fade * weight;
@@ -691,30 +723,29 @@ void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_dist
 
     float str       = buffer_frame.ocean_normal_strength;
     slope          *= str;
-    float footprint = ocean_foam_footprint(view_distance, water_position);
 
     // the surf is analytic, differentiate its displaced surface in the fft grid like the vertices do
     float time       = ocean_shore_time(0.0f);
-    OceanShore shore = ocean_shore_evaluate(grid_xz, time, pixel_footprint);
+    OceanShore shore = ocean_shore_evaluate(grid_xz, time, footprint);
     if (shore.height > 0.0f || shore.floor_y > -1000.0f)
     {
-        float eps  = clamp(pixel_footprint, 0.1f, 2.0f);
-        float3 p0  = ocean_shore_surface(grid_xz, time, pixel_footprint);
-        float3 px  = ocean_shore_surface(grid_xz + float2(eps, 0.0f), time, pixel_footprint);
-        float3 pz  = ocean_shore_surface(grid_xz + float2(0.0f, eps), time, pixel_footprint);
+        float eps  = clamp(footprint, 0.1f, 2.0f);
+        float3 p0  = ocean_shore_surface(grid_xz, time, footprint);
+        float3 px  = ocean_shore_surface(grid_xz + float2(eps, 0.0f), time, footprint);
+        float3 pz  = ocean_shore_surface(grid_xz + float2(0.0f, eps), time, footprint);
         float3 n   = cross(pz - p0, px - p0);
         slope     += -n.xz / max(n.y, 1e-4f);
     }
 
     // interactive wake slopes stay crisp close up and anti-alias smoothly into the distance (4 bilinear taps, 0 outside window)
     float2 wake_slope;
-    float4 wake_sample = sample_ocean_wake_surface(water_position.xz, pixel_footprint, wake_slope);
+    float4 wake_sample = sample_ocean_wake_surface(water_position.xz, footprint, wake_slope);
     wake_turbulence    = wake_sample.w;
-    slope             += wake_slope * (1.0f - smoothstep(2.0f, 7.0f, pixel_footprint));
+    slope             += wake_slope * (1.0f - smoothstep(2.0f, 7.0f, footprint));
     normal             = normalize(float3(-slope.x, 1.0f, -slope.y));
 
     foam = shape_ocean_foam(ocean_whitecap_coverage(foam, water_position.xz), grid_xz, footprint);
-    foam = max(foam, shape_ocean_foam(wake_sample.y, water_position.xz, footprint));
+    foam = max(foam, ocean_wake_foam(wake_sample, grid_xz, footprint));
     foam = saturate(max(foam, ocean_shore_foam_shape(shore, water_position.xz, footprint)));
 }
 

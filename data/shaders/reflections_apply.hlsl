@@ -659,7 +659,18 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     float3 F0_brdf       = (surface.is_water() || surface.is_glass()) ? F0_dielectric : F0_opaque;
 
     float3 reflectance = (F0_brdf * brdf.x + brdf.y) * compute_multiscatter_energy_split_sum(F0_brdf, brdf);
-    if (surface.is_water()) reflectance = saturate(reflectance);
+    if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
+    {
+        // The split-sum fit clamps to a constant at grazing angles. Once
+        // unresolved ripples widen the lobe this can erase whole wave faces.
+        // Broaden the Fresnel angle by the GGX slope width instead, keeping
+        // the normal-incidence limit and a continuous response at the horizon.
+        float alpha = surface.roughness_alpha;
+        float cosine = sqrt(lerp(n_dot_v * n_dot_v, 1.0f, alpha * alpha));
+        reflectance = lerp(F0_dielectric, 1.0f, pow(1.0f - cosine, 5.0f));
+    }
+    else if (surface.is_water())
+        reflectance = saturate(reflectance);
     float3 specular_reflection = reflection * reflectance;
     if (surface.is_foliage())
     {

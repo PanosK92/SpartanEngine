@@ -465,7 +465,10 @@ namespace spartan::breakable_trees
         if (!measured)
             return;
 
-        const float mesh_radius = trunk ? measure_trunk_radius(trunk) : 0.0f;
+        // The same cross-section must decide contact and whether the tree yields.
+        Physics* collider = trunk ? trunk->GetEntity()->GetComponent<Physics>() : nullptr;
+        const float mesh_radius = collider && collider->GetInstanceCapsuleRadius() > 0
+            ? collider->GetInstanceCapsuleRadius() : (trunk ? measure_trunk_radius(trunk) : 0.0f);
         for (uint32_t i = 0; i < count; ++i)
         {
             Tree& tree = trees[i];

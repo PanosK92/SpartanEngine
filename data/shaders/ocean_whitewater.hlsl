@@ -124,12 +124,18 @@ void ocean_whitewater(Surface surface, out float foam, out float foam_churn)
         float2 grid_xz = get_ocean_grid_xz(surface.position.xz);
         float view_distance = length(surface.position - get_camera_position());
         float wave_activity;
-        foam = get_ocean_foam(grid_xz, surface.position, view_distance, wave_activity, foam_churn);
+        float wake;
+        foam = get_ocean_foam(grid_xz, surface.position, view_distance, wave_activity, foam_churn, wake);
         float contact = ocean_contact_foam(surface.position, ocean_foam_footprint(view_distance, surface.position), wave_activity);
         foam = max(foam, contact);
         float footprint = ocean_foam_footprint(view_distance);
-        if (foam > 0.0f && footprint < 0.21f)
-            foam = saturate(foam * ocean_spume(surface.position, footprint));
+        if (max(foam, wake) > 0.0f && footprint < 0.21f)
+        {
+            float spume = ocean_spume(surface.position, footprint);
+            foam = saturate(foam * spume);
+            wake *= lerp(1.0f, spume, 0.36f);
+        }
+        foam = max(foam, wake);
         foam_churn = max(foam_churn, contact);
     }
 }
