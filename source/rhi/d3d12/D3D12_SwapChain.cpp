@@ -300,12 +300,6 @@ namespace spartan
         m_present_mode = present_mode;
         m_rhi_rt.resize(m_buffer_count, nullptr);
         m_rhi_rtv.resize(m_buffer_count, nullptr);
-        m_image_acquired_semaphore.resize(
-            acquire_semaphore_count
-        );
-        m_rendering_complete_semaphore.resize(
-            m_buffer_count
-        );
 
         Create();
 
@@ -454,12 +448,6 @@ namespace spartan
             m_rhi_rt[i] = backbuffer;
         }
 
-        // fences so the present queue can wait for graphics to finish writing the backbuffer
-        for (uint32_t i = 0; i < m_buffer_count; i++)
-        {
-            m_rendering_complete_semaphore[i] = make_shared<RHI_SyncPrimitive>(RHI_SyncPrimitive_Type::Semaphore, ("swapchain_present_" + to_string(i)).c_str());
-        }
-
         // get the first backbuffer index
         m_image_index    = static_cast<IDXGISwapChain3*>(m_rhi_swapchain)->GetCurrentBackBufferIndex();
         m_image_acquired = true;
@@ -606,10 +594,6 @@ namespace spartan
             SP_LOG_ERROR("Can't present, the swapchain has not been initialized");
             return;
         }
-
-        // must be the queue the swapchain was created with, see the creation site
-        // the wait is already satisfied since the same queue signalled it, it keeps the vulkan shaped contract explicit
-        RHI_Device::GetQueue(RHI_Queue_Type::Graphics)->Present(m_rhi_swapchain, m_image_index, GetRenderingCompleteSemaphore());
 
         // present parameters, tearing can bypass dwm hdr composition so keep it off for hdr
         const bool hdr             = m_format == format_hdr;
@@ -798,7 +782,9 @@ namespace spartan
 
     RHI_SyncPrimitive* RHI_SwapChain::GetRenderingCompleteSemaphore() const
     {
-        return m_image_acquired ? m_rendering_complete_semaphore[m_image_index].get() : nullptr;
+        // DXGI presents on the same graphics queue as the final submission.
+        // Queue ordering already covers the back buffer write.
+        return nullptr;
     }
 
     // helper function to get rtv handle for a swapchain image (used by command list)

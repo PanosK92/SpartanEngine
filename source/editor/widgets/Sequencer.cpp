@@ -40,7 +40,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "file_system/FileSystem.h"
 #include "resource/ResourceCache.h"
 #include "scripting/ScriptingHooks.h"
-#include "commands/console/ConsoleCommands.h"
 SP_WARNINGS_OFF
 #include "io/pugixml.hpp"
 SP_WARNINGS_ON
@@ -778,6 +777,7 @@ Sequencer::Sequencer(Editor* editor) : Widget(editor)
 
 Sequencer::~Sequencer()
 {
+    Renderer::SetForceFullRateReflections(false);
     scripting::get_sequencer_hooks() = scripting::SequencerHooks();
     SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldLoaded, m_world_loaded_handle);
     SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldTicked, m_world_ticked_handle);
@@ -1710,20 +1710,7 @@ void Sequencer::OnWorldTicked()
     TickScrubCapture();
 
     // the denoiser fills checkerboard holes by smearing, which lifts a tire's wet reflection off its contact patch
-    const bool filming = m_playing || m_render_status.active;
-    if (filming != m_filming)
-    {
-        m_filming = filming;
-        if (filming)
-        {
-            m_checkerboard_restore = ConsoleRegistry::Get().GetValueAsString("r.ray_traced_reflections_checkerboard").value_or("1");
-            ConsoleRegistry::Get().SetValueFromString("r.ray_traced_reflections_checkerboard", "0");
-        }
-        else
-        {
-            ConsoleRegistry::Get().SetValueFromString("r.ray_traced_reflections_checkerboard", m_checkerboard_restore);
-        }
-    }
+    Renderer::SetForceFullRateReflections(m_playing || m_render_status.active);
 
     // playback that ran off the end hands the cars back
     if (!m_playing && !m_render_status.active && any_of(m_drive_runtime.begin(), m_drive_runtime.end(), [](const DriveRuntime& r) { return r.staged; }))

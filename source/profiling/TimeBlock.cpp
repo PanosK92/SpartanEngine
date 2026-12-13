@@ -19,7 +19,7 @@ using namespace std;
 
 namespace spartan
 {
-    uint32_t TimeBlock::m_max_tree_depth = 0;
+    atomic<uint32_t> TimeBlock::m_max_tree_depth = 0;
 
     TimeBlock::~TimeBlock()
     {
@@ -54,12 +54,13 @@ namespace spartan
             parent_id != 0 ?
                 parent_tree_depth + 1 :
                 0;
-        m_max_tree_depth        = max(m_max_tree_depth, m_tree_depth);
+        uint32_t depth = GetTreeDepthMax();
+        while (depth < m_tree_depth && !m_max_tree_depth.compare_exchange_weak(depth, m_tree_depth, memory_order_relaxed)) {}
 
         // record cpu time for timeline position
         m_start    = RHI_Device::GetCpuTimestampMs();
-        m_start_ms = Profiler::GetCpuOffsetMs(m_start);
         m_frame_start_ms = Profiler::GetFrameStartMs();
+        m_start_ms = static_cast<float>(m_start - m_frame_start_ms);
 
         if (type == TimeBlockType::Gpu)
         {
@@ -94,6 +95,15 @@ namespace spartan
         }
 
         m_is_complete = true;
+    }
+
+    void TimeBlock::RebaseCpu(double frame_start_ms)
+    {
+        // A worker may begin just before the main thread enters the next frame.
+        // Keep that small negative offset so parent and child intervals line up.
+        m_frame_start_ms = frame_start_ms;
+        m_start_ms = static_cast<float>(m_start - frame_start_ms);
+        m_end_ms   = static_cast<float>(m_end - frame_start_ms);
     }
 
     bool TimeBlock::TryResolveGpu()

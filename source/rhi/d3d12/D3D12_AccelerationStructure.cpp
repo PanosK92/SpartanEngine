@@ -688,7 +688,8 @@ namespace spartan
                     return w.worker_count > 0;
                 }
 
-                w.list_type    = (type == RHI_Queue_Type::Graphics) ? D3D12_COMMAND_LIST_TYPE_DIRECT : D3D12_COMMAND_LIST_TYPE_COMPUTE;
+                // With async compute disabled, the logical compute queue is a direct queue too.
+                w.list_type    = (type == RHI_Queue_Type::Graphics) ? D3D12_COMMAND_LIST_TYPE_DIRECT : d3d12_caps::GetComputeQueueListType();
                 w.worker_count = clamp(ThreadPool::GetThreadCount(), 2u, max_workers);
 
                 if (FAILED(RHI_Context::device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&w.fence))))

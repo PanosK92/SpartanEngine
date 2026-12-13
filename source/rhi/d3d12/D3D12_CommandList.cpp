@@ -1355,18 +1355,13 @@ namespace spartan
         )), "Failed to create command list");
         m_rhi_resource = cmd_list;
 
-        ID3D12Fence* fence = nullptr;
-        SP_ASSERT_MSG(d3d12_utility::error::check(RHI_Context::device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))),
-            "Failed to create fence for command list");
-        m_rhi_fence = fence;
-
-        m_rhi_fence_value = 0;
         m_rhi_fence_event = CreateEvent(nullptr, FALSE, FALSE, nullptr);
         SP_ASSERT_MSG(m_rhi_fence_event != nullptr, "Failed to create fence event");
 
         m_state = RHI_CommandListState::Idle;
 
         m_rendering_complete_semaphore_timeline = make_shared<RHI_SyncPrimitive>(RHI_SyncPrimitive_Type::SemaphoreTimeline, (string(name) + "_timeline").c_str());
+        SP_ASSERT_MSG(m_rendering_complete_semaphore_timeline->GetRhiResource(), "Failed to create command list timeline");
 
         // create timestamp query heap and matching readback buffer, queries side-table holds them
         queries::initialize(this, queue->GetType());
@@ -1398,12 +1393,6 @@ namespace spartan
         {
             CloseHandle(static_cast<HANDLE>(m_rhi_fence_event));
             m_rhi_fence_event = nullptr;
-        }
-
-        if (m_rhi_fence)
-        {
-            static_cast<ID3D12Fence*>(m_rhi_fence)->Release();
-            m_rhi_fence = nullptr;
         }
 
         if (m_rhi_resource)
@@ -1440,13 +1429,6 @@ namespace spartan
         ResetTrackedResources();
         cmd_state::get(this).is_compute_queue = cmd_list->GetType() == D3D12_COMMAND_LIST_TYPE_COMPUTE;
 
-        // pull fresh query results from the previous submission before resetting the index
-        // d3d12 query data lives in a readback buffer that's safe to read once the cmd list fence has signaled
-        if (m_timestamp_index > 0)
-        {
-            queries::CmdListQueries& q = queries::get(this);
-            queries::readback_data(q.readback_timestamp, m_timestamp_data.data(), std::min<uint32_t>(m_timestamp_index, m_max_timestamps));
-        }
         // reset per-frame counters, queries::resolve at submit time uses the previous values to size the resolve
         {
             queries::CmdListQueries& q = queries::get(this);
@@ -1495,12 +1477,9 @@ namespace spartan
 
         SP_ASSERT_MSG(d3d12_utility::error::check(cmd_list->Close()), "Failed to close command list");
 
-        ID3D12CommandQueue* queue = static_cast<ID3D12CommandQueue*>(RHI_Device::GetQueueRhiResource(m_queue->GetType()));
         m_last_timeline_signal_value = m_queue->Submit(cmd_list, 0, semaphore_wait, semaphore_signal, m_rendering_complete_semaphore_timeline.get(), semaphore_timeline_wait, timeline_wait_value, &m_submission_order);
+        SP_ASSERT(m_last_timeline_signal_value != 0);
         CommitTrackedResources();
-
-        m_rhi_fence_value++;
-        queue->Signal(static_cast<ID3D12Fence*>(m_rhi_fence), m_rhi_fence_value);
 
         if (semaphore_wait)
         {
@@ -1527,12 +1506,13 @@ namespace spartan
             return;
         }
 
-        ID3D12Fence* fence = static_cast<ID3D12Fence*>(m_rhi_fence);
+        // Submit already signals the list's timeline after execution, under the queue lock.
+        ID3D12Fence* fence = static_cast<ID3D12Fence*>(m_rendering_complete_semaphore_timeline->GetRhiResource());
         HANDLE fence_event = static_cast<HANDLE>(m_rhi_fence_event);
 
-        if (fence->GetCompletedValue() < m_rhi_fence_value)
+        if (fence->GetCompletedValue() < m_last_timeline_signal_value)
         {
-            fence->SetEventOnCompletion(m_rhi_fence_value, fence_event);
+            SP_ASSERT_MSG(d3d12_utility::error::check(fence->SetEventOnCompletion(m_last_timeline_signal_value, fence_event)), "Failed to register command list completion");
             WaitForSingleObject(fence_event, INFINITE);
         }
 
@@ -1546,11 +1526,7 @@ namespace spartan
             return m_state == RHI_CommandListState::Idle;
         }
 
-        ID3D12Fence* fence =
-            static_cast<ID3D12Fence*>(m_rhi_fence);
-        return
-            fence->GetCompletedValue() >=
-            m_rhi_fence_value;
+        return m_rendering_complete_semaphore_timeline->IsSignaled(m_last_timeline_signal_value);
     }
 
     void RHI_CommandList::set_pipeline_state(RHI_PipelineState& pso)

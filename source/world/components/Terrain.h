@@ -23,6 +23,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <vector>
 #include "../../rhi/RHI_Definitions.h"
 #include "../../math/Matrix.h"
+#include "../../math/BoundingBox.h"
 #include "../../rendering/Instance.h"
 #include "../../math/Quaternion.h"
 #include "../../math/Ray.h"
@@ -392,6 +393,7 @@ namespace spartan
         // trace the flow map into spline ribbons that use the ocean water material
         void PrepareFlowRivers();
         void SpawnFlowRivers();
+        std::span<const math::BoundingBox> GetRiverBounds(uint64_t entity_id) const;
 
         // find the first terrain with a heightfield in the loaded world
         static Terrain* FindActive();
@@ -756,6 +758,7 @@ namespace spartan
         // what the erosion simulation moved, only populated on a from-scratch generate
         TerrainErosionMaps m_erosion_maps;
         std::vector<TerrainFlowPath> m_rivers;
+        std::unordered_map<uint64_t, std::vector<math::BoundingBox>> m_river_bounds;
         std::vector<math::Vector3> m_tile_offsets;
         std::vector<math::Vector3> m_positions;
         // unpadded heightfield, procedural ground plus the sculpt layer, live pads restore from this

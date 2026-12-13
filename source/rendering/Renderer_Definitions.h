@@ -81,6 +81,7 @@ namespace spartan
     const uint32_t restir_pairing_sizes[3]         = { 254, 230, 210 };
     const uint32_t restir_pairing_element_count    = 254 * 254 + 230 * 230 + 210 * 210;
     const uint32_t renderer_max_decals = 8192; // shared by all receivers in one view, ring-buffered per frame
+    const uint32_t renderer_max_water_visibility_boxes = 256;
     const uint32_t renderer_draw_data_buffer_count = 4;       // matches command list pool size, avoids cpu-gpu memcpy races
     // the primary view and one secondary view render in the same frame, each owns a ring of frame slots
     const uint32_t renderer_view_count             = 2;
@@ -693,7 +694,6 @@ namespace spartan
         rt_gi_raw,
         rt_gi_history_0,
         rt_gi_history_1,
-        rt_gi_prev_frame_lit,
 
         // restir path tracing output
         restir_output,

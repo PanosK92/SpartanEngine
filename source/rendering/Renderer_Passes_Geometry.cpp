@@ -1383,11 +1383,11 @@ namespace spartan
         Pass_Downscale(tex_hiz, Renderer_DownsampleFilter::Min);
     }
 
-    void Renderer::Pass_Water_Visibility()
+    bool Renderer::Pass_Water_Visibility()
     {
-        if (!m_water_present || !m_pass_state.ocean || IsSecondaryViewActive() || IsStereoView())
+        if (!m_water_present || !m_pass_state.ocean || !m_pass_state.hiz_history_valid || IsSecondaryViewActive() || IsStereoView())
         {
-            return;
+            return false;
         }
 
         RHI_Shader* shader = GetShader(Renderer_Shader::water_visibility_c);
@@ -1398,7 +1398,7 @@ namespace spartan
         RHI_Buffer* buf_readback = GetBuffer(static_cast<Renderer_Buffer>(static_cast<uint32_t>(Renderer_Buffer::WaterVisibilityReadback0) + slot));
         if (!shader || !shader->IsCompiled() || !tex_hiz || !buf_vis || !buf_boxes || !buf_readback || tex_hiz->GetMipCount() == 0)
         {
-            return;
+            return false;
         }
 
         const uint32_t max_hiz_mip = tex_hiz->GetMipCount() - 1u;
@@ -1406,6 +1406,8 @@ namespace spartan
         const uint32_t mip_width   = max(1u, tex_hiz->GetWidth() >> mip_level);
         const uint32_t mip_height  = max(1u, tex_hiz->GetHeight() >> mip_level);
         const uint32_t box_count   = static_cast<uint32_t>(m_water_visibility_boxes.size() / 2);
+        if (box_count > mip_width * mip_height)
+            return false;
 
         const uint32_t zero = 0u;
         RHI_CommandList::UpdateBuffer(buf_vis, 0, sizeof(uint32_t), &zero, false);
@@ -1429,6 +1431,7 @@ namespace spartan
 
         RHI_CommandList::PrepareBufferForReadback(buf_vis);
         RHI_CommandList::CopyBuffer(buf_vis, buf_readback, sizeof(uint32_t));
+        return true;
     }
 
     void Renderer::Pass_TessellatedCull(bool late)

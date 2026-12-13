@@ -280,6 +280,18 @@ namespace spartan
         }
     }
 
+    // Uploads execute on graphics. Only other queues need to consult the
+    // shared upload tracker, and only while the upload is still in flight.
+    static void wait_for_pending_upload(ID3D12CommandQueue* queue, RHI_Queue_Type type)
+    {
+        if (type == RHI_Queue_Type::Graphics)
+            return;
+
+        const RHI_Work upload = RHI_CommandList::GetPendingUpload();
+        if (upload.timeline && !upload.timeline->IsSignaled(upload.value))
+            queue->Wait(static_cast<ID3D12Fence*>(upload.timeline->GetRhiResource()), upload.value);
+    }
+
     uint64_t RHI_Queue::Submit(
         void* cmd_buffer, const uint32_t wait_flags,
         RHI_SyncPrimitive* semaphore_wait, RHI_SyncPrimitive* semaphore_signal, RHI_SyncPrimitive* semaphore_timeline_signal,
@@ -309,11 +321,7 @@ namespace spartan
             d3d12_queue->Wait(static_cast<ID3D12Fence*>(semaphore_timeline_wait->GetRhiResource()), timeline_wait_value);
         }
 
-        // Asynchronous uploads publish on graphics. Other queues depend on their
-        // completion on the GPU, never by blocking the submitting CPU thread.
-        const RHI_Work upload = RHI_CommandList::GetPendingUpload();
-        if (m_type != RHI_Queue_Type::Graphics && upload.timeline)
-            d3d12_queue->Wait(static_cast<ID3D12Fence*>(upload.timeline->GetRhiResource()), upload.value);
+        wait_for_pending_upload(d3d12_queue, m_type);
 
         ID3D12CommandList* cmd_lists[] = { d3d12_cmd_list };
         d3d12_queue->ExecuteCommandLists(1, cmd_lists);
@@ -322,12 +330,12 @@ namespace spartan
         if (semaphore_signal && semaphore_signal->GetRhiResource())
         {
             uint64_t next_value = semaphore_signal->GetNextSignalValue();
-            d3d12_queue->Signal(static_cast<ID3D12Fence*>(semaphore_signal->GetRhiResource()), next_value);
+            SP_ASSERT(d3d12_utility::error::check(d3d12_queue->Signal(static_cast<ID3D12Fence*>(semaphore_signal->GetRhiResource()), next_value)));
         }
         if (semaphore_timeline_signal && semaphore_timeline_signal->GetRhiResource())
         {
             timeline_signal_value = semaphore_timeline_signal->GetValue();
-            d3d12_queue->Signal(static_cast<ID3D12Fence*>(semaphore_timeline_signal->GetRhiResource()), timeline_signal_value);
+            SP_ASSERT(d3d12_utility::error::check(d3d12_queue->Signal(static_cast<ID3D12Fence*>(semaphore_timeline_signal->GetRhiResource()), timeline_signal_value)));
         }
 
         if (submission_order) *submission_order = ++m_submission_order;
@@ -381,11 +389,7 @@ namespace spartan
                 d3d12_queue->Wait(static_cast<ID3D12Fence*>(wait_timeline->GetRhiResource()), wait_value);
             }
 
-            const RHI_Work upload = RHI_CommandList::GetPendingUpload();
-            if (queue->GetType() != RHI_Queue_Type::Graphics && upload.timeline)
-            {
-                d3d12_queue->Wait(static_cast<ID3D12Fence*>(upload.timeline->GetRhiResource()), upload.value);
-            }
+            wait_for_pending_upload(d3d12_queue, queue->GetType());
 
             d3d12_queue->ExecuteCommandLists(count, cmd_lists);
 

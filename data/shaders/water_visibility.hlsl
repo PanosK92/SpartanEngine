@@ -62,15 +62,16 @@ bool aabb_hiz_visible(float3 bmin, float3 bmax, float3 cam_pos, float2 active_re
     float2 ruv_max  = screen_uv_to_render_uv(uv_max);
     int2   t0       = clamp(int2(floor(ruv_min * float2(mip_dims))), int2(0, 0), int2(mip_dims) - 1);
     int2   t1       = clamp(int2(floor(ruv_max * float2(mip_dims))), int2(0, 0), int2(mip_dims) - 1);
-    int2   span     = max(t1 - t0 + 1, int2(1, 1));
-    int2   step_t   = max((span + 15) / 16, int2(1, 1));
 
-    for (int ty = t0.y; ty <= t1.y; ty += step_t.y)
+    // A skipped tile can be the only gap revealing a narrow stretch of river.
+    for (int ty = t0.y; ty <= t1.y; ty++)
     {
-        for (int tx = t0.x; tx <= t1.x; tx += step_t.x)
+        for (int tx = t0.x; tx <= t1.x; tx++)
         {
             float d = tex.Load(int3(tx, ty, mip)).r;
-            if (max_z >= (d - 1e-4f))
+            // A fixed reverse-Z bias makes distant rivers visible through
+            // terrain. Scale the tolerance with depth instead.
+            if (max_z >= d * 0.999f)
             {
                 return true;
             }
@@ -81,7 +82,7 @@ bool aabb_hiz_visible(float3 bmin, float3 bmax, float3 cam_pos, float2 active_re
 
 // Unified conservative Hi-Z visibility test for ocean + frustum-visible non-ocean water (rivers, pools, fountains).
 // Ocean uses a two-stage mip-3 -> mip-0 exact pixel check (zero horizon/hill/DRS false positives);
-// non-ocean water AABBs use a conservative 4-tap Hi-Z box test.
+// non-ocean water AABBs test every tile in their projected bounds.
 [numthreads(8, 8, 1)]
 void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
@@ -167,12 +168,10 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
                     {
                         int2 p_min  = int2(px_min_f);
                         int2 p_max  = max(p_min, int2(clamped_max_f) - 1);
-                        int2 span   = max(p_max - p_min, int2(1, 1));
-                        int2 step_p = max(span / 4, int2(1, 1));
 
-                        for (int py = p_min.y; py <= p_max.y && !visible; py += step_p.y)
+                        for (int py = p_min.y; py <= p_max.y && !visible; py++)
                         {
-                            for (int px = p_min.x; px <= p_max.x; px += step_p.x)
+                            for (int px = p_min.x; px <= p_max.x; px++)
                             {
                                 float  d  = tex.Load(int3(px, py, 0)).r;
                                 float2 uv = (float2(px, py) + 0.5f) * inv_active;

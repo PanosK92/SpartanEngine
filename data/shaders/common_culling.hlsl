@@ -54,7 +54,7 @@ bool sphere_in_side_planes(float3 center, float radius, float4 plane_l, float4 p
 // Expand in base-level pixels before selecting a mip. Two levels finer than
 // a four-tap test keeps small depth gaps outside the box from exposing whole
 // trees. A span of four texels can touch five cells, including both endpoints.
-float hiz_min_depth_over_box(Texture2D hiz_tex, float2 min_uv, float2 max_uv, float max_mip_level)
+bool hiz_box_visible(Texture2D hiz_tex, float2 min_uv, float2 max_uv, float max_mip_level, float closest_z, float depth_bias)
 {
     uint width, height;
     hiz_tex.GetDimensions(width, height);
@@ -69,7 +69,27 @@ float hiz_min_depth_over_box(Texture2D hiz_tex, float2 min_uv, float2 max_uv, fl
     uint2 hi = min((uint2)(max_uv * mip_size), mip_size - 1u);
     // If precision or a truncated mip chain exceeds that bound, keep the object.
     if (any(hi - lo > 4u))
-        return 0.0f;
+        return closest_z >= 0.0f - depth_bias;
+
+    // Five adjacent texels touch at most two parents per axis two levels up.
+    // Odd-size min reductions include the leftover edge in the last parent.
+    // A fully occluded parent rectangle proves the finer test will also reject.
+    if (mip + 2u <= (uint)max_mip_level)
+    {
+        uint parent_mip = mip + 2u;
+        uint2 parent_max = max(mip_size >> 2u, 1u) - 1u;
+        uint2 a = min(lo >> 2u, parent_max);
+        uint2 b = min(hi >> 2u, parent_max);
+        float d0 = hiz_tex.Load(int3(a, parent_mip)).r;
+        float d1 = hiz_tex.Load(int3(b.x, a.y, parent_mip)).r;
+        float d2 = hiz_tex.Load(int3(a.x, b.y, parent_mip)).r;
+        float d3 = hiz_tex.Load(int3(b, parent_mip)).r;
+        float parent_min = min(min(d0, d1), min(d2, d3));
+        [branch]
+        if (closest_z < parent_min - depth_bias)
+            return false;
+    }
+
     float result = 1.0f;
     [unroll]
     for (uint y = 0; y < 5; y++)
@@ -78,7 +98,7 @@ float hiz_min_depth_over_box(Texture2D hiz_tex, float2 min_uv, float2 max_uv, fl
         for (uint x = 0; x < 5; x++)
             result = min(result, hiz_tex.Load(int3(min(lo + uint2(x, y), hi), mip)).r);
     }
-    return result;
+    return closest_z >= result - depth_bias;
 }
 
 // projection status for a world space sphere against the current view projection
@@ -189,12 +209,11 @@ bool sphere_hiz_visible_vp(Texture2D hiz_tex, matrix vp, float3 center_world, fl
     float2 min_uv = min(uv_a, uv_b);
     float2 max_uv = max(uv_a, uv_b);
 
-    float furthest_z = hiz_min_depth_over_box(hiz_tex, min_uv, max_uv, max_mip_level);
     // Reverse-Z shrinks with distance: a fixed 0.01 bias made occluders beyond
     // about 10 m ineffective with the default 0.1 m near plane. Retain a small
     // relative/absolute precision margin and keep equal-depth surfaces.
     float depth_bias = max(bias_floor, abs(closest_box_z) * 1e-4f);
-    return closest_box_z >= furthest_z - depth_bias;
+    return hiz_box_visible(hiz_tex, min_uv, max_uv, max_mip_level, closest_box_z, depth_bias);
 }
 
 // against a pyramid built this frame

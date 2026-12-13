@@ -287,7 +287,7 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
 // inline closest hit for compute passes, cutouts count as solid like every other secondary ray here
 RaySurface ray_surface_trace(RayDesc ray, float2 cone)
 {
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+    RayQuery<RT_TRIANGLE_FLAGS | RAY_FLAG_FORCE_OPAQUE> query;
     query.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFF, ray);
     while (query.Proceed())
     {

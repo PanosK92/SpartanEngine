@@ -44,6 +44,8 @@ namespace spartan
         TConsoleVar<bool> cvar_ray_traced_reflections_checkerboard("r.ray_traced_reflections_checkerboard", true,
             "Trace and shade half the reflection pixels in a checkerboard, nrd reconstructs the rest");
 
+        atomic<bool> force_full_rate_reflections{false};
+
         const Renderer_BindingsUav restir_reservoir_uav[] =
         {
             Renderer_BindingsUav::reservoir0,
@@ -59,6 +61,11 @@ namespace spartan
             Renderer_BindingsSrv::reservoir_prev2,
             Renderer_BindingsSrv::reservoir_prev3
         };
+    }
+
+    void Renderer::SetForceFullRateReflections(bool enabled)
+    {
+        force_full_rate_reflections.store(enabled, memory_order_relaxed);
     }
 
     // The estimator already includes the primary BSDF and returns radiance.
@@ -118,7 +125,7 @@ namespace spartan
                 }
             }
             pass.Set(pass_reflections_apply::ray_traced_refraction, ray_traced_refraction);
-            pass.Set(pass_reflections_apply::light_count, m_count_active_lights);
+            pass.Set(pass_reflections_apply::light_count, m_count_shading_lights);
             pass.Dispatch(tex_frame, GetResolutionScale());
         }
         RHI_CommandList::EndMarker();
@@ -196,6 +203,7 @@ namespace spartan
         const bool is_half_res    = tex_reflections_position->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
         m_pass_state.reflections_checkerboard =
             !is_half_res &&
+            !force_full_rate_reflections.load(memory_order_relaxed) &&
             cvar_ray_traced_reflections_checkerboard.GetValueAs<bool>() &&
             shader_pack && shader_pack->IsCompiled() &&
             shader_unpack && shader_unpack->IsCompiled() &&
@@ -359,12 +367,12 @@ namespace spartan
         }
     }
 
-    void Renderer::Pass_RayTracedShadows()
+    bool Renderer::Pass_RayTracedShadows()
     {
         const uint32_t min_rt_dimension = 64;
         if (Window::IsMinimized())
         {
-            return;
+            return false;
         }
 
         // a secondary view is not in the tlas so it has nothing to trace against, it falls back
@@ -372,7 +380,7 @@ namespace spartan
         // history intact
         if (IsSecondaryViewActive())
         {
-            return;
+            return false;
         }
 
         RHI_Texture* tex_shadows       = GetRenderTarget(Renderer_RenderTarget::ray_traced_shadows);
@@ -380,7 +388,7 @@ namespace spartan
 
         if (!tex_shadows || tex_shadows->GetWidth() < min_rt_dimension || tex_shadows->GetHeight() < min_rt_dimension)
         {
-            return;
+            return false;
         }
 
         // the mask is traced from the left eye only, in stereo the light pass traces each eye inline instead
@@ -388,7 +396,7 @@ namespace spartan
         {
             RHI_CommandList::ClearTexture(tex_shadows, Color::standard_white);
             m_pass_state.cleared_rt_shadows = false;
-            return;
+            return false;
         }
 
         if (!cvar_ray_traced_shadows.GetValueAs<bool>())
@@ -398,19 +406,19 @@ namespace spartan
                 RHI_CommandList::ClearTexture(tex_shadows, Color::standard_white);
                 m_pass_state.cleared_rt_shadows = true;
             }
-            return;
+            return false;
         }
         m_pass_state.cleared_rt_shadows = false;
         
         if (!RHI_Device::Caps().ray_tracing)
         {
-            return;
+            return false;
         }
             
         RHI_AccelerationStructure* tlas = GetTopLevelAccelerationStructure();
         if (!tlas || m_pass_state.skip_rt_trace)
         {
-            return;
+            return false;
         }
         
         RHI_Shader* shader_rgen = GetShader(Renderer_Shader::shadows_ray_generation_r);
@@ -418,11 +426,11 @@ namespace spartan
         RHI_Shader* shader_hit  = GetShader(Renderer_Shader::shadows_ray_hit_r);
         if (!shader_rgen || !shader_miss || !shader_hit)
         {
-            return;
+            return false;
         }
         if (!shader_rgen->IsCompiled() || !shader_miss->IsCompiled() || !shader_hit->IsCompiled())
         {
-            return;
+            return false;
         }
 
         // Keep the last resolved mask available for reprojection while tracing
@@ -436,8 +444,6 @@ namespace spartan
             tex_shadows = current.get();
         }
 
-        // the trace and its spatiotemporal denoiser are wrapped in one timeblock so they show up
-        // as a single chunk in the profiler, the sub stages below are plain gpu markers
         RenderPass pass("ray_traced_shadows");
         bool checkerboard = false;
         RHI_CommandList::BeginMarker("trace");
@@ -501,11 +507,12 @@ namespace spartan
             RHI_CommandList::EndMarker();
         }
 
-        Pass_Denoise_RayTracedShadows();
+        return true;
     }
 
     void Renderer::Pass_Denoise_RayTracedShadows()
     {
+        RenderPass scope("ray_traced_shadows_denoise");
         if (Window::IsMinimized())
         {
             return;
@@ -533,8 +540,7 @@ namespace spartan
         RHI_Texture* tex_in            = GetRenderTarget(Renderer_RenderTarget::nrd_in_penumbra);
         RHI_Texture* tex_out           = GetRenderTarget(Renderer_RenderTarget::nrd_out_shadow);
         RHI_Texture* sun_history       = GetRenderTarget(Renderer_RenderTarget::sun_shadow_history);
-        // sigma's translucency input borrows the reflections denoiser's input, both live within their own pass, the
-        // shadows run on compute b and the graphics queue waits for it before the reflections denoise starts
+        // SIGMA borrows the reflection denoiser's input until the shadow pass ends.
         RHI_Texture* tex_translucency  = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
         if (!sun_history || !tex_shadows || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out || !tex_translucency)
         {
@@ -559,7 +565,7 @@ namespace spartan
             // SIGMA reads last frame's sun output during stabilization. All spatial-only
             // local light passes can reuse a separate scratch texture.
             RHI_Texture* output = is_local ? GetRenderTarget(Renderer_RenderTarget::nrd_out_shadow_local) : tex_out;
-            // untimed sub passes, the trace and its denoiser read as one chunk in the profiler
+            // Keep the pack and unpack stages inside the denoiser time block.
             {
                 RenderPass pass(is_local ? "nrd_pack_shadows_local" : "nrd_pack_shadows", shader_pack, false);
                 pass.CommonTextures();
@@ -808,7 +814,7 @@ namespace spartan
         RHI_Texture*        tex_radiance_prev = write_slot_0 ? tex_rad_1 : tex_rad_0;
         const Renderer_Buffer buf_probes_curr = write_slot_0 ? Renderer_Buffer::RtGiProbeData : Renderer_Buffer::RtGiProbeDataPrev;
         const Renderer_Buffer buf_probes_prev = write_slot_0 ? Renderer_Buffer::RtGiProbeDataPrev : Renderer_Buffer::RtGiProbeData;
-        const bool          probe_hist_valid  = m_pass_state.rt_gi_history.valid;
+        const bool          probe_hist_valid  = m_pass_state.rt_gi_history.valid && !m_pass_state.sky.state_changed_this_frame;
 
         RHI_Shader* shader_place     = GetShader(Renderer_Shader::rt_gi_probe_place_c);
         RHI_Shader* shader_trace     = GetShader(Renderer_Shader::rt_gi_probe_trace_c);
@@ -1773,7 +1779,7 @@ namespace spartan
         }
     }
 
-    void Renderer::Pass_Fog(uint32_t eye, uint32_t eye_layer /*= rhi_all_mips*/)
+    void Renderer::Pass_Fog(uint32_t eye)
     {
         RHI_Shader* shader_sky       = GetShader(Renderer_Shader::fog_sky_visibility_c);
         RHI_Shader* shader_inject    = GetShader(Renderer_Shader::fog_inject_c);
@@ -1796,7 +1802,6 @@ namespace spartan
             !shader_integrate || !shader_integrate->IsCompiled())
         {
             RenderPass pass("fog_clear");
-            pass.CommonTextures(eye_layer);
             for (RHI_Texture* volume : { tex_scatter, tex_history, tex_extinction, tex_water_source, tex_water_history, tex_integrated })
             {
                 RHI_CommandList::ClearTexture(volume, Color(0.0f, 0.0f, 0.0f, 0.0f));
@@ -1838,7 +1843,6 @@ namespace spartan
 
         {
             RenderPass pass("fog_sky_visibility", shader_sky);
-            pass.CommonTextures(eye_layer);
             pass.Bind("tex_fog_sky_visibility_uav", tex_sky_visibility);
             if (tlas)
             {
@@ -1854,7 +1858,6 @@ namespace spartan
 
         {
             RenderPass pass("fog_inject", shader_inject);
-            pass.CommonTextures(eye_layer);
             pass.Bind("ocean_wave_bounds", Renderer_Buffer::OceanWaveBounds);
             pass.Bind("tex_fog_sky_visibility", tex_sky_visibility);
             pass.Bind("tex_fog_water_source_uav", water_write);
@@ -1900,7 +1903,6 @@ namespace spartan
 
         {
             RenderPass pass("fog_integrate", shader_integrate);
-            pass.CommonTextures(eye_layer);
             pass.Bind("tex_fog_water_source", m_pass_state.fog_water_source);
             pass.Bind("tex_fog_extinction", tex_extinction);
             pass.Bind("tex_fog_transmittance_uav", tex_transmittance);

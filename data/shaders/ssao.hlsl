@@ -125,11 +125,24 @@ float3 cortao_load_view_normal(int2 pixel)
 }
 
 // geometric triangle normal for bilateral edge-stopping: immune to normal-map bump noise while staying crisp at real 3d creases
+float3 ssao_unpack_guide_normal(uint2 packed)
+{
+    // A zero octahedral payload is the only missing normal. Select the word
+    // before decoding so each tap needs just one unpack and normalization.
+    return gbuffer_unpack_normal((packed.y & 0xffffffu) != 0u ? packed.y : packed.x);
+}
+
 float3 ssao_guide_normal(uint2 gb_pixel)
 {
-    uint2  packed = tex_normal[gb_pixel];
-    float3 geo_n  = gbuffer_unpack_geometric_normal(packed);
-    return dot(geo_n, geo_n) > 0.25f ? geo_n : gbuffer_unpack_normal(packed);
+    return ssao_unpack_guide_normal(tex_normal[gb_pixel]);
+}
+
+// Each lane loads its own pixel. The first 36 lanes also cover the perimeter
+// of the 10x10 tile, including corners on the top and bottom rows.
+uint2 ssao_halo_coord(uint lane)
+{
+    return lane < 20u ? uint2(lane % 10u, (lane / 10u) * 9u)
+                      : uint2((lane & 1u) * 9u, 1u + ((lane - 20u) >> 1u));
 }
 
 // reverse z, d = p22 + p32 / z; sky returns an fp16-exact sentinel independent of camera_far
@@ -203,9 +216,7 @@ Texture2D<uint2> tex_normal_previous : register(t87);
 float3 ssao_previous_guide_normal(int2 ssao_prev_pixel, ssao_gb_map gb_map)
 {
     uint2  gb_prev = ssao_to_gbuffer_fast(uint2(ssao_prev_pixel), gb_map);
-    uint2  packed  = tex_normal_previous[gb_prev];
-    float3 geo_n   = gbuffer_unpack_geometric_normal(packed);
-    return dot(geo_n, geo_n) > 0.25f ? geo_n : gbuffer_unpack_normal(packed);
+    return ssao_unpack_guide_normal(tex_normal_previous[gb_prev]);
 }
 
 // previous frame uv and ndc depth of a world static surface, camera motion only, jittered like the history
@@ -397,9 +408,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const float depth_self    = get_depth(gb_self);
 #endif
 
-    for (uint i = tile_index; i < TILE_N; i += THREAD_GROUP_COUNT_X * THREAD_GROUP_COUNT_Y)
+    const int2 center     = int2(group_thread_id.xy) + 1;
+    const int  center_idx = center.y * TILE_DIM + center.x;
+    const float4 raw = tex.Load(int3(pixel_clamped, 0));
+    const float view_z = ssao_view_depth(depth_self);
+    const float3 normal_geo = ssao_guide_normal(gb_self);
+    g_tile_visibility[center_idx] = raw.w;
+    g_tile_bent[center_idx]       = raw.xyz;
+    g_tile_depth[center_idx]      = view_z;
+    g_tile_normal[center_idx]     = normal_geo;
+    if (tile_index < 36u)
     {
-        const int2   tile_pixel = clamp(tile_origin + int2(i % TILE_DIM, i / TILE_DIM), int2(0, 0), out_size - 1);
+        const uint2  halo       = ssao_halo_coord(tile_index);
+        const uint   i          = halo.y * TILE_DIM + halo.x;
+        const int2   tile_pixel = clamp(tile_origin + int2(halo), int2(0, 0), out_size - 1);
         const uint2  gb_pixel   = ssao_to_gbuffer_fast(uint2(tile_pixel), gb_map);
         const float4 tile_ao    = tex.Load(int3(tile_pixel, 0));
         g_tile_visibility[i]    = tile_ao.w;
@@ -439,10 +461,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const uint2  pixel      = thread_id.xy;
     const float2 uv         = (float2(pixel) + 0.5f) / float2(out_size);
     const float  depth_raw  = depth_self;
-    const float  view_z     = ssao_view_depth(depth_raw);
-    const int2   center     = int2(pixel) - tile_origin;
-    const int    center_idx = center.y * TILE_DIM + center.x;
-    const float3 normal_geo = g_tile_normal[center_idx];
 
     // sky does not receive ao or carry useful temporal history
     if (depth_raw == 0.0f)
@@ -462,8 +480,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const float gx  = abs(zxp - view_z) < abs(view_z - zxn) ? (zxp - view_z) : (view_z - zxn);
     const float gy  = abs(zyp - view_z) < abs(view_z - zyn) ? (zyp - view_z) : (view_z - zyn);
 
-    const float  raw_vis  = g_tile_visibility[center_idx];
-    const float3 raw_bent = g_tile_bent[center_idx];
+    const float  raw_vis  = raw.w;
+    const float3 raw_bent = raw.xyz;
 
     // plane-aware 3x3 spatial moments for variance estimation, history bounds and frame-1 disocclusion seed
     float  cur_sum   = 0.0f;
@@ -663,41 +681,48 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const bool        is_final   = pass_bool(pass_ssao::final_pass);
     const ssao_gb_map gb_map     = ssao_make_gb_map();
 
+    const int2   c_clamped   = min(int2(thread_id.xy), max_coord);
+    const float4 meta_self   = tex2.Load(int3(c_clamped, 0));
+    const bool   is_geo_self = meta_self.r < g_ssao_sky_threshold;
 #if !defined(API_WEBGPU)
-    if (thread_idx == 0u)
+    // Only the final resolve distinguishes a sky tile from a sky pixel on
+    // a silhouette. Intermediate passes write the same open value for both.
+    if (is_final)
     {
-        gs_denoise_has_geo = 0u;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    const int2   c_clamped   = min(int2(thread_id.xy), max_coord);
-    const float4 meta_self   = tex2.Load(int3(c_clamped, 0));
-    const bool   is_geo_self = meta_self.r < g_ssao_sky_threshold;
-    if (WaveActiveAnyTrue(is_geo_self) && WaveIsFirstLane())
-    {
-        InterlockedOr(gs_denoise_has_geo, 1u);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (gs_denoise_has_geo == 0u)
-    {
-        if (all(int2(thread_id.xy) <= max_coord))
+        if (thread_idx == 0u)
         {
-            tex_uav[thread_id.xy] = is_final ? float4(0.0f, 0.0f, 1.0f, 1.0f) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+            gs_denoise_has_geo = 0u;
         }
-        return;
+        GroupMemoryBarrierWithGroupSync();
+        if (WaveActiveAnyTrue(is_geo_self) && WaveIsFirstLane())
+        {
+            InterlockedOr(gs_denoise_has_geo, 1u);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (gs_denoise_has_geo == 0u)
+        {
+            if (all(int2(thread_id.xy) <= max_coord))
+                tex_uav[thread_id.xy] = float4(0.0f, 0.0f, 1.0f, 1.0f);
+            return;
+        }
     }
-#else
-    const int2   c_clamped   = min(int2(thread_id.xy), max_coord);
-    const float4 meta_self   = tex2.Load(int3(c_clamped, 0));
-    const bool   is_geo_self = meta_self.r < g_ssao_sky_threshold;
 #endif
 
+    const uint2 gb_c = ssao_to_gbuffer_fast(uint2(c_clamped), gb_map);
+    const float4 ao_c = tex.Load(int3(c_clamped, 0));
+    const float3 n_geo_c = ssao_guide_normal(gb_c);
     // pass 0 (step == 1) caches the 10x10 neighborhood in LDS (1.56 loads/thread vs 9 loads/thread)
     if (step == 1)
     {
         const int2 tile_origin = int2(group_id.xy) * int2(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y) - 1;
-        for (uint i = thread_idx; i < DENOISE_LDS_N; i += THREAD_GROUP_COUNT_X * THREAD_GROUP_COUNT_Y)
+        const uint center = (group_thread_id.y + 1u) * DENOISE_LDS_W + group_thread_id.x + 1u;
+        g_lds_ao[center] = ao_c;
+        g_lds_normal_depth[center] = float4(n_geo_c, meta_self.r);
+        if (thread_idx < 36u)
         {
-            const int2 scoord      = clamp(tile_origin + int2(i % DENOISE_LDS_W, i / DENOISE_LDS_W), int2(0, 0), max_coord);
+            const uint2 halo       = ssao_halo_coord(thread_idx);
+            const uint i           = halo.y * DENOISE_LDS_W + halo.x;
+            const int2 scoord      = clamp(tile_origin + int2(halo), int2(0, 0), max_coord);
             g_lds_ao[i]            = tex.Load(int3(scoord, 0));
             g_lds_normal_depth[i]  = float4(ssao_guide_normal(ssao_to_gbuffer_fast(uint2(scoord), gb_map)), tex2.Load(int3(scoord, 0)).r);
         }
@@ -710,19 +735,15 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         return;
     }
 
-    const uint2 gb_c = ssao_to_gbuffer_fast(uint2(c), gb_map);
     if (!is_geo_self)
     {
         tex_uav[c] = is_final ? float4(get_normal(gb_c), 1.0f) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
     }
 
-    const int    lds_center_idx = (int(group_thread_id.y) + 1) * DENOISE_LDS_W + (int(group_thread_id.x) + 1);
-    const float4 ao_c           = step == 1 ? g_lds_ao[lds_center_idx] : tex.Load(int3(c, 0));
     const float  z_c            = meta_self.r;
     const float  age_norm       = meta_self.g;
     const float  var_c          = meta_self.a;
-    const float3 n_geo_c        = step == 1 ? g_lds_normal_depth[lds_center_idx].xyz : ssao_guide_normal(gb_c);
     const float3 nv_raw         = mul(float4(n_geo_c, 0.0f), get_view()).xyz;
     const float  nv_len2        = dot(nv_raw, nv_raw);
     const float3 nv_c           = nv_len2 > 1e-8f ? (nv_raw * rsqrt(nv_len2)) : float3(0.0f, 0.0f, -1.0f);
@@ -868,20 +889,17 @@ cortao_float4 cortao_customNoise(cortao_int2 pixelCoords)
 }
 
 // tex3 = packed depth and normal mips, tex4 = bent normal table, tex3d = occluder table
-cortao_uint cortao_samplePackedData(cortao_float2 texCoords, cortao_float mipmap)
+cortao_uint cortao_samplePackedData(cortao_float2 texCoords, cortao_float mipmap, cortao_uint2 size)
 {
-    // Black border in active viewport coordinates. The prepass writes floor-sized mips.
-    if (any(texCoords < 0.0f) || any(texCoords >= 1.0f))
-    {
-        return 0u;
-    }
-
-    uint2 size = ssao_active_resolution();
+    // Keep the independent sample loads branch-free. Mask off the black
+    // border after fetching inside the prepass's floor-sized mip.
+    bool inside = all(texCoords >= 0.0f) && all(texCoords < 1.0f);
     uint max_mip = min(5u, uint(firstbithigh(min(size.x, size.y))));
     uint mip = uint(clamp(floor(mipmap + 0.5f), 0.0f, float(max_mip)));
     uint2 mip_size = size >> mip;
-    uint2 pixel = min(uint2(texCoords * size) >> mip, mip_size - 1u);
-    return asuint(tex3.Load(int3(pixel, mip)).r);
+    uint2 pixel = min(uint2(saturate(texCoords) * size) >> mip, mip_size - 1u);
+    uint packed = asuint(tex3.Load(int3(pixel, mip)).r);
+    return inside ? packed : 0u;
 }
 
 cortao_half3 cortao_loadNormal(cortao_int2 pixelCoords)
@@ -954,14 +972,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    // sky has no receiving surface, keep open visibility for the filters
-    if (get_depth(ssao_to_gbuffer_pixel(pos)) == 0.0f)
+    // The prepass writes zero for sky at mip 0. Reuse the packed centre
+    // depth for the receiver instead of reading the G-buffer again.
+    const float linear_depth = tex3.Load(int3(pos, 0)).r;
+    if (linear_depth == 0.0f)
     {
         tex_uav[pos] = float4(0, 0, 0, 1);
         return;
     }
 
-    cortao_mainPass(pos, cortao_main_pass_parameters());
+    cortao_mainPass(pos, cortao_main_pass_parameters(), linear_depth);
 }
 
 #endif

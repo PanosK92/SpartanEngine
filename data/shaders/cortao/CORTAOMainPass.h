@@ -78,7 +78,7 @@
 
 cortao_half3 cortao_loadNormal(cortao_int2 pixelCoords);
 
-cortao_uint cortao_samplePackedData(cortao_float2 texCoords, cortao_float mipmap);
+cortao_uint cortao_samplePackedData(cortao_float2 texCoords, cortao_float mipmap, cortao_uint2 resolution);
 
 #if CORTAO_OCCLUDER_LOOKUP_TABLE
 	cortao_uint cortao_sampleOccluderLookupTable(cortao_float3 texCoords);
@@ -238,7 +238,7 @@ cortao_uint cortao_computeRayOcclusion(
 		cortao_float mipmap = mipBias + sampleMipmap;
 		
 		//Sample the center pixel, and unpack depth only for now.
-		cortao_uint packedData = cortao_samplePackedData(sampleCoords, mipmap);
+		cortao_uint packedData = cortao_samplePackedData(sampleCoords, mipmap, cortao_getResolution(params.packedResolution));
 		cortao_float sampleDepth = cortao_unpackDepth(packedData);
 		
 		//Calculate this sample's view space position relative to the center pixel.
@@ -379,7 +379,7 @@ cortao_half3 cortao_resolveBentNormal(cortao_uint rayBits) {
 	#endif
 }
 
-void cortao_mainPass(cortao_uint2 pixelCoords, CORTAOMainPassParameters params) {
+void cortao_mainPass(cortao_uint2 pixelCoords, CORTAOMainPassParameters params, cortao_float linearDepth) {
 	
 	//check if our pixel is out-of-bounds and early out in that case
 	cortao_uint2 resolution = cortao_getResolution(params.packedResolution);
@@ -388,12 +388,6 @@ void cortao_mainPass(cortao_uint2 pixelCoords, CORTAOMainPassParameters params) 
 	}
 	
 	cortao_float2 texCoords = (cortao_float2(pixelCoords) + 0.5) / cortao_float2(resolution);
-	
-	cortao_float linearDepth = cortao_unpackDepth(cortao_samplePackedData(texCoords, 0.0));
-	if(linearDepth == 0.0) {
-		//This is a skybox pixel, ignore it.
-		return;
-	}
 	
 	cortao_half3 normal = cortao_loadNormal(cortao_int2(pixelCoords));
 

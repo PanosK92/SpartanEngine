@@ -19,16 +19,17 @@ namespace spartan::Renderer
 
     inline float GeometryErrorPixels(Render* render)
     {
-        static bool migrated = false;
-        if (!migrated)
+        // The first calls can come from multiple cluster workers.
+        static const bool migrated = []()
         {
-            migrated = true;
             const float value = geometry_error_pixels.GetValue();
             if (value == 1.0f || value == 1.5f)
             {
                 geometry_error_pixels.SetValue(2.5f);
             }
-        }
+            return true;
+        }();
+        (void)migrated;
         const float pixels = std::max(0.1f, geometry_error_pixels.GetValue());
         if (render && render->GetMesh() && (render->GetMesh()->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)))
         {
@@ -50,12 +51,13 @@ namespace spartan::Renderer
             std::max(camera->GetNearPlane(), math::Vector3::Dot(box.GetCenter() - position, forward) - box.GetExtents().Length()) : 1.0f;
         const auto scale = draw.transform.GetScale();
         const float projection = std::max({scale.x, scale.y, scale.z}) * focal_pixels;
+        const float max_error = depth * GeometryErrorPixels(render);
         const GeometryParentPage* page = nullptr;
         uint32_t vertices = 0;
         for (auto* candidate = first.get(); candidate; candidate = candidate->coarser.get())
         {
             const uint32_t base = candidate->uses_root_vertices ? draw.geometry_vertex_offset : candidate->vertices;
-            if (candidate->error * projection <= depth * GeometryErrorPixels(render) && GeometryBuffer::IsResident(base + candidate->vertex_count,
+            if (candidate->error * projection <= max_error && GeometryBuffer::IsResident(base + candidate->vertex_count,
                 candidate->indices + candidate->index_count))
             {
                 page = candidate;
@@ -172,6 +174,7 @@ namespace spartan::Renderer
         std::vector<Range> ranges;
         std::vector<Level> levels;
         std::vector<GeometryBuffer::GeometryPageRequest> requests;
+        uint64_t extra_meshlets = 0;
     };
 
     inline void PrepareExpandedClusters(Render* render, const std::vector<float>& densities, ExpandedClusterPlan& out)
@@ -179,6 +182,7 @@ namespace spartan::Renderer
         out.ranges.clear();
         out.levels.clear();
         out.requests.clear();
+        out.extra_meshlets = 0;
         if (densities.empty())
         {
             return;
@@ -232,10 +236,15 @@ namespace spartan::Renderer
             {
                 out.ranges.push_back({&cluster, cluster.bounds, cluster.meshlet_count, static_cast<uint32_t>(out.levels.size()), count});
             }
+            // Count each refined range's worst case on its worker, while the
+            // page descriptors are hot. Unrefined ranges add no extra meshlets.
+            uint32_t max_meshlets = cluster.meshlet_count;
             for (uint32_t j = count; j > 0; --j)
             {
+                max_meshlets = std::max(max_meshlets, pages[j - 1].meshlet_count);
                 out.levels.push_back({pages[j - 1], errors[j - 1]});
             }
+            out.extra_meshlets += max_meshlets - cluster.meshlet_count;
         }
     }
 
@@ -247,6 +256,7 @@ namespace spartan::Renderer
         uint32_t proxy_draw          = UINT32_MAX;
         bool     commit_clusters     = false;
         bool     attach_proxy        = false;
+        bool     canopy              = false;
     };
 
     inline void PlanExpandedCommit(Render* render, uint32_t first_draw, uint32_t first_task,
@@ -269,16 +279,7 @@ namespace spartan::Renderer
                 m_indirect_draw_count   += extra_draws;
                 m_cull_task_count       += static_cast<uint32_t>(extra_tasks);
                 instance_budget         += uint64_t(plan.ranges.size() - 1) * instance_count;
-                for (size_t c = 0; c < plan.ranges.size(); ++c)
-                {
-                    const ExpandedClusterPlan::Range& range = plan.ranges[c];
-                    uint32_t max_meshlets = range.meshlet_count;
-                    for (uint32_t j = 0; j < range.page_count; ++j)
-                    {
-                        max_meshlets = std::max(max_meshlets, plan.levels[range.page_offset + j].page.meshlet_count);
-                    }
-                    meshlet_budget += uint64_t(instance_count) * (max_meshlets - range.meshlet_count);
-                }
+                meshlet_budget += uint64_t(instance_count) * plan.extra_meshlets;
             }
         }
         if (instanced && m_indirect_draw_count < capacity)
@@ -297,6 +298,7 @@ namespace spartan::Renderer
                 {
                     slot.attach_proxy = true;
                     slot.proxy_draw   = m_indirect_draw_count++;
+                    slot.canopy       = tree && render->GetSubMeshIndex() == canopy_sub;
                 }
             }
         }
@@ -395,7 +397,7 @@ namespace spartan::Renderer
         const uint32_t impostor_sub = mesh->GetImpostorSubMesh();
         const bool tree = (mesh->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) != 0;
         const uint32_t canopy_sub = impostor_sub < mesh->GetSubMeshCount() ? impostor_sub : 1u;
-        const bool canopy = tree && render->GetSubMeshIndex() == canopy_sub;
+        const bool canopy = slot.canopy;
         const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() != canopy_sub &&
             canopy_sub < mesh->GetSubMeshCount() && mesh->GetSubMesh(canopy_sub).parent_page && mesh->GetSubMesh(canopy_sub).parent_page->baked_rgba;
         const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(canopy_sub).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;

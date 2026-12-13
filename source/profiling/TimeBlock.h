@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 
 //= INCLUDES ======================
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include "../rhi/RHI_Definitions.h"
@@ -41,6 +42,7 @@ namespace spartan
                 RHI_Queue_Type::Max
         );
         void End();
+        void RebaseCpu(double frame_start_ms);
         void ResolveGpuTimestamps(uint64_t global_reference_tick, float timestamp_period, uint64_t end_tick_override = 0);
         bool TryResolveGpu();
         uint64_t GetTimestampRawTick(uint32_t index) const;
@@ -55,7 +57,7 @@ namespace spartan
         bool HasParent()               const { return m_parent_id != 0; }
         uint32_t GetParentId()         const { return m_parent_id; }
         uint32_t GetTreeDepth()        const { return m_tree_depth; }
-        uint32_t GetTreeDepthMax()     const { return m_max_tree_depth; }
+        uint32_t GetTreeDepthMax()     const { return m_max_tree_depth.load(std::memory_order_relaxed); }
         float GetDuration()            const { return m_duration; }
         bool IsComplete()              const { return m_is_complete; }
         uint32_t GetId()               const { return m_id; }
@@ -69,7 +71,7 @@ namespace spartan
         void SetSubmission(bool value)       { m_is_submission = value; }
 
     private:    
-        static uint32_t m_max_tree_depth;
+        static std::atomic<uint32_t> m_max_tree_depth;
 
         const char* m_name         = nullptr;
         TimeBlockType m_type       = TimeBlockType::Max;

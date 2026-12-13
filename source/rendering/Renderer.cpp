@@ -1072,7 +1072,6 @@ namespace spartan
             swap(pass.ssao_history,            h.ssao_history);
             swap(pass.reactivity_history,      h.reactivity_history);
             swap(pass.rt_gi_history,           h.rt_gi_history);
-            swap(pass.rt_gi_prev_frame_valid,  h.rt_gi_prev_frame_valid);
             swap(pass.fog_history,             h.fog_history);
             swap(pass.fog_source,              h.fog_source);
             swap(pass.fog_water_source,        h.fog_water_source);
@@ -1812,6 +1811,7 @@ namespace spartan
         Entity* secondary_camera_entity = nullptr;
         Entity* secondary_render_root_entity = nullptr;
         bool render_secondary_view = false;
+        future<void> indirect_upload;
 
         if (render_world)
         {
@@ -1888,6 +1888,27 @@ namespace spartan
             }
 
             UpdateDrawCalls();
+
+            // This slot has retired and UpdateDrawCalls has finished sizing its buffers.
+            // Copy only the mapped bytes while the main thread prepares lights and the TLAS.
+            if (m_indirect_draw_count && RHI_Device::GetApiType() == RHI_Api_Type::D3d12 &&
+                RenderThread::IsEnabled() && ThreadPool::GetThreadCount() >= 4 &&
+                !Xr::IsSessionRunning() && !IsPathTracingActive() && !secondary_render_root_active)
+            {
+                RHI_Buffer* buffer = GetBuffer(Renderer_Buffer::IndirectDrawData);
+                const uint32_t bytes = buffer->GetStride() * m_indirect_draw_count;
+                void* destination = buffer->GetMappedData();
+                if (destination && bytes >= 2u * 1024u * 1024u)
+                {
+                    SP_ASSERT(m_indirect_draw_count <= buffer->GetElementCount());
+                    buffer->ResetOffset();
+                    indirect_upload = ThreadPool::AddTask([destination, source = m_indirect_draw_data.data(), bytes]()
+                    {
+                        memcpy(destination, source, bytes);
+                    });
+                }
+            }
+
             // pre-assign screen-space shadow slices before bindless light upload so slot indices match this frame
             {
                 uint32_t sss_slice = 0;
@@ -1912,7 +1933,7 @@ namespace spartan
             future<void> rt_candidates;
             if (m_tlas && !Xr::IsSessionRunning() && !secondary_render_root_active && !IsPathTracingActive())
                 rt_candidates = ThreadPool::AddTask(prepare_ray_tracing_renders);
-            TickUploadBindlessDependencies();
+            TickUploadBindlessDependencies(indirect_upload.valid());
             if (rt_candidates.valid())
             {
                 SP_PROFILE_CPU_START("rt_collect_wait");
@@ -2003,6 +2024,15 @@ namespace spartan
             }
         }
 
+        // Indirect draws are first consumed by the culling passes in ProduceFrame.
+        // Finish the copy before either execution path can record those commands.
+        if (indirect_upload.valid())
+        {
+            SP_PROFILE_CPU_START("indirect_upload_wait");
+            indirect_upload.get();
+            SP_PROFILE_CPU_END();
+        }
+
         if (render_world && can_render && !IsSecondaryViewActive())
         {
             // Commit transform history synchronously on the main thread once PrepareFrame has consumed every entity's
@@ -2048,6 +2078,11 @@ namespace spartan
                     m_cross_queue_sync.pending_compute_timeline,
                     m_cross_queue_sync.pending_compute_timeline_value
                 );
+                // The graphics queue has consumed the compute dependency. Its UI
+                // and present submission follows this batch on the same queue.
+                m_cross_queue_sync.pending_compute_timeline       = nullptr;
+                m_cross_queue_sync.pending_compute_timeline_value = 0;
+                RHI_Device::SetFrameWait(nullptr, 0);
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
             }
         }
@@ -2592,7 +2627,7 @@ namespace spartan
         }
     }
 
-    void Renderer::TickUploadBindlessDependencies()
+    void Renderer::TickUploadBindlessDependencies(bool indirect_upload_pending)
     {
         SP_PROFILE_CPU();
         // run during loading so newly published entities pick up materials and lights as they arrive
@@ -2828,7 +2863,7 @@ namespace spartan
         instance_dispatch_buffer->ResetOffset();
         instance_dispatch_buffer->Update(&instance_dispatch, sizeof(Sb_IndirectDispatchArgs));
 
-        if (m_indirect_draw_count > 0)
+        if (m_indirect_draw_count > 0 && !indirect_upload_pending)
         {
             RHI_Buffer* data_buffer = GetBuffer(Renderer_Buffer::IndirectDrawData);
             data_buffer->ResetOffset();
@@ -3103,7 +3138,6 @@ namespace spartan
             m_pass_state.cloud_environment.environment_dirty = true;
             m_pass_state.ssao_history.Reset();
             m_pass_state.rt_gi_history.Reset();
-            m_pass_state.rt_gi_prev_frame_valid = false;
             m_pass_state.fog_history.Reset();
             m_pass_state.particle_volume_history.Reset();
             m_taau_reset_history                 = true;
@@ -3587,7 +3621,6 @@ namespace spartan
         if (!secondary_render_root_active && ray_traced_gi != IsRayTracedGiActive())
         {
             m_pass_state.rt_gi_history.Reset();
-            m_pass_state.rt_gi_prev_frame_valid = false;
         }
         Renderer::view().frame.set_bit(!restir && cvar_ray_traced_reflections.GetValueAs<bool>() && ray_tracing_ready, 1 << 0);
         Renderer::view().frame.set_bit(!restir && cvar_ssao.GetValueAs<bool>() && !IsStereoView(),                     1 << 1);
@@ -5849,6 +5882,17 @@ namespace spartan
         m_tessellated_gpu_culled    = false;
     }
 
+    namespace
+    {
+        // Classified alongside the CPU draw record while the render and material are hot.
+        struct DrawGeometry
+        {
+            uint32_t meshlets = 0;
+            bool tessellated  = false;
+        };
+        array<DrawGeometry, renderer_max_draw_calls> draw_geometry;
+    }
+
     void Renderer::UpdateDrawCalls_CollectAndSort()
     {
         SP_PROFILE_CPU();
@@ -5915,18 +5959,17 @@ namespace spartan
                 const RenderSceneData& data = *entries[i];
                 if (!data.active.load(memory_order_relaxed) || !data.mesh || !data.material) continue;
                 if (!show_text_3d && (data.flags & RenderFlags::IsText3D)) continue;
-                // meshes published by a loader thread after this frame's geometry upload are drawn from the next frame
+                // Meshes published after this frame's geometry upload are drawn from the next frame.
                 if (!data.mesh->IsGpuResident()) continue;
                 Render* render = data.render;
                 const bool hide_primary   = !is_secondary_view && (data.flags & RenderFlags::ExcludeFromPrimaryCamera);
                 const bool camera_visible = data.is_visible && !hide_primary;
-                const bool gpu_tess       = !hide_primary && is_gpu_culled_tessellated(data.material);
-                if (!camera_visible && !needs_shadow_caster(data) &&
-                    (!data.has_decals || !data.instances.empty()) && !gpu_tess) continue;
-
+                const bool drawn = camera_visible || needs_shadow_caster(data) ||
+                    (!hide_primary && is_gpu_culled_tessellated(data.material));
+                if (!drawn && (!data.has_decals || !data.instances.empty())) continue;
                 Material* material = render->GetMaterial();
                 uint8_t flags      = 0;
-                if (camera_visible || needs_shadow_caster(render->GetSceneData()) || gpu_tess)
+                if (drawn)
                 {
                     flags |= candidate_drawn;
                 }
@@ -5983,6 +6026,23 @@ namespace spartan
         auto& frame = Renderer::view().frame;
         frame.ocean_hull_count = 0;
         Camera* vis_camera = GetViewCamera();
+        const Terrain* terrain = m_pass_state.ocean ? Terrain::FindActive() : nullptr;
+        auto add_water_box = [&](const BoundingBox& box)
+        {
+            if (vis_camera && !vis_camera->IsInViewFrustum(box))
+                return;
+
+            // If the visibility buffer fills, render water conservatively.
+            if (m_water_visibility_boxes.size() >= 2 * renderer_max_water_visibility_boxes)
+            {
+                m_non_ocean_water_present = true;
+                return;
+            }
+            const Vector3& bmin = box.GetMin();
+            const Vector3& bmax = box.GetMax();
+            m_water_visibility_boxes.emplace_back(bmin.x, bmin.y, bmin.z, 0.0f);
+            m_water_visibility_boxes.emplace_back(bmax.x, bmax.y, bmax.z, 0.0f);
+        };
         for (const auto& batch : batches)
         {
             m_transparents_present         |= batch.transparent;
@@ -5990,7 +6050,20 @@ namespace spartan
             m_forward_transparents_present |= batch.forward_transparent;
             for (Render* water_render : batch.non_ocean_waters)
             {
-                Entity* water_entity = water_render ? water_render->GetEntity() : nullptr;
+                if (m_non_ocean_water_present)
+                    break;
+                Entity* water_entity = water_render->GetEntity();
+                if (terrain && water_entity)
+                {
+                    const auto bounds = terrain->GetRiverBounds(water_entity->GetObjectId());
+                    if (!bounds.empty())
+                    {
+                        const Matrix& transform = water_entity->GetMatrix();
+                        for (const BoundingBox& section : bounds)
+                            add_water_box(section * transform);
+                        continue;
+                    }
+                }
                 Spline* spline = water_entity ? water_entity->GetComponent<Spline>() : nullptr;
                 if (spline)
                 {
@@ -6003,36 +6076,14 @@ namespace spartan
                         {
                             const Vector3 seg_min = Vector3::Min(points[s], points[s + 1]) - pad;
                             const Vector3 seg_max = Vector3::Max(points[s], points[s + 1]) + pad;
-                            if (vis_camera && !vis_camera->IsInViewFrustum(BoundingBox(seg_min, seg_max)))
-                            {
-                                continue;
-                            }
-                            if (m_water_visibility_boxes.size() + 2 <= 512)
-                            {
-                                m_water_visibility_boxes.emplace_back(seg_min.x, seg_min.y, seg_min.z, 0.0f);
-                                m_water_visibility_boxes.emplace_back(seg_max.x, seg_max.y, seg_max.z, 0.0f);
-                            }
-                            else
-                            {
-                                m_non_ocean_water_present = true;
+                            add_water_box(BoundingBox(seg_min, seg_max));
+                            if (m_non_ocean_water_present)
                                 break;
-                            }
                         }
                         continue;
                     }
                 }
-                const BoundingBox& box = water_render->GetBoundingBox();
-                if (m_water_visibility_boxes.size() + 2 <= 512)
-                {
-                    const Vector3 bmin = box.GetMin();
-                    const Vector3 bmax = box.GetMax();
-                    m_water_visibility_boxes.emplace_back(bmin.x, bmin.y, bmin.z, 0.0f);
-                    m_water_visibility_boxes.emplace_back(bmax.x, bmax.y, bmax.z, 0.0f);
-                }
-                else
-                {
-                    m_non_ocean_water_present = true;
-                }
+                add_water_box(water_render->GetBoundingBox());
             }
             for (const Candidate& candidate : batch.renders)
             {
@@ -6111,15 +6162,30 @@ namespace spartan
             return (static_cast<uint64_t>(material_index & 0x7fffffffu) << 32) | distance_bits;
         };
         static vector<pair<uint64_t, uint32_t>> sort_keys;
+        static vector<Renderer_DrawCall> unsorted_draw_calls;
 
         const uint32_t draw_call_base = m_draw_call_count;
         const uint32_t draw_data_base = m_draw_data_count;
         m_draw_call_count += write_count;
         m_draw_data_count += write_count;
         sort_keys.resize(m_draw_call_count);
+        unsorted_draw_calls.resize(m_draw_call_count);
+        const uint32_t frame_base = m_frame_resource_index * renderer_max_draw_calls;
+        auto classify_geometry = [frame_base](const Renderer_DrawCall& dc, const Material* material)
+        {
+            DrawGeometry& geometry = draw_geometry[dc.draw_data_index - frame_base];
+            geometry = {};
+            if (!dc.camera_visible || dc.is_transparent)
+                return;
+            geometry.tessellated = material->IsTessellated();
+            if (!geometry.tessellated && dc.render->GetMesh() && dc.render->GetIndexCount())
+                geometry.meshlets = dc.render->GetMeshletCount();
+        };
         for (uint32_t i = 0; i < draw_call_base; ++i)
         {
             const Renderer_DrawCall& dc = m_draw_calls[i];
+            unsorted_draw_calls[i] = dc;
+            classify_geometry(dc, dc.render->GetMaterial());
             sort_keys[i] = { draw_sort_key(dc.is_transparent, dc.render->GetMaterial()->GetIndex(), dc.distance_squared), i };
         }
         auto write_draws = [&](uint32_t first, uint32_t last)
@@ -6136,7 +6202,7 @@ namespace spartan
 
                 fill_draw_data(m_draw_data_cpu[data_index], entity->GetMatrix(), matrix_previous_for_velocity(entity), material->GetIndex(), material->IsTransparent() ? 1 : 0, render);
 
-                Renderer_DrawCall& draw_call = m_draw_calls[draw_call_base + i];
+                Renderer_DrawCall& draw_call = unsorted_draw_calls[draw_call_base + i];
                 draw_call.render             = render;
                 draw_call.material_id        = material->GetObjectId();
                 draw_call.is_transparent     = material->IsTransparent();
@@ -6149,7 +6215,8 @@ namespace spartan
                 draw_call.camera_visible     = render->IsVisible() && !(!is_secondary_view && render->HasFlag(RenderFlags::ExcludeFromPrimaryCamera));
                 draw_call.instance_index     = 0;
                 draw_call.instance_count     = render->GetInstanceCount();
-                draw_call.draw_data_index    = m_frame_resource_index * renderer_max_draw_calls + data_index;
+                draw_call.draw_data_index    = frame_base + data_index;
+                classify_geometry(draw_call, material);
                 sort_keys[draw_call_base + i] = { draw_sort_key(draw_call.is_transparent, material->GetIndex(), draw_call.distance_squared), draw_call_base + i };
             }
         };
@@ -6166,26 +6233,18 @@ namespace spartan
 
         // sorting packed keys and gathering once is far cheaper than swapping whole draw calls
         radix_sort_keys(sort_keys);
-        static vector<Renderer_DrawCall> sorted_draw_calls;
-        sorted_draw_calls.resize(m_draw_call_count);
+        auto gather = [&](uint32_t first, uint32_t last)
+        {
+            for (uint32_t i = first; i < last; ++i)
+                m_draw_calls[i] = unsorted_draw_calls[sort_keys[i].second];
+        };
         if (m_draw_call_count >= 512)
         {
-            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
-            {
-                for (uint32_t i = first; i < last; ++i)
-                {
-                    sorted_draw_calls[i] = m_draw_calls[sort_keys[i].second];
-                }
-            }, m_draw_call_count);
-            ThreadPool::ParallelCopy(m_draw_calls.data(), sorted_draw_calls.data(), m_draw_call_count * sizeof(Renderer_DrawCall));
+            ThreadPool::ParallelLoop(gather, m_draw_call_count);
         }
         else
         {
-            for (uint32_t i = 0; i < m_draw_call_count; ++i)
-            {
-                sorted_draw_calls[i] = m_draw_calls[sort_keys[i].second];
-            }
-            copy(sorted_draw_calls.begin(), sorted_draw_calls.end(), m_draw_calls.begin());
+            gather(0, m_draw_call_count);
         }
         SP_PROFILE_CPU_END();
     }
@@ -6193,13 +6252,15 @@ namespace spartan
     void Renderer::UpdateDrawCalls_BuildPrepass()
     {
         SP_PROFILE_CPU();
-        // opaque before alpha tested, then front to back
+        // Only tessellated draws use the CPU visibility fallback. The other
+        // opaque draws have their own indirect records and bounds below.
         static vector<pair<uint64_t, uint32_t>> prepass_keys;
         prepass_keys.clear();
+        const uint32_t frame_base = m_frame_resource_index * renderer_max_draw_calls;
         for (uint32_t i = 0; i < m_draw_call_count; ++i)
         {
             const Renderer_DrawCall& dc = m_draw_calls[i];
-            if (!dc.is_transparent && dc.camera_visible)
+            if (draw_geometry[dc.draw_data_index - frame_base].tessellated)
             {
                 uint32_t distance_bits = 0;
                 memcpy(&distance_bits, &dc.distance_squared, sizeof(distance_bits));
@@ -6248,130 +6309,42 @@ namespace spartan
 
         struct IndirectPlan
         {
-            const Renderer_DrawCall* dc = nullptr;
-            uint32_t meshlets_worst = 0, draw_base = 0, task_base = 0, inst_n = 0;
-            uint32_t render_aabb_slot = 0, base_flags = 0;
-            float max_distance_sq = 0;
-            bool valid = false;
+            const Renderer_DrawCall* dc;
+            uint32_t meshlets_worst;
+            uint32_t task_base;
+            bool expandable;
         };
-        static vector<IndirectPlan> draw_plans;
+        static vector<IndirectPlan> plans;
         static vector<vector<float>> cluster_densities;
         static vector<ExpandedClusterPlan> expanded_plans;
-        cluster_densities.resize(m_draw_call_count);
-        expanded_plans.resize(m_draw_call_count);
-        static vector<uint32_t> plans;
-        draw_plans.resize(m_draw_call_count);
-        plans.clear();
-        uint32_t cull_task_total = 0;
-
         SP_PROFILE_CPU_START("indirect_plan");
-        auto plan_draw = [&](uint32_t i)
+        // A plan's position is its resident root draw index. Keep the original
+        // sorted order so a tight budget admits the same renders and refinements.
+        const uint32_t frame_base = m_frame_resource_index * renderer_max_draw_calls;
+        plans.clear();
+        m_has_alpha_indirect = false;
+        m_has_impostor_indirect = false;
+        uint32_t cull_task_total = 0;
+        for (uint32_t i = 0; i < m_draw_call_count && plans.size() < indirect_draw_capacity; ++i)
         {
-            IndirectPlan& plan = draw_plans[i];
-            plan.valid = false;
             const Renderer_DrawCall& dc = m_draw_calls[i];
-            Render* render              = dc.render;
-            Material* material          = render->GetMaterial();
-
-            if (!material || material->IsTransparent())
-            {
-                return;
-            }
-            if (!dc.camera_visible)
-            {
-                return;
-            }
-            if (material->IsTessellated())
-            {
-                return;
-            }
-
-            Entity* entity = render->GetEntity();
-            Mesh* mesh     = render->GetMesh();
-            if (!mesh)
-            {
-                return;
-            }
-
-            const bool is_instanced = render->HasInstancing();
-            const uint32_t inst_n   = is_instanced ? dc.instance_count : 1;
-            const bool is_skinned   =
-                render->HasBoundingBoxOverride() ||
-                (mesh->IsSkinned() && !cvar_meshlet_cull_skinned.GetValueAs<bool>());
-
-            if (!render->GetMeshletCount() || !render->GetIndexCount()) return;
-
-            const bool is_two_sided    = static_cast<RHI_CullMode>(material->GetProperty(MaterialProperty::CullMode)) != RHI_CullMode::Back;
-            const bool is_alpha_tested = material->IsAlphaTested();
-            const bool skip_hiz        = entity && entity->GetTimeSinceLastTransform() <= 0.1f;
-            // The CPU record already resolved hierarchy, UV and decal state for
-            // this same render/view. Reuse it for every indirect LOD.
-            const Sb_DrawData& base_draw = m_draw_data_cpu[dc.draw_data_index - m_frame_resource_index * renderer_max_draw_calls];
-            uint32_t base_flags = base_draw.flags;
-            if (is_skinned)
-            {
-                base_flags |= 1u;
-            }
-            if (is_instanced)
-            {
-                base_flags |= 2u;
-            }
-            if (is_two_sided)
-            {
-                base_flags |= 8u;
-            }
-            if (is_alpha_tested)
-            {
-                base_flags |= 16u;
-            }
-            if (skip_hiz)
-            {
-                base_flags |= 32u;
-            }
-
-            const float max_distance    = render->GetMaxRenderDistance();
-            const bool  finite_distance = max_distance > 0.0f && max_distance < numeric_limits<float>::max() * 0.5f;
-            const float max_distance_sq = finite_distance ? (max_distance * max_distance) : 0.0f;
-
-            plan.valid            = true;
-            plan.dc               = &dc;
-            plan.meshlets_worst  = render->GetMeshletCount();
-            plan.inst_n          = inst_n;
-            plan.base_flags      = base_flags;
-            plan.max_distance_sq = max_distance_sq;
-        };
-        if (m_draw_call_count >= 256)
-        {
-            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last) { for (uint32_t i = first; i < last; i++) plan_draw(i); }, m_draw_call_count);
-        }
-        else
-        {
-            for (uint32_t i = 0; i < m_draw_call_count; i++)
-            {
-                plan_draw(i);
-            }
-        }
-
-        for (uint32_t i = 0; i < m_draw_call_count; i++)
-        {
-            IndirectPlan& plan = draw_plans[i];
-            if (!plan.valid || m_indirect_draw_count >= indirect_draw_capacity)
-            {
+            const uint32_t meshlets = draw_geometry[dc.draw_data_index - frame_base].meshlets;
+            if (!meshlets)
                 continue;
-            }
-            expected_survivors_worst_case += static_cast<uint64_t>(plan.inst_n) * static_cast<uint64_t>(plan.meshlets_worst);
-            expected_instances_worst_case += plan.inst_n;
 
-            plan.render_aabb_slot = aabb_frame_offset + m_draw_calls_prepass_count + m_indirect_render_count;
-            m_indirect_render_count++;
-            plan.draw_base = m_indirect_draw_count;
-            plan.task_base = cull_task_total;
-
-            ++m_indirect_draw_count;
-            cull_task_total += (plan.inst_n + INSTANCE_CULL_BATCH_SIZE - 1) / INSTANCE_CULL_BATCH_SIZE;
-            plans.push_back(i);
+            plans.push_back({ &dc, meshlets, cull_task_total, false });
+            // Refinements inherit their root's alpha classification. Only an
+            // attached canopy adds an impostor, accounted for during expansion.
+            m_has_alpha_indirect |= dc.is_alpha_tested;
+            expected_survivors_worst_case += static_cast<uint64_t>(dc.instance_count) * meshlets;
+            expected_instances_worst_case += dc.instance_count;
+            cull_task_total += (dc.instance_count + INSTANCE_CULL_BATCH_SIZE - 1) / INSTANCE_CULL_BATCH_SIZE;
         }
-        m_cull_task_count = cull_task_total;
+        m_indirect_draw_count   = static_cast<uint32_t>(plans.size());
+        m_indirect_render_count = m_indirect_draw_count;
+        m_cull_task_count       = cull_task_total;
+        cluster_densities.resize(plans.size());
+        expanded_plans.resize(plans.size());
         // never shrunk, so steady frames reuse the storage without clearing it
         if (m_cull_tasks.size() < cull_task_total)
         {
@@ -6385,17 +6358,17 @@ namespace spartan
         const Vector3 view_forward = camera ? camera->GetEntity()->GetForward() : Vector3::Zero;
         const float geometry_res_y = max(GetResolutionRender().y, GetResolutionOutput().y);
         const float focal_pixels = camera ? abs(camera->GetProjectionMatrix().m11) * geometry_res_y * 0.5f : 0.0f;
-        atomic<uint32_t> any_expandable{ 0 };
+        const bool cull_skinned = cvar_meshlet_cull_skinned.GetValueAs<bool>();
         auto fill_plans = [&](uint32_t first, uint32_t last)
         {
             for (uint32_t p = first; p < last; p++)
             {
-                const IndirectPlan& plan     = draw_plans[plans[p]];
+                IndirectPlan& plan           = plans[p];
                 const Renderer_DrawCall& dc  = *plan.dc;
                 Render* render               = dc.render;
-                const uint32_t render_aabb_slot = plan.render_aabb_slot;
-                const Sb_DrawData& base_draw = m_draw_data_cpu[dc.draw_data_index - m_frame_resource_index * renderer_max_draw_calls];
-                const uint32_t aabb_slot = render_aabb_slot - aabb_frame_offset;
+                Mesh* mesh                   = render->GetMesh();
+                const bool instanced         = render->HasInstancing();
+                const uint32_t aabb_slot     = m_draw_calls_prepass_count + p;
                 if (aabb_slot < renderer_max_aabbs)
                 {
                     const BoundingBox& aabb         = render->GetBoundingBox();
@@ -6403,33 +6376,33 @@ namespace spartan
                     m_bindless_aabbs[aabb_slot].max = aabb.GetMax();
                 }
 
-                auto& draw = m_indirect_draw_data[plan.draw_base];
-                draw = base_draw;
-                m_indirect_renders[plan.draw_base] = render;
-                draw.aabb_index = render_aabb_slot;
-                draw.flags = plan.base_flags;
+                auto& draw = m_indirect_draw_data[p];
+                draw = m_draw_data_cpu[dc.draw_data_index - frame_base];
+                m_indirect_renders[p] = render;
+                draw.aabb_index = aabb_frame_offset + aabb_slot;
+                if (render->HasBoundingBoxOverride() || (mesh->IsSkinned() && !cull_skinned)) draw.flags |= 1u;
+                if (instanced) draw.flags |= 2u;
+                if (static_cast<RHI_CullMode>(render->GetMaterial()->GetProperty(MaterialProperty::CullMode)) != RHI_CullMode::Back) draw.flags |= 8u;
+                if (dc.is_alpha_tested) draw.flags |= 16u;
+                if (dc.time_since_last_transform <= 0.1f) draw.flags |= 32u;
                 draw.geometry_first_index = render->GetIndexOffset();
                 draw.instance_offset = render->GetGlobalInstanceOffset();
                 draw.instance_index = 0;
                 draw.geometry_vertex_offset = render->GetVertexOffset();
-                draw.previous_vertex_offset = render->GetMesh()->GetRenderPreviousDelta(draw.geometry_vertex_offset);
                 draw.geometry_meshlet_offset = render->GetGlobalMeshletOffset() + render->GetMeshletOffset();
                 draw.geometry_meshlet_count = plan.meshlets_worst;
-                draw.meshlet_vertex_base = render->GetMesh()->GetGlobalMeshletVertexOffset();
-                draw.meshlet_micro_base = render->GetMesh()->GetGlobalMeshletMicroOffset();
+                draw.meshlet_vertex_base = mesh->GetGlobalMeshletVertexOffset();
+                draw.meshlet_micro_base = mesh->GetGlobalMeshletMicroOffset();
                 const auto& bounds = render->GetGeometryBounds();
                 draw.geometry_bounds_min = bounds.GetMin();
                 draw.geometry_bounds_extent = bounds.GetSize();
                 draw.geometry_bounds_diag = draw.geometry_bounds_extent.Length();
                 draw.cluster_center = bounds.GetCenter();
                 draw.cluster_radius = draw.geometry_bounds_diag * 0.5f;
-                draw.max_render_distance_squared = plan.max_distance_sq;
-                const auto& sub_mesh = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex());
+                const float distance = render->GetMaxRenderDistance();
+                draw.max_render_distance_squared = distance > 0.0f && distance < numeric_limits<float>::max() * 0.5f ? distance * distance : 0.0f;
+                const auto& sub_mesh = mesh->GetSubMesh(render->GetSubMeshIndex());
                 const bool has_cluster_lod = sub_mesh.parent_page != nullptr || !sub_mesh.clusters.empty();
-                if (has_cluster_lod || render->HasInstancing())
-                {
-                    any_expandable.store(1u, memory_order_relaxed);
-                }
                 if (!has_cluster_lod || SelectObjectParent(render, draw, camera, view_position, view_forward, focal_pixels))
                 {
                     if (!cluster_densities[p].empty()) cluster_densities[p].clear();
@@ -6442,12 +6415,13 @@ namespace spartan
                     MeasureGeometryClusters(render, draw, camera, view_position, view_forward, focal_pixels, cluster_densities[p]);
                     PrepareExpandedClusters(render, cluster_densities[p], expanded_plans[p]);
                 }
+                plan.expandable = instanced || !expanded_plans[p].levels.empty() || !expanded_plans[p].requests.empty();
                 Sb_CullTask* task = m_cull_tasks.data() + plan.task_base;
-                for (uint32_t inst = 0; inst < plan.inst_n; inst += INSTANCE_CULL_BATCH_SIZE, ++task)
+                for (uint32_t inst = 0; inst < dc.instance_count; inst += INSTANCE_CULL_BATCH_SIZE, ++task)
                 {
-                    task->draw_index               = plan.draw_base;
+                    task->draw_index = p;
                     task->canopy_draw = 0;
-                    task->last_instance = min(inst + INSTANCE_CULL_BATCH_SIZE, plan.inst_n) - 1u;
+                    task->last_instance = min(inst + INSTANCE_CULL_BATCH_SIZE, dc.instance_count) - 1u;
                     task->refinement_draw         = 0;
                 }
             }
@@ -6458,16 +6432,17 @@ namespace spartan
             atomic<uint32_t> next_plan{ 0 };
             const uint32_t plan_count = static_cast<uint32_t>(plans.size());
             const uint32_t workers    = min(plan_count, max(ThreadPool::GetThreadCount(), 1u));
+            const uint32_t chunk      = clamp(plan_count / (workers * 16u), 4u, 32u);
             ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
             {
                 while (true)
                 {
-                    const uint32_t p = next_plan.fetch_add(4, memory_order_relaxed);
+                    const uint32_t p = next_plan.fetch_add(chunk, memory_order_relaxed);
                     if (p >= plan_count)
                     {
                         break;
                     }
-                    fill_plans(p, min(p + 4u, plan_count));
+                    fill_plans(p, min(p + chunk, plan_count));
                 }
             }, workers);
         }
@@ -6478,15 +6453,17 @@ namespace spartan
         SP_PROFILE_CPU_END();
 
         SP_PROFILE_CPU_START("indirect_expand");
-        if (any_expandable.load(memory_order_relaxed) != 0u)
+        if (!plans.empty())
         {
             static vector<ExpandedCommitSlot> commit_slots;
             static vector<uint32_t> active_expand_plans;
             commit_slots.resize(plans.size());
             active_expand_plans.clear();
-            for (size_t p = 0; p < plans.size(); ++p)
+            for (uint32_t p = 0; p < plans.size(); ++p)
             {
-                const IndirectPlan& plan = draw_plans[plans[p]];
+                const IndirectPlan& plan = plans[p];
+                if (!plan.expandable)
+                    continue;
                 const ExpandedClusterPlan& expanded = expanded_plans[p];
                 if (!expanded.requests.empty())
                 {
@@ -6497,9 +6474,10 @@ namespace spartan
                     commit_slots[p] = {};
                     continue;
                 }
-                PlanExpandedCommit(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
+                PlanExpandedCommit(plan.dc->render, p, plan.task_base, plan.dc->instance_count,
                     indirect_draw_capacity, expected_instances_worst_case, expected_survivors_worst_case,
                     expanded, commit_slots[p]);
+                m_has_impostor_indirect |= commit_slots[p].canopy;
                 if (commit_slots[p].commit_clusters || commit_slots[p].attach_proxy)
                 {
                     active_expand_plans.push_back(static_cast<uint32_t>(p));
@@ -6526,8 +6504,8 @@ namespace spartan
                             break;
                         }
                         const uint32_t p         = active_expand_plans[idx];
-                        const IndirectPlan& plan = draw_plans[plans[p]];
-                        CommitPlanWithProxyAt(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
+                        const IndirectPlan& plan = plans[p];
+                        CommitPlanWithProxyAt(plan.dc->render, p, plan.task_base, plan.dc->instance_count,
                             expanded_plans[p], commit_slots[p], diameter_pixels);
                     }
                 }, workers);
@@ -6535,33 +6513,12 @@ namespace spartan
             else if (active_count == 1)
             {
                 const uint32_t p         = active_expand_plans[0];
-                const IndirectPlan& plan = draw_plans[plans[p]];
-                CommitPlanWithProxyAt(plan.dc->render, plan.draw_base, plan.task_base, plan.inst_n,
+                const IndirectPlan& plan = plans[p];
+                CommitPlanWithProxyAt(plan.dc->render, p, plan.task_base, plan.dc->instance_count,
                     expanded_plans[p], commit_slots[p], diameter_pixels);
             }
         }
         SP_PROFILE_CPU_END();
-
-        // Classify whether any indirect draw uses alpha-testing or impostors so Pass_Visibility,
-        // Pass_Material_Resolve and Pass_GBuffer_Indirect skip empty category passes cleanly.
-        m_has_alpha_indirect    = false;
-        m_has_impostor_indirect = false;
-        for (uint32_t i = 0; i < m_indirect_draw_count; i++)
-        {
-            const uint32_t flags = m_indirect_draw_data[i].flags;
-            if ((flags & (1u << 14)) != 0u)
-            {
-                m_has_impostor_indirect = true;
-            }
-            else if ((flags & 16u) != 0u)
-            {
-                m_has_alpha_indirect = true;
-            }
-            if (m_has_alpha_indirect && m_has_impostor_indirect)
-            {
-                break;
-            }
-        }
 
         // Report the conservative pre-cull meshlet bound once per session.
         EnsureCullingBufferCapacity(m_indirect_draw_count, expected_instances_worst_case, expected_survivors_worst_case);
@@ -8904,20 +8861,29 @@ namespace spartan
         RHI_CommandList::EndMarker();
     }
 
-    void Renderer::Pass_ComputeBatchB(bool include_gi)
+    bool Renderer::Pass_ComputeBatchB(bool include_gi)
     {
+        bool denoise_on_graphics = false;
         RHI_CommandList::BeginMarker("compute_batch_b");
         if (!IsRestirActive())
         {
             Pass_ScreenSpaceAmbientOcclusion();
             Pass_ScreenSpaceShadows();
-            Pass_RayTracedShadows();
+            if (Pass_RayTracedShadows())
+            {
+                // Keep SIGMA on one queue across camera moves. Switching queues
+                // forces NRD to drain both queues and recreate its history.
+                denoise_on_graphics = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
+                if (!denoise_on_graphics)
+                    Pass_Denoise_RayTracedShadows();
+            }
         }
         if (include_gi && IsRestirActive())
         {
             Pass_ReSTIR_WithHistory(false);
         }
         RHI_CommandList::EndMarker();
+        return denoise_on_graphics;
     }
 
     bool Renderer::Pass_ReSTIR_CopyGBuffer()
@@ -9124,16 +9090,6 @@ namespace spartan
             }
 
             Pass_Reflections_Apply(eye_layer);
-
-            // capture half-res lit scene before fog/post for next frame's screen-space gi probe traces
-            if (IsRayTracedGiActive() && eye == 0)
-            {
-                if (RHI_Texture* tex_prev_lit = GetRenderTarget(Renderer_RenderTarget::rt_gi_prev_frame_lit))
-                {
-                    RHI_CommandList::Blit(GetRenderTarget(Renderer_RenderTarget::frame_render), tex_prev_lit, false);
-                    m_pass_state.rt_gi_prev_frame_valid = true;
-                }
-            }
         }
         Pass_LightFlares(eye_layer);
         // Fog the background to scene depth. Clouds add only the fog in front
@@ -9639,43 +9595,32 @@ namespace spartan
 
         const bool has_early_camera = m_frame_packet.valid ? m_frame_packet.has_camera : (Renderer::GetViewCamera() != nullptr);
 
-        // Conservative Hi-Z ocean visibility readback: when driving inland with zero ocean pixels
-        // reachable by any 32x32 screen tile (with a +6m wave/crest margin), allow reflections to
-        // overlap ComputeB and skip water/ocean passes with zero visual difference near coasts.
-        static uint32_t water_visible_hold_frames  = 30;
-        static uint32_t water_visibility_written   = 0;
-        static Vector3  water_vis_last_cam_pos     = Vector3::Zero;
-        const uint32_t water_vis_slot              = m_frame_resource_index % renderer_draw_data_buffer_count;
-        const Vector3 water_vis_cam_pos            = m_frame_packet.valid ? m_frame_packet.camera_position : (Renderer::GetViewCamera() ? Renderer::GetViewCamera()->GetEntity()->GetPosition() : Vector3::Zero);
-        const bool water_vis_camera_jumped         = Vector3::DistanceSquared(water_vis_cam_pos, water_vis_last_cam_pos) > 400.0f;
-        water_vis_last_cam_pos                     = water_vis_cam_pos;
-        if (!m_water_present)
+        // Reuse the visibility result only after the frame slot's GPU work has
+        // completed. Keep water after a positive result to cover camera motion.
+        const uint32_t water_vis_slot = m_frame_resource_index % renderer_draw_data_buffer_count;
+        if (!secondary_render_root_active && has_early_camera)
         {
-            water_visible_hold_frames = 0;
-        }
-        else if (m_non_ocean_water_present || !m_pass_state.ocean || secondary_render_root_active || IsStereoView() || IsRestirActive() || m_frame_num < 30 ||
-            water_vis_camera_jumped || (has_early_camera && water_vis_cam_pos.y <= m_pass_state.ocean->GetSeaLevel() + 2.5f))
-        {
-            water_visible_hold_frames = 30;
-        }
-        else if (water_visibility_written & (1u << water_vis_slot))
-        {
-            RHI_Buffer* buf_readback = GetBuffer(static_cast<Renderer_Buffer>(static_cast<uint32_t>(Renderer_Buffer::WaterVisibilityReadback0) + water_vis_slot));
-            const uint32_t gpu_visible = (buf_readback && buf_readback->GetMappedData()) ? *static_cast<const uint32_t*>(buf_readback->GetMappedData()) : 1u;
-            if (gpu_visible != 0u)
+            const Vector3 position = m_frame_packet.valid ? m_frame_packet.camera_position : Renderer::view().frame.camera_position;
+            const Vector3 forward  = m_frame_packet.valid ? m_frame_packet.camera_forward : Renderer::view().frame.camera_forward;
+            const bool camera_jumped = Vector3::DistanceSquared(position, m_pass_state.water_view_position) > 400.0f ||
+                                       Vector3::Dot(forward, m_pass_state.water_view_forward) < 0.99f;
+            m_pass_state.water_view_position = position;
+            m_pass_state.water_view_forward  = forward;
+
+            bool visible = !m_water_present || m_non_ocean_water_present || !m_pass_state.ocean || IsStereoView() || IsRestirActive() ||
+                m_is_hiz_suppressed || !m_pass_state.hiz_history_valid || m_frame_num < 30 || camera_jumped ||
+                position.y <= m_pass_state.ocean->GetSeaLevel() + 2.5f || !(m_pass_state.water_visibility_written & (1u << water_vis_slot));
+            if (!visible)
             {
-                water_visible_hold_frames = 30;
+                RHI_Buffer* readback = GetBuffer(static_cast<Renderer_Buffer>(static_cast<uint32_t>(Renderer_Buffer::WaterVisibilityReadback0) + water_vis_slot));
+                visible = !readback || !readback->GetMappedData() || *static_cast<const uint32_t*>(readback->GetMappedData()) != 0u;
             }
-            else if (water_visible_hold_frames > 0)
-            {
-                --water_visible_hold_frames;
-            }
+            if (visible)
+                m_pass_state.water_visible_hold_frames = 30;
+            else if (m_pass_state.water_visible_hold_frames > 0)
+                --m_pass_state.water_visible_hold_frames;
         }
-        else
-        {
-            water_visible_hold_frames = 30;
-        }
-        const bool water_visible = m_water_present && (water_visible_hold_frames > 0 || m_non_ocean_water_present || !m_pass_state.ocean || secondary_render_root_active || IsStereoView() || IsRestirActive());
+        const bool water_visible = m_water_present && (secondary_render_root_active || m_pass_state.water_visible_hold_frames > 0);
 
         const bool fog_prepared_async = has_early_camera && (IsRayTracedShadowsActive() || IsRestirActive()) &&
             !Xr::IsSessionRunning() && !IsSecondaryViewActive();
@@ -9734,8 +9679,23 @@ namespace spartan
         m_cross_queue_sync.pending_compute_timeline_value = batch_a_value;
         RHI_Device::SetFrameWait(batch_a_timeline, batch_a_value);
 
-        // the sky is first read by the reflection trace and fog injection; when fog_prepared_async is active
-        // we submit it right behind ComputeA so both finish during cull_early before scatter_commands starts
+        // Fog uses the previous exposure for light rejection. On a reset it
+        // must run on graphics after the texture has been cleared.
+        RHI_Texture* tex_exposure_previous = GetRenderTarget(Renderer_RenderTarget::auto_exposure_previous);
+        const bool auto_exposure_enabled = has_early_camera && (m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_enabled
+            : Renderer::GetViewCamera()->GetExposureMode() == CameraExposureMode::automatic);
+        if (has_early_camera)
+        {
+            Camera* camera = m_frame_packet.valid ? m_frame_packet.camera_identity : Renderer::GetViewCamera();
+            auto& exposure = Renderer::view().exposure;
+            exposure.history_reset = auto_exposure_enabled &&
+                (camera != exposure.camera || tex_exposure_previous != exposure.history_texture || !exposure.was_automatic);
+        }
+
+        // Inland fog samples the sky, TLAS and the last ocean state. It needs
+        // no screen-space inputs, so it can share the sky submission during culling.
+        const bool fog_with_sky = update_skysphere && fog_prepared_async && !water_visible && !Renderer::view().exposure.history_reset &&
+            !IsRestirActive() && RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
         RHI_CommandList* sky_commands = nullptr;
         RHI_Work sky_work;
         if (update_skysphere)
@@ -9744,6 +9704,8 @@ namespace spartan
             sky_commands->Begin();
             RHI_Device::Bind(sky_commands);
             Pass_Skysphere();
+            if (fog_with_sky)
+                Pass_Fog(0);
         }
         auto submit_sky = [&]()
         {
@@ -9808,10 +9770,11 @@ namespace spartan
             }
 
             Pass_GraphicsPhase1_Geometry(fog_prepared_async, fog_prepared_async && has_gpu_scatter);
-            if (m_water_present && m_pass_state.ocean && !secondary_render_root_active && !IsStereoView())
+            if (!secondary_render_root_active)
             {
-                Pass_Water_Visibility();
-                water_visibility_written |= (1u << water_vis_slot);
+                m_pass_state.water_visibility_written &= ~(1u << water_vis_slot);
+                if (Pass_Water_Visibility())
+                    m_pass_state.water_visibility_written |= (1u << water_vis_slot);
             }
             if (IsRestirActive() && m_transparents_present)
                 Pass_GBuffer(true);
@@ -9842,7 +9805,7 @@ namespace spartan
             const bool ocean_overlap_graphics = !secondary_render_root_active && ocean_prepared_async && water_visible;
             m_ocean_async_in_flight = ocean_overlap_graphics;
             RHI_Device::Bind(RHI_Frame_List::ComputeB);
-            Pass_ComputeBatchB(!restir_async);
+            const bool denoise_shadows = Pass_ComputeBatchB(!restir_async);
             RHI_Work batch_b = RHI_Device::Submit(
                 RHI_Frame_List::ComputeB,
                 nullptr,
@@ -9887,11 +9850,32 @@ namespace spartan
                 RHI_Device::IsAsyncComputeConcurrent();
             bool clouds_prepared_early     = false;
             RHI_Work rt_gi_work;
+            // Inland, shade reflections while compute traces shadows. Both GI
+            // and reflection shading write the radiance cache, so start GI
+            // after shading and overlap it with lighting and denoising instead.
+            const bool gi_after_reflections = rt_gi_async && !water_visible && fog_prepared_async &&
+                cvar_ray_traced_reflections.GetValueAs<bool>();
+            const bool gi_after_clouds = rt_gi_async && !gi_after_reflections;
+            auto submit_gi = [&](const RHI_Work& dependency)
+            {
+                RHI_CommandList* commands = RHI_Device::GetQueue(RHI_Queue_Type::Compute)->NextCommandList();
+                commands->Begin();
+                RHI_Device::Bind(commands);
+                Pass_RayTracedGI();
+                commands->Submit(nullptr, false, nullptr, dependency.timeline.get(), dependency.value);
+                rt_gi_work = commands->GetWork();
+                RHI_Device::Bind(RHI_Frame_List::Graphics);
+            };
+            // The sky submission follows batch A on compute. Clouds read its
+            // sky-view LUT even when no grass submission links the queues.
+            const RHI_Work* cloud_dependency = &batch_a;
             if (early_work_recorded)
             {
                 m_pcb_pass_cpu.eye_index = 0;
                 clouds_prepared_early    = Pass_Clouds_Prepare(rhi_all_mips);
-                if (rt_gi_async)
+                if (clouds_prepared_early && sky_work.timeline)
+                    cloud_dependency = &sky_work;
+                if (gi_after_clouds)
                 {
                     // submit shadows + clouds_prepare so Pass_RayTracedGI on Async Compute starts immediately after ComputeB
                     // and overlaps Pass_Particles_Simulate + Pass_Ocean/Pass_Reflections_Trace + Pass_Fog + Pass_Light on Graphics
@@ -9900,16 +9884,10 @@ namespace spartan
                         nullptr,
                         false,
                         nullptr,
-                        batch_a_timeline,
-                        batch_a_value
+                        cloud_dependency->timeline.get(),
+                        cloud_dependency->value
                     );
-                    RHI_CommandList* rt_gi_commands = RHI_Device::GetQueue(RHI_Queue_Type::Compute)->NextCommandList();
-                    rt_gi_commands->Begin();
-                    RHI_Device::Bind(rt_gi_commands);
-                    Pass_RayTracedGI();
-                    rt_gi_commands->Submit(nullptr, false, nullptr, clouds_work.timeline.get(), clouds_work.value);
-                    rt_gi_work = rt_gi_commands->GetWork();
-                    RHI_Device::Bind(RHI_Frame_List::Graphics);
+                    submit_gi(clouds_work);
                 }
                 if (!secondary_render_root_active)
                 {
@@ -9928,26 +9906,12 @@ namespace spartan
                     nullptr,
                     false,
                     nullptr,
-                    rt_gi_async ? nullptr : batch_a_timeline,
-                    rt_gi_async ? 0 : batch_a_value
+                    gi_after_clouds ? nullptr : cloud_dependency->timeline.get(),
+                    gi_after_clouds ? 0 : cloud_dependency->value
                 );
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
             }
 
-            RHI_Texture* tex_exposure_previous =
-                GetRenderTarget(Renderer_RenderTarget::auto_exposure_previous);
-            const bool auto_exposure_enabled = m_frame_packet.valid
-                ? m_frame_packet.camera_auto_exposure_enabled
-                : (Renderer::GetViewCamera()->GetExposureMode() == CameraExposureMode::automatic);
-            Camera* exposure_camera_id = m_frame_packet.valid ? m_frame_packet.camera_identity : Renderer::GetViewCamera();
-            Renderer::view().exposure.history_reset =
-                auto_exposure_enabled &&
-                (
-                    exposure_camera_id != Renderer::view().exposure.camera ||
-                    tex_exposure_previous !=
-                    Renderer::view().exposure.history_texture ||
-                    !Renderer::view().exposure.was_automatic
-                );
             if (Renderer::view().exposure.history_reset)
             {
                 RHI_CommandList::ClearTexture(
@@ -9956,20 +9920,18 @@ namespace spartan
                 );
             }
 
-            // Fog and early reflections (inland) run on Graphics overlapping ComputeB, waiting only on sky_work.
+            // Graphics waits for the sky before sampling it in fog or reflections.
             bool reflections_shaded_early = false;
             bool overlap_post_sky         = false;
-            if (fog_prepared_async)
+            if (fog_prepared_async && !fog_with_sky)
             {
-                Pass_Fog(0, rhi_all_mips);
+                Pass_Fog(0);
                 overlap_post_sky = true;
             }
             if (!IsRestirActive() && early_work_recorded && !water_visible)
             {
                 Pass_Reflections_Trace(rhi_all_mips);
-                // When RT GI is already running concurrently on Async Compute (writing radiance_cache),
-                // defer Pass_Reflections_Shade until after the RT GI sync barrier so radiance_cache has no cross-queue hazard.
-                if (fog_prepared_async && !rt_gi_async)
+                if (fog_prepared_async && !gi_after_clouds)
                 {
                     Pass_Reflections_Shade(rhi_all_mips);
                     reflections_shaded_early = true;
@@ -9981,6 +9943,8 @@ namespace spartan
             {
                 post_sky_work = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, sky_work.timeline.get(), sky_work.value);
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
+                if (gi_after_reflections)
+                    submit_gi(post_sky_work);
             }
 
             if (restir_async)
@@ -9993,13 +9957,18 @@ namespace spartan
             RHI_Device::SetFrameWait(compute_b_timeline, compute_b_value);
             m_ocean_async_in_flight = false;
 
+            // This batch waits for ComputeB. GI does not sample the shadow mask,
+            // so it can run concurrently with SIGMA and the lighting passes.
+            if (denoise_shadows)
+                Pass_Denoise_RayTracedShadows();
+
             const uint32_t eye_count = xr_stereo ? Xr::eye_count : 1;
             for (uint32_t eye = 0; eye < eye_count; eye++)
             {
                 const uint32_t eye_layer = xr_stereo ? eye : rhi_all_mips;
                 m_pcb_pass_cpu.eye_index = xr_stereo ? eye : 0;
                 if (!fog_prepared_async)
-                    Pass_Fog(eye, eye_layer);
+                    Pass_Fog(eye);
                 ProduceFrame_PerEye(
                     eye,
                     eye_layer,

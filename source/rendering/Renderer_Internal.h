@@ -209,6 +209,11 @@ namespace spartan
             bool depth_history_cleared = false;
             // gbuffer_depth_hiz holds a complete depth pyramid from the previous frame the early cull can test against
             bool hiz_history_valid = false;
+            // The visibility readback ring belongs to the primary camera.
+            uint32_t water_visibility_written = 0;
+            uint32_t water_visible_hold_frames = 30;
+            math::Vector3 water_view_position = math::Vector3::Zero;
+            math::Vector3 water_view_forward = math::Vector3::Forward;
             // the late cull ran this frame, so the late tessellated args and the late survivor ranges are live
             bool cull_late_active = false;
             RestirState restir;
@@ -219,7 +224,6 @@ namespace spartan
             TemporalPingPong ssao_history;
             TemporalPingPong reactivity_history;
             TemporalPingPong rt_gi_history;
-            bool             rt_gi_prev_frame_valid = false;
             TemporalPingPong fog_history;
             Renderer_RenderTarget fog_source = Renderer_RenderTarget::fog_scatter;
             Renderer_RenderTarget fog_water_source = Renderer_RenderTarget::fog_water_source;
@@ -355,22 +359,24 @@ namespace spartan
 
             void ResetCameraHistory()
             {
+                water_visibility_written = 0;
+                water_visible_hold_frames = 30;
                 sun_history_id = 0;
                 ssao_history.Reset();
                 rt_gi_history.Reset();
-                rt_gi_prev_frame_valid = false;
                 fog_history.Reset();
                 restir.history_invalid = true;
             }
 
             void ResetResolutionHistory()
             {
+                water_visibility_written = 0;
+                water_visible_hold_frames = 30;
                 sun_history_id = 0;
                 cloud_history.Reset();
                 cloud_environment.environment_dirty = true;
                 ssao_history.Reset();
                 rt_gi_history.Reset();
-                rt_gi_prev_frame_valid = false;
                 fog_history.Reset();
                 particle_volume_history.Reset();
                 reactivity_history.Reset();
@@ -421,7 +427,6 @@ namespace spartan
             TemporalPingPong ssao_history;
             TemporalPingPong reactivity_history;
             TemporalPingPong rt_gi_history;
-            bool             rt_gi_prev_frame_valid = false;
             TemporalPingPong fog_history;
             Renderer_RenderTarget fog_source       = Renderer_RenderTarget::fog_scatter;
             Renderer_RenderTarget fog_water_source = Renderer_RenderTarget::fog_water_source;

@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../core/Engine.h"
 #include "../font/Font.h"
 #include "../rendering/Renderer.h"
+#include "../rendering/RenderThread.h"
 #include "../rhi/RHI_Viewport.h"
 #include "../display/Display.h"
 #include "../memory/Allocator.h"
@@ -78,7 +79,8 @@ namespace spartan
         bool profile_cpu               = true;
         bool profile_gpu               = true;
         float profiling_interval_sec   = 0.25f;
-        float time_since_profiling_sec = profiling_interval_sec;
+        float time_since_profiling_sec = 0.0f;
+        bool poll_next_frame           = true;
 
         // time
         float time_frame_avg          = 0.0f;
@@ -126,6 +128,8 @@ namespace spartan
         vector<TimeBlock> m_time_blocks_read;
         // dedicated render thread time blocks (written exclusively on render thread, merged at frame sync point)
         constexpr uint32_t rt_timeblock_id_bit = 0x80000000u;
+        // Worker CPU and GPU blocks in one wall frame can originate from different dispatches.
+        constexpr uint32_t rt_gpu_id_bit = 0x40000000u;
         vector<int> open_rt_time_blocks;
         vector<TimeBlock> m_rt_time_blocks_write;
         vector<TimeBlock> m_rt_completed_blocks;
@@ -146,6 +150,11 @@ namespace spartan
         bool continuous = true;
         bool timeline_needs_wall = false;
         array<RHI_TimestampCalibration, static_cast<size_t>(RHI_Queue_Type::Max)> gpu_calibrations;
+        decltype(gpu_calibrations) rt_gpu_calibrations;
+        double rt_frame_start_cpu = 0.0;
+        double joined_frame_start = -1.0;
+        uint64_t joined_frame_number = 0;
+        bool rt_recording = false;
         uint32_t incomplete_blocks_last = 0;
 
         // stutter detection
@@ -174,26 +183,28 @@ namespace spartan
         {
             for (TimeBlock& block : blocks)
                 if (!block.TryResolveGpu()) return false;
-            uint64_t reference = 0;
+            // Uncalibrated D3D12 queues have independent clocks. Find each
+            // origin once, before converting the captured ticks to milliseconds.
+            auto clock_index = [](const TimeBlock& block) -> size_t
+            {
+#if defined(API_GRAPHICS_D3D12)
+                return static_cast<size_t>(block.GetQueueType());
+#else
+                return 0;
+#endif
+            };
+            array<uint64_t, static_cast<size_t>(RHI_Queue_Type::Max) + 1> origins = {};
             for (const TimeBlock& block : blocks)
             {
                 if (block.GetType() != TimeBlockType::Gpu) continue;
                 const uint64_t tick = block.GetTimestampRawTick(block.GetTimestampIndexStart());
-                if (tick && (!reference || tick < reference)) reference = tick;
+                uint64_t& origin = origins[clock_index(block)];
+                if (tick && (!origin || tick < origin)) origin = tick;
             }
+            const auto period = RHI_Device::Caps().timestamp_period;
             for (TimeBlock& block : blocks)
                 if (block.GetType() == TimeBlockType::Gpu)
-                {
-                    uint64_t queue_reference = reference;
-#if defined(API_GRAPHICS_D3D12)
-                    // Uncalibrated D3D12 queues have independent clocks.
-                    queue_reference = UINT64_MAX;
-                    for (const TimeBlock& other : blocks)
-                        if (other.GetType() == TimeBlockType::Gpu && other.GetQueueType() == block.GetQueueType())
-                            queue_reference = min(queue_reference, other.GetTimestampRawTick(other.GetTimestampIndexStart()));
-#endif
-                    block.ResolveGpuTimestamps(queue_reference, RHI_Device::Caps().timestamp_period);
-                }
+                    block.ResolveGpuTimestamps(origins[clock_index(block)], period);
             return true;
         }
 
@@ -202,6 +213,12 @@ namespace spartan
         float frame_duration_ms = 0.0f;
         float captured_frame_duration_ms = 0.0f;
         float captured_pacing_time_ms = 0.0f;
+
+        uint64_t profiled_frame_number()
+        {
+            // Capture the same pre-render counter on both threaded and synchronous frames.
+            return joined_frame_start == frame_start_cpu ? joined_frame_number : Renderer::GetFrameNumber();
+        }
 
         void read_pending_timelines()
         {
@@ -380,8 +397,23 @@ namespace spartan
             CaptureRow frame;
             vector<CaptureRow> rows;
             vector<TimeBlock> blocks;
+            bool resolved = false;
         };
         deque<PendingCapture> pending_captures;
+
+        // Only touch command lists between the worker join and the next handoff.
+        // PostTick can then serialize the resolved blocks concurrently with rendering.
+        void resolve_pending_samples()
+        {
+            for (auto& capture : pending_captures)
+            {
+                if (!capture.resolved)
+                    capture.resolved = resolve_time_blocks(capture.blocks);
+                if (!capture.resolved)
+                    break;
+            }
+            read_pending_timelines();
+        }
 
         string csv_escape(const string& value)
         {
@@ -516,9 +548,11 @@ namespace spartan
             return true;
         }
 
+        // Worker timestamps can arrive one frame later. Serialize the completed
+        // set so each row uses the metadata of the frame that submitted it.
         void read_pending_captures()
         {
-            while (!pending_captures.empty() && resolve_time_blocks(pending_captures.front().blocks))
+            while (!pending_captures.empty() && pending_captures.front().resolved)
             {
                 auto& capture = pending_captures.front();
                 float gpu_busy_ms = 0.0f;
@@ -528,14 +562,28 @@ namespace spartan
                 uint32_t invalid_gpu = 0;
                 float first_gpu = numeric_limits<float>::max(), last_gpu = numeric_limits<float>::lowest();
                 vector<pair<float, float>> gpu_intervals;
+                const auto serialize_start = chrono::steady_clock::now();
+                capture.rows.reserve(capture.blocks.size());
                 for (size_t i = 0; i < capture.blocks.size(); i++)
                 {
                     const TimeBlock& block = capture.blocks[i];
-                    if (block.GetType() != TimeBlockType::Gpu) continue;
-                    auto& row = capture.rows[i];
+                    auto& row = capture.rows.emplace_back();
+                    for (auto column : {CaptureColumn_CaptureFrame, CaptureColumn_EngineFrame, CaptureColumn_Api, CaptureColumn_Mode,
+                        CaptureColumn_GpuTimingEnabled, CaptureColumn_RhiTimestampsDropped})
+                        row[column] = capture.frame[column];
+                    row[CaptureColumn_RowType] = "block";
+                    row[CaptureColumn_BlockIndex] = to_string(i);
+                    row[CaptureColumn_BlockId] = to_string(block.GetId());
+                    row[CaptureColumn_ParentId] = to_string(block.GetParentId());
+                    row[CaptureColumn_TreeDepth] = to_string(block.GetTreeDepth());
+                    row[CaptureColumn_Name] = block.GetName() ? block.GetName() : "";
+                    row[CaptureColumn_BlockType] = block.GetType() == TimeBlockType::Cpu ? "cpu" : "gpu";
+                    row[CaptureColumn_Queue] = queue_name(block.GetQueueType());
+                    row[CaptureColumn_CpuScope] = (block.GetId() & rt_timeblock_id_bit) ? "render_thread" : "main_thread";
                     row[CaptureColumn_StartMs] = format_float(block.GetStartMs());
                     row[CaptureColumn_EndMs] = format_float(block.GetEndMs());
                     row[CaptureColumn_DurationMs] = format_float(block.GetDuration());
+                    if (block.GetType() != TimeBlockType::Gpu) continue;
                     row[CaptureColumn_GpuTimingValid] = block.IsTimingValid() ? "1" : "0";
                     gpu_valid |= block.IsTimingValid();
                     row[CaptureColumn_GpuCalibrated] = block.IsGpuCalibrated() ? "1" : "0";
@@ -563,6 +611,8 @@ namespace spartan
                 capture.frame[CaptureColumn_GpuCalibrated] = gpu_valid && calibrated ? "1" : "0";
                 capture.frame[CaptureColumn_CalibrationDeviationMs] = format_float(static_cast<float>(deviation_ms));
                 capture.frame[CaptureColumn_InvalidGpuScopes] = to_string(invalid_gpu);
+                capture.frame[CaptureColumn_ProfilerSerializeMs] = format_float(
+                    chrono::duration<float, milli>(chrono::steady_clock::now() - serialize_start).count());
                 append_capture_row(capture_buffer, capture.frame);
                 for (const auto& row : capture.rows) append_capture_row(capture_buffer, row);
                 pending_captures.pop_front();
@@ -573,10 +623,7 @@ namespace spartan
             const float profiler_readback_ms
         )
         {
-            const auto serialize_start =
-                chrono::steady_clock::now();
-            const uint64_t engine_frame =
-                Renderer::GetFrameNumber();
+            const uint64_t engine_frame = profiled_frame_number();
             const string api =
                 Renderer::GetRhiApiType() ==
                     RHI_Api_Type::Vulkan ?
@@ -590,107 +637,19 @@ namespace spartan
                         "d3d12";
             const bool gpu_timing_enabled =
                 cvar_debug_gpu_timing.GetValue();
-            const bool gpu_timing_valid =
-                any_of(
-                    m_time_blocks_read.begin(),
-                    m_time_blocks_read.end(),
-                    [](const TimeBlock& block)
-                    {
-                        return
-                            block.IsComplete() &&
-                            block.GetType() ==
-                                TimeBlockType::Gpu &&
-                            block.GetDuration() > 0.0f;
-                    }
-                );
             const char* capture_mode =
                 capture_gpu_sample_this_frame ?
                     "cpu_gpu_per_frame" :
                     "low_overhead_cpu_per_frame";
             PendingCapture capture;
-            capture.rows.reserve(m_time_blocks_read.size());
-            capture.blocks.reserve(m_time_blocks_read.size());
-
-            uint32_t block_index = 0;
-            for (
-                const TimeBlock& block :
-                m_time_blocks_read
-            )
-            {
-                if (!block.IsComplete())
-                {
-                    continue;
-                }
-
-                array<
-                    string,
-                    CaptureColumn_Count
-                > fields;
-                fields[CaptureColumn_RowType] =
-                    "block";
-                fields[CaptureColumn_CaptureFrame] =
-                    to_string(capture_frame_count);
-                fields[CaptureColumn_EngineFrame] =
-                    to_string(engine_frame);
-                fields[CaptureColumn_BlockIndex] =
-                    to_string(block_index++);
-                fields[CaptureColumn_BlockId] =
-                    to_string(block.GetId());
-                fields[CaptureColumn_ParentId] =
-                    to_string(block.GetParentId());
-                fields[CaptureColumn_TreeDepth] =
-                    to_string(block.GetTreeDepth());
-                fields[CaptureColumn_Name] =
-                    block.GetName() ?
-                        block.GetName() :
-                        "";
-                fields[CaptureColumn_BlockType] =
-                    block.GetType() ==
-                        TimeBlockType::Cpu ?
-                            "cpu" :
-                            "gpu";
-                fields[CaptureColumn_Queue] =
-                    queue_name(block.GetQueueType());
-                fields[CaptureColumn_StartMs] =
-                    format_float(block.GetStartMs());
-                fields[CaptureColumn_EndMs] =
-                    format_float(block.GetEndMs());
-                fields[CaptureColumn_DurationMs] =
-                    format_float(block.GetDuration());
-                fields[CaptureColumn_Api] = api;
-                fields[CaptureColumn_Mode] =
-                    capture_mode;
-                fields[CaptureColumn_GpuTimingEnabled] =
-                    gpu_timing_enabled ? "1" : "0";
-                if (
-                    block.GetType() ==
-                    TimeBlockType::Gpu
-                )
-                {
-                    fields[
-                        CaptureColumn_GpuTimingValid
-                    ] =
-                        gpu_timing_valid ?
-                            "1" :
-                            "0";
-                }
-                fields[CaptureColumn_CpuScope] =
-                    "main_thread";
-                fields[
-                    CaptureColumn_RhiTimestampsDropped
-                ] =
-                    to_string(
-                        Profiler::
-                            m_rhi_timestamps_dropped
-                    );
-                capture.rows.push_back(move(fields));
-                capture.blocks.push_back(block);
-            }
-
             vector<pair<float, float>> waits;
+            float cpu_elapsed_ms = 0.0f;
             for (const auto& block : m_time_blocks_read)
-                if (block.GetType() == TimeBlockType::Cpu && is_cpu_wait(block.GetName()))
-                    waits.emplace_back(block.GetStartMs(), block.GetEndMs());
+            {
+                if (block.GetType() != TimeBlockType::Cpu || (block.GetId() & rt_timeblock_id_bit)) continue;
+                if (!block.HasParent()) cpu_elapsed_ms += block.GetDuration();
+                else if (is_cpu_wait(block.GetName())) waits.emplace_back(block.GetStartMs(), block.GetEndMs());
+            }
             sort(waits.begin(), waits.end());
             float wait_ms = 0.0f, wait_end_ms = numeric_limits<float>::lowest();
             for (const auto& [start, end] : waits)
@@ -698,10 +657,7 @@ namespace spartan
                 wait_ms += max(0.0f, end - max(start, wait_end_ms));
                 wait_end_ms = max(wait_end_ms, end);
             }
-            const float acquire_ms =
-                captured_block_duration(
-                    "frame_acquire"
-                );
+            const float acquire_ms = captured_block_duration("acquire_image_wait");
             const float submit_ms =
                 captured_block_duration(
                     "queue_submit_graphics"
@@ -723,13 +679,6 @@ namespace spartan
                     "frame_present"
                 );
 
-            const float serialize_ms =
-                static_cast<float>(
-                    chrono::duration<double, milli>(
-                        chrono::steady_clock::now() -
-                        serialize_start
-                    ).count()
-                );
             array<
                 string,
                 CaptureColumn_Count
@@ -748,9 +697,6 @@ namespace spartan
                 format_float(
                     frame_duration_ms
                 );
-            float cpu_elapsed_ms = 0.0f;
-            for (const auto& block : m_time_blocks_read)
-                if (block.GetType() == TimeBlockType::Cpu && !block.HasParent()) cpu_elapsed_ms += block.GetDuration();
             fields[CaptureColumn_CpuMs] = format_float(max(0.0f, cpu_elapsed_ms - wait_ms));
             fields[CaptureColumn_GpuBusyMs] =
                 format_float(time_gpu_last);
@@ -768,8 +714,6 @@ namespace spartan
                 format_float(present_ms);
             fields[CaptureColumn_ProfilerReadbackMs] =
                 format_float(profiler_readback_ms);
-            fields[CaptureColumn_ProfilerSerializeMs] =
-                format_float(serialize_ms);
             fields[
                 CaptureColumn_ProfilerWriteMsPrevious
             ] =
@@ -944,14 +888,11 @@ namespace spartan
                 capture_mode;
             fields[CaptureColumn_GpuTimingEnabled] =
                 gpu_timing_enabled ? "1" : "0";
-            fields[CaptureColumn_GpuTimingValid] =
-                gpu_timing_valid ?
-                    "1" :
-                    "0";
             fields[CaptureColumn_CpuScope] =
                 "main_thread";
 
             capture.frame = move(fields);
+            capture.blocks = move(m_time_blocks_read);
             pending_captures.push_back(move(capture));
             capture_frame_count++;
 
@@ -1348,7 +1289,12 @@ namespace spartan
     void Profiler::Shutdown()
     {
         // Shutdown is allowed to drain GPU work; the render loop never waits for profiling.
-        if (!pending_captures.empty()) RHI_Device::QueueWaitAll();
+        if (!pending_captures.empty())
+        {
+            RenderThread::WaitForIdle();
+            RHI_Device::QueueWaitAll();
+            CommitRenderThreadBlocks();
+        }
         read_pending_captures();
         pending_timelines.clear();
         if (capture_stream.is_open())
@@ -1567,12 +1513,16 @@ namespace spartan
         return static_cast<float>(time_ms - frame_start_cpu);
     }
 
-    double Profiler::GetFrameStartMs() { return frame_start_cpu; }
+    double Profiler::GetFrameStartMs()
+    {
+        return this_thread::get_id() == render_thread_id ? rt_frame_start_cpu : frame_start_cpu;
+    }
     const RHI_TimestampCalibration& Profiler::GetGpuCalibration(RHI_Queue_Type queue)
     {
         static const RHI_TimestampCalibration unavailable;
         const size_t index = static_cast<size_t>(queue);
-        return index < gpu_calibrations.size() ? gpu_calibrations[index] : unavailable;
+        const auto& calibrations = this_thread::get_id() == render_thread_id ? rt_gpu_calibrations : gpu_calibrations;
+        return index < calibrations.size() ? calibrations[index] : unavailable;
     }
     void Profiler::SetContinuous(bool enabled) { continuous = enabled; }
     bool Profiler::IsContinuous() { return continuous; }
@@ -1624,8 +1574,9 @@ namespace spartan
         // measure frame duration for timeline
         frame_duration_ms = GetCpuOffsetMs(RHI_Device::GetCpuTimestampMs());
 
+        if (joined_frame_start != frame_start_cpu)
+            resolve_pending_samples();
         read_pending_captures();
-        read_pending_timelines();
 
         // CPU capture is immediate; GPU samples resolve when their submission completes.
         const bool sampled_frame = poll;
@@ -1750,7 +1701,7 @@ namespace spartan
                 max(time_cpu_last, 0.0f);
 
             sort(rt_wait_intervals.begin(), rt_wait_intervals.end());
-            float rt_wait_end_ms = 0.0f;
+            float rt_wait_end_ms = numeric_limits<float>::lowest();
             float rt_active_ms   = time_rt_root;
             for (const auto& [start_ms, end_ms] : rt_wait_intervals)
             {
@@ -1845,12 +1796,14 @@ namespace spartan
             close_capture();
         }
 
-        // check whether we should profile or not
+        // Arm the worker's CPU sample one frame ahead, so a periodic capture
+        // contains the worker that the sampled main frame actually joins.
+        poll = poll_next_frame;
         time_since_profiling_sec += static_cast<float>(Timer::GetDeltaTimeRealSec());
-        if (time_since_profiling_sec >= profiling_interval_sec)
+        poll_next_frame = time_since_profiling_sec >= profiling_interval_sec;
+        if (poll_next_frame)
         {
             time_since_profiling_sec = 0.0f;
-            poll = true;
         }
 
         // nobody watches a headless frame, the overlay would only cover agent screenshots, profiler_snapshot has the numbers
@@ -1894,7 +1847,7 @@ namespace spartan
         if (pending_timelines.size() >= 120) pending_timelines.pop_front();
         timeline_needs_wall = true;
         pending_timelines.push_back({blocks, frame_duration_ms, static_cast<float>(Timer::GetPacingTimeMs()),
-            Renderer::GetFrameNumber(), incomplete_blocks_last, m_rhi_timestamps_dropped, frame_start_cpu});
+            profiled_frame_number(), incomplete_blocks_last, m_rhi_timestamps_dropped, frame_start_cpu});
         if (capture_this_frame) m_time_blocks_read = move(blocks);
     }
 
@@ -1909,8 +1862,12 @@ namespace spartan
         open_rt_time_blocks.clear();
         m_rt_timeblock_count = 0;
         // snapshot main thread's poll & gpu-sample flags at frame dispatch (happens-before via RenderThread::Submit)
-        rt_poll               = poll;
-        rt_capture_gpu_sample = !capture_this_frame || capture_gpu_sample_this_frame;
+        rt_poll               = poll || poll_next_frame;
+        rt_capture_gpu_sample = poll && (!capture_this_frame || capture_gpu_sample_this_frame);
+        // FrameStart can refresh both clocks while the worker is still recording.
+        rt_frame_start_cpu    = frame_start_cpu;
+        rt_gpu_calibrations   = gpu_calibrations;
+        rt_recording          = capture_this_frame;
 
         // transfer any open gpu submission blocks (e.g. ComputeA/ComputeB opened in BeginFrame)
         // to the render thread's write buffer so SubmissionEnd closes them on the render thread without racing
@@ -1950,17 +1907,31 @@ namespace spartan
 
     void Profiler::CommitRenderThreadBlocks()
     {
+        joined_frame_start  = frame_start_cpu;
+        joined_frame_number = Renderer::GetFrameNumber();
         lock_guard<mutex> lock(m_rt_blocks_mutex);
-        if (m_rt_completed_blocks.empty())
-        {
-            return;
-        }
-        m_time_blocks_write.reserve(m_time_blocks_write.size() + m_rt_completed_blocks.size());
+        // The previous frame is still pending at the join. Keep its GPU work
+        // together, including submissions opened on main and closed by the worker.
+        PendingTimeline* submitted = !pending_timelines.empty() && pending_timelines.back().frame_start == rt_frame_start_cpu
+            ? &pending_timelines.back() : nullptr;
         for (TimeBlock& block : m_rt_completed_blocks)
         {
-            m_time_blocks_write.push_back(move(block));
+            if (block.GetType() == TimeBlockType::Gpu)
+            {
+                if (rt_recording && !pending_captures.empty())
+                    pending_captures.back().blocks.push_back(block);
+                if (submitted)
+                    submitted->blocks.push_back(move(block));
+            }
+            else if (poll)
+            {
+                // Show the worker alongside the main-thread wait that joins it.
+                block.RebaseCpu(frame_start_cpu);
+                m_time_blocks_write.push_back(move(block));
+            }
         }
         m_rt_completed_blocks.clear();
+        resolve_pending_samples();
     }
 
     float Profiler::GetTimeRenderThreadActiveLast()
@@ -2017,7 +1988,7 @@ namespace spartan
             m_rt_time_blocks_write.emplace_back();
             const int rt_index = static_cast<int>(m_rt_time_blocks_write.size()) - 1;
             m_rt_time_blocks_write.back().Begin(
-                rt_timeblock_id_bit | (++m_rt_timeblock_count),
+                rt_timeblock_id_bit | (type == TimeBlockType::Gpu ? rt_gpu_id_bit : 0u) | (++m_rt_timeblock_count),
                 func_name,
                 type,
                 parent_id,
@@ -2511,7 +2482,7 @@ namespace spartan
             snapshot.fps_generated = m_fps_generated;
             snapshot.fps           = m_fps + m_fps_generated;
             snapshot.frame_ms      = m_fps > 0.0f ? 1000.0f / m_fps : 0.0f;
-            snapshot.frame         = Renderer::GetFrameNumber();
+            snapshot.frame         = profiled_frame_number();
             snapshot.presents      = Timer::GetPresentsPerFrame();
             snapshot.fg_latency_ms = input_latency.hold_ms;
 

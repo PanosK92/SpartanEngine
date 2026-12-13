@@ -242,29 +242,34 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float2 uv_source        = (pixel + 0.5f) / resolution_out;
     float  mip_count        = pass_float(pass_reflections_shade::mip_count);
     uint   light_count      = pass_uint(pass_reflections_shade::light_count);
-    uint   seed             = (pixel.x * 1973u + pixel.y * 9277u + buffer_frame.frame * 26699u) | 1u;
 
     // the tracer leaves the pixels it does not own all zero, sky, what restir covers and lobes past the roughness cut,
     // a miss carries its direction
     bool traced = any(gbuffer_position != 0.0f);
 
-    // feed the radiance cache with 1 rotating pixel per 4x4 block (or 8x8 when screen-probe RTGI already populates
-    // primary surfaces every frame), keeping off-screen reflection cells fresh at 4x lower secondary ray cost
+    // Compact the rotating 4x4 (8x8 with GI) cache samples into contiguous
+    // waves. Otherwise a whole wave runs a secondary bounce for one lane.
     bool  rt_gi_active = is_ray_traced_gi_enabled();
-    uint  feed_mask    = rt_gi_active ? 7u : 3u;
-    uint2 feed_slot    = rt_gi_active
-        ? uint2(buffer_frame.frame & 7u, (buffer_frame.frame >> 3u) & 7u)
-        : uint2(buffer_frame.frame & 3u, (buffer_frame.frame >> 2u) & 3u);
-    if ((thread_id.x & feed_mask) == feed_slot.x && (thread_id.y & feed_mask) == feed_slot.y)
+    uint  shift        = rt_gi_active ? 3u : 2u;
+    uint  mask         = (1u << shift) - 1u;
+    uint2 feed_id      = (thread_id.xy << shift) + (uint2(buffer_frame.frame, buffer_frame.frame >> shift) & mask);
+    uint2 feed_pixel   = checkerboard ? reflections_checkerboard_pixel(feed_id) : feed_id;
+    if (all(feed_pixel < active_resolution))
     {
-        float own_share = get_rt_reflection_cached(uv_source);
-        bool  owned     = get_depth(uv_source) > 0.0f && !rt_gi_active;
-        bool  own_cell  = owned && (traced ? reflections_random(seed) < own_share : own_share >= 1.0f);
-        if (own_cell || (traced && hit_distance > 0.0f))
+        float4 hit      = tex[feed_id];
+        float2 feed_uv  = (feed_pixel + 0.5f) / resolution_out;
+        uint   seed     = (feed_pixel.x * 1973u + feed_pixel.y * 9277u + buffer_frame.frame * 26699u) | 1u;
+        bool   own_cell = false;
+        if (!rt_gi_active && get_depth(feed_uv) > 0.0f)
         {
-            float3 feed_position = own_cell ? get_position(uv_source) : gbuffer_position.xyz;
-            float3 feed_normal   = own_cell ? get_normal(uv_source) : tex2[thread_id.xy].xyz;
-            reflections_feed_cache(feed_position, feed_normal, pixel, seed, mip_count, light_count);
+            float own_share = get_rt_reflection_cached(feed_uv);
+            own_cell = any(hit != 0.0f) ? reflections_random(seed) < own_share : own_share >= 1.0f;
+        }
+        if (own_cell || hit.w > 0.0f)
+        {
+            float3 feed_position = own_cell ? get_position(feed_uv) : hit.xyz;
+            float3 feed_normal   = own_cell ? get_normal(feed_uv) : tex2[feed_id].xyz;
+            reflections_feed_cache(feed_position, feed_normal, feed_pixel, seed, mip_count, light_count);
         }
     }
 

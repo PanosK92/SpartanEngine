@@ -5281,6 +5281,14 @@ namespace spartan
         }
     }
 
+    span<const BoundingBox> Terrain::GetRiverBounds(uint64_t entity_id) const
+    {
+        const auto it = m_river_bounds.find(entity_id);
+        if (it == m_river_bounds.end())
+            return {};
+        return it->second;
+    }
+
     void Terrain::SpawnFlowRivers()
     {
         Entity* root = GetEntity();
@@ -5289,6 +5297,7 @@ namespace spartan
             return;
         }
 
+        m_river_bounds.clear();
         // leftover from when rivers sat on the terrain root
         vector<Entity*> root_children = root->GetChildren();
         for (Entity* child : root_children)
@@ -5407,6 +5416,15 @@ namespace spartan
                 for (uint32_t n = base; n < base + 4; ++n)
                     indices.insert(indices.end(), {n, n + 5, n + 1, n + 1, n + 5, n + 6});
                 distance += length;
+            }
+            // A single river can cross kilometres of unrelated terrain. Keep
+            // local bounds for short stretches before the mesh is reordered.
+            auto& bounds = m_river_bounds[river->GetObjectId()];
+            constexpr size_t vertices_per_box = 8 * 2 * size(cross_section);
+            for (size_t first = 0; first < vertices.size(); first += vertices_per_box)
+            {
+                const size_t count = min(vertices_per_box, vertices.size() - first);
+                bounds.emplace_back(vertices.data() + first, static_cast<uint32_t>(count));
             }
             auto mesh = make_shared<Mesh>();
             mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);

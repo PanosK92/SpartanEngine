@@ -10,8 +10,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "rt_gi_common.hlsl"
 //=============================
 
-// phase 0: place one uniform probe per 16x16 screen tile (with temporal r2 sub-tile jitter)
-//          and zero the adaptive lookup grid + allocator counter
+// phase 0: place one uniform probe per 16x16 screen tile, preserve the previous
+//          adaptive lookup and clear the current grid + allocator counter
 // phase 1: inspect 8x8 sub-tiles and allocate adaptive probes where the 2x2 uniform probes
 //          cannot explain the surface (depth edges, thin geometry, corners, indoor frames)
 
@@ -60,21 +60,35 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     if (phase == 0u)
     {
-        if (thread_id.x == 0u && thread_id.y == 0u)
-        {
-            rt_gi_adaptive_grid[0] = 0u;
-        }
-
         if (thread_id.x >= grid_w || thread_id.y >= grid_h)
             return;
 
-        // clear the 4 adaptive 8x8 slots belonging to this 16x16 tile
+        uint capacity, stride;
+        rt_gi_adaptive_grid.GetDimensions(capacity, stride);
+        uint grid_size = grid_w * grid_h * 4u;
+        bool keep_grid = capacity >= 1u + grid_size * 2u + 2u;
+        if (thread_id.x == 0u && thread_id.y == 0u)
+        {
+            rt_gi_adaptive_grid[0] = 0u;
+            if (keep_grid)
+            {
+                // The last two words have fixed addresses even when dynamic resolution changes.
+                rt_gi_adaptive_grid[capacity - 2u] = rt_gi_adaptive_grid[capacity - 1u];
+                rt_gi_adaptive_grid[capacity - 1u] = rt_gi_pack_pixel(uint2(grid_w, grid_h));
+            }
+        }
+
+        // Each uniform tile owns four disjoint slots. Phase 1 repopulates them.
         uint sub_w = grid_w * 2u;
         uint2 sub_base = thread_id.xy * 2u;
-        rt_gi_adaptive_grid[1u + (sub_base.y + 0u) * sub_w + (sub_base.x + 0u)] = 0u;
-        rt_gi_adaptive_grid[1u + (sub_base.y + 0u) * sub_w + (sub_base.x + 1u)] = 0u;
-        rt_gi_adaptive_grid[1u + (sub_base.y + 1u) * sub_w + (sub_base.x + 0u)] = 0u;
-        rt_gi_adaptive_grid[1u + (sub_base.y + 1u) * sub_w + (sub_base.x + 1u)] = 0u;
+        [unroll]
+        for (uint i = 0u; i < 4u; ++i)
+        {
+            uint index = 1u + (sub_base.y + (i >> 1u)) * sub_w + sub_base.x + (i & 1u);
+            if (keep_grid)
+                rt_gi_adaptive_grid[grid_size + index] = rt_gi_adaptive_grid[index];
+            rt_gi_adaptive_grid[index] = 0u;
+        }
 
         // fixed tile center placement keeps probes spatially stationary across frames (zero lattice boiling in motion)
         uint  tile_index = thread_id.y * grid_w + thread_id.x;

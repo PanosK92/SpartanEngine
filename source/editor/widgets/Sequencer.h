@@ -652,8 +652,6 @@ private:
     bool m_skip_advance   = false;
     float m_play_warmup   = 0.0f;
     unsigned m_ready_frames = 0;
-    bool m_filming        = false;
-    std::string m_checkerboard_restore;
     float m_drive_wait    = 0.0f;  // seconds playback has been held waiting for drive cars to stage
     bool m_drive_wait_expired = false;
     bool m_entered_play       = false; // play mode was entered by playback, stop leaves it again

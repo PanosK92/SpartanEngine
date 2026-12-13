@@ -304,6 +304,8 @@ namespace spartan
         uint32_t GetScreenshotSaveFailures();
         // screenshots skip text and editor overlays, for cinematic frame sequences
         void SetCleanCapture(bool enabled);
+        // Bypass checkerboard sampling during playback without changing the saved preference.
+        void SetForceFullRateReflections(bool enabled);
         // sequencer overlay over the final image and screenshots: fade 0..1 towards a color, letterbox bars
         // for an aspect ratio (0 is off), set every frame it should show and cleared with zeros
         void SetCinematicOverlay(float fade, const math::Vector3& fade_color, float letterbox_aspect);
@@ -478,7 +480,7 @@ namespace spartan
             uint64_t upload_value              = 0
         );
         void Pass_GraphicsPhase1_Geometry(bool cull_prepared_async, bool scatter_prepared_async);
-        void Pass_ComputeBatchB(bool include_gi);
+        bool Pass_ComputeBatchB(bool include_gi);
         bool Pass_ReSTIR_CopyGBuffer();
         void Pass_ReSTIR_WithHistory(bool use_current_copy);
         void Pass_GraphicsPhase2_ShadowsAndRT();
@@ -499,7 +501,7 @@ namespace spartan
         void Pass_ShadowMaps();
         bool Pass_ShadowMaps_GpuDriven();
         void Pass_HiZ_BuildFromDepth(RHI_Texture* tex_hiz);
-        void Pass_Water_Visibility();
+        bool Pass_Water_Visibility();
         void Pass_TessellatedCull(bool late);
         void Pass_IndirectCull(bool late);
         void Pass_IndirectCull_Meshlets(bool late);
@@ -519,7 +521,7 @@ namespace spartan
         void Pass_Reflections_Shade(uint32_t eye_layer = rhi_all_mips);
         void Pass_Reflections_Denoise(uint32_t eye_layer = rhi_all_mips);
         void Pass_Reflections_Apply(uint32_t eye_layer = rhi_all_mips);
-        void Pass_RayTracedShadows();
+        bool Pass_RayTracedShadows();
         void Pass_Denoise_RayTracedShadows();
         void Pass_RayTracedGI();
         void Pass_ReSTIR_PathTracing();
@@ -542,7 +544,7 @@ namespace spartan
         void Pass_LightClusterAssign();
         void Pass_LightClusterVisualize();
         void Pass_LightFlares(uint32_t eye_layer = rhi_all_mips);
-        void Pass_Fog(uint32_t eye, uint32_t eye_layer = rhi_all_mips);
+        void Pass_Fog(uint32_t eye);
         void Pass_Fog_Composite(uint32_t eye_layer = rhi_all_mips);
         void Pass_Light(const bool is_transparent_pass, uint32_t eye_layer = rhi_all_mips);
         void Pass_Light_Subsurface(uint32_t eye_layer = rhi_all_mips);
@@ -638,7 +640,7 @@ namespace spartan
         void TickUpdateHiZSuppressionState();
         // must run before UpdateDrawCalls, it assigns the material indices the draw data carries
         void TickUploadMaterials();
-        void TickUploadBindlessDependencies();
+        void TickUploadBindlessDependencies(bool indirect_upload_pending = false);
         void TickAdvanceFrameConstantBufferRing();
         void TickLogClusterOverflowRateLimited();
         void Pass_Screenshot(RHI_Texture* tex_pre_tonemap);

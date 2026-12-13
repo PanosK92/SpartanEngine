@@ -28,7 +28,7 @@ groupshared uint gs_in_frustum[INSTANCE_CULL_BATCH_SIZE / 32u];
 // the early cull tests last frame's hi-z, the late cull this frame's early depth hi-z, both arrive on the tex slot
 // frustum + hi-z helpers live in common_culling.hlsl
 
-void cull_task(uint task_index, uint3 thread_id, bool late)
+void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
 {
     uint task_count = pass_uint(pass_instance_cull::task_count);
 
@@ -55,7 +55,7 @@ void cull_task(uint task_index, uint3 thread_id, bool late)
     uint     visible_bit           = 1u << (thread_id.x & 31u);
 
     if (task_index >= task_count) return; // uniform across the whole workgroup
-#if !defined(API_WEBGPU)
+#if !defined(API_WEBGPU) && (!defined(API_D3D12) || defined(API_METAL))
     if (late)
     {
         // Uniform workgroup-level exit: if zero instances in this 64-instance batch passed
@@ -70,43 +70,49 @@ void cull_task(uint task_index, uint3 thread_id, bool late)
         if (frustum_any == 0u) return;
     }
 #endif
-    if (!late && thread_id.x < vis_words_per_task)
-    {
-        gs_visibility[thread_id.x] = 0u;
-        gs_in_frustum[thread_id.x] = 0u;
-    }
     task = cull_tasks[task_index];
+    const uint instance_index = (task.last_instance / INSTANCE_CULL_BATCH_SIZE) * INSTANCE_CULL_BATCH_SIZE + thread_id.x;
+#if defined(API_D3D12) && !defined(API_METAL)
+    // A short final batch often uses only the first wave. Clear the unused
+    // half of the visibility record without fetching its draw or material.
+    if (!late && WaveGetLaneCount() == 32u && !WaveActiveAnyTrue(instance_index <= task.last_instance))
+    {
+        if (WaveIsFirstLane())
+        {
+            instance_visibility[visible_word] = 0u;
+            instance_visibility[frustum_word] = 0u;
+        }
+        return;
+    }
+#endif
 
     // Wave-uniform task metadata hoisted once per workgroup so DXC scalarizes all draws/materials/distance roots.
-    const DrawData base_draw           = indirect_draw_data[task.draw_index];
-    const bool     skinned             = (base_draw.flags & 1u) != 0u;
-    const bool     is_per_instance     = (base_draw.flags & 2u) != 0u;
-    const bool     skip_hiz            = (base_draw.flags & 32u) != 0u;
+    const DrawData draw                = indirect_draw_data[task.draw_index];
+    const bool     skinned             = (draw.flags & 1u) != 0u;
+    const bool     is_per_instance     = (draw.flags & 2u) != 0u;
+    const bool     skip_hiz            = (draw.flags & 32u) != 0u;
     const bool     has_canopy          = task.canopy_draw != 0u;
     const uint     canopy_proxy_idx    = has_canopy ? ((task.canopy_draw & 0x7fffffffu) - 1u) : 0u;
-    DrawData       canopy_proxy        = base_draw;
+    DrawData       canopy_proxy        = draw;
     if (has_canopy)
     {
         canopy_proxy = indirect_draw_data[canopy_proxy_idx];
     }
-    const bool     base_wind_animated  = (material_parameters[base_draw.material_index].flags & (1u << 9)) != 0u;
-    const bool     proxy_wind_animated = has_canopy ? ((material_parameters[canopy_proxy.material_index].flags & (1u << 9)) != 0u) : base_wind_animated;
-    const float    base_max_dist       = base_draw.max_render_distance_squared > 0.0f ? sqrt(base_draw.max_render_distance_squared) : 0.0f;
-    const float    proxy_max_dist      = canopy_proxy.max_render_distance_squared > 0.0f ? sqrt(canopy_proxy.max_render_distance_squared) : 0.0f;
-    const float    base_draw_scale     = is_per_instance ? max_world_scale(base_draw.transform) : 1.0f;
+    // CommitPlanWithProxyAt copies material, distance and transform from
+    // the same render into every cluster and its canopy proxy.
+    const bool     wind_animated       = (material_parameters[draw.material_index].flags & (1u << 9)) != 0u;
+    const float    max_dist_base       = draw.max_render_distance_squared > 0.0f ? sqrt(draw.max_render_distance_squared) : 0.0f;
+    const float    base_draw_scale     = is_per_instance ? max_world_scale(draw.transform) : 1.0f;
     const float    base_local_bound_r  = max(
-        length(base_draw.cluster_center) + base_draw.cluster_radius,
+        length(draw.cluster_center) + draw.cluster_radius,
         has_canopy ? (length(canopy_proxy.cluster_center) + canopy_proxy.cluster_radius) : 0.0f
     );
-    const float    coarse_max_dist     = (base_max_dist > 0.0f && (!has_canopy || proxy_max_dist > 0.0f)) ? max(base_max_dist, has_canopy ? proxy_max_dist : 0.0f) : 0.0f;
-    const bool     any_wind_animated   = base_wind_animated || proxy_wind_animated;
     const float    geometry_res_y      = max(get_render_resolution_active().y, buffer_frame.resolution_output.y);
     const float    proj_m11_res_y      = abs(buffer_frame.projection[1][1]) * geometry_res_y;
     const float    proj_m23_abs        = abs(buffer_frame.projection[2][3]);
 
     uint meshlet_rows = 1u;
     bool needs_late   = false;
-    const uint instance_index = (task.last_instance / INSTANCE_CULL_BATCH_SIZE) * INSTANCE_CULL_BATCH_SIZE + thread_id.x;
     if (instance_index <= task.last_instance)
     {
         // In the late pass, any instance that failed distance/frustum/contribution in the early pass of
@@ -114,7 +120,10 @@ void cull_task(uint task_index, uint3 thread_id, bool late)
         bool skip_late = false;
         if (late)
         {
-            bool in_frustum_early = (instance_visibility[frustum_word] & visible_bit) != 0u;
+#if !defined(API_D3D12) || defined(API_METAL)
+            late_mask = instance_visibility[frustum_word];
+#endif
+            bool in_frustum_early = (late_mask & visible_bit) != 0u;
             if (!in_frustum_early)
             {
                 skip_late = true;
@@ -127,19 +136,10 @@ void cull_task(uint task_index, uint3 thread_id, bool late)
 
         if (!skip_late)
         {
-        DrawData draw       = base_draw;
-        bool wind_animated  = base_wind_animated;
-        float max_dist_base = base_max_dist;
-
-        if (late && drawn_early && (skip_hiz || skinned || (!has_canopy && task.refinement_draw == 0u && draw.geometry_meshlet_count <= 1u)))
-        {
-            skip_late = true;
-        }
-
         // Fast conservative frustum + distance reject on PackedInstance position/scale before quaternion unpack + 4x4 mul.
         PackedInstance packed_inst = (PackedInstance)0;
         const bool has_packed_inst = is_per_instance && (draw.instance_offset != 0u);
-        if (!skip_late && has_packed_inst)
+        if (has_packed_inst)
         {
             packed_inst = geometry_instances[draw.instance_offset + instance_index];
             if (!late)
@@ -147,15 +147,15 @@ void cull_task(uint task_index, uint3 thread_id, bool late)
                 float3 inst_pos_w = mul(float4(packed_inst.pos_x, packed_inst.pos_y, packed_inst.pos_z, 1.0f), draw.transform).xyz;
                 float  inst_scale = max(abs(packed_inst.scale_x), max(abs(packed_inst.scale_y), abs(packed_inst.scale_z)));
                 float  coarse_r   = base_local_bound_r * (inst_scale * base_draw_scale);
-                if (any_wind_animated)
+                if (wind_animated)
                 {
                     coarse_r = coarse_r * 1.16f + 0.05f;
                 }
                 bool coarse_ok = sphere_in_side_planes(inst_pos_w, coarse_r, plane_l, plane_r, plane_b, plane_t);
-                if (coarse_ok && coarse_max_dist > 0.0f)
+                if (coarse_ok && max_dist_base > 0.0f)
                 {
                     float3 to_cam = inst_pos_w - buffer_frame.camera_position;
-                    float  max_d  = coarse_max_dist + coarse_r;
+                    float  max_d  = max_dist_base + coarse_r;
                     coarse_ok     = dot(to_cam, to_cam) <= (max_d * max_d);
                 }
                 if (!coarse_ok)
@@ -193,17 +193,9 @@ void cull_task(uint task_index, uint3 thread_id, bool late)
                 }
                 else
                 {
-                    draw                 = canopy_proxy;
-                    wind_animated        = proxy_wind_animated;
-                    max_dist_base        = proxy_max_dist;
                     used_proxy           = true;
                     task.draw_index      = canopy_proxy_idx;
                     task.refinement_draw = 0u;
-                    // Impostors drawn in the early pass leave zero unrendered meshlets for the late pass.
-                    if (late && drawn_early && max_impostors > 0u && ((draw.flags & draw_flag_impostor) != 0u))
-                    {
-                        skip_late = true;
-                    }
                 }
             }
             else if (nearest > 0.0f && (task.canopy_draw & 0x80000000u) == 0u &&
@@ -291,34 +283,26 @@ void cull_task(uint task_index, uint3 thread_id, bool late)
             }
         }
 
-        uint meshlet_count = indirect_draw_data[task.draw_index].geometry_meshlet_count;
-        is_impostor_batch  = (max_impostors > 0u) && ((draw.flags & draw_flag_impostor) != 0u);
-
-        if (task_count <= 128u && (draw.flags & 2u) == 0u && meshlet_count >= 256u)
-            meshlet_rows = min((meshlet_count + meshlet_cull_group_size - 1u) / meshlet_cull_group_size, meshlet_cull_rows);
+        const uint selected_flags = used_proxy ? canopy_proxy.flags : draw.flags;
+        is_impostor_batch = (max_impostors > 0u) && ((selected_flags & draw_flag_impostor) != 0u);
         if (survives)
         {
+            // The early mask already excludes every drawn instance with no
+            // remaining meshlets. A late lane needs only the current Hi-Z test.
             if (late)
-            {
-                // the early cull keeps every meshlet of hi-z exempt, skinned, 1-meshlet, and impostor instances, leaving nothing behind for these
-                if (drawn_early && (skip_hiz || skinned || is_impostor_batch || meshlet_count <= 1u))
-                {
-                    survives = false;
-                }
-                else
-                {
-                    survives = skip_hiz || sphere_hiz_visible(tex, center_world, radius_world, max_mip_level, depth_bias);
-                }
-            }
+                survives = sphere_hiz_visible(tex, center_world, radius_world, max_mip_level, depth_bias);
             else
-            {
                 survives = skip_hiz || !history_hiz || sphere_hiz_visible_history(tex, center_world, radius_world, max_mip_level, depth_bias);
-            }
         }
-        if (!late)
+        const bool split_candidate = task_count <= 128u && !is_per_instance;
+        needs_late = !late && in_frustum && !survives;
+        const bool check_remaining = !late && !skip_hiz && !skinned && !is_impostor_batch;
+        if (survives && (check_remaining || split_candidate))
         {
-            // Only flag the late pass if this instance could possibly emit remaining meshlets or an un-drawn impostor.
-            needs_late = in_frustum && !(survives && (skip_hiz || skinned || is_impostor_batch || meshlet_count <= 1u));
+            uint meshlet_count = indirect_draw_data[task.draw_index].geometry_meshlet_count;
+            needs_late = check_remaining && meshlet_count > 1u;
+            if (split_candidate && meshlet_count >= 256u)
+                meshlet_rows = min((meshlet_count + meshlet_cull_group_size - 1u) / meshlet_cull_group_size, meshlet_cull_rows);
         }
         }
         }
@@ -353,6 +337,11 @@ void cull_task(uint task_index, uint3 thread_id, bool late)
         }
         else
         {
+            if (thread_id.x < vis_words_per_task)
+            {
+                gs_visibility[thread_id.x] = 0u;
+                gs_in_frustum[thread_id.x] = 0u;
+            }
             GroupMemoryBarrierWithGroupSync();
             if (survives)
                 InterlockedOr(gs_visibility[thread_id.x >> 5u], visible_bit);
@@ -448,22 +437,35 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         // Each wave checks its half of 32 adjacent tasks. A 64-lane wave
         // combines both masks. Smaller waves replay the original task loop.
         uint mask = 0xffffffffu;
+        uint word = 0u;
         if (WaveGetLaneCount() == 32u || WaveGetLaneCount() == 64u)
         {
             uint task = base + (WaveGetLaneIndex() & 31u);
-            uint word = task < count ? instance_visibility[task * 4u + 2u + (thread_id.x >> 5u)] : 0u;
+            word = task < count ? instance_visibility[task * 4u + 2u + (thread_id.x >> 5u)] : 0u;
             uint2 bits = WaveActiveBallot(word != 0u).xy;
             mask = bits.x | bits.y;
         }
         while (mask != 0u)
         {
-            cull_task(base + firstbitlow(mask), thread_id, true);
+            uint bit = firstbitlow(mask);
+            uint task = base + bit;
+            if (task >= count)
+                break;
+            // Reuse the word already loaded by the ballot. Wave64 holds
+            // the two 32-instance halves in corresponding lanes of each half.
+            uint late_mask;
+            if (WaveGetLaneCount() == 32u || WaveGetLaneCount() == 64u)
+                late_mask = WaveReadLaneAt(word, bit + (WaveGetLaneIndex() & 32u));
+            else
+                late_mask = instance_visibility[task * 4u + 2u + (thread_id.x >> 5u)];
+            if (WaveActiveAnyTrue(late_mask != 0u))
+                cull_task(task, thread_id, true, late_mask);
             mask &= mask - 1u;
         }
         return;
     }
-    cull_task(task_index, thread_id, false);
+    cull_task(task_index, thread_id, false, 0u);
 #else
-    cull_task(task_index, thread_id, late);
+    cull_task(task_index, thread_id, late, 0u);
 #endif
 }

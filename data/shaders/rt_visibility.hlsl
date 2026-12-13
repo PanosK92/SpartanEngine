@@ -15,6 +15,14 @@ Commercial use requires written permission and negotiated payment terms.
 
 #ifdef RAY_TRACING_ENABLED
 
+// D3D12 builds triangle BLASes only. Specialize traversal so the driver
+// can omit procedural intersection state, while preserving alpha candidates.
+#if defined(API_D3D12)
+    #define RT_TRIANGLE_FLAGS RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES
+#else
+    #define RT_TRIANGLE_FLAGS RAY_FLAG_NONE
+#endif
+
 // albedo texture at a candidate hit, the mip grows with the distance to the camera
 float4 rt_candidate_albedo(GeometryInfo geo, uint primitive_index, float2 barycentrics, float3 hit_position)
 {
@@ -89,7 +97,7 @@ float rt_trace_occluder(float3 origin, float3 direction, float t_min, float t_ma
     ray.TMax      = max(t_max, t_min);
 
     // opaque instances only (including primary-camera-hidden meshes like first-person head), glass is 0x02/0x20, grass is 0x04
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    RayQuery<RT_TRIANGLE_FLAGS | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
     query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
     while (query.Proceed())
     {
@@ -124,7 +132,7 @@ float rt_trace_foliage_shadow(float3 origin, float3 direction, float t_max)
     // Do not accept/abort at the first hit: traversal order is not distance order.
     // Cull back-facing triangles on terrain (the only instances without CULL_DISABLE) so coarse
     // terrain BLAS proxies floating above refined VG terrain cannot self-shadow from underneath.
-    RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    RayQuery<RT_TRIANGLE_FLAGS | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
     query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
     while (query.Proceed())
     {
@@ -163,7 +171,7 @@ float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max
     float nearest_foliage_t = t_max;
     bool  hit_foliage       = false;
 
-    RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    RayQuery<RT_TRIANGLE_FLAGS | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
     query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
     while (query.Proceed())
     {
@@ -264,7 +272,7 @@ RtTransmittance rt_trace_transmittance(float3 origin, float3 direction, float t_
     float3 transmittance = 1.0f;
     float nearest        = -1.0f;
     bool blocked         = false;
-    RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    RayQuery<RT_TRIANGLE_FLAGS | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
     query.TraceRayInline(tlas, RAY_FLAG_FORCE_NON_OPAQUE, 0x22, ray);
     while (query.Proceed())
     {
@@ -351,7 +359,7 @@ float rt_trace_subsurface_exit(float3 origin, float3 direction, float t_min, flo
     float nearest_front_t = t_max + 1.0f;
     float best_ndotl      = 0.0f;
 
-    RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    RayQuery<RT_TRIANGLE_FLAGS | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
     query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x11, ray);
     while (query.Proceed())
     {

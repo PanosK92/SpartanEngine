@@ -576,7 +576,7 @@ namespace pass_rt_gi
     static const SHARED_UINT atlas_probes_x       = 3; // uint, number of 8x8 probe tiles per row in probe atlas
     static const SHARED_UINT light_count          = 4; // uint, shading light count
     static const SHARED_UINT mip_count            = 5; // float, skysphere mip count
-    static const SHARED_UINT prev_frame_valid     = 6; // bool, whether rt_gi_prev_frame_lit & previous depth are valid
+    static const SHARED_UINT prev_frame_valid     = 6; // bool, previous probe data and radiance are valid
     static const SHARED_UINT debug_mode           = 7; // uint, r.ray_traced_gi_debug
     static const SHARED_UINT phase                = 8; // uint, sub-pass phase (0 = uniform place, 1 = adaptive place, etc.)
     static const SHARED_UINT history_valid        = 9; // bool, temporal history initialized
