@@ -948,7 +948,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     [branch] if (ocean_surface)
         volume = fog_above_ocean(screen_uv, ray_length);
     else
-        volume = sample_fog_volume(screen_uv, ray_length);
+    {
+        float2 cell_jitter = (noise_blue2(float2(thread_id.xy)) * 2.0f - 1.0f) / float2(fog_width, fog_height);
+        volume = sample_fog_volume(screen_uv + cell_jitter, ray_length);
+    }
     // The sky already contains its full atmospheric path. Finite geometry
     // needs only the path ending at its depth, including the air before water.
     if (!is_sky && buffer_frame.cluster_light_count > 0u)
