@@ -362,7 +362,7 @@ void TreeCreator::StartJob()
     {
         const auto start = chrono::steady_clock::now();
         work->tree        = trees::generate(work->recipe, work->controls);
-        work->textures_ok = trees::ensure_textures(work->recipe, work->controls.time, preview_texture_directory(), work->textures);
+        work->textures_ok = trees::ensure_textures(work->recipe, work->controls.time, preview_texture_directory(), work->textures, true);
         work->milliseconds = chrono::duration<float, milli>(chrono::steady_clock::now() - start).count();
     });
 }
@@ -402,9 +402,9 @@ void TreeCreator::ApplyJob(job& finished)
     const string key = finished.recipe.id + "_" + trees::to_string(finished.controls.time) + "_" + finished.textures.leaf_albedo;
     if (key != m_tree_key || !m_bark_material || !m_foliage_material)
     {
-        m_tree_key = key;
         if (finished.textures_ok)
         {
+            m_tree_key = key;
             m_bark_material    = make_bark_material(finished.recipe, finished.textures.bark_albedo, finished.textures.bark_normal, finished.textures.bark_roughness, finished.textures.bark_occlusion, finished.recipe.id + "_bark");
             m_foliage_material = make_foliage_material(finished.recipe, finished.textures.leaf_albedo, finished.textures.leaf_normal, finished.textures.leaf_roughness, finished.textures.leaf_occlusion, finished.recipe.id + "_foliage");
         }
@@ -693,7 +693,7 @@ bool TreeCreator::ExportOne(const trees::species& recipe, const trees::controls&
     FileSystem::CreateDirectory_(directory + "textures/");
 
     trees::texture_paths source;
-    if (!trees::ensure_textures(recipe, controls.time, preview_texture_directory(), source))
+    if (!trees::ensure_textures(recipe, controls.time, preview_texture_directory(), source, true))
     {
         error = "the textures could not be generated";
         return false;

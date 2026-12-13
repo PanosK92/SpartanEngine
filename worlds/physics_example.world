@@ -2,9 +2,7 @@
 <World name="physics_example" description="Cloth, stacks, machines and ragdolls: press a red button to run each experiment">
  <OwnedResources>
   <Resource file="materials/azul.xml" />
-  <Resource file="materials/azul_2.xml" />
   <Resource file="materials/blanco.xml" />
-  <Resource file="materials/blanco_2.xml" />
   <Resource file="materials/cloth_banner_spartan.xml" />
   <Resource file="materials/cloth_canvas_trampoline.xml" />
   <Resource file="materials/cloth_demo_paving.xml" />
@@ -18,7 +16,6 @@
   <Resource file="materials/cloth_velvet_curtain.xml" />
   <Resource file="materials/material_ground.xml" />
   <Resource file="materials/negro.xml" />
-  <Resource file="materials/negro_2.xml" />
   <Resource file="materials/pe_chain_steel.xml" />
   <Resource file="materials/pe_dark.xml" />
   <Resource file="materials/pe_green.xml" />
@@ -42,7 +39,6 @@
   <Resource file="meshes/chain_link_00_7_corner_3_a83ee493.mesh" />
   <Resource file="meshes/cloth_demo_floor_plane_64.mesh" />
   <Resource file="meshes/mannequiny.mesh" />
-  <Resource file="meshes/mannequiny_2.mesh" />
   <Resource file="meshes/rope_tube_60.mesh" />
   <Resource file="textures/cloth_banner_spartan_packed_slot0.tex_packed.texture" />
   <Resource file="textures/cloth_banner_spartan_packed_slot0.tex_packed_2.texture" />

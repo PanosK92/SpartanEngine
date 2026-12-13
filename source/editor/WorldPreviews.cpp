@@ -70,6 +70,7 @@ namespace
 
     struct queued_load
     {
+        string world_file_path;
         string preview_path;
         bool allow_delete = false;
     };
@@ -77,6 +78,8 @@ namespace
     struct decoded_preview
     {
         string preview_path;
+        string superseded_preview;
+        filesystem::file_time_type source_time{};
         bool allow_delete = false;
         bool invalid      = false;
         shared_ptr<spartan::RHI_Texture> texture;
@@ -316,6 +319,13 @@ namespace
             spartan::FileSystem::GetFileNameWithoutExtensionFromFilePath(world_file_path) + ".png";
     }
 
+    string get_generated_preview_path(const string& world_file_path)
+    {
+        const string world_name = sanitize_name(spartan::FileSystem::GetFileNameWithoutExtensionFromFilePath(world_file_path));
+        const string world_hash = to_hex_string(compute_hash_fnv1a(normalize_path(world_file_path)));
+        return get_preview_directory() + "/world_" + world_name + "_" + world_hash + ".png";
+    }
+
     bool ensure_preview_directory_exists()
     {
         const string directory = get_preview_directory();
@@ -337,21 +347,12 @@ namespace
 
     string get_thumbnail_cache_path(const string& preview_path)
     {
-        error_code ec_size;
-        error_code ec_time;
-        const uint64_t file_size = filesystem::file_size(preview_path, ec_size);
-        const auto write_time    = filesystem::last_write_time(preview_path, ec_time);
-        if (ec_size || ec_time || file_size == 0)
-        {
-            return {};
-        }
-
-        const int64_t ticks = write_time.time_since_epoch().count();
-        const string key    = normalize_path(preview_path) + "|" + to_string(file_size) + "|" + to_string(ticks) + "|" + to_string(preview_max_dimension);
+        // Each source owns one thumbnail. Its timestamp records which version was decoded.
+        const string key = normalize_path(preview_path) + "|" + to_string(preview_max_dimension);
         return string(preview_cache_directory) + "/thumb_" + to_hex_string(compute_hash_fnv1a(key)) + ".png";
     }
 
-    void save_thumbnail_cache(const string& cache_path, spartan::RHI_Texture* texture)
+    void save_thumbnail_cache(const string& cache_path, filesystem::file_time_type source_time, spartan::RHI_Texture* texture)
     {
         if (cache_path.empty() || !texture || texture->GetChannelCount() != 4 || texture->GetBitsPerChannel() != 8)
         {
@@ -373,15 +374,19 @@ namespace
 
         // write to a unique temp file then rename so concurrent instances never read a partial png
         const string temp_path = cache_path + "." + to_hex_string(compute_hash_fnv1a(cache_path) ^ static_cast<uint64_t>(chrono::steady_clock::now().time_since_epoch().count())) + ".tmp";
-        spartan::ImageImporter::SaveSdrRgba8(temp_path, texture->GetWidth(), texture->GetHeight(), mip->bytes.data());
-        if (spartan::FileSystem::Exists(temp_path))
+        if (spartan::ImageImporter::SaveSdrRgba8(temp_path, texture->GetWidth(), texture->GetHeight(), mip->bytes.data()))
         {
-            filesystem::rename(temp_path, cache_path, ec);
-            if (ec)
+            filesystem::last_write_time(temp_path, source_time, ec);
+            if (!ec)
             {
-                filesystem::remove(temp_path, ec);
+                filesystem::rename(temp_path, cache_path, ec);
+                if (!ec)
+                {
+                    return;
+                }
             }
         }
+        filesystem::remove(temp_path, ec);
     }
 
     void reap_finished_loads()
@@ -427,20 +432,28 @@ namespace
                     return;
                 }
 
+                error_code ec;
+                result.source_time = filesystem::last_write_time(request.preview_path, ec);
+                const bool cacheable = !ec && filesystem::file_size(request.preview_path, ec) > 0 && !ec;
+                if (cacheable && !request.allow_delete)
+                {
+                    const string generated = get_generated_preview_path(request.world_file_path);
+                    if (filesystem::is_regular_file(generated, ec) && !filesystem::equivalent(generated, request.preview_path, ec) && !ec)
+                    {
+                        result.superseded_preview = generated;
+                    }
+                }
+
                 const string cache_path = get_thumbnail_cache_path(request.preview_path);
                 shared_ptr<spartan::RHI_Texture> texture = make_shared<spartan::RHI_Texture>();
                 texture->SetFlag(spartan::RHI_Texture_DeferUpload);
 
+                // Verify the authored PNG itself before retiring a generated fallback.
                 bool loaded_from_cache = false;
-                if (!cache_path.empty() && spartan::FileSystem::Exists(cache_path))
+                if (result.superseded_preview.empty() && cacheable && filesystem::last_write_time(cache_path, ec) == result.source_time && !ec)
                 {
                     texture->LoadFromFile(cache_path);
-                    loaded_from_cache = texture->GetWidth() > 0 && texture->GetHeight() > 0;
-                    if (!loaded_from_cache)
-                    {
-                        error_code ec;
-                        filesystem::remove(cache_path, ec);
-                    }
+                    loaded_from_cache = texture->GetWidth() > 0 && texture->GetHeight() > 0 && !is_blank_preview(texture.get());
                 }
 
                 if (!loaded_from_cache)
@@ -457,7 +470,10 @@ namespace
                     }
 
                     downscale_preview(texture.get());
-                    save_thumbnail_cache(cache_path, texture.get());
+                    if (cacheable)
+                    {
+                        save_thumbnail_cache(cache_path, result.source_time, texture.get());
+                    }
                 }
 
                 result.texture = move(texture);
@@ -510,6 +526,17 @@ namespace
                 it->second.texture = move(result.texture);
                 it->second.state   = preview_entry_state::ready;
                 uploaded++;
+
+                error_code ec;
+                if (
+                    !result.superseded_preview.empty() &&
+                    filesystem::last_write_time(result.preview_path, ec) == result.source_time && !ec &&
+                    filesystem::remove(result.superseded_preview, ec)
+                )
+                {
+                    preview_entries.erase(result.superseded_preview);
+                    filesystem::remove(get_thumbnail_cache_path(result.superseded_preview), ec);
+                }
             }
             else
             {
@@ -532,7 +559,7 @@ namespace
         return resolved;
     }
 
-    void request_async_load(const string& preview_path, bool allow_delete)
+    void request_async_load(const string& world_file_path, const string& preview_path)
     {
         auto it = preview_entries.find(preview_path);
         if (it != preview_entries.end())
@@ -540,21 +567,22 @@ namespace
             return;
         }
 
+        const bool allow_delete = preview_path != get_authored_preview_path(world_file_path);
         preview_entry entry;
         entry.state        = preview_entry_state::loading;
         entry.allow_delete = allow_delete;
         preview_entries[preview_path] = move(entry);
 
-        pending_loads.push_back({ preview_path, allow_delete });
+        pending_loads.push_back({ world_file_path, preview_path, allow_delete });
         dispatch_pending_loads();
     }
 
-    spartan::RHI_Texture* get_texture(const string& preview_path, bool allow_delete)
+    spartan::RHI_Texture* get_texture(const string& world_file_path, const string& preview_path)
     {
         auto it = preview_entries.find(preview_path);
         if (it == preview_entries.end())
         {
-            request_async_load(preview_path, allow_delete);
+            request_async_load(world_file_path, preview_path);
             return nullptr;
         }
 
@@ -566,7 +594,7 @@ namespace
         shared_ptr<spartan::RHI_Texture>& texture = it->second.texture;
         if (texture->GetWidth() == 0 || texture->GetHeight() == 0)
         {
-            if (allow_delete)
+            if (it->second.allow_delete)
             {
                 preview_entries.erase(it);
                 spartan::FileSystem::Delete(preview_path);
@@ -762,7 +790,7 @@ void WorldPreviews::Shutdown()
 void WorldPreviews::Prefetch(const string& world_file_path)
 {
     const string preview_path = resolve_preview_path_cached(world_file_path);
-    request_async_load(preview_path, preview_path != get_authored_preview_path(world_file_path));
+    request_async_load(world_file_path, preview_path);
 }
 
 void WorldPreviews::Invalidate(const string& world_file_path)
@@ -805,16 +833,12 @@ string WorldPreviews::GetPreviewPath(const string& world_file_path)
         return authored_path;
     }
 
-    const string normalized_path = normalize_path(world_file_path);
-    const string world_name      = sanitize_name(spartan::FileSystem::GetFileNameWithoutExtensionFromFilePath(world_file_path));
-    const string world_hash      = to_hex_string(compute_hash_fnv1a(normalized_path));
-
-    return get_preview_directory() + "/world_" + world_name + "_" + world_hash + ".png";
+    return get_generated_preview_path(world_file_path);
 }
 
 spartan::RHI_Texture* WorldPreviews::GetTexture(const string& world_file_path)
 {
     const string preview_path = resolve_preview_path_cached(world_file_path);
     // A corrupt generated cache entry can be rebuilt; never delete authored assets.
-    return get_texture(preview_path, preview_path != get_authored_preview_path(world_file_path));
+    return get_texture(world_file_path, preview_path);
 }

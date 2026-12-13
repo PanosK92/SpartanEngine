@@ -15,7 +15,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
+#include <regex>
 //========================================
 
 using namespace std;
@@ -1825,11 +1827,30 @@ namespace spartan::trees
         paint_atlas(s, time, output.leaf_size, output.leaf_albedo, output.leaf_normal, output.leaf_roughness, output.leaf_occlusion);
     }
 
-    bool ensure_textures(const species& s, const season time, const string& directory, texture_paths& paths)
+    // Match the generator's entire filename, keeping other species, seasons and hand-authored maps.
+    static void remove_previous_previews(const string& directory, const string& prefix, const string& current)
+    {
+        static const regex map_name(R"(v[0-9]+_[0-9a-f]{16}_(bark|leaf)(_normal|_roughness|_occlusion)?\.png)");
+        error_code ec;
+        for (filesystem::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec))
+        {
+            const auto utf8 = it->path().filename().u8string();
+            const string name(utf8.begin(), utf8.end());
+            if (name.starts_with(prefix) && !name.starts_with(current) &&
+                regex_match(name.substr(prefix.size()), map_name) && filesystem::is_regular_file(it->symlink_status(ec)))
+            {
+                filesystem::remove(it->path(), ec);
+            }
+        }
+    }
+
+    bool ensure_textures(const species& s, const season time, const string& directory, texture_paths& paths, const bool replace_preview)
     {
         char hash_text[32];
         snprintf(hash_text, sizeof(hash_text), "%016llx", static_cast<unsigned long long>(texture_hash(s, time)));
-        const string stem    = directory + (directory.empty() || directory.back() == '/' ? "" : "/") + s.id + "_" + to_string(time) + "_" + texture_version_tag + "_" + hash_text;
+        const string prefix  = s.id + "_" + to_string(time) + "_";
+        const string current = prefix + texture_version_tag + "_" + hash_text;
+        const string stem    = directory + (directory.empty() || directory.back() == '/' ? "" : "/") + current;
         paths.bark_albedo    = stem + "_bark.png";
         paths.bark_normal    = stem + "_bark_normal.png";
         paths.bark_roughness = stem + "_bark_roughness.png";
@@ -1848,14 +1869,19 @@ namespace spartan::trees
         FileSystem::CreateDirectory_(directory);
         texture_set set;
         generate_textures(s, time, set);
-        ImageImporter::SaveSdrRgba8(paths.bark_albedo, set.bark_size, set.bark_size, set.bark_albedo.data());
-        ImageImporter::SaveSdrRgba8(paths.bark_normal, set.bark_size, set.bark_size, set.bark_normal.data());
-        ImageImporter::SaveSdrRgba8(paths.bark_roughness, set.bark_size, set.bark_size, set.bark_roughness.data());
-        ImageImporter::SaveSdrRgba8(paths.bark_occlusion, set.bark_size, set.bark_size, set.bark_occlusion.data());
-        ImageImporter::SaveSdrRgba8(paths.leaf_albedo, set.leaf_size, set.leaf_size, set.leaf_albedo.data());
-        ImageImporter::SaveSdrRgba8(paths.leaf_normal, set.leaf_size, set.leaf_size, set.leaf_normal.data());
-        ImageImporter::SaveSdrRgba8(paths.leaf_roughness, set.leaf_size, set.leaf_size, set.leaf_roughness.data());
-        ImageImporter::SaveSdrRgba8(paths.leaf_occlusion, set.leaf_size, set.leaf_size, set.leaf_occlusion.data());
-        return FileSystem::Exists(paths.leaf_albedo) && FileSystem::Exists(paths.leaf_occlusion);
+        const bool saved =
+            ImageImporter::SaveSdrRgba8(paths.bark_albedo, set.bark_size, set.bark_size, set.bark_albedo.data()) &&
+            ImageImporter::SaveSdrRgba8(paths.bark_normal, set.bark_size, set.bark_size, set.bark_normal.data()) &&
+            ImageImporter::SaveSdrRgba8(paths.bark_roughness, set.bark_size, set.bark_size, set.bark_roughness.data()) &&
+            ImageImporter::SaveSdrRgba8(paths.bark_occlusion, set.bark_size, set.bark_size, set.bark_occlusion.data()) &&
+            ImageImporter::SaveSdrRgba8(paths.leaf_albedo, set.leaf_size, set.leaf_size, set.leaf_albedo.data()) &&
+            ImageImporter::SaveSdrRgba8(paths.leaf_normal, set.leaf_size, set.leaf_size, set.leaf_normal.data()) &&
+            ImageImporter::SaveSdrRgba8(paths.leaf_roughness, set.leaf_size, set.leaf_size, set.leaf_roughness.data()) &&
+            ImageImporter::SaveSdrRgba8(paths.leaf_occlusion, set.leaf_size, set.leaf_size, set.leaf_occlusion.data());
+        if (saved && replace_preview)
+        {
+            remove_previous_previews(directory, prefix, current);
+        }
+        return saved;
     }
 }

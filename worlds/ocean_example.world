@@ -15,7 +15,6 @@
   <Resource file="materials/ocean_glass.xml" />
   <Resource file="materials/ocean_hull_white.xml" />
   <Resource file="materials/ocean_iron_ballast.xml" />
-  <Resource file="materials/ocean_leather_tan.xml" />
   <Resource file="materials/ocean_life_orange.xml" />
   <Resource file="materials/ocean_navy.xml" />
   <Resource file="materials/ocean_piling_wood.xml" />
@@ -31,8 +30,6 @@
   <Resource file="materials/pelagos_steel.xml" />
   <Resource file="materials/pelagos_tan.xml" />
   <Resource file="materials/pelagos_teak.xml" />
-  <Resource file="meshes/boat_hull.mesh" />
-  <Resource file="meshes/boat_windshield.mesh" />
   <Resource file="meshes/nav_buoy.mesh" />
   <Resource file="meshes/ocean_life_ring_v1.mesh" />
   <Resource file="meshes/pelagos_glass.mesh" />

@@ -37,7 +37,7 @@ namespace spartan
         static bool SaveHdrJpeg(const std::string& file_path, const uint32_t frame_width, const uint32_t frame_height, const uint32_t width, const uint32_t height, const void* sdr_data, const void* hdr_data, const uint32_t hdr_bits_per_channel, ImageColorSpace hdr_color_space, const float hdr_white_nits);
         static void SaveSdr(const std::string& file_path, const uint32_t width, const uint32_t height, const uint32_t channel_count, const uint32_t bits_per_channel, void* data);
         // writes 8 bit rgba straight to png, SaveSdr above expects half float data
-        static void SaveSdrRgba8(const std::string& file_path, const uint32_t width, const uint32_t height, const void* data);
+        static bool SaveSdrRgba8(const std::string& file_path, const uint32_t width, const uint32_t height, const void* data);
         // loads an sdr image into 8 bit rgba pixels with top-left origin matching gpu uvs
         static bool LoadSdrRgba8(const std::string& file_path, uint32_t& width, uint32_t& height, std::vector<uint8_t>& rgba_out);
     };

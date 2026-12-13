@@ -7,33 +7,9 @@
   <Resource file="materials/cin_stone_dark.xml" />
   <Resource file="materials/cin_stone_light.xml" />
   <Resource file="materials/material_ground.xml" />
-  <Resource file="materials/plan_aleppo_1147_bark.xml" />
-  <Resource file="materials/plan_aleppo_1147_foliage.xml" />
-  <Resource file="materials/plan_aleppo_1149_bark.xml" />
-  <Resource file="materials/plan_aleppo_1149_foliage.xml" />
-  <Resource file="materials/plan_olive_3512_bark.xml" />
-  <Resource file="materials/plan_olive_3512_foliage.xml" />
-  <Resource file="meshes/plan_aleppo_1147.mesh" />
-  <Resource file="meshes/plan_aleppo_1149.mesh" />
-  <Resource file="meshes/plan_olive_3512.mesh" />
   <Resource file="textures/albedo.texture" />
   <Resource file="textures/material_ground_packed_slot0.tex_packed.texture" />
   <Resource file="textures/normal.texture" />
-  <Resource file="textures/plan_aleppo_1147_bark.texture" />
-  <Resource file="textures/plan_aleppo_1147_bark_normal.texture" />
-  <Resource file="textures/plan_aleppo_1147_bark_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/plan_aleppo_1147_leaf.texture" />
-  <Resource file="textures/plan_aleppo_1147_leaf_normal.texture" />
-  <Resource file="textures/plan_aleppo_1149_bark.texture" />
-  <Resource file="textures/plan_aleppo_1149_bark_normal.texture" />
-  <Resource file="textures/plan_aleppo_1149_bark_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/plan_aleppo_1149_leaf.texture" />
-  <Resource file="textures/plan_aleppo_1149_leaf_normal.texture" />
-  <Resource file="textures/plan_olive_3512_bark.texture" />
-  <Resource file="textures/plan_olive_3512_bark_normal.texture" />
-  <Resource file="textures/plan_olive_3512_bark_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/plan_olive_3512_leaf.texture" />
-  <Resource file="textures/plan_olive_3512_leaf_normal.texture" />
   <Resource file="meshes/meridian_ring.mesh" />
  </OwnedResources>
  <Environment utc_days="9665.1900000000005" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="1" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.270000011" />

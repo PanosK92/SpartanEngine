@@ -1201,11 +1201,11 @@ namespace spartan
         return true;
     }
 
-    void ImageImporter::SaveSdrRgba8(const string& file_path, const uint32_t width, const uint32_t height, const void* data)
+    bool ImageImporter::SaveSdrRgba8(const string& file_path, const uint32_t width, const uint32_t height, const void* data)
     {
         if (width == 0 || height == 0 || !data)
         {
-            return;
+            return false;
         }
 
         // 32 bit so generated labels and decals keep their alpha
@@ -1213,7 +1213,7 @@ namespace spartan
         if (!bitmap)
         {
             SP_LOG_ERROR("Failed to allocate FreeImage SDR bitmap");
-            return;
+            return false;
         }
 
         const uint8_t* source = static_cast<const uint8_t*>(data);
@@ -1238,6 +1238,7 @@ namespace spartan
         {
             SP_LOG_ERROR("Failed to save SDR PNG to %s", file_path.c_str());
         }
+        return saved;
     }
 
     bool ImageImporter::LoadSdrRgba8(const string& file_path, uint32_t& width, uint32_t& height, vector<uint8_t>& rgba_out)

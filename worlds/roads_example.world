@@ -5,7 +5,6 @@
   <Resource file="materials/material_ground_2.xml" />
   <Resource file="materials/roads_bus.xml" />
   <Resource file="materials/roads_example_asphalt.xml" />
-  <Resource file="materials/roads_example_road_paint.xml" />
   <Resource file="materials/roads_glass.xml" />
   <Resource file="materials/roads_paint_black.xml" />
   <Resource file="materials/roads_paint_blue.xml" />
@@ -23,7 +22,6 @@
   <Resource file="textures/normal.texture" />
   <Resource file="textures/normal_2.texture" />
   <Resource file="textures/roads_example_asphalt_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/roads_example_road_paint_packed_slot0.tex_packed.texture" />
  </OwnedResources>
  <Environment utc_days="9665.08" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.31" />
  <ConsoleVariables>

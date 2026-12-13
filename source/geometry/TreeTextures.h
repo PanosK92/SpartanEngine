@@ -47,6 +47,6 @@ namespace spartan::trees
 
     void generate_textures(const species& s, season time, texture_set& output);
 
-    // writes the five maps into the directory under names keyed by the species state, an existing set is reused
-    bool ensure_textures(const species& s, season time, const std::string& directory, texture_paths& paths);
+    // Reuse all eight maps. Only the editor's preview cache may discard superseded sets.
+    bool ensure_textures(const species& s, season time, const std::string& directory, texture_paths& paths, bool replace_preview = false);
 }
