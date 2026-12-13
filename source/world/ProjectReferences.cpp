@@ -476,6 +476,100 @@ namespace spartan::project_health::detail
         }
     }
 
+    std::string RepairImageUris(const std::filesystem::path& document, const std::vector<std::string>& filenames)
+    {
+        using namespace std;
+        namespace fs = filesystem;
+        if (document.extension() != ".gltf" || filenames.empty()) return {};
+        error_code ec;
+        if (!fs::is_regular_file(fs::symlink_status(document, ec)) || ec) return {};
+
+        // The importer probes alternate extensions under textures/ before checking the model
+        // directory. Require the exact sibling to be the only possible hit in either location.
+        static constexpr string_view extensions[] = { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".dds" };
+        auto lower = [](string name)
+        {
+            for (char& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            return name;
+        };
+        unordered_map<string, string> requested;
+        for (const string& name : filenames)
+        {
+            const auto dot = name.rfind('.');
+            if (dot == string::npos || name.front() == '.' || name.find("..") != string::npos ||
+                name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != string::npos ||
+                find(begin(extensions), end(extensions), lower(name.substr(dot))) == end(extensions) ||
+                !requested.emplace(lower(name.substr(0, dot)), name).second)
+                return {};
+        }
+        const fs::path directory = document.has_parent_path() ? document.parent_path() : fs::path(".");
+        fs::path textures;
+        size_t found = 0;
+        for (const bool nested : {false, true})
+        {
+            if (nested && textures.empty()) break;
+            for (fs::directory_iterator it(nested ? textures : directory, ec), last; !ec && it != last; it.increment(ec))
+            {
+                const auto& path = it->path();
+                const string name = utf8(path.filename());
+                if (!nested && lower(name) == "textures")
+                {
+                    if (!textures.empty() || !fs::is_directory(it->symlink_status(ec)) || ec) return {};
+                    textures = path;
+                    continue;
+                }
+                const auto match = requested.find(lower(utf8(path.stem())));
+                if (match == requested.end()) continue;
+                if (find(begin(extensions), end(extensions), lower(utf8(path.extension()))) == end(extensions)) continue;
+                if (nested || name != match->second || !fs::is_regular_file(it->symlink_status(ec)) || ec) return {};
+                ++found;
+            }
+            if (ec) return {};
+        }
+        if (found != filenames.size()) return {};
+
+        string text, error;
+        if (!read_text(document, false, text)) return {};
+        const size_t bom = text.starts_with("\xef\xbb\xbf") ? 3 : 0;
+        mcp_json::value model;
+        if (!mcp_json::parse(text.substr(bom), model, error)) return {};
+        const auto* images = model.find("images");
+        if (!images || !images->is_array() ||
+            count_if(model.object_items.begin(), model.object_items.end(), [](const auto& p) { return p.first == "images"; }) != 1)
+            return {};
+
+        // Only erase a prefix if the literal is unique in the whole document and the parsed
+        // images array identifies its owner. This rules out buffers, extras and escaped spellings.
+        constexpr string_view prefix = "textures/";
+        vector<pair<size_t, string>> edits;
+        for (size_t index = 0; index < images->array_items.size(); ++index)
+        {
+            const auto& image = images->array_items[index];
+            const auto* uri = image.find("uri");
+            if (!uri || !uri->string_value.starts_with(prefix)) continue;
+            const string name = uri->string_value.substr(prefix.size());
+            const auto match = requested.find(lower(name.substr(0, name.rfind('.'))));
+            if (match == requested.end() || match->second != name) continue;
+            if (image.find("bufferView") ||
+                count_if(image.object_items.begin(), image.object_items.end(), [](const auto& p) { return p.first == "uri"; }) != 1)
+                return {};
+            const string token = '"' + uri->string_value + '"';
+            const size_t offset = text.find(token);
+            if (offset == string::npos || text.find(token, offset + 1) != string::npos) return {};
+            text.erase(offset + 1, prefix.size());
+            edits.emplace_back(index, name);
+            requested.erase(match);
+        }
+        if (!requested.empty()) return {};
+        mcp_json::value validated;
+        if (!mcp_json::parse(text.substr(bom), validated, error)) return {};
+        const auto* repaired = validated.find("images");
+        if (!repaired || repaired->array_items.size() != images->array_items.size()) return {};
+        for (const auto& [index, name] : edits)
+            if (repaired->array_items[index].member_string("uri", "") != name) return {};
+        return text;
+    }
+
     References ExtractXml(const pugi::xml_node& root)
     {
         Collector out;

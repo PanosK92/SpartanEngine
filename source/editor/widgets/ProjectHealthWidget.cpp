@@ -81,7 +81,7 @@ ProjectHealthWidget::ProjectHealthWidget(Editor* editor) : Widget(editor)
     m_visible       = false;
     m_toolbar_order = 14;
     m_toolbar_icon  = static_cast<int>(spartan::IconType::Folder);
-    m_size_initial  = spartan::math::Vector2(1060, 660);
+    m_size_initial  = spartan::math::Vector2(840, 540);
     m_size_min      = spartan::math::Vector2(560, 420);
 }
 
@@ -156,7 +156,9 @@ void ProjectHealthWidget::OnTick()
     }
     m_history.clear();
     m_counts.clear();
-    m_links = 0;
+    m_missing.clear();
+    m_plan.clear();
+    size_t relink = 0, restore = 0, stale = 0, retire = 0;
     m_selected = SIZE_MAX;
     m_inspected = SIZE_MAX;
 
@@ -164,12 +166,32 @@ void ProjectHealthWidget::OnTick()
     for (size_t i = 0; i < assets.size(); i++)
     {
         m_counts[assets[i].status]++;
-        m_links += assets[i].outgoing.size();
+        const auto& asset = assets[i];
+        if (asset.cleanable)
+        {
+            if (asset.relinked) ++relink;
+            else if (asset.restore) ++restore;
+            else if (asset.exists) ++retire;
+            else ++stale;
+        }
+        else if (asset.status == health::Status::missing)
+        {
+            for (const auto& link : asset.incoming)
+                m_missing[assets[link.asset].path].push_back(i);
+        }
         if (assets[i].path == path)
         {
             m_selected = i;
         }
     }
+    auto action = [&](size_t count, const char* verb, const char* noun, const char* suffix = "")
+    {
+        if (count) m_plan += string(verb) + " " + to_string(count) + " " + noun + (count == 1 ? "" : "s") + suffix + ". ";
+    };
+    action(relink, "Reconnect", "texture");
+    action(restore, "Restore", "file", " from recovery");
+    action(stale, "Remove", "stale ownership record");
+    action(retire, "Move", "unused file", " to recovery");
     if (first)
     {
         for (auto status : { health::Status::missing, health::Status::stale, health::Status::unused })
@@ -187,7 +209,7 @@ void ProjectHealthWidget::OnTick()
 const char* ProjectHealthWidget::CleanupBlocker() const
 {
     if (m_job.valid())
-        return m_cleaning ? "Checking files, cleaning and rescanning..." : "Scanning saved files...";
+        return m_cleaning ? "Repairing and checking the project..." : "Checking saved files...";
     if (!m_result.report || !m_result.report->errors.empty())
         return "Resolve the scan errors and refresh before cleaning.";
     if (spartan::Engine::IsFlagSet(spartan::EngineMode::Playing))
@@ -200,38 +222,38 @@ const char* ProjectHealthWidget::CleanupBlocker() const
     if (m_revision != spartan::CommandStack::Revision())
         return "The world changed. Save your edits and refresh before cleaning.";
     if (!m_result.report->cleanup_count)
-        return "No files or ownership records are eligible for cleanup.";
+        return m_missing.empty() ? "No automatic fixes needed." : "No more automatic fixes are available.";
     return nullptr;
 }
 
 void ProjectHealthWidget::DrawActions()
 {
     const auto& report = m_result.report;
-    ImGui::BeginDisabled(m_job.valid());
-    if (ImGui::Button("Refresh"))
-    {
-        Start(false);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(CleanupBlocker() != nullptr);
-    if (editor_ui::primary_button("Clean all eligible"))
+    const char* blocker = CleanupBlocker();
+    ImGui::BeginDisabled(blocker != nullptr);
+    if (editor_ui::primary_button("Fix project"))
     {
         Start(true);
     }
     ImGui::EndDisabled();
-    editor_ui::toolbar::tooltip("Recheck all eligible files, move unused files to recovery and remove stale "
-                                "ownership records. Filters only change the view.");
-
-    const char* blocker = CleanupBlocker();
-    const char* hint = blocker ? blocker : "Save your edits first. Cleanup includes eligible items hidden by filters.";
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(hint).x < right)
+    editor_ui::toolbar::tooltip("Recheck and apply all safe fixes. Original files go to recovery. Save your edits first.");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_job.valid());
+    if (ImGui::Button("Scan again")) Start(false);
+    ImGui::EndDisabled();
+    if (report)
     {
         ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
+        if (ImGui::Button(m_browse ? "Back to fixes" : "Browse references"))
+        {
+            m_browse = !m_browse;
+            UpdateRows();
+        }
     }
-    health_ui::message(hint, m_job.valid() ? ImGui::Style::color_accent_hi : ImGui::Style::color_text_muted);
+    if (blocker)
+        health_ui::message(blocker, ImGui::Style::color_text_muted);
+    else
+        health_ui::message(m_plan, ImGui::Style::color_text);
 
     if (!m_result.error.empty())
     {
@@ -273,13 +295,32 @@ void ProjectHealthWidget::DrawActions()
         }
     }
 
-    editor_ui::stat_strip("##project_stats", {
-        { to_string(report->assets.size()), "Paths" },
-        { editor_ui::format::bytes(static_cast<double>(report->total_bytes)), "Indexed size" },
-        { to_string(m_links), "References" },
-        { to_string(report->cleanup_count), "Eligible" },
-        { editor_ui::format::bytes(static_cast<double>(report->cleanup_bytes)), "To recovery" }
-    });
+    if (m_browse || m_missing.empty() || m_job.valid()) return;
+    ImGui::Spacing();
+    ImGui::SeparatorText("Needs original files");
+    health_ui::message("Restore these files from a backup or correct the source path. Select a source to see what it needs.",
+        ImGui::Style::color_text_muted);
+    for (bool worlds : {true, false})
+    {
+        for (const auto& [source, ids] : m_missing)
+        {
+            if (source.ends_with(".world") != worlds) continue;
+            const auto& target = report->assets[ids.front()];
+            string item = ids.size() == 1 ? target.path : to_string(ids.size()) + " missing files";
+            if (ImGui::Selectable((source + "    " + item).c_str()))
+            {
+                m_browse = true;
+                m_filter = health::Status::missing;
+                m_search.Clear();
+                m_history.clear();
+                m_eligible_only = false;
+                m_selected = ids.front();
+                m_rows = ids;
+                m_reveal = true;
+            }
+            editor_ui::toolbar::tooltip(target.path.c_str());
+        }
+    }
 }
 
 void ProjectHealthWidget::UpdateRows()
@@ -454,7 +495,7 @@ void ProjectHealthWidget::DrawDetails()
     if (asset.cleanable)
     {
         ImGui::SameLine();
-        ImGui::TextDisabled("Eligible for cleanup");
+        ImGui::TextDisabled("Included in Fix project");
     }
     if (!asset.reason.empty())
         health_ui::message(asset.reason, ImGui::Style::color_text_muted);
@@ -564,6 +605,7 @@ void ProjectHealthWidget::OnTickVisible()
     if (!m_result.report)
         return;
 
+    if (!m_browse) return;
     DrawFilters();
     const ImVec2 available = ImGui::GetContentRegionAvail();
     const bool wide = available.x >= ImGui::EditorUi::scaled(800.0f);

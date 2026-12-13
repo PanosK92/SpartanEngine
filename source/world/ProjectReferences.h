@@ -42,4 +42,6 @@ namespace spartan::project_health::detail
     References ExtractXml(const pugi::xml_node& root);
     References ExtractFile(const std::filesystem::path& path);
     bool IsPackedTexture(std::string_view path);
+    // Plans a byte-preserving glTF image URI repair. Empty means no unambiguous repair.
+    std::string RepairImageUris(const std::filesystem::path& document, const std::vector<std::string>& filenames);
 }

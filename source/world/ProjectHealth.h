@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,14 @@ namespace spartan::project_health
         std::string name; // original relative OwnedResources file attribute
     };
 
+    struct Repair
+    {
+        std::filesystem::path source;
+        uint64_t bytes;
+        std::filesystem::file_time_type modified;
+        bool operator==(const Repair&) const = default;
+    };
+
     struct Asset
     {
         std::string path; // display path, e.g. project/models/...
@@ -47,6 +56,9 @@ namespace spartan::project_health
         std::filesystem::file_time_type modified{};
         bool exists = false;
         bool cleanable = false;
+        bool relinked = false;
+        std::optional<Repair> restore;
+        std::string replacement;
         Status status = Status::referenced;
         std::string reason;
         std::vector<Link> incoming;

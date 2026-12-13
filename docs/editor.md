@@ -37,19 +37,19 @@ The **World Launcher** opens at start-up, after the welcome window. It lists eve
 
 ## Project Health
 
-Loading a world logs missing paths and stale ownership records in the Console. Open **View > Widgets > Project Health** for a background scan of all saved worlds and project assets. Save edits first and use **Refresh** after changes.
+Loading a world logs missing paths and stale ownership records in the Console. Open **View > Widgets > Project Health** for a background scan of all saved worlds and project assets. Save edits first and use **Scan again** after changes.
 
-Select a path to follow **Used by**, **Dependencies** or **Owners**. For example, start with a missing texture and follow its material back to the world that uses it. A world can retain an ownership record after the last entity using the asset is gone.
+Click **Fix project** to apply the listed fixes. The tool restores native files when exactly one recovery copy matches the original project path. It can also reconnect glTF images to unambiguous files beside the model. Remaining problems are grouped by source. Open **Browse references** to follow **Used by**, **Dependencies** or **Owners**.
 
 | Filter | What to do |
 | ------ | ---------- |
-| **Missing** | Follow the reference and correct the path or restore the file. Cleanup preserves broken references. |
+| **Missing** | Restore any remaining originals or correct their paths. The tool preserves unresolved references. |
 | **Stale ownership** | Only a world ownership record remains for a missing file. Cleanup can remove that record. |
 | **Unreferenced** | The scan found no path from a retained file. Review files without a known owner manually. |
 | **Protected** | Includes loaded resources, source files and assets the engine may find by convention. |
 | **Eligible** | Review everything the cleanup button will affect, including unused world-owned files and recognized caches from removed worlds. |
 
-**Clean all eligible** rechecks the plan, moves files to a timestamped folder under `binaries/project_recovery/`, backs up affected worlds, trims their ownership lists and scans again. Search and filters only change what you see. To undo a cleanup, close the editor and copy the recovered `project/` files into `binaries/project/` and the recovered `worlds/` files into `worlds/`. Check for newer edits before replacing a world.
+**Fix project** rechecks the plan, moves eligible unused files to a timestamped folder under `binaries/project_recovery/`, backs up changed documents and worlds, trims stale ownership lists and scans again. Search and filters only change what you see. To undo a cleanup, close the editor and copy the recovered `project/` files into `binaries/project/` and the recovered `worlds/` files into `worlds/`. Check for newer edits before replacing a file.
 
 The scan follows saved paths, material and model dependencies, known engine conventions, and paths in scripts and available engine sources. Scripts can construct paths at runtime that a static scan cannot predict. Active worlds' generated caches are excluded from the indexed size and cleanup.
 

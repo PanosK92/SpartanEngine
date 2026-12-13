@@ -1,7 +1,6 @@
 <?xml version="1.0"?>
 <World name="roads_example" description="A ring road and a junction, with lane markings, traffic and a bus">
  <OwnedResources>
-  <Resource file="materials/material_ground.xml" />
   <Resource file="materials/material_ground_2.xml" />
   <Resource file="materials/roads_bus.xml" />
   <Resource file="materials/roads_example_asphalt.xml" />
@@ -13,13 +12,10 @@
   <Resource file="materials/roads_paint_white.xml" />
   <Resource file="materials/roads_paint_yellow.xml" />
   <Resource file="materials/roads_tyre.xml" />
-  <Resource file="textures/albedo.texture" />
   <Resource file="textures/albedo_2.texture" />
   <Resource file="textures/asphalt_track_diff_4k.texture" />
   <Resource file="textures/asphalt_track_nor_gl_4k.texture" />
-  <Resource file="textures/material_ground_packed_slot0.tex_packed.texture" />
   <Resource file="textures/material_ground_packed_slot0.tex_packed_2.texture" />
-  <Resource file="textures/normal.texture" />
   <Resource file="textures/normal_2.texture" />
   <Resource file="textures/roads_example_asphalt_packed_slot0.tex_packed.texture" />
  </OwnedResources>

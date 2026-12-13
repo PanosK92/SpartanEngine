@@ -2077,14 +2077,16 @@ namespace spartan
             return {false, "The cleanup plan changed. Review the new scan.", {}};
         unordered_map<string, const Asset*> approved;
         for (const Asset& item : report.assets)
-            if (item.cleanable) approved.emplace(item.path, &item);
+            if (item.cleanable || !item.replacement.empty()) approved.emplace(item.path, &item);
         for (const Asset& item : current.assets)
         {
-            if (!item.cleanable) continue;
+            if (!item.cleanable && item.replacement.empty()) continue;
             auto it = approved.find(item.path);
             if (it == approved.end() || it->second->absolute_path != item.absolute_path ||
                 it->second->modified != item.modified || it->second->status != item.status ||
-                it->second->bytes != item.bytes || it->second->owners.size() != item.owners.size())
+                it->second->bytes != item.bytes || it->second->owners.size() != item.owners.size() ||
+                it->second->restore != item.restore || it->second->relinked != item.relinked ||
+                it->second->replacement != item.replacement)
                 return {false, "A cleanup candidate changed. Review the new scan.", {}};
             for (size_t i = 0; i < item.owners.size(); ++i)
             {

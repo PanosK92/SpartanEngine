@@ -44,7 +44,9 @@ private:
     Result m_result;
     bool m_cleaning = false;
     uint64_t m_revision = 0;
-    size_t m_links = 0;
+    std::map<std::string, std::vector<size_t>> m_missing;
+    std::string m_plan;
+    bool m_browse = false;
     std::map<spartan::project_health::Status, size_t> m_counts;
     std::optional<spartan::project_health::Status> m_filter;
     ImGuiTextFilter m_search;

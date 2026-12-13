@@ -1,9 +1,6 @@
 <?xml version="1.0"?>
 <World name="ferrari_showroom_example" description="A LaFerrari turning on a lit showroom turntable">
  <OwnedResources>
-  <Resource file="materials/apex_game_caliper.xml" />
-  <Resource file="materials/apex_game_rim.xml" />
-  <Resource file="materials/apex_game_rubber.xml" />
   <Resource file="materials/atelier_accent_amber.xml" />
   <Resource file="materials/atelier_accent_crimson.xml" />
   <Resource file="materials/atelier_basalt_wall.xml" />
@@ -19,19 +16,6 @@
   <Resource file="materials/atelier_rim_strip_warm.xml" />
   <Resource file="materials/atelier_signage_gold.xml" />
   <Resource file="materials/atelier_softbox_strip.xml" />
-  <Resource file="materials/ferrari_laferrari_29.xml" />
-  <Resource file="materials/inside_stickers_2.xml" />
-  <Resource file="materials/logos_2.xml" />
-  <Resource file="materials/material_019_2.xml" />
-  <Resource file="materials/material_144_2.xml" />
-  <Resource file="materials/material_146_2.xml" />
-  <Resource file="materials/material_147_2.xml" />
-  <Resource file="materials/rear_headlights_2.xml" />
-  <Resource file="materials/rear_logo_2.xml" />
-  <Resource file="materials/rear_something_2.xml" />
-  <Resource file="materials/seets_logo_2.xml" />
-  <Resource file="materials/wireframe_color_0xe0c657_2.xml" />
-  <Resource file="meshes/apex_r1_wheel.mesh" />
   <Resource file="meshes/atelier_canopy_blades_0_canopy_blade_1_ba6ccb84.mesh" />
   <Resource file="meshes/atelier_canopy_blades_1_canopy_blade_2_ba6ccb84.mesh" />
   <Resource file="meshes/atelier_canopy_blades_2_canopy_blade_3_ba6ccb84.mesh" />
@@ -118,40 +102,14 @@
   <Resource file="meshes/atelier_vip_lounge_7_coffee_table_top_73ff9b5c.mesh" />
   <Resource file="meshes/atelier_vip_lounge_8_coffee_table_frame_2aa9df88.mesh" />
   <Resource file="meshes/atelier_vip_lounge_9_lounge_lamp_base_ff2c7d07.mesh" />
-  <Resource file="meshes/scene_2.mesh" />
-  <Resource file="textures/apex_game_caliper_packed_slot0.tex_packed_2_2.texture" />
-  <Resource file="textures/apex_game_rim_packed_slot0.tex_packed_2_2.texture" />
-  <Resource file="textures/apex_game_rotor_packed_slot0.tex_packed_2_2.texture" />
-  <Resource file="textures/apex_game_rubber_packed_slot0.tex_packed_2_2.texture" />
-  <Resource file="textures/atelier_accent_amber_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/atelier_accent_amber_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/atelier_accent_crimson_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/atelier_accent_crimson_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/atelier_basalt_wall_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/atelier_basalt_wall_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/atelier_fluted_walnut_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/atelier_fluted_walnut_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/atelier_rim_strip_cool_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/atelier_rim_strip_cool_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/atelier_rim_strip_warm_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/atelier_rim_strip_warm_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/atelier_softbox_strip_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/atelier_softbox_strip_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/carbon_fiber_base_color.texture" />
-  <Resource file="textures/chrome_base_color.texture" />
-  <Resource file="textures/game_caliper_color.texture" />
-  <Resource file="textures/game_caliper_normal.texture" />
-  <Resource file="textures/game_rim_color.texture" />
-  <Resource file="textures/game_rim_normal.texture" />
-  <Resource file="textures/game_rotor_color.texture" />
-  <Resource file="textures/game_rotor_normal.texture" />
-  <Resource file="textures/game_rubber_color.texture" />
-  <Resource file="textures/game_rubber_normal.texture" />
-  <Resource file="textures/inside_stickers_base_color.texture" />
   <Resource file="textures/led_ring_ferrari_red_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/logo.texture" />
-  <Resource file="textures/logos_base_color.texture" />
-  <Resource file="textures/paint_normal_3.texture" />
   <Resource file="textures/turntable_gloss_black_packed_slot0.tex_packed_2.texture" />
  </OwnedResources>
  <Environment utc_days="9665.25" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.800000012" />

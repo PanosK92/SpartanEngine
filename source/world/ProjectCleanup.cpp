@@ -75,7 +75,40 @@ namespace spartan::project_health::detail
                 throw runtime_error("Project changed since the scan. Check " + asset.path + " and scan again.");
         }
 
-        string read_world(const fs::path& path)
+        void verify_repair(const Repair& repair)
+        {
+            const auto& file = repair.source;
+            if (!exists_without_links(file) || !fs::is_regular_file(file) || fs::hard_link_count(file) != 1 ||
+                fs::file_size(file) != repair.bytes || fs::last_write_time(file) != repair.modified)
+                throw runtime_error("The recovery source changed. Scan again before restoring " + file.generic_string());
+        }
+
+        // Record only directories we actually created, for an empty-only rollback.
+        void prepare_folder(const fs::path& folder, vector<fs::path>& created)
+        {
+            if (exists_without_links(folder))
+                return;
+            prepare_folder(folder.parent_path(), created);
+            if (!fs::create_directory(folder))
+                throw runtime_error("The target folder changed during recovery. Scan again.");
+            created.push_back(folder);
+        }
+
+        bool same_contents(const fs::path& first, const fs::path& second)
+        {
+            ifstream a(first, ios::binary), b(second, ios::binary);
+            array<char, 32768> left, right;
+            while (a && b)
+            {
+                a.read(left.data(), left.size());
+                b.read(right.data(), right.size());
+                if (a.gcount() != b.gcount() || memcmp(left.data(), right.data(), static_cast<size_t>(a.gcount())) != 0)
+                    return false;
+            }
+            return a.eof() && b.eof() && !a.bad() && !b.bad();
+        }
+
+        string read_document(const fs::path& path)
         {
             ifstream input(path, ios::binary);
             string text(static_cast<size_t>(fs::file_size(path)), '\0');
@@ -173,12 +206,21 @@ namespace spartan::project_health::detail
             fs::path staged;
             string replacement;
         };
+
+        struct Restoration
+        {
+            const Asset* target;
+            fs::file_time_type written{};
+        };
     }
 
     CleanupResult ApplyCleanup(const Report& verified)
     {
         CleanupResult result;
         vector<Change> changes;
+        vector<Restoration> restores;
+        vector<fs::path> created;
+        size_t copied = 0;
         size_t committed = 0;
         try
         {
@@ -186,12 +228,36 @@ namespace spartan::project_health::detail
                 throw runtime_error("Cannot clean an incomplete scan.");
             const Roots& roots = verified.roots;
             map<size_t, set<string>> edits;
+            size_t documents = 0;
             for (const auto& asset : verified.assets)
             {
+                if (!asset.replacement.empty())
+                {
+                    const auto relative = relative_to(asset.absolute_path, roots.project);
+                    const auto extension = relative.extension();
+                    if (!asset.exists || (extension != ".gltf" && extension != ".xml"))
+                        throw runtime_error("Unsupported document repair for " + asset.path);
+                    verify(asset);
+                    changes.push_back({&asset, "project" / relative, "repair_" + to_string(documents) + ".pending", asset.replacement});
+                    ++documents;
+                    continue;
+                }
                 if (!asset.cleanable)
                     continue;
                 const auto relative = relative_to(asset.absolute_path, roots.project);
                 verify(asset);
+                if (!asset.exists && asset.status == Status::missing)
+                {
+                    if (asset.restore.has_value() == asset.relinked)
+                        throw runtime_error("No unambiguous repair for " + asset.path);
+                    if (asset.restore)
+                    {
+                        verify_repair(*asset.restore);
+                        restores.push_back({&asset});
+                    }
+                    // Recovered files and corrected links keep their ownership records.
+                    continue;
+                }
                 if (asset.exists && asset.status == Status::unused)
                     changes.push_back({&asset, "project" / relative, {}, {}});
                 else if (asset.exists || asset.status != Status::stale || asset.owners.empty())
@@ -210,7 +276,7 @@ namespace spartan::project_health::detail
                     edits[owner.world].insert(owner.name);
                 }
             }
-            const size_t files = changes.size();
+            const size_t files = changes.size() - documents;
             for (const auto& [index, names] : edits)
             {
                 const auto& world = verified.assets.at(index);
@@ -219,14 +285,15 @@ namespace spartan::project_health::detail
                     : "worlds" / relative_to(world.absolute_path, roots.worlds);
                 verify(world);
                 changes.push_back({&world, backup, to_string(index) + ".pending",
-                                   without_retired_entries(read_world(world.absolute_path), names)});
+                                   without_retired_entries(read_document(world.absolute_path), names)});
             }
-            if (changes.empty())
-                return {true, "Nothing to clean.", {}};
+            if (changes.empty() && restores.empty())
+                return {true, "Nothing to repair or clean.", {}};
 
             // Finish all preparation before touching any original. The recovery
             // tree mirrors both roots so the user can copy individual files back.
-            result.recovery = recovery_directory(roots.project);
+            if (!changes.empty())
+                result.recovery = recovery_directory(roots.project);
             for (Change& change : changes)
             {
                 change.backup = result.recovery / change.backup;
@@ -247,8 +314,28 @@ namespace spartan::project_health::detail
                     throw runtime_error("Could not stage " + change.source->path);
             }
 
+            // copy_options::none refuses to replace an existing file, even if
+            // one appeared between the last check and the actual copy.
+            for (auto& restore : restores)
+            {
+                const auto& target = *restore.target;
+                const auto& repair = *target.restore;
+                prepare_folder(target.absolute_path.parent_path(), created);
+                verify(target);
+                verify_repair(repair);
+                if (!fs::copy_file(repair.source, target.absolute_path, fs::copy_options::none))
+                    throw runtime_error("Could not restore " + target.path);
+                ++copied;
+                restore.written = fs::last_write_time(target.absolute_path);
+                verify_repair(repair);
+                if (!exists_without_links(target.absolute_path) || fs::file_size(target.absolute_path) != repair.bytes ||
+                    !same_contents(target.absolute_path, repair.source))
+                    throw runtime_error("Could not verify the restored file " + target.path);
+            }
+
+            // A stale or relinked target can reappear while copying large assets.
             for (const auto& asset : verified.assets)
-                if (asset.cleanable && !asset.exists)
+                if (asset.cleanable && !asset.exists && !asset.restore)
                     verify(asset);
 
             // Renames either transfer the complete original or fail without
@@ -266,14 +353,24 @@ namespace spartan::project_health::detail
                 else
                 {
                     if (!exists_without_links(change.backup) || !exists_without_links(change.staged) ||
-                        read_world(change.staged) != change.replacement || read_world(path) != read_world(change.backup))
-                        throw runtime_error("World changed during cleanup: " + change.source->path);
+                        read_document(change.staged) != change.replacement || read_document(path) != read_document(change.backup))
+                        throw runtime_error("Document changed during cleanup: " + change.source->path);
                     fs::rename(change.staged, path);
                 }
                 ++committed;
             }
-            result.message = "Moved " + to_string(files) + (files == 1 ? " file" : " files") +
-                             " to recovery and updated " + to_string(edits.size()) + (edits.size() == 1 ? " world." : " worlds.");
+            for (const auto& restore : restores)
+                verify_repair(*restore.target->restore);
+            auto count = [&](const char* verb, size_t amount, const char* item, const char* suffix = "")
+            {
+                if (!amount) return;
+                if (!result.message.empty()) result.message += " ";
+                result.message += string(verb) + " " + to_string(amount) + " " + item + (amount == 1 ? "" : "s") + suffix + ".";
+            };
+            count("Restored", copied, "file");
+            count("Repaired", documents, "document");
+            count("Moved", files, "file", " to recovery");
+            count("Updated", edits.size(), "world");
             result.success = true;
         }
         catch (const exception& error)
@@ -287,7 +384,7 @@ namespace spartan::project_health::detail
                 {
                     const bool present = exists_without_links(path);
                     if (!exists_without_links(change.backup) || (change.staged.empty() ? present :
-                        !present || read_world(path) != change.replacement))
+                        !present || read_document(path) != change.replacement))
                     {
                         restored = false; // Never overwrite an intervening user edit.
                         continue;
@@ -299,8 +396,39 @@ namespace spartan::project_health::detail
                     restored = false;
                 }
             }
+            while (copied)
+            {
+                const auto& restore = restores[--copied];
+                const auto& path = restore.target->absolute_path;
+                const auto& repair = *restore.target->restore;
+                try
+                {
+                    if (!exists_without_links(path)) continue;
+                    verify_repair(repair);
+                    if (!fs::is_regular_file(path) || fs::hard_link_count(path) != 1 ||
+                        fs::last_write_time(path) != restore.written || fs::file_size(path) != repair.bytes ||
+                        !same_contents(path, repair.source) || !fs::remove(path))
+                        restored = false;
+                }
+                catch (const exception&)
+                {
+                    restored = false;
+                }
+            }
+            for (auto it = created.rbegin(); it != created.rend(); ++it)
+            {
+                try
+                {
+                    if (exists_without_links(*it) && fs::is_directory(*it) && fs::is_empty(*it))
+                        fs::remove(*it);
+                }
+                catch (const exception&)
+                {
+                    restored = false;
+                }
+            }
             result.message = string(error.what()) + (restored ? " No project changes were kept." :
-                " Some files need manual restoration from the recovery folder.");
+                " Rollback was incomplete. Review the affected files before retrying.");
         }
         return result;
     }

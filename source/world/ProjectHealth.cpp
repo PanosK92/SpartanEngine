@@ -388,6 +388,57 @@ namespace spartan::project_health
                 }
             }
 
+            void plan_repairs()
+            {
+                if (!report.errors.empty()) return;
+                const fs::path recovery = report.roots.project.parent_path() / "project_recovery";
+                vector<fs::path> backups;
+                if (fs::is_directory(recovery) && !detail::IsLink(recovery))
+                {
+                    for (const auto& run : fs::directory_iterator(recovery))
+                        if (run.is_directory() && !detail::IsLink(run.path()))
+                            backups.push_back(run.path() / "project");
+                }
+                map<size_t, vector<size_t>> images;
+                for (size_t i = 0; i < report.assets.size(); ++i)
+                {
+                    auto& asset = report.assets[i];
+                    if (asset.exists || asset.incoming.empty() || !asset.path.starts_with("project/") || unsafe.contains(i))
+                        continue;
+                    const auto& path = asset.absolute_path;
+                    // Only restore a native file at its exact previous path. Two versions
+                    // require a choice, and generic names such as normal.texture collide.
+                    if (world_resources::IsOwnedFileName(text(path.filename())))
+                    {
+                        const auto relative = path.lexically_relative(report.roots.project);
+                        if (relative.empty() || *relative.begin() == "..") continue;
+                        for (const auto& folder : backups)
+                        {
+                            const auto source = folder / relative;
+                            if (!fs::is_regular_file(source) || detail::IsLink(source) || !fs::file_size(source)) continue;
+                            if (asset.restore) { asset.restore.reset(); break; }
+                            asset.restore = Repair{source, fs::file_size(source), fs::last_write_time(source)};
+                        }
+                    }
+                    if (asset.restore || asset.incoming.size() != 1) continue;
+                    const Link& link = asset.incoming.front();
+                    const auto& doc = report.assets[link.asset];
+                    if (doc.path.starts_with("project/") && doc.absolute_path.extension() == ".gltf" &&
+                        link.detail.starts_with("images[") && path.parent_path() == doc.absolute_path.parent_path() / "textures" &&
+                        files.contains(key(doc.absolute_path.parent_path() / path.filename())))
+                        images[link.asset].push_back(i);
+                }
+                for (const auto& [index, ids] : images)
+                {
+                    auto& doc = report.assets[index];
+                    vector<string> filenames;
+                    for (size_t id : ids) filenames.push_back(text(report.assets[id].absolute_path.filename()));
+                    doc.replacement = detail::RepairImageUris(doc.absolute_path, filenames);
+                    if (!doc.replacement.empty())
+                        for (size_t id : ids) report.assets[id].relinked = true;
+                }
+            }
+
             void classify()
             {
                 // Start at every retained file, including scripts, prefabs and library imports.
@@ -427,7 +478,11 @@ namespace spartan::project_health
 
                     if (!asset.exists)
                     {
-                        if (!asset.incoming.empty())
+                        if (asset.restore)
+                            mark(Status::missing, "Restore the original file from " + text(asset.restore->source), true);
+                        else if (asset.relinked)
+                            mark(Status::missing, "Reconnect the model to the texture beside it and back up the original model.", true);
+                        else if (!asset.incoming.empty())
                             mark(Status::missing, "A saved reference points to a missing file. Restore it or fix the path.");
                         else
                             mark(Status::stale, "Only an ownership record remains. Cleanup removes that record.", true);
@@ -481,6 +536,7 @@ namespace spartan::project_health
             index.inventory();
             index.scan_files();
             index.implicit_links();
+            index.plan_repairs();
             index.classify();
         }
         catch (const exception& error)

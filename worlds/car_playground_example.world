@@ -62,7 +62,6 @@
   <Resource file="materials/gt_crowd_white.xml" />
   <Resource file="materials/gt_crowd_yellow.xml" />
   <Resource file="materials/gt_fia_finish_line_v2.xml" />
-  <Resource file="materials/gt_finish_clean.xml" />
   <Resource file="materials/gt_glass_vip.xml" />
   <Resource file="materials/gt_grid_white.xml" />
   <Resource file="materials/gt_led_cool.xml" />
@@ -71,7 +70,6 @@
   <Resource file="materials/gt_mat_jumbotron.xml" />
   <Resource file="materials/gt_mat_pit_header.xml" />
   <Resource file="materials/gt_mat_sponsor_ribbon.xml" />
-  <Resource file="materials/gt_mat_timing_led.xml" />
   <Resource file="materials/gt_mat_timing_led_v2.xml" />
   <Resource file="materials/gt_pit_asphalt_clean.xml" />
   <Resource file="materials/gt_ptfe_canopy.xml" />

@@ -1,8 +1,6 @@
 <?xml version="1.0"?>
 <World name="physics_example" description="Cloth, stacks, machines and ragdolls: press a red button to run each experiment">
  <OwnedResources>
-  <Resource file="materials/azul.xml" />
-  <Resource file="materials/blanco.xml" />
   <Resource file="materials/cloth_banner_spartan.xml" />
   <Resource file="materials/cloth_canvas_trampoline.xml" />
   <Resource file="materials/cloth_demo_paving.xml" />
@@ -14,8 +12,6 @@
   <Resource file="materials/cloth_hammock_stripes.xml" />
   <Resource file="materials/cloth_linen.xml" />
   <Resource file="materials/cloth_velvet_curtain.xml" />
-  <Resource file="materials/material_ground.xml" />
-  <Resource file="materials/negro.xml" />
   <Resource file="materials/pe_chain_steel.xml" />
   <Resource file="materials/pe_dark.xml" />
   <Resource file="materials/pe_green.xml" />
@@ -38,29 +34,17 @@
   <Resource file="meshes/chain_link_00_6_corner_2_a83ee493.mesh" />
   <Resource file="meshes/chain_link_00_7_corner_3_a83ee493.mesh" />
   <Resource file="meshes/cloth_demo_floor_plane_64.mesh" />
-  <Resource file="meshes/mannequiny.mesh" />
   <Resource file="meshes/rope_tube_60.mesh" />
   <Resource file="textures/cloth_banner_spartan_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_banner_spartan_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cloth_canvas_trampoline_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_canvas_trampoline_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cloth_demo_paving_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_demo_paving_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cloth_demo_steel_packed_slot0.tex_packed.texture" />
   <Resource file="textures/cloth_demo_wood_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_demo_wood_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cloth_flag_greek_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_flag_greek_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cloth_flag_union_jack_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_flag_union_jack_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cloth_gingham_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_gingham_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cloth_hammock_stripes_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_hammock_stripes_packed_slot0.tex_packed_2.texture" />
   <Resource file="textures/cloth_linen_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_linen_packed_slot0.tex_packed_2.texture" />
-  <Resource file="textures/cloth_velvet_curtain_packed_slot0.tex_packed.texture" />
-  <Resource file="textures/cloth_velvet_curtain_packed_slot0.tex_packed_2.texture" />
  </OwnedResources>
  <Environment utc_days="9665.11" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="4.5" wind_y="0" wind_z="-2.5" puddliness="0" rain="0" cloud_coverage="0.35" />
  <ConsoleVariables>
