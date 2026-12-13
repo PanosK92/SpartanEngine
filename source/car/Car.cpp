@@ -894,6 +894,14 @@ namespace spartan
             SetVisualizationPreset(CarVisualizationPreset::Full);
         }
 
+        // The hood and cockpit cameras are children of the retiring mesh.
+        if (IsViewed())
+        {
+            if (Entity* camera = FindCameraEntity(); camera && camera->GetParent() == m_body_entity)
+                camera->SetParent(m_vehicle_entity);
+        }
+        if (m_surface_effects) m_surface_effects->Tick(m_vehicle_entity, 0.0f, false);
+
         // drop cached body pointers before destroying the mesh, restore would uaf
         ClearBodyRenderStates(false);
 
@@ -997,6 +1005,7 @@ namespace spartan
             }
         }
 
+        if (IsViewed() && m_body_entity) ConfigureCameraForView();
         if (visualization_preset != CarVisualizationPreset::Full)
         {
             SetVisualizationPreset(visualization_preset);
@@ -1486,6 +1495,64 @@ namespace spartan
         spawn_point->Place(m_vehicle_entity);
         m_spawn_error_logged = false;
         m_chase_camera = {};
+    }
+
+    bool Car::CanRecover() const
+    {
+        if (!m_vehicle_entity || !m_is_occupied || m_externally_controlled || m_camera_scripted ||
+            !Engine::IsPlayingUnpaused() || road_race::HasFinished())
+            return false;
+
+        Physics* physics = m_vehicle_entity->GetComponent<Physics>();
+        auto* simulation = physics ? CarPhysics::Get(*physics).GetVehicleSimulation() : nullptr;
+        return simulation && simulation->get_body() && !simulation->dyno.mounted;
+    }
+
+    void Car::Recover()
+    {
+        if (!CanRecover()) return;
+
+        {
+            std::lock_guard<std::recursive_mutex> lock(PhysicsWorld::GetMutex());
+            auto& simulation = *CarPhysics::Get(*m_vehicle_entity->GetComponent<Physics>()).GetVehicleSimulation();
+            const auto pose = simulation.get_body_pose();
+            math::Vector3 position = PhysicsWorld::ToWorldPosition({pose.p.x, pose.p.y, pose.p.z});
+
+            // Discard roll and pitch. When balanced on the nose or tail, use the axle for heading.
+            const auto nose = pose.q.getBasisVector2();
+            math::Vector3 forward(nose.x, 0, nose.z);
+            if (forward.LengthSquared() < 0.001f)
+            {
+                const auto axle = pose.q.getBasisVector0();
+                forward = math::Vector3(-axle.z, 0, axle.x);
+            }
+            forward.Normalize();
+            const auto upright = math::Quaternion::FromLookRotation(forward, math::Vector3::Up);
+
+            // Clear all four corners on banks and curbs. Stay at the current height over a void.
+            bool supported = false;
+            float height = position.y;
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto wheel = simulation.get_wheel_offset(i);
+                const auto origin = position + upright * math::Vector3(wheel.x, 1.0f, wheel.z);
+                math::Vector3 ground;
+                if (PhysicsWorld::RaycastStatic(origin, math::Vector3::Down, 100.0f, ground))
+                {
+                    const float clearance = ground.y + simulation.get_config().wheel_radius_for(i) - wheel.y;
+                    height = supported ? std::max(height, clearance) : clearance;
+                    supported = true;
+                }
+            }
+            if (supported) position.y = height + 0.05f;
+            PlaceRootAt(position, upright);
+            simulation.service_vehicle("chassis");
+            simulation.service_vehicle("oil");
+        }
+        if (m_surface_effects) m_surface_effects->Tick(m_vehicle_entity, 0.0f, false);
+        m_haptic_left = m_haptic_right = m_haptic_shift = 0.0f;
+        Input::GamepadStopFeedback();
+        Input::DisableSteeringWheelFeedback();
     }
 
     bool Car::GetSteeringGeometry(float& wheelbase, float& max_steer_angle, float& linearity) const
@@ -3362,10 +3429,6 @@ namespace spartan
         {
             Physics* hud_physics = m_vehicle_entity ? m_vehicle_entity->GetComponent<Physics>() : nullptr;
             car_hud::draw_driver_hud(hud_physics, !m_show_telemetry);
-            if (m_show_telemetry)
-            {
-                car_hud::draw_telemetry_hud(this, hud_physics);
-            }
         }
         TickCarPicker();
     }
@@ -3561,11 +3624,8 @@ namespace spartan
             }
         }
 
-        // reset to spawn
-        if (driving && !road_race::ConsumesCarInput() && (Input::GetKeyDown(KeyCode::R) || Input::GetKeyDown(KeyCode::Button_South)))
-        {
-            ResetToSpawn();
-        }
+        if (Input::GetKeyDown(KeyCode::R) || Input::GetKeyDown(KeyCode::Button_South))
+            Recover();
 
         // cycle the headlights off, low beam, high beam, a spectator can switch them too
         if (Input::GetKeyDown(KeyCode::L) || Input::GetKeyDown(KeyCode::DPad_Up))
@@ -4232,7 +4292,8 @@ namespace spartan
             }
         }
 
-        Car* chosen = car_hud::draw_car_picker(viewed);
+        Car* chosen = viewed ? car_hud::draw_telemetry_hud(viewed, m_vehicle_entity->GetComponent<Physics>()) :
+            car_hud::draw_car_picker();
         if (!chosen || chosen == viewed)
         {
             return;

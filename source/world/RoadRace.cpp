@@ -619,8 +619,8 @@ namespace spartan::road_race
             string lap = race.laps > 1 ? "LAP " + to_string(me.next / race.gates.size()+1) + " / 2      " : "";
             const string info = lap + "GATE " + to_string(gate+1) + " / " + to_string(race.gates.size()) + "      " + clock_text(race.clock);
             const string guidance = race.clock < 1 ? "GO" : direction + "   " + to_string(int(ahead.Length())) + " m";
-            card(info, to_string(race.place) + " / 4      " + guidance, "X    Recover        BACKSPACE / D-PAD RIGHT    Abandon");
-            if (pressed(KeyCode::X, KeyCode::Button_West) || pressed(KeyCode::R, KeyCode::Button_South))
+            card(info, to_string(race.place) + " / 4      " + guidance, "R    Repair here     X    Checkpoint     BACKSPACE / D-PAD RIGHT    Abandon");
+            if (pressed(KeyCode::X, KeyCode::Button_West))
                 recover(me);
         }
     }

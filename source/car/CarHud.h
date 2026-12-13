@@ -19,12 +19,9 @@ namespace spartan
         // always-on cockpit overlay anchored to the bottom of the viewport, the centre speedometer is skipped while the telemetry hud shows its own
         void draw_driver_hud(Physics* physics, bool show_speedometer);
 
-        // full telemetry laid out around the car on screen, toggled with F3
-        void draw_telemetry_hud(Car* car, Physics* physics);
-        void draw_simulated_systems(Physics* physics);
-
-        // every car in play, top right, returns the one the player clicked: drive it if it is free, spectate it if someone else drives
-        Car* draw_car_picker(Car* viewed);
+        // F3 panel in the car and standalone list on foot. Both return the car to drive or watch.
+        Car* draw_telemetry_hud(Car* car, Physics* physics);
+        Car* draw_car_picker();
 
         // live race leaderboard + difficulty selector, top left, shown automatically when RaceDriver cars are racing
         Car* draw_race_hud(Car* viewed);

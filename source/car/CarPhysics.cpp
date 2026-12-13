@@ -3051,7 +3051,6 @@ namespace spartan
                 PhysicsWorld::RebaseOrigin(position);
             }
             PxTransform pose = to_px_transform(position, rotation);
-            VehicleState().vehicle_simulation->record_reset();
             vehicle_body->setGlobalPose(pose);
             vehicle_body->setLinearVelocity(PxVec3(0, 0, 0));
             vehicle_body->setAngularVelocity(PxVec3(0, 0, 0));
@@ -3062,15 +3061,22 @@ namespace spartan
                 VehicleState().vehicle_simulation->set_wheel_angular_velocity(i, 0.0f);
             }
 
-            if (rebuild_vehicle && VehicleState().vehicle_simulation->has_multibody())
+            if (rebuild_vehicle)
             {
-                if (!VehicleState().vehicle_simulation->rebuild_multibody(false))
+                auto& state = VehicleState();
+                auto& simulation = *state.vehicle_simulation;
+                if (simulation.has_multibody() && !simulation.rebuild_multibody(false))
                 {
                     SP_LOG_ERROR("failed to rebuild suspension after vehicle reset");
                 }
-                VehicleState().vehicle_simulation->reset_drivetrain_transients();
-                VehicleState().vehicle_simulation->reset_wheel_thermals();
+                // Both physics modes need a fresh drivetrain. This also records the reset.
+                simulation.reset_drivetrain_transients();
+                simulation.reset_wheel_thermals();
+                state.cheap_wheel_roll = state.cheap_wheel_angular_speed = state.cheap_steer_angle = 0.0f;
+                state.water = {};
             }
+            else
+                VehicleState().vehicle_simulation->record_reset();
             VehicleState().vehicle_simulation->clear_force_accumulators();
             return true;
         }

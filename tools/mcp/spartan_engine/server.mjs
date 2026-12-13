@@ -7124,7 +7124,7 @@ register_tool(
 register_tool(
   server,
   "vehicle_reset",
-  "Reset the car to its spawn pose and clear pedals with handbrake on (same as R).",
+  "Reset the car to its spawn pose and clear pedals with handbrake on. The in-game R key repairs the car in place.",
   {
     id: z.string().optional(),
   },

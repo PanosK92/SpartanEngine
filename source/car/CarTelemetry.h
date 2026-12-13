@@ -22,7 +22,6 @@ Commercial use requires written permission and negotiated payment terms.
 namespace spartan::car_hud::telemetry
 {
     inline constexpr float psi_per_bar = 14.503774f;
-    enum class control { none, abs, traction, stability, steering, automatic, drs, turbo, hide };
     struct vehicle_options
     {
         std::vector<std::string> names;
@@ -115,16 +114,13 @@ namespace spartan::car_hud::telemetry
     inline constexpr ImU32 wheel_colors[4] = {cyan, amber, blue, IM_COL32(206, 159, 244, 255)};
 
     // hud panel sizes in design units
-    inline constexpr float corner_w = 244, corner_h = 189;
+    inline constexpr float corner_w = 244, corner_h = 210;
     inline constexpr float g_force_w = 268, g_force_h = 225;
     inline constexpr float powertrain_w = 304, powertrain_h = 225;
     inline constexpr float aero_w = 304, aero_h = 153;
     inline constexpr float history_h = 106;
-    inline constexpr float header_w = 1200, header_h = 101;
     inline constexpr float inputs_w = 268, inputs_h = 153;
     inline constexpr float chassis_w = 304, chassis_h = 230;
-    inline constexpr float strip_w = 1200, strip_h = 101;
-    inline constexpr float setup_h = 150;
 
     inline float unit(float x) { return std::isfinite(x) ? std::clamp(x, 0.0f, 1.0f) : 0.0f; }
 
@@ -178,232 +174,36 @@ namespace spartan::car_hud::telemetry
             if (unit(value) > 0)
                 rect(x, y, w * unit(value), h, color, h / 2);
         }
-        void pill(float x, float y, float w, const char* label, const char* state, ImU32 color) const
-        {
-            rect(x, y, w, 29, IM_COL32(25, 39, 51, 255), 5);
-            text(x + 9, y + 7, 12, muted, label);
-            right(x + w - 9, y + 7, 12, color, state);
-        }
     };
 
-    // car model, simulation mode and visualization, 1200 x 50
-    inline void draw_vehicle_options(const painter& p, vehicle_options& options)
+    inline void draw_dashboard(const painter& p, float width, const snapshot& s)
     {
-        const ImVec2 cursor = ImGui::GetCursorScreenPos();
-        ImGui::PushID("telemetry_vehicle_options");
-        ImGui::PushFont(nullptr, 14 * p.scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6 * p.scale, 3 * p.scale));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4 * p.scale);
-        p.rect(0, 0, 1200, 50, p.fill, 9);
-        p.text(12, 5, 11, muted, "CAR MODEL");
-        ImGui::SetCursorScreenPos(p.point(12, 22));
-        ImGui::SetNextItemWidth(396 * p.scale);
-        const char* name = options.selected >= 0 && options.selected < static_cast<int>(options.names.size()) ?
-            options.names[options.selected].c_str() : "Current car";
-        if (ImGui::BeginCombo("##car", name))
-        {
-            for (int i = 0; i < static_cast<int>(options.names.size()); ++i)
-            {
-                ImGui::PushID(i);
-                const bool selected = i == options.selected;
-                if (ImGui::Selectable(options.names[i].c_str(), selected)) options.selected = i;
-                if (selected) ImGui::SetItemDefaultFocus();
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-
-        p.text(430, 5, 11, muted, "SIMULATION MODE");
-        ImGui::SetCursorScreenPos(p.point(430, 22));
-        ImGui::SetNextItemWidth(210 * p.scale);
-        int mode = options.full_simulation ? 0 : 1;
-        if (ImGui::Combo("##simulation", &mode, "Full physics\0Cheap / traffic\0"))
-            options.full_simulation = mode == 0;
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Full simulates the physical suspension and drivetrain. Cheap uses the simplified traffic model.");
-
-        p.text(664, 5, 11, muted, "VISUALIZATION");
-        ImGui::SetCursorScreenPos(p.point(664, 22));
-        ImGui::SetNextItemWidth(258 * p.scale);
-        ImGui::Combo("##visualization", &options.visualization, "Full car\0Physics skeleton\0Physics meshes\0");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Skeleton shows bodies, joints and forces. Physics meshes renders the live mechanical parts with solid materials. Full simulation includes suspension and drivetrain.");
-
-        ImGui::SetCursorScreenPos(p.point(950, 22));
-        bool collision = options.visualization != 0 && options.collision;
-        if (ImGui::Checkbox("Collision shape", &collision))
-        {
-            options.collision = collision;
-            if (collision && options.visualization == 0) options.visualization = 1;
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Draw the chassis collision hull in purple. From Full car this selects the physics skeleton view.");
-        ImGui::PopStyleVar(2);
-        ImGui::PopFont();
-        ImGui::PopID();
-        ImGui::SetCursorScreenPos(cursor);
-    }
-
-    // cold pressure for all four tires, 1200 x 50
-    inline bool draw_tire_pressure(const painter& p, bool enabled, float& pressure_bar, float default_bar)
-    {
-        const ImVec2 cursor = ImGui::GetCursorScreenPos();
-        ImGui::PushID("tire_pressure");
-        ImGui::PushFont(nullptr, 14 * p.scale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6 * p.scale, 3 * p.scale));
-        p.rect(0, 0, 1200, 50, p.fill, 9);
-        p.text(12, 8, 12, muted, "TIRE PRESSURE / ALL TIRES");
-        p.text(12, 28, 11, muted, "Cold setting; live PSI shown on the tire cards");
-        ImGui::BeginDisabled(!enabled);
-        ImGui::SetCursorScreenPos(p.point(285, 13));
-        ImGui::SetNextItemWidth(470 * p.scale);
-        float psi = pressure_bar * psi_per_bar;
-        bool changed = ImGui::SliderFloat("##psi", &psi, 0.05f * psi_per_bar, 4.0f * psi_per_bar,
-            "%.1f PSI", ImGuiSliderFlags_AlwaysClamp);
-        if (changed) pressure_bar = psi / psi_per_bar;
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Lower pressure softens the tires and increases deformation. Higher pressure stiffens them.\nApplies live to all four tires. Ctrl+click to type a value.\nLive pressure also depends on temperature and damage.");
-        ImGui::SetCursorScreenPos(p.point(777, 13));
-        if (ImGui::Button("Reset pressure", ImVec2(150 * p.scale, 0)))
-        {
-            pressure_bar = default_bar;
-            changed = true;
-        }
-        ImGui::EndDisabled();
-        p.label(950, 19, 12, muted, "DEFAULT %.1f PSI", default_bar * psi_per_bar);
-        ImGui::PopStyleVar();
-        ImGui::PopFont();
-        ImGui::PopID();
-        ImGui::SetCursorScreenPos(cursor);
-        return changed;
-    }
-
-    // clickable assist switches, one 1200 wide row of 36 high tiles
-    inline control draw_controls(const painter& p, const snapshot& s)
-    {
-        control result = control::none;
-        const ImVec2 saved_cursor = ImGui::GetCursorScreenPos();
-        ImGui::PushID("telemetry_assists");
-        bool abs_active = false;
-        for (const corner& w : s.wheels) abs_active |= w.abs;
-        const auto toggle = [&](int index, control action, const char* title, bool enabled, bool active, const char* hint)
-        {
-            constexpr float width = (1200.0f - 6 * 8) / 7;
-            const float x = index * (width + 8);
-            const float y = 0;
-            ImGui::SetCursorScreenPos(p.point(x, y));
-            ImGui::BeginDisabled(!s.full_simulation);
-            const bool clicked = ImGui::InvisibleButton(title, ImVec2(width * p.scale, 36 * p.scale));
-            const bool hovered = ImGui::IsItemHovered();
-            ImGui::EndDisabled();
-            if (clicked)
-            {
-                result = action;
-                enabled = !enabled;
-            }
-            const ImU32 color = !s.full_simulation ? muted : enabled ? cyan : muted;
-            p.rect(x, y, width, 36, hovered ? IM_COL32(40, 61, 77, 255) : IM_COL32(25, 39, 51, 235), 5);
-            if (active && enabled && s.full_simulation)
-                p.dl->AddRect(p.point(x, y), p.point(x + width, y + 36), cyan, 5 * p.scale, 1.5f * p.scale);
-            p.text(x + 10, y + 4, 12, color, title);
-            p.text(x + 10, y + 21, 10, color, !s.full_simulation ? "FULL SIM ONLY" :
-                enabled ? active ? "ON / ACTIVE" : "ON" : "OFF");
-            p.rect(x + width - 36, y + 12, 26, 13, enabled && s.full_simulation ? cyan : track, 7);
-            p.dl->AddCircleFilled(p.point(x + width - (enabled ? 16 : 30), y + 18.5f), 4.5f * p.scale,
-                enabled ? IM_COL32(18, 36, 46, 255) : muted);
-            if (hovered)
-            {
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                ImGui::SetTooltip("%s\nClick to turn %s.", hint, enabled ? "off" : "on");
-            }
-        };
-        toggle(0, control::abs, "ABS", s.abs_enabled, abs_active, "Anti-lock braking prevents wheel lock under braking.");
-        toggle(1, control::traction, "TRACTION", s.tc_enabled, s.tc_active, "Traction control reduces power when driven wheels spin.");
-        toggle(2, control::stability, "STABILITY", s.stability_enabled, s.stability_active, "Stability control adjusts wheel braking and power to limit oversteer.");
-        toggle(3, control::steering, "STEER ASSIST", s.steering_enabled, false, "Reduces steering sensitivity at speed; restores your configured strength when enabled.");
-        toggle(4, control::automatic, "AUTO SHIFT", s.automatic, false, "Automatic gear changes. When off, shift with PgUp/PgDn or L1/R1.");
-        toggle(5, control::drs, "DRS", s.drs_enabled, s.drs_active, "Allows the drag reduction system to open the rear wing.");
-        toggle(6, control::turbo, "TURBO", s.turbo, false, "Enables the car's configured turbocharger.");
-        ImGui::PopID();
-        ImGui::SetCursorScreenPos(saved_cursor);
-        return result;
-    }
-
-    // title, health pills and a setup button over the assist switches, strip_w x strip_h
-    inline control draw_strip(const painter& p, const snapshot& s, bool& setup_open)
-    {
-        p.text(4, 6, 15, ink, "VEHICLE / TELEMETRY");
-        // Clip arbitrary preset names without changing the rest of the header.
-        p.dl->PushClipRect(p.point(190, 0), p.point(560, 29), true);
-        p.text(190, 7, 13, muted, s.name.c_str());
+        p.dl->PushClipRect(p.point(0, 0), p.point(width - 60, 20), true);
+        p.text(0, 0, 14, muted, s.name.c_str());
         p.dl->PopClipRect();
-
-        bool brake_fade = false, damage = false;
-        for (const corner& w : s.wheels)
+        bool fade = false, damage = false;
+        for (const auto& w : s.wheels)
         {
-            brake_fade |= w.brake_efficiency < 0.8f;
+            fade |= w.brake_efficiency < 0.8f;
             damage |= w.damage > 0.1f || w.wear > 0.7f;
         }
         if (s.full_simulation)
         {
-            p.pill(570, 0, 150, "BRAKES", brake_fade ? "FADING" : "OK", brake_fade ? red : green);
-            p.pill(728, 0, 150, "TIRES", damage ? "CHECK" : "OK", damage ? amber : green);
+            if (fade) p.right(width, 0, 13, red, "FADE");
+            else if (damage) p.right(width, 0, 13, amber, "TIRES");
+            else p.right(width, 0, 13, green, "FULL");
         }
-
-        const ImVec2 saved_cursor = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(p.point(886, 0));
-        const bool clicked = ImGui::InvisibleButton("##telemetry_setup", ImVec2(114 * p.scale, 29 * p.scale));
-        const bool hovered = ImGui::IsItemHovered();
-        ImGui::SetCursorScreenPos(saved_cursor);
-        if (clicked)
-            setup_open = !setup_open;
-        p.rect(886, 0, 114, 29, hovered ? IM_COL32(40, 61, 77, 255) : IM_COL32(25, 39, 51, 235), 5);
-        p.text(896, 7, 12, setup_open ? cyan : muted, setup_open ? "SETUP  -" : "SETUP  +");
-        if (hovered)
-        {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::SetTooltip("Car model, simulation mode, visualization, tire pressure and CSV recording.");
-        }
-
-        const char* hide_label = s.full_simulation ? "LIVE   /   F3 TO HIDE" : "CHEAP SIM   /   F3 TO HIDE";
-        ImGui::SetCursorScreenPos(p.point(1010, 0));
-        const bool hide_clicked = ImGui::InvisibleButton("##telemetry_hide", ImVec2(190 * p.scale, 29 * p.scale));
-        const bool hide_hovered = ImGui::IsItemHovered();
-        ImGui::SetCursorScreenPos(saved_cursor);
-        if (hide_hovered)
-        {
-            p.rect(1010, 0, 190, 29, IM_COL32(40, 61, 77, 190), 5);
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::SetTooltip("Hide telemetry HUD (F3).");
-        }
-        p.right(1196, 8, 12, hide_hovered ? ink : cyan, hide_label);
-
-        const control result = hide_clicked ? control::hide : draw_controls(p.at(0, 39), s);
-        p.text(2, 84, 11, muted, "CLICK SWITCHES TO TOGGLE");
-        p.right(1198, 84, 11, muted, "I/C/O: tread zones  |  Blue: cold  Green: target  Amber: hot  |  Inputs: %");
-        return result;
-    }
-
-    // speed, gear, engine speed and boost, header_w x header_h
-    inline void draw_header(const painter& p, const snapshot& s)
-    {
-        p.card(0, 0, header_w, header_h, "");
-        p.label(18, 7, 58, ink, "%.0f", s.speed);
-        p.text(22, 73, 12, muted, "SPEED / km/h");
-        p.line(157, 19, 157, 83, track);
-        p.text(181, 9, 51, s.shifting ? amber : cyan, s.gear.c_str());
-        p.text(183, 73, 12, muted, s.shifting ? "SHIFTING" : "GEAR");
-        p.label(288, 17, 27, ink, "%.0f", s.rpm);
-        p.text(385, 28, 12, muted, "RPM");
-        p.right(888, 26, 12, s.limiter ? red : muted, s.limiter ? "REV LIMITER" : "ENGINE SPEED");
-        const float rpm_fraction = unit(s.rpm / std::max(s.redline, 1.0f));
-        for (int i = 0; i < 40; ++i)
-            p.rect(288 + i * 15.0f, 54, 11, 13, rpm_fraction * 40 > i ? (i >= 36 ? red : i >= 32 ? amber : cyan) : track, 2);
-        p.label(288, 75, 11, muted, "0                           REDLINE %.0f rpm", s.redline);
-        p.line(924, 19, 924, 83, track);
-        p.label(947, 17, 27, s.turbo ? cyan : ink, "%.2f", s.boost);
-        p.text(947, 54, 12, muted, s.turbo ? "BOOST / bar" : "NATURALLY ASPIRATED");
-        p.bar(947, 79, 230, 4, s.turbo ? s.boost / std::max(s.boost_max, 0.01f) : 0, cyan);
+        else p.right(width, 0, 13, muted, "TRAFFIC");
+        p.label(0, 20, 27, ink, "%.0f", s.speed);
+        p.text(55, 31, 13, muted, "km/h");
+        p.text(108, 20, 26, s.shifting ? amber : cyan, s.gear.c_str());
+        if (!s.full_simulation) return;
+        char rpm[48];
+        std::snprintf(rpm, sizeof(rpm), "%.0f RPM", s.rpm);
+        p.right(width, 25, 20, s.limiter ? red : ink, rpm);
+        const float fraction = unit(s.rpm / std::max(s.redline, 1.0f));
+        for (int i = 0; i < 32; ++i)
+            p.rect(i * width / 32, 55, width / 32 - 2, 5, fraction * 32 > i ? (i >= 29 ? red : i >= 26 ? amber : cyan) : track, 1);
     }
 
     // throttle, brake, handbrake and steering, inputs_w x inputs_h
@@ -502,6 +302,8 @@ namespace spartan::car_hud::telemetry
             w.grounded ? w.road.c_str() : "NO CONTACT", w.grounded && w.mixed_surface ? " / MIXED" : "");
         if (w.grounded)
             p.label(x + 15, y + 173, 10, muted, "SURFACE GRIP %.0f%%   ROLL x%.1f", w.surface_grip * 100, w.surface_rolling);
+        p.label(x + 15, y + 189, 11, w.damage > 0.1f ? red : muted, "DAMAGE %.0f%%", w.damage * 100);
+        p.label(x + 112, y + 189, 11, w.brake_efficiency < 0.8f ? red : muted, "BRAKE EFF. %.0f%%", w.brake_efficiency * 100);
     }
 
     template<typename Value>
@@ -661,13 +463,109 @@ namespace spartan::car_hud::telemetry
         }
     }
 
-    // the cheap traffic model only updates chassis motion and input, so its wheel, powertrain and aero state can be stale
-    inline void draw_limited(const painter& p, const snapshot& s)
+    inline void draw_live(const snapshot& s)
     {
-        p.card(0, 0, 600, 96, "LIMITED TELEMETRY");
-        p.label(16, 34, 13, ink, "Cheap simulation is active   %.0f km/h   THR %.0f%%   BRK %.0f%%   STR %+.0f%%",
-            s.speed, s.throttle * 100, s.brake * 100, s.steering * 100);
-        p.text(16, 58, 12, muted, "Tire, G-force, powertrain and aero measurements require the full vehicle model.");
-        p.text(16, 75, 12, cyan, "Open SETUP and select Full physics to enable all measurements and assists.");
+        const float scale = std::min(ImGui::GetContentRegionAvail().x / 320.0f, ImGui::GetFontSize() / 14.0f);
+        const painter p{ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), scale};
+        ImGui::Dummy(ImVec2(320 * scale, 264 * scale));
+        const char* names[] = {"FL", "FR", "RL", "RR"};
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto& w = s.wheels[i];
+            const auto tile = p.at((i % 2) * 164.0f, (i / 2) * 94.0f);
+            tile.rect(0, 0, 156, 87, tile.fill, 6);
+            tile.text(8, 6, 14, wheel_colors[i], names[i]);
+            tile.label(34, 6, 14, heat(w.core, s), "%.0f C", w.core);
+            const bool sliding = w.saturation >= 0.95f;
+            if (!w.grounded || w.abs || sliding)
+                tile.right(148, 6, 13, w.abs ? cyan : amber, !w.grounded ? "AIR" : w.abs ? "ABS" : "SLIDE");
+            else
+                tile.label(88, 6, 13, ink, "%.2f kN", w.load * 0.001f);
+            for (int zone = 0; zone < 3; ++zone)
+                tile.rect(8 + 48.0f * zone, 25, 44, 4, heat(w.surface[zone], s), 2);
+            tile.label(8, 34, 13, ink, "%.1f PSI", w.pressure * psi_per_bar);
+            if (w.damage > 0.1f)
+                tile.label(80, 34, 13, red, "Dmg %.0f%%", w.damage * 100);
+            else
+                tile.label(80, 34, 13, w.wear > 0.7f ? red : muted, "Wear %.0f%%", w.wear * 100);
+            tile.label(8, 52, 12, w.brake_efficiency < 0.8f ? red : muted, "Brk %.0f C", w.brake_temp);
+            tile.label(80, 52, 12, sliding ? amber : ink, "Grip %.0f%%", w.saturation * 100);
+            tile.bar(8, 73, 140, 5, w.saturation, sliding ? amber : green);
+            if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(tile.origin, tile.point(156, 87)))
+            {
+                if (ImGui::BeginTooltip())
+                {
+                    const float zoom = ImGui::GetFontSize() / 12.0f;
+                    draw_corner({ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), zoom}, 0, 0, i, s);
+                    ImGui::Dummy(ImVec2(corner_w * zoom, corner_h * zoom));
+                    ImGui::EndTooltip();
+                }
+            }
+        }
+        p.label(0, 190, 13, ink, "Lat %+.2f g", s.lateral_g);
+        p.label(101, 190, 13, ink, "Long %+.2f g", s.longitudinal_g);
+        if (s.turbo)
+        {
+            p.label(211, 190, 13, cyan, "Boost %.2f bar", s.boost);
+            p.bar(211, 207, 105, 3, s.boost / std::max(s.boost_max, 0.01f), cyan);
+        }
+        p.text(0, 218, 12, muted, "THR");
+        p.bar(35, 221, 119, 6, s.throttle, cyan);
+        p.text(164, 218, 12, muted, "BRK");
+        p.bar(199, 221, 119, 6, s.brake, red);
+        p.label(0, 241, 13, muted, "Steer %+.0f%%", s.steering * 100);
+        p.label(101, 241, 13, s.tc_active ? amber : muted, "TC cut %.0f%%", s.tc_reduction * 100);
+        p.label(211, 241, 13, muted, "%.2f km", s.distance * 0.001);
+    }
+
+    inline void draw_instruments(const snapshot& s, const history& h, double now)
+    {
+        const float width = ImGui::GetContentRegionAvail().x;
+        auto panel = [width](float w, float height)
+        {
+            const float scale = std::min(width / w, 1.6f);
+            const auto origin = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(width, height * scale));
+            return painter{ImGui::GetWindowDrawList(), ImVec2(origin.x + (width - w * scale) * 0.5f, origin.y), scale};
+        };
+        if (!s.full_simulation)
+        {
+            ImGui::TextWrapped("Traffic physics only reports motion and inputs. Choose Full physics in Setup for more data.");
+            draw_inputs(panel(inputs_w, inputs_h), s);
+            return;
+        }
+        static int instrument = 0;
+        ImGui::SetNextItemWidth(-1);
+        ImGui::Combo("##instrument", &instrument, "Tires and brakes\0Dynamics and inputs\0Powertrain and aero\0Chassis and suspension\0");
+        if (instrument == 0)
+        {
+            static int wheel = 0;
+            const char* names[] = {"FL", "FR", "RL", "RR"};
+            const float button_width = (width - 3 * ImGui::GetStyle().ItemSpacing.x) / 4;
+            for (int i = 0; i < 4; ++i)
+            {
+                if (i) ImGui::SameLine();
+                if (ImGui::Selectable(names[i], wheel == i, 0, ImVec2(button_width, ImGui::GetFrameHeight())))
+                    wheel = i;
+            }
+            draw_corner(panel(corner_w, corner_h), 0, 0, wheel, s);
+        }
+        else if (instrument == 1)
+        {
+            draw_g_force(panel(g_force_w, g_force_h), s, h, now);
+            draw_inputs(panel(inputs_w, inputs_h), s);
+            draw_history(panel(g_force_w, history_h), s, h, now, g_force_w, trace_kind::speed);
+            draw_history(panel(g_force_w, history_h), s, h, now, g_force_w, trace_kind::pedals);
+        }
+        else if (instrument == 2)
+        {
+            draw_powertrain(panel(powertrain_w, powertrain_h), s);
+            draw_aero(panel(aero_w, aero_h), s);
+        }
+        else
+        {
+            draw_history(panel(aero_w, history_h), s, h, now, aero_w, trace_kind::travel);
+            draw_chassis(panel(chassis_w, chassis_h), s);
+        }
     }
 }

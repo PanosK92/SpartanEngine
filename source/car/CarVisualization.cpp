@@ -11,7 +11,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "Car.h"
 #include "../profiling/Profiler.h"
 #include "../physics/PhysicsWorld.h"
-#include "CarHud.h"
 #include "CarSimulation.h"
 #include "CarDebug.h"
 #include "CarEngineSoundSynthesis.h"
@@ -26,7 +25,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/World.h"
 #include "../world/Entity.h"
 #include "../world/components/AudioSource.h"
-#include "../world/components/Camera.h"
 #include "../world/components/Light.h"
 #include "../world/components/Physics.h"
 #include "../world/components/Render.h"
@@ -640,9 +638,6 @@ namespace spartan
             if (!m_physics_mesh_view) m_physics_mesh_view = std::make_shared<CarPhysicsMeshView>();
             m_physics_mesh_view->tick(m_vehicle_entity, CarPhysics::Get(*physics), *simulation);
             skeleton_meshes = m_physics_mesh_view.get();
-            Camera* camera = World::GetCamera();
-            if (IsViewed() || (camera && math::Vector3::DistanceSquared(camera->GetEntity()->GetPosition(), m_vehicle_entity->GetPosition()) < 100.0f))
-                car_hud::draw_simulated_systems(physics);
         }
 
         else if (!m_skeleton_show_collision)

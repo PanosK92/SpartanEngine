@@ -151,6 +151,8 @@ namespace spartan
         void SetSteering(float value);
         void SetHandbrake(float value);
         void ResetToSpawn();
+        bool CanRecover() const;
+        void Recover();
         void PrepareForPlayStop();
         void SummonToPlayer();
         static void SummonPlayerCar();
