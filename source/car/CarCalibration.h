@@ -10,6 +10,65 @@ Commercial use requires written permission and negotiated payment terms.
 #include "CarTireDeformation.h"
 namespace car
 {
+    // Four-stroke work per cycle is mean effective pressure times swept
+    // volume. One cycle spans two turns of the crank.
+    inline float pressure_torque(const car_preset& engine, float pressure_pa)
+    {
+        return pressure_pa * engine.engine_displacement_l * 0.001f / (4.0f * physx::PxPi);
+    }
+
+    inline float mechanical_loss(const car_preset& engine, float omega)
+    {
+        if (!engine.engine_torque_is_net) return engine.engine_friction * omega;
+        // Warm rubbing and auxiliary FMEP. Approximate the published
+        // 82 mm stroke test by mean piston speed (m/s), not peak torque.
+        const float piston = omega * engine.engine_stroke_mm * 0.001f / physx::PxPi;
+        const float fmep = 55000.0f + piston * (4500.0f + 150.0f * piston);
+        // Preserve the friction adjustment relative to the preset generator's
+        // standard viscous coefficient. Fade at cranking speed.
+        const float idle = engine.engine_idle_rpm * physx::PxTwoPi / 60.0f;
+        return pressure_torque(engine, fmep) * (engine.engine_friction / 0.022f) * physx::PxClamp(omega / idle, 0.0f, 1.0f);
+    }
+
+    inline float pumping_torque(const car_preset& engine, float omega, float atmosphere_pa)
+    {
+        // Warm closed throttle manifold pressure is about 1/4 atmosphere
+        // on overrun. The idle bypass progressively relieves vacuum.
+        const float idle = engine.engine_idle_rpm * physx::PxTwoPi / 60.0f;
+        const float vacuum = 0.75f * physx::PxClamp((omega - idle) / idle, 0.0f, 1.0f);
+        return pressure_torque(engine, atmosphere_pa * vacuum);
+    }
+
+    // Air density relative to the map inlet at standard pressure. Gauge
+    // pressure alone overstates trapped mass when the compressor heats air.
+    inline float charge_density_ratio(const car_preset& engine, float boost_bar)
+    {
+        if (engine.compressor_efficiency <= 0)
+            return 1.0f + boost_bar * engine.boost_torque_mult;
+        if (boost_bar <= 0) return 1.0f;
+
+        const float pressure_ratio = 1.0f + boost_bar / 1.01325f;
+        const float rise = (powf(pressure_ratio, 2.0f / 7.0f) - 1.0f) / engine.compressor_efficiency;
+        return pressure_ratio / (1.0f + rise * (1.0f - engine.intercooler_effectiveness));
+    }
+
+    // Reaction to dH/dt in world space for coaxial powertrain rotors.
+    // The body carries their axis around even when their RPM is constant.
+    inline physx::PxVec3 rotor_reaction(const physx::PxVec3& axis, const physx::PxVec3& body_rate,
+        float acceleration_torque, float spin_momentum)
+    {
+        return -axis * acceleration_torque - body_rate.cross(axis) * spin_momentum;
+    }
+
+    // Locked driveline, level road. Wheel torque supplies the contact patches
+    // and accelerates the wheels. Crank-side inertia is upstream of gear losses.
+    inline float traction_crank_torque(float contact_torque, float wheel_inertia, float wheel_acceleration,
+        float input_inertia, float ratio, float efficiency)
+    {
+        return (contact_torque + wheel_inertia * wheel_acceleration) / (ratio * efficiency)
+            + input_inertia * ratio * wheel_acceleration;
+    }
+
     inline float sample_curve(const float* x, const float* y, int count, float value, float fallback)
     {
         if (count < 2 || count > 16 || !std::isfinite(value)) return fallback;
@@ -18,12 +77,65 @@ namespace car
             if (value < x[i]) return y[i-1] + (y[i] - y[i-1]) * (value - x[i-1]) / (x[i] - x[i-1]);
         return y[count-1];
     }
+    // Shape-preserving cubic Hermite interpolation for full-load torque.
+    // The map is ordered by rpm at preset validation. Flat torque shelves
+    // and local maxima have zero slope, including on unevenly spaced maps.
+    inline float sample_engine_map(const float* rpm, const float* torque, int count, float speed)
+    {
+        if (count < 3 || count > 16 || !std::isfinite(speed))
+            return sample_curve(rpm, torque, count, speed, 0);
+        if (speed <= rpm[0]) return torque[0];
+        if (speed >= rpm[count - 1]) return torque[count - 1];
+        int i = 0;
+        while (speed > rpm[i + 1]) ++i;
+        auto slope = [&](int j)
+        {
+            return (torque[j + 1] - torque[j]) / (rpm[j + 1] - rpm[j]);
+        };
+        auto tangent = [&](int j)
+        {
+            if (j == 0 || j == count - 1)
+            {
+                const int a = j == 0 ? 0 : count - 2;
+                const int b = j == 0 ? 1 : count - 3;
+                const float h = rpm[a + 1] - rpm[a], k = rpm[b + 1] - rpm[b];
+                const float u = slope(a), v = slope(b);
+                const float m = ((2 * h + k) * u - h * v) / (h + k);
+                if (m * u <= 0) return 0.0f;
+                return u * v < 0 && fabsf(m) > 3 * fabsf(u) ? 3 * u : m;
+            }
+            const float u = slope(j - 1), v = slope(j);
+            if (u * v <= 0) return 0.0f;
+            const float h = rpm[j] - rpm[j - 1], k = rpm[j + 1] - rpm[j];
+            return 3 * (h + k) / ((h + 2 * k) / u + (2 * h + k) / v);
+        };
+        const float width = rpm[i + 1] - rpm[i];
+        const float t = (speed - rpm[i]) / width;
+        const float blend = t * t * (3 - 2 * t);
+        return torque[i] + blend * (torque[i + 1] - torque[i]) +
+            width * t * (1 - t) * ((1 - t) * tangent(i) - t * tangent(i + 1));
+    }
+
     inline float hot_tire_pressure(const car_preset& s, float core, float damage, float ambient_pressure_bar = 1.01325f)
     {
         // Gauge bar -> absolute bar -> Kelvin gas law -> gauge bar.
         float pressure = (s.tire_pressure + 1.01325f) * (core + 273.15f) / (s.tire_pressure_reference_temp + 273.15f) - ambient_pressure_bar;
         return PxMax(pressure * (1.0f - PxClamp(damage, 0.0f, 1.0f) * 0.9f), 0.05f);
     }
+    // Equivalent loss time d/k from Besselink et al. (2024), Table 1.
+    // Use ratios to carry the measured dissipation to the loaded radial
+    // stiffness. Hold the edge values outside the drum test envelope.
+    inline float tire_vertical_loss_time(float forward_ms, float slip_angle)
+    {
+        auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+        const float speed = fabsf(forward_ms) * 3.6f;
+        const float corner = PxMin(fabsf(slip_angle) / (2.0f * PxPi / 180.0f), 1.0f);
+        const float at30 = lerp(109.0f / 207000, 147.0f / 200300, corner);
+        const float at45 = lerp(53.0f / 211200, 165.0f / 207000, corner);
+        return speed <= 30 ? lerp(163.0f / 231500, at30, speed / 30) :
+            lerp(at30, at45, PxMin((speed - 30) / 15, 1.0f));
+    }
+
     inline float loaded_tire_stiffness(const car_preset& s, float pressure)
     {
         return tire_radial_stiffness(s.tire_vertical_stiffness, pressure,
@@ -33,6 +145,11 @@ namespace car
     inline float tread_depth(float wear)
     {
         return 0.008f - 0.0064f * PxClamp(wear, 0.0f, 1.0f);
+    }
+
+    inline float tread_loss(float wear)
+    {
+        return tread_depth(0.0f) - tread_depth(wear);
     }
 
     // share of the patch the water wedge lifts off the road, horne's dynamic hydroplaning
@@ -50,6 +167,15 @@ namespace car
         float critical = s.tire_hydroplaning_speed * channels * sqrtf(PxMax(pressure, 0.05f) / PxMax(s.tire_pressure_optimal, 0.1f));
         float ratio    = fabsf(speed) / PxMax(critical, 1.0f);
         return flooded * PxClamp((ratio * ratio - 0.35f) / 0.65f, 0.0f, 1.0f);
+    }
+
+    // Peak lateral friction relative to 60 km/h. Pooled endpoint slope
+    // from de Hoogh (2005), Figs. E.12-13. Hold at the measured bounds.
+    // Apply to the force limit only, leaving tread stiffness unchanged.
+    inline float lateral_speed_factor(float road_speed_mps)
+    {
+        const float offset = PxClamp(fabsf(road_speed_mps) * 3.6f - 60.0f, -30.0f, 30.0f);
+        return 1.0f - 0.0013f * offset;
     }
 
     // wet grip over dry grip at the same load, dry contact is exactly unchanged

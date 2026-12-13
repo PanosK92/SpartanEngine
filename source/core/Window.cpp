@@ -379,6 +379,7 @@ namespace spartan
     void Window::Shutdown()
     {
         SDL_DestroyWindow(window);
+        Input::DisableSteeringWheelFeedback();
         SDL_Quit();
     }
 

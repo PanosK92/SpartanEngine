@@ -101,7 +101,7 @@ namespace spartan
         std::vector<Part> parts;
         bool deformed = false, has_shape = false;
         Vector3 previous_normal;
-        float previous_distance = 0;
+        float previous_distance = 0, previous_peak_loss = 0;
         float previous_pressure = 0, previous_reference_stiffness = 0;
         std::array<bool, car::tire_cage::node_count> active_cells{};
     };
@@ -593,8 +593,7 @@ namespace spartan
             {
                 auto& wheel = VehicleState().vehicle_simulation->get_wheel_state(i);
                 wheel.thermal = {};
-                wheel.thermal.core = environment.air_temperature;
-                for (float& zone : wheel.thermal.surface) zone = environment.air_temperature;
+                wheel.thermal.reset_temperature(environment.air_temperature);
                 wheel.brake_temp = environment.air_temperature;
             }
         }
@@ -689,8 +688,7 @@ namespace spartan
             (spec.front_wheel_radius + spec.rear_wheel_radius) * 0.5f,
             0.2f
         );
-        // body origin sits wheel radius plus suspension height above the road, same as full sim spawn
-        const float ride_height = wheel_radius + std::max(VehicleState().vehicle_simulation->get_config().suspension_height, 0.1f);
+        const float ride_height = VehicleState().vehicle_simulation->design_ride_pose().height;
         const float accel = 8.0f;
         const float brake_decel = 14.0f;
         const float lateral_damp = 10.0f;
@@ -846,7 +844,23 @@ namespace spartan
 
     void CarPhysics::SetVehiclePreset(const car::car_preset& preset)
     {
-        EnsureVehicleSimulation()->load_car(preset);
+        auto* simulation = EnsureVehicleSimulation();
+        // A swap must not carry over collision shapes or mass properties
+        // from the previous car while the new body is loaded.
+        VehicleState().chassis_entity = nullptr;
+        VehicleState().chassis_entities_to_exclude.clear();
+        lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
+        if (auto* body = simulation->get_body())
+        {
+            auto* world_physics = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+            if (!world_physics || !simulation->use_preset_chassis(*world_physics))
+            {
+                SP_LOG_ERROR("Failed to restore the preset chassis during vehicle swap");
+                return;
+            }
+            tag_actor_shapes(body, 2, simulation->multibody_collision_group());
+        }
+        simulation->load_car(preset);
     }
 
     void CarPhysics::SetVehicleSimulationActive(bool active)
@@ -973,14 +987,14 @@ namespace spartan
         VehicleState().vehicle_simulation->set_brake(value);
     }
 
-    void CarPhysics::SetVehicleSteering(float value)
+    void CarPhysics::SetVehicleSteering(float value, bool direct_rack)
     {
         if (physics.GetBodyType() != BodyType::Custom)
         {
             return;
         }
 
-        VehicleState().vehicle_simulation->set_steering(value);
+        VehicleState().vehicle_simulation->set_steering(value, direct_rack);
     }
 
     void CarPhysics::SetVehicleHandbrake(float value)
@@ -1379,6 +1393,10 @@ namespace spartan
         {
             return;
         }
+        // A borrowed visual shell has no authority over inertia, ground
+        // clearance or the aerodynamic dimensions of the recipient.
+        const auto* definition = GetCar() ? GetCar()->GetDefinition() : nullptr;
+        if (definition && definition->body_is_placeholder) return;
 
         PxPhysics* physics = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
         if (!physics)
@@ -1630,23 +1648,17 @@ namespace spartan
 
         VehicleState().wheel_radius = radius;
 
-        car::config& config = VehicleState().vehicle_simulation->get_config();
+        auto& simulation = *VehicleState().vehicle_simulation;
+        car::config& config = simulation.get_config();
+        lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
+        const float previous_height = simulation.design_ride_pose().height;
         config.front_wheel_radius = radius;
         config.rear_wheel_radius  = radius;
 
-        // recalculate and update body height based on actual wheel radius
-        if (PxRigidDynamic* body = VehicleState().vehicle_simulation->get_body())
+        if (PxRigidDynamic* body = simulation.get_body())
         {
-            // the body is in the scene, async load reaches this from car prefab workers
-            lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
-
-            // spawn at the resting height, radius + suspension_height - sag, so the car does not bounce through its travel
-            float front_mass_per_wheel = VehicleState().vehicle_simulation->chassis_mass() * VehicleState().vehicle_simulation->get_weight_distribution_front() * 0.5f;
-            float front_omega = 2.0f * math::pi * VehicleState().vehicle_simulation->get_spec().front_spring_freq;
-            float front_stiffness = front_mass_per_wheel * front_omega * front_omega;
-            float front_load = front_mass_per_wheel * 9.81f;
-            float expected_sag = std::clamp(front_load / front_stiffness, 0.0f, config.suspension_travel * 0.8f);
-            const float correct_body_height = radius + config.suspension_height - expected_sag + 0.02f;
+            // Preserve the road elevation when changing wheel size.
+            const float correct_body_height = body->getGlobalPose().p.y + (simulation.design_ride_pose().height - previous_height);
 
             // update body position with correct height
             PxTransform pose = body->getGlobalPose();
@@ -2699,7 +2711,8 @@ namespace spartan
         grounded &= car::prepare_tire_contact_plane(normal, distance, radius);
         // At rest, keep the solved shape until the support plane moves by a
         // tenth of a millimetre. Compare to the last solve so motion accumulates.
-        const bool upload = !visual->has_shape || grounded != visual->deformed || (grounded &&
+        const float peak_loss = car::tread_loss(state.peak_wear());
+        const bool upload = std::abs(peak_loss - visual->previous_peak_loss) > 0.0001f || !visual->has_shape || grounded != visual->deformed || (grounded &&
             ((normal - visual->previous_normal).LengthSquared() > 1e-6f ||
              std::abs(distance - visual->previous_distance) > 0.0001f ||
              std::abs(state.pressure_bar - visual->previous_pressure) > 0.001f ||
@@ -2708,7 +2721,22 @@ namespace spartan
         if (upload)
         {
             SP_PROFILE_CPU_START("tire_cage_solve");
-            visual->cage.solve(normal, distance, grounded, state.pressure_bar, spec.tire_vertical_stiffness);
+            // The mesh and the physics probes sample the same tread phase.
+            // Retain sparse uploads for losses below the contact tolerance.
+            std::array<float, car::tire_cage::sectors> loss{};
+            if (grounded && peak_loss > 0.0001f)
+            {
+                // Right wheel meshes face outward via a half turn about Y.
+                const float sign = wheel_index % 2 ? -1.0f : 1.0f;
+                for (int sector = 0; sector < car::tire_cage::sectors; ++sector)
+                {
+                    const float phase = sign * (math::pi - sector * (math::pi_2 / car::tire_cage::sectors));
+                    const float depth = car::tread_loss(state.wear_at(phase));
+                    if (depth > 0.0001f) loss[sector] = depth;
+                }
+            }
+            visual->cage.solve(normal, distance, grounded, state.pressure_bar, spec.tire_vertical_stiffness, loss.data());
+            visual->previous_peak_loss = peak_loss;
             SP_PROFILE_CPU_END();
             visual->previous_normal = normal;
             visual->previous_distance = distance;

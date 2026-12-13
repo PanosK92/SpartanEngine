@@ -705,6 +705,7 @@ namespace spartan
 
         // stop any vibration
         Input::GamepadStopFeedback();
+        Input::DisableSteeringWheelFeedback();
     }
 
     std::vector<Car*> Car::GetAll()
@@ -782,7 +783,11 @@ namespace spartan
     {
         if (m_is_occupied)
             PhysicsWorld::RemoveCollisionInterest(this);
-        if (m_is_occupied) Input::GamepadStopFeedback();
+        if (m_is_occupied)
+        {
+            Input::GamepadStopFeedback();
+            Input::DisableSteeringWheelFeedback();
+        }
         m_haptic_initialized = false;
         if (m_visualization_preset != CarVisualizationPreset::Full)
         {
@@ -1290,6 +1295,7 @@ namespace spartan
 
         // stop vibration
         Input::GamepadStopFeedback();
+        Input::DisableSteeringWheelFeedback();
     }
 
     void Car::ExitTo(const math::Vector3& eye_position, const math::Vector3& look_direction)
@@ -1472,7 +1478,11 @@ namespace spartan
 
         m_haptic_initialized = false;
         m_haptic_left = m_haptic_right = m_haptic_shift = 0.0f;
-        if (m_is_occupied) Input::GamepadStopFeedback();
+        if (m_is_occupied)
+        {
+            Input::GamepadStopFeedback();
+            Input::DisableSteeringWheelFeedback();
+        }
         spawn_point->Place(m_vehicle_entity);
         m_spawn_error_logged = false;
         m_chase_camera = {};
@@ -1501,9 +1511,20 @@ namespace spartan
             return;
         }
 
-        math::Vector3 position = ground_position;
-        position.y += (m_definition ? get_car_lower_extent(m_definition->performance) : 0.6f) + 0.05f;
+        Physics* physics = m_vehicle_entity->GetComponent<Physics>();
+        if (auto* simulation = physics ? CarPhysics::Get(*physics).GetVehicleSimulation() : nullptr)
+        {
+            const auto ride = simulation->design_ride_pose();
+            PlaceRootAt(ground_position + rotation * (math::Vector3::Up * ride.height),
+                rotation * math::Quaternion::FromAxisAngle(math::Vector3::Right, ride.pitch));
+            return;
+        }
+        PlaceRootAt(ground_position + math::Vector3::Up * GetRootHeight(), rotation);
+    }
 
+    void Car::PlaceRootAt(const math::Vector3& position, const math::Quaternion& rotation)
+    {
+        if (!m_vehicle_entity) return;
         m_haptic_initialized = false;
         if (Physics* physics = m_vehicle_entity->GetComponent<Physics>())
         {
@@ -1524,6 +1545,9 @@ namespace spartan
         {
             return 0.0f;
         }
+        if (Physics* physics = m_vehicle_entity->GetComponent<Physics>())
+            if (auto* simulation = CarPhysics::Get(*physics).GetVehicleSimulation())
+                return simulation->design_ride_pose().height;
         return m_definition ? get_car_lower_extent(m_definition->performance) : 0.6f;
     }
 
@@ -2353,7 +2377,8 @@ namespace spartan
             Physics* physics  = m_vehicle_entity->GetComponent<Physics>();
             if (wheel && physics)
             {
-                const float steering = std::clamp(CarPhysics::Get(*physics).GetVehicleSteering(), -1.0f, 1.0f);
+                const auto* simulation = CarPhysics::Get(*physics).GetVehicleSimulation();
+                const float steering = std::clamp(simulation ? simulation->get_handwheel_fraction() : 0.0f, -1.0f, 1.0f);
                 const math::Vector3 axis = to_vector(m_definition->steering_wheel_axis).Normalized();
                 wheel->SetRotationLocal(math::Quaternion::FromAxisAngle(axis, steering * m_definition->steering_wheel_lock * math::deg_to_rad) * m_steering_wheel_rest);
             }
@@ -3353,6 +3378,8 @@ namespace spartan
         }
         // a spectator gets the camera and the hud, never the pedals, gears or reset
         const bool driving = m_is_occupied && !m_externally_controlled;
+        if (!driving || m_camera_scripted || !Engine::IsPlayingUnpaused())
+            Input::DisableSteeringWheelFeedback();
 
         Physics* physics = m_vehicle_entity->GetComponent<Physics>();
         if (!physics || !Engine::IsFlagSet(EngineMode::Playing))
@@ -3409,10 +3436,14 @@ namespace spartan
                 brake = 1.0f;
             }
 
-            steering = 0.0f;
-            if (is_gamepad_connected)
+            steering = is_gamepad_connected ? Input::GetGamepadThumbStickLeft().x : 0.0f;
+            const bool wheel = Input::IsSteeringWheelConnected();
+            const bool direct_rack = wheel && steering == 0.0f && !Input::GetKey(KeyCode::Arrow_Left) && !Input::GetKey(KeyCode::Arrow_Right);
+            if (wheel)
             {
-                steering = Input::GetGamepadThumbStickLeft().x;
+                throttle = std::max(throttle, Input::GetSteeringWheelAccelerator());
+                brake = std::max(brake, Input::GetSteeringWheelBrake());
+                if (direct_rack) steering = Input::GetSteeringWheelSteering();
             }
             if (Input::GetKey(KeyCode::Arrow_Left))
             {
@@ -3427,7 +3458,18 @@ namespace spartan
 
             CarPhysics::Get(*physics).SetVehicleThrottle(throttle);
             CarPhysics::Get(*physics).SetVehicleBrake(brake);
-            CarPhysics::Get(*physics).SetVehicleSteering(steering);
+            CarPhysics::Get(*physics).SetVehicleSteering(steering, direct_rack);
+            auto* simulation = CarPhysics::Get(*physics).GetVehicleSimulation();
+            if (direct_rack && simulation && Engine::IsPlayingUnpaused())
+            {
+                // G29 at 900 degrees lock-to-lock. Fade out parking forces.
+                const float motion = std::clamp(physics->GetLinearVelocity().Length() / 6.0f, 0.0f, 1.0f);
+                Input::SetSteeringWheelFeedback(simulation->get_handwheel_torque(::car::Simulation::handwheel_lock_rad) * motion);
+            }
+            else
+            {
+                Input::DisableSteeringWheelFeedback();
+            }
             CarPhysics::Get(*physics).SetVehicleHandbrake(handbrake);
         }
 
@@ -3582,7 +3624,9 @@ namespace spartan
         const float speed = physics->GetLinearVelocity().Length();
         const float motion = std::clamp(speed / 6.0f, 0.0f, 1.0f);
         float slip = 0.0f;
-        float drift = 0.0f;
+        float front_scrub = 0.0f;
+        float front_moment = 0.0f;
+        float rear_scrub = 0.0f;
         float road = 0.0f;
         float bump = 0.0f;
         bool grounded = false;
@@ -3596,8 +3640,21 @@ namespace spartan
                 const float load = std::clamp(CarPhysics::Get(*physics).GetWheelTireLoad(static_cast<WheelIndex>(i)) / 1500.0f, 0.0f, 1.0f);
                 const float tread_speed = fabsf(simulation->get_wheel_angular_velocity(i)) * simulation->get_wheel_effective_radius(i);
                 const float tire_motion = std::clamp((std::max(speed, tread_speed) - 0.5f) / 3.0f, 0.0f, 1.0f);
-                slip = std::max(slip, std::clamp((fabsf(CarPhysics::Get(*physics).GetWheelSlipRatio(static_cast<WheelIndex>(i))) - 0.12f) * 1.5f, 0.0f, 1.0f) * load * tire_motion);
-                drift = std::max(drift, std::clamp((fabsf(CarPhysics::Get(*physics).GetWheelSlipAngle(static_cast<WheelIndex>(i))) - 0.09f) * 2.0f, 0.0f, 1.0f) * load * motion);
+                // Normalize dissipated contact power by the loaded tire's
+                // force and speed. This catches combined slip on loose
+                // surfaces before either individual slip threshold is crossed.
+                const auto& state = simulation->get_wheel_state(i);
+                // Reference torque for a loaded front axle with full pneumatic trail.
+                if (i < 2) front_moment += state.peak_force_lat * state.contact_patch_length / 6.0f;
+                const float speed_scale = std::max(std::max(speed, tread_speed), 1.0f);
+                const float work = state.slip_power / std::max(state.tire_load * speed_scale, 1.0f);
+                const float scrub = std::clamp(work * 4.0f, 0.0f, 1.0f) * state.friction_use * load * tire_motion;
+                const float lateral = fabsf(state.lateral_force) / std::max(fabsf(state.lateral_force) + fabsf(state.longitudinal_force), 1.0f);
+                slip = std::max(slip, scrub * (1.0f - lateral));
+                // Front washout buzzes in the high motor, rear breakaway
+                // builds a distinct low-frequency cue.
+                float& axle_scrub = i < 2 ? front_scrub : rear_scrub;
+                axle_scrub = std::max(axle_scrub, scrub * lateral);
                 if (m_haptic_initialized)
                     bump = std::max(bump, std::clamp(fabsf(compression - m_haptic_compression[i]) / dt * 0.25f, 0.0f, 0.65f) * load);
                 const auto surface = simulation->get_wheel_surface(i);
@@ -3630,8 +3687,20 @@ namespace spartan
         const float pulse = 0.5f + 0.5f * sinf(m_haptic_phase * 25.0f * math::pi * 2.0f);
         const float engine = simulation->get_engine_running() ? (0.015f + load * 0.055f) * (0.6f + rpm * 0.4f) : 0.0f;
         const float texture = road * (0.55f + 0.45f * sinf(m_haptic_phase * 43.0f * math::pi * 2.0f));
-        const float low = std::clamp(engine + bump + texture + drift * 0.2f + m_haptic_shift, 0.0f, 0.85f);
-        const float high = std::clamp(slip * 0.3f + drift * 0.15f + texture + bump * 0.35f +
+        // Give the driver a load cue that relaxes as the front washes out.
+        // The separate high motor still signals sliding contact.
+        // Virtual work: rack force times dx/d(road angle) is the equivalent
+        // steering moment. Use the local linkage ratio even near full lock.
+        const auto& linkage = simulation->get_multibody_state();
+        const float position = std::clamp(fabsf(simulation->get_rack_fraction()), 0.0f, 1.0f);
+        const float span = 0.5f / linkage.rack_intervals;
+        const float lo = std::max(0.0f, position - span);
+        const float hi = std::min(1.0f, position + span);
+        const float angle = simulation->road_angle_from_rack(hi) - simulation->road_angle_from_rack(lo);
+        const float arm = angle > 1e-5f ? linkage.rack_travel * (hi - lo) / angle : 0.0f;
+        const float effort = front_moment > 1.0f ? std::clamp(fabsf(simulation->get_filtered_rack_reaction()) * arm / front_moment, 0.0f, 1.0f) : 0.0f;
+        const float low = std::clamp(engine + bump + texture + effort * motion * 0.14f + rear_scrub * 0.42f + m_haptic_shift, 0.0f, 0.85f);
+        const float high = std::clamp(slip * 0.3f + front_scrub * 0.38f + texture + bump * 0.35f +
             (abs ? pulse * 0.35f : 0.0f) + (tc ? pulse * 0.2f : 0.0f) + (limiter ? pulse * 0.15f : 0.0f), 0.0f, 0.85f);
         // Fast attack and a short release preserve impacts without frame-to-frame buzzing.
         m_haptic_left = std::max(low, m_haptic_left * expf(-dt / 0.045f));
@@ -3757,8 +3826,8 @@ namespace spartan
                 0.0f,
                 1.5f
             );
-            // the synth wants the air charge, which follows the throttle plate; traction control and shifts cut
-            // torque by retarding the spark, the cylinders still fill and the exhaust gets louder, not quieter
+            // Keep the intake charge estimate separate from gross combustion
+            // torque. A torque cut can occur with the throttle still open.
             float load = std::clamp(
                 std::max(throttle, torque_normalized),
                 0.0f,
@@ -3796,7 +3865,8 @@ namespace spartan
                 view,
                 gearbox_rpm,
                 overrun,
-                bank_pan
+                bank_pan,
+                simulation->get_engine_output_torque()
             );
             if (preset.electric_enabled)
             {

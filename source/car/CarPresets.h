@@ -109,12 +109,17 @@ namespace car
         car_preset()
         {
             memset(this, 0, sizeof(car_preset));
+            transfer_ratio = 1.0f;
             packaging = vehicle_packaging();
             front_geometry       = suspension_geometry();
             rear_geometry        = suspension_geometry();
             upright_mass         = 14.0f;
             suspension_link_mass = 2.5f;
             steering_rack_mass   = 4.0f;
+            // Kuranowski et al., bench-measured column and torsion bar.
+            steering_shaft_stiffness = 1.0f / (1.0f / 9800.0f + 1.0f / 2400.0f);
+            steering_bar_stiffness = 91.0f;
+            steering_bar_stop = 0.061086524f; // 3.5 degrees
             arb_mass             = 6.0f;
             coilover_mass        = 4.0f;
             halfshaft_mass       = 3.5f;
@@ -174,19 +179,26 @@ namespace car
             tire_probe_columns = 3;
             tire_probe_arc = 0.32f;
             tire_crown_drop = 0.004f;
+            tire_tread_width_ratio = 0.74f; // measured 151-153 mm on a 205 mm section at 4.8 kN
             tire_substeps = 4;
-            tire_surface_heat_capacity = 1800.0f;
+            tire_surface_heat_capacity = 0.0f;
             tire_core_heat_capacity = 12000.0f;
             tire_surface_core_conductance = 60.0f;
             tire_heat_transfer_static = 8.0f;
             tire_heat_transfer_airflow = 2.0f;
             brake_specific_heat = 500.0f;
+            brake_emissivity = 0.55f;
             tire_pressure_reference_temp = 20.0f;
+            tire_lateral_response_time = 0.021f; // speed coefficient in seconds, Sensors 22 (2022), 6380, table 2
             tire_carcass_stiffness_fraction = 0.35f;
-            // at 0.2 the cornering stiffness per newton of load falls about a tenth between 0.7 and 1.1 times the
-            // reference load, which is what a low profile performance tire measures, a tall soft sidewall is nearer 0.3
             tire_carcass_twist = 0.2f;
+            tire_camber_reduction_moment = 0.43f; // passenger tire moment estimate, Machines 10 (2022) 921
+            tire_cross_scrub_loss = 0.16f; // KIT 205/55 R17 combined slip, 4 kN
+            tire_belt_compliance_share = 0.265f; // KIT 205/55 R17 dry lateral sweeps, see car_validation
             center_diff_coupling = 600.0f;
+            hub_bearing_bore = 0.04f;
+            hub_bearing_mu = 0.0016f;
+            hub_seal_torque = 0.2f;
             tire_damage_energy = 2000000.0f;
             tire_damage_temp = 180.0f;
             tire_hydroplaning_speed = 28.0f;
@@ -239,7 +251,7 @@ namespace car
         float halfshaft_mass;
         float driveshaft_mass;
         float differential_mass;
-        // kg m2, zero means derive from chassis shape
+        // kg m2, zero estimates whole-vehicle inertia from mass and outer dimensions
         float inertia_xx;
         float inertia_yy;
         float inertia_zz;
@@ -329,6 +341,18 @@ namespace car
         float gear_ratios[max_gears];
         int   gear_count;
         float final_drive;
+        float transfer_ratio;                     // common stage in the combustion path
+        float gear_final_drives[max_gears];       // output pinion per gear, zero inherits final_drive
+
+        float pinion_ratio(int gear) const
+        {
+            return gear_final_drives[gear] > 0 ? gear_final_drives[gear] : final_drive;
+        }
+
+        float output_ratio(int gear) const { return transfer_ratio * pinion_ratio(gear); }
+        float overall_ratio(int gear) const { return gear_ratios[gear] * output_ratio(gear); }
+
+        float launch_control_rpm; // zero disables the staged launch governor
         float shift_up_rpm;
         float shift_down_rpm;
         float shift_time;
@@ -346,21 +370,44 @@ namespace car
         // brakes
         float brake_force;
         float brake_bias_front;
+        float front_disc_diameter; // m
+        float rear_disc_diameter;
+        float front_disc_thickness; // m, zero uses the mesh fallback
+        float rear_disc_thickness;
+        float front_piston_area; // total hydraulic piston area on one pad side, m²
+        float rear_piston_area;
+
+        static constexpr float disc_inner_fraction = 0.38f; // shared annular face geometry
+        float disc_radius(bool front, float tire_radius) const
+        {
+            const float diameter = front ? front_disc_diameter : rear_disc_diameter;
+            return diameter > 0 ? 0.5f * diameter : tire_radius * (front ? 0.51f : 0.47f);
+        }
+
+        // Optional proportioning valve. Pressure is normalized to full pedal.
+        float rear_pressure_knee;
+        float rear_pressure_slope;
+
+        float rear_brake_pressure(float pedal) const
+        {
+            if (rear_pressure_knee <= 0 || pedal <= rear_pressure_knee) return pedal;
+            return rear_pressure_knee + (pedal - rear_pressure_knee) * rear_pressure_slope;
+        }
         float reverse_power_ratio;
         float brake_ambient_temp;
         float brake_optimal_temp;
         float brake_fade_temp;
         float brake_max_temp;
         float brake_heat_coefficient; // legacy XML compatibility; use mass * specific_heat
-        float brake_cooling_base;
-        float brake_cooling_airflow;
+        float brake_cooling_base;    // W/K at ambient, including linearized radiation
+        float brake_cooling_airflow; // W/K per m/s of relative airspeed
+        float brake_emissivity;      // effective radiating surface emissivity, 0..1
         float brake_thermal_mass;
         float brake_specific_heat; // J/(kg K), thermal_mass is disc mass in kg
 
-        // input: rise-rate (exp) for pedal inputs - release is always instantaneous
-        // (presses smooth up, lift-offs snap down)
-        float throttle_smoothing;
-        float brake_smoothing;
+        // Pedal release is instantaneous.
+        float throttle_smoothing; // exponential rise rate, 1/s
+        float brake_smoothing;    // full strokes/s, exponential rate when mapped to reverse throttle
 
         // which tire model produces the force curve, the pacejka coefficients below stay in the
         // file either way because the brush model still borrows their peaks
@@ -402,13 +449,13 @@ namespace car
         float load_reference;
         float rear_grip_ratio;           // rear axle mu relative to front, 1.0 = matched compound
         float slip_angle_deadband;       // legacy XML compatibility, no longer used
-        float camber_thrust_coeff;
+        float camber_thrust_coeff;             // lateral force / vertical load per degree, small angles
         float max_slip_angle;
         float tire_pressure;             // bar, nominal hot pressure
         float tire_pressure_optimal;     // bar, ideal operating pressure
 
         // tire thermals
-        float tire_surface_heat_capacity;     // J/K, all three surface zones combined
+        float tire_surface_heat_capacity;     // J/K for all zones, zero derives it from tire geometry
         float tire_core_heat_capacity;        // J/K
         float tire_surface_core_conductance;  // W/K, all three zones combined
         float tire_heat_transfer_static;      // W/K to surroundings
@@ -423,7 +470,8 @@ namespace car
         float tire_grip_temp_factor;
         float tire_min_temp;
         float tire_max_temp;
-        float tire_relaxation_length;
+        float tire_relaxation_length; // reference length at zero speed (m)
+        float tire_lateral_response_time;
         float tire_wear_rate;
         float tire_wear_heat_mult;
         float tire_grip_wear_loss;
@@ -435,11 +483,12 @@ namespace car
         int   tire_probe_rows;
         int   tire_probe_columns;
         float tire_probe_arc;            // rad, half angle of the sampled arc either side of bottom dead centre
+        float tire_tread_width_ratio;    // usable tread width / nominal section width
         float tire_crown_drop;           // m, shoulder radius drop from the tread centre
 
         // how many times the tire and wheel spin loop iterates inside one physics step, the stiff
         // part of a tire is slip building and a wheel locking, neither survives a coarse step
-        int   tire_substeps;
+        int   tire_substeps; // minimum wheel integration steps per 5 ms physics tick
 
         // suspension
         float front_spring_freq;
@@ -473,7 +522,7 @@ namespace car
         float rolling_resistance;
         float drag_coeff;
         float frontal_area;
-        float lift_coeff_front; // force along chassis up, negative is downforce
+        float lift_coeff_front; // wind-axis lift, negative is downforce
         float lift_coeff_rear;  // negative is downforce
         bool  drs_enabled;
         float drs_rear_cl_factor;
@@ -487,8 +536,8 @@ namespace car
         float yaw_side_force_coeff;
         bool  pitch_aero_enabled;
         float pitch_sensitivity;
-        float aero_center_height;
-        float aero_center_front_z;
+        float aero_center_height; // m above design road, zero requests a hull estimate
+        float aero_center_front_z; // actor-local metres, both z values zero selects axle stations
         float aero_center_rear_z;
 
         // center of mass
@@ -497,9 +546,12 @@ namespace car
         float center_of_mass_z;
 
         // steering
-        float max_steer_angle;
+        float max_steer_angle; // radians, mean front lock for generated links, upright twist limit for explicit hardpoints
         float steering_rate;
-        float self_align_gain;            // scales pneumatic trail sat, 1.0 = physical
+        float steering_shaft_stiffness; // Nm/rad, upper and lower shafts in series
+        float steering_bar_stiffness;   // Nm/rad, torsion bar before stop
+        float steering_bar_stop;        // rad, one direction
+        float self_align_gain;            // scales rolling and turn moments, 1.0 = physical
         float steering_linearity;
 
         // alignment (radians)
@@ -509,13 +561,19 @@ namespace car
         float rear_toe;
         float tire_vertical_stiffness; // N/m at tire_pressure_optimal
         float tire_carcass_stiffness_fraction; // estimated pressure-independent fraction
-        float tire_carcass_twist;              // share of the slip angle the carcass twists away at load_reference, bends cornering stiffness over with load
-        float lsd_viscous;
+        float tire_camber_reduction_moment;    // fraction of camber spin removed from patch twist
+        float tire_carcass_twist;              // ratio of twist angle to tread slip angle at reference load
+        float tire_cross_scrub_loss;           // maximum fractional loss of longitudinal sliding capacity from lateral scrub
+        float tire_belt_compliance_share;      // fraction of lateral compliance independent of loaded tread width
+        float lsd_viscous; // output torque difference per rad/s of wheel speed difference
         float abs_load_sensitivity;
 
         // wheels
         float airborne_wheel_decay;
-        float bearing_friction;
+        float bearing_friction;               // free gearbox input shaft decay, 1/s
+        float hub_bearing_bore;               // m
+        float hub_bearing_mu;
+        float hub_seal_torque;                // Nm per hub
         float handbrake_torque;
 
         // drivetrain layout (0 = rwd, 1 = fwd, 2 = awd)
@@ -524,7 +582,7 @@ namespace car
         float center_diff_coupling; // awd only: N m per rad/s of axle speed difference, 0 = open centre diff, thousands = locked transfer case
 
         // differential (0 = open, 1 = locked, 2 = lsd)
-        float lsd_preload;
+        float lsd_preload; // breakaway difference between output torques (Nm)
         float lsd_lock_ratio_accel;
         float lsd_lock_ratio_decel;
         int   diff_type;
@@ -570,7 +628,9 @@ namespace car
         float boost_max_pressure;
         float boost_spool_rate;
         float boost_wastegate_rpm;
-        float boost_torque_mult;
+        float boost_torque_mult;          // legacy charge gain per bar
+        float compressor_efficiency;      // zero selects legacy gain
+        float intercooler_effectiveness;  // fraction of temperature rise removed
         float boost_min_rpm;
 
         // electric motor (HY-KERS for laferrari etc)

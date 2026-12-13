@@ -169,11 +169,11 @@ namespace spartan::car_hud
         ImGui::TextWrapped("Engine net output subtracts engine losses but precedes rotor acceleration. CSV also includes gross combustion output. Axle power includes clutch/gearbox losses and hybrid assist; it is not tire-contact wheel horsepower. No atmospheric correction is applied.");
         if (ImGui::CollapsingHeader("Gear ratios and theoretical speeds"))
         {
-            ImGui::Text("Final drive %.4f | Drivetrain efficiency %.3f", spec.final_drive, spec.drivetrain_efficiency);
+            ImGui::Text("Transfer %.4f | Drivetrain efficiency %.3f", spec.transfer_ratio, spec.drivetrain_efficiency);
             for (int g = 2; g < spec.gear_count; ++g)
             {
-                const float speed = spec.engine_redline_rpm / (spec.gear_ratios[g] * spec.final_drive) * 2 * math::pi * sim->get_driven_wheel_radius() * 60 / 1000;
-                ImGui::Text("Gear %d: %.4f | overall %.4f | %.1f km/h at redline (no slip)", g - 1, spec.gear_ratios[g], spec.gear_ratios[g] * spec.final_drive, speed);
+                const float speed = spec.engine_redline_rpm / spec.overall_ratio(g) * 2 * math::pi * sim->get_driven_wheel_radius() * 60 / 1000;
+                ImGui::Text("Gear %d: %.4f | final %.4f | overall %.4f | %.1f km/h at redline (no slip)", g - 1, spec.gear_ratios[g], spec.pinion_ratio(g), spec.overall_ratio(g), speed);
             }
         }
         ImGui::End();

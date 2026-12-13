@@ -29,7 +29,7 @@ namespace spartan
         // vehicle controls (only works when body type is Vehicle)
         void SetVehicleThrottle(float value);   // 0 to 1
         void SetVehicleBrake(float value);      // 0 to 1
-        void SetVehicleSteering(float value);   // -1 (left) to 1 (right)
+        void SetVehicleSteering(float value, bool direct_rack = false);   // -1 (left) to 1 (right)
         void SetVehicleHandbrake(float value);  // 0 to 1 (locks rear wheels for drifting)
         void SetVehicleSimulationActive(bool active);
         bool IsVehicleSimulationActive() const;

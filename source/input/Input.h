@@ -161,9 +161,12 @@ namespace spartan
         static void GamepadStopFeedback();
 
         // steering wheel
+        static bool IsSteeringWheelConnected();
         static float GetSteeringWheelSteering();
         static float GetSteeringWheelAccelerator();
         static float GetSteeringWheelBrake();
+        static void SetSteeringWheelFeedback(float torque_nm);
+        static void DisableSteeringWheelFeedback();
 
         // vibrate the gamepad
         // motor speed range is from 0.0 to 1.0f

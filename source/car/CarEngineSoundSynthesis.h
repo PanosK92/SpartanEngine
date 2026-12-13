@@ -151,6 +151,10 @@ namespace engine_sound
         float output_peak = 0.0f;
         float limiter_gain = 1.0f;
         int pops_fired = 0;
+        std::uint64_t power_strokes = 0;
+        std::uint64_t burning_strokes = 0;
+        std::uint64_t exhaust_openings = 0;
+        float last_opening_pressure_bar = 0.0f;
         bool odd_fire = false;
 
         static constexpr int waveform_size = 512;
@@ -193,7 +197,8 @@ namespace engine_sound
             listener_view view,
             float gearbox_rpm,
             bool overrun,
-            float bank_pan
+            float bank_pan,
+            float combustion_nm = -1.0f // gross gas torque, negative for legacy controls
         );
         // a hybrid's traction motor, its speed and its torque as a fraction of peak
         void set_electric(float motor_rpm, float motor_load);
@@ -233,7 +238,8 @@ namespace engine_sound
         listener_view view,
         float gearbox_rpm,
         bool overrun,
-        float bank_pan
+        float bank_pan,
+        float combustion_nm = -1.0f // gross gas torque, negative for legacy controls
     );
     void set_electric(float motor_rpm, float motor_load);
     void generate(

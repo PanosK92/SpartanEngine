@@ -137,7 +137,7 @@ namespace car
         return true;
     }
 
-    inline suspension_pickups resolve_pickups(const suspension_geometry& g, const PxVec3& wheel, float wheel_radius, bool front_axle)
+    inline suspension_pickups resolve_pickups(const suspension_geometry& g, const PxVec3& wheel, float wheel_radius, bool front_axle, float wheelbase)
     {
         suspension_pickups p;
         p.strut = g.mechanism == suspension_mechanism::macpherson;
@@ -187,11 +187,51 @@ namespace car
         // a rear toe link trails the axle. the arms give a little under cornering load while the
         // toe link barely carries any, so a link behind the hub lets the loaded wheel toe in.
         const float toe_z = front_axle ? g.tie_rod_z : -fabsf(g.tie_rod_z);
+        // In plan view aim the generated steering arms through the rear axle
+        // centre. Locate the pivot on the steering axis at tie-rod height.
+        // A strut pivots at its top mount, a multi-link at its virtual joints.
+        float toe_inset = outer_inset;
+        if (front_axle && wheelbase > 0.0f)
+        {
+            const float pivot_inset = multi
+                ? kinematics_design::multi_link_scrub + (g.tie_rod_y + wheel_radius) * kinematics_design::multi_link_kpi_tan
+                : outer_inset + (p.strut ? g.strut_top_inset * outer_t : 0.0f);
+            const float pivot_z = multi ? kinematics_design::multi_link_trail_front : 0.0f;
+            toe_inset = pivot_inset - (half - pivot_inset) * (toe_z - pivot_z) / (wheelbase + pivot_z);
+        }
         p.toe_inner = PxVec3(side * inner_x, wheel.y + g.tie_rod_y, wheel.z + toe_z);
-        p.toe_outer = wheel + PxVec3(-side * outer_inset, g.tie_rod_y, toe_z);
+        p.toe_outer = wheel + PxVec3(-side * toe_inset, g.tie_rod_y, toe_z);
         p.shock_top = wheel + PxVec3(-side * g.strut_top_inset, g.strut_top_y, 0);
         p.shock_bottom = wheel + PxVec3(0, g.lower_upright_y, 0);
         tune_toe_link(p, wheel, front_axle ? kinematics_design::front_bump_steer : kinematics_design::rear_bump_steer);
+        if (front_axle && multi && wheelbase > 0.0f)
+        {
+            // The intersection of the paired links migrates as they turn.
+            // Estimate its effective lateral location from a symmetric sweep.
+            // In the sum of the two hub displacements the odd (trail) term
+            // cancels, leaving pivot_x * (1 - cos(angle)) per side.
+            const float arm = toe_z - kinematics_design::multi_link_trail_front;
+            // Sample partway through the turn, then average with the
+            // straight-ahead pivot to approximate the moving axis.
+            const float stroke = 0.4f * fabsf(arm);
+            PxTransform a(PxIdentity), b(PxIdentity);
+            if (stroke > 1e-3f && solve_suspension_pose(p, wheel, 0, a, stroke) &&
+                solve_suspension_pose(p, wheel, 0, b, -stroke))
+            {
+                const float c = 2 - a.q.getBasisVector0().x - b.q.getBasisVector0().x;
+                const float swept = -side * ((a.p.x - wheel.x) + (b.p.x - wheel.x)) / PxMax(c, 1e-5f);
+                const float neutral = kinematics_design::multi_link_scrub + wheel_radius * kinematics_design::multi_link_kpi_tan;
+                const float pivot = 0.5f * (neutral + swept) + g.tie_rod_y * kinematics_design::multi_link_kpi_tan;
+                const float inset = pivot - (half - pivot) * arm / (wheelbase + kinematics_design::multi_link_trail_front);
+                // Reserve the minimum rack half-length and link length used by tune_toe_link.
+                if (inset >= 0 && inset < half - (0.10f + 0.12f))
+                {
+                    auto candidate = p;
+                    candidate.toe_outer.x = wheel.x - side * inset;
+                    if (tune_toe_link(candidate, wheel, kinematics_design::front_bump_steer)) p = candidate;
+                }
+            }
+        }
         return p;
     }
 

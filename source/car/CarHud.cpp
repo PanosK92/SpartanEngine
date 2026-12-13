@@ -860,8 +860,8 @@ namespace spartan::car_hud
         s.aero_valid = aero.valid;
         s.drag = aero.drag_force.magnitude();
         // signed, a positive lift coefficient makes lift and reads negative here
-        s.front_downforce = spec.lift_coeff_front > 0 ? -aero.front_downforce.magnitude() : aero.front_downforce.magnitude();
-        s.rear_downforce = spec.lift_coeff_rear > 0 ? -aero.rear_downforce.magnitude() : aero.rear_downforce.magnitude();
+        s.front_downforce = aero.front_downforce_n;
+        s.rear_downforce = aero.rear_downforce_n;
         s.ride_height = aero.ride_height;
         s.optimal_temp = spec.tire_optimal_temp;
         s.temp_range = spec.tire_temp_range;
@@ -2110,7 +2110,7 @@ namespace spartan::car_hud
             {
                 const int gear = std::clamp(s.get_current_gear(), 0, p.gear_count - 1);
                 const float input_rpm = s.get_gearbox_input_angular_velocity() * 60.0f / (2*pi);
-                ImGui::Text("Gear: %s   Ratio: %.3f   Final: %.3f", s.get_gear_string(), p.gear_ratios[gear], p.final_drive);
+                ImGui::Text("Gear: %s   Ratio: %.3f   Final: %.3f   Overall: %.3f", s.get_gear_string(), p.gear_ratios[gear], p.pinion_ratio(gear), p.overall_ratio(gear));
                 ImGui::Text("Clutch: %.0f%%   Slip: %.0f RPM", s.get_clutch()*100, s.get_current_engine_rpm()-input_rpm);
                 ImGui::Text("Gearbox input: %.0f RPM   %s", input_rpm, s.get_is_shifting() ? "SHIFTING" : "engaged");
                 ImGui::Text("Shaft: %.1f Nm   Twist: %.4f rad", s.get_driveshaft_torque(), s.get_driveshaft_twist());
@@ -2135,10 +2135,14 @@ namespace spartan::car_hud
             }
             if (ImGui::CollapsingHeader("Boost and driver assists"))
             {
+                ImGui::Text("Engine drag %.1f Nm   Pumping %.1f Nm   Firing demand %.0f%%",
+                    s.get_engine_drag_torque(), s.get_engine_pumping_torque(), 100.0f * s.get_exhaust_load());
                 ImGui::Text("Boost: %s   %.2f / %.2f bar", s.get_turbo_enabled() ? "enabled" : "not fitted", s.get_boost_pressure(), p.boost_max_pressure);
                 ImGui::Text("ABS: %s   TC: %s", s.is_abs_active_any() ? "ACTIVE" : "idle", s.is_tc_active() ? "ACTIVE" : "idle");
                 ImGui::Text("Yaw control: %s", p.yaw_control_enabled ? "enabled" : "disabled");
                 ImGui::Text("Throttle %.0f%%   Brake %.0f%%   Steering %.2f", s.get_throttle()*100, s.get_brake()*100, s.get_steering());
+                ImGui::Text("Column twist %.2f deg   Handwheel %.1f Nm", s.get_column_twist() * 180.0f / 3.14159265f,
+                    s.get_handwheel_torque(::car::Simulation::handwheel_lock_rad));
             }
             if (ImGui::CollapsingHeader("Tires, suspension and brake thermals"))
             {
@@ -2155,7 +2159,7 @@ namespace spartan::car_hud
             {
                 const auto& a = s.get_aero_debug();
                 ImGui::Text("Drag %.0f N   Side %.0f N", a.drag_force.magnitude(), a.side_force.magnitude());
-                ImGui::Text("Downforce front %.0f / rear %.0f N", a.front_downforce.magnitude(), a.rear_downforce.magnitude());
+                ImGui::Text("Downforce front %.0f / rear %.0f N", a.front_downforce_n, a.rear_downforce_n);
                 ImGui::Text("Ride height %.3f m   Ground factor %.2f", a.ride_height, a.ground_effect_factor);
                 ImGui::Text("DRS: %s", s.get_drs_active() ? "OPEN" : "closed");
             }

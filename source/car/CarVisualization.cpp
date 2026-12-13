@@ -94,7 +94,8 @@ namespace spartan
 
         void draw_skeleton_joint(const math::Vector3& position, const Color& color)
         {
-            draw_visualization_sphere(position, 0.035f, 6, color);
+            if (skeleton_meshes) skeleton_meshes->sphere(position, 0.025f, skeleton_color_frame);
+            else draw_visualization_sphere(position, 0.025f, 6, color);
         }
 
         void draw_skeleton_cylinder(const math::Vector3& start, const math::Vector3& end, float radius, const Color& color)
@@ -138,6 +139,77 @@ namespace spartan
             }
         }
 
+        using Finish = CarPhysicsMeshView::Finish;
+        using Section = std::vector<math::Vector2>;
+
+        // Identical silhouettes in the two views. In wireframe only outline
+        // the section and its end rings, keeping the joint centres legible.
+        void draw_turned(const char* key, const math::Vector3& a, const math::Vector3& b, float radius,
+            const Section& section, Finish finish, const Color& color)
+        {
+            const float span = (b - a).Length();
+            if (span < 0.0001f || radius <= 0) return;
+            const auto axis = (b - a) / span;
+            if (skeleton_meshes)
+            {
+                skeleton_meshes->turned(key, a, axis, span, radius, section, finish);
+                return;
+            }
+            const auto u = math::Vector3::Cross(axis, fabsf(axis.y) < 0.9f ? math::Vector3::Up : math::Vector3::Forward).Normalized();
+            const auto v = math::Vector3::Cross(axis, u);
+            auto point = [&](const math::Vector2& p, const math::Vector3& radial)
+            { return a + axis * (span * p.x) + radial * (radius * p.y); };
+            for (const auto& r : {u, v, u * -1.0f, v * -1.0f})
+                for (size_t j = 1; j < section.size(); ++j)
+                    Renderer::DrawLine(point(section[j-1], r), point(section[j], r), color, color);
+            for (const auto& p : {section[1], section[section.size()-2]})
+            {
+                auto last = point(p, u);
+                for (int j = 1; j <= 16; ++j)
+                {
+                    const float angle = j * math::pi / 8.0f;
+                    const auto next = point(p, u * cosf(angle) + v * sinf(angle));
+                    Renderer::DrawLine(last, next, color, color);
+                    last = next;
+                }
+            }
+        }
+
+        void draw_shaft_end(const math::Vector3& joint, const math::Vector3& towards, bool cv, const Color& color)
+        {
+            const float length = (towards - joint).Length();
+            if (length < 0.01f) return;
+            const auto unit = (towards - joint) / length;
+            const float span = std::min(length * 0.45f, cv ? 0.156f : 0.095f);
+            auto at = [&](float t) { return joint + unit * (span * t); };
+            static const Section cup = {{0.0f,0.0f},{0.0f,0.82f},{0.06f,0.95f},{0.16f,1.0f},{0.68f,1.0f},
+                {0.72f,0.94f},{0.77f,0.94f},{0.8f,1.0f},{0.94f,1.0f},{1.0f,0.96f},{1.0f,0.0f}};
+            static const Section flange = {{0.0f,0.0f},{0.0f,0.92f},{0.03f,1.0f},{0.21f,1.0f},{0.24f,0.94f},
+                {0.24f,0.7f},{0.4f,0.7f},{0.78f,0.49f},{0.98f,0.49f},{1.0f,0.46f},{1.0f,0.0f}};
+            if (!cv)
+            {
+                draw_turned("Companion flange", joint, at(1), 0.065f, flange, Finish::iron, color);
+                return;
+            }
+            static const Section boot = [] {
+                Section s = {{0.0f,0.0f},{0.0f,0.97f},{0.10f,0.97f}};
+                for (int i = 0; i < 5; ++i)
+                {
+                    const float x = 0.10f + i * 0.16f, r = 1.04f - i * 0.107f;
+                    s.emplace_back(x + 0.04f,r-0.20f);
+                    s.emplace_back(x + 0.10f,r);
+                    s.emplace_back(x + 0.125f,r);
+                }
+                s.insert(s.end(), {{0.9f,0.46f},{1.0f,0.46f},{1.0f,0.0f}});
+                return s;
+            }();
+            static const Section band = {{0.0f,0.94f},{0.0f,1.0f},{1.0f,1.0f},{1.0f,0.94f},{0.0f,0.94f}};
+            draw_turned("CV joint cup", joint, at(0.38f), 0.049f, cup, Finish::iron, color);
+            draw_turned("CV gaiter", at(0.37f), at(1), 0.049f, boot, Finish::seal, color);
+            draw_turned("CV large clamp", at(0.38f), at(0.425f), 0.049f, band, Finish::polished, color);
+            draw_turned("CV small clamp", at(0.95f), at(0.99f), 0.023f, band, Finish::polished, color);
+        }
+
         void draw_skeleton_spring(const math::Vector3& start, const math::Vector3& end, const math::Vector3& reference, float radius, const Color& color)
         {
             if (skeleton_meshes)
@@ -160,7 +232,7 @@ namespace spartan
             }
             tangent.Normalize();
             const math::Vector3 bitangent = math::Vector3::Cross(direction, tangent).Normalized();
-            const int segments = 36;
+            const int segments = 144;
             const float turns  = 6.0f;
             math::Vector3 previous = start;
 
@@ -436,8 +508,11 @@ namespace spartan
                 return;
             }
             along.Normalize();
-            draw_skeleton_cylinder(pivot - along * 0.022f, pivot + along * 0.022f, 0.030f + load * 0.008f, bush_color);
-            draw_visualization_sphere(pivot, 0.014f, 5, bush_color);
+            static const Section bush = {{0.0f,0.38f},{0.0f,1.0f},{0.21f,1.0f},{0.22f,0.91f},{0.78f,0.91f},
+                {0.79f,1.0f},{1.0f,1.0f},{1.0f,0.38f},{0.0f,0.38f}};
+            static const Section sleeve = {{0.0f,0.50f},{0.0f,1.0f},{1.0f,1.0f},{1.0f,0.50f},{0.0f,0.50f}};
+            draw_turned("Rubber bush", pivot - along*0.022f, pivot + along*0.022f, 0.030f, bush, Finish::seal, bush_color);
+            draw_turned("Pivot sleeve", pivot - along*0.026f, pivot + along*0.026f, 0.0115f, sleeve, Finish::machined, bush_color);
         }
 
         template<typename Transform>
@@ -570,6 +645,12 @@ namespace spartan
                 car_hud::draw_simulated_systems(physics);
         }
 
+        else if (!m_skeleton_show_collision)
+        {
+            CarPhysicsMeshView wire;
+            wire.draw_cutaway_lines(m_vehicle_entity, CarPhysics::Get(*physics), *simulation);
+        }
+
         Entity* wheel_entities[4] =
         {
             CarPhysics::Get(*physics).GetWheelEntity(WheelIndex::FrontLeft),
@@ -611,7 +692,7 @@ namespace spartan
                 const int wheel_segments = 20;
                 math::Vector3 previous_left;
                 math::Vector3 previous_right;
-                for (int segment = 0; segment <= wheel_segments; segment++)
+                for (int segment = 0; !skeleton_meshes && segment <= wheel_segments; segment++)
                 {
                     const float angle =
                         static_cast<float>(segment) /
@@ -672,20 +753,20 @@ namespace spartan
             const physx::PxVec3 wheel_radial_z = query_rotation.rotate(physx::PxVec3(0.0f, 0.0f, 1.0f));
             const physx::PxVec3 wheel_left = wheel_pose.p - wheel_axis * wheel_half_width;
             const physx::PxVec3 wheel_right = wheel_pose.p + wheel_axis * wheel_half_width;
-            const int wheel_segments = 20;
+            const int wheel_segments = ::car::tire_thermal::sectors * 4;
             physx::PxVec3 previous_left;
             physx::PxVec3 previous_right;
             physx::PxVec3 previous_effective;
             physx::PxVec3 previous_temperature[3];
             const float inside_direction = i == 0 || i == 2 ? 1.0f : -1.0f;
             const float zone_offset[3] = { inside_direction * wheel_half_width * 0.66f, 0.0f, -inside_direction * wheel_half_width * 0.66f };
-            // Measure tread phase from the current contact direction, independently
-            // of the actor's initial spin orientation.
-            const float bottom = atan2f(-wheel.contact_normal.dot(wheel_radial_z), -wheel.contact_normal.dot(wheel_radial_y));
-            for (int segment = 0; segment <= wheel_segments; segment++)
+            for (int segment = 0; !skeleton_meshes && segment <= wheel_segments; segment++)
             {
                 const float angle = static_cast<float>(segment) / static_cast<float>(wheel_segments) * math::pi * 2.0f;
-                const physx::PxVec3 radial = (wheel_radial_y * cosf(angle) + wheel_radial_z * sinf(angle)) * wheel_radius;
+                const float phase = math::pi - angle;
+                const float local_wear = wheel.wear_at(phase);
+                const float radius = wheel_radius - ::car::tread_loss(local_wear);
+                const physx::PxVec3 radial = (wheel_radial_y * cosf(angle) + wheel_radial_z * sinf(angle)) * radius;
                 const physx::PxVec3 effective_point = wheel_pose.p + (wheel_radial_y * cosf(angle) + wheel_radial_z * sinf(angle)) * wheel.effective_radius;
                 const physx::PxVec3 left = wheel_left + radial;
                 const physx::PxVec3 right = wheel_right + radial;
@@ -697,8 +778,7 @@ namespace spartan
                     Renderer::DrawLine(to_render(previous_effective), to_render(effective_point), skeleton_color_contact, skeleton_color_contact);
                     for (int zone = 0; zone < 3; zone++)
                     {
-                        const float phase = wheel.rotation + bottom - angle;
-                        const Color heat = get_skeleton_tire_temperature_color(wheel.thermal.contact(phase, zone), wheel.wear, preset);
+                        const Color heat = get_skeleton_tire_temperature_color(wheel.thermal.contact(phase, zone), local_wear, preset);
                         Renderer::DrawLine(to_render(previous_temperature[zone]), to_render(temperature_point[zone]), heat, heat);
                     }
                 }
@@ -715,38 +795,52 @@ namespace spartan
                 }
             }
 
-            draw_skeleton_cylinder(to_render(wheel_left), to_render(wheel_right), 0.045f, skeleton_color_wheel);
-            const float brake_radius = wheel_radius * 0.62f;
-            const float brake_temperature_range = std::max(preset.brake_fade_temp - preset.brake_ambient_temp, 1.0f);
-            const float brake_heat = std::clamp((wheel.brake_temp - preset.brake_ambient_temp) / brake_temperature_range, 0.0f, 1.0f);
-            const float abs_flash = simulation->is_abs_active(i) ? 0.35f : 0.0f;
-            const Color brake_color = Color(1.0f, std::min(0.16f + brake_heat * 0.62f + abs_flash, 1.0f), 0.10f + abs_flash, 1.0f);
-            physx::PxVec3 previous_brake;
-            for (int segment = 0; segment <= 16; segment++)
-            {
-                const float angle = static_cast<float>(segment) / 16.0f * math::pi * 2.0f;
-                const physx::PxVec3 brake_point = wheel_pose.p + (wheel_radial_y * cosf(angle) + wheel_radial_z * sinf(angle)) * brake_radius;
-                if (segment > 0)
-                {
-                    Renderer::DrawLine(to_render(previous_brake), to_render(brake_point), brake_color, brake_color);
-                }
-                previous_brake = brake_point;
-            }
-            const physx::PxVec3 spin_marker = wheel_pose.q.rotate(physx::PxVec3(0.0f, wheel_radius * 0.9f, 0.0f));
-            Renderer::DrawLine(wheel_world[i], to_render(wheel_pose.p + spin_marker), skeleton_color_wheel, skeleton_color_wheel);
-            const math::Vector3 wheel_axis_render = (to_render(wheel_pose.p + wheel_axis) - wheel_world[i]).Normalized();
-            const float wheel_torque_reference = std::max(preset.handbrake_torque + preset.brake_force * wheel_radius, 1.0f);
-            draw_skeleton_torque_arc(wheel_world[i], wheel_axis_render, wheel_radius * 0.72f, wheel.net_torque / wheel_torque_reference, skeleton_color_torque);
-            draw_visualization_sphere(wheel_world[i], 0.052f, 7, get_skeleton_tire_temperature_color(wheel.thermal.core, wheel.wear, preset));
             const bool is_front_wheel = i < 2;
-            const float axle_brake_share = is_front_wheel ? preset.brake_bias_front : 1.0f - preset.brake_bias_front;
-            const float wheel_radius_for_brake = config.wheel_radius_for(i);
-            const float applied_brake_torque = fabsf(wheel.force_debug.brake_torque);
-            const float brake_reference = std::max(preset.brake_force * wheel_radius_for_brake * axle_brake_share * 0.5f + (!is_front_wheel ? preset.handbrake_torque : 0.0f), 1.0f);
-            const float brake_actuation = std::clamp(applied_brake_torque / brake_reference, 0.0f, 1.0f);
-            const float caliper_size = 0.050f + brake_actuation * 0.016f;
-            const physx::PxTransform upright_pose = corner.upright->getGlobalPose();
-            draw_visualization_sphere(to_render(upright_pose.transform(physx::PxVec3(0, brake_radius * 0.72f, brake_radius * 0.45f))), caliper_size, 6, brake_color);
+            const auto upright_pose = corner.upright->getGlobalPose();
+            if (!skeleton_meshes)
+            {
+                draw_skeleton_cylinder(to_render(wheel_left), to_render(wheel_right), 0.045f, skeleton_color_wheel);
+                const float brake_radius = preset.disc_radius(i < 2, wheel_radius);
+                const float brake_temperature_range = std::max(preset.brake_fade_temp - preset.brake_ambient_temp, 1.0f);
+                const float brake_heat = std::clamp((wheel.brake_temp - preset.brake_ambient_temp) / brake_temperature_range, 0.0f, 1.0f);
+                const float abs_flash = simulation->is_abs_active(i) ? 0.35f : 0.0f;
+                const Color brake_color = Color(1.0f, std::min(0.16f + brake_heat * 0.62f + abs_flash, 1.0f), 0.10f + abs_flash, 1.0f);
+                const float thickness = i < 2 ? preset.front_disc_thickness : preset.rear_disc_thickness;
+                const float half = thickness > 0 ? thickness * 0.5f : wheel_half_width * 0.11f;
+                constexpr float inner = ::car::car_preset::disc_inner_fraction;
+                static const Section ring = {{0.0f,inner},{0.0f,1.0f},{1.0f,1.0f},{1.0f,inner},{0.0f,inner}};
+                draw_turned("Rotor", to_render(wheel_pose.p-wheel_axis*half), to_render(wheel_pose.p+wheel_axis*half),
+                    brake_radius, ring, Finish::iron, brake_color);
+                const physx::PxVec3 spin_marker = wheel_pose.q.rotate(physx::PxVec3(0.0f, wheel_radius * 0.9f, 0.0f));
+                Renderer::DrawLine(wheel_world[i], to_render(wheel_pose.p + spin_marker), skeleton_color_wheel, skeleton_color_wheel);
+                const math::Vector3 wheel_axis_render = (to_render(wheel_pose.p + wheel_axis) - wheel_world[i]).Normalized();
+                const float wheel_torque_reference = std::max(preset.handbrake_torque + preset.brake_force * wheel_radius, 1.0f);
+                draw_skeleton_torque_arc(wheel_world[i], wheel_axis_render, wheel_radius * 0.72f, wheel.net_torque / wheel_torque_reference, skeleton_color_torque);
+                draw_visualization_sphere(wheel_world[i], 0.052f, 7, get_skeleton_tire_temperature_color(wheel.thermal.core, wheel.wear, preset));
+                const float axle_brake_share = is_front_wheel ? preset.brake_bias_front : 1.0f - preset.brake_bias_front;
+                const float wheel_radius_for_brake = config.wheel_radius_for(i);
+                const float applied_brake_torque = fabsf(wheel.force_debug.brake_torque);
+                const float brake_reference = std::max(preset.brake_force * wheel_radius_for_brake * axle_brake_share * 0.5f + (!is_front_wheel ? preset.handbrake_torque : 0.0f), 1.0f);
+                const float brake_actuation = std::clamp(applied_brake_torque / brake_reference, 0.0f, 1.0f);
+                // Same pad span and bridge as the solid, fixed to the upright.
+                const auto pad_color = tint_skeleton_color(brake_color, brake_actuation, 0.35f);
+                auto jaw = [&](float side, float r, float angle)
+                {
+                    return to_render(wheel_pose.p + upright_pose.q.rotate(physx::PxVec3(side * half * (0.155f/0.055f),
+                        brake_radius*r*cosf(angle), brake_radius*r*sinf(angle))));
+                };
+                for (float side : {-1.f,1.f})
+                {
+                    for (float r : {0.66f,1.08f})
+                    for (int j = 0; j < 8; ++j)
+                        Renderer::DrawLine(jaw(side,r,0.16f+j*0.1f),jaw(side,r,0.26f+j*0.1f),pad_color,pad_color);
+                    for (float angle : {0.16f,0.96f})
+                    {
+                        Renderer::DrawLine(jaw(side,0.66f,angle),jaw(side,1.08f,angle),pad_color,pad_color);
+                        Renderer::DrawLine(jaw(side,1.08f,angle),jaw(0,1.08f,angle),pad_color,pad_color);
+                    }
+                }
+            }
 
             // the upright box is sized from the ball joint spread, drawing a fixed length rod here
             // hid every geometry change the preset made to it
@@ -784,17 +878,23 @@ namespace spartan
                     }
                 }
 
-                // A wishbone's inertia box fills the gap between its legs. In solid
-                // mode follow each real pivot to the shared outer ball joint.
-                const bool paired = already_drawn || (member_index + 1 < corner.member_count &&
-                    corner.members[member_index + 1].actor == member.actor);
-                if (skeleton_meshes && paired && !m_skeleton_show_collision)
-                    draw_skeleton_cylinder(start, end, 0.018f, member_color);
-                if (!already_drawn)
+                if (m_skeleton_show_collision)
                 {
-                    drawn_members[drawn_member_count++] = member.actor;
-                    if (!skeleton_meshes || !paired || m_skeleton_show_collision)
+                    if (!already_drawn)
+                    {
+                        drawn_members[drawn_member_count++] = member.actor;
                         draw_skeleton_actor_shapes(member.actor, member_color, to_render);
+                    }
+                }
+                else
+                {
+                    static const Section arm = {{0.0f,0.0f},{0.0f,1.0f},{0.10f,1.0f},{0.23f,0.74f},{0.80f,0.66f},
+                        {0.92f,0.94f},{1.0f,0.94f},{1.0f,0.0f}};
+                    static const Section adjuster = {{0.0f,0.0f},{0.0f,1.0f},{0.15f,1.0f},{0.18f,0.65f},{0.56f,0.65f},
+                        {0.56f,0.95f},{0.62f,0.95f},{0.62f,0.54f},{0.78f,0.54f},{0.78f,0.95f},
+                        {0.82f,0.95f},{0.82f,0.78f},{1.0f,1.0f},{1.0f,0.0f}};
+                    if (tie_rod) draw_turned("Steering adjuster", start, end, 0.015f, adjuster, Finish::machined, member_color);
+                    else draw_turned("Control arm", start, end, 0.021f, arm, Finish::steel, member_color);
                 }
 
                 // outboard is always a bearing, inboard is a rubber bush unless the preset disabled it
@@ -826,26 +926,53 @@ namespace spartan
             const Color spring_color = tint_skeleton_color(skeleton_color_suspension, spring_load, 0.45f);
             const Color damper_color = tint_skeleton_color(skeleton_color_suspension, damper_load, 0.25f);
             const ::car::coilover& coilover_unit = corner.coilover_unit;
-            if (coilover_unit.tube && coilover_unit.rod)
+            if (m_skeleton_show_collision && coilover_unit.tube && coilover_unit.rod)
             {
                 draw_skeleton_actor_shapes(coilover_unit.tube, damper_color, to_render);
                 draw_skeleton_actor_shapes(coilover_unit.rod, skeleton_color_suspension, to_render);
             }
             else
             {
-                draw_skeleton_cylinder(shock_top, shock_mid, 0.030f, damper_color);
-                if (skeleton_meshes) draw_skeleton_cylinder(shock_mid, shock_bottom, 0.012f, skeleton_color_suspension);
-                else Renderer::DrawLine(shock_mid, shock_bottom, skeleton_color_suspension, skeleton_color_suspension);
+                // The piston moves inside the tube. Follow both solved capsule
+                // axes, including any misalignment at maximum travel.
+                auto segment = [&](physx::PxRigidDynamic* actor, bool tube)
+                {
+                    auto a = tube ? shock_top : shock_mid;
+                    auto b = tube ? shock_mid : shock_bottom;
+                    float radius = tube ? 0.028f : 0.014f;
+                    physx::PxVec3 first, last;
+                    if (get_capsule_endpoints(actor, first, last, radius))
+                    {
+                        const auto axis = (last - first).getNormalized();
+                        a = to_render(first - axis * radius);
+                        b = to_render(last + axis * radius);
+                    }
+                    static const Section barrel = {{0.0f,0.0f},{0.0f,0.56f},{0.08f,0.56f},{0.12f,1.0f},{0.18f,1.0f},
+                        {0.20f,0.94f},{0.86f,0.94f},{0.87f,1.0f},{0.97f,1.0f},{1.0f,0.92f},{1.0f,0.53f},{0.15f,0.53f},{0.15f,0.0f}};
+                    static const Section piston = {{0.0f,0.0f},{0.0f,1.0f},{0.94f,1.0f},{0.96f,1.26f},{1.0f,1.26f},{1.0f,0.0f}};
+                    static const Section gland = {{0.0f,0.51f},{0.0f,1.0f},{0.8f,1.0f},{1.0f,0.9f},{1.0f,0.51f},{0.0f,0.51f}};
+                    if (tube)
+                    {
+                        draw_turned("Damper barrel", a, b, radius, barrel, Finish::steel, damper_color);
+                        draw_turned("Rod seal", b, b + (b-a)*0.035f, radius, gland, Finish::seal, damper_color);
+                    }
+                    else draw_turned("Piston rod", a, b, radius, piston, Finish::polished, damper_color);
+                };
+                segment(coilover_unit.tube, true);
+                segment(coilover_unit.rod, false);
             }
             const math::Vector3 shock_axis = (shock_top - shock_bottom).Normalized();
             const float inset = std::min(0.035f, (shock_top - shock_bottom).Length() * 0.12f);
             const auto upper_seat = shock_top - shock_axis * inset;
             const auto lower_seat = shock_bottom + shock_axis * inset;
-            draw_skeleton_cylinder(upper_seat, upper_seat + shock_axis * 0.009f, 0.063f, damper_color);
-            draw_skeleton_cylinder(lower_seat, lower_seat - shock_axis * 0.009f, 0.063f, damper_color);
+            static const Section perch = {{0.0f,0.46f},{0.0f,0.94f},{0.12f,1.0f},{0.44f,1.0f},{0.46f,0.94f},
+                {0.67f,0.60f},{1.0f,0.60f},{1.0f,0.46f},{0.0f,0.46f}};
+            draw_turned("Upper spring seat", upper_seat, upper_seat + shock_axis*0.019f, 0.063f, perch, Finish::machined, damper_color);
+            draw_turned("Lower spring seat", lower_seat, lower_seat - shock_axis*0.019f, 0.063f, perch, Finish::machined, damper_color);
             draw_skeleton_spring(upper_seat, lower_seat, vehicle_rotation * math::Vector3::Forward, 0.055f, spring_color);
             draw_skeleton_joint(shock_top, skeleton_color_suspension);
             draw_skeleton_joint(shock_bottom, skeleton_color_suspension);
+            if (skeleton_meshes && !m_skeleton_show_collision) continue;
             const math::Vector3 spring_force_vector = shock_axis * (suspension_force * 0.00001f);
             Renderer::DrawLine(shock_top, shock_top + spring_force_vector, spring_color, spring_color);
             Renderer::DrawLine(shock_bottom, shock_bottom - spring_force_vector, spring_color, spring_color);
@@ -957,27 +1084,62 @@ namespace spartan
                 Renderer::DrawLine(to_render(forces.tire_point), to_render(longitudinal_endpoint), skeleton_color_long_force, skeleton_color_long_force);
                 Renderer::DrawLine(to_render(forces.tire_point), to_render(lateral_endpoint), skeleton_color_tire_force, skeleton_color_tire_force);
                 Renderer::DrawLine(to_render(forces.rolling_point), to_render(rolling_endpoint), skeleton_color_aero, skeleton_color_aero);
+                // Compare combined force with the current load-dependent
+                // friction ellipse in the same tangent plane and N-to-m scale.
+                const physx::PxVec3 wheel_right = wheel.contact_normal.cross(wheel_forward);
+                const physx::PxVec3 major = wheel_forward * (wheel.peak_force_long * 0.00002f);
+                const physx::PxVec3 minor = wheel_right * (wheel.peak_force_lat * 0.00002f);
+                auto previous = to_render(forces.tire_point + major);
+                for (int segment = 1; segment <= 32; ++segment)
+                {
+                    const float angle = physx::PxTwoPi * static_cast<float>(segment) / 32.0f;
+                    const auto point = to_render(forces.tire_point + major * cosf(angle) + minor * sinf(angle));
+                    Renderer::DrawLine(previous, point, skeleton_color_contact, skeleton_color_contact);
+                    previous = point;
+                }
+                const auto resultant = to_render(forces.tire_point + (forces.longitudinal + forces.lateral) * 0.00002f);
+                const Color utilization = wheel.friction_use > 0.95f ? Color(1.0f, 0.25f, 0.1f, 1.0f) : skeleton_color_steering;
+                Renderer::DrawLine(to_render(forces.tire_point), resultant, utilization, utilization);
+                draw_visualization_sphere(resultant, 0.008f, 4, utilization);
                 // the trail comes from the simulation, recomputing it here drew the curve fit result
                 // even when the brush model was the one steering the car
-                const float trail = simulation->get_wheel_pneumatic_trail(i);
+                const float trail = simulation->get_wheel_signed_trail(i);
                 const float aligning_torque = simulation->get_wheel_self_aligning_torque(i);
                 const math::Vector3 contact_normal_render = (to_render(wheel.contact_point + wheel.contact_normal) - contact).Normalized();
                 draw_skeleton_torque_arc(wheel_world[i], contact_normal_render, wheel_radius * 0.48f, aligning_torque / 500.0f, skeleton_color_steering);
+
+                // The hub arc shows total torque. The contact arc isolates
+                // footprint twist, which can remain at zero rolling speed.
+                const float turn_torque = wheel.turn_moment * simulation->get_spec().self_align_gain;
+                draw_skeleton_torque_arc(to_render(forces.tire_point + wheel.contact_normal * 0.015f),
+                    contact_normal_render, wheel_radius * 0.32f, turn_torque / 500.0f, skeleton_color_contact);
 
                 // the patch the brush model derived from carcass deflection, and the point inside it where
                 // the lateral force actually acts. both are outputs of the tire model that nothing showed
                 const float patch_half = wheel.contact_patch_length * 0.5f;
                 if (patch_half > 0.0f)
                 {
-                    Renderer::DrawLine(to_render(wheel.contact_point - wheel_forward * patch_half), to_render(wheel.contact_point + wheel_forward * patch_half), skeleton_color_contact, skeleton_color_contact);
+                    // Equivalent footprint in the local road plane. Lift the
+                    // outline slightly so it remains visible on flat asphalt.
+                    const auto centre = forces.tire_point + wheel.contact_normal * 0.005f;
+                    const auto along = wheel_forward * patch_half;
+                    const auto across = wheel_right * (0.5f * wheel.contact_patch_width);
+                    for (float side : {-1.0f, 1.0f})
+                    {
+                        Renderer::DrawLine(to_render(centre + across * side - along), to_render(centre + across * side + along), skeleton_color_contact, skeleton_color_contact);
+                        Renderer::DrawLine(to_render(centre + along * side - across), to_render(centre + along * side + across), skeleton_color_contact, skeleton_color_contact);
+                    }
                 }
-                draw_visualization_sphere(to_render(wheel.contact_point - wheel_forward * trail), 0.018f, 5, skeleton_color_steering);
+                // A force couple can have a finite moment and nearly zero
+                // resultant. Draw a centroid only when it lies on the patch.
+                if (fabsf(wheel.lateral_force - wheel.camber_force) > 1e-3f && fabsf(trail) <= patch_half)
+                    draw_visualization_sphere(to_render(forces.tire_point - wheel_forward * trail), 0.018f, 5, skeleton_color_steering);
             }
         }
 
         // Draw both solved anchors of joints that should coincide. Separate
         // markers and an error colour expose loose bearings and disconnected links.
-        for (int i = 0; i < multibody.joint_count; ++i)
+        for (int i = 0; (!skeleton_meshes || m_skeleton_show_collision) && i < multibody.joint_count; ++i)
         {
             const physx::PxJoint* joint = multibody.joints[i];
             if (!joint || (!joint->is<physx::PxSphericalJoint>() && !joint->is<physx::PxRevoluteJoint>() && !joint->is<physx::PxFixedJoint>())) continue;
@@ -997,28 +1159,77 @@ namespace spartan
 
         const float front_z = (wheel_local[0].z + wheel_local[1].z) * 0.5f;
         const float rear_z  = (wheel_local[2].z + wheel_local[3].z) * 0.5f;
-        const float frame_y = 0.04f;
-        const float front_frame_half_width = config.track_front * 0.30f;
-        const float rear_frame_half_width = config.track_rear * 0.30f;
-        const math::Vector3 frame_front_left = to_world(math::Vector3(-front_frame_half_width, frame_y, front_z));
-        const math::Vector3 frame_front_right = to_world(math::Vector3(front_frame_half_width, frame_y, front_z));
-        const math::Vector3 frame_rear_left = to_world(math::Vector3(-rear_frame_half_width, frame_y, rear_z));
-        const math::Vector3 frame_rear_right = to_world(math::Vector3(rear_frame_half_width, frame_y, rear_z));
-        const math::Vector3 frame_center_left = lerp_skeleton(frame_front_left, frame_rear_left, 0.5f);
-        const math::Vector3 frame_center_right = lerp_skeleton(frame_front_right, frame_rear_right, 0.5f);
-        draw_skeleton_cylinder(frame_front_left, frame_rear_left, 0.025f, skeleton_color_frame);
-        draw_skeleton_cylinder(frame_front_right, frame_rear_right, 0.025f, skeleton_color_frame);
-        draw_skeleton_cylinder(frame_front_left, frame_front_right, 0.025f, skeleton_color_frame);
-        draw_skeleton_cylinder(frame_center_left, frame_center_right, 0.025f, skeleton_color_frame);
-        draw_skeleton_cylinder(frame_rear_left, frame_rear_right, 0.025f, skeleton_color_frame);
-        if (skeleton_meshes) draw_skeleton_cylinder(frame_front_left, frame_rear_right, 0.012f, skeleton_color_frame);
-        else Renderer::DrawLine(frame_front_left, frame_rear_right, skeleton_color_frame, skeleton_color_frame);
-        if (skeleton_meshes) draw_skeleton_cylinder(frame_front_right, frame_rear_left, 0.012f, skeleton_color_frame);
-        else Renderer::DrawLine(frame_front_right, frame_rear_left, skeleton_color_frame, skeleton_color_frame);
-        draw_skeleton_cylinder(frame_front_left, shock_top_world[0], 0.018f, skeleton_color_frame);
-        draw_skeleton_cylinder(frame_front_right, shock_top_world[1], 0.018f, skeleton_color_frame);
-        draw_skeleton_cylinder(frame_rear_left, shock_top_world[2], 0.018f, skeleton_color_frame);
-        draw_skeleton_cylinder(frame_rear_right, shock_top_world[3], 0.018f, skeleton_color_frame);
+        // Build the illustrative cradle from fixed chassis hardpoints.
+        // Wheel centres move in bump and must never move the chassis rails.
+        math::Vector3 nodes[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto& corner = multibody.corners[i];
+            math::Vector3 pivots[::car::max_suspension_members];
+            int count = 0;
+            math::Vector3 mean = math::Vector3::Zero;
+            for (int j = 0; j < corner.member_count; ++j)
+            {
+                auto* joint = corner.members[j].pivot_joint;
+                if (!joint) continue;
+                physx::PxRigidActor* a = nullptr;
+                physx::PxRigidActor* b = nullptr;
+                joint->getActors(a,b);
+                if (a != body && b != body) continue;
+                const auto anchor = joint->getLocalPose(a == body ? physx::PxJointActorIndex::eACTOR0 : physx::PxJointActorIndex::eACTOR1);
+                pivots[count] = to_render(body->getGlobalPose().transform(anchor.p));
+                mean += pivots[count++];
+            }
+            const auto up = vehicle_rotation * math::Vector3::Up;
+            const auto across = vehicle_rotation * math::Vector3::Right;
+            const auto inboard = across * (i % 2 == 0 ? 1.0f : -1.0f);
+            const auto top = shock_top_world[i];
+            const auto base = count ? mean / static_cast<float>(count) : top - up * corner.shock_design_length;
+            float lowest = 0;
+            for (int j = 0; j < count; ++j)
+                lowest = std::min(lowest, math::Vector3::Dot(pivots[j] - base, up));
+            nodes[i] = base + up*lowest + inboard*0.075f;
+            for (int j = 0; j < count; ++j)
+                draw_skeleton_cylinder(nodes[i], pivots[j], 0.017f, skeleton_color_frame);
+            const auto brace = nodes[i] + inboard*0.055f + (vehicle_rotation * math::Vector3::Forward) * (i < 2 ? -0.24f : 0.24f);
+            draw_skeleton_cylinder(nodes[i], top, 0.019f, skeleton_color_frame);
+            draw_skeleton_cylinder(brace, top, 0.016f, skeleton_color_frame);
+            draw_skeleton_cylinder(nodes[i], brace, 0.022f, skeleton_color_frame);
+        }
+        for (int i : {0,1})
+        {
+            draw_skeleton_cylinder(nodes[i], nodes[i+2], 0.029f, skeleton_color_frame);
+            draw_skeleton_cylinder(nodes[i], nodes[3-i], 0.013f, skeleton_color_frame);
+        }
+        for (int i : {0,2})
+            draw_skeleton_cylinder(nodes[i], nodes[i+1], 0.024f, skeleton_color_frame);
+        draw_skeleton_cylinder((nodes[0]+nodes[2])*0.5f, (nodes[1]+nodes[3])*0.5f, 0.022f, skeleton_color_frame);
+
+        // Mount the estimated powertrain packages to the nearest crossmember.
+        // These are illustration supports, never constraints in the solver.
+        if (!m_skeleton_show_collision)
+        {
+            auto support = [&](const ::car::component_packaging& part, bool engine)
+            {
+                const auto center = to_world(math::Vector3(part.position[0],part.position[1],part.position[2]));
+                const auto across = vehicle_rotation * math::Vector3::Right;
+                const auto up = vehicle_rotation * math::Vector3::Up;
+                const int axle = (center-nodes[0]).LengthSquared() < (center-nodes[2]).LengthSquared() ? 0 : 2;
+                for (int side = 0; side < 2; ++side)
+                {
+                    const float offset = engine ? 0.11f : part.size[0]*0.35f;
+                    const auto lug = center + across*(side ? offset : -offset) - up*(engine ? 0.035f : part.size[1]*0.5f);
+                    const auto foot = lug - up*0.035f;
+                    static const Section mount = {{0.0f,0.0f},{0.0f,1.0f},{0.12f,1.0f},{0.18f,0.82f},
+                        {0.82f,0.82f},{0.88f,1.0f},{1.0f,1.0f},{1.0f,0.0f}};
+                    draw_turned("Powertrain isolator",foot,lug,0.035f,mount,Finish::seal,skeleton_color_frame);
+                    draw_skeleton_cylinder(nodes[axle+side],foot,0.018f,skeleton_color_frame);
+                    if (engine) draw_skeleton_cylinder(lug,center,0.018f,skeleton_color_frame);
+                }
+            };
+            support(preset.packaging.engine,true);
+            support(preset.packaging.gearbox,false);
+        }
 
         auto draw_physical_anti_roll = [&](const ::car::anti_roll_bar& bar)
         {
@@ -1036,7 +1247,19 @@ namespace spartan
             {
                 const auto left = a.transform(physx::PxVec3(-bar.bearing_offset, 0, 0));
                 const auto right = b.transform(physx::PxVec3(bar.bearing_offset, 0, 0));
-                draw_skeleton_shaft(to_render(left), to_render(right), 0.016f, 0.0f, bar.twist(), loaded);
+                if (skeleton_meshes)
+                {
+                    // The rigid L-shaped halves end at the bearings. The
+                    // compliant central span is represented by a D6 joint.
+                    static const Section bar_section = {{0.0f,0.0f},{0.0f,1.0f},{1.0f,1.0f},{1.0f,0.0f}};
+                    static const Section bearing = {{0.0f,0.55f},{0.0f,1.0f},{0.2f,1.0f},{0.22f,0.87f},
+                        {0.78f,0.87f},{0.8f,1.0f},{1.0f,1.0f},{1.0f,0.55f},{0.0f,0.55f}};
+                    draw_turned("Anti-roll torsion span",to_render(left),to_render(right),0.016f,bar_section,Finish::enamel,loaded);
+                    const auto offset = a.q.getBasisVector0()*0.023f;
+                    for (const auto& point : {left,right})
+                        draw_turned("Anti-roll bearing",to_render(point-offset),to_render(point+offset),0.029f,bearing,Finish::seal,loaded);
+                }
+                else draw_skeleton_shaft(to_render(left), to_render(right), 0.016f, 0.0f, bar.twist(), loaded);
                 draw_skeleton_cylinder(to_render(left), to_render(left + a.q.getBasisVector1() * 0.06f), 0.004f, skeleton_color_steering);
                 draw_skeleton_cylinder(to_render(right), to_render(right + b.q.getBasisVector1() * 0.06f), 0.004f, skeleton_color_steering);
             }
@@ -1048,7 +1271,8 @@ namespace spartan
                 if (!lower || !::car::joint_world_frames(lower, arm, drop)) return;
                 const auto force = bar.reaction(lower);
                 draw_skeleton_joint(to_render(arm.p), loaded);
-                draw_skeleton_cylinder(to_render(arm.p), to_render(arm.p + force * 0.00001f), 0.004f, skeleton_color_long_force);
+                if (!skeleton_meshes || m_skeleton_show_collision)
+                    draw_skeleton_cylinder(to_render(arm.p), to_render(arm.p + force * 0.00001f), 0.004f, skeleton_color_long_force);
             };
             draw_drop(bar.left_drop, bar.left_lower);
             draw_drop(bar.right_drop, bar.right_lower);
@@ -1058,9 +1282,10 @@ namespace spartan
 
         const physx::PxTransform body_pose = body->getGlobalPose();
         const math::Vector3 center_of_mass = to_render(body_pose.transform(body->getCMassLocalPose().p));
-        draw_visualization_sphere(center_of_mass, 0.075f, 10, skeleton_color_frame);
+        if (!skeleton_meshes || m_skeleton_show_collision) draw_visualization_sphere(center_of_mass, 0.075f, 10, skeleton_color_frame);
 
         // principal inertia axes at the com, length scales with sqrt(i) so yaw vs roll is readable
+        if (!skeleton_meshes || m_skeleton_show_collision)
         {
             const physx::PxVec3 inertia = body->getMassSpaceInertiaTensor();
             const float i_scale = 0.012f / std::max(sqrtf(std::max(std::max(inertia.x, inertia.y), inertia.z)), 1.0f);
@@ -1080,7 +1305,7 @@ namespace spartan
             draw_inertia_axis(physx::PxVec3(0.0f, 0.0f, 1.0f), inertia.z, Color(0.35f, 0.65f, 1.0f, 1.0f));
         }
         const ::car::aero_debug_data& aero_debug = simulation->get_aero_debug();
-        if (aero_debug.valid)
+        if (aero_debug.valid && (!skeleton_meshes || m_skeleton_show_collision))
         {
             auto draw_aero_force = [&](const physx::PxVec3& position, const physx::PxVec3& force)
             {
@@ -1091,7 +1316,8 @@ namespace spartan
             draw_aero_force(aero_debug.position, aero_debug.drag_force);
             draw_aero_force(aero_debug.front_aero_pos, aero_debug.front_downforce);
             draw_aero_force(aero_debug.rear_aero_pos, aero_debug.rear_downforce);
-            draw_aero_force(aero_debug.side_aero_pos, aero_debug.side_force);
+            for (int i = 0; i < 2; ++i)
+                draw_aero_force(aero_debug.side_pos[i], aero_debug.side_load[i]);
         }
 
         if (multibody.rack)
@@ -1099,7 +1325,16 @@ namespace spartan
             // the tie rod ends ride on the bar itself, so the marker span has to come from the
             // shape rather than from a track fraction recomputed here
             const physx::PxTransform rack_pose = multibody.rack->getGlobalPose();
-            draw_skeleton_actor_shapes(multibody.rack, skeleton_color_steering, to_render);
+            if (m_skeleton_show_collision) draw_skeleton_actor_shapes(multibody.rack, skeleton_color_steering, to_render);
+            // Show the chassis reaction above the rack, with the same
+            // metres per newton as the tire force vectors.
+            const auto start = rack_pose.transform(physx::PxVec3(0, 0.05f, 0));
+            const auto end = start + rack_pose.q.getBasisVector0() * (simulation->get_rack_reaction() * 0.00002f);
+            if (!skeleton_meshes || m_skeleton_show_collision)
+            {
+                Renderer::DrawLine(to_render(start), to_render(end), skeleton_color_steering, skeleton_color_steering);
+                draw_visualization_sphere(to_render(end), 0.006f, 5, skeleton_color_steering);
+            }
 
             physx::PxShape* rack_shape = nullptr;
             if (multibody.rack->getNbShapes() > 0)
@@ -1111,8 +1346,37 @@ namespace spartan
             {
                 const float half_width =
                     static_cast<const physx::PxBoxGeometry&>(rack_shape->getGeometry()).halfExtents.x;
-                draw_skeleton_joint(to_render(rack_pose.transform(physx::PxVec3(-half_width, 0.0f, 0.0f))), skeleton_color_steering);
-                draw_skeleton_joint(to_render(rack_pose.transform(physx::PxVec3(half_width, 0.0f, 0.0f))), skeleton_color_steering);
+                for (float sign : {-1.f,1.f})
+                {
+                    const auto end_point = to_render(rack_pose.transform(physx::PxVec3(sign*half_width,0,0)));
+                    draw_skeleton_joint(end_point, skeleton_color_steering);
+                    if (!m_skeleton_show_collision)
+                    {
+                        const auto center = to_render(rack_pose.p);
+                        draw_skeleton_cylinder(center, end_point, 0.014f, skeleton_color_steering);
+                        // The bar moves inside a chassis-mounted housing.
+                        const auto pose = body->getGlobalPose();
+                        auto mount = pose.transformInv(rack_pose.p);
+                        mount.x = 0;
+                        const auto start = to_render(pose.transform(mount));
+                        mount.x = sign * half_width * 0.55f;
+                        const auto lip = to_render(pose.transform(mount));
+                        static const Section housing = {{0.0f,0.5f},{0.0f,1.0f},{0.13f,1.0f},{0.16f,0.8f},
+                            {0.88f,0.8f},{0.91f,1.0f},{1.0f,1.0f},{1.0f,0.5f},{0.0f,0.5f}};
+                        draw_turned("Rack housing",start,lip,0.031f,housing,Finish::machined,skeleton_color_steering);
+                        static const Section gaiter = [] {
+                            Section p = {{0.0f,0.0f},{0.0f,1.0f}};
+                            for (int fold = 0; fold < 9; ++fold)
+                            {
+                                p.emplace_back((fold+0.5f)/9,0.72f);
+                                p.emplace_back((fold+1.0f)/9,1.0f);
+                            }
+                            p.emplace_back(1.0f,0.0f);
+                            return p;
+                        }();
+                        draw_turned("Rack bellows",lip,end_point,0.028f,gaiter,Finish::seal,skeleton_color_steering);
+                    }
+                }
             }
         }
 
@@ -1139,10 +1403,6 @@ namespace spartan
         {
             power_unit_color = tint_skeleton_color(skeleton_color_drivetrain, 1.0f, 0.55f);
         }
-
-        const math::Vector3 flywheel_axis = vehicle_rotation * math::Vector3(preset.engine_crank_axis_x, preset.engine_crank_axis_y, preset.engine_crank_axis_z) * 0.10f;
-        draw_skeleton_shaft(gearbox - flywheel_axis, gearbox + flywheel_axis, 0.075f + simulation->get_clutch() * 0.015f, simulation->get_engine_rotation(), 0.0f, power_unit_color);
-        draw_visualization_sphere(gearbox, 0.10f, 8, power_unit_color);
 
         const ::car::driveline_assembly& driveline = multibody.driveline;
         auto is_driveline_actor = [&](physx::PxRigidDynamic* actor) -> bool
@@ -1171,7 +1431,7 @@ namespace spartan
             }
             for (int i = 0; i < 4; i++)
             {
-                if (actor == driveline.halfshaft[i])
+                if (actor == driveline.halfshaft[i] || actor == driveline.inner_halfshaft[i])
                 {
                     return true;
                 }
@@ -1198,7 +1458,7 @@ namespace spartan
         };
         auto draw_spinning_capsule = [&](
             physx::PxRigidDynamic* actor,
-            const Color& color
+            const Color& color, bool inner, bool prop
         )
         {
             if (!actor)
@@ -1207,9 +1467,25 @@ namespace spartan
             }
             physx::PxVec3 start, end;
             float radius = 0.04f;
-            draw_skeleton_actor_shapes(actor, color, to_render);
-            if (get_capsule_endpoints(actor, start, end, radius))
+            if (!get_capsule_endpoints(actor, start, end, radius) || m_skeleton_show_collision)
             {
+                draw_skeleton_actor_shapes(actor, color, to_render);
+                return;
+            }
+            {
+                const auto axis = (end - start).getNormalized();
+                start -= axis * radius;
+                end += axis * radius;
+                const auto a = to_render(start), b = to_render(end);
+                static const Section shaft = {{0.0f,0.0f},{0.0f,0.9f},{0.02f,1.0f},{0.98f,1.0f},{1.0f,0.9f},{1.0f,0.0f}};
+                static const Section sleeve = {{0.0f,0.0f},{0.0f,0.8f},{0.06f,0.86f},{0.80f,0.86f},{0.84f,1.0f},
+                    {0.97f,1.0f},{1.0f,0.96f},{1.0f,0.77f},{0.65f,0.77f},{0.65f,0.0f}};
+                if (inner)
+                    draw_turned("Plunge sleeve", a, b, radius * 1.42f, sleeve, Finish::steel, color);
+                else
+                    draw_turned("Shaft", a, b, radius, shaft, Finish::iron, color);
+                if (prop || inner) draw_shaft_end(a, b, !prop, color);
+                if (prop || !inner) draw_shaft_end(b, a, !prop, color);
                 physx::PxShape* shape = nullptr;
                 actor->getShapes(&shape, 1);
                 const physx::PxTransform pose = actor->getGlobalPose() * shape->getLocalPose();
@@ -1255,10 +1531,10 @@ namespace spartan
                 {
                     continue;
                 }
-                draw_spinning_capsule(prop, loaded_drivetrain_color);
+                draw_spinning_capsule(prop, loaded_drivetrain_color, false, true);
             }
 
-            for (int i = 0; i < driveline.differential_count; i++)
+            for (int i = 0; m_skeleton_show_collision && i < driveline.differential_count; i++)
             {
                 physx::PxRigidDynamic* differential = driveline.differential[i];
                 if (!differential)
@@ -1281,15 +1557,8 @@ namespace spartan
                     continue;
                 }
                 const Color shaft_color = wheel_drivetrain_color(wheel_index);
-                draw_spinning_capsule(shaft, shaft_color);
-
-                physx::PxVec3 shaft_start, shaft_end;
-                float shaft_radius = 0.04f;
-                if (get_capsule_endpoints(shaft, shaft_start, shaft_end, shaft_radius))
-                {
-                    draw_visualization_sphere(to_render(shaft_start), 0.028f, 6, skeleton_color_drivetrain);
-                    draw_visualization_sphere(to_render(shaft_end), 0.028f, 6, skeleton_color_drivetrain);
-                }
+                draw_spinning_capsule(driveline.inner_halfshaft[wheel_index], shaft_color, true, false);
+                draw_spinning_capsule(shaft, shaft_color, false, false);
             }
 
             if (driveline.gearbox_output && driveline.axle_input)
@@ -1311,9 +1580,9 @@ namespace spartan
             const math::Vector3 front_diff = to_world(math::Vector3(0.0f, axle_y, front_z));
             const math::Vector3 rear_diff  = to_world(math::Vector3(0.0f, axle_y, rear_z));
             const float front_pinion_rotation =
-                (simulation->get_wheel_rotation(0) + simulation->get_wheel_rotation(1)) * 0.5f * preset.final_drive;
+                (simulation->get_wheel_rotation(0) + simulation->get_wheel_rotation(1)) * 0.5f * preset.pinion_ratio(simulation->get_current_gear());
             const float rear_pinion_rotation =
-                (simulation->get_wheel_rotation(2) + simulation->get_wheel_rotation(3)) * 0.5f * preset.final_drive;
+                (simulation->get_wheel_rotation(2) + simulation->get_wheel_rotation(3)) * 0.5f * preset.pinion_ratio(simulation->get_current_gear());
             if (drives_front)
             {
                 draw_visualization_sphere(front_diff, 0.11f, 8, skeleton_color_drivetrain);

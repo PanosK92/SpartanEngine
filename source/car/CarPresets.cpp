@@ -273,6 +273,13 @@ namespace car
             require(preset.gear_count >= 3 && preset.gear_count <= max_gears, "gear_count");
             require(preset.drivetrain_type >= 0 && preset.drivetrain_type <= 2, "drivetrain_type");
             require(preset.diff_type >= 0 && preset.diff_type <= 2, "diff_type");
+            if (preset.diff_type == 2)
+            {
+                require(finite_range(preset.lsd_preload, 0.0f, 1e6f), "lsd_preload");
+                require(finite_range(preset.lsd_viscous, 0.0f, 1e6f), "lsd_viscous");
+                require(finite_range(preset.lsd_lock_ratio_accel, 0.0f, 1.0f), "lsd_lock_ratio_accel");
+                require(finite_range(preset.lsd_lock_ratio_decel, 0.0f, 1.0f), "lsd_lock_ratio_decel");
+            }
             require(finite_range(preset.engine_idle_rpm, 300.0f, 2000.0f) && finite_range(preset.engine_redline_rpm, preset.engine_idle_rpm + 500.0f, 20000.0f) && finite_range(preset.engine_max_rpm, preset.engine_redline_rpm, 22000.0f), "engine_speed_range");
             require(finite_range(preset.engine_peak_torque, 10.0f, 5000.0f) && finite_range(preset.engine_inertia, 0.01f, 10.0f) && finite_range(preset.engine_friction, 0.0f, 10.0f) && finite_range(preset.engine_rpm_smoothing, 0.1f, 100.0f), "engine_response");
             require(preset.engine_sound_cylinders >= 1 && preset.engine_sound_cylinders <= max_engine_cylinders, "engine_sound_cylinders");
@@ -335,17 +342,21 @@ namespace car
             {
                 require(finite_range(preset.inertia_xx, 50.0f, 20000.0f) && finite_range(preset.inertia_yy, 50.0f, 20000.0f) && finite_range(preset.inertia_zz, 50.0f, 20000.0f), "chassis_inertia");
             }
+            require(finite_range(preset.transfer_ratio, 0.1f, 10.0f), "transfer_ratio");
             require(std::isfinite(preset.gear_ratios[1]) && fabsf(preset.gear_ratios[1]) <= 1e-6f, "neutral_gear_ratio");
             for (int i = 0; i < std::clamp(preset.gear_count, 0, max_gears); i++)
             {
                 if (i != 1)
                 {
+                    require(preset.gear_final_drives[i] == 0 || finite_range(preset.gear_final_drives[i], 0.1f, 10.0f), "gear_final_drives");
                     require(finite_range(fabsf(preset.gear_ratios[i]), 0.1f, 10.0f), "gear_ratio");
                 }
             }
             require(finite_range(preset.brake_thermal_mass, 0.1f, 100.0f), "brake_thermal_mass");
+            require(finite_range(preset.brake_emissivity, 0, 1), "brake_emissivity");
+            require(finite_range(preset.brake_cooling_base, 0, 10000) && finite_range(preset.brake_cooling_airflow, 0, 10000), "brake_cooling");
             require(finite_range(preset.brake_specific_heat, 100.0f, 3000.0f), "brake_specific_heat");
-            require(finite_range(preset.tire_surface_heat_capacity, 100.0f, 100000.0f)
+            require((preset.tire_surface_heat_capacity == 0 || finite_range(preset.tire_surface_heat_capacity, 100.0f, 100000.0f))
                 && finite_range(preset.tire_core_heat_capacity, 100.0f, 200000.0f), "tire_heat_capacity");
             require(finite_range(preset.tire_surface_core_conductance, 0.0f, 10000.0f)
                 && finite_range(preset.tire_heat_transfer_static, 0.0f, 1000.0f)
@@ -354,10 +365,16 @@ namespace car
             require(finite_range(preset.load_reference, 100.0f, 20000.0f), "load_reference");
             require(finite_range(preset.tire_temp_range, 1.0f, 300.0f), "tire_temp_range");
             require(finite_range(preset.tire_carcass_stiffness_fraction, 0.05f, 1.0f), "tire_carcass_stiffness_fraction");
+            require(finite_range(preset.hub_bearing_bore, 0.001f, 0.5f) && finite_range(preset.hub_bearing_mu, 0, 0.1f) &&
+                finite_range(preset.hub_seal_torque, 0, 100), "hub_bearing");
+            require(finite_range(preset.tire_cross_scrub_loss, 0.0f, 0.95f), "tire_cross_scrub_loss");
+            require(finite_range(preset.tire_belt_compliance_share, 0.0f, 1.0f), "tire_belt_compliance_share");
             require(finite_range(preset.tire_carcass_twist, 0.0f, 2.0f), "tire_carcass_twist");
+            require(finite_range(preset.tire_camber_reduction_moment, 0.0f, 1.0f), "tire_camber_reduction_moment");
             require(finite_range(preset.center_diff_coupling, 0.0f, 100000.0f), "center_diff_coupling");
             require(finite_range(preset.tire_vertical_stiffness, 10000.0f, 1000000.0f), "tire_vertical_stiffness");
             require(finite_range(preset.tire_relaxation_length, 0.01f, 5.0f), "tire_relaxation_length");
+            require(finite_range(preset.tire_lateral_response_time, 0.0f, 1.0f), "tire_lateral_response_time");
             require(finite_range(preset.tire_pressure, 0.5f, 6.0f) && finite_range(preset.tire_pressure_optimal, 0.5f, 6.0f), "tire_pressure");
             require(finite_range(preset.lat_B, 0.1f, 50.0f) && finite_range(preset.lat_C, 0.1f, 5.0f) && finite_range(preset.lat_D, 0.1f, 3.0f), "lateral_tire_coefficients");
             require(finite_range(preset.long_B, 0.1f, 50.0f) && finite_range(preset.long_C, 0.1f, 5.0f) && finite_range(preset.long_D, 0.1f, 3.0f), "longitudinal_tire_coefficients");
@@ -369,6 +386,7 @@ namespace car
             require(preset.tire_probe_rows >= 1 && preset.tire_probe_rows <= max_tire_probe_rows, "tire_probe_rows");
             require(preset.tire_probe_columns >= 1 && preset.tire_probe_columns <= max_tire_probe_columns, "tire_probe_columns");
             require(finite_range(preset.tire_probe_arc, 0.0f, 0.7f), "tire_probe_arc");
+            require(finite_range(preset.tire_tread_width_ratio, 0.01f, 1.0f), "tire_tread_width_ratio");
             require(finite_range(preset.tire_crown_drop, 0.0f, 0.03f), "tire_crown_drop");
             require(preset.tire_substeps >= 1 && preset.tire_substeps <= 8, "tire_substeps");
             require(finite_range(preset.bushing_stiffness_radial, 1.0e5f, 1.0e10f), "bushing_stiffness_radial");
@@ -403,7 +421,22 @@ namespace car
             require(finite_range(preset.bump_stop_stiffness, 1000.0f, 5000000.0f) && finite_range(preset.bump_stop_threshold, 0.5f, 1.2f), "bump_stop");
             require(finite_range(preset.bump_stop_progression, 0.0f, 20.0f), "bump_stop_progression");
             require(finite_range(preset.packer_threshold, preset.bump_stop_threshold, 1.5f) && finite_range(preset.packer_stiffness, 10000.0f, 10000000.0f), "packer");
+            require(finite_range(preset.front_disc_thickness, 0, 0.1f) && finite_range(preset.rear_disc_thickness, 0, 0.1f), "disc_thickness");
+            if (preset.front_piston_area != 0 || preset.rear_piston_area != 0)
+            {
+                require(finite_range(preset.front_piston_area, 0.00001f, 0.05f) && finite_range(preset.rear_piston_area, 0.00001f, 0.05f)
+                    && preset.front_disc_diameter > 0 && preset.rear_disc_diameter > 0, "brake_hardware");
+            }
+            require(finite_range(preset.front_disc_diameter, 0, 1) && finite_range(preset.rear_disc_diameter, 0, 1), "disc_diameter");
+            require(preset.compressor_efficiency == 0 || finite_range(preset.compressor_efficiency, 0.1f, 1.0f), "compressor_efficiency");
+            require(finite_range(preset.intercooler_effectiveness, 0, 1), "intercooler_effectiveness");
+            require(preset.launch_control_rpm == 0 || finite_range(preset.launch_control_rpm, preset.engine_idle_rpm, preset.engine_redline_rpm), "launch_control_rpm");
+            require(finite_range(preset.rear_pressure_knee, 0.0f, 1.0f) && finite_range(preset.rear_pressure_slope, 0.0f, 1.0f), "rear_pressure_valve");
+            require(finite_range(preset.steering_shaft_stiffness, 1.0f, 100000.0f) &&
+                    finite_range(preset.steering_bar_stiffness, 1.0f, 100000.0f) &&
+                    finite_range(preset.steering_bar_stop, 0.0f, 3.14159265f), "steering_column");
             require(finite_range(preset.steering_rate, 0.1f, 20.0f) && finite_range(preset.steering_linearity, 0.1f, 5.0f), "steering_response");
+            require(std::isfinite(preset.brake_smoothing) && preset.brake_smoothing > 0, "brake_smoothing");
             require(finite_range(preset.steering_deadzone, 0.0f, 0.5f) && finite_range(preset.input_deadzone, 0.0f, 0.5f), "input_deadzones");
             require(finite_range(preset.center_of_mass_x, -preset.width * 0.5f, preset.width * 0.5f), "center_of_mass_x");
             require(finite_range(preset.center_of_mass_y, -preset.height, preset.height), "center_of_mass_y");
@@ -637,7 +670,9 @@ namespace car
                 { "engine_combustion_variation",      &car_preset::engine_combustion_variation },
                 { "supercharger_drive_ratio",         &car_preset::supercharger_drive_ratio },
                 { "cooling_fan_ratio",                &car_preset::cooling_fan_ratio },
+                { "transfer_ratio",                   &car_preset::transfer_ratio },
                 { "final_drive",                      &car_preset::final_drive },
+                { "launch_control_rpm",               &car_preset::launch_control_rpm },
                 { "shift_up_rpm",                     &car_preset::shift_up_rpm },
                 { "shift_down_rpm",                   &car_preset::shift_down_rpm },
                 { "shift_time",                       &car_preset::shift_time },
@@ -647,6 +682,14 @@ namespace car
                 { "drivetrain_efficiency",            &car_preset::drivetrain_efficiency },
                 { "brake_force",                      &car_preset::brake_force },
                 { "brake_bias_front",                 &car_preset::brake_bias_front },
+                { "front_disc_thickness",             &car_preset::front_disc_thickness },
+                { "rear_disc_thickness",              &car_preset::rear_disc_thickness },
+                { "front_piston_area",                &car_preset::front_piston_area },
+                { "rear_piston_area",                 &car_preset::rear_piston_area },
+                { "front_disc_diameter",              &car_preset::front_disc_diameter },
+                { "rear_disc_diameter",               &car_preset::rear_disc_diameter },
+                { "rear_pressure_knee",               &car_preset::rear_pressure_knee },
+                { "rear_pressure_slope",              &car_preset::rear_pressure_slope },
                 { "reverse_power_ratio",              &car_preset::reverse_power_ratio },
                 { "brake_ambient_temp",               &car_preset::brake_ambient_temp },
                 { "brake_optimal_temp",               &car_preset::brake_optimal_temp },
@@ -656,6 +699,7 @@ namespace car
                 { "brake_cooling_base",               &car_preset::brake_cooling_base },
                 { "brake_cooling_airflow",            &car_preset::brake_cooling_airflow },
                 { "brake_thermal_mass",               &car_preset::brake_thermal_mass },
+                { "brake_emissivity",                &car_preset::brake_emissivity },
                 { "brake_specific_heat",              &car_preset::brake_specific_heat },
                 { "throttle_smoothing",               &car_preset::throttle_smoothing },
                 { "brake_smoothing",                  &car_preset::brake_smoothing },
@@ -705,12 +749,14 @@ namespace car
                 { "tire_min_temp",                    &car_preset::tire_min_temp },
                 { "tire_max_temp",                    &car_preset::tire_max_temp },
                 { "tire_relaxation_length",           &car_preset::tire_relaxation_length },
+                { "tire_lateral_response_time",       &car_preset::tire_lateral_response_time },
                 { "tire_wear_rate",                   &car_preset::tire_wear_rate },
                 { "tire_wear_heat_mult",              &car_preset::tire_wear_heat_mult },
                 { "tire_grip_wear_loss",              &car_preset::tire_grip_wear_loss },
                 { "tire_core_transfer_rate",          &car_preset::tire_core_transfer_rate },
                 { "tire_surface_response",            &car_preset::tire_surface_response },
                 { "tire_probe_arc",                   &car_preset::tire_probe_arc },
+                { "tire_tread_width_ratio",           &car_preset::tire_tread_width_ratio },
                 { "tire_crown_drop",                  &car_preset::tire_crown_drop },
                 { "front_spring_freq",                &car_preset::front_spring_freq },
                 { "rear_spring_freq",                 &car_preset::rear_spring_freq },
@@ -755,6 +801,9 @@ namespace car
                 { "center_of_mass_z",                 &car_preset::center_of_mass_z },
                 { "max_steer_angle",                  &car_preset::max_steer_angle },
                 { "steering_rate",                    &car_preset::steering_rate },
+                { "steering_shaft_stiffness",         &car_preset::steering_shaft_stiffness },
+                { "steering_bar_stiffness",           &car_preset::steering_bar_stiffness },
+                { "steering_bar_stop",                &car_preset::steering_bar_stop },
                 { "self_align_gain",                  &car_preset::self_align_gain },
                 { "steering_linearity",               &car_preset::steering_linearity },
                 { "front_camber",                     &car_preset::front_camber },
@@ -763,10 +812,16 @@ namespace car
                 { "rear_toe",                         &car_preset::rear_toe },
                 { "tire_vertical_stiffness",          &car_preset::tire_vertical_stiffness },
                 { "tire_carcass_stiffness_fraction",  &car_preset::tire_carcass_stiffness_fraction },
+                { "tire_cross_scrub_loss",             &car_preset::tire_cross_scrub_loss },
+                { "tire_belt_compliance_share",        &car_preset::tire_belt_compliance_share },
                 { "tire_carcass_twist",               &car_preset::tire_carcass_twist },
+                { "tire_camber_reduction_moment",     &car_preset::tire_camber_reduction_moment },
                 { "lsd_viscous",                      &car_preset::lsd_viscous },
                 { "abs_load_sensitivity",             &car_preset::abs_load_sensitivity },
                 { "airborne_wheel_decay",             &car_preset::airborne_wheel_decay },
+                { "hub_bearing_bore",                 &car_preset::hub_bearing_bore },
+                { "hub_bearing_mu",                   &car_preset::hub_bearing_mu },
+                { "hub_seal_torque",                  &car_preset::hub_seal_torque },
                 { "bearing_friction",                 &car_preset::bearing_friction },
                 { "handbrake_torque",                 &car_preset::handbrake_torque },
                 { "torque_split_front",               &car_preset::torque_split_front },
@@ -790,6 +845,8 @@ namespace car
                 { "boost_max_pressure",               &car_preset::boost_max_pressure },
                 { "boost_spool_rate",                 &car_preset::boost_spool_rate },
                 { "boost_wastegate_rpm",              &car_preset::boost_wastegate_rpm },
+                { "compressor_efficiency",            &car_preset::compressor_efficiency },
+                { "intercooler_effectiveness",        &car_preset::intercooler_effectiveness },
                 { "boost_torque_mult",                &car_preset::boost_torque_mult },
                 { "boost_min_rpm",                    &car_preset::boost_min_rpm },
                 { "electric_motor_torque",            &car_preset::electric_motor_torque },
@@ -876,6 +933,7 @@ namespace car
 
             static constexpr gear_array_field gear_fields[] =
             {
+                { "gear_final_drives",   &car_preset::gear_final_drives },
                 { "gear_ratios",         &car_preset::gear_ratios },
                 { "upshift_speed_base",  &car_preset::upshift_speed_base },
                 { "upshift_speed_sport", &car_preset::upshift_speed_sport },
@@ -1179,6 +1237,17 @@ namespace car
             return nullptr;
         }
 
+        auto& brakes = definition.performance;
+        if (brakes.front_piston_area > 0 && brakes.rear_piston_area > 0)
+        {
+            // Equal line pressure upstream of the rear valve. With the same
+            // pad compound and relative sweep radius, force at the road is
+            // proportional to piston area times disc diameter / tire radius.
+            // Retain the calibrated total pedal force and allow setup overrides.
+            const float front = brakes.front_piston_area * brakes.front_disc_diameter / brakes.front_wheel_radius;
+            const float rear  = brakes.rear_piston_area  * brakes.rear_disc_diameter  / brakes.rear_wheel_radius;
+            brakes.brake_bias_front = front / (front + rear);
+        }
         definitions.push_back(std::move(definition));
         car_definition& stored = definitions.back();
 

@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/Physics.h"
 #include "../physics/PhysicsWorld.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 
@@ -284,6 +285,8 @@ namespace spartan
         float load              = 0.0f;
         uint32_t grounded       = 0;
         float front_used = 0.0f, front_peak = 0.0f, rear_used = 0.0f, rear_peak = 0.0f, front_lateral = 0.0f, rear_lateral = 0.0f;
+        const auto* simulation = CarPhysics::Get(*physics).GetVehicleSimulation();
+        float response_sum = 0.0f;
         for (uint32_t w = 0; w < wheel_count; w++)
         {
             const WheelIndex wheel = static_cast<WheelIndex>(w);
@@ -295,6 +298,11 @@ namespace spartan
                 front_used    += used;
                 front_peak    += peak;
                 front_lateral += lateral;
+                if (simulation)
+                {
+                    const int index = wheel == WheelIndex::FrontLeft ? car::front_left : car::front_right;
+                    response_sum += peak * simulation->get_wheel_state(index).lateral_response_m;
+                }
             }
             else
             {
@@ -311,6 +319,10 @@ namespace spartan
             }
         }
         const float smoothing = min(1.0f, delta_time / 0.08f);
+        // The loaded front tire dominates the response during a reversal.
+        // Preserve the last estimate if both tires leave the road.
+        if (front_peak > 1.0f && response_sum > 0.0f)
+            relaxation_length += (response_sum / front_peak - relaxation_length) * smoothing;
         front_use            += ((front_peak > 1.0f ? front_used / front_peak : 0.0f) - front_use) * smoothing;
         rear_use             += ((rear_peak > 1.0f ? rear_used / rear_peak : 0.0f) - rear_use) * smoothing;
         lateral_use          += (max(front_peak > 1.0f ? front_lateral / front_peak : 0.0f, rear_peak > 1.0f ? rear_lateral / rear_peak : 0.0f) - lateral_use) * smoothing;
@@ -327,13 +339,15 @@ namespace spartan
         // Exponentially forgetting weighted least squares of tire grip vs v^2 (downforce + tire temp adaptation)
         const float forget = expf(-delta_time / 35.0f);
         const float x      = speed * speed;
-        const float y      = peak_lateral / mass;
+        // Remove the tire speed effect before inferring downforce and brake capacity.
+        const float nominal_peak = peak_lateral / car::lateral_speed_factor(speed);
+        const float y      = nominal_peak / mass;
         fit_weight         = fit_weight * forget + delta_time;
         fit_x              = fit_x * forget + delta_time * x;
         fit_y              = fit_y * forget + delta_time * y;
         fit_xx             = fit_xx * forget + delta_time * x * x;
         fit_xy             = fit_xy * forget + delta_time * x * y;
-        long_ratio        += (clamp(peak_longitudinal / peak_lateral, 0.55f, 2.0f) - long_ratio) * min(1.0f, delta_time);
+        long_ratio        += (clamp(peak_longitudinal / nominal_peak, 0.55f, 2.0f) - long_ratio) * min(1.0f, delta_time);
         SolveFit();
     }
 
@@ -362,7 +376,7 @@ namespace spartan
 
     float AiDriver::CarModel::CorneringLimit(float speed) const
     {
-        return min(grip_lateral * balance * (1.0f + aero * speed * speed), roll_limit);
+        return min(grip_lateral * balance * car::lateral_speed_factor(speed) * (1.0f + aero * speed * speed), roll_limit);
     }
 
     float AiDriver::CarModel::BrakingLimit(float speed) const
@@ -501,7 +515,7 @@ namespace spartan
             fopen_s(&m_trace, "ai_driver_trace.csv", "w");
             if (m_trace)
             {
-                fprintf(m_trace, "time,lap,distance,speed,target,plan,line_error,curvature,feedforward,steer,throttle,brake,front_use,rear_use,lateral_use,body_slip,lateral_accel,long_accel,oversteer,wide,gear\n");
+                fprintf(m_trace, "time,lap,distance,speed,target,plan,line_error,curvature,feedforward,steer,throttle,brake,front_use,rear_use,lateral_use,body_slip,lateral_accel,long_accel,oversteer,wide,gear,clearance,edge,pass_offset,pass_target,pass_rate,lateral_speed,center_offset,brake_capacity,needed_decel,lateral_limit,follow_speed,applied_steer,road_lateral_speed\n");
             }
         }
         SP_LOG_INFO("ai_driver %s [%s]: taking over at %.0f m%s, mass %.0f kg, grip %.2f g, roll %.2f g, ideal lap %.2f s",
@@ -568,9 +582,16 @@ namespace spartan
             // Banking assists cornering when banking * signed_kappa > 0
             const float bank_assist        = gravity * point.banking * (signed_kappa >= 0.0f ? 1.0f : -1.0f);
             const float g0                 = m_model.grip_lateral * m_model.balance * grip_use * plan.grip_scale;
-            const float g_effective        = max(g0 + bank_assist * 0.85f, 1.5f);
-            const float room               = kappa - g0 * m_model.aero;
-            float speed                    = room > 1e-6f ? sqrtf(g_effective / room) : m_settings.max_speed;
+            // Solve v² k = g(v) (1 + aero v²) + bank. One correction
+            // suffices outside the measured band where the factor is constant.
+            auto corner_speed = [&](float grip)
+            {
+                const float room = kappa - grip * m_model.aero;
+                return room > 1e-6f ? sqrtf(max(grip + bank_assist * 0.85f, 1.5f) / room) : m_settings.max_speed;
+            };
+            float speed = corner_speed(g0);
+            for (int iteration = 0; iteration < 2; ++iteration)
+                speed = corner_speed(g0 * car::lateral_speed_factor(speed));
             // Rollover ceiling (critical for tall off-road UTVs)
             const float roll_cap           = max(m_model.roll_limit * grip_use * plan.grip_scale + bank_assist * 0.6f, 1.5f);
             speed                          = min(speed, sqrtf(roll_cap / kappa));
@@ -940,9 +961,55 @@ namespace spartan
 
         const bool approaching_corner = !here.in_corner && here.corner_distance > 5.0f && here.corner_distance < 120.0f && corner_dir != 0.0f;
         const bool in_grid_launch     = m_race_clock < 2.2f;
-        const float lane_rate         = m_profile.lane_change_rate * clamp(speed / 6.0f, 0.25f, 1.0f);
+        // Use the same response for steering and traffic prediction. Subtract
+        // the signed acceleration already needed to follow the bend from the
+        // tire budget in each direction. Reserve time for steering and tire lag.
+        const float available = m_model.CorneringLimit(speed) * m_profile.corner_grip_use;
+        const float response  = 0.2f / m_model.steering_rate + 0.14f + m_model.relaxation_length / max(speed, 6.0f);
+        const float max_rate  = (in_grid_launch ? min(1.6f, m_profile.lane_change_rate) : m_profile.lane_change_rate)
+            * clamp(speed / 6.0f, 0.20f, 1.0f);
+        auto advance_lane = [&](float& offset, float& rate, float target, float lateral, float dt)
+        {
+            const float remaining = target - offset;
+            const float spare     = max(available - (remaining > 0.0f ? lateral : -lateral), 0.0f);
+            const float frequency = min(1.0f / response, sqrtf(spare / max(fabsf(remaining), 0.01f)));
+            const float desired   = clamp(0.5f * frequency * remaining, -max_rate, max_rate);
+            const float accel     = (desired - rate) * (2.0f / response);
+            rate   += clamp(accel, -max(available + lateral, 0.0f), max(available - lateral, 0.0f)) * dt;
+            offset += rate * dt;
+        };
 
-        // Score every candidate lane over a 2.8 s trajectory rollout
+        constexpr int steps = 12;
+        constexpr float interval = 0.2f;
+        float corner_lat[steps], left_limit[steps], right_limit[steps];
+        for (int i = 0; i < steps; ++i)
+        {
+            const float distance = m_distance + speed * interval * i;
+            corner_lat[i] = speed * speed * m_line->CurvatureAt(distance);
+            float fraction = 0.0f;
+            const auto& point = m_line->GetPoint(m_line->IndexAt(distance + speed * interval, fraction));
+            left_limit[i]  = -point.room_left + edge_clearance - point.offset;
+            right_limit[i] = point.room_right - edge_clearance - point.offset;
+        }
+        auto predict_lane = [&](float target)
+        {
+            array<float, steps + 1> path;
+            float offset = m_line_error;
+            float rate   = m_pass_rate;
+            path[0] = offset;
+            for (int i = 0; i < steps; ++i)
+            {
+                // Integrate faster than the shortest steering response.
+                for (int sub = 0; sub < 4; ++sub)
+                {
+                    advance_lane(offset, rate, target, corner_lat[i], interval / 4);
+                }
+                path[i + 1] = offset;
+            }
+            return path;
+        };
+
+        // Score candidate lanes over the next 2.4 seconds.
         float best_offset     = clamp(0.0f, side_min, side_max);
         float best_score      = -1e9f;
         bool best_is_defend   = false;
@@ -952,7 +1019,7 @@ namespace spartan
         for (float cand : candidates)
         {
             const float shift_dist = fabsf(cand - m_line_error);
-            const float merge_dur  = max(0.45f, shift_dist / max(lane_rate, 1.0f));
+            const auto path        = predict_lane(cand);
 
             // Check if changing to cand collides with any rival along the swept maneuver
             bool merge_safe       = true;
@@ -964,10 +1031,10 @@ namespace spartan
                 const float req_lon = my_half_l + r.half_l + 0.9f;
 
                 // Swept collision check during lane transition + following horizon
-                for (float t = 0.0f; t <= 2.4f; t += 0.20f)
+                for (int i = 0; i <= steps; ++i)
                 {
-                    const float u       = clamp(t / merge_dur, 0.0f, 1.0f);
-                    const float my_lat  = m_line_error + (cand - m_line_error) * u * u * (3.0f - 2.0f * u);
+                    const float t       = interval * i;
+                    const float my_lat  = path[i];
                     const float r_lat   = r.lateral + clamp(r.lateral_speed * min(t, 1.2f), -3.0f, 3.0f);
                     const float r_along = r.along + (r.speed - max(speed, 4.0f)) * t;
 
@@ -1007,15 +1074,14 @@ namespace spartan
             const float corner_weight = here.in_corner ? 0.95f : (approaching_corner ? 0.50f : 0.22f);
             score -= fabsf(cand) * corner_weight;
 
-            // Smooth corridor penalty if cand exits the upcoming narrowing corridor
-            if (cand < corridor_min)
+            // A safe endpoint can still take us over the kerb while the
+            // racing line crosses the road. Check the swept path as well.
+            float outside = max(max(corridor_min - cand, cand - corridor_max), 0.0f);
+            for (int i = 0; i < steps; ++i)
             {
-                score -= (corridor_min - cand) * 14.0f;
+                outside = max(outside, max(left_limit[i] - path[i + 1], path[i + 1] - right_limit[i]));
             }
-            else if (cand > corridor_max)
-            {
-                score -= (cand - corridor_max) * 14.0f;
-            }
+            score -= outside * 14.0f;
 
             // Hysteresis: avoid jittering between equally good lanes
             score -= fabsf(cand - m_pass_target) * (m_pass_commit > 0.0f ? 1.1f : 0.30f);
@@ -1109,16 +1175,8 @@ namespace spartan
             m_attack_bonus = m_profile.late_brake_bonus;
         }
 
-        // Advance lateral offset smoothly, limited by remaining tire grip budget
-        const float corner_lat      = speed * speed * fabsf(m_line->CurvatureAt(m_distance));
-        const float lat_headroom    = max(1.0f, m_model.CorneringLimit(speed) * 0.85f - corner_lat);
-        const float launch_cap      = in_grid_launch ? 1.6f : m_profile.lane_change_rate;
-        const float max_rate        = min(m_profile.lane_change_rate, launch_cap) * clamp(speed / 6.0f, 0.20f, 1.0f);
-        const float desired_rate    = clamp((m_pass_target - m_pass_offset) * 1.9f, -max_rate, max_rate);
-        m_pass_rate                += clamp(desired_rate - m_pass_rate, -lat_headroom * delta_time, lat_headroom * delta_time);
-        const float step            = clamp(m_pass_rate * delta_time, -fabsf(m_pass_target - m_pass_offset), fabsf(m_pass_target - m_pass_offset));
-        m_pass_offset              += step;
-        m_pass_rate                 = delta_time > 1e-4f ? step / delta_time : 0.0f;
+        const auto selected_path = predict_lane(m_pass_target);
+        advance_lane(m_pass_offset, m_pass_rate, m_pass_target, corner_lat[0], delta_time);
 
         // Corridor safety speed if track narrows while we're boxed out by a rival
         m_corridor_speed = m_settings.max_speed;
@@ -1127,6 +1185,19 @@ namespace spartan
         if (m_pass_offset < edge_out_left - 0.1f || m_pass_offset > edge_out_right + 0.1f)
         {
             m_corridor_speed = max(speed * 0.85f, 10.0f);
+        }
+
+        // Moving outwards in a turn costs additional inward acceleration
+        // to arrest the lane change. Reserve v_lat^2 / (2 * room) before
+        // spending the rest of the tire budget on following the bend.
+        const float curvature = m_line->CurvatureAt(m_distance + max(speed, 0.0f) * response);
+        if (curvature * m_pass_rate < 0.0f)
+        {
+            const float direction = m_pass_rate > 0.0f ? 1.0f : -1.0f;
+            const float room = max(direction * (m_pass_target - m_pass_offset), fabsf(m_pass_rate) * response);
+            const float reserve = m_pass_rate * m_pass_rate / (2.0f * max(room, 0.01f));
+            const float corner_speed = sqrtf(max(available - reserve, 0.0f) / max(fabsf(curvature), 1e-5f));
+            m_corridor_speed = min(m_corridor_speed, max(corner_speed, 6.0f));
         }
 
         // Longitudinal blocker check: strictly cars that truly overlap our actual swept lane
@@ -1141,7 +1212,9 @@ namespace spartan
             const float gap_m       = max(r.along - my_half_l - r.half_l, 0.0f);
             const float lat_horizon = clamp(gap_m / max(speed - r.speed, 4.0f), 0.0f, 1.0f);
             const float r_lat_pred  = r.lateral + clamp(r.lateral_speed * lat_horizon, -1.8f, 1.8f);
-            const float my_lat_path = m_line_error + (m_pass_target - m_line_error) * clamp(lat_horizon * 0.7f, 0.0f, 1.0f);
+            const float sample      = lat_horizon / interval;
+            const int index         = static_cast<int>(sample);
+            const float my_lat_path = lerp(selected_path[index], selected_path[index + 1], sample - index);
             const float body_clear  = my_half_w + r.half_w + 0.28f;
             const bool overlaps_now = fabsf(r.lateral - m_line_error) < body_clear && gap_m < max(14.0f, speed * 0.65f);
             const bool overlaps_fut = fabsf(r_lat_pred - my_lat_path) < body_clear;
@@ -1619,7 +1692,8 @@ namespace spartan
         float applied_steering  = m_steering;
         float deadzone          = 0.0f;
         float speed_steer_scale = 1.0f;
-        if (car::Simulation* simulation = CarPhysics::Get(*physics).GetVehicleSimulation())
+        car::Simulation* simulation = CarPhysics::Get(*physics).GetVehicleSimulation();
+        if (simulation)
         {
             deadzone          = clamp(simulation->get_spec().steering_deadzone, 0.0f, 0.5f);
             applied_steering  = simulation->get_steering();
@@ -1677,17 +1751,54 @@ namespace spartan
             }
         }
 
-        // Progressive track-edge safety guard: gently nudge inward only when drifting toward the edge
+        // Clearance is measured across the road. The racing line can
+        // cross it steeply enough that the two lateral speeds have opposite
+        // signs. Allow for rack lag before steering away from a closing edge.
+        const float road_lateral_speed = planar(velocity).Dot(here.right);
+        const float edge_travel = road_lateral_speed * t_preview;
         float edge_guard_angle = 0.0f;
-        if (clearance_left < 0.9f && lateral_speed_now < 0.3f)
+        if (road_lateral_speed < 0.3f)
         {
-            const float push = clamp((0.9f - clearance_left) / 0.9f, 0.0f, 1.2f);
+            const float push = clamp((0.9f - clearance_left - edge_travel) / 0.9f, 0.0f, 1.2f);
             edge_guard_angle += push * 0.07f;
         }
-        if (clearance_right < 0.9f && lateral_speed_now > -0.3f)
+        if (road_lateral_speed > -0.3f)
         {
-            const float push = clamp((0.9f - clearance_right) / 0.9f, 0.0f, 1.2f);
+            const float push = clamp((0.9f - clearance_right + edge_travel) / 0.9f, 0.0f, 1.2f);
             edge_guard_angle -= push * 0.07f;
+        }
+
+        // A narrowing road can overtake the car sideways even when lateral
+        // speed is zero. Project in road coordinates, independently of the
+        // racing line and pass target. After rack delay, a correction needs
+        // 2 * displacement / time² in addition to the bend's acceleration.
+        float edge_speed = m_settings.max_speed;
+        if (speed > 6.0f && on_road)
+        {
+            const float limit = m_model.CorneringLimit(speed);
+            float strongest = 0.0f;
+            for (int sample = 1; sample <= 12; ++sample)
+            {
+                const float time = rack_lead_s + sample * 0.1f;
+                float fraction = 0.0f;
+                const auto& road = m_line->GetPoint(m_line->IndexAt(m_distance + speed * time, fraction));
+                const float center = m_center_offset + road_lateral_speed * time;
+                const float left = body_half_width + 0.35f - road.room_left - center;
+                const float right = body_half_width + 0.35f - road.room_right + center;
+                const float intrusion = max(left, right);
+                if (intrusion <= 0.0f) continue;
+                const float direction = left > right ? 1.0f : -1.0f;
+                const float correction = 2.0f * intrusion / ((time - rack_lead_s) * (time - rack_lead_s));
+                const float demand = correction + direction * road.curvature * speed * speed;
+                if (demand > limit)
+                    edge_speed = min(edge_speed, speed * sqrtf(limit / demand));
+                if (correction > fabsf(strongest)) strongest = direction * correction;
+            }
+            if (edge_guard_angle == 0.0f && strongest != 0.0f)
+            {
+                const float correction = clamp(strongest, -limit, limit);
+                edge_guard_angle += atanf(wheelbase * correction * slip_gain / (speed * speed));
+            }
         }
 
         // Active oversteer catch & countersteer
@@ -1705,8 +1816,9 @@ namespace spartan
             wheel_angle_cmd   += (excess * 1.15f + body_slip * 0.20f) * rear_limit;
         }
 
-        // Exact inverse of CarSimulation's atanf(curved * tanf(max_steer_angle))
-        const float curved    = clamp(tanf(clamp(wheel_angle_cmd, -1.2f, 1.2f)) / max(tanf(max_steer), 0.1f), -1.0f, 1.0f);
+        // Convert the requested road angle through the actual steering links.
+        const float curved = simulation ? simulation->rack_from_road_angle(wheel_angle_cmd)
+            : clamp(tanf(clamp(wheel_angle_cmd, -1.2f, 1.2f)) / max(tanf(max_steer), 0.1f), -1.0f, 1.0f);
         const float steer_cmd = copysignf(powf(fabsf(curved), 1.0f / max(linearity, 0.1f)), curved);
 
         // Feed crisp target directly to the physical steering rack
@@ -1779,8 +1891,9 @@ namespace spartan
         target_speed = min(target_speed, follow_speed);
 
         // Track-edge excursion prevention: arrest outward drift before a wheel leaves asphalt
-        const float outward_speed = m_center_offset * lateral_speed_now > 0.0f ? fabsf(lateral_speed_now) : 0.0f;
+        const float outward_speed = clearance_right < clearance_left ? max(road_lateral_speed, 0.0f) : max(-road_lateral_speed, 0.0f);
         const bool near_edge      = m_stats.road_clearance < 0.35f || (outward_speed > 0.4f && m_stats.road_clearance < 0.35f + outward_speed * 0.45f);
+        target_speed = min(target_speed, max(6.0f, edge_speed));
         if (near_edge)
         {
             target_speed = min(target_speed, max(6.0f, speed * 0.82f));
@@ -1925,7 +2038,8 @@ namespace spartan
         if (speed > 15.0f && fabsf(steer_cmd - m_steering) < 0.04f && fabsf(m_steering - applied_steering) < 0.03f && !oversteer)
         {
             const float achieved  = fabsf(m_yaw_rate) / speed;
-            const float commanded = tanf(max_steer) * powf(fabsf(applied_steering), linearity) / wheelbase;
+            const float rack = powf(fabsf(applied_steering), linearity);
+            const float commanded = (simulation ? tanf(simulation->road_angle_from_rack(rack)) : tanf(max_steer) * rack) / wheelbase;
             if (commanded > 0.0005f && achieved > 0.0002f && fabsf(lateral_accel) > 1.0f && m_model.front_use < 0.94f)
             {
                 const float measured = clamp((commanded / achieved - 1.0f) / (speed * speed), 0.0f, 0.004f);
@@ -1937,7 +2051,7 @@ namespace spartan
         const bool steady = brake < 0.05f && fabsf(tracking_error) < 1.0f && !oversteer;
         if (on_road && steady && speed > 12.0f && fabsf(here.curvature) > 0.003f && m_model.lateral_use > 0.55f && m_model.lateral_use < 0.96f)
         {
-            const float total     = m_model.grip_lateral * (1.0f + m_model.aero * speed * speed);
+            const float total     = m_model.grip_lateral * car::lateral_speed_factor(speed) * (1.0f + m_model.aero * speed * speed);
             const float reach     = fabsf(lateral_accel) / m_model.lateral_use / max(total, 0.1f);
             m_model.balance      += (clamp(reach, 0.65f, 1.02f) - m_model.balance) * min(1.0f, delta_time * 0.35f);
             m_model.slip_normal  += (clamp(fabsf(body_slip) / m_model.lateral_use, 0.02f, 0.25f) - m_model.slip_normal) * min(1.0f, delta_time * 0.35f);
@@ -2078,9 +2192,11 @@ namespace spartan
         if (m_trace && m_trace_time >= 0.05f)
         {
             m_trace_time = 0.0f;
-            fprintf(m_trace, "%.3f,%u,%.1f,%.2f,%.2f,%.2f,%.3f,%.5f,%.5f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.2f,%.2f,%d,%.2f,%d\n",
+            fprintf(m_trace, "%.3f,%u,%.1f,%.2f,%.2f,%.2f,%.3f,%.5f,%.5f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.4f,%.2f,%.2f,%d,%.2f,%d,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
                 m_stats.lap_time, m_stats.lap, m_distance, speed, target_speed, plan_here.speed, tracking_error, here.curvature, kappa_ff, m_steering, m_throttle, brake,
-                m_model.front_use, m_model.rear_use, m_model.lateral_use, body_slip, lateral_accel, m_accel, oversteer ? 1 : 0, wide, CarPhysics::Get(*physics).GetCurrentGear());
+                m_model.front_use, m_model.rear_use, m_model.lateral_use, body_slip, lateral_accel, m_accel, oversteer ? 1 : 0, wide, CarPhysics::Get(*physics).GetCurrentGear(),
+                m_stats.road_clearance, near_edge ? 1 : 0, m_pass_offset, m_pass_target, m_pass_rate, lateral_speed_now, m_center_offset,
+                brake_capacity, needed_decel, m_model.CorneringLimit(speed), min(follow_speed, m_settings.max_speed), applied_steering, road_lateral_speed);
         }
 
         m_log_time += delta_time;

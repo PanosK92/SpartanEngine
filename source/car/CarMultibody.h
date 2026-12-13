@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 // physx suspension assembly and spring damper force coupling
 #include "CarState.h"
+#include <physx/extensions/PxJointLimit.h>
 namespace car
 {
 
@@ -38,12 +39,36 @@ namespace car
         static PxVec3 reaction(PxSphericalJoint* lower);
     };
 
+    // Column torque is continuous at the bar stop. The two angular
+    // springs initially act in series. Beyond the stop only shaft twist
+    // can increase. Reflect the slopes to the rack by virtual work.
+    struct steering_column
+    {
+        float pinion_radius = 0, stiffness = 0, extra_stiffness = 0, clearance = 0;
+
+        void configure(const car_preset& spec, float travel_per_radian)
+        {
+            pinion_radius = travel_per_radian;
+            const float shaft = spec.steering_shaft_stiffness;
+            const float bar = spec.steering_bar_stiffness;
+            stiffness = (shaft * bar / (shaft + bar)) / PxSqr(pinion_radius);
+            extra_stiffness = shaft / PxSqr(pinion_radius) - stiffness;
+            clearance = spec.steering_bar_stop * (1.0f + bar / shaft) * pinion_radius;
+        }
+
+        PxJointLinearLimitPair limits(float target) const
+        {
+            return PxJointLinearLimitPair(target - clearance, target + clearance, PxSpring(extra_stiffness, 0));
+        }
+    };
+
     struct driveline_assembly
     {
         PxRigidDynamic* gearbox_output = nullptr;
         PxRigidDynamic* axle_input     = nullptr;
         PxRigidDynamic* propshaft[2]   = {};
         PxRigidDynamic* differential[2] = {};
+        PxRigidDynamic* inner_halfshaft[wheel_count] = {}; // differential side of the plunging pair
         PxRigidDynamic* halfshaft[wheel_count] = {};
         PxD6Joint* torsion_joint       = nullptr;
         int propshaft_count            = 0;
@@ -110,11 +135,15 @@ namespace car
         driveline_assembly driveline;
         PxRigidDynamic* rack = nullptr;
         PxD6Joint* rack_joint = nullptr;
+        steering_column column;
         PxJoint* joints[max_suspension_joints] = {};
         PxRigidDynamic* actors[max_multibody_actors] = {};
         int joint_count = 0;
         int actor_count = 0;
         float rack_travel = 0.14f;
+        float rack_direction = -1.0f; // chassis X motion for positive steer
+        static constexpr int rack_intervals = 16;
+        float rack_angles[rack_intervals + 1] = {}; // mean front steer at design ride, radians
         bool initialized = false;
     };
 

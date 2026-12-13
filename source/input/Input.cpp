@@ -250,6 +250,7 @@ namespace spartan
         if (blocked && !m_blocked_by_ui)
         {
             GamepadStopFeedback();
+            DisableSteeringWheelFeedback();
         }
         m_blocked_by_ui = blocked;
     }

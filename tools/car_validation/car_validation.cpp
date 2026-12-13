@@ -1,9 +1,14 @@
 // Standalone fixture for the production vehicle_validate command.
 #include "pch.h"
 #include "car/CarSimulation.h"
+#include "car/CarThermal.h"
+#include "car/CarInertia.h"
+#include "car/CarChassisCollision.h"
+#include <charconv>
 #include "file_system/FileSystem.h"
 #include <physx/PxPhysicsAPI.h>
 #include "physics/PhysicsSceneConfig.h"
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -33,11 +38,70 @@ namespace spartan
     std::vector<std::string> FileSystem::GetFilesInDirectory(const std::string& path) { return entries(path, false); }
 }
 
+// Reuse the same compound and aero vertices on every fresh assembly.
+// The owner lives until the last trial, before the PhysX instance is released.
+struct validation_chassis
+{
+    std::vector<car::chassis_collision::mesh_ptr> meshes;
+    std::vector<PxConvexMesh*> shapes;
+    std::vector<PxVec3> vertices;
+
+    void load(const fs::path& path, const std::string& car_id, PxPhysics& physics)
+    {
+        using namespace car::chassis_collision;
+        std::ifstream file(path);
+        std::string line;
+        if (!std::getline(file, line) || line != "hull,x,y,z,vertices,car")
+            throw std::runtime_error("Expected a tagged vehicle_export_hull CSV. Export again from the current engine.");
+        size_t total = 0;
+        std::vector<std::vector<PxVec3>> groups;
+        while (std::getline(file, line))
+        {
+            const char* cursor = line.data();
+            const char* end = cursor + line.size();
+            auto read = [&](auto& value)
+            {
+                const auto [next, error] = std::from_chars(cursor, end, value);
+                if (error != std::errc{} || next == end || *next != ',')
+                    throw std::runtime_error("Invalid hull CSV row");
+                cursor = next + 1;
+            };
+            size_t index;
+            PxVec3 point;
+            size_t declared;
+            read(index); read(point.x); read(point.y); read(point.z); read(declared);
+            if (car_id != cursor) throw std::runtime_error("Chassis export belongs to a different car");
+            if (groups.empty()) total = declared;
+            if (declared != total) throw std::runtime_error("Inconsistent hull vertex count");
+            if (!point.isFinite() || index >= max_hulls || (index != groups.size() && index + 1 != groups.size()))
+                throw std::runtime_error("Expected finite points in consecutive hulls starting at zero");
+            if (index == groups.size()) groups.emplace_back();
+            if (groups.back().size() >= max_vertices) throw std::runtime_error("Too many hull vertices");
+            groups.back().push_back(point);
+        }
+        if (!file.eof() || groups.empty()) throw std::runtime_error("Empty or incomplete chassis export");
+        const PxCookingParams cooking(physics.getTolerancesScale());
+        for (const auto& group : groups)
+        {
+            auto mesh = cook(group, cooking, physics.getPhysicsInsertionCallback());
+            if (!mesh || mesh->getNbVertices() != group.size())
+                throw std::runtime_error("Failed to reproduce exported convex hull");
+            vertices.insert(vertices.end(), mesh->getVertices(), mesh->getVertices() + mesh->getNbVertices());
+            shapes.push_back(mesh.get());
+            meshes.push_back(std::move(mesh));
+        }
+        if (vertices.size() != total) throw std::runtime_error("Incomplete chassis export");
+    }
+};
+
 struct fixture
 {
     car::setup_params params;
     float dt, temperature;
     fs::path traces;
+    const validation_chassis* chassis = nullptr;
+    float air = 20, road = 20, pressure = 101325;
+    PxVec3 wind = PxVec3(0);
 
     void record(car::Simulation& vehicle, const char* name) const
     {
@@ -47,30 +111,592 @@ struct fixture
         vehicle.set_log_to_file(true);
     }
 
-    void initialize(car::Simulation& vehicle, const car::car_preset& preset) const
+    void initialize(car::Simulation& vehicle, const car::car_preset& preset, bool settle = true) const
     {
         vehicle.get_spec() = preset;
         vehicle.environment_enabled = true;
+        vehicle.ambient_temperature = air;
+        vehicle.road_temperature = road;
+        vehicle.ambient_pressure = pressure;
+        vehicle.air_density = pressure / (287.05f * (air + 273.15f));
+        vehicle.wind_velocity = wind;
         if (!vehicle.setup(params) || !vehicle.has_multibody()) throw std::runtime_error("Vehicle assembly failed");
+        if (chassis && (!vehicle.set_chassis(chassis->shapes, chassis->vertices, params.physics) ||
+            vehicle.get_body()->getNbShapes() != chassis->shapes.size()))
+            throw std::runtime_error("Incomplete validation chassis assembly");
         vehicle.set_parked(false);
         vehicle.set_handbrake(0);
         for (int i = 0; i < 4; ++i)
         {
             auto& tire = vehicle.get_wheel_state(i).thermal;
-            tire.core = temperature;
-            for (float& zone : tire.surface) zone = temperature;
+            tire.reset_temperature(temperature);
         }
-        for (int i = 0; i < int(1.0f / dt + 0.5f); ++i) step(vehicle);
+        if (settle) for (int i = 0; i < int(1.0f / dt + 0.5f); ++i) step(vehicle);
     }
 
     float step(car::Simulation& vehicle) const
     {
+        const float previous_boost = vehicle.get_boost_pressure();
         vehicle.tick(dt);
+        const auto& engine = vehicle.get_spec();
+        if (engine.turbo_enabled && engine.forced_induction == 0 && vehicle.get_exhaust_load() == 0 && previous_boost > 0)
+        {
+            // With no exhaust input the stored pressure must decay, even
+            // when the pedal stays down during a clutch-open shift.
+            const float expected = previous_boost * expf(-2 * engine.boost_spool_rate * dt);
+            if (!(fabsf(vehicle.get_boost_pressure() - expected) <= 1e-5f * PxMax(1.0f, previous_boost)))
+                throw std::runtime_error("Unpowered turbo pressure decay");
+        }
+        const auto& aero = vehicle.get_aero_debug();
+        if (aero.valid)
+        {
+            const auto lift = aero.front_downforce + aero.rear_downforce;
+            const float scale = lift.magnitude() * aero.velocity.magnitude();
+            if (!(fabsf(lift.dot(aero.velocity)) <= 1e-5f * scale + 0.01f))
+                throw std::runtime_error("Aerodynamic lift has a component along the relative wind");
+        }
         params.scene->simulate(dt);
         params.scene->fetchResults(true);
         const auto& v = vehicle.get_body()->getLinearVelocity();
         if (!v.isFinite()) throw std::runtime_error("Non-finite vehicle velocity");
         return sqrtf(v.x*v.x + v.z*v.z);
+    }
+
+    // Replay the command and environment channels of an engine recording.
+    // Keep the simulated pose, tire forces and assist outputs independent.
+    void replay(const car::car_preset& preset, const fs::path& source) const
+    {
+        std::ifstream file(source);
+        std::string line;
+        if (!std::getline(file, line)) throw std::runtime_error("Missing replay header");
+        const auto destination = traces / "replay.csv";
+        if (fs::exists(destination)) throw std::runtime_error("Use a fresh replay directory");
+
+        // The vehicle CSV has quoted names and a potentially very large
+        // trailing skeleton. Stop splitting after the last numeric channel.
+        std::vector<std::string> fields;
+        auto split = [&](size_t count)
+        {
+            fields.clear();
+            bool quoted = false;
+            size_t begin = 0;
+            for (size_t i = 0; i <= line.size(); ++i)
+            {
+                if (i < line.size() && line[i] == '"') quoted = !quoted;
+                if (!quoted && (i == line.size() || line[i] == ','))
+                {
+                    fields.emplace_back(line.substr(begin, i - begin));
+                    if (fields.size() == count) return;
+                    begin = i + 1;
+                }
+            }
+            if (quoted) throw std::runtime_error("Invalid replay quoting");
+        };
+        split(std::string::npos);
+        std::map<std::string, size_t> columns;
+        for (size_t i = 0; i < fields.size(); ++i) columns.emplace(fields[i], i);
+        auto read = [&](const char* name)
+        {
+            const auto& field = fields.at(columns.at(name));
+            size_t used = 0;
+            const float value = std::stof(field, &used);
+            if (!std::isfinite(value) || used != field.size()) throw std::runtime_error("Invalid replay number");
+            return value;
+        };
+        car::Simulation vehicle;
+        int frame = 0;
+        while (std::getline(file, line))
+        {
+            split(columns.at("physics_skeleton_json"));
+            if (read("frame") != frame || fabsf(read("dt") - dt) > 0.000051f ||
+                fabsf(read("time") - (frame + 1) * dt) > 0.5f * dt + 0.001f)
+                throw std::runtime_error("Replay needs consecutive frames at the requested Hz");
+            vehicle.ambient_temperature = read("air_c");
+            vehicle.road_temperature = read("road_c");
+            vehicle.ambient_pressure = read("pressure_pa");
+            vehicle.air_density = read("air_density_kg_m3");
+            vehicle.wind_velocity = PxVec3(read("wind_x_ms"), read("wind_y_ms"), read("wind_z_ms"));
+            if (!(vehicle.ambient_pressure > 0 && vehicle.air_density > 0 && vehicle.wind_velocity.magnitudeSquared() <= 10000))
+                throw std::runtime_error("Invalid replay environment");
+            if (!frame)
+            {
+                auto start = *this;
+                start.air = vehicle.ambient_temperature;
+                start.road = vehicle.road_temperature;
+                start.pressure = vehicle.ambient_pressure;
+                start.wind = vehicle.wind_velocity;
+                // A fresh playground spawn may still be falling. Preserve
+                // its initial clearance instead of settling it a second time.
+                const bool airborne = read("fl_tire_load") + read("fr_tire_load") +
+                    read("rl_tire_load") + read("rr_tire_load") == 0;
+                start.initialize(vehicle, preset, !airborne);
+                if (airborne)
+                    vehicle.set_assembly_pose(PxTransform(PxVec3(0, read("pos_y"), 0)));
+                record(vehicle, "replay.csv");
+            }
+            vehicle.set_throttle(read("target_throttle"));
+            vehicle.set_brake(read("target_brake"));
+            vehicle.set_steering(read("target_steering"), columns.contains("direct_rack") && read("direct_rack") != 0);
+            vehicle.set_handbrake(read("target_handbrake"));
+            step(vehicle);
+            ++frame;
+        }
+        if (!frame || !file.eof()) throw std::runtime_error("Incomplete replay input");
+    }
+
+    // Five consecutive stops and a sixth after a mile of cooling. Preserve
+    // the same vehicle, including tire wear, tread hot spots and rotor heat.
+    float repeated_stops(const car::car_preset& preset, std::ostream& out) const
+    {
+        constexpr float mph = 0.44704f;
+        constexpr float target = 70.0f * mph;
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        std::ofstream log;
+        if (!traces.empty())
+        {
+            log.open(traces / "repeated_stops.csv");
+            log.exceptions(std::ios::badbit | std::ios::failbit);
+            log << "stop,approach_m,entry_mph,distance_m,corrected_m,fl_entry_c,rl_entry_c,fl_exit_c,rl_exit_c,fl_tread_c,rl_tread_c,peak_slip_deg\n";
+        }
+        float distances[6];
+        float speed = 0;
+        bool valid = true;
+        for (int run = 0; run < 6; ++run)
+        {
+            distances[run] = -1;
+            if (!valid) continue;
+            vehicle.set_brake(0);
+            float approach = 0;
+            auto advance = [&]()
+            {
+                const float last = speed;
+                speed = step(vehicle);
+                approach += (last + speed) * 0.5f * dt;
+            };
+            // Leave enough speed for a clean lift before first pedal contact.
+            const float approach_speed = 73 * mph;
+            vehicle.set_throttle(1);
+            for (int i = 0; i * dt < 40 && speed < approach_speed; ++i) advance();
+            if (run == 5)
+            {
+                float pedal = 0;
+                for (int i = 0; i * dt < 90 && approach < 1609.344f; ++i)
+                {
+                    const float error = approach_speed - speed;
+                    pedal = PxClamp(pedal + error * dt * 0.1f, 0.0f, 1.0f);
+                    vehicle.set_throttle(PxClamp(pedal + error * 0.2f, 0.0f, 1.0f));
+                    advance();
+                }
+                if (approach < 1609.344f) { valid = false; continue; }
+            }
+            vehicle.set_throttle(0);
+            for (int i = 0; i * dt < 10 && speed > 70.25f * mph; ++i) advance();
+            if (speed < target || speed > 70.5f * mph) { valid = false; continue; }
+
+            const auto& front = vehicle.get_wheel_state(car::front_left);
+            const auto& rear = vehicle.get_wheel_state(car::rear_left);
+            const float entry = speed, front_temp = front.brake_temp, rear_temp = rear.brake_temp;
+            const float front_tread = front.thermal.avg_surface(), rear_tread = rear.thermal.avg_surface();
+            float distance = 0, peak_slip = 0;
+            vehicle.set_brake(1);
+            for (int i = 0; i * dt < 20 && speed > 0.1f / 3.6f; ++i)
+            {
+                const float last = speed;
+                speed = step(vehicle);
+                distance += (last + speed) * 0.5f * dt;
+                if (speed > 20 / 3.6f)
+                {
+                    const auto* body = vehicle.get_body();
+                    const PxVec3 local = body->getGlobalPose().q.rotateInv(body->getLinearVelocity());
+                    peak_slip = PxMax(peak_slip, fabsf(atan2f(local.x, local.z)) * 180 / PxPi);
+                }
+            }
+            valid = speed <= 0.1f / 3.6f;
+            if (valid) distances[run] = distance * PxSqr(target / entry);
+            if (log.is_open())
+                log << run + 1 << ',' << approach << ',' << entry / mph << ',' << distance << ',' << distances[run]
+                    << ',' << front_temp << ',' << rear_temp << ',' << front.brake_temp << ',' << rear.brake_temp
+                    << ',' << front_tread << ',' << rear_tread << ',' << peak_slip << '\n';
+        }
+        for (float distance : distances) out << ',' << distance;
+        if (!valid) return -1;
+        std::sort(distances, distances + 6);
+        return distances[1];
+    }
+
+    void count_near_lock(car::Simulation& vehicle, float speed, float (&seconds)[car::wheel_count]) const
+    {
+        if (speed < 20 / 3.6f) return;
+        for (int i = 0; i < car::wheel_count; ++i)
+        {
+            const float tread_speed = fabsf(vehicle.get_wheel_angular_velocity(i)) * vehicle.get_wheel_effective_radius(i);
+            if (vehicle.get_wheel_tire_load(i) > 0 && tread_speed <= 0.05f * speed) seconds[i] += dt;
+        }
+    }
+
+    // Rebuild the car at each entry speed so heat and pressure from the faster
+    // part of a shared stop cannot affect a lower-speed measurement.
+    // Start from the assembled design pose on level ground, before any
+    // settling. Measure the launch transient separately from the final ride.
+    void parking_steer(const car::car_preset& preset) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        vehicle.set_manual_transmission(true);
+        vehicle.shift_to_neutral();
+        vehicle.set_brake(0.7f);
+        vehicle.set_throttle(0.12f); // keep the neutral assembly awake
+        record(vehicle, "parking_steer.csv");
+        // Half a turn each way at 180 deg/s. Pause at each reversal to
+        // distinguish stored patch twist from viscous steering resistance.
+        const float stroke = 180.0f / car::Simulation::handwheel_lock_degrees;
+        for (int i = 0; i * dt < 6; ++i)
+        {
+            const float t = i * dt;
+            const float input = PxClamp(t - 0.5f, 0.0f, 1.0f) - PxClamp(t - 2.0f, 0.0f, 2.0f)
+                              + PxClamp(t - 4.5f, 0.0f, 1.0f);
+            vehicle.set_steering(stroke * input, true);
+            step(vehicle);
+            if (!(vehicle.get_body()->getLinearVelocity().magnitude() < 0.5f && vehicle.is_in_neutral()))
+                throw std::runtime_error("Parking steer requires a stationary vehicle in neutral");
+        }
+    }
+
+    void steering_sweep(car::Simulation& vehicle) const
+    {
+        // Check both linkages independently between the interpolation nodes.
+        const auto& state = vehicle.get_multibody_state();
+        const auto& cfg = vehicle.get_config();
+        const auto& spec = vehicle.get_spec();
+        const PxVec3 hubs[] = {vehicle.get_wheel_offset(car::front_left), vehicle.get_wheel_offset(car::front_right)};
+        const car::suspension_pickups links[] = {
+            car::resolve_pickups(spec.front_geometry, hubs[0], cfg.wheel_radius_for(car::front_left), true, cfg.wheelbase),
+            car::resolve_pickups(spec.front_geometry, hubs[1], cfg.wheel_radius_for(car::front_right), true, cfg.wheelbase)
+        };
+        std::ofstream csv(traces / "steering_geometry.csv");
+        csv << "fraction,travel_m,left_rad,right_rad,mean_rad,map_rad,inverse_fraction,tangent_model_rad\n";
+        const int steps = 2 * state.rack_intervals;
+        for (int i = -steps; i <= steps; ++i)
+        {
+            const float fraction = float(i) / steps;
+            const float travel = state.rack_direction * state.rack_travel * fraction;
+            float angle[2];
+            for (int j = 0; j < 2; ++j)
+            {
+                PxTransform pose(PxIdentity);
+                if (!car::solve_suspension_pose(links[j], hubs[j], 0, pose, travel))
+                    throw std::runtime_error("Unreachable steering position");
+                const auto axle = pose.q.getBasisVector0();
+                angle[j] = atan2f(-axle.z, axle.x);
+            }
+            const float mean = (angle[0] + angle[1]) * 0.5f;
+            const float mapped = vehicle.road_angle_from_rack(fraction);
+            const float inverse = vehicle.rack_from_road_angle(mean);
+            csv << fraction << ',' << travel << ',' << angle[0] << ',' << angle[1] << ',' << mean
+                << ',' << mapped << ',' << inverse << ',' << atanf(fraction * tanf(spec.max_steer_angle)) << '\n';
+            if (!(fabsf(mean - mapped) < 0.001f && fabsf(inverse - fraction) < 0.002f))
+                throw std::runtime_error("Steering map disagrees with suspension kinematics");
+        }
+    }
+
+    void static_ride(const car::car_preset& preset) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset, false);
+        steering_sweep(vehicle);
+        // Check before the first step, while all component offsets are at design ride.
+        const auto& cfg = vehicle.get_config();
+        const auto tensor = vehicle.get_assembled_inertia();
+        const bool authored = vehicle.has_authored_inertia();
+        const PxVec3 target_inertia = authored
+            ? PxVec3(preset.inertia_xx, preset.inertia_yy, preset.inertia_zz)
+            : car::estimate_vehicle_inertia(cfg.mass, cfg.length, cfg.width, cfg.height);
+        const PxVec3 actual(tensor.column0.x, tensor.column1.y, tensor.column2.z);
+        const PxVec3 products(tensor.column0.y, tensor.column0.z, tensor.column1.z);
+        const PxVec3 expected_products = authored ? PxVec3(preset.inertia_xy, preset.inertia_xz, preset.inertia_yz) : PxVec3(0);
+        const bool assembled = !authored || preset.inertia_is_assembled;
+        std::ofstream inertia(traces / "inertia.csv");
+        inertia << "source,mass_kg,length_m,width_m,height_m,target_pitch,target_yaw,target_roll,assembled_pitch,assembled_yaw,assembled_roll,xy,xz,yz\n"
+                << (authored ? (assembled ? "assembled" : "sprung") : "estimated")
+                << ',' << cfg.mass << ',' << cfg.length << ',' << cfg.width << ',' << cfg.height
+                << ',' << target_inertia.x << ',' << target_inertia.y << ',' << target_inertia.z
+                << ',' << actual.x << ',' << actual.y << ',' << actual.z
+                << ',' << products.x << ',' << products.y << ',' << products.z << '\n';
+        PxQuat axes;
+        PxVec3 principal;
+        if (!car::physical_inertia(tensor, principal, axes) ||
+            (assembled && ((actual - target_inertia).magnitude() + (products - expected_products).magnitude() > 0.0001f * target_inertia.magnitude())))
+            throw std::runtime_error("Invalid assembled inertia or mismatch at design ride");
+
+        const float initial_y = vehicle.get_body()->getGlobalPose().p.y;
+        float peak_speed = 0, peak_load[4] = {}, load[4] = {}, travel[4] = {};
+        const int samples = int(2.0f / dt + 0.5f);
+        const int window = PxMax(1, samples / 4);
+        for (int n = 0; n < samples; ++n)
+        {
+            step(vehicle);
+            peak_speed = PxMax(peak_speed, fabsf(vehicle.get_body()->getLinearVelocity().y));
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto& corner = vehicle.get_multibody_state().corners[i];
+                const float force = vehicle.get_wheel_tire_load(i);
+                peak_load[i] = PxMax(peak_load[i], force);
+                if (n >= samples - window)
+                {
+                    load[i] += force / window;
+                    travel[i] += (corner.shock_design_length - corner.shock_length) / (window * corner.design_motion_ratio);
+                }
+            }
+        }
+        std::ofstream csv(traces / "static_ride.csv");
+        csv << "corner,design_load_n,settled_load_n,peak_load_n,preload_n,wheel_rate_n_m,travel_mm,initial_y_m,settled_y_m,peak_vertical_m_s\n";
+        const char* names[] = {"fl", "fr", "rl", "rr"};
+        for (int i = 0; i < 4; ++i)
+        {
+            const auto& c = vehicle.get_multibody_state().corners[i];
+            const float front = vehicle.get_weight_distribution_front();
+            const float target = vehicle.get_config().mass * 9.81f * 0.5f * (i < 2 ? front : 1 - front);
+            const float preload = c.shock_stiffness * (c.shock_rest_length - c.shock_design_length) * c.design_motion_ratio;
+            const float rate = c.shock_stiffness * PxSqr(c.design_motion_ratio);
+            const float frequency = i < 2 ? preset.front_spring_freq : preset.rear_spring_freq;
+            const float expected_rate = vehicle.supported_corner_mass(i) * PxSqr(PxTwoPi * frequency);
+            if (!(fabsf(rate - expected_rate) < 0.001f * expected_rate &&
+                  fabsf(preload - vehicle.supported_corner_mass(i) * 9.81f) < 0.001f * target &&
+                  std::isfinite(load[i]) && std::isfinite(travel[i])))
+                throw std::runtime_error("Wheel rate, preload or settled suspension state invalid");
+            csv << names[i] << ',' << target << ',' << load[i] << ',' << peak_load[i] << ',' << preload
+                << ',' << rate << ',' << travel[i] * 1000
+                << ',' << initial_y << ',' << vehicle.get_body()->getGlobalPose().p.y << ',' << peak_speed << '\n';
+        }
+    }
+
+    void individual_stops(const car::car_preset& preset) const
+    {
+        std::ofstream csv(traces / "individual_stops.csv");
+        csv.exceptions(std::ios::badbit | std::ios::failbit);
+        csv << "target_kmh,entry_kmh,distance_m,fl_brake_c,rl_brake_c,fl_tread_c,rl_tread_c,first_abs_s,all_abs_s,peak_decel_0_5s_g,peak_decel_time_s";
+        for (const auto* wheel : {"fl", "fr", "rl", "rr"})
+            csv << ',' << wheel << "_near_lock_s," << wheel << "_mean_loss_mm," << wheel << "_max_loss_mm";
+        csv << '\n';
+        for (int kmh = 80; kmh <= 200; kmh += 20)
+        {
+            car::Simulation vehicle;
+            initialize(vehicle, preset);
+            vehicle.set_throttle(1);
+            float speed = 0;
+            const float target = kmh / 3.6f;
+            for (int i = 0; i * dt < 40 && speed < target + 5 / 3.6f; ++i) speed = step(vehicle);
+            if (speed <= target) break;
+            vehicle.set_throttle(0);
+            for (int i = 0; i * dt < 10 && speed > target; ++i) speed = step(vehicle);
+            if (speed > target || target - speed > 0.1f) continue;
+            const auto& front = vehicle.get_wheel_state(car::front_left);
+            const auto& rear = vehicle.get_wheel_state(car::rear_left);
+            const float entry = speed, front_brake = front.brake_temp, rear_brake = rear.brake_temp;
+            const float front_tread = front.thermal.avg_surface(), rear_tread = rear.thermal.avg_surface();
+            vehicle.set_brake(1);
+            float distance = 0, first_abs = -1, all_abs = -1, peak_decel = 0, peak_time = -1;
+            float near_lock[car::wheel_count] = {};
+            bool regulated[car::wheel_count] = {};
+            for (int i = 0; i * dt < 20 && speed > 0.1f / 3.6f; ++i)
+            {
+                const float last = speed;
+                speed = step(vehicle);
+                count_near_lock(vehicle, last, near_lock);
+                const float elapsed = (i + 1) * dt;
+                bool all = true;
+                for (int w = 0; w < car::wheel_count; ++w)
+                {
+                    regulated[w] |= vehicle.is_abs_active(w);
+                    all &= regulated[w];
+                }
+                if (first_abs < 0 && vehicle.is_abs_active_any()) first_abs = elapsed;
+                if (all_abs < 0 && all) all_abs = elapsed;
+                const float decel = -vehicle.get_longitudinal_accel() / 9.80665f;
+                if (elapsed <= 0.5f && decel > peak_decel)
+                {
+                    peak_decel = decel;
+                    peak_time = elapsed;
+                }
+                distance += (last + speed) * 0.5f * dt;
+            }
+            csv << kmh << ',' << entry * 3.6f << ',' << (speed <= 0.1f / 3.6f ? distance : -1.0f)
+                << ',' << front_brake << ',' << rear_brake << ',' << front_tread << ',' << rear_tread << ',' << first_abs << ',' << all_abs << ',' << peak_decel << ',' << peak_time;
+            for (int i = 0; i < car::wheel_count; ++i)
+            {
+                const auto& wheel = vehicle.get_wheel_state(i);
+                csv << ',' << near_lock[i] << ',' << 1000 * car::tread_loss(wheel.wear)
+                    << ',' << 1000 * car::tread_loss(wheel.peak_wear());
+            }
+            csv << '\n';
+        }
+    }
+
+    // One independent high-speed stop. Unreachable speeds stay unavailable.
+    void braking_curve(const car::car_preset& preset, std::ostream& out) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        record(vehicle, "braking_curve.csv");
+        const auto& aero = vehicle.get_aero_debug();
+        const bool default_stations = preset.aero_center_front_z == 0 && preset.aero_center_rear_z == 0;
+        const float front_z = default_stations ? (vehicle.get_wheel_offset(car::front_left).z + vehicle.get_wheel_offset(car::front_right).z) * 0.5f : preset.aero_center_front_z;
+        const float rear_z = default_stations ? (vehicle.get_wheel_offset(car::rear_left).z + vehicle.get_wheel_offset(car::rear_right).z) * 0.5f : preset.aero_center_rear_z;
+        if (!aero.valid || fabsf((aero.front_aero_pos - aero.rear_aero_pos).magnitude() - fabsf(front_z - rear_z)) > 1e-4f)
+            throw std::runtime_error("Incorrect aerodynamic force spacing");
+        vehicle.set_throttle(1);
+        float speed = 0, t200 = -1;
+        for (int i = 0; i * dt < 40 && speed < 215 / 3.6f; ++i)
+        {
+            const float last = speed;
+            speed = step(vehicle);
+            if (t200 < 0 && last < 200 / 3.6f && speed >= 200 / 3.6f)
+                t200 = (i + (200 / 3.6f - last) / (speed - last)) * dt;
+        }
+        vehicle.set_throttle(0);
+        for (int i = 0; i < int(0.5f / dt + 0.5f); ++i) speed = step(vehicle);
+        vehicle.set_brake(1);
+        float distance = 0;
+        float start[7];
+        for (float& s : start) s = -1;
+        for (int i = 0; i * dt < 20 && speed > 0.1f / 3.6f; ++i)
+        {
+            const float last = speed;
+            speed = step(vehicle);
+            for (int j = 0; j < 7; ++j)
+            {
+                const float target = (80 + j * 20) / 3.6f;
+                if (start[j] < 0 && last >= target && speed < target)
+                    start[j] = distance + dt * (last + target) * 0.5f * (last - target) / (last - speed);
+            }
+            distance += (last + speed) * 0.5f * dt;
+        }
+        out << ',' << t200;
+        for (float s : start) out << ',' << (s >= 0 && speed <= 0.1f / 3.6f ? distance - s : -1.0f);
+    }
+
+    void grade_hold(const car::car_preset& preset) const
+    {
+        std::ofstream csv(traces / "grade_hold.csv");
+        csv.exceptions(std::ios::badbit | std::ios::failbit);
+        csv << "grade_x,grade_z,settle_mm,drift_mm,peak_speed_mm_s,max_load_step_n,locked_frames,sleep_before_release,release_travel_m\n";
+        const PxVec3 gravity = params.scene->getGravity();
+        for (PxVec3 grade : {PxVec3(0, -1, -0.1f), PxVec3(0, -1, 0.1f), PxVec3(0.1f, -1, 0)})
+        {
+            car::Simulation vehicle;
+            initialize(vehicle, preset);
+            vehicle.set_manual_transmission(true);
+            vehicle.set_brake(0.7f);
+            vehicle.shift_to_neutral();
+            // Keep the assembly awake without applying drive torque.
+            vehicle.set_throttle(0.12f);
+            const int second = static_cast<int>(1 / dt + 0.5f);
+            for (int i = 0; i < second; ++i) step(vehicle);
+            auto* body = vehicle.get_body();
+            const auto start = body->getGlobalPose().p;
+            auto settled = start;
+            float peak = 0, load_step = 0;
+            float last_load[car::wheel_count] = {};
+            int locked = 0;
+            params.scene->setGravity(gravity.magnitude() * grade.getNormalized());
+            for (int i = 0; i < 5 * second; ++i)
+            {
+                const float speed = step(vehicle);
+                if (i < 2 * second) settled = body->getGlobalPose().p;
+                else peak = PxMax(peak, speed);
+                for (int j = 0; j < car::wheel_count; ++j)
+                {
+                    const float load = vehicle.get_wheel_state(j).tire_load;
+                    if (i >= 2 * second) load_step = PxMax(load_step, fabsf(load - last_load[j]));
+                    last_load[j] = load;
+                }
+                if (body->isSleeping() || vehicle.get_current_gear() != 1)
+                    throw std::runtime_error("Grade test requires an awake vehicle in neutral");
+                if (body->getRigidDynamicLockFlags() & (PxRigidDynamicLockFlag::eLOCK_LINEAR_X | PxRigidDynamicLockFlag::eLOCK_LINEAR_Z))
+                    ++locked;
+            }
+            const auto end = body->getGlobalPose().p;
+            vehicle.set_throttle(0);
+            for (int i = 0; i < 8 * second && !body->isSleeping(); ++i) step(vehicle);
+            const bool asleep = body->isSleeping();
+            const auto release = body->getGlobalPose().p;
+            vehicle.set_brake(0);
+            for (int i = 0; i < second; ++i) step(vehicle);
+            const float travel = (body->getGlobalPose().p - release).dot(PxVec3(grade.x, 0, grade.z).getNormalized());
+            params.scene->setGravity(gravity);
+            auto horizontal_mm = [](PxVec3 v) { return 1000 * sqrtf(v.x * v.x + v.z * v.z); };
+            if (locked || (grade.z != 0 && !(travel > 0)))
+                throw std::runtime_error("Grade hold locked the chassis or failed to release");
+            csv << grade.x << ',' << grade.z << ',' << horizontal_mm(settled - start) << ','
+                << horizontal_mm(end - settled) << ',' << peak * 1000 << ',' << load_step << ',' << locked << ',' << asleep << ',' << travel << '\n';
+        }
+    }
+
+    // Prescribe relative airflow in body axes for each sample. This tests
+    // aerodynamic coefficients independently of driver and tire response.
+    void wind_sweep(const car::car_preset& preset) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        std::ofstream out(traces / "wind_sweep.csv");
+        out << "speed_ms,yaw_deg,side_n,drag_n,cy,cd,cy_per_deg\n";
+        for (float speed : {20.0f, 40.0f})
+        {
+            for (int angle : {-90, -15, -10, -5, -1, 0, 1, 5, 10, 15, 90})
+            {
+                auto* body = vehicle.get_body();
+                // Isolate steady flow from rotation left by preceding samples.
+                // Avoid waking the body on the first gust.
+                if (!body->isSleeping()) body->setAngularVelocity(PxVec3(0));
+                const auto rotation = body->getGlobalPose().q;
+                const float yaw = angle * PxPi / 180;
+                const PxVec3 flow(speed * sinf(yaw), 0, speed * cosf(yaw));
+                vehicle.wind_velocity = body->getLinearVelocity() - rotation.rotate(flow);
+                step(vehicle);
+                const auto& aero = vehicle.get_aero_debug();
+                const auto resistance = -rotation.rotateInv(aero.drag_force + aero.side_force);
+                const float reference = 0.5f * vehicle.air_density * speed * speed * vehicle.get_spec().frontal_area;
+                if (!(aero.valid && reference > 0 && resistance.isFinite() && resistance.dot(flow) >= 0 &&
+                      (aero.velocity - rotation.rotate(flow)).magnitude() < 0.001f))
+                    throw std::runtime_error("Invalid wind sweep");
+                const float cy = resistance.x / reference;
+                out << speed << ',' << angle << ',' << resistance.x << ',' << resistance.z << ',' << cy
+                    << ',' << resistance.z / reference << ',' << (angle ? cy / angle : 0) << '\n';
+            }
+        }
+        if (!out) throw std::runtime_error("Cannot write wind sweep");
+
+        // Make the flow axial at mid-wheelbase. Opposite lateral velocities
+        // must produce a pure couple, even with an offset chassis mass.
+        const auto& spec = vehicle.get_spec();
+        if (!spec.yaw_aero_enabled || spec.side_area <= 0 || spec.yaw_side_force_coeff <= 0) return;
+        std::ofstream spin(traces / "wind_rotation.csv");
+        spin << "yaw_rad_s,center_y_m,front_n,rear_n,yaw_nm,expected_nm\n";
+        for (float rate : {-1.0f, 1.0f})
+        {
+            auto* body = vehicle.get_body();
+            const auto pose = body->getGlobalPose();
+            const auto right = pose.q.rotate(PxVec3(1, 0, 0));
+            const auto omega = pose.q.rotate(PxVec3(0, rate, 0));
+            const float z = 0.25f * (vehicle.get_wheel_offset(0).z + vehicle.get_wheel_offset(1).z +
+                                     vehicle.get_wheel_offset(2).z + vehicle.get_wheel_offset(3).z);
+            const auto arm = pose.q.rotate(PxVec3(0, 0, z) - body->getCMassLocalPose().p);
+            body->setAngularVelocity(omega);
+            vehicle.wind_velocity = body->getLinearVelocity() + omega.cross(arm) - pose.q.rotate(PxVec3(0, 0, 20));
+            step(vehicle);
+            const auto& aero = vehicle.get_aero_debug();
+            const float radius_sq = PxSqr(vehicle.get_config().length) / 12;
+            const float expected = -0.5f * vehicle.air_density * spec.side_area * spec.yaw_side_force_coeff *
+                                   rate * radius_sq * sqrtf(400 + radius_sq * rate * rate);
+            const float y = pose.transformInv(aero.position).y;
+            spin << rate << ',' << y << ',' << aero.side_load[0].dot(right) << ',' << aero.side_load[1].dot(right)
+                 << ',' << aero.side_yaw_nm << ',' << expected << '\n';
+            if (!(aero.side_force.magnitude() < 0.02f && fabsf(aero.side_yaw_nm - expected) < 0.02f &&
+                  rate * aero.side_yaw_nm < 0))
+                throw std::runtime_error("Incorrect side-force couple under pure yaw");
+        }
+        if (!spin) throw std::runtime_error("Cannot write rotation sweep");
     }
 
     void measure(const car::car_preset& preset, std::ostream& out) const
@@ -79,11 +705,21 @@ struct fixture
         constexpr float hundred = 100.0f / 3.6f;
         float t60 = -1, t100 = -1, d70 = -1, d100 = -1, coast = -1;
         float kw, rpm, torque, torque_rpm;
+        float near_lock[car::wheel_count] = {};
         {
             car::Simulation vehicle;
             initialize(vehicle, preset);
+            check_brush_relaxation(vehicle);
             record(vehicle, "straight.csv");
             vehicle.get_peak_output(kw, rpm, torque, torque_rpm);
+            if (!traces.empty())
+            {
+                tire_sweep(vehicle);
+                reference_tire_sweep();
+                lateral_response(vehicle);
+                reference_lateral_response();
+                longitudinal_response(vehicle);
+            }
             vehicle.set_throttle(1);
             float speed = 0;
             for (int i = 0; i * dt < 40 && speed < 130.0f / 3.6f; ++i)
@@ -118,6 +754,9 @@ struct fixture
                     if (start < 0 && last >= target && speed < target)
                         start = distance + dt * (last + target) * 0.5f * (last - target) / (last - speed);
                 };
+                // Wheel readings are captured at the start of this step.
+                // Count near-lock separately per tire, excluding the final crawl.
+                if (last <= 70 * mph) count_near_lock(vehicle, last, near_lock);
                 crossing(70 * mph, d70);
                 crossing(hundred, d100);
                 distance += (last + speed) * 0.5f * dt;
@@ -136,21 +775,22 @@ struct fixture
             vehicle.get_spec().assists.steering_speed_reduction = 0;
             vehicle.set_throttle(1);
             float speed = 0, best = -1;
-            for (int i = 0; i * dt < 30 && speed < 15; ++i) speed = step(vehicle);
+            for (int i = 0; i * dt < 30 && speed < 11; ++i) speed = step(vehicle);
             const int steps = int(1.0f / dt + 0.5f);
             float steering = 0.1f, pedal = 0.18f;
             constexpr float radius = 45.72f;
-            for (int window = 0; window < 16; ++window)
+            for (int window = 0; window < 23; ++window)
             {
                 const PxVec3 start = vehicle.get_body()->getLinearVelocity();
                 float distance = 0;
                 for (int i = 0; i < steps; ++i)
                 {
-                    const float target = 15 + 0.65f * (window + i * dt);
+                    const float target = 11 + 0.65f * (window + i * dt);
                     const float yaw = vehicle.get_body()->getAngularVelocity().y * sign;
-                    steering = PxClamp(steering + (speed / radius - yaw) * dt * 0.75f, 0.0f, 0.8f);
+                    const float yaw_error = speed / radius - yaw;
+                    steering = PxClamp(steering + yaw_error * dt * 1.5f, 0.0f, 0.8f);
                     pedal = PxClamp(pedal + (target - speed) * dt * 0.14f, 0.0f, 1.0f);
-                    vehicle.set_steering(sign * steering);
+                    vehicle.set_steering(sign * PxClamp(steering + yaw_error * 0.2f, 0.0f, 0.8f));
                     vehicle.set_throttle(PxClamp(pedal + (target - speed) * 0.2f, 0.0f, 1.0f));
                     speed = step(vehicle);
                     distance += speed * dt;
@@ -159,16 +799,1330 @@ struct fixture
                 const float delta = sign * atan2f(start.z * end.x - start.x * end.z, start.x * end.x + start.z * end.z);
                 if (delta > 0 && fabsf(distance / delta - radius) < radius * 0.05f && window > 1)
                     best = PxMax(best, distance * delta / (9.80665f * PxSqr(steps * dt)));
-                if (speed < 10 || steering > 0.65f) break;
+                if (speed < 8 || steering > 0.65f) break;
             }
             out << ',' << best;
         }
-        reversal(preset, out, false);
-        if (!traces.empty()) reversal(preset, out, true);
+        if (traces.empty())
+        {
+            reversal(preset, out, false);
+        }
+        else
+        {
+            std::ofstream recovery(traces / "recovery.csv");
+            recovery << "driver,entry_kmh,heading_deg,settled_s,exit_kmh,tail_slip_deg,tail_yaw_rad_s\n";
+            reversal(preset, out, false, &recovery);
+            reversal(preset, out, true, &recovery);
+            if (!recovery) throw std::runtime_error("Cannot write recovery results");
+            wind_sweep(preset);
+        }
+        handbrake_turn(preset, 0.15f, "handbrake_short.csv", out);
+        handbrake_turn(preset, 0.32f, "handbrake_long.csv", out);
+        handbrake_turn(preset, 0.32f, "handbrake_direct.csv", out, steering_test::direct);
+        handbrake_turn(preset, 0.32f, "handbrake_recovery.csv", out, steering_test::recovery);
+        handbrake_turn(preset, 0.32f, "handbrake_early.csv", out, steering_test::early);
+        out << ',' << rolling_start(preset);
+        staged_start(preset, out);
+        for (float sign : {1.0f, -1.0f}) out << ',' << skidpad(preset, sign);
+        passing_data low, high;
+        out << ',' << passing(preset, 30, low) << ',' << passing(preset, 50, high);
+        for (const auto& run : {low, high})
+            out << ',' << run.gear << ',' << run.rpm << ',' << run.lowest_gear << ',' << run.speed_loss;
+        for (float seconds : near_lock) out << ',' << (d70 >= 0 ? seconds : -1.0f);
+        braking_curve(preset, out);
+        const float second_best = repeated_stops(preset, out);
+        out << ',' << second_best;
+        for (int g = 2; g < car::max_gears; ++g)
+            out << ',' << (g < preset.gear_count ? preset.overall_ratio(g) : 0.0f);
+        if (!traces.empty())
+        {
+            static_ride(preset);
+            parking_steer(preset);
+            grade_hold(preset);
+            individual_stops(preset);
+            launch_sweep(preset);
+            tread_response();
+        }
         out << std::endl;
     }
 
-    void reversal(const car::car_preset& preset, std::ostream& out, bool countersteer) const
+    struct passing_data
+    {
+        int gear = -1, lowest_gear = -1;
+        float rpm = -1, speed_loss = -1;
+    };
+
+    // Stabilize at the test speed under power. Manual cars stay in top gear.
+    // Automatics can kick down when the pedal is pressed.
+    float passing(const car::car_preset& preset, int mph, passing_data& run) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        record(vehicle, mph == 30 ? "passing_30.csv" : "passing_50.csv");
+        const float start = mph * 0.44704f;
+        const float finish = (mph + 20) * 0.44704f;
+        float speed = 0;
+        vehicle.set_throttle(0.55f);
+        // Give the partial-throttle approach the same time budget as the
+        // timed pull. Approach time never contributes to the measurement.
+        for (int i = 0; i * dt < 40 && speed < start - 0.5f; ++i) speed = step(vehicle);
+        if (speed < start - 0.5f) return -1;
+        const int top = preset.gear_count - 1;
+        if (preset.manual_transmission)
+        {
+            vehicle.set_manual_transmission(true);
+            vehicle.set_active_gear(top);
+            vehicle.begin_shift(1);
+        }
+        float trim = 0, settled = 0;
+        for (int i = 0; i * dt < 20 && settled < 0.5f; ++i)
+        {
+            const float error = start - speed;
+            // Set the cruise controller bandwidth in seconds. The same
+            // pedal gain in first and sixth excites the driveline in low gears.
+            const float ratio = preset.overall_ratio(vehicle.get_current_gear());
+            const float accel = preset.engine_peak_torque * ratio * preset.drivetrain_efficiency /
+                (vehicle.get_config().mass * vehicle.get_driven_wheel_radius());
+            constexpr float response = 1.0f;
+            const float gain = 1 / (response * PxMax(accel, 0.1f));
+            trim = PxClamp(trim + gain * error * dt / response, 0.0f, 1.0f);
+            vehicle.set_throttle(PxClamp(trim + 2 * gain * error, 0.0f, 1.0f));
+            speed = step(vehicle);
+            const bool ready = !vehicle.get_is_shifting() && vehicle.get_clutch() >= 0.99f &&
+                (!preset.manual_transmission || vehicle.get_current_gear() == top);
+            settled = ready && fabsf(speed - start) < 0.1f * 0.44704f ? settled + dt : 0;
+        }
+        if (settled < 0.5f) return -1;
+        run.gear = run.lowest_gear = vehicle.get_current_gear() - 1;
+        run.rpm = vehicle.get_current_engine_rpm();
+        run.speed_loss = 0;
+        const float entry = speed;
+        vehicle.set_throttle(1);
+        for (int i = 0; i * dt < 40; ++i)
+        {
+            const float previous = speed;
+            speed = step(vehicle);
+            run.lowest_gear = PxMin(run.lowest_gear, vehicle.get_current_gear() - 1);
+            run.speed_loss = PxMax(run.speed_loss, (entry - speed) * 3.6f);
+            if (preset.manual_transmission && vehicle.get_current_gear() != top) return -1;
+            if (speed >= finish) return (i + (finish - previous) / (speed - previous)) * dt;
+        }
+        return -1;
+    }
+
+    float skidpad(const car::car_preset& preset, float sign) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        vehicle.get_spec().assists.steering_speed_reduction = 0;
+        record(vehicle, sign > 0 ? "lap_right.csv" : "lap_left.csv");
+        vehicle.set_throttle(1);
+        float speed = 0;
+        for (int i = 0; i * dt < 30 && speed < 11; ++i) speed = step(vehicle);
+        const auto* body = vehicle.get_body();
+        constexpr float radius = 45.72f;
+        const auto center = body->getGlobalPose().transform(PxVec3(sign * radius, 0, 0));
+        float steer = 0.15f, pedal = 0.25f, target = 11, best = -1;
+        float last_angle = 0, progress = 0;
+        std::deque<std::pair<float, float>> history;
+        for (int i = 0; i * dt < 55; ++i)
+        {
+            // Position and radial speed must describe the same point. PhysX
+            // reports velocity at the mass center, displaced from the origin.
+            const auto actor = body->getGlobalPose();
+            const auto offset = actor.p - center;
+            const auto velocity = body->getLinearVelocity() - body->getAngularVelocity().cross(actor.q.rotate(body->getCMassLocalPose().p));
+            const float distance = sqrtf(offset.x * offset.x + offset.z * offset.z);
+            const float error = distance - radius;
+            const float outward = (offset.x * velocity.x + offset.z * velocity.z) / PxMax(distance, 1.0f);
+            const float yaw = body->getAngularVelocity().y * sign;
+            const float angle = atan2f(offset.z, -sign * offset.x);
+            const float delta = angle - last_angle;
+            progress += atan2f(sinf(delta), cosf(delta));
+            last_angle = angle;
+
+            // Both axles must straddle the painted line for a whole revolution.
+            // Read the solved positions, not the previous tick's cached hubs.
+            const float time = i * dt;
+            auto inside = [&](int index)
+            {
+                const auto hub = vehicle.get_multibody_state().corners[index].wheel_body;
+                if (!hub) throw std::runtime_error("Missing skidpad wheel");
+                const auto r = hub->getGlobalPose().p - center;
+                return r.x * r.x + r.z * r.z < radius * radius;
+            };
+            if (inside(car::front_left) != (sign < 0) || inside(car::front_right) != (sign > 0) ||
+                inside(car::rear_left) != (sign < 0) || inside(car::rear_right) != (sign > 0))
+                history.clear();
+            else
+            {
+                history.emplace_back(progress, time);
+                const float start = progress - PxTwoPi;
+                while (history.size() > 1 && history[1].first <= start) history.pop_front();
+                if (history.size() > 1 && history[0].first <= start)
+                {
+                    const float fraction = (start - history[0].first) / (history[1].first - history[0].first);
+                    const float lap = time - (history[0].second + fraction * dt);
+                    best = PxMax(best, radius * PxSqr(PxTwoPi / lap) / 9.80665f);
+                }
+            }
+            // Steer back toward the painted circle. Increase pace only
+            // while the car tracks it, lifting when it starts to run wide.
+            const float demand = speed / radius - yaw + 0.09f * outward + 0.05f * error;
+            steer = PxClamp(steer + dt * demand, -0.7f, 0.7f);
+            // Ease the acceleration ramp as the outside tires use the last
+            // quarter of their force budget. No target g enters the controller.
+            const auto& front = vehicle.get_wheel_state(sign > 0 ? car::front_left : car::front_right);
+            const auto& rear = vehicle.get_wheel_state(sign > 0 ? car::rear_left : car::rear_right);
+            const float reserve = PxClamp((1.0f - PxMax(front.friction_use, rear.friction_use)) * 4.0f, 0.0f, 1.0f);
+            const float rate = 0.7f * reserve - 1.5f * fabsf(error) - fabsf(outward);
+            target = PxClamp(target + dt * PxClamp(rate, -1.5f, 0.7f), 9.0f, 27.0f);
+            pedal = PxClamp(pedal + (target - speed) * dt * 0.14f, 0.0f, 1.0f);
+            vehicle.set_throttle(PxClamp(pedal + (target - speed) * 0.2f, 0.0f, 1.0f));
+            vehicle.set_steering(sign * steer);
+            speed = step(vehicle);
+            if (fabsf(error) > 8 || speed < 6) break;
+        }
+        return best;
+    }
+
+    // Repeat the playground inputs at a fixed entry speed. Leave the
+    // preset steering assist on so the traces include controller behavior.
+    enum class steering_test { stick, direct, recovery, early };
+
+    void handbrake_turn(const car::car_preset& preset, float hold, const char* name, std::ostream& out,
+        steering_test steering = steering_test::stick) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        record(vehicle, name);
+        vehicle.set_throttle(1);
+        float speed = 0;
+        for (int i = 0; i * dt < 35 && speed < 80 / 3.6f; ++i) speed = step(vehicle);
+        if (speed < 78 / 3.6f)
+        {
+            out << ",-1,-1,-1,-1,-1,-1";
+            return;
+        }
+        bool backwards = false;
+        // NHTSA's largest 750 ms moving-average handwheel rate.
+        const float wheel_step = 1189.0f * dt / car::Simulation::handwheel_lock_degrees;
+        float requested = 0;
+        auto turn_wheel = [&](float target)
+        {
+            requested += PxClamp(target - requested, -wheel_step, wheel_step);
+            vehicle.set_steering(requested, true);
+        };
+        float peak = 0, opposite = 0, final_slip = 0, final_yaw = 0;
+        for (int i = 0; i * dt < 5; ++i)
+        {
+            const float t = i * dt - 0.6f;
+            vehicle.set_throttle(t < 0 ? 0.21f : t < hold ? 0.0f : 0.17f);
+            vehicle.set_handbrake(t >= 0 && t < hold ? 1.0f : 0.0f);
+            const float stick = t < hold ? 0.62f : t < hold + 0.53f ? -0.5f : 0.0f;
+            // Keep the same turn-in. From the pull onwards send the nominal
+            // rack request through the wheel input path, without yaw feedback.
+            if ((steering == steering_test::recovery && t >= hold) ||
+                (steering == steering_test::early && t >= 0.5f * hold))
+            {
+                // Compare identical wheel feedback starting halfway through
+                // the pull and at release, with the same driver rate limit.
+                const auto* body = vehicle.get_body();
+                const auto q = body->getGlobalPose().q;
+                const auto v = q.rotateInv(body->getLinearVelocity());
+                const float limit = preset.max_steer_angle;
+                const float yaw = q.rotateInv(body->getAngularVelocity()).y;
+                const float angle = PxClamp(atan2f(v.x, v.z) - 0.08f * yaw, -limit, limit);
+                turn_wheel(speed > 1 && !backwards ? vehicle.rack_from_road_angle(angle) : 0.0f);
+            }
+            else if (steering != steering_test::stick && t >= 0)
+            {
+                const float deadzone = PxClamp(preset.steering_deadzone, 0.0f, 0.95f);
+                const float axis = PxMax(fabsf(stick) - deadzone, 0.0f) / (1.0f - deadzone);
+                turn_wheel(copysignf(powf(axis * vehicle.get_steering_speed_limit(), preset.steering_linearity), stick));
+            }
+            else vehicle.set_steering(stick);
+            speed = step(vehicle);
+            const float input = vehicle.get_steering();
+            const float command = copysignf(powf(fabsf(input), preset.steering_linearity), input);
+            if (t < 0)
+            {
+                requested = command;
+                continue;
+            }
+            if (steering != steering_test::stick && !(fabsf(command - requested) < 1e-4f))
+                throw std::runtime_error("Direct handwheel command was filtered or assisted");
+            const auto* body = vehicle.get_body();
+            const auto local = body->getGlobalPose().q.rotateInv(body->getLinearVelocity());
+            // Positive steer produces negative body slip. Keep the return
+            // swing separate. A stationary car has no useful slip angle.
+            const float beta = speed > 1.0f ? atan2f(local.x, local.z) * 180 / PxPi : 0.0f;
+            if (!backwards) peak = PxMax(peak, -beta);
+            // Crossing +/-180 degrees while rolling backwards is not a
+            // second swing. Retain the pre-spin peaks and report the crossing.
+            if (t >= hold && !backwards) opposite = PxMax(opposite, beta);
+            backwards |= speed > 1.0f && local.z <= 0;
+            // A single zero crossing can hide an ongoing oscillation.
+            if (t >= 3.9f)
+            {
+                final_slip = PxMax(final_slip, fabsf(beta));
+                final_yaw = PxMax(final_yaw, fabsf(body->getAngularVelocity().y));
+            }
+        }
+        out << ',' << peak << ',' << opposite << ',' << final_slip << ',' << final_yaw << ',' << speed * 3.6f << ',' << int(backwards);
+    }
+
+    // At full sliding the force must oppose motion and the slip vector
+    // must be normal to the kinetic friction ellipse. Exercise unequal
+    // friction limits even when the loaded preset happens to be isotropic.
+    static void check_engine_map(const car::car_preset& preset)
+    {
+        // Independent monotone Hermite values on a nonuniform map with
+        // a flat shelf and a steep limiter. Includes both end intervals.
+        constexpr float x[] = {1000, 2000, 4000, 4500, 6500, 6800};
+        constexpr float y[] = {100, 180, 240, 240, 195, 0};
+        constexpr float midpoint[] = {146.33865f, 221.48936f, 240, 231.61956f, 122.82636f};
+        for (int i = 0; i < 5; ++i)
+        {
+            const float sample = car::sample_engine_map(x, y, 6, (x[i] + x[i + 1]) / 2);
+            if (!(fabsf(sample - midpoint[i]) < 0.001f))
+                throw std::runtime_error("Torque interpolation changed");
+        }
+        // Warm motored friction, 82 mm stroke, from figure 4 of SAE
+        // 2016-01-2160. Values read approximately from the measured points.
+        car::car_preset bench;
+        bench.engine_displacement_l = 1;
+        bench.engine_idle_rpm = 800;
+        bench.engine_stroke_mm = 82;
+        bench.engine_friction = 0.022f;
+        bench.engine_torque_is_net = true;
+        constexpr float measured_bar[] = {0.75f, 0.85f, 0.92f, 1.00f};
+        for (int i = 0; i < 4; ++i)
+        {
+            const float omega = (1500 + 500 * i) * PxTwoPi / 60;
+            const float bar = car::mechanical_loss(bench, omega) * 4 * PxPi / 100;
+            if (!(fabsf(bar - measured_bar[i]) < 0.03f)) throw std::runtime_error("Warm friction pressure");
+        }
+        const float omega = 3000 * PxTwoPi / 60;
+        const float pump = car::pumping_torque(bench, omega, 100000);
+        if (!(fabsf(pump * 4 * PxPi - 75.0f) < 0.001f && car::pumping_torque(bench, omega, 80000) < pump))
+            throw std::runtime_error("Four-stroke pumping work");
+        // One atmosphere gauge doubles absolute pressure. Perfect cooling
+        // doubles air mass, isentropic compression alone gives 2^(1/gamma).
+        car::car_preset compressor;
+        compressor.compressor_efficiency = 1;
+        if (fabsf(car::charge_density_ratio(compressor, 1.01325f) - 1.6406707f) > 1e-5f)
+            throw std::runtime_error("Adiabatic compressor density");
+        compressor.intercooler_effectiveness = 1;
+        if (car::charge_density_ratio(compressor, 1.01325f) != 2 || car::charge_density_ratio(compressor, 0) != 1)
+            throw std::runtime_error("Intercooler density limits");
+        if (preset.engine_map_count < 2) return;
+        float peak = 1, power = 0;
+        for (int i = 0; i < preset.engine_map_count; ++i)
+        {
+            peak = PxMax(peak, preset.engine_map_torque[i]);
+            power = PxMax(power, preset.engine_map_rpm[i] * preset.engine_map_torque[i]);
+        }
+        const float scale = preset.engine_peak_torque / peak;
+        for (int i = 1; i < preset.engine_map_count; ++i)
+        {
+            const float a = preset.engine_map_torque[i - 1] * scale, b = preset.engine_map_torque[i] * scale;
+            for (int j = 0; j <= 32; ++j)
+            {
+                const float rpm = preset.engine_map_rpm[i - 1] + (preset.engine_map_rpm[i] - preset.engine_map_rpm[i - 1]) * j / 32;
+                const float t = car::engine_torque_curve(preset, rpm);
+                if (!(t >= PxMin(a, b) - 0.001f && t <= PxMax(a, b) + 0.001f && t * rpm <= power * scale * 1.00001f &&
+                    (j != 0 || fabsf(t - a) < 0.001f) && (j != 32 || fabsf(t - b) < 0.001f)))
+                    throw std::runtime_error("Engine curve violates a map point or power limit");
+            }
+        }
+    }
+
+    static void check_contact_geometry()
+    {
+        // Recover the drum test damping from the measured stiffness,
+        // including direction symmetry and the high-speed boundary.
+        auto check_loss = [](float speed, float angle, float stiffness, float expected)
+        {
+            const float damping = stiffness * car::tire_vertical_loss_time(speed / 3.6f, angle * PxPi / 180);
+            if (!(fabsf(damping - expected) < 0.001f))
+                throw std::runtime_error("Tire vertical damping differs from drum calibration");
+        };
+        check_loss(0, 0, 231500, 163);
+        check_loss(30, 0, 207000, 109);
+        check_loss(45, 0, 211200, 53);
+        check_loss(-30, -2, 200300, 147);
+        check_loss(45, 2, 207000, 165);
+        check_loss(100, 10, 207000, 165);
+        // Tilt about the forward axis moves the bottom of the wheel sideways.
+        // Reconstruct the rigid-body point velocity by restoring spin once.
+        for (float bank : {-0.25f, 0.0f, 0.25f})
+        {
+            const PxQuat road(bank, PxVec3(0, 0, 1));
+            const PxVec3 axis = road.rotate(PxVec3(1, 0, 0));
+            const PxVec3 arm = road.rotate(PxVec3(0.04f, -0.3f, 0));
+            const PxVec3 velocity(0, 0, 30);
+            const PxVec3 tilt(0, 0, 2);
+            const PxVec3 carrier = velocity + tilt.cross(arm);
+            for (float spin : {-100.0f, 0.0f, 100.0f})
+            {
+                const PxVec3 angular = axis * spin + tilt;
+                const auto actual = car::tire_carrier_velocity(velocity, angular, axis, arm);
+                const auto patch = actual + (axis * spin).cross(arm);
+                if (!((actual - carrier).magnitude() < 1e-5f &&
+                      (patch - velocity - angular.cross(arm)).magnitude() < 1e-5f))
+                    throw std::runtime_error("Tread velocity lost tilt or double-counted wheel spin");
+            }
+        }
+
+        const PxVec3 center(2, 1, -4);
+        constexpr float radius = 0.33f, compression = 0.016f;
+        for (float bank : {-0.25f, 0.0f, 0.25f})
+        for (float camber : {-0.12f, 0.0f, 0.12f})
+        {
+            const PxQuat road(bank, PxVec3(0, 0, 1));
+            const PxVec3 normal = road.rotate(PxVec3(0, 1, 0));
+            const PxVec3 axis = road.rotate(PxVec3(cosf(camber), sinf(camber), 0));
+            const float height = radius * cosf(camber) - compression;
+            PxVec3 point;
+            const float depth = car::planar_tread_contact(center, axis, normal, radius, height, point);
+            const PxVec3 arm = point - center;
+            if (!(fabsf(depth - compression) < 1e-6f && fabsf(arm.dot(normal) + height) < 1e-6f &&
+                  fabsf(arm.dot(axis)) < 1e-6f && fabsf(arm.cross(normal).dot(axis)) < 1e-6f))
+                throw std::runtime_error("Planar tire reaction outside tread plane or generating axle torque");
+        }
+    }
+
+    static void check_brush_relaxation(car::Simulation& vehicle)
+    {
+        car::brush_tire_params brush;
+        brush.patch_half_length = 0.07f;
+        brush.carcass_length = 0.54f;
+        const auto linear = car::brush_relaxation(brush, 0.61f, 0, 0);
+        const auto lock = car::brush_relaxation(brush, 0.61f, 1, 1);
+        const auto sideways = car::brush_relaxation(brush, 0.61f, 1, 0);
+        const auto diagonal = car::brush_relaxation(brush, 0.61f, 1, 0.5f);
+        if (!(fabsf(linear.longitudinal - 0.61f) < 1e-6f && fabsf(linear.lateral - 0.61f) < 1e-6f &&
+            lock.longitudinal == brush.patch_half_length && sideways.lateral == brush.patch_half_length &&
+            fabsf(lock.lateral - 0.25f) < 1e-6f && fabsf(sideways.longitudinal - lock.lateral) < 1e-6f &&
+            fabsf(diagonal.longitudinal - 0.16f) < 1e-6f && fabsf(diagonal.lateral - 0.16f) < 1e-6f))
+            throw std::runtime_error("Brush tangent or radial response changed");
+
+        // Adding rolling delay does not change the force Jacobian. Only
+        // the load still in adhesion contributes to this extra delay.
+        for (float x : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f})
+        {
+            const auto base = car::brush_relaxation(brush, 0.61f, x, 0.5f);
+            const auto damped = car::brush_relaxation(brush, 0.61f, x, 0.5f, 1, 1, 0.3f);
+            const float sliding = x * x * (3 - 2 * x);
+            if (!(fabsf(damped.lateral - base.lateral - 0.3f * (1 - sliding)) < 1e-6f &&
+                  base.longitudinal == damped.longitudinal && base.xy == damped.xy && base.yx == damped.yx))
+                throw std::runtime_error("Brush response lost adhesion weighting");
+        }
+
+        // In normalized slip space the same perturbation must relax at the
+        // same rate after rotating or reflecting the entire maneuver.
+        for (float angle : {-1.20f, -0.785398f, 0.3f, 0.785398f, 1.20f})
+        for (float scale : {0.5f, 1.0f, 2.0f})
+        for (bool tangent : {false, true})
+        {
+            const float nx = cosf(angle), ny = sinf(angle);
+            const auto lengths = car::brush_relaxation(brush, 0.61f, 1, nx * nx, nx * ny, scale);
+            const float dx = tangent ? -ny : nx;
+            const float dy = (tangent ? nx : ny) / scale;
+            const float distance = tangent ? 0.25f : 0.07f;
+            float x = 0, y = 0;
+            lengths.advance(distance, dx, dy, x, y);
+            const float gain = 1.0f - expf(-1.0f);
+            if (!(fabsf(x - dx * gain) < 1e-5f && fabsf(y - dy * gain) < 1e-5f))
+                throw std::runtime_error("Combined-slip relaxation depends on wheel-axis orientation");
+        }
+
+        // At full lateral saturation the relaxation length is the half
+        // patch. A spinning tire must shed stale lateral slip even with
+        // zero hub speed. One patch length reduces it by a factor of e.
+        for (float tread : {-20.0f, 20.0f})
+        {
+            car::wheel wheel{};
+            wheel.slip_angle = 0.3f;
+            wheel.longitudinal_fraction = 0;
+            vehicle.relax_tire_slip(wheel, copysignf(1, tread), 0, 0, tread,
+                brush.patch_half_length / fabsf(tread), 0, brush, 1);
+            if (!(fabsf(wheel.slip_angle - 0.3f * expf(-1.0f)) < 1e-5f))
+                throw std::runtime_error("Spinning tread retained stale lateral deformation");
+        }
+    }
+
+    static void check_rolling_radius()
+    {
+        // Approximate free-rolling radii in mm digitized from Fig. 6.1.
+        // The shared coefficients include this tire in their fit.
+        constexpr float measured[2][3] = {{312.4f, 310.8f, 310.0f}, {311.5f, 310.1f, 309.5f}};
+        for (int row = 0; row < 2; ++row)
+        {
+            const float stiffness = car::tire_radial_stiffness(213000, row == 0 ? 2.5f : 2.0f, 2.5f, 0.35f);
+            float previous = 0.3173f;
+            for (int j = 0; j < 3; ++j)
+            {
+                const float radius = car::tire_rolling_radius(0.3173f, 1850.0f * (j + 1), 3700, stiffness, 213000);
+                if (!(radius < previous && fabsf(1000 * radius - measured[row][j]) < 0.6f))
+                    throw std::runtime_error("Rolling radius outside the flat-plank measurement band");
+                previous = radius;
+            }
+        }
+        if (car::tire_rolling_radius(0.3f, 0, 3700, 213000, 213000) != 0.3f ||
+            car::tire_rolling_radius(0.3f, 50000, 3700, 12000, 213000) < 0.25f)
+            throw std::runtime_error("Invalid rolling radius at zero load or rim support");
+    }
+
+    static void check_differential()
+    {
+        using car::differential_transfer;
+        for (float dt : {0.01f, 0.005f, 0.0025f})
+        {
+            const float a = dt / 1.5f, b = dt / 2.0f;
+            // At 2 rad/s of slip, 120 Nm of clutch friction plus 60 Nm/(rad/s)
+            // of drag exactly balance opposing 240 Nm external loads.
+            const float left = 52 + 240 * a, right = 50 - 240 * b;
+            const float forward = differential_transfer(left, right, a, b, 0, 0, 120, 60);
+            const float swapped = differential_transfer(right, left, b, a, 0, 0, 120, 60);
+            if (fabsf(forward - 240) > 0.002f || swapped != -forward ||
+                differential_transfer(left, right, a, b, 0, 0, 0, 0) != 0)
+                throw std::runtime_error("Differential steady slip or symmetry failed");
+
+            // A held right wheel absorbs 50 Nm without turning. A stronger
+            // left drive breaks the clutch loose before overcoming the brake.
+            for (float sign : {-1.0f, 1.0f})
+            {
+                const float held = differential_transfer(sign * 50 * a, 0, a, b, 0, 200, 120, 60);
+                const float sliding = differential_transfer(sign * 300 * a, 0, a, b, 0, 200, 120, 0);
+                if (fabsf(held - sign * 50) > 0.002f || fabsf(sliding - sign * 120) > 0.002f ||
+                    differential_transfer(sign * a, 0, a, b, 2, 2, 120, 60) != 0)
+                    throw std::runtime_error("Differential and caliper hold disagree");
+            }
+            const float stick = differential_transfer(1, 0, a, b, 0, 0, 500, 0);
+            const float drag = differential_transfer(1, 0, a, b, 0, 0, 0, 60);
+            if (fabsf(1 - stick * (a + b)) > 1e-5f || fabsf(drag - 60 * (1 - drag * (a + b))) > 1e-4f)
+                throw std::runtime_error("Differential locking or viscous response failed");
+        }
+    }
+
+    static void check_shaft()
+    {
+        // 100 Nms rotating about +Z at 0.5 rad/s yaw needs 50 Nm
+        // about +X. The opposite torque on the mounts does no yaw work.
+        const PxVec3 spin(0, 0, 1), yaw(0, 0.5f, 0);
+        const PxVec3 reaction = car::rotor_reaction(spin, yaw, 12, 100);
+        if ((reaction - PxVec3(-50, 0, -12)).magnitude() > 1e-5f ||
+            car::rotor_reaction(spin, spin, 0, 100).magnitude() > 1e-5f)
+            throw std::runtime_error("Incorrect engine mount reaction");
+        // 4 kN on 1000 kg, radius 0.30 m. 1260 Nm at the wheels, plus
+        // 36 Nm to accelerate the crank and input shaft through 10:1.
+        if (fabsf(car::traction_crank_torque(1200, 4.5f, 4 / 0.3f, 0.27f, 10, 0.9f) - 176) > 0.001f)
+            throw std::runtime_error("Incorrect locked driveline traction budget");
+        constexpr float ie = 0.2f, ig = 0.05f, dt = 0.0005f, efficiency = 0.9f;
+        // Signed work across the cone and gear mesh, including reverse.
+        // The shaft solver holds the wheel boundary speed for one substep.
+        for (float ratio : {-8.0f, 8.0f})
+        for (float input : {200.0f, 400.0f, 600.0f})
+        for (float capacity : {25.0f, 200.0f})
+        {
+            const float wheel = 400 / ratio;
+            const auto sync = car::solve_synchronizer(input, wheel, ig, ratio, efficiency, capacity, 0.1f, 0.01f, 0);
+            const float change = sync.input_speed - input;
+            const float work = 0.5f * ig * change * (sync.input_speed + input) + sync.axle_torque * wheel * 0.01f;
+            if (fabsf(work + sync.loss) > 0.001f || sync.loss < 0 || fabsf(ig * change) > capacity * 0.01f ||
+                sync.axle_torque * wheel * (input - 400) < 0 || fabsf(change - PxClamp((400 - input) * 0.1f,
+                    -capacity * 0.01f / ig, capacity * 0.01f / ig)) > 0.001f)
+                throw std::runtime_error("Synchronizer violates torque limit or energy balance");
+        }
+        // An unloaded differential must reach common speed without
+        // reversing slip, even when reflected wheel inertia is very small.
+        for (float ratio : {-14.0f, 14.0f})
+        for (float wheel : {-1.0f, 0.0f, 1.0f})
+        {
+            constexpr float frame = 0.01f, input = 5, inverse = 0.5f;
+            const auto sync = car::solve_synchronizer(input, wheel, ig, ratio, efficiency, 100, 0, frame, inverse);
+            const float end = wheel + frame * sync.axle_torque * inverse;
+            const float work = 0.5f * ig * (PxSqr(sync.input_speed) - PxSqr(input)) +
+                0.5f * (end * end - wheel * wheel) / inverse;
+            if (fabsf(end * ratio - sync.input_speed) > 0.0001f || sync.loss < 0 || fabsf(work + sync.loss) > 0.0001f)
+                throw std::runtime_error("Free wheel synchronization overshoot or energy error");
+        }
+        // Powered downshift with the output disconnected. A 100 Nm
+        // input accelerates both rotors without borrowing wheel torque.
+        const auto free = car::solve_shaft(200, 200 + 100 * dt / ie, 200, 70, 0, ie, ig, 10, efficiency, 0, 0, 500, dt);
+        if (!(free.torque == 0 && free.gearbox_loss == 0 && free.clutch_heat == 0 &&
+            free.engine_speed == free.input_speed && fabsf(free.engine_speed - (200 + 100 * dt / (ie + ig))) < 0.0001f))
+            throw std::runtime_error("Disconnected downshift violates rotor momentum");
+        for (float ratio : {-10.0f, 5.0f})
+        for (float load : {-1.0f, 1.0f})
+        {
+            const float wheel = 200 / ratio;
+            const float twist = load * ratio * 0.01f;
+            const auto locked = car::solve_shaft(200, 200, 200, wheel, twist, ie, ig, ratio, efficiency, 10000, 50, 500, dt);
+            const float reaction = locked.torque / ratio * (load > 0 ? 1 / efficiency : efficiency);
+            const float residual = (ie + ig) * (locked.engine_speed - 200) + dt * reaction;
+            if (!(locked.engine_speed == locked.input_speed && locked.clutch_heat == 0 &&
+                locked.gearbox_loss > 0 && fabsf(residual) < 1e-5f && load * reaction > 0))
+                throw std::runtime_error("Loaded clutch lock or gearbox momentum failed");
+
+            const float initial = 200 + load * 50;
+            const auto slip = car::solve_shaft(initial, initial, 200, wheel, 0, ie, ig, ratio, efficiency, 10000, 50, 20, dt);
+            const float impulse = ie * (initial - slip.engine_speed);
+            if (!(fabsf(impulse - load * 20 * dt) < 1e-5f && slip.clutch_heat > 0 && slip.gearbox_loss >= 0))
+                throw std::runtime_error("Sliding clutch must respect torque capacity and dissipate work");
+            const auto open = car::solve_shaft(initial, initial, 200, wheel, twist, ie, ig, ratio, efficiency, 10000, 50, 0, dt);
+            if (!(open.engine_speed == initial && open.clutch_heat == 0 && open.input_speed != 200))
+                throw std::runtime_error("Open clutch coupled the engine or lost shaft preload");
+        }
+    }
+
+    // Sensors 22 (2022), 6380, section 2.2 and Figs. 14-15. Approximate
+    // mean of tread sensors 3-7 and measured lateral force coefficient.
+    // Impose the measured work so tire-force errors cannot hide heat errors.
+    void tread_response() const
+    {
+        struct sample { float seconds, mu, mean_c; };
+        constexpr sample data[] = {
+            {0, 0.72f, 49.2f}, {10, 0.88f, 57.8f}, {30, 0.99f, 65.2f}, {50, 1.05f, 72.4f},
+            {100, 1.06f, 82.2f}, {150, 1.05f, 86.6f}, {180, 1.04f, 87.4f}
+        };
+        constexpr float radius = 0.1905f + 0.205f * 0.65f;
+        constexpr float width = 0.205f, speed = 60 / 3.6f, load = 4000;
+        constexpr float step = 0.005f, ambient = 20, rolling = 0.013f;
+        constexpr float shares[] = {1 / 3.0f, 1 / 3.0f, 1 / 3.0f};
+        const float slip_speed = speed * sinf(8 * PxPi / 180);
+        const float omega = speed * cosf(8 * PxPi / 180) / radius;
+        const float area = width * 0.0029f * powf(load, 0.49f);
+        car::car_preset reference{};
+        reference.tire_min_temp = 0;
+        reference.tire_max_temp = 350;
+        const float capacity = car::tread_heat_capacity(reference, radius, width);
+        car::tire_thermal tire;
+        tire.reset_temperature(40);
+        for (float& t : tire.belt) t = 45;
+        for (float& t : tire.surface) t = data[0].mean_c;
+
+        std::ofstream csv(traces / "tread_response.csv");
+        csv.exceptions(std::ios::badbit | std::ios::failbit);
+        csv << "seconds,measured_mu,measured_mean_c,simulated_mean_c,bulk_c,core_c\n";
+        int tick = 0;
+        sample previous = data[0];
+        for (const sample& point : data)
+        {
+            const int end = static_cast<int>(point.seconds / step + 0.5f);
+            const int start = tick;
+            for (; tick < end; ++tick)
+            {
+                const float mu = previous.mu + (point.mu - previous.mu) * (tick - start + 0.5f) / (end - start);
+                const float rotation = (tick + 0.5f) * step * omega;
+                const car::tire_thermal::footprint patch(rotation);
+                float watts[car::tire_thermal::sectors] = {};
+                watts[patch.first] = load * mu * slip_speed * (1 - patch.fraction);
+                watts[patch.second] = load * mu * slip_speed * patch.fraction;
+                car::integrate_tire_thermal(tire, reference, capacity, shares, rotation, watts,
+                    rolling * load * speed, speed, step, ambient, ambient, area);
+            }
+            csv << point.seconds << ',' << point.mu << ',' << point.mean_c << ',' << tire.avg_surface()
+                << ',' << tire.belt[0] << ',' << tire.core << '\n';
+            previous = point;
+        }
+    }
+
+    static void check_brake_heat(const car::car_preset& preset)
+    {
+        auto disc = preset;
+        disc.brake_cooling_base = 8;
+        disc.brake_cooling_airflow = 1;
+        disc.brake_thermal_mass = 5;
+        disc.brake_specific_heat = 500;
+        disc.brake_emissivity = 0;
+        auto cool = [&](float t, float speed, float radius)
+        {
+            return car::brake_temperature_after_cooling(disc, radius, t, 20, speed, 1);
+        };
+        const float linear = cool(600, 0, 0.15f);
+        if (fabsf(linear - (20 + 580 * expf(-8.0f / 2500))) > 0.001f || cool(20, 10, 0.15f) != 20 ||
+            cool(0, 10, 0.15f) <= 0 || cool(600, 10, 0.15f) >= linear)
+            throw std::runtime_error("Brake cooling boundary or heat capacity mismatch");
+        disc.brake_emissivity = 0.55f;
+        const float hot = cool(600, 0, 0.15f);
+        if (!(hot < linear && cool(600, 0, 0.2f) < hot && hot > 20))
+            throw std::runtime_error("Brake radiation must scale with disc area");
+    }
+
+    static void check_tread_wear(const car::car_preset& preset)
+    {
+        auto spec = preset;
+        spec.load_reference = 4000;
+        spec.tire_wear_rate = 0.001f;
+        spec.tire_wear_heat_mult = 0;
+        constexpr int n = car::tire_thermal::sectors;
+        const float shares[] = {0.2f, 0.3f, 0.5f};
+        float uniform[n], locked[n] = {40000};
+        for (float& power : uniform) power = locked[0] / n;
+        car::wheel a{}, b{};
+        for (float spin : {-1.2f, 1.2f})
+        {
+            const PxQuat pose(spin, PxVec3(1, 0, 0));
+            a.grounded = true;
+            a.contact_normal = PxQuat(0.2f, PxVec3(1, 0, 0)).rotate(PxVec3(0, 1, 0));
+            if (fabsf(a.contact_phase(pose, PxVec3(0, -1, 0)) - (spin - 0.2f)) > 1e-6f)
+                throw std::runtime_error("Tread phase diverged from wheel orientation");
+        }
+        // 4 kJ at 4 kN is one metre of equivalent slip. Redistributing
+        // the work changes the local depth but preserves total loss.
+        car::integrate_tread_wear(a, spec, shares, uniform, 0.1f);
+        for (int i = 0; i < 10; ++i) car::integrate_tread_wear(b, spec, shares, locked, 0.01f);
+        if (!(fabsf(a.wear - 0.001f) < 1e-7f && fabsf(b.wear - a.wear) < 1e-7f &&
+            fabsf(b.wear_at(-PxTwoPi) - a.wear * n) < 1e-7f && b.wear_at(PxPi) == 0 &&
+            fabsf(b.wear_at(PxPi / n) - b.wear_at(-PxPi / n)) < 1e-7f))
+            throw std::runtime_error("Tread wear distribution, work or phase mismatch");
+        b.clear_wear();
+        if (b.wear != 0 || b.peak_wear() != 0) throw std::runtime_error("Tire replacement retained a flat spot");
+
+        // Remove 1 mm at the top and bottom. At the road the remaining
+        // crown compresses only the other 9 mm. The bead must stay fixed.
+        using cage = car::tire_cage;
+        cage mesh;
+        mesh.initialize(0.30f, 0.20f);
+        float loss[cage::sectors] = {0.001f};
+        loss[cage::sectors / 2] = 0.001f;
+        mesh.solve(cage::V(0, 1, 0), 0.29f, true, 2.2f, 200000, loss);
+        if (!(fabsf(mesh.displacement[cage::index(cage::bands - 1, 1, 0)].y + 0.001f) < 1e-6f &&
+            fabsf(mesh.displacement[cage::index(cage::bands - 1, 1, cage::sectors / 2)].y - 0.01f) < 1e-6f &&
+            mesh.displacement[cage::index(0, 1, 0)].y == 0))
+            throw std::runtime_error("Worn tire shape or road projection mismatch");
+    }
+
+    static void check_tread_heat(const car::car_preset& preset)
+    {
+        car::tire_thermal tire;
+        const float initial = tire.core;
+        const float shares[] = {0.2f, 0.3f, 0.5f};
+        const float watts[car::tire_thermal::sectors] = {10000};
+        // No initial temperature gradients. 30 J reaches the skin, 28 J the deeper rubber and 20 J the core.
+        car::car_preset reference{};
+        const float sample = car::tread_heat_capacity(reference, 1.0f / PxPi, 0.29f);
+        if (!(fabsf(sample / (2.54f * 1600) - 1) < 0.01f &&
+              fabsf(car::tread_heat_capacity(reference, 1.0f / PxPi, 0.145f) - sample / 2) < 0.01f))
+            throw std::runtime_error("Tread thermal mass inconsistent with geometry");
+        reference.tire_surface_heat_capacity = 2350;
+        if (car::tread_heat_capacity(reference, 0.3f, 0.18f) != 2350)
+            throw std::runtime_error("Authored tread capacity ignored");
+        const float capacity = car::tread_heat_capacity(preset, preset.front_wheel_radius, preset.front_wheel_width);
+        car::integrate_tire_thermal(tire, preset, capacity, shares, 0, watts, 2000, 0, 0.01f, initial, initial);
+        float energy = 0;
+        for (int z = 0; z < 3; ++z)
+            energy += (0.1f * (tire.surface[z] - initial) + 0.9f * (tire.belt[z] - initial)) * capacity / 3;
+        if (!(fabsf(energy - 58) < 0.5f && fabsf((tire.core - initial) * preset.tire_core_heat_capacity - 20) < 0.5f))
+            throw std::runtime_error("Tire heat input not conserved");
+    }
+
+    // Integrate the contact shear strip by strip, without using either
+    // analytic centroid. Include anisotropy, braking and full sliding.
+    static void check_patch_width()
+    {
+        // Mathews Vayalat, Virginia Tech, static P205/60 R15 footprint
+        // tables 5.1, 5.3 and 5.5. The same tire supplies the fit.
+        car::car_preset tire;
+        constexpr float loads[] = {3400, 4000, 4800};
+        constexpr float measured[][3] = {{140, 150, 153}, {137, 148, 151}, {135, 144, 151}};
+        for (int i = 0; i < 3; ++i)
+        {
+            const float pressure = (30 + i * 5) * 0.06894757f;
+            for (int j = 0; j < 3; ++j)
+            {
+                const float mm = 1000 * car::tire_patch_width(tire, 0.205f, loads[j], pressure);
+                if (!(fabsf(mm - measured[i][j]) < 4.0f))
+                    throw std::runtime_error("Tire footprint width outside static fit tolerance");
+            }
+        }
+        for (float share : {0.0f, tire.tire_belt_compliance_share, 1.0f})
+        {
+            for (float width : {0.3f, 1.0f, 1.3f})
+            {
+                const float stiffness = car::lateral_width_factor(width, share);
+                if (!(fabsf(stiffness * ((1 - share) / width + share) - 1) < 1e-6f))
+                    throw std::runtime_error("Belt and tread deflections do not sum to total shear");
+            }
+        }
+        tire.tire_tread_width_ratio = 0.65f;
+        if (car::tire_patch_width(tire, 0.2f, 0, 2) != 0 ||
+            fabsf(car::tire_patch_width(tire, 0.2f, 10000, 2) - 0.13f) > 1e-6f)
+            throw std::runtime_error("Tire contact width exceeds the available tread");
+    }
+
+    static void check_column(const car::car_preset& preset)
+    {
+        // Invert the spring stack independently. For a known applied
+        // torque the bar deflection clips, but the shafts keep winding.
+        for (float radius : {0.006f, 0.010f, 0.016f})
+        {
+            car::steering_column column;
+            column.configure(preset, radius);
+            const float stop = preset.steering_bar_stop * preset.steering_bar_stiffness;
+            for (float torque : {-stop - 10, -stop, -stop * 0.5f, 0.0f, stop * 0.5f, stop, stop + 10})
+            {
+                const float shaft = torque / preset.steering_shaft_stiffness;
+                const float bar = PxClamp(torque / preset.steering_bar_stiffness, -preset.steering_bar_stop, preset.steering_bar_stop);
+                const float travel = (shaft + bar) * radius;
+                const auto limits = column.limits(0);
+                const float beyond = travel - PxClamp(travel, limits.lower, limits.upper);
+                const float force = column.stiffness * travel + limits.stiffness * beyond;
+                if (!(fabsf(force * radius - torque) < 1e-3f * PxMax(1.0f, fabsf(torque))))
+                    throw std::runtime_error("Incorrect steering column rate or stop");
+            }
+        }
+    }
+
+    static void check_turn_moment()
+    {
+        // Square contact with equal bristle stiffness, C=60 kN/rad,
+        // gives 3000 Nm/rad. Equivalent radius 0.05 m at 4000 N.
+        const auto step_turn = [](float m, float rate, float speed, float use = 0.0f)
+        {
+            return car::tire_turn_moment(m, rate, speed, 0.01f, 0.15f, 0.15f, 60000, 60000, 4000, use);
+        };
+        const float projection = car::camber_spin_projection(-0.05f, 0.43f);
+        const float effective = 0.2f + projection * 60.0f;
+        const float turn = step_turn(0, effective, 18).moment;
+        if (!(fabsf(effective + 1.51f) < 1e-5f && turn > 0 &&
+              car::camber_spin_projection(0.05f, 0.43f) == -projection &&
+              car::camber_spin_projection(0.05f, 1.0f) == 0 &&
+              fabsf(turn * effective - (turn * 0.2f + turn * projection * 60.0f)) < 1e-4f))
+            throw std::runtime_error("Incorrect camber spin coupling");
+        const auto wind = step_turn(0, 1, 0);
+        const auto hold = step_turn(wind.moment, 0, 0);
+        const auto unwind = step_turn(hold.moment, -1, 0);
+        const auto slide = step_turn(0, 10, 0);
+        const auto rolling = step_turn(wind.moment, 0, 5);
+        if (!(fabsf(wind.moment + 30) < 1e-4f && hold.moment == wind.moment &&
+              wind.sliding_power == 0 && hold.sliding_power == 0 && fabsf(unwind.moment) < 1e-4f &&
+              fabsf(slide.moment + 200) < 1e-4f && fabsf(slide.sliding_power - 2000.0f / 3) < 0.01f &&
+              fabsf(step_turn(0, -10, 0, 0.8f).moment - 120) < 1e-4f && step_turn(0, 10, 0, 1).moment == 0 &&
+              fabsf(rolling.moment + 15) < 1e-4f && rolling.moment == step_turn(wind.moment, 0, -5).moment))
+            throw std::runtime_error("Tread twist, friction sharing or scrub work invalid");
+    }
+
+    static void check_brush_moment(const car::car_preset& preset)
+    {
+        auto p = preset;
+        car::brush_tire_params brush;
+        brush.patch_half_length = 0.075f;
+        brush.stiffness_long = 90000;
+        brush.stiffness_lat = 60000;
+        constexpr float fx = 4400, fy = 4000;
+        for (float shift : {-0.004f, 0.0f, 0.004f})
+        for (float mu : {0.7f, 1.0f})
+        for (float ratio : {-0.09f, 0.0f, 0.04f})
+        for (float angle : {-0.24f, -0.05f, 0.015f, 0.11f})
+        {
+            p.tire_slide_friction_ratio = mu;
+            float saturation = 0;
+            const auto force = car::evaluate_brush_model(p, brush, ratio, angle, 0, 4000, fx, fy, 1, saturation, 1, 0, 0, shift);
+            const double longitudinal = ratio < 0 ? ratio / (1.0 + ratio) : ratio;
+            const double lateral = tan(angle) * (ratio < 0 ? 1.0 / (1.0 + ratio) : 1.0 - ratio);
+            const double slip = hypot(longitudinal * brush.stiffness_long / fx, lateral * brush.stiffness_lat / fy) / 3;
+            const double y = fabs(tan(angle)) * brush.stiffness_lat / (3 * fy);
+            const double demand = 1 - pow(std::max(0.0, 1 - y), 3);
+            const double ratio_x = longitudinal * brush.stiffness_long / (3 * fx * slip);
+            const double sliding_x = fx * (1 - p.tire_cross_scrub_loss * demand * ratio_x * ratio_x);
+            const double direction = lateral * fy / hypot(longitudinal * sliding_x, lateral * fy);
+            constexpr int strips = 4096;
+            const double tilt = 5.0 * shift / brush.patch_half_length;
+            double sliding = 0, tilted_load = 0, weighted_speed = 0;
+            for (int i = 0; i < strips; ++i)
+            {
+                const double t = (i + 0.5) / strips;
+                if (t >= slip) break;
+                const double weight = 6 * t * (1 - t);
+                sliding += weight;
+                tilted_load += weight * (1 + tilt * (2 * t - 1));
+                weighted_speed += weight * (slip + 1 - 2 * t);
+            }
+            const double speed = weighted_speed / sliding;
+            const double kinetic = mu + (1 - mu) / (1 + 0.25 * speed * speed);
+            double moment = 0;
+            for (int i = 0; i < strips; ++i)
+            {
+                const double t = (i + 0.5) / strips;
+                const double shear = t < slip ? -fy * direction * kinetic * 6 * t * (1 - t) * (1 + tilt * (2 * t - 1)) * sliding / tilted_load
+                    : -brush.stiffness_lat * lateral * 2 * (1 - t);
+                moment -= shear * (1 - 2 * t) * brush.patch_half_length / strips;
+            }
+            if (!(fabs(moment - force.aligning_moment) < 0.025))
+                throw std::runtime_error("Brush torque disagrees with integrated contact shear");
+        }
+    }
+
+    static void check_sliding_direction(const car::car_preset& preset)
+    {
+        car::brush_tire_params brush;
+        brush.stiffness_long = brush.stiffness_lat = 100000;
+        auto isotropic = preset;
+        isotropic.tire_cross_scrub_loss = 0;
+        // With equal stiffness and friction, rotating the practical slip
+        // vector must rotate the force without changing its magnitude.
+        auto magnitude = [&](float x, float y)
+        {
+            float saturation = 0;
+            const auto force = car::evaluate_brush_model(isotropic, brush, x, atanf(y / (1 - x)), 0, 4000,
+                4000, 4000, 1, saturation);
+            return sqrtf(PxSqr(force.longitudinal) + PxSqr(force.lateral));
+        };
+        for (float slip : {0.03f, 0.09f, 0.15f, 0.4f})
+        {
+            const float axial = magnitude(slip, 0);
+            const float diagonal = magnitude(0.6f * slip, 0.8f * slip);
+            if (!(fabsf(axial - diagonal) <= 1e-5f * axial))
+                throw std::runtime_error("Isotropic brush force depends on slip direction");
+        }
+        // A powered wheel crossing zero road speed or rotating against
+        // travel must retain the direction of the actual slip velocity.
+        for (float vx : {-3.0f, 0.0f, 0.25f})
+        {
+            constexpr float tread = 8, vy = 0.1f;
+            float x, y;
+            car::brush_slide_velocity(vx, vy, tread, tread, PxMin((tread - vx) / tread, 1.0f),
+                atan2f(vy, PxMax(fabsf(vx), car::slip_angle_speed_floor)), 1, x, y);
+            if (!(fabsf(x - (tread - vx)) < 1e-5f && fabsf(y - vy) < 1e-5f))
+                throw std::runtime_error("Lost sliding direction near wheel reversal");
+        }
+        constexpr float mx = 4000, my = 3000;
+        auto tire = preset;
+        for (float loss : {0.0f, preset.tire_cross_scrub_loss, 0.95f})
+        for (float x : {-1.0f, 0.0f, 1.0f})
+        for (float y : {-1.0f, 0.0f, 1.0f})
+        {
+            if (x == 0 && y == 0) continue;
+            float saturation = 0;
+            tire.tire_cross_scrub_loss = loss;
+            const auto force = car::evaluate_brush_model(tire, brush, 0.5f * x, 0.5f * y, 0, 4000, mx, my, 1,
+                saturation, 1, x, y);
+            const float fx = force.longitudinal, fy = force.lateral;
+            if (x == 0 || y == 0)
+            {
+                const auto pure = car::evaluate_brush_model(isotropic, brush, 0.5f * x, 0.5f * y, 0, 4000, mx, my, 1,
+                    saturation, 1, x, y);
+                if (pure.longitudinal != fx || pure.lateral != fy || pure.aligning_moment != force.aligning_moment)
+                    throw std::runtime_error("Combined scrub changed a pure-slip force or moment");
+            }
+            // At this slip the pure transverse brush is saturated when
+            // y is nonzero. Compute the longitudinal share independently.
+            const float ux = 0.5f * x / mx;
+            const float uy = tanf(0.5f * y) * (x > 0 ? 0.5f : 1.0f) / my;
+            const float share = ux * ux / (ux * ux + uy * uy);
+            const float limit = mx * (y == 0 ? 1.0f : 1.0f - loss * share);
+            const float normal_error = fx * y / (limit * limit) + fy * x / (my * my);
+            if (!(saturation >= 1 && fx * x - fy * y > 0 && PxSqr(fx / limit) + PxSqr(fy / my) <= 1.00001f &&
+                  fabsf(normal_error) * mx < 1e-5f))
+                throw std::runtime_error("Sliding tire force violates friction ellipse");
+        }
+    }
+
+    // Distance to 1-exp(-1) of the steady longitudinal force after a
+    // slip step. Compare with the reduced-play fit in TU/e Fig. 7.6.
+    void longitudinal_response(car::Simulation& vehicle) const
+    {
+        std::ofstream csv(traces / "longitudinal_response.csv");
+        csv.exceptions(std::ios::badbit | std::ios::failbit);
+        csv << "road_slip,reference_fit_m,reference_tire_sim_m,front_tire_sim_m\n";
+        const auto& p = vehicle.get_spec();
+        constexpr float load = 3700, vx = 10.0f, step = 0.00005f;
+        // Nominal Toyo geometry and small-slip slope from Table I.1.
+        auto reference = p;
+        reference.tire_vertical_stiffness = 213000;
+        reference.tire_pressure_optimal = 2.5f;
+        reference.load_reference = load;
+        reference.tire_slide_friction_ratio = 1;
+        constexpr float radius = 0.3173f, width = 0.195f;
+        reference.tread_stiffness_long = 27.5806f * 213000 / (2 * radius * width);
+        const auto ref = car::evaluate_brush_params(reference, radius, width, load, 1);
+        const auto front = car::evaluate_brush_params(p, p.front_wheel_radius, p.front_wheel_width, load, 1);
+        constexpr float steps[] = {-0.10f, -0.05f, -0.02f, -0.01f, 0.01f, 0.02f, 0.05f, 0.10f};
+        constexpr float fitted[] = {0.13f, 0.26f, 0.50f, 0.78f, 0.90f, 0.62f, 0.32f, 0.15f};
+        for (int i = 0; i < 8; ++i)
+        {
+            const float slip = steps[i] / (1 + PxMax(steps[i], 0.0f));
+            auto response = [&](const car::car_preset& tire, const car::brush_tire_params& brush, float peak)
+            {
+                float saturation = 0;
+                car::wheel w{};
+                auto force = [&](float ratio)
+                {
+                    return car::evaluate_brush_model(tire, brush, ratio, 0, 0, load, peak, peak, 1, saturation);
+                };
+                const float target = fabsf(force(slip).longitudinal) * (1 - expf(-1.0f));
+                saturation = 0;
+                for (int j = 1; j <= 20000; ++j)
+                {
+                    vehicle.relax_tire_slip(w, slip, 0, vx, vx * (1 + steps[i]), step, vx, brush, saturation);
+                    const auto result = force(w.slip_ratio);
+                    w.longitudinal_fraction = result.longitudinal_fraction;
+                    if (fabsf(result.longitudinal) >= target) return j * step * vx;
+                }
+                return -1.0f;
+            };
+            csv << steps[i] << ',' << fitted[i] << ',' << response(reference, ref, 1.0157f * load) << ',';
+            if (p.tire_model_type == static_cast<int>(car::tire_model::brush))
+                csv << response(p, front, p.tire_friction * vehicle.load_sensitive_grip(load) * fabsf(p.long_D));
+            csv << '\n';
+        }
+    }
+
+    // Isolate the laboratory comparison from the selected car. Only tire
+    // functions are called here, so no actors or scene are needed.
+    void reference_lateral_response() const
+    {
+        car::Simulation bench;
+        auto& p = bench.get_spec();
+        p.tire_model_type = static_cast<int>(car::tire_model::brush);
+        p.front_wheel_radius = 0.381f * 0.5f + 0.205f * 0.65f;
+        p.front_wheel_width = 0.205f;
+        p.tire_pressure_optimal = 2.3f;
+        p.tire_optimal_temp = 60;
+        p.load_reference = 4000;
+        p.tire_relaxation_length = -0.14f + 0.00019f * p.load_reference - 1.6e-8f * PxSqr(p.load_reference);
+        // Unreported construction properties are estimates. A 54 kN/rad
+        // initial slope allows for softening over the 2 degree excitation.
+        p.tire_vertical_stiffness = 200000;
+        p.tread_stiffness_lat = 54000 * p.tire_vertical_stiffness /
+            (2 * p.front_wheel_radius * p.front_wheel_width * p.load_reference);
+        p.tire_friction = p.lat_D = p.long_D = 1;
+        p.load_sensitivity = 0.9f;
+        p.tire_slide_friction_ratio = 0.85f;
+        lateral_response(bench, "reference_lateral_response.csv");
+    }
+
+    // Reproduce the excitation grid in Sensors 22 (2022), 6380, eq. 6.
+    // Infer first-order equivalent length from the fundamental of lateral force.
+    void lateral_response(car::Simulation& vehicle, const char* name = "lateral_response.csv") const
+    {
+        const auto& p = vehicle.get_spec();
+        const bool use_brush = p.tire_model_type == static_cast<int>(car::tire_model::brush);
+        std::ofstream csv(traces / name);
+        csv.exceptions(std::ios::badbit | std::ios::failbit);
+        csv << "load_n,speed_kmh,phase_lag_deg,length_m,reference_fit_m,stiffness_n_rad,reference_stiffness_n_rad\n";
+        constexpr int samples = 1000;
+        constexpr float omega = 2.0f * PxPi;
+        for (float load : {2000.f, 3000.f, 4000.f, 5000.f, 6000.f})
+        for (int kmh : {30, 40, 50, 60, 70})
+        {
+            const float vx = kmh / 3.6f;
+            const auto condition = vehicle.get_tire_condition_modifiers(60, 60, 0, load, 2.3f);
+            const auto brush = use_brush ? car::evaluate_brush_params(p, p.front_wheel_radius, p.front_wheel_width,
+                load, condition.stiffness, 2.3f) : car::brush_tire_params{};
+            const float grip = p.tire_friction * vehicle.load_sensitive_grip(load) * condition.peak_grip;
+            const float mx = grip * fabsf(p.long_D), my = grip * fabsf(p.lat_D) * vehicle.get_camber_grip_factor(0);
+            car::wheel w{};
+            w.condition_relaxation = condition.relaxation;
+            float saturation = 0;
+            double in_phase = 0, quadrature = 0;
+            for (int i = 0; i < 4 * samples; ++i)
+            {
+                // Midpoint input over the step, force sampled at its end.
+                const float angle = 2 * PxPi / 180 * sinf(omega * (i + 0.5f) / samples);
+                vehicle.relax_tire_slip(w, 0, angle, vx / cosf(angle), vx, 1.0f / samples,
+                    vx, brush, saturation);
+                const auto force = use_brush
+                    ? car::evaluate_brush_model(p, brush, 0, w.slip_angle, 0, load, mx, my, 1, saturation)
+                    : car::evaluate_magic_formula(p, 0, w.slip_angle, 0, load, mx, my, condition.stiffness, 1);
+                if (i < 2 * samples) continue;
+                const float phase = omega * (i + 1) / samples;
+                in_phase -= force.lateral * sinf(phase);
+                quadrature -= force.lateral * cosf(phase);
+            }
+            if (!(in_phase > 0 && std::isfinite(quadrature)))
+                throw std::runtime_error("Invalid tire response");
+            const double length = -vx * quadrature / (omega * in_phase);
+            const double reference = -0.14 + 0.021 * vx + 0.00019 * load - 1.6e-8 * load * load;
+            // Two full periods leave N times the fundamental amplitude.
+            // Recover the first-order DC gain by removing cos(phase).
+            const double stiffness = (in_phase * in_phase + quadrature * quadrature) /
+                (in_phase * samples * (2 * PxPi / 180));
+            csv << load << ',' << kmh << ',' << atan2(-quadrature, in_phase) * 180 / PxPi
+                << ',' << length << ',' << reference << ',' << stiffness
+                << ',' << 52000 * sin(2.7 * atan(0.00011 * load)) << '\n';
+        }
+    }
+
+    // Isolate the steady tire law from heat, relaxation, suspension and driver input.
+    // KIT dry drum test, 205/55 R17. Pure-slip slopes and peaks fitted
+    // at 4 kN only. Keep the reference construction off the vehicle.
+    void reference_tire_sweep() const
+    {
+        car::Simulation bench;
+        auto& p = bench.get_spec();
+        p.tire_model_type = static_cast<int>(car::tire_model::brush);
+        p.front_wheel_radius = p.rear_wheel_radius = 2.015f / PxTwoPi;
+        p.front_wheel_width = p.rear_wheel_width = 0.205f;
+        p.load_reference = 4000;
+        p.tire_pressure_optimal = 2.4f;
+        const float deflection = p.front_wheel_radius - 0.30595f;
+        p.tire_vertical_stiffness = p.load_reference / deflection;
+        const float area = 2 * p.front_wheel_radius * deflection * p.front_wheel_width;
+        p.tread_stiffness_lat = 82497 / area;
+        p.tread_stiffness_long = 134200 / area;
+        p.lat_D = 4078.59f / p.load_reference;
+        p.long_D = 4512.03f / p.load_reference;
+        p.tire_friction = p.rear_grip_ratio = p.self_align_gain = 1;
+        p.load_sensitivity = 0.9f;
+        p.tire_slide_friction_ratio = 0.85f;
+        p.camber_thrust_coeff = 0;
+        p.rolling_resistance = 0;
+        tire_sweep(bench, true);
+        lateral_speed_sweep(bench);
+    }
+
+    // Compare changes within each tire/load pair. Absolute grip and
+    // cornering stiffness differ between constructions and test surfaces.
+    void lateral_speed_sweep(car::Simulation& bench) const
+    {
+        const auto& p = bench.get_spec();
+        std::ofstream csv(traces / "lateral_speed.csv");
+        csv.exceptions(std::ios::badbit | std::ios::failbit);
+        csv << "load_n,speed_kmh,peak_fy_n,peak_angle_deg,stiffness_n_rad\n";
+        for (float load : {2000.f, 4000.f, 6000.f})
+        {
+            const auto brush = car::evaluate_brush_params(p, p.front_wheel_radius, p.front_wheel_width,
+                load, 1, p.tire_pressure_optimal);
+            const float grip = p.tire_friction * bench.load_sensitive_grip(load);
+            float previous = 0;
+            for (int speed : {30, 60, 90})
+            {
+                const float factor = car::lateral_speed_factor(speed / 3.6f);
+                auto force = [&](float angle)
+                {
+                    float saturation = 0;
+                    return -car::evaluate_brush_model(p, brush, 0, angle, 0, load, grip * p.long_D,
+                        grip * p.lat_D * factor, 1, saturation).lateral;
+                };
+                float peak = 0, degrees = 0;
+                for (int i = 1; i <= 400; ++i)
+                {
+                    const float fy = force(i * 0.05f * PxPi / 180);
+                    if (fy > peak) { peak = fy; degrees = i * 0.05f; }
+                }
+                const float stiffness = force(1e-5f) / 1e-5f;
+                if (!(fabsf(stiffness / brush.stiffness_lat - 1) < 0.001f && peak > 0 &&
+                    (speed == 30 || (peak < previous && peak > 0.94f * previous))))
+                    throw std::runtime_error("Unexpected lateral speed response");
+                csv << load << ',' << speed << ',' << peak << ',' << degrees << ',' << stiffness << '\n';
+                previous = peak;
+            }
+        }
+    }
+
+    void tire_sweep(car::Simulation& vehicle, bool reference = false) const
+    {
+        const auto& p = vehicle.get_spec();
+        std::ofstream csv(traces / (reference ? "reference_tire_sweep.csv" : "tire_sweep.csv"));
+        csv.exceptions(std::ios::badbit | std::ios::failbit);
+        csv << "axle,load_n,camber_deg,slip_angle_deg,road_slip,fx_n,fy_n,trail_m,align_nm,patch_length_m,patch_width_m\n";
+        for (bool rear : {false, true})
+        for (float load : {1250.0f, 2000.0f, 4000.0f, 6000.0f, 8000.0f})
+        {
+            if (reference && (rear || load == 2000 || load == 8000)) continue;
+            const float grip = p.tire_friction * vehicle.load_sensitive_grip(load) * (rear ? p.rear_grip_ratio : 1.0f);
+            const float mx = grip * fabsf(p.long_D);
+            const auto brush = car::evaluate_brush_params(p, rear ? p.rear_wheel_radius : p.front_wheel_radius,
+                rear ? p.rear_wheel_width : p.front_wheel_width, load, 1.0f, p.tire_pressure_optimal);
+            auto sample = [&](float degrees, float inclination, float kappa)
+            {
+                // External convention (wheel speed - road speed) / road speed.
+                const float slip = kappa / (1.0f + PxMax(0.0f, kappa));
+                const float angle = degrees * PxPi / 180.0f, camber = inclination * PxPi / 180.0f;
+                const float my = grip * fabsf(p.lat_D) * vehicle.get_camber_grip_factor(camber);
+                float saturation = 0;
+                const bool use_brush = p.tire_model_type == static_cast<int>(car::tire_model::brush);
+                const float shift = kappa > -1 ? p.rolling_resistance * (rear ? p.rear_wheel_radius : p.front_wheel_radius) : 0;
+                const auto force = use_brush
+                    ? car::evaluate_brush_model(p, brush, slip, angle, camber, load, mx, my, 1, saturation, 1, 0, 0, shift)
+                    : car::evaluate_magic_formula(p, slip, angle, camber, load, mx, my, 1, 1);
+                const float shear = force.lateral - force.camber;
+                const float trail = use_brush
+                    ? (fabsf(shear) > 1e-3f ? -force.aligning_moment / shear : car::evaluate_brush_trail(brush.patch_half_length, saturation))
+                    : car::evaluate_pneumatic_trail(p, angle, load, 1);
+                const float moment = use_brush ? force.aligning_moment : -shear * trail;
+                const float scale = PxMax(1.0f, sqrtf(PxSqr(force.longitudinal / PxMax(mx, 1.0f)) + PxSqr(force.lateral / PxMax(my, 1.0f))));
+                csv << (rear ? "rear" : "front") << ',' << load << ',' << inclination << ',' << degrees << ',' << kappa
+                    << ',' << force.longitudinal / scale << ',' << force.lateral / scale << ',' << trail << ','
+                    << moment * p.self_align_gain / scale << ',' << 2 * brush.patch_half_length << ',' << brush.patch_width << '\n';
+            };
+            for (int i = -32; i <= 32; ++i)
+                for (float inclination : {-1.0f, 0.0f, 1.0f})
+                    if (!reference || inclination == 0) sample(i * 0.5f, inclination, 0);
+            for (int i = -100; i <= 52; ++i)
+            {
+                for (float degrees : {0.0f, 1.0f, 5.0f}) sample(degrees, 0, i * 0.01f);
+                // Recorded KIT slip angles differ from the nominal commands.
+                if (reference && load == 4000)
+                    for (float degrees : {1.14f, 1.15f, 5.55f, 5.56f}) sample(degrees, 0, i * 0.01f);
+                if (reference && load == 6000)
+                    for (float degrees : {1.08f, 5.18f}) sample(degrees, 0, i * 0.01f);
+            }
+        }
+    }
+
+    // Same driver inputs available in the game. Hold the service brake,
+    // bring up the engine, then let the automatic clutch take up the load.
+    // Use pedal changes only. Preserve the full-throttle staged result as
+    // a separate stress test even when it produces sustained wheelspin.
+    void launch_sweep(const car::car_preset& preset) const
+    {
+        std::ofstream csv(traces / "launch_sweep.csv");
+        csv.exceptions(std::ios::badbit | std::ios::failbit);
+        csv << "release_rpm,initial_pedal,ramp_s,staged_60mph_s,staged_60mph_1ft_s,staged_3_to_60mph_s,staged_peak_body_slip_deg"
+               ",hold_s,first_upshift_kmh,first_upshift_max_slip,upshifts,downshifts,limiter_s,first_locked_s,first_clutch_heat_kj,reengage_s,reengage_peak_slip,reengage_heat_kj\n";
+        for (float initial : {0.75f, 0.5f})
+        for (float ramp : {1.0f, 2.0f})
+        {
+            staged_start(preset, csv, initial, ramp);
+            csv << '\n';
+        }
+        // A fixed pedal hold exposes spin-induced shifts that the normal
+        // rpm-targeted release can miss. Leave the reference run unchanged.
+        staged_start(preset, csv, 1, 0, true);
+        csv << '\n';
+    }
+
+    void staged_start(const car::car_preset& preset, std::ostream& out, float initial = 1, float ramp = 0, bool fixed_hold = false) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        const bool diagnostics = fixed_hold || ramp > 0;
+        if (fixed_hold) record(vehicle, "launch_hold.csv");
+        else if (!diagnostics) record(vehicle, "staged.csv");
+        vehicle.set_brake(0.7f);
+        for (int i = 0; i * dt < 0.35f; ++i) step(vehicle);
+        const bool governed = preset.launch_control_rpm > 0 && preset.tc_enabled && preset.assists.traction_control_level > 0;
+        vehicle.set_throttle(governed && !fixed_hold ? 1.0f : 0.75f);
+        const float target = governed ? 0.99f * preset.launch_control_rpm : PxMin(preset.engine_peak_torque_rpm, 0.5f * preset.engine_redline_rpm);
+        float speed = 0;
+        int held = 0;
+        while (fixed_hold ? held < int(roundf(0.6f / dt)) : (held * dt < 2 && vehicle.get_current_engine_rpm() < target))
+        {
+            speed = step(vehicle);
+            ++held;
+        }
+        if (diagnostics) out << vehicle.get_current_engine_rpm() << ',' << initial << ',' << ramp;
+        if (!fixed_hold && (speed > 0.1f || vehicle.get_current_engine_rpm() < target))
+        {
+            out << ",-1,-1,-1,-1";
+            if (diagnostics) out << ',' << held * dt << ",-1,-1,-1,-1,-1,-1,-1,-1,-1,-1";
+            return;
+        }
+        int gear = vehicle.get_current_gear(), up = 0, down = 0, limited = 0;
+        float first_speed = -1, first_slip = -1, reengage_slip = -1;
+        int locked = 0, reengage = 0;
+        const double release_heat = vehicle.get_clutch_heat_j();
+        double first_heat = 0, shift_heat = 0, reengage_heat = -1;
+        const auto write_shifts = [&]()
+        {
+            if (diagnostics)
+                out << ',' << held * dt << ',' << first_speed << ',' << first_slip << ',' << up << ',' << down << ',' << limited * dt
+                    << ',' << locked * dt << ',' << first_heat << ',' << reengage * dt << ',' << reengage_slip << ',' << reengage_heat;
+        };
+        vehicle.set_brake(0);
+        vehicle.set_throttle(initial);
+        float distance = 0, rollout = -1, three_mph = -1, peak_slip = 0;
+        constexpr float start = 3 * 0.44704f;
+        constexpr float finish = 60 * 0.44704f;
+        for (int i = 0; i * dt < 40; ++i)
+        {
+            if (ramp > 0) vehicle.set_throttle(initial + (1 - initial) * PxMin(i * dt / ramp, 1.0f));
+            const float last = speed;
+            const double previous_heat = vehicle.get_clutch_heat_j();
+            speed = step(vehicle);
+            if (diagnostics)
+            {
+                const int next = vehicle.get_current_gear();
+                if (next > gear && up == 0)
+                {
+                    first_speed = speed * 3.6f;
+                    for (int w = 0; w < car::wheel_count; ++w)
+                        first_slip = PxMax(first_slip, fabsf(vehicle.get_wheel_slip_ratio(w)));
+                }
+                if (next > gear) ++up;
+                if (next < gear) ++down;
+                if (up == 0)
+                {
+                    const float rpm = vehicle.get_gearbox_input_angular_velocity() * 60 / PxTwoPi;
+                    if (next == 2 && vehicle.get_clutch() > 0 && fabsf(vehicle.get_current_engine_rpm() - rpm) < 2) ++locked;
+                    first_heat = (vehicle.get_clutch_heat_j() - release_heat) / 1000;
+                }
+                else if (up == 1 && down == 0 && !vehicle.get_is_shifting() && reengage * dt < 0.5f)
+                {
+                    if (reengage == 0) shift_heat = previous_heat;
+                    ++reengage;
+                    reengage_heat = (vehicle.get_clutch_heat_j() - shift_heat) / 1000;
+                    for (int w = 0; w < car::wheel_count; ++w)
+                        reengage_slip = PxMax(reengage_slip, PxMax(0.0f, vehicle.get_wheel_slip_ratio(w)));
+                }
+                if (vehicle.get_rev_limiter_active()) ++limited;
+                gear = next;
+            }
+            if (speed > 1.0f)
+            {
+                const auto* body = vehicle.get_body();
+                const auto local = body->getGlobalPose().q.rotateInv(body->getLinearVelocity());
+                peak_slip = PxMax(peak_slip, fabsf(atan2f(local.x, local.z)) * 180 / PxPi);
+            }
+            if (three_mph < 0 && last < start && speed >= start)
+                three_mph = (i + (start - last) / (speed - last)) * dt;
+            const float travel = dt * (last + speed) * 0.5f;
+            if (rollout < 0 && distance + travel >= 0.3048f)
+                rollout = (i + (0.3048f - distance) / travel) * dt;
+            distance += travel;
+            if (speed >= finish && rollout >= 0 && three_mph >= 0)
+            {
+                const float elapsed = (i + (finish - last) / (speed - last)) * dt;
+                out << ',' << elapsed << ',' << elapsed - rollout << ',' << elapsed - three_mph << ',' << peak_slip;
+                write_shifts();
+                return;
+            }
+        }
+        out << ",-1,-1,-1,-1";
+        write_shifts();
+    }
+
+    float rolling_start(const car::car_preset& preset) const
+    {
+        constexpr float mph = 0.44704f;
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        record(vehicle, "rolling.csv");
+        // Approach under power so the shafts, clutch and engine are in
+        // their normal running state at the start of the timed interval.
+        float speed = 0;
+        // Some engines idle faster than 5 mph in first. Bring the car up
+        // gently and start the clock on a low-pedal crossing, without
+        // dragging the brakes against the idle controller.
+        // Integrate the speed error on approach. A fixed 12% pedal at
+        // the crossing can settle below 5 mph against the engine losses.
+        float trim = 0.12f;
+        for (int i = 0; i * dt < 15 && speed < 5 * mph; ++i)
+        {
+            const float error = 5 * mph - speed;
+            trim = PxMin(0.25f, trim + 0.08f * error * dt);
+            vehicle.set_throttle(PxMin(0.25f, trim + 0.08f * error));
+            speed = step(vehicle);
+        }
+        if (fabsf(speed - 5 * mph) > 0.1f * mph) return -1;
+        vehicle.set_throttle(1);
+        for (int i = 0; i * dt < 40; ++i)
+        {
+            const float last = speed;
+            speed = step(vehicle);
+            if (speed >= 60 * mph)
+                return (i + (60 * mph - last) / (speed - last)) * dt;
+        }
+        return -1;
+    }
+
+    void reversal(const car::car_preset& preset, std::ostream& out, bool countersteer, std::ostream* recovery = nullptr) const
     {
         // A sine with a dwell at the second peak. Use a common road-wheel
         // request across steering ratios, retaining the rack's physical response.
@@ -191,14 +2145,20 @@ struct fixture
         float peak = 0, slip = 0, yaw1 = 0, yaw2 = 0, last = 0;
         const float entry = speed * 3.6f;
         float correction = 0;
-        for (int i = 0; i * dt < end + 1.76f; ++i)
+        // Keep the historical peak window for comparisons. Single-car
+        // traces continue so late recovery or a second spin is visible.
+        const float tail = traces.empty() ? 1.76f : 4.0f;
+        float heading = 0, settled = 0, tail_slip = 0, tail_yaw = 0;
+        const auto forward = [&]() { return vehicle.get_body()->getGlobalPose().q.rotate(PxVec3(0, 0, 1)); };
+        auto previous = forward();
+        for (int i = 0; i * dt < end + tail; ++i)
         {
             const float t = i * dt;
             const float phase = t - PxClamp(t - 0.75f * period, 0.0f, dwell);
             // The second trace repeats the same disturbance, then a steering-only
             // feedback driver takes over after a 200 ms delay. Never apply a yaw moment.
             const float angle = t >= end ? correction : 0.10f * sinf(phase * PxTwoPi / period);
-            const float rack = PxMin(tanf(fabsf(angle)) / tanf(preset.max_steer_angle), 1.0f);
+            const float rack = vehicle.rack_from_road_angle(fabsf(angle));
             const float stick = powf(rack, 1.0f / preset.steering_linearity);
             vehicle.set_steering(angle == 0 ? 0 : copysignf(preset.steering_deadzone + (1 - preset.steering_deadzone) * stick, angle));
             step(vehicle);
@@ -206,7 +2166,21 @@ struct fixture
             const auto local = body->getGlobalPose().q.rotateInv(body->getLinearVelocity());
             const float yaw = body->getAngularVelocity().y;
             const float beta = atan2f(local.x, local.z);
-            slip = PxMax(slip, fabsf(beta) * 180 / PxPi);
+            const float degrees = fabsf(beta) * 180 / PxPi;
+            if (t < end + 1.76f) slip = PxMax(slip, degrees);
+            if (recovery)
+            {
+                const auto current = forward();
+                heading += atan2f(previous.z * current.x - previous.x * current.z,
+                                  previous.x * current.x + previous.z * current.z);
+                previous = current;
+                if (t + dt >= end && (degrees > 2 || fabsf(yaw) > 0.05f)) settled = t + dt - end;
+                if (t + dt > end + tail - 0.5f)
+                {
+                    tail_slip = PxMax(tail_slip, degrees);
+                    tail_yaw = PxMax(tail_yaw, fabsf(yaw));
+                }
+            }
             if (countersteer && t >= end + 0.2f)
             {
                 const float target = PxClamp(beta - 0.08f * yaw, -0.35f, 0.35f);
@@ -221,6 +2195,14 @@ struct fixture
             sample(end + 1.75f, yaw2);
             last = yaw;
         }
+        if (recovery)
+        {
+            const auto velocity = vehicle.get_body()->getLinearVelocity();
+            const float exit_speed = sqrtf(velocity.x * velocity.x + velocity.z * velocity.z);
+            *recovery << (countersteer ? "countersteer" : "neutral") << ',' << entry << ',' << heading * 180 / PxPi
+                      << ',' << (settled > tail - 0.5f ? -1 : settled) << ',' << exit_speed * 3.6f
+                      << ',' << tail_slip << ',' << tail_yaw << '\n';
+        }
         out << ',' << entry << ',' << slip << ',' << peak << ',' << (peak > 0.01f ? yaw1 / peak : -1)
             << ',' << (peak > 0.01f ? yaw2 / peak : -1);
     }
@@ -229,14 +2211,18 @@ struct fixture
 int main(int argc, char** argv)
 try
 {
-    if (argc < 5 || argc > 6) throw std::runtime_error("Expected catalogue, output directory, Hz and tire temperature");
+    const bool use_hulls = argc >= 8 && std::string(argv[argc - 2]) == "--hulls";
+    if (use_hulls)
+    {
+        if (std::string(argv[5]) == "-") throw std::runtime_error("Chassis exports require a single car");
+        argc -= 2;
+    }
+    const bool replay = argc == 8 && std::string(argv[6]) == "--replay" && std::string(argv[5]) != "-";
+    if (!replay && argc != 5 && argc != 6 && argc != 12)
+        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--hulls CSV]");
+    const bool single = argc > 5 && std::string(argv[5]) != "-";
     car::load_car_directory(argv[1]);
     fs::create_directories(argv[2]);
-    std::ofstream output(fs::path(argv[2]) / "summary.csv");
-    output.exceptions(std::ios::badbit | std::ios::failbit);
-    output << "car,net_peak_kw,net_peak_nm,zero_to_60mph_s,zero_to_100_s,brake_70mph_to_0_1_m,brake_100_to_0_1_m,lift_decel_ms2,right_g,left_g,entry_kmh,peak_slip_deg,reversal_yaw_rad_s,residual_1s,residual_1_75s";
-    if (argc > 5) output << ",catch_entry_kmh,catch_peak_slip_deg,catch_reversal_yaw_rad_s,catch_residual_1s,catch_residual_1_75s";
-    output << '\n';
     PxDefaultAllocator allocator;
     PxDefaultErrorCallback errors;
     auto* foundation = PxCreateFoundation(PX_PHYSICS_VERSION, allocator, errors);
@@ -266,16 +2252,73 @@ try
     if (!(hz >= 100 && hz <= 1000 && temperature >= -20 && temperature <= 120))
         throw std::runtime_error("Invalid frequency or tire temperature");
     fixture rig{{physics, scene}, 1.0f / hz, temperature};
-    if (argc > 5) rig.traces = argv[2];
+    if (single) rig.traces = argv[2];
+    validation_chassis chassis;
+    if (use_hulls)
+    {
+        chassis.load(argv[argc + 1], argv[5], *physics);
+        rig.chassis = &chassis;
+    }
+    if (argc == 12)
+    {
+        rig.air = std::stof(argv[6]);
+        rig.road = std::stof(argv[7]);
+        rig.pressure = std::stof(argv[8]);
+        rig.wind = PxVec3(std::stof(argv[9]), std::stof(argv[10]), std::stof(argv[11]));
+        if (!(rig.air >= -90 && rig.air <= 60 && rig.road >= -90 && rig.road <= 120 &&
+              rig.pressure >= 30000 && rig.pressure <= 120000 && rig.wind.magnitudeSquared() <= 10000))
+            throw std::runtime_error("Invalid air or road temperature, pressure or wind");
+    }
+    std::ofstream output;
+    if (!replay)
+    {
+        output.open(fs::path(argv[2]) / "summary.csv");
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output << "car,net_peak_kw,net_peak_nm,zero_to_60mph_s,zero_to_100_s,brake_70mph_to_0_1_m,brake_100_to_0_1_m,lift_decel_ms2,right_g,left_g,entry_kmh,peak_slip_deg,reversal_yaw_rad_s,residual_1s,residual_1_75s";
+        if (single) output << ",catch_entry_kmh,catch_peak_slip_deg,catch_reversal_yaw_rad_s,catch_residual_1s,catch_residual_1_75s";
+        for (const char* prefix : {"short", "long", "direct", "recovery", "early"})
+            for (const char* metric : {"peak_deg", "opposite_deg", "tail_slip_deg", "tail_yaw_rad_s", "exit_kmh", "backwards"})
+                output << ",handbrake_" << prefix << '_' << metric;
+        output << ",rolling_5_to_60mph_s,staged_60mph_s,staged_60mph_1ft_s,staged_3_to_60mph_s,staged_peak_body_slip_deg,lap_right_g,lap_left_g,passing_30_to_50mph_s,passing_50_to_70mph_s";
+        for (const auto mph : {30, 50})
+            for (const char* metric : {"gear", "rpm", "lowest_gear", "speed_loss_kmh"})
+                output << ",passing_" << mph << '_' << metric;
+        output << ",brake_near_lock_fl_s,brake_near_lock_fr_s,brake_near_lock_rl_s,brake_near_lock_rr_s,zero_to_200_s";
+        for (int speed = 80; speed <= 200; speed += 20) output << ",curve_brake_" << speed << "_kmh_m";
+        for (int run = 1; run <= 6; ++run) output << ",brake_70mph_run_" << run << "_m";
+        output << ",brake_70mph_second_best_m";
+        for (int g = 2; g < car::max_gears; ++g) output << ",overall_gear_" << g - 1;
+        output << '\n';
+    }
     int measured = 0;
     for (auto& entry : car::preset_registry)
     {
         const auto id = fs::path(entry.definition->file_path).stem().string();
-        if (argc > 5 && id != argv[5]) continue;
-        output << id;
-        rig.measure(*entry.instance, output);
+        if (single && id != argv[5]) continue;
+        if (use_hulls && entry.definition->body_is_placeholder)
+            throw std::runtime_error("A placeholder body uses preset dimensions. Omit --hulls.");
+        fixture::check_patch_width();
+        fixture::check_turn_moment();
+        fixture::check_column(*entry.instance);
+        fixture::check_brush_moment(*entry.instance);
+        fixture::check_sliding_direction(*entry.instance);
+        fixture::check_brake_heat(*entry.instance);
+        fixture::check_tread_heat(*entry.instance);
+        fixture::check_tread_wear(*entry.instance);
+        fixture::check_contact_geometry();
+        fixture::check_rolling_radius();
+        fixture::check_differential();
+        fixture::check_shaft();
+        fixture::check_engine_map(*entry.instance);
+        if (replay) rig.replay(*entry.instance, argv[7]);
+        else
+        {
+            output << id;
+            rig.measure(*entry.instance, output);
+        }
         ++measured;
     }
+    chassis.meshes.clear();
     ground->release();
     material->release();
     scene->release();

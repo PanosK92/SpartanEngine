@@ -778,11 +778,11 @@ namespace spartan
         float highest_forward_ratio = 0.0f;
         for (int gear = 2; gear < std::clamp(preset.gear_count, 2, car::max_gears); gear++)
         {
-            highest_forward_ratio = std::max(highest_forward_ratio, positive_or(fabsf(preset.gear_ratios[gear]), 0.0f));
+            highest_forward_ratio = std::max(highest_forward_ratio, positive_or(fabsf(preset.overall_ratio(gear)), 0.0f));
         }
         const float final_drive = std::max(positive_or(preset.final_drive, 1.0f), 0.1f);
         const float drivetrain_efficiency = std::clamp(positive_or(preset.drivetrain_efficiency, 0.8f), 0.2f, 1.0f);
-        const float engine_drive_torque = positive_or(preset.engine_peak_torque, 0.0f) * highest_forward_ratio * final_drive;
+        const float engine_drive_torque = positive_or(preset.engine_peak_torque, 0.0f) * highest_forward_ratio;
         const float electric_drive_torque = preset.electric_enabled ? positive_or(preset.electric_motor_torque, 0.0f) * final_drive : 0.0f;
         const float drive_torque = (engine_drive_torque + electric_drive_torque) * drivetrain_efficiency;
         limits.acceleration = std::clamp(drive_torque / (limits.wheel_radius * limits.mass), 1.0f, limits.lateral_acceleration);
@@ -817,7 +817,7 @@ namespace spartan
             if (gear >= 2 && gear < std::clamp(preset.gear_count, 2, car::max_gears))
             {
                 const float final_drive = std::max(positive_or(preset.final_drive, 1.0f), 0.1f);
-                const float engine_axle_torque = positive_or(CarPhysics::Get(*driver.physics).GetEngineTorque(), 0.0f) * positive_or(fabsf(preset.gear_ratios[gear]), 0.0f) * final_drive;
+                const float engine_axle_torque = positive_or(CarPhysics::Get(*driver.physics).GetEngineTorque(), 0.0f) * positive_or(fabsf(preset.overall_ratio(gear)), 0.0f);
                 const float electric_axle_torque = preset.electric_enabled ? positive_or(preset.electric_motor_torque, 0.0f) * final_drive : 0.0f;
                 const float wheel_force = (engine_axle_torque + electric_axle_torque) * std::clamp(positive_or(preset.drivetrain_efficiency, 0.8f), 0.2f, 1.0f) / driver.limits.wheel_radius;
                 telemetry.drive_acceleration = std::clamp(wheel_force / driver.limits.mass, 0.5f, driver.limits.lateral_acceleration);

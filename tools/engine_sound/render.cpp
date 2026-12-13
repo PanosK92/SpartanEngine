@@ -20,6 +20,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <map>
 #include <regex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -262,6 +263,7 @@ namespace
         float load = 0.0f;
         float boost = 0.0f;
         float gearbox_rpm = 0.0f;
+        float combustion_nm = 0.0f;
         int gear = 1;
         bool fuel_cut = false;
         bool shifting = false;
@@ -294,6 +296,90 @@ namespace
         return clamp01(std::max(throttle, torque_norm));
     }
 
+    // Read up to the optional final JSON field. Quoted vehicle names
+    // and surface strings can contain commas and escaped quotes.
+    std::vector<std::string> fields(const std::string& line, size_t limit)
+    {
+        std::vector<std::string> row;
+        std::string field;
+        bool quoted = false;
+        for (size_t i = 0; i < line.size(); ++i)
+        {
+            const char ch = line[i];
+            if (ch == '"' && quoted && i + 1 < line.size() && line[i + 1] == '"')
+            {
+                field += ch;
+                ++i;
+            }
+            else if (ch == '"') quoted = !quoted;
+            else if (!quoted && ch == ',')
+            {
+                row.push_back(field);
+                if (row.size() >= limit) return row;
+                field.clear();
+            }
+            else field += ch;
+        }
+        row.push_back(field);
+        return row;
+    }
+
+    struct recorded_block
+    {
+        controls input;
+        int frames;
+    };
+
+    std::vector<recorded_block> read_telemetry(const std::string& path, const car_spec& spec)
+    {
+        std::ifstream file(path);
+        std::string line;
+        if (!std::getline(file, line)) throw std::runtime_error("Cannot read telemetry header");
+        const auto header = fields(line, std::string::npos);
+        std::map<std::string, size_t> column;
+        for (size_t i = 0; i < header.size() && header[i] != "physics_skeleton_json"; ++i)
+            column[header[i]] = i;
+        std::vector<recorded_block> result;
+        double frames = 0;
+        int written = 0;
+        while (std::getline(file, line))
+        {
+            if (line.empty()) continue;
+            const auto row = fields(line, column.size());
+            auto value = [&](const char* key)
+            {
+                const auto it = column.find(key);
+                if (it == column.end() || it->second >= row.size())
+                    throw std::runtime_error(std::string("Missing telemetry field ") + key);
+                const float v = std::stof(row[it->second]);
+                if (!std::isfinite(v)) throw std::runtime_error(std::string("Non-finite ") + key);
+                return v;
+            };
+            const float dt = value("dt");
+            if (dt <= 0 || dt > 1) throw std::runtime_error("Invalid physics timestep");
+            frames += dt * sample_rate;
+            if (frames > 500000000) throw std::runtime_error("Recording too long for stereo WAV");
+            const int end = static_cast<int>(std::round(frames));
+            if (end == written) continue;
+            controls c;
+            c.rpm = value("engine_rpm");
+            c.throttle = value(column.count("engine_demand") ? "engine_demand" : "throttle");
+            c.combustion_nm = std::max(0.0f, value("engine_output_torque"));
+            c.load = game_load(c.throttle, c.combustion_nm / std::max(1.0f, spec.peak_torque));
+            c.boost = value("boost_pressure");
+            c.fuel_cut = value("rev_limiter") != 0;
+            c.gear = static_cast<int>(std::clamp(value("gear"), 0.0f, 32.0f));
+            c.shifting = value("is_shifting") != 0;
+            c.gearbox_rpm = value("gearbox_input_angular_velocity") * (60.0f / 6.2831853f);
+            c.overrun = value("engine_running") != 0 && c.throttle < 0.05f &&
+                c.rpm > spec.config.idle_rpm + 300 && c.combustion_nm == 0;
+            result.push_back({c, end - written});
+            written = end;
+        }
+        if (result.empty()) throw std::runtime_error("Empty telemetry");
+        return result;
+    }
+
     void finish_controls(const car_spec& spec, scenario_state& s, float dt, float torque_norm, controls& out)
     {
         const engine_sound::engine_config& c = spec.config;
@@ -309,6 +395,9 @@ namespace
         out.rpm = s.rpm;
         out.throttle = s.throttle;
         out.load = game_load(s.throttle, torque_norm);
+        // Scripted scenarios only have approximate engine torque. Gameplay
+        // supplies the gross crank torque after all interventions.
+        out.combustion_nm = s.cut ? 0.0f : std::max(0.0f, torque_norm * spec.peak_torque);
         out.boost = s.boost;
         out.fuel_cut = s.cut;
         out.gear = s.gear;
@@ -562,7 +651,7 @@ int main(int argc, char** argv)
     std::vector<scenario> scenarios = make_scenarios();
     if (car_path.empty() || out_base.empty())
     {
-        printf("usage: engine_sound_render --car=<file.car> --out=<path without extension> [--scenario=name] [--view=chase|hood|cabin]\n");
+        printf("usage: engine_sound_render --car=<file.car> --out=<path without extension> [--scenario=name | --telemetry=vehicle.csv] [--view=chase|hood|cabin]\n");
         printf("       [--engine_stage=0..1] [--exhaust_stage=0..1] [--intake_stage=0..1] [--turbo_stage=0..1] [--muffler=0..1]\n");
         printf("       [--sample_rate=48000] [--rpm=.. --throttle=0..1 for the hold scenario]\n");
         printf("scenarios:");
@@ -596,14 +685,35 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    const std::string telemetry = argument(argc, argv, "telemetry", "");
+    std::vector<recorded_block> recording;
+    scenario replay{"telemetry", 0, false, {}};
+    size_t recorded_frames = 0;
+    if (!telemetry.empty())
+    {
+        try
+        {
+            recording = read_telemetry(telemetry, spec);
+        }
+        catch (const std::exception& error)
+        {
+            fprintf(stderr, "%s\n", error.what());
+            return 1;
+        }
+        for (const auto& block : recording) recorded_frames += block.frames;
+        replay.seconds = static_cast<float>(recorded_frames) / sample_rate;
+        chosen = &replay;
+    }
+
     engine_sound::synthesizer synth;
     synth.initialize(sample_rate);
     synth.configure(spec.config);
 
     scenario_state state;
     controls first;
-    chosen->step(spec, state, 0.0f, first);
-    synth.set_parameters(first.rpm, first.throttle, first.load, first.boost, first.fuel_cut, first.gear, first.shifting, view, first.gearbox_rpm, first.overrun, 1.0f);
+    if (recording.empty()) chosen->step(spec, state, 0.0f, first);
+    else first = recording.front().input;
+    synth.set_parameters(first.rpm, first.throttle, first.load, first.boost, first.fuel_cut, first.gear, first.shifting, view, first.gearbox_rpm, first.overrun, 1.0f, first.combustion_nm);
     if (chosen->starts_engine)
     {
         synth.start();
@@ -621,15 +731,19 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    const int blocks = static_cast<int>(chosen->seconds * sample_rate / block_size);
+    const int blocks = recording.empty() ? static_cast<int>(chosen->seconds * sample_rate / block_size) : static_cast<int>(recording.size());
     const float dt = static_cast<float>(block_size) / sample_rate;
-    std::vector<float> audio(static_cast<size_t>(blocks) * block_size * 2);
-    std::string csv = "time,rpm,rpm_heard,throttle,load,boost,fuel_cut,overrun,shifting,gear,output_rms,output_peak,limiter_gain,pops_fired,exhaust_rms,intake_rms,turbo_rms,mechanical_rms\n";
+    size_t offset = 0;
+    std::vector<float> audio((recording.empty() ? static_cast<size_t>(blocks) * block_size : recorded_frames) * 2);
+    std::string csv = "time,rpm,rpm_heard,throttle,load,boost,fuel_cut,overrun,shifting,gear,output_rms,output_peak,limiter_gain,pops_fired,exhaust_rms,intake_rms,turbo_rms,mechanical_rms,combustion_nm,power_strokes,burning_strokes,exhaust_openings,last_opening_pressure_bar\n";
 
+    std::uint64_t last_burns = 0;
     for (int b = 0; b < blocks; b++)
     {
         controls c;
-        if (b > 0)
+        const int count = recording.empty() ? block_size : recording[b].frames;
+        if (!recording.empty()) c = recording[b].input;
+        else if (b > 0)
         {
             chosen->step(spec, state, dt, c);
         }
@@ -637,18 +751,30 @@ int main(int argc, char** argv)
         {
             c = first;
         }
-        synth.set_parameters(c.rpm, c.throttle, c.load, c.boost, c.fuel_cut, c.gear, c.shifting, view, c.gearbox_rpm, c.overrun, 1.0f);
+        synth.set_parameters(c.rpm, c.throttle, c.load, c.boost, c.fuel_cut, c.gear, c.shifting, view, c.gearbox_rpm, c.overrun, 1.0f, c.combustion_nm);
         // the motor sits behind the gearbox, a mid gear's ratio is close enough for a scripted run
         synth.set_electric(c.gearbox_rpm / 1.6f, c.throttle * 0.8f);
-        synth.generate(audio.data() + static_cast<size_t>(b) * block_size * 2, block_size, true);
+        synth.generate(audio.data() + offset * 2, count, true);
+        const float time = static_cast<float>(offset) / sample_rate;
+        offset += count;
         state.time += dt;
 
         const engine_sound::debug_data debug = synth.get_debug();
-        char row[256];
-        snprintf(row, sizeof(row), "%.4f,%.1f,%.1f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%.5f,%.5f,%.4f,%d,%.5f,%.5f,%.5f,%.5f\n",
-            b * dt, c.rpm, debug.rpm, c.throttle, c.load, c.boost, c.fuel_cut ? 1 : 0, c.overrun ? 1 : 0, c.shifting ? 1 : 0, c.gear,
+        // A valve may still open on a charge fired before the cut.
+        // New power strokes must not burn until the ECU restores fuel.
+        if ((c.fuel_cut || c.combustion_nm == 0) && debug.burning_strokes != last_burns)
+        {
+            fprintf(stderr, "Unexpected combustion at %.4f s\n", time);
+            return 1;
+        }
+        last_burns = debug.burning_strokes;
+        char row[384];
+        snprintf(row, sizeof(row), "%.4f,%.1f,%.1f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%.5f,%.5f,%.4f,%d,%.5f,%.5f,%.5f,%.5f,%.4f,%llu,%llu,%llu,%.5f\n",
+            time, c.rpm, debug.rpm, c.throttle, c.load, c.boost, c.fuel_cut ? 1 : 0, c.overrun ? 1 : 0, c.shifting ? 1 : 0, c.gear,
             debug.output_level, debug.output_peak, debug.limiter_gain, debug.pops_fired,
-            debug.exhaust_level, debug.intake_level, debug.turbo_level, debug.mechanical_level);
+            debug.exhaust_level, debug.intake_level, debug.turbo_level, debug.mechanical_level, c.combustion_nm,
+            static_cast<unsigned long long>(debug.power_strokes), static_cast<unsigned long long>(debug.burning_strokes),
+            static_cast<unsigned long long>(debug.exhaust_openings), debug.last_opening_pressure_bar);
         csv += row;
     }
 

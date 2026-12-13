@@ -147,7 +147,7 @@ namespace spartan::road_race
                 if (Physics* body = player->GetRootEntity()->GetComponent<Physics>())
                     CarPhysics::Get(*body).SetVehicleBrakeReverseEnabled(race.brake_reverse);
                 if (go_home)
-                    player->PlaceAt(race.home, race.orientation);
+                    player->PlaceRootAt(race.home, race.orientation);
             }
             for (size_t i = 1; i < race.field.size(); ++i)
                 if (alive(race.field[i].car))
@@ -309,7 +309,7 @@ namespace spartan::road_race
             race.senna = course->HasTag("race_senna");
             race.line = line;
             race.name = course->GetObjectName();
-            race.home = car->GetRootEntity()->GetPosition() - Vector3::Up * (car->GetRootHeight() + .05f);
+            race.home = car->GetRootEntity()->GetPosition();
             race.orientation = car->GetRootEntity()->GetRotation();
             race.laps = line->IsClosed() && course->HasTag("race_two_laps") ? 2 : 1;
             // Leave braking distance beyond the timing line of a sprint.

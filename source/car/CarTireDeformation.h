@@ -67,6 +67,22 @@ namespace car
         return std::clamp(deflection, 0.0f, tire_compression_limit(radius));
     }
 
+    // Effective rolling radius describes distance per radian, not hub height.
+    // MF-Tyre B, D and F are the means of the two flat-plank fits in
+    // Table I.1 (see tools/car_validation). No centrifugal growth term.
+    inline float tire_rolling_radius(float radius, float load, float reference_load, float stiffness, float reference_stiffness)
+    {
+        constexpr float b = (3.2036f + 3.2525f) * 0.5f;
+        constexpr float d = (0.2743f + 0.2566f) * 0.5f;
+        constexpr float f = (0.0219f + 0.0187f) * 0.5f;
+        const float nominal = std::max(reference_load, 1.0f);
+        const float ratio = std::max(load, 0.0f) / nominal;
+        const float reduction = nominal / stiffness * (d * std::atan(b * ratio) + f * ratio);
+        // Outside the measured range the rim still supports the tread.
+        const float compression = tire_spring_deflection(load, stiffness, reference_stiffness, radius);
+        return radius - std::min(reduction, compression);
+    }
+
     // Visual lattice in the rotating wheel frame. The contact plane supplies
     // tread compression, and the shortened shoulder-to-bead span bows outward.
     struct tire_cage
@@ -116,7 +132,8 @@ namespace car
 
         // The caller normalizes and travel-limits the plane once for both
         // lattice deformation and the final tread-vertex projection.
-        void solve(V normal, float distance, bool grounded, float pressure_bar, float reference_stiffness)
+        void solve(V normal, float distance, bool grounded, float pressure_bar, float reference_stiffness,
+                   const float* tread_loss = nullptr)
         {
             displacement.fill(V(0.0f));
             active_sectors.fill(false);
@@ -127,6 +144,9 @@ namespace car
                 100000.0f * width / std::max(reference_stiffness, 1.0f));
             for (int a = 0; a < sectors; ++a)
             {
+                // Cut rubber off the unloaded crown first. Only the
+                // remaining penetration should compress the sidewall.
+                const V recession = radial_axis[a] * (tread_loss ? -tread_loss[a] : 0.0f);
                 float depth[lanes] = {};
                 bool sampled[lanes] = {};
                 for (int j = 0; j < contact_lanes; ++j)
@@ -135,16 +155,16 @@ namespace car
                     if (sample.radial == 0) continue;
                     const int lane = (j + 2) / 4;
                     sampled[lane] = true;
-                    depth[lane] = std::max(depth[lane], -normal.Dot(sample.point) - distance);
+                    depth[lane] = std::max(depth[lane], -normal.Dot(sample.point + recession) - distance);
                 }
                 for (int lane = 0; lane < lanes; ++lane)
                 {
                     if (!sampled[lane])
                     {
                         const V tread = radial_axis[a] * radius + V((lane - 1) * width * 0.5f, 0, 0);
-                        depth[lane] = std::max(0.0f, -normal.Dot(tread) - distance);
+                        depth[lane] = std::max(0.0f, -normal.Dot(tread + recession) - distance);
                     }
-                    if (depth[lane] <= 0) continue;
+                    if (depth[lane] <= 0 && (!tread_loss || tread_loss[a] <= 0)) continue;
                     active_sectors[a] = true;
                     V lift = normal * depth[lane];
                     // Camber shears the free tread sideways relative to the pinned bead.
@@ -163,7 +183,7 @@ namespace car
                     for (int band = 1; band < bands; ++band)
                     {
                         const float t = float(band) / (bands - 1);
-                        displacement[index(band, lane, a)] = lift * t + bow * (4.0f * t * (1.0f - t));
+                        displacement[index(band, lane, a)] = lift * t + bow * (4.0f * t * (1.0f - t)) + recession * (t * t);
                     }
                 }
             }

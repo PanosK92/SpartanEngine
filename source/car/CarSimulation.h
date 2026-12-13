@@ -20,8 +20,31 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace car
 {
-    // full load crank torque of a preset at an rpm, before boost and friction
+    // Full-load map value, net of losses and including stock boost for net maps.
     float engine_torque_curve(const car_preset& spec, float rpm);
+
+    // Free hub speeds relative to the uprights (rad/s), step sizes dt/I,
+    // brake and clutch capacities (Nm), viscous coefficient (Nm per rad/s).
+    // Returns signed torque transferred from left to right (Nm).
+    float differential_transfer(float left_speed, float right_speed, float left_step, float right_step,
+        float left_brake, float right_brake, float capacity, float viscous);
+
+    // One backward Euler step of an engaged gear. The free engine speed
+    // includes this step's combustion and drag, before clutch reaction.
+    struct shaft_step
+    {
+        float engine_speed, input_speed, twist, torque;
+        float clutch_heat, gearbox_loss;
+    };
+    shaft_step solve_shaft(float initial_engine, float free_engine, float input, float wheel, float twist,
+        float ie, float ig, float ratio, float efficiency, float stiffness, float damping, float capacity, float h);
+
+    struct synchronizer_step
+    {
+        float input_speed, axle_torque, loss;
+    };
+    synchronizer_step solve_synchronizer(float input, float wheel, float inertia, float ratio,
+        float efficiency, float capacity, float remaining, float dt, float inverse_output_inertia);
 
     // everything setup() needs to build the physx actor and the aero model
     struct setup_params
@@ -40,8 +63,10 @@ namespace car
         float combustion_cycle = 0; // radians over the four-stroke 720-degree cycle
         float gearbox_input = 0;
         float gearbox_gears[max_gears] = {};
+        float gearbox_outputs[max_gears] = {};
+        float pinions[max_gears] = {};
         float motor = 0;
-        float shaft = 0;
+        float supercharger = 0; // visual phase of a crank-driven compressor
     };
 
     // the whole vehicle model, a physx chassis body plus per-wheel tire, suspension, drivetrain and aero
@@ -78,6 +103,7 @@ namespace car
         bool fallback_chassis = false;
         PxMaterial*     material         = nullptr;
         config          cfg;
+        float assembled_yaw_inertia = 0.0f;
         car_preset      base_spec;
         active_upgrades upgrades;
         vehicle_condition condition;
@@ -88,6 +114,10 @@ namespace car
         wheel           wheels[wheel_count];
         input_state     input;
         input_state     input_target;
+        float           column_twist = 0.0f; // rad, command minus measured pinion angle
+        float           rack_displacement = 0.0f; // metres along chassis X
+        float           rack_filtered = 0.0f;     // signed low-pass reaction for haptics
+        float           rack_reaction = 0.0f;     // N on the chassis along the rack
         float           steering_rack = 0.0f; // where the rack actually is, in steering input units, read before each step
         assist_command  assisted_actuators;
         PxVec3          wheel_offsets[wheel_count];
@@ -108,6 +138,10 @@ namespace car
         bool            tc_active               = false;
         bool            burnout_active          = false;
         float           reverse_request_timer   = 0.0f;
+        bool            braking_to_stop         = false;
+        float           staged_speed           = 0; // rad/s at brake release
+        bool            launch_control_active  = false;
+        bool            launching              = false;
         float           engine_rpm              = 800.0f;
         float           engine_rotation         = 0.0f;
         powertrain_visual_state visual_rotations;
@@ -116,10 +150,13 @@ namespace car
         float           shift_timer             = 0.0f;
         bool            is_shifting             = false;
         bool            power_shift             = false;
+        bool            matching_upshift        = false;
+        bool            matching_downshift      = false;
         float           clutch                  = 1.0f;
         float           shift_cooldown          = 0.0f;
         int             last_shift_direction    = 0;
-        float           previous_automatic_throttle = 0.0f;
+        bool            kickdown_armed = true;
+        float           shift_lateral_load = 0;
         float           boost_pressure          = 0.0f;
         float           motor_torque            = 0.0f;
         hybrid_state    battery;
@@ -130,6 +167,8 @@ namespace car
         float           regen_axle_torque = 0;
         double          clutch_heat_j = 0;
         double          gearbox_loss_j = 0;
+        float           center_slip_rad_s = 0;
+        float           center_transfer_nm = 0;
         double          distance_m = 0;
         PxVec3          previous_position = PxVec3(0);
         PxVec3          scene_origin = PxVec3(0); // physics positions + this = map positions
@@ -162,6 +201,7 @@ namespace car
         bool            vehicle_sleeping        = false;
         int             sleep_probe_step        = 0;
         bool            sleep_support_static    = false;
+        PxVec3          sleep_wind_velocity     = PxVec3(0);
         bool            parked                  = false;
         PxRigidDynamicLockFlags parking_locks;
         float           engine_brake_torque     = 0.0f;
@@ -169,8 +209,12 @@ namespace car
         float           engine_demand           = 0.0f;
         float           engine_output_torque    = 0.0f;
         float           engine_net_output_torque = 0.0f;
+        float           engine_drag_torque      = 0.0f; // rubbing, oil and accessory losses, Nm
+        float           engine_pumping_torque   = 0.0f; // gas exchange loss, Nm
+        float           exhaust_load            = 0.0f; // normalized firing demand after cuts
         float           axle_drive_torque       = 0.0f;
         aero_debug_data aero_debug;
+        float           aero_road_y = 0.0f; // design road plane at mid-wheelbase, actor coordinates
         debug_sweep_data debug_sweep[wheel_count];
         PxVec3           debug_suspension_top[wheel_count] = {PxVec3(0), PxVec3(0), PxVec3(0), PxVec3(0)};
         PxVec3           debug_suspension_bottom[wheel_count] = {PxVec3(0), PxVec3(0), PxVec3(0), PxVec3(0)};
@@ -291,12 +335,16 @@ namespace car
         float exp_decay(float rate, float dt);
         bool is_valid_wheel(int i);
         void clear_abs_state();
+        // Shared by the direct wheel input, virtual-work torque and telemetry.
+        static constexpr float handwheel_lock_degrees = 450.0f;
+        static constexpr float handwheel_lock_rad = handwheel_lock_degrees * PxPi / 180.0f;
         float get_steering_speed_limit();
         void update_steering(float dt);
         void update_stability_controller();
         const assist_command& get_assist_state() const { return assisted_actuators; }
         void update_assist_controller(bool traction_requested, bool braking_requested, float dt);
-        float get_peak_slip_ratio(int wheel_index, bool braking);
+        float traction_slip_limit(int i, float* force_limit = nullptr);
+        float get_peak_slip_ratio(int wheel_index, bool braking, float max_slip = 1.0f, float* force_limit = nullptr);
         void update_burnout(float forward_speed_ms);
 
         // lateral grip peaks at a slightly negative camber and falls off quadratically
@@ -340,14 +388,17 @@ namespace car
         bool add_steering_stop(suspension_corner& corner, PxRigidDynamic* upright, const PxTransform& chassis_pose, const PxVec3& wheel_world, float angle_limit);
         PxVec3 hardpoint_world(const PxTransform& chassis_pose, const PxVec3& local_point) const;
         float mechanism_actor_mass();
-        float unsprung_mass();
+        float design_corner_mass(int i);
+        float supported_corner_mass(int i);
+        float design_ride_height(int i, float pressure);
+        struct ride_pose { float height, pitch; };
+        ride_pose design_ride_pose();
         float chassis_mass();
-        float sprung_mass();
         bool has_authored_inertia() const;
         void apply_chassis_mass_properties(float mass, const PxVec3& com_local);
         void update_assembled_center_of_mass();
         PxMat33 get_assembled_inertia() const;
-        bool export_chassis_hulls(const std::string& path) const;
+        bool export_chassis_hulls(const std::string& path, const std::string& car_id) const;
         bool create_suspension_corner(int wheel_index, const suspension_geometry& geometry);
         bool create_locked_differential(int left, int right);
         bool create_steering_rack();
@@ -367,6 +418,7 @@ namespace car
         bool rebuild_multibody(bool preserve_motion = true);
         PxVec3 actor_point_velocity(const PxRigidBody* actor, const PxVec3& world_point);
         PxVec3 ground_point_velocity(const wheel& wheel_state);
+        PxVec3 tire_road_velocity(int i, PxVec3* force_point = nullptr);
         void refresh_wheel_actor_state();
         void wake_vehicle_assembly();
         bool vehicle_assembly_is_settled();
@@ -384,6 +436,7 @@ namespace car
         void update_boost(float throttle, float rpm, float dt);
         float get_boost_target(float throttle, float rpm, const car_preset* calibration = nullptr) const;
         float get_engine_torque(float rpm);
+        float predict_crank_torque(float rpm, float pedal, float boost) const;
         float get_electric_motor_torque(float rpm, float throttle);
         float wheel_rpm_to_engine_rpm(float wheel_rpm, int gear);
         float get_upshift_speed(int from_gear, float throttle);
@@ -393,7 +446,7 @@ namespace car
         const char* get_gear_string();
 
         // apply differential torque to a single axle (left/right wheel pair)
-        void apply_axle_diff(int left, int right, float axle_torque, float dt);
+        void split_axle_torque(int left, int right, float axle_torque);
 
         // route torque to driven axle(s) based on drivetrain layout
         void apply_drive_torque(float total_torque, float dt);
@@ -410,12 +463,10 @@ namespace car
         // it is evaluated once per step while slip itself is relaxed inside the substep loop
         void update_tire_condition();
 
-        // slip is a state, the tread has to roll a relaxation length before it carries the force the
-        // geometry asks for, and it builds faster than it releases
-        void relax_tire_slip(wheel& w, float raw_slip_ratio, float raw_slip_angle, float ground_speed, float surface_speed, float dt);
+        // Slip builds over distance as tread passes through the footprint and the carcass deflects.
+        void relax_tire_slip(wheel& w, float raw_slip_ratio, float raw_slip_angle, float ground_speed, float surface_speed, float dt,
+            float forward_speed, const brush_tire_params& brush, float saturation);
         void apply_tire_forces(float dt);
-        // spin, brake heat and tread temperature of a wheel with nothing under it, no tire force
-        void integrate_airborne_wheel(int i, PxRigidDynamic* wheel_actor, const PxVec3& wheel_axis, float wmoi, float dt);
         void apply_self_aligning_torque();
         // refresh after any direct wheel offset change
         void refresh_geometry_cache();
@@ -435,6 +486,8 @@ namespace car
         void update_mass_properties();
         void apply_car_spec(const car_preset& preset, bool set_as_base);
         bool rebuild_vehicle_geometry();
+        bool use_preset_chassis(PxPhysics& physics);
+        bool uses_preset_chassis() const { return fallback_chassis; }
         void update_fallback_chassis();
         void reset_drivetrain_transients();
         void reset_wheel_thermals();
@@ -475,7 +528,7 @@ namespace car
         car_preset preview_upgrade_stage(const std::string& part, int stage);
         void set_throttle(float v);
         void set_brake(float v);
-        void set_steering(float v);
+        void set_steering(float v, bool direct_rack = false);
         void set_handbrake(float v);
         void set_parked(bool enabled);
         bool is_parked() const { return parked; }
@@ -488,12 +541,29 @@ namespace car
         float get_throttle();
         float get_brake();
         float get_steering();
-        // the steering input the rack's real travel corresponds to, the column turns with it when the road moves the wheels
+        float get_column_twist() const { return multibody.rack_joint ? column_twist : 0.0f; }
+        float get_handwheel_fraction() const
+        {
+            return multibody.rack_joint ? get_rack_fraction() + column_twist / handwheel_lock_rad : input.steering;
+        }
+        float get_filtered_rack_reaction() const { return multibody.rack_joint ? rack_filtered : 0.0f; }
+        float get_rack_reaction() const { return multibody.rack_joint ? rack_reaction : 0.0f; }
+        // Equivalent unassisted handwheel torque by virtual work. Positive
+        // steering follows the linkage. Lock is centre to stop in radians.
+        float get_handwheel_torque(float lock_rad) const
+        {
+            return lock_rad > 0.0f && (wheels[0].grounded || wheels[1].grounded)
+                ? multibody.rack_direction * get_filtered_rack_reaction() * multibody.rack_travel / lock_rad : 0.0f;
+        }
+        float road_angle_from_rack(float fraction) const;
+        float rack_from_road_angle(float angle) const;
+        float get_rack_fraction() const { return multibody.rack_joint ? multibody.rack_direction * rack_displacement / PxMax(multibody.rack_travel, 1e-4f) : input.steering; }
         float get_steering_rack() const { return multibody.rack_joint ? steering_rack : input.steering; }
 
         // where the lateral force acts behind the wheel centre. the brush model already knows this from its
         // patch length, only the curve fit needs the separate trail model
         float get_wheel_pneumatic_trail(int i);
+        float get_wheel_signed_trail(int i);
         float get_wheel_self_aligning_torque(int i);
 
         // visual setters also repair the underlying simulation state
@@ -556,10 +626,14 @@ namespace car
         float get_longitudinal_accel();
         float get_lateral_accel();
         float get_gearbox_input_angular_velocity();
+        double get_clutch_heat_j() const { return clutch_heat_j; }
         float get_motor_power_kw();
         const hybrid_state& get_hybrid_state() const { return battery; }
         bool get_engine_running() const { return engine_running; }
         float get_engine_demand() const { return engine_demand; }
+        float get_engine_drag_torque() const { return engine_drag_torque; }
+        float get_engine_pumping_torque() const { return engine_pumping_torque; }
+        float get_exhaust_load() const { return exhaust_load; }
         void set_intake_flooded(bool flooded) { intake_flooded = flooded; }
         bool get_intake_flooded() const { return intake_flooded; }
         bool get_starter_engaged() const { return starter_engaged; }

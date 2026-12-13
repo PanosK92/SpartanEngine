@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ===========================
 #include "pch.h"
 #include "../../car/CarPhysics.h"
+#include "../../car/CarSimulation.h"
 #include "Sequencer.h"
 #include "SequencerCommon.h"
 #include <algorithm>
@@ -2630,7 +2631,8 @@ void Sequencer::EvaluateDrives(float delta_time)
             const Vector3 local   = vehicle->GetRotation().Inverse() * (target - position);
             const float alpha     = atan2f(local.x, local.z);
             const float tan_steer = 2.0f * wheelbase * sinf(alpha) / lookahead;
-            const float curved    = tan_steer / max(tanf(max_steer), 0.05f);
+            const auto* simulation = CarPhysics::Get(*physics).GetVehicleSimulation();
+            const float curved    = simulation ? simulation->rack_from_road_angle(atanf(tan_steer)) : tan_steer / max(tanf(max_steer), 0.05f);
             const float input     = copysignf(powf(min(fabsf(curved), 1.0f), 1.0f / max(linearity, 0.1f)), curved);
             runtime.steering     += (input - runtime.steering) * min(1.0f, delta_time * 14.0f);
 

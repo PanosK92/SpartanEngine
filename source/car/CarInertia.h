@@ -10,6 +10,14 @@ Commercial use requires written permission and negotiated payment terms.
 #include <physx/foundation/PxMathUtils.h>
 namespace car
 {
+    // Whole combustion vehicle, kg m^2. doi:10.3390/wevj15060266,
+    // equations 1-3 and table 8. SAE roll/pitch/yaw -> Spartan Z/X/Y.
+    inline PxVec3 estimate_vehicle_inertia(float mass, float length, float width, float height)
+    {
+        const float l2 = length * length, w2 = width * width, h2 = height * height;
+        return PxVec3(0.823f * (l2 + h2), 0.852f * (l2 + w2), 0.757f * (w2 + h2)) * (mass / 12.0f);
+    }
+
     inline PxMat33 parallel_axis(float mass, const PxVec3& r)
     {
         return (PxMat33::createDiagonal(PxVec3(r.dot(r))) - PxMat33(r * r.x, r * r.y, r * r.z)) * mass;

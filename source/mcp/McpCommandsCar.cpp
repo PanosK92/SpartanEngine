@@ -1161,7 +1161,12 @@ namespace spartan
             Entity* entity = car->GetRootEntity();
             Physics* physics = entity ? entity->GetComponent<Physics>() : nullptr;
             auto* sim = physics ? CarPhysics::Get(*physics).GetVehicleSimulation() : nullptr;
-            if (!sim || !sim->export_chassis_hulls("car_validation_hulls.csv")) return json_error("no cooked chassis hulls available");
+            const auto* definition = car->GetDefinition();
+            if (!sim || !definition) return json_error("vehicle is not assembled");
+            if (sim->uses_preset_chassis()) return json_error("This car uses preset dimensions. Run vehicle_validate without use_exported_chassis.");
+            const auto id = FileSystem::GetFileNameWithoutExtensionFromFilePath(definition->file_path);
+            if (!sim->export_chassis_hulls("car_validation_hulls.csv", id))
+                return json_error("could not export a complete cooked chassis");
             return "{\"ok\":true,\"path\":\"car_validation_hulls.csv\"}";
         }
 

@@ -2,22 +2,52 @@
   "rubra": {
     "vehicle": "1985 Ferrari Testarossa",
     "source": "https://www.caranddriver.com/reviews/a15142218/1985-ferrari-testarossa-archived-road-test-review/",
+    "passing_30_to_50mph_s": 7.6,
+    "passing_50_to_70mph_s": 7.8,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 5,
     "brake_70mph_ft": 210,
+    "braking_curve": {
+      "source": "https://www.quattroruote.it/prove/premium/2021/la_prova_della_ferrari_testarossa.preview.html",
+      "vehicle": "1986 Ferrari Testarossa",
+      "distance_m_by_kmh": { "80": 31, "100": 48, "120": 69, "140": 94, "160": 123, "180": 156, "200": 192 }
+    },
     "skidpad_300ft_g": 0.87,
     "notes": "Proxy only. US test car with Michelin TRX and 3766 lb curb mass. Rubra uses European dry mass and 16-inch tires."
   },
   "mini_cooper_s_r53": {
     "vehicle": "2002 MINI Cooper S",
+    "gearing_source": "https://www.mini.jp/content/dam/MINI/marketJP/mini_jp/home/news_events/press_release/archive/2002/20020301.pdf.asset.1469756322694.pdf#page=5",
+    "overall_gears": [11.425914, 7.181298, 5.395984, 4.408272, 3.655086, 2.986038],
     "source": "https://www.caranddriver.com/reviews/a60802509/2002-mini-cooper-s-archive-test/",
+    "rolling_5_to_60mph_s": 8.3,
+    "passing_30_to_50mph_s": 13.0,
+    "passing_50_to_70mph_s": 12.3,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 7,
     "brake_70mph_ft": 169,
     "skidpad_300ft_g": 0.85,
     "notes": "US Cooper S with 205/45R17 run-flats and 2767 lb curb mass. The preset uses 195 mm tires."
   },
+  "honda_nsx_na1": {
+    "vehicle": "1991 Honda NSX",
+    "steering_lock": {
+      "source": "https://share.qclt.com/%E6%B1%BD%E8%BD%A6%E8%AE%BA%E5%9D%9B%E5%85%8D%E8%B4%B9%E8%B5%84%E6%96%99%E7%AC%AC%E5%9B%9B%E6%9C%9F/Honda-Nsx-91-Service-Manual.pdf#page=34",
+      "inner_deg": 33.1, "outer_deg": 26.566667, "inner_tolerance_deg": 2
+    }
+  },
   "mazda_mx5_nd_2_0": {
+    "steering_lock": {
+      "source": "https://www.hexorcism.com/16ND/sm352850/",
+      "vehicle": "2016 MX-5 ND, unloaded",
+      "inner_deg": 37.7, "outer_deg": 32.1, "inner_tolerance_deg": 3, "outer_tolerance_deg": 3
+    },
     "vehicle": "2019 Mazda MX-5 Club manual",
     "source": "https://www.caranddriver.com/reviews/a22678665/2019-mazda-mx-5-miata-engine-more-power/",
+    "rolling_5_to_60mph_s": 6.4,
+    "passing_30_to_50mph_s": 10.2,
+    "passing_50_to_70mph_s": 9.9,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 5.7,
     "brake_70mph_ft": 170,
     "skidpad_300ft_g": 0.9,
@@ -26,6 +56,10 @@
   "porsche_911_gt3": {
     "vehicle": "2022 Porsche 911 GT3 PDK",
     "source": "https://www.caranddriver.com/reviews/a36164987/2022-porsche-911-gt3-drive/",
+    "rolling_5_to_60mph_s": 3.6,
+    "passing_30_to_50mph_s": 2.1,
+    "passing_50_to_70mph_s": 2.1,
+    "rollout_assumed": "1ft",
     "zero_to_60mph_s": 2.7,
     "brake_70mph_ft": 133,
     "skidpad_300ft_g": 1.11,
@@ -34,6 +68,10 @@
   "nissan_gt_r_r35": {
     "vehicle": "2018 Nissan GT-R Track Edition",
     "source": "https://www.caranddriver.com/reviews/a23405694/2018-nissan-gt-r-by-the-numbers/",
+    "rolling_5_to_60mph_s": 3.8,
+    "passing_30_to_50mph_s": 3.7,
+    "passing_50_to_70mph_s": 3.0,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 2.9,
     "brake_70mph_ft": 148,
     "skidpad_300ft_g": 1.04,
@@ -42,6 +80,10 @@
   "ferrari_laferrari": {
     "vehicle": "2014 Ferrari LaFerrari",
     "source": "https://www.caranddriver.com/reviews/a15107243/ferrari-laferrari-hypercar-tested-review/",
+    "rolling_5_to_60mph_s": 3.0,
+    "passing_30_to_50mph_s": 1.5,
+    "passing_50_to_70mph_s": 1.6,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 2.5,
     "brake_70mph_ft": 136,
     "skidpad_300ft_g": null,
@@ -50,6 +92,10 @@
   "bugatti_veyron_16_4": {
     "vehicle": "2008 Bugatti Veyron 16.4",
     "source": "https://www.caranddriver.com/reviews/a15152105/bugatti-veyron-164-road-test/",
+    "rolling_5_to_60mph_s": 3.2,
+    "passing_30_to_50mph_s": 1.8,
+    "passing_50_to_70mph_s": 2.3,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 2.5,
     "brake_70mph_ft": 158,
     "skidpad_300ft_g": 1,
@@ -57,15 +103,31 @@
   },
   "ferrari_f40": {
     "vehicle": "1991 Ferrari F40",
+    "gearing_source": "https://s3.amazonaws.com/amv-prod-cad-assets/files/ferrari-f40-archived-test-review-car-and-driverferrari-f40-full-story.pdf#page=7",
+    "overall_gears": [10.68389, 6.59547, 4.74411, 3.70272, 2.96989],
     "source": "https://www.caranddriver.com/reviews/a32983963/tested-1991-ferrari-f40/",
+    "passing_30_to_50mph_s": 12.1,
+    "passing_50_to_70mph_s": 12.2,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 4.2,
     "brake_70mph_ft": 218,
+    "brake_70mph_suspected_fault": true,
+    "braking_curve": {
+      "source": "https://www.quattroruote.it/prove/premium/2026/Quattroruote70-FerrariF40.html",
+      "vehicle": "1989 Ferrari F40",
+      "zero_to_200_s": 11.3,
+      "distance_m_by_kmh": { "140": 73, "200": 149 }
+    },
     "skidpad_300ft_g": 1.01,
-    "notes": "US car with Pirelli P Zero tires. Driver brake modulation is unknown."
+    "notes": "US car with Pirelli P Zero tires. The road test reports early rear lockup. Treat the stopping distance as a fault case, not a nominal brake target."
   },
   "porsche_718_cayman_gt4": {
     "vehicle": "2020 Porsche 718 Cayman GT4",
     "source": "https://www.caranddriver.com/reviews/a32417763/2020-porsche-718-cayman-gt4-by-the-numbers/",
+    "rolling_5_to_60mph_s": 4.3,
+    "passing_30_to_50mph_s": 6.6,
+    "passing_50_to_70mph_s": 6.4,
+    "rollout_assumed": "1ft",
     "zero_to_60mph_s": 3.7,
     "brake_70mph_ft": 148,
     "skidpad_300ft_g": 1.1,
@@ -74,6 +136,8 @@
   "lamborghini_huracan_lp610_4": {
     "vehicle": "2015 Lamborghini Huracán LP610-4",
     "source": "https://www.caranddriver.com/reviews/a15108747/2015-lamborghini-huracan-lp610-4-tested-review/",
+    "rolling_5_to_60mph_s": 3.2,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 2.5,
     "brake_70mph_ft": 144,
     "skidpad_300ft_g": 1.01,
@@ -82,9 +146,20 @@
   "toyota_gr_supra_3_0": {
     "vehicle": "2020 Toyota GR Supra 3.0",
     "source": "https://www.caranddriver.com/reviews/a27440454/2020-toyota-supra-by-the-numbers/",
+    "rolling_5_to_60mph_s": 4.6,
+    "passing_30_to_50mph_s": 2.5,
+    "passing_50_to_70mph_s": 2.8,
+    "rollout_assumed": "3mph",
     "zero_to_60mph_s": 3.8,
     "brake_70mph_ft": 148,
     "skidpad_300ft_g": 1.07,
+    "braking_curve": {
+      "source": "https://www.quattroruote.it/prove/2019/bmw_z4_m40i_vs_toyota_gr_supra_3_0_premium_prova_confronto/_jcr_content/summaryParsys/article_attachment/file.res/Centro-Prove-BMW-Z4-Toyota-Supra.pdf#page=1",
+      "vehicle": "2019 Toyota GR Supra 3.0 Premium, minimum load braking",
+      "distance_m_by_kmh": { "100": 36.9, "200": 134.2 },
+      "road_drag_coefficient": 0.330,
+      "frontal_area_m2": 2.041
+    },
     "notes": "US test car on Michelin Pilot Super Sport tires. EU preset has the eight-speed automatic."
   }
 }

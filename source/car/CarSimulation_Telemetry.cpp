@@ -397,11 +397,21 @@ namespace car
                 for (const char* prefix : {"fl", "fr", "rl", "rr"})
                     fprintf(file, ",%s_surface_name,%s_surface_grip,%s_surface_rolling,%s_surface_mixed", prefix, prefix, prefix, prefix);
                 fputs(",stability_active,target_yaw_rate,fl_stability_brake_torque,fr_stability_brake_torque,rl_stability_brake_torque,rr_stability_brake_torque", file);
-                fputs(",engine_net_output_torque", file);
+                fputs(",engine_net_output_torque,engine_demand,engine_drag_nm,engine_pumping_nm,exhaust_load", file);
                 fputs(",front_arb_twist_rad,front_arb_torque_nm,fl_arb_arm_world_y_n,fr_arb_arm_world_y_n", file);
                 fputs(",rear_arb_twist_rad,rear_arb_torque_nm,rl_arb_arm_world_y_n,rr_arb_arm_world_y_n", file);
+                fputs(",fl_tread_bulk_c,fr_tread_bulk_c,rl_tread_bulk_c,rr_tread_bulk_c", file);
                 fputs(",fl_patch_temp_c,fr_patch_temp_c,rl_patch_temp_c,rr_patch_temp_c", file);
-                fputs(",physics_skeleton_json", file);
+                for (const char* prefix : {"fl", "fr", "rl", "rr"})
+                    fprintf(file, ",%s_friction_use,%s_slip_power_w,%s_signed_trail_m,%s_align_nm", prefix, prefix, prefix, prefix);
+                for (const char* prefix : {"fl", "fr", "rl", "rr"})
+                    fprintf(file, ",%s_patch_wear,%s_peak_wear,%s_tread_loss_mm,%s_tread_phase_rad", prefix, prefix, prefix, prefix);
+                for (const char* prefix : {"fl", "fr", "rl", "rr"}) fprintf(file, ",%s_turn_nm", prefix);
+                for (const char* prefix : {"fl", "fr", "rl", "rr"})
+                    fprintf(file, ",%s_patch_length_m,%s_patch_width_m", prefix, prefix);
+                for (const char* prefix : {"fl", "fr", "rl", "rr"}) fprintf(file, ",%s_lateral_response_m", prefix);
+                fputs(",steering_rack,center_slip_rad_s,center_transfer_nm,shift_lateral_load,rack_position_m,rack_reaction_n,rack_fraction,direct_rack,handwheel_900_nm,active_pinion_ratio,transfer_ratio,overall_ratio", file);
+                fputs(",air_c,road_c,pressure_pa,air_density_kg_m3,wind_x_ms,wind_y_ms,wind_z_ms,aero_front_z_m,aero_rear_z_m,aero_front_downforce_n,aero_rear_downforce_n,aero_lift_power_w,aero_center_y_m,aero_side_front_n,aero_side_rear_n,aero_side_yaw_nm,column_twist_deg,physics_skeleton_json", file);
                 fputc('\n', file);
                 frame_counter = 0;
                 elapsed_time  = 0.0f;
@@ -590,11 +600,41 @@ namespace car
                     assisted_actuators.target_yaw_rate, assisted_actuators.stability_brake_torque[0],
                     assisted_actuators.stability_brake_torque[1], assisted_actuators.stability_brake_torque[2],
                     assisted_actuators.stability_brake_torque[3]);
-                fprintf(file, ",%.6g", engine_net_output_torque);
+                fprintf(file, ",%.6g,%.6g,%.6g,%.6g,%.6g", engine_net_output_torque, engine_demand,
+                    engine_drag_torque, engine_pumping_torque, exhaust_load);
                 for (const auto* bar : {&multibody.front_arb, &multibody.rear_arb})
                     fprintf(file, ",%.6g,%.6g,%.6g,%.6g", bar->twist(), bar->torque(),
                         bar->reaction(bar->left_lower).y, bar->reaction(bar->right_lower).y);
-                for (const auto& w : wheels) fprintf(file, ",%.6g", w.thermal.contact_average(w.rotation));
+                for (const auto& w : wheels)
+                    fprintf(file, ",%.6g", (w.thermal.belt[0] + w.thermal.belt[1] + w.thermal.belt[2]) / 3.0f);
+                for (const auto& w : wheels) fprintf(file, ",%.6g", w.thermal.contact_average(w.tread_phase));
+                for (int i = 0; i < wheel_count; ++i)
+                    fprintf(file, ",%.6g,%.6g,%.6g,%.6g", wheels[i].friction_use, wheels[i].slip_power,
+                        get_wheel_signed_trail(i), get_wheel_self_aligning_torque(i));
+                for (const auto& w : wheels)
+                {
+                    const float wear = w.wear_at(w.tread_phase);
+                    fprintf(file, ",%.6g,%.6g,%.6g,%.6g", wear, w.peak_wear(), 1000 * tread_loss(wear), w.tread_phase);
+                }
+                for (const auto& w : wheels) fprintf(file, ",%.6g", w.turn_moment * spec.self_align_gain);
+                for (const auto& w : wheels) fprintf(file, ",%.6g,%.6g", w.contact_patch_length, w.contact_patch_width);
+                for (const auto& w : wheels) fprintf(file, ",%.6g", w.lateral_response_m);
+                fprintf(file, ",%.6g,%.6g,%.6g,%.6g", get_steering_rack(), center_slip_rad_s, center_transfer_nm, shift_lateral_load);
+                fprintf(file, ",%.7g,%.7g,%.7g,%d,%.7g", rack_displacement, get_rack_reaction(), get_rack_fraction(), input_target.direct_rack ? 1 : 0, get_handwheel_torque(handwheel_lock_rad));
+                fprintf(file, ",%.7g,%.7g,%.7g", spec.pinion_ratio(current_gear), spec.transfer_ratio, spec.overall_ratio(current_gear));
+                fprintf(file, ",%.6g,%.6g,%.8g,%.7g,%.6g,%.6g,%.6g", ambient_temperature, road_temperature, ambient_pressure,
+                    air_density, wind_velocity.x, wind_velocity.y, wind_velocity.z);
+                const PxVec3 forward = pose.q.rotate(PxVec3(0, 0, 1));
+                fprintf(file, ",%.6g,%.6g,%.6g,%.6g,%.6g",
+                    (aero_debug.front_aero_pos - pose.p).dot(forward), (aero_debug.rear_aero_pos - pose.p).dot(forward),
+                    aero_debug.front_downforce_n, aero_debug.rear_downforce_n,
+                    (aero_debug.front_downforce + aero_debug.rear_downforce).dot(aero_debug.velocity));
+                const PxVec3 aero_right = pose.q.rotate(PxVec3(1, 0, 0));
+                fprintf(file, ",%.6g,%.6g,%.6g,%.6g",
+                    (aero_debug.position - pose.p).dot(pose.q.rotate(PxVec3(0, 1, 0))),
+                    aero_debug.side_load[0].dot(aero_right), aero_debug.side_load[1].dot(aero_right),
+                    aero_debug.side_yaw_nm);
+                fprintf(file, ",%.7g", column_twist * 180.0f / PxPi);
                 fputs(",\"", file);
                 if (log_skeleton)
                 {

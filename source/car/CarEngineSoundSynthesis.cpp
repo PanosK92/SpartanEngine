@@ -13,7 +13,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cstdio>
 #include <cstring>
 #include <mutex>
-#include <numeric>
 #include <string>
 #include <vector>
 #include "../math/Intrinsics.h"
@@ -49,7 +48,7 @@ namespace engine_sound
         constexpr float lighthill_constant = 5.0e-5f;
         constexpr float jet_noise_peak_hz  = 4000.0f;
 
-        // valve events in crank degrees after firing tdc, the exhaust valve opening is the event clock
+        // valve events in crank degrees after firing tdc, the power stroke starts at compression TDC
         constexpr float exhaust_valve_open_deg = 135.0f;
         constexpr float intake_valve_open_deg  = 350.0f;
 
@@ -628,7 +627,9 @@ namespace engine_sound
         struct cylinder
         {
             int   bank        = 0;
-            float fire_angle  = 0.0f;
+            float fire_angle  = 0.0f; // compression TDC
+            bool burning = false;
+            bool pending_opening = false;
             float imbalance   = 1.0f;
             float lever_m     = 0.0f;
             // crank degrees since the exhaust valve opened, huge means the valve is shut
@@ -745,6 +746,7 @@ namespace engine_sound
             float valve_throat   = 0.0f;
             float valve_duration = 240.0f;
             // cylinder pressure at exhaust valve opening over manifold pressure, for a burning charge
+            float pressure_per_nm = 0.0f;
             float fired_pressure_ratio = 4.6f;
             // choked flow of a full charge through the open valves, only used to normalise envelopes
             float reference_flow = 1.0f;
@@ -761,12 +763,6 @@ namespace engine_sound
             // (1 - m) / (1 + m) of itself at flow mach m; negligible at idle, large flat out; the primaries
             // measure theirs, see exhaust_bank::primary_mach
             float primary_mach_follow    = 1.0f;
-            // the limiter fires every this many sparks; it shares no factor with the cylinder count, or the same few
-            // cylinders would get every spark, all of them on one bank where the firing order goes from bank to bank
-            std::uint32_t cut_stride     = 4;
-            // a pocket of unburnt charge big enough to light off in the pipe takes about four cylinders' worth, so
-            // pops come at a rate set by engine speed, not once per cylinder
-            float pocket_share           = 1.0f;
             float tailpipe_radius   = 0.03f;
             float radiation_gain    = 0.0f;
             float turbine_transmission = 1.0f;
@@ -790,6 +786,9 @@ namespace engine_sound
             float cam_drive_level   = 0.0f;
             // a water jacket damps what the block radiates, an air cooled one lets it all out
             float structure_gain    = 1.0f;
+            biquad block_mode;
+            biquad head_mode;
+            float impulse_scale = 1.0f;
             float gear_whine        = 1.0f;
             float gas_temperature   = primary_cold_temperature;
             float back_pressure     = ambient_pressure;
@@ -855,8 +854,6 @@ namespace engine_sound
                 openness = std::clamp(1.1f - config.muffler_level, 0.1f, 1.0f);
                 // long enough to see a whole cycle of a slow idle's pulses as one stream
                 primary_mach_follow = 1.0f - expf(-1.0f / (0.02f * sample_rate));
-                cut_stride   = std::gcd(n, 4) == 1 ? 4u : (n % 5 != 0 ? 5u : 3u);
-                pocket_share = std::min(1.0f, 4.0f / static_cast<float>(n));
 
                 // slider crank with a typical rod of 1.6 strokes
                 const float bore         = std::max(config.bore_mm, 20.0f) * 1.0e-3f;
@@ -901,7 +898,14 @@ namespace engine_sound
                 valve_curtain  = 0.65f * ports * pi * valve_diameter * 0.26f * valve_diameter;
                 valve_throat   = 0.65f * 0.9f * valve_ports;
                 valve_duration = std::clamp(intake_duration + 20.0f + 20.0f * config.engine_stage, 200.0f, 320.0f);
-                // a higher expansion ratio takes more out of the gas before the valve opens
+                // Four-stroke work per cylinder is 4 pi T / n. For ideal Otto
+                // expansion W = Q (1 - CR^(1-gamma)). Heat remaining at
+                // exhaust opening adds (gamma-1) Q (Vc/V)^(gamma-1) / V.
+                const float opening = volume(exhaust_valve_open_deg);
+                const float efficiency = 1.0f - powf(clearance / (clearance + piston_area * stroke), gas_gamma - 1.0f);
+                pressure_per_nm = (4.0f * pi / n) * (gas_gamma - 1.0f) * powf(clearance / opening, gas_gamma - 1.0f)
+                    / (opening * efficiency);
+                // Fallback for callers without a simulated crank torque.
                 fired_pressure_ratio = 4.6f * powf(10.0f / std::max(config.compression_ratio, 6.0f), 0.25f);
                 const float psi_choked = sqrtf(gas_gamma) * powf(2.0f / (gas_gamma + 1.0f), (gas_gamma + 1.0f) / (2.0f * (gas_gamma - 1.0f)));
                 reference_flow = valve_throat * 5.0e5f / sqrtf(gas_constant * 1200.0f) * psi_choked;
@@ -957,6 +961,12 @@ namespace engine_sound
                     default: cam_drive_order = 21.0f; cam_drive_level = 0.0035f; break;
                 }
                 structure_gain = config.air_cooled ? 1.6f : 1.0f;
+                // Approximate structure modes. Scale the block by cylinder
+                // pitch and the head by valve size. A sampled impact has
+                // constant area in seconds at different output rates.
+                block_mode.set_bandpass(std::clamp(1250.0f * 0.086f / bore, 800.0f, 2000.0f), 2.0f, sample_rate);
+                head_mode.set_bandpass(tick_hz, 2.5f, sample_rate);
+                impulse_scale = sample_rate / 96000.0f;
                 switch (config.gearbox)
                 {
                     case gearbox_type::dual_clutch: gear_whine = 1.4f; break;
@@ -1062,7 +1072,7 @@ namespace engine_sound
                 }
 
                 // each power stroke is a half sine of gas torque over the 180 degrees after tdc
-                torque_mean = static_cast<float>(n) * (360.0f / pi) / 720.0f;
+                torque_mean = 0.0f;
                 torque_ripple = 0.0f;
                 next_event  = 0;
                 crank_angle = 0.0f;
@@ -1072,11 +1082,15 @@ namespace engine_sound
             void reset()
             {
                 header_motion.reset();
+                block_mode.reset();
+                head_mode.reset();
                 intake_runner.reset();
                 intake_crossfeed.clear();
                 for (cylinder& c : cylinders)
                 {
                     c.valve_phase = 1.0e9f;
+                    c.burning = false;
+                    c.pending_opening = false;
                     c.front.reset();
                     c.echo.clear();
                     c.down.reset();
@@ -1266,6 +1280,7 @@ namespace engine_sound
             float time = 0.0f;
             float rpm = 0.0f;
             float rpm_heard = 0.0f;
+            float combustion_nm = 0.0f;
             float throttle = 0.0f;
             float load = 0.0f;
             float boost = 0.0f;
@@ -1514,7 +1529,7 @@ namespace engine_sound
             m_pending = std::move(model);
         }
 
-        void set_parameters(float rpm, float throttle, float load, float boost, bool fuel_cut, int gear, bool shifting, listener_view view, float gearbox_rpm, bool overrun, float bank_pan)
+        void set_parameters(float rpm, float throttle, float load, float boost, bool fuel_cut, int gear, bool shifting, listener_view view, float gearbox_rpm, bool overrun, float bank_pan, float combustion_nm)
         {
             m_target_rpm.store(std::isfinite(rpm) ? std::clamp(rpm, 0.0f, 30000.0f) : 0.0f, std::memory_order_relaxed);
             m_target_throttle.store(std::isfinite(throttle) ? clamp01(throttle) : 0.0f, std::memory_order_relaxed);
@@ -1522,6 +1537,7 @@ namespace engine_sound
             m_target_boost.store(std::isfinite(boost) ? std::clamp(boost, 0.0f, 10.0f) : 0.0f, std::memory_order_relaxed);
             m_target_gearbox_rpm.store(std::isfinite(gearbox_rpm) ? std::clamp(fabsf(gearbox_rpm), 0.0f, 30000.0f) : 0.0f, std::memory_order_relaxed);
             m_target_bank_pan.store(std::isfinite(bank_pan) ? std::clamp(bank_pan, -1.0f, 1.0f) : 1.0f, std::memory_order_relaxed);
+            m_combustion_nm.store(std::isfinite(combustion_nm) ? combustion_nm : -1.0f, std::memory_order_relaxed);
             m_fuel_cut.store(fuel_cut, std::memory_order_relaxed);
             m_overrun.store(overrun, std::memory_order_relaxed);
             m_gear.store(gear, std::memory_order_relaxed);
@@ -1569,6 +1585,7 @@ namespace engine_sound
             const float target_boost    = m_target_boost.load(std::memory_order_relaxed);
             const float target_gearbox  = m_target_gearbox_rpm.load(std::memory_order_relaxed);
             const float target_bank_pan = m_target_bank_pan.load(std::memory_order_relaxed);
+            const float combustion_nm   = m_combustion_nm.load(std::memory_order_relaxed);
             const bool  fuel_cut        = m_fuel_cut.load(std::memory_order_relaxed);
             const bool  overrun         = m_overrun.load(std::memory_order_relaxed);
             const bool  shifting        = m_shifting.load(std::memory_order_relaxed);
@@ -1660,20 +1677,20 @@ namespace engine_sound
 
                 if ((m_control_counter++ % control_interval) == 0)
                 {
-                    update_control(model, p, rpm, rpm_norm, throttle, load, boost_norm, fuel_cut, overrun, shifting, target_bank_pan, view_target, body_cutoff_target, cabin_gain_target);
+                    update_control(model, p, rpm, rpm_norm, throttle, load, boost_norm, fuel_cut, overrun, target_bank_pan, view_target, body_cutoff_target, cabin_gain_target);
                 }
 
                 const float white = m_noise.bipolar();
                 const float combustion_noise = m_jet_noise.process(white) * m_jet_noise_scale;
 
                 model_frame frame;
-                step_model(model, p, rpm, load, rpm_norm, boost_norm, fuel_cut, combustion_noise, dt, frame);
+                step_model(model, p, rpm, load, rpm_norm, boost_norm, fuel_cut, combustion_nm, combustion_noise, dt, frame);
                 if (m_fading && m_crossfade < 1.0f)
                 {
                     // both engines play for a moment, equal power, so an upgrade never drops out
                     // the new pipes start empty, so they run unheard until their first pulses are through
                     model_frame previous;
-                    step_model(*m_fading, p, rpm, load, rpm_norm, boost_norm, fuel_cut, combustion_noise, dt, previous);
+                    step_model(*m_fading, p, rpm, load, rpm_norm, boost_norm, fuel_cut, combustion_nm, combustion_noise, dt, previous);
                     const float fade = std::max(m_crossfade, 0.0f);
                     frame.blend(previous, sinf(0.5f * pi * fade), cosf(0.5f * pi * fade));
                     m_crossfade = std::min(m_crossfade + dt / 0.03f, 1.0f);
@@ -1919,7 +1936,7 @@ namespace engine_sound
 
                     // The mounts transmit through the body even when the bonnet masks the valve gear.
                     const float mechanisms = (tick * tick_gain + timing + injectors) * model.structure_gain + fan + whine + motor;
-                    mech = (frame.motion + mechanisms * m_view_weight[3]) * p.mechanical_level;
+                    mech = (frame.motion + (frame.structure + mechanisms) * m_view_weight[3]) * p.mechanical_level;
                     // Measured starts have a broad gear/brush rasp, pulsed by
                     // compression, rather than a single low electronic tone.
                     if (starter_env > 0.0f || starter_click > 1e-5f)
@@ -2026,6 +2043,7 @@ namespace engine_sound
                         row.time = static_cast<float>(m_dump_progress) / m_output_sample_rate;
                         row.rpm = target_rpm;
                         row.rpm_heard = m_rpm_smooth.z;
+                        row.combustion_nm = combustion_nm;
                         row.throttle = target_throttle;
                         row.load = target_load;
                         row.boost = target_boost;
@@ -2151,11 +2169,11 @@ namespace engine_sound
                 fopen_s(&file, csv_path.c_str(), "wb");
                 if (file)
                 {
-                    fprintf(file, "time,rpm,rpm_heard,throttle,load,boost,fuel_cut,overrun,shifting,gear,limiter_gain,pops_fired\n");
+                    fprintf(file, "time,rpm,rpm_heard,throttle,load,boost,fuel_cut,overrun,shifting,gear,limiter_gain,pops_fired,combustion_nm\n");
                     for (const dump_row& row : m_dump_rows)
                     {
-                        fprintf(file, "%.4f,%.1f,%.1f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%.4f,%d\n", row.time, row.rpm, row.rpm_heard, row.throttle, row.load, row.boost,
-                            row.fuel_cut ? 1 : 0, row.overrun ? 1 : 0, row.shifting ? 1 : 0, row.gear, row.limiter_gain, row.pops_fired);
+                        fprintf(file, "%.4f,%.1f,%.1f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%.4f,%d,%.4f\n", row.time, row.rpm, row.rpm_heard, row.throttle, row.load, row.boost,
+                            row.fuel_cut ? 1 : 0, row.overrun ? 1 : 0, row.shifting ? 1 : 0, row.gear, row.limiter_gain, row.pops_fired, row.combustion_nm);
                     }
                     fclose(file);
                 }
@@ -2177,6 +2195,7 @@ namespace engine_sound
             float pulse_env = 0.0f;
             float breath    = 0.0f;
             float motion    = 0.0f;
+            float structure = 0.0f;
             float ripple    = 0.0f;
             bool valve_seated = false;
             bool injected = false;
@@ -2188,6 +2207,7 @@ namespace engine_sound
                 pops      = pops * gain_new + previous.pops * gain_previous;
                 pulse_env = pulse_env * gain_new + previous.pulse_env * gain_previous;
                 motion    = motion * gain_new + previous.motion * gain_previous;
+                structure = structure * gain_new + previous.structure * gain_previous;
                 breath    = breath * gain_new + previous.breath * gain_previous;
             }
         };
@@ -2260,7 +2280,7 @@ namespace engine_sound
             return flow;
         }
 
-        void step_model(engine_model& model, const mix_levels& p, float rpm, float load, float rpm_norm, float boost_norm, bool fuel_cut, float combustion_noise, float dt, model_frame& frame)
+        void step_model(engine_model& model, const mix_levels& p, float rpm, float load, float rpm_norm, float boost_norm, bool fuel_cut, float combustion_nm, float combustion_noise, float dt, model_frame& frame)
         {
             const engine_config& cfg = model.config;
             const shape_tables& tables = get_shape_tables();
@@ -2271,6 +2291,8 @@ namespace engine_sound
             const float ripple_amount = std::min(0.008f, 0.0006f / std::max(cfg.crank_inertia, 0.01f)) * (1.0f - 0.7f * rpm_norm);
             const float deg_per_sample = rpm * (1.0f + ripple * ripple_amount * load) * 6.0f * dt;
             frame.ripple = ripple;
+            float combustion_impulse = 0.0f;
+            float seat_impulse = 0.0f;
             model.crank_angle += deg_per_sample;
             for (int guard = 0; guard < n; guard++)
             {
@@ -2279,7 +2301,14 @@ namespace engine_sound
                 {
                     break;
                 }
-                fire(model, c, model.crank_angle - c.fire_angle, load, rpm_norm, boost_norm, fuel_cut, p);
+                fire(model, c, model.crank_angle - c.fire_angle, load, rpm_norm, boost_norm, fuel_cut, combustion_nm, p);
+                if (c.burning)
+                {
+                    // Energy of a pressure impulse scales with stroke work.
+                    const float work = combustion_nm >= 0.0f ? 4.0f * pi * combustion_nm / n
+                        : c.gas_pressure * c.gas_volume;
+                    combustion_impulse += sqrtf(work / 500.0f) * c.imbalance;
+                }
                 model.next_event++;
                 if (model.next_event >= n)
                 {
@@ -2288,35 +2317,44 @@ namespace engine_sound
                 }
             }
 
-            // cylinders into their primaries, a cylinder's event angle is its exhaust valve opening
+            // cylinders into their primaries, the exhaust valve follows compression TDC
             const float inverse_reference_flow = 1.0f / model.reference_flow;
             float bank_in[2] = { 0.0f, 0.0f };
             float induction[2] = {};
             float torque = 0.0f;
+            model.torque_mean = 0.0f;
             float header_moment = 0.0f;
             for (cylinder& c : model.cylinders)
             {
                 c.at_valve    = c.up.arrive();
                 c.at_junction = c.down.arrive();
                 float excitation = 0.0f;
-                if (c.valve_phase < model.valve_duration)
+                if (c.valve_phase >= 0.0f && c.valve_phase < model.valve_duration)
                 {
                     float jet_noise = 0.0f;
+                    if (c.pending_opening && &model == m_model.get())
+                    {
+                        c.pending_opening = false;
+                        ++m_debug.exhaust_openings;
+                        m_debug.last_opening_pressure_bar = c.gas_pressure / pascal_per_bar;
+                    }
                     const float flow = valve_flow(model, c, tables, dt, jet_noise);
                     // the wave the flow launches, plus the roar of the jet's turbulence
                     excitation = model.primary_impedance * flow + c.turbulence * jet_noise * combustion_noise;
                     header_moment += c.lever_m * excitation;
                     frame.pulse_env += std::max(flow, 0.0f) * inverse_reference_flow;
-                    c.valve_phase += deg_per_sample;
                 }
+                if (c.valve_phase < model.valve_duration)
+                    c.valve_phase += deg_per_sample;
                 // the valve face sends back what arrives, plus what the flow launches
                 const float echo = c.echo.read(c.front.latency());
                 c.echo.write(c.at_valve);
                 c.down.send(echo + c.front.process(excitation));
                 bank_in[c.bank] += c.at_junction;
 
-                float since_tdc = wrap_720(model.crank_angle - c.fire_angle + exhaust_valve_open_deg);
-                if (since_tdc < 180.0f)
+                const float since_tdc = wrap_720(model.crank_angle - c.fire_angle);
+                if (c.burning) model.torque_mean += 0.5f / pi;
+                if (c.burning && since_tdc < 180.0f)
                 {
                     torque += tables.sine_lobe(since_tdc * (1.0f / 180.0f));
                 }
@@ -2326,15 +2364,23 @@ namespace engine_sound
                     const float f = since_tdc * engine_model::volume_steps_per_degree;
                     const int i = static_cast<int>(f);
                     induction[c.bank] += lerp(model.intake_table[i], model.intake_table[i + 1], f - i) * c.imbalance;
-                    frame.injected |= intake_angle < deg_per_sample && !fuel_cut && m_overrun_level < 0.98f;
+                    frame.injected |= intake_angle < deg_per_sample && !fuel_cut &&
+                        (combustion_nm >= 0.0f ? combustion_nm > 0.0f : m_overrun_level < 0.98f);
                 }
                 // Seat impacts follow the actual cam events, including odd firing intervals.
                 const float inlet_close = intake_angle - model.intake_duration;
                 const float exhaust_close = since_tdc - exhaust_valve_open_deg - model.valve_duration;
-                frame.valve_seated |= (inlet_close >= 0.0f && inlet_close < deg_per_sample) ||
-                                      (exhaust_close >= 0.0f && exhaust_close < deg_per_sample);
+                if (inlet_close >= 0.0f && inlet_close < deg_per_sample)
+                    seat_impulse += c.imbalance;
+                if (exhaust_close >= 0.0f && exhaust_close < deg_per_sample)
+                    seat_impulse += c.imbalance;
             }
             model.torque_ripple = torque;
+            frame.valve_seated = seat_impulse > 0.0f;
+            const float seat = seat_impulse * model.tick_level;
+            frame.structure = model.structure_gain * model.impulse_scale *
+                (model.block_mode.process(0.7f * combustion_impulse + 0.3f * seat)
+                + model.head_mode.process(0.38f * seat));
             // Pressure times port area gives the force on a bend. This path retains
             // the firing sequence even when a crossover evens out the tailpipe pulses.
             frame.motion = model.header_motion.process(header_moment) * model.primary_area * pascal_per_bar * model.mount_gain;
@@ -2600,7 +2646,6 @@ namespace engine_sound
             m_surge_burst    = 0.0f;
             m_bov_attack     = 1.0f;
             m_surge_attack   = 1.0f;
-            m_prev_shifting  = false;
             m_charge = 0.0f;
             m_turbo_release_time = 1.0f;
             m_lift_time      = 10.0f;
@@ -2661,61 +2706,43 @@ namespace engine_sound
             }
         }
 
-        void fire(engine_model& model, cylinder& c, float lead_deg, float load, float rpm_norm, float boost_norm, bool fuel_cut, const mix_levels& p)
+        void fire(engine_model& model, cylinder& c, float lead_deg, float load, float rpm_norm, float boost_norm,
+            bool fuel_cut, float combustion_nm, const mix_levels& p)
         {
-            const engine_config& cfg = model.config;
-            c.valve_phase = std::max(lead_deg, 0.0f);
-
-            // the limiter drops all but one spark in four or so, on a rotation that takes every cylinder in turn;
-            // closed throttle overrun cuts fuel to all cylinders at once, the film left on the ports leans every
-            // charge out together over a few cycles
-            const bool cut = fuel_cut && (m_cut_counter++ % model.cut_stride) != 0u;
-            const float fuel = 1.0f - m_overrun_level;
-            bool burning = !cut && fuel > 0.02f;
-            if (m_start_combustion < 1.0f)
+            // Latch the charge at compression TDC. A later cut cannot
+            // change gas already expanding in this cylinder.
+            c.valve_phase = lead_deg - exhaust_valve_open_deg;
+            c.pending_opening = true;
+            const auto& cfg = model.config;
+            const bool simulated = combustion_nm >= 0.0f;
+            const float fuel = simulated ? (combustion_nm > 0.0f ? 1.0f : 0.0f) : 1.0f - m_overrun_level;
+            c.burning = !fuel_cut && fuel > 0.02f;
+            if (c.burning && m_start_combustion < 1.0f)
+                c.burning = m_start_combustion > 0.0f && m_event_rng.uniform() < m_start_combustion;
+            if (&model == m_model.get())
             {
-                // early cycles pump air, cylinders begin catching one by one
-                burning = burning && m_start_combustion > 0.0f && m_event_rng.uniform() < m_start_combustion;
+                ++m_debug.power_strokes;
+                if (c.burning) ++m_debug.burning_strokes;
             }
 
-            // the throttle sets manifold pressure, a turbo adds its boost on top
-            const float boost_bar = boost_norm * cfg.boost_max_pressure;
-            const float manifold  = ambient_pressure * lerp(0.3f, 1.0f, clamp01(load / 0.85f)) + boost_bar * pascal_per_bar;
-
-            // an unburnt charge is compressed and expanded again, a little is lost to the walls
-            float pressure    = 0.9f * manifold;
+            const float manifold = ambient_pressure * lerp(0.3f, 1.0f, clamp01(load / 0.85f))
+                + boost_norm * cfg.boost_max_pressure * pascal_per_bar;
+            float pressure = 0.9f * manifold;
             float temperature = 450.0f;
-            if (burning)
+            if (c.burning)
             {
-                // cycle to cycle spread, lumpy at idle and light load, steady at full throttle; unit variance
                 const float spread = cfg.combustion_variation * (1.0f + 3.0f * (1.0f - clamp01(load)));
-                const float cycle  = 1.0f + spread * 1.22f * (m_event_rng.bipolar() + m_event_rng.bipolar());
-                // at speed there is less time to lose heat and the burn ends later, more pressure is left
-                const float fired = manifold * model.fired_pressure_ratio * (1.0f + 0.15f * rpm_norm) * c.imbalance * std::max(cycle, 0.3f);
-                pressure    = lerp(pressure, fired, fuel);
+                const float cycle = 1.0f + spread * 1.22f * (m_event_rng.bipolar() + m_event_rng.bipolar());
+                // Gross torque already includes boost, idle control and traction cuts.
+                const float rise = simulated ? combustion_nm * model.pressure_per_nm
+                    : manifold * model.fired_pressure_ratio * (1.0f + 0.15f * rpm_norm) - pressure;
+                pressure += rise * fuel * c.imbalance * std::max(cycle, 0.3f);
                 temperature = lerp(temperature, 1000.0f + 250.0f * clamp01(load), fuel);
-                if (m_spark_retard)
-                {
-                    // a late burn does little work on the piston, the valve opens on hotter, denser gas that is
-                    // still burning, and some of it lights off in the pipe
-                    pressure    *= 1.3f;
-                    temperature += 250.0f;
-                    if (m_event_rng.uniform() < 0.15f * model.pocket_share * clamp01(p.pop_rate))
-                    {
-                        trigger_pop(model, c.bank, 0.4f + 0.4f * m_event_rng.uniform());
-                    }
-                }
             }
-            c.gas_volume   = model.volume(exhaust_valve_open_deg + c.valve_phase);
+            c.gas_volume = model.volume(exhaust_valve_open_deg);
             c.gas_pressure = pressure;
-            c.gas_mass     = pressure * c.gas_volume / (gas_constant * temperature);
-            c.turbulence   = p.rasp;
-
-            // raw charge meeting a hot pipe lights off behind the head
-            if (m_start_combustion >= 1.0f && cut && m_event_rng.uniform() < 0.12f * model.pocket_share * clamp01(p.pop_rate))
-            {
-                trigger_pop(model, c.bank, 0.6f + 0.6f * m_event_rng.uniform());
-            }
+            c.gas_mass = pressure * c.gas_volume / (gas_constant * temperature);
+            c.turbulence = p.rasp;
         }
 
         void trigger_pop(engine_model& model, int bank, float amplitude)
@@ -2735,14 +2762,12 @@ namespace engine_sound
             m_debug.pops_fired++;
         }
 
-        void update_control(engine_model& model, const mix_levels& p, float rpm, float rpm_norm, float throttle, float load, float boost_norm, bool fuel_cut, bool overrun, bool shifting, float bank_pan, const float* view_target, float body_cutoff_target, float cabin_gain_target)
+        void update_control(engine_model& model, const mix_levels& p, float rpm, float rpm_norm, float throttle, float load, float boost_norm, bool fuel_cut, bool overrun, float bank_pan, const float* view_target, float body_cutoff_target, float cabin_gain_target)
         {
             const engine_config& cfg = model.config;
             const float block_dt = static_cast<float>(control_interval) / m_sample_rate;
 
             m_overrun_level = m_overrun_smooth.process(overrun ? 1.0f : 0.0f);
-            // a gearbox cuts torque for the shift by retarding the spark, the throttle stays open
-            m_spark_retard = shifting && throttle > 0.5f;
             m_bank_pan = m_bank_pan_smooth.process(bank_pan);
 
             // an active flap opens once the driver leans on it past the lower revs, and takes a moment to swing
@@ -2819,16 +2844,17 @@ namespace engine_sound
                 // Remember charge upstream of the throttle, which survives the drop
                 // in manifold telemetry and the smoothed throttle's release threshold.
                 m_charge = std::max(boost_norm, m_charge * expf(-block_dt / 0.2f));
-                if (throttle > 0.45f && !shifting && m_turbo_release_time > 0.12f)
+                if (throttle > 0.45f && m_turbo_release_time > 0.12f)
                 {
                     const float reopen_decay = expf(-block_dt / 0.025f);
                     m_surge_env *= reopen_decay;
                     m_bov_env *= reopen_decay;
                 }
 
-                // lift off or a shift with the manifold pressurised vents the compressor
-                bool shift_start = shifting && !m_prev_shifting;
-                if ((lift || shift_start) && m_charge > 0.25f && m_turbo_release_time > 0.15f)
+                // A shift only vents a charged intake if the throttle closes.
+                // Engine demand already includes the gearbox lift. A power
+                // shift can keep the throttle open throughout the change.
+                if (lift && m_charge > 0.25f && m_turbo_release_time > 0.15f)
                 {
                     float charge = clamp01(m_charge);
                     m_turbo_release_time = 0.0f;
@@ -2844,7 +2870,6 @@ namespace engine_sound
                     m_surge_bp.reset();
                     m_bov_attack = m_surge_attack = 0.0f;
                 }
-                m_prev_shifting = shifting;
             }
 
             // overrun, a closed throttle at speed keeps feeding a hot pipe
@@ -2883,6 +2908,7 @@ namespace engine_sound
 
         std::atomic<float> m_target_rpm { 0.0f };
         std::atomic<float> m_target_throttle { 0.0f };
+        std::atomic<float> m_combustion_nm { -1.0f };
         std::atomic<float> m_target_load { 0.0f };
         std::atomic<float> m_target_boost { 0.0f };
         std::atomic<float> m_target_gearbox_rpm { 0.0f };
@@ -2909,8 +2935,6 @@ namespace engine_sound
         one_pole m_bank_pan_smooth;
         one_pole m_gas_temperature;
         float    m_overrun_level = 0.0f;
-        std::uint32_t m_cut_counter = 0;
-        bool     m_spark_retard  = false;
         float    m_bank_pan      = 1.0f;
         one_pole m_shaft_smooth;
         one_pole m_pulse_env_smooth;
@@ -2978,7 +3002,6 @@ namespace engine_sound
         float m_attack_step    = 0.005f;
         float m_shaft_coast = 0.001f;
         float m_surge_rate_slew   = 0.0001f;
-        bool  m_prev_shifting  = false;
         float m_tick_env       = 0.0f;
         float m_tick_decay     = 0.98f;
         float m_whine_phase    = 0.0f;
@@ -3022,9 +3045,9 @@ namespace engine_sound
         m_implementation->configure(config);
     }
 
-    void synthesizer::set_parameters(float rpm, float throttle, float load, float boost_pressure, bool fuel_cut, int gear, bool shifting, listener_view view, float gearbox_rpm, bool overrun, float bank_pan)
+    void synthesizer::set_parameters(float rpm, float throttle, float load, float boost_pressure, bool fuel_cut, int gear, bool shifting, listener_view view, float gearbox_rpm, bool overrun, float bank_pan, float combustion_nm)
     {
-        m_implementation->set_parameters(rpm, throttle, load, boost_pressure, fuel_cut, gear, shifting, view, gearbox_rpm, overrun, bank_pan);
+        m_implementation->set_parameters(rpm, throttle, load, boost_pressure, fuel_cut, gear, shifting, view, gearbox_rpm, overrun, bank_pan, combustion_nm);
     }
 
     void synthesizer::set_electric(float motor_rpm, float motor_load)
@@ -3103,9 +3126,9 @@ namespace engine_sound
         get_synthesizer().configure(config);
     }
 
-    void set_parameters(float rpm, float throttle, float load, float boost, bool fuel_cut, int gear, bool shifting, listener_view view, float gearbox_rpm, bool overrun, float bank_pan)
+    void set_parameters(float rpm, float throttle, float load, float boost, bool fuel_cut, int gear, bool shifting, listener_view view, float gearbox_rpm, bool overrun, float bank_pan, float combustion_nm)
     {
-        get_synthesizer().set_parameters(rpm, throttle, load, boost, fuel_cut, gear, shifting, view, gearbox_rpm, overrun, bank_pan);
+        get_synthesizer().set_parameters(rpm, throttle, load, boost, fuel_cut, gear, shifting, view, gearbox_rpm, overrun, bank_pan, combustion_nm);
     }
 
     void set_electric(float motor_rpm, float motor_load)

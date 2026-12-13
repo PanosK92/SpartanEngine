@@ -57,8 +57,7 @@ namespace car
     {
 // global environment and surface constants
         constexpr float air_density                  = 1.225f;
-        // lateral grip peaks at a small negative camber
-        constexpr float camber_optimal               = -0.0436f;
+        // Symmetric contact loss. Directional camber thrust is resolved in the tire model.
         constexpr float camber_grip_loss             = 16.0f;
         constexpr float surface_friction_asphalt     = 1.0f;
         constexpr float surface_friction_concrete    = 0.95f;
@@ -80,10 +79,14 @@ namespace car
         PxVec3 side_force       = PxVec3(0);
         PxVec3 front_aero_pos   = PxVec3(0);
         PxVec3 rear_aero_pos    = PxVec3(0);
-        PxVec3 side_aero_pos    = PxVec3(0);
+        PxVec3 side_pos[2]      = {PxVec3(0), PxVec3(0)};
+        PxVec3 side_load[2]     = {PxVec3(0), PxVec3(0)};
+        float  side_yaw_nm      = 0.0f; // moment about the side area midpoint
         float  ride_height      = 0.0f;
         float  yaw_angle        = 0.0f;
         float  ground_effect_factor = 1.0f;
+        float  front_downforce_n = 0.0f; // signed, positive pushes down
+        float  rear_downforce_n = 0.0f;
         bool   valid            = false;
     };
 
@@ -119,6 +122,14 @@ namespace car
     {
         float surface[3] = { 50.0f, 50.0f, 50.0f }; // inside, middle, outside
         float core        = 50.0f;
+        float belt[3] = { 50.0f, 50.0f, 50.0f }; // tread below the sliding surface
+
+        void reset_temperature(float celsius)
+        {
+            core = celsius;
+            for (int z = 0; z < 3; ++z) surface[z] = belt[z] = celsius;
+            for (auto& sector : offset) for (float& zone : sector) zone = 0;
+        }
 
         // Circumferential deviations from each zone mean, in degrees C.
         // A locked wheel keeps heating the same tread instead of the whole belt.
@@ -156,6 +167,25 @@ namespace car
         float avg_surface() const { return (surface[0] + surface[1] + surface[2]) / 3.0f; }
     };
 
+    // A tread row is a circle perpendicular to the axle. On a plane its
+    // support direction is the road normal projected into that circle.
+    inline float planar_tread_contact(const PxVec3& center, const PxVec3& axis, const PxVec3& normal,
+        float radius, float height, PxVec3& point)
+    {
+        PxVec3 radial = normal - axis * axis.dot(normal);
+        const float projection = radial.normalize();
+        if (projection < 1e-4f) return 0.0f;
+        point = center - radial * (height / projection);
+        return radius * projection - height;
+    }
+
+    // Remove only wheel spin. Its rolling speed is integrated separately with
+    // the loaded rolling radius. Steering and camber rates still move the tread.
+    inline PxVec3 tire_carrier_velocity(const PxVec3& linear, const PxVec3& angular, const PxVec3& axis, const PxVec3& arm)
+    {
+        return linear + (angular - axis * angular.dot(axis)).cross(arm);
+    }
+
     struct tire_probe_row
     {
         PxVec3        point       = PxVec3(0.0f);
@@ -191,6 +221,14 @@ namespace car
         const PxRigidActor* contact_actor = nullptr;
         float        angular_velocity     = 0.0f;
         float        rotation             = 0.0f;
+        float        tread_phase          = 0.0f;
+
+        // Material angle at the contact, with zero at the local -Y tread.
+        float contact_phase(const PxQuat& pose, const PxVec3& down) const
+        {
+            const PxVec3 normal = pose.rotateInv(grounded ? contact_normal : -down);
+            return atan2f(-normal.z, normal.y);
+        }
         float        tire_load            = 0.0f;
         float        slip_angle           = 0.0f;
         float        slip_ratio           = 0.0f;
@@ -206,7 +244,28 @@ namespace car
         wheel_force_debug force_debug;
         tire_thermal thermal;
         float        brake_temp           = 30.0f;
-        float        wear                 = 0.0f;
+        float        wear                 = 0.0f; // mean over the circumference
+        float        sector_wear[tire_thermal::sectors] = {};
+
+        float wear_at(float phase) const
+        {
+            const tire_thermal::footprint patch(phase);
+            return sector_wear[patch.first] * (1.0f - patch.fraction) + sector_wear[patch.second] * patch.fraction;
+        }
+
+        float peak_wear() const
+        {
+            float peak = 0;
+            for (float value : sector_wear) peak = PxMax(peak, value);
+            return peak;
+        }
+
+        void clear_wear()
+        {
+            for (float& value : sector_wear) value = 0;
+            wear = 0;
+        }
+
         surface_type contact_surface      = surface_asphalt;
         float        surface_grip         = 0.0f; // load-weighted multiplier relative to dry asphalt
         float        surface_rolling      = 0.0f; // load-weighted rolling resistance multiplier
@@ -219,6 +278,7 @@ namespace car
         float        condition_grip       = 1.0f;
         float        condition_stiffness  = 1.0f;
         float        condition_relaxation = 1.0f;
+        float        lateral_response_m   = 0.0f; // lateral diagonal of current slip response matrix
         float        temperature_grip     = 1.0f;
         float        wear_grip            = 1.0f;
         float        brake_efficiency     = 1.0f;
@@ -233,8 +293,13 @@ namespace car
         float        row_load[max_tire_probe_rows] = {};
         int          row_count            = 0;
         float        contact_patch_length = 0.0f;
+        float        contact_patch_width  = 0.0f;
         // fraction of the available friction the patch is using, one means fully sliding
         float        tire_saturation      = 0.0f;
+        float        turn_moment          = 0.0f; // stored footprint twist torque, Nm about road normal
+        float        brush_moment         = 0.0f; // mean forward rolling moment, Nm, before gain
+        float        trail_direction      = 0.0f; // continuous sign of road-relative speed
+        float        longitudinal_fraction = 0.0f; // direction of the previous brush slip
         // force over available grip for either tire model, and the friction work rate at the patch
         float        friction_use         = 0.0f;
         float        slip_power           = 0.0f; // W
@@ -257,11 +322,13 @@ namespace car
         float brake     = 0.0f;
         float steering  = 0.0f;
         float handbrake = 0.0f;
+        bool direct_rack = false;
     };
 
     struct assist_command
     {
         float engine_torque_scale = 1.0f;
+        float traction_force[wheel_count] = {}; // N at the permitted drive slip
         float brake_torque_scale[wheel_count] = { 1.0f, 1.0f, 1.0f, 1.0f };
         float stability_brake_torque[wheel_count] = {};
         float target_yaw_rate = 0.0f;

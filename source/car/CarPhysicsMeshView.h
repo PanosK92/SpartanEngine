@@ -66,6 +66,42 @@ namespace spartan
                 }
             }
 
+            // Tapered annular sector. The two radii may have different
+            // angular widths and offsets (swept spokes, rotor vanes, impellers).
+            void sector(float x0, float x1, float inner, float outer, float angle, float sweep, float root, float tip)
+            {
+                Vector3 v[8];
+                for (int k = 0; k < 8; ++k)
+                {
+                    const bool rim = k % 4 >= 2;
+                    const float r = rim ? outer : inner;
+                    const float a = angle + (rim ? sweep : 0) + (k % 4 == 0 || k % 4 == 3 ? -1 : 1) * (rim ? tip : root);
+                    v[k] = Vector3(k < 4 ? x0 : x1, r * cosf(a), r * sinf(a));
+                }
+                const int faces[][4] = {{0,1,2,3},{7,6,5,4},{0,4,5,1},{1,5,6,2},{2,6,7,3},{3,7,4,0}};
+                for (const auto& f : faces)
+                {
+                    triangle(v[f[0]],v[f[1]],v[f[2]]);
+                    triangle(v[f[0]],v[f[2]],v[f[3]]);
+                }
+            }
+
+            void fasteners(int count, float pitch, float radius, float start, float end)
+            {
+                for (int bolt = 0; bolt < count; ++bolt)
+                {
+                    const float a = bolt * 2 * math::pi / count;
+                    const Vector3 offset(0, pitch*cosf(a), pitch*sinf(a));
+                    const auto first = vertices.size();
+                    lathe({{start,0.0f},{start,radius},{end,radius},{end,0.0f}},6);
+                    for (size_t i = first; i < vertices.size(); ++i)
+                    {
+                        vertices[i].pos[1] += offset.y;
+                        vertices[i].pos[2] += offset.z;
+                    }
+                }
+            }
+
             std::shared_ptr<Mesh> finish()
             {
                 auto mesh = std::make_shared<Mesh>();
@@ -83,6 +119,9 @@ namespace spartan
         void draw_systems(Entity* root, Entity* vehicle, CarPhysics& physics, ::car::Simulation& simulation);
         uint64_t root_id = 0;
         uint32_t primitive_index = 0;
+        // A diagnostic marker can appear mid-frame. Keep named parts
+        // independent of the marker count so their entities remain stable.
+        std::unordered_map<std::string, uint32_t> section_counts;
 
         static Vector3 vector(const physx::PxVec3& v) { return Vector3(v.x, v.y, v.z); }
 
@@ -225,6 +264,11 @@ namespace spartan
         }
 
     public:
+        void draw_cutaway_lines(Entity* vehicle, CarPhysics& physics, ::car::Simulation& simulation)
+        {
+            draw_systems(nullptr, vehicle, physics, simulation);
+        }
+
         void clear()
         {
             if (Entity* root = World::GetEntityById(root_id))
@@ -234,6 +278,7 @@ namespace spartan
             }
             root_id = 0;
             parts.clear();
+            section_counts.clear();
             meshes.clear();
         }
 
@@ -262,6 +307,7 @@ namespace spartan
             // Retired actors and optional parts disappear even when a simulation is rebuilt.
             for (auto& [name, part] : parts) part.used = false;
             primitive_index = 0;
+            for (auto& entry : section_counts) entry.second = 0;
 
             auto position = [&](const physx::PxVec3& p) { return physics.TransformVehiclePointToRender(PhysicsWorld::ToWorldPosition(vector(p))); };
             auto rotation = [&](const physx::PxQuat& q) { return physics.TransformVehicleRotationToRender(Quaternion(q.x, q.y, q.z, q.w)); };
@@ -279,47 +325,145 @@ namespace spartan
                 const float radius = config.wheel_radius_for(i), width = config.wheel_width_for(i);
                 const Vector3 size(width, radius, radius);
                 const std::string prefix = "Wheel " + std::to_string(i);
-                draw(root, prefix + " tire", "tire", center, spin, size, rubber, []
+                // Use the same parabolic crown as the tread probes. Geometry
+                // depends on the casing, never on instantaneous load or spin.
+                const auto& spec = simulation.get_spec();
+                const float crown = std::clamp(spec.tire_crown_drop/radius,0.0f,0.15f);
+                const float tread = std::clamp(spec.tire_tread_width_ratio,0.4f,0.88f);
+                const std::string casing = "tire/" + std::to_string(crown) + "/" + std::to_string(tread);
+                draw(root, prefix + " tire", casing, center, spin, size, rubber, [crown,tread]
                 {
                     Geometry g;
-                    // Rounded sidewalls and four recessed circumferential tread grooves.
-                    std::vector<math::Vector2> p = {{-0.45f,0.68f},{-0.49f,0.74f},{-0.5f,0.84f},{-0.48f,0.93f},{-0.42f,0.98f},{-0.36f,1.0f}};
-                    for (float x : {-0.27f, -0.09f, 0.09f, 0.27f})
+                    auto surface = [&](float x) { return 1.0f + crown * (1.0f/3 - 4*x*x); };
+                    std::vector<math::Vector2> p = {{-0.45f,0.68f},{-0.49f,0.74f},{-0.5f,0.84f},
+                        {-0.49f,0.88f},{-0.492f,0.89f},{-0.48f,0.92f},{-0.46f,0.95f}};
+                    for (int j = 0; j <= 5; ++j)
                     {
-                        p.emplace_back(x - 0.016f, 1.0f); p.emplace_back(x - 0.012f, 0.982f);
-                        p.emplace_back(x + 0.012f, 0.982f); p.emplace_back(x + 0.016f, 1.0f);
+                        const float x = (j*0.2f-0.5f)*tread;
+                        const float edge = j == 0 || j == 5 ? 0 : 0.012f;
+                        if (j > 0) p.emplace_back(x-edge,surface(x-edge)-0.018f);
+                        p.emplace_back(x,surface(x)-0.026f);
+                        if (j < 5) p.emplace_back(x+edge,surface(x+edge)-0.018f);
                     }
-                    p.insert(p.end(), {{0.36f,1.0f},{0.42f,0.98f},{0.48f,0.93f},{0.5f,0.84f},{0.49f,0.74f},{0.45f,0.68f},{-0.45f,0.68f}});
-                    g.lathe(p, 128); return g.finish();
-                });
-                draw(root, prefix + " rim", "rim", center, spin, size, alloy, []
-                {
-                    Geometry g;
-                    g.lathe({{-0.45f,0.65f},{-0.45f,0.7f},{-0.40f,0.71f},{0.40f,0.71f},{0.45f,0.7f},{0.45f,0.65f},{-0.45f,0.65f}});
-                    // Ten open spokes on each face; spaces reveal the rotating disc.
-                    for (int side : {-1, 1}) for (int spoke = 0; spoke < 10; ++spoke)
+                    p.insert(p.end(),{{0.46f,0.95f},{0.48f,0.92f},{0.492f,0.89f},{0.49f,0.88f},
+                        {0.5f,0.84f},{0.49f,0.74f},{0.45f,0.68f},{-0.45f,0.68f}});
+                    g.lathe(p,128);
+                    // Raised shoulder blocks and continuous centre ribs. Each
+                    // lateral groove is staggered relative to its neighbour.
+                    for (int row = 0; row < 5; ++row)
                     {
-                        const float angle = static_cast<float>(spoke) * math::pi * 0.2f;
-                        auto point = [&](float x, float r, float a) { return Vector3(x, r * cosf(a), r * sinf(a)); };
-                        Vector3 v[8];
-                        for (int k = 0; k < 8; ++k)
-                            v[k] = point(static_cast<float>(side) * (k < 4 ? 0.40f : 0.34f), (k % 4 < 2 ? 0.18f : 0.67f), angle + ((k % 4 == 0 || k % 4 == 3) ? -0.045f : 0.045f));
-                        const int faces[][4] = {{0,1,2,3},{7,6,5,4},{0,4,5,1},{1,5,6,2},{2,6,7,3},{3,7,4,0}};
-                        for (const auto& f : faces)
+                        const float x = (row-2)*tread*0.2f;
+                        const float half = tread*0.085f;
+                        if (row == 0 || row == 4)
                         {
-                            if (side > 0) { g.triangle(v[f[0]],v[f[2]],v[f[1]]); g.triangle(v[f[0]],v[f[3]],v[f[2]]); }
-                            else { g.triangle(v[f[0]],v[f[1]],v[f[2]]); g.triangle(v[f[0]],v[f[2]],v[f[3]]); }
+                            for (int j = 0; j < 64; ++j)
+                                g.sector(x-half,x+half,surface(x)-0.024f,surface(x),
+                                    (j+row*0.12f)*math::pi/32,0,0.048f,0.044f);
                         }
+                        else g.lathe({{x-half,surface(x-half)-0.024f},{x-half,surface(x-half)-0.004f},
+                            {x-half+0.005f,surface(x-half)},{x,surface(x)},{x+half-0.005f,surface(x+half)},
+                            {x+half,surface(x+half)-0.004f},{x+half,surface(x+half)-0.024f}},128);
                     }
-                    g.lathe({{-0.43f,0.0f},{-0.43f,0.19f},{0.43f,0.19f},{0.43f,0.0f},{-0.43f,0.0f}}, 64);
                     return g.finish();
                 });
-                draw(root, prefix + " brake disc", "disc", center, spin, size, brake, []
+                // Local +X points outboard on both sides. Leave the inside
+                // of the barrel open for the upright, steering and caliper.
+                const Quaternion face = i % 2 ? spin : spin * Quaternion::FromAxisAngle(Vector3::Up, math::pi);
+                draw(root, prefix + " rim", "rim", center, face, size, alloy, []
                 {
                     Geometry g;
-                    g.lathe({{-0.06f,0.2f},{-0.06f,0.62f},{0.06f,0.62f},{0.06f,0.2f},{-0.06f,0.2f}});
+                    g.lathe({{-0.46f,0.65f},{-0.46f,0.695f},{-0.43f,0.71f},{-0.40f,0.69f},{0.40f,0.69f},
+                        {0.43f,0.71f},{0.46f,0.695f},{0.46f,0.65f},{0.43f,0.638f},{0.37f,0.638f},
+                        {0.31f,0.623f},{0.28f,0.64f},{-0.40f,0.64f},{-0.46f,0.65f}});
+                    for (int spoke = 0; spoke < 5; ++spoke)
+                    {
+                        const float angle = spoke * 0.4f * math::pi;
+                        g.sector(0.29f,0.39f,0.17f,0.33f,angle,0,0.24f,0.16f);
+                        for (float side : {-1.f,1.f})
+                            g.sector(0.31f,0.39f,0.30f,0.66f,angle+side*0.08f,side*0.115f,0.087f,0.044f);
+                    }
+                    g.lathe({{0.10f,0.08f},{0.10f,0.18f},{0.27f,0.20f},{0.38f,0.21f},
+                        {0.405f,0.19f},{0.405f,0.08f},{0.10f,0.08f}},64);
                     return g.finish();
                 });
+                draw(root, prefix + " hub and lugs", "wheel hardware", center, face, size, chrome, []
+                {
+                    Geometry g;
+                    g.lathe({{-0.15f,0.0f},{-0.15f,0.085f},{0.405f,0.085f},{0.425f,0.075f},{0.425f,0.0f}},48);
+                    g.fasteners(5,0.145f,0.028f,0.4f,0.44f);
+                    return g.finish();
+                });
+                const float disc_radius = simulation.get_spec().disc_radius(i < 2, radius);
+                const float thickness = i < 2 ? simulation.get_spec().front_disc_thickness : simulation.get_spec().rear_disc_thickness;
+                // The unit mesh spans -0.055 to +0.055 along the axle.
+                const Vector3 disc_size(thickness > 0 ? thickness / 0.11f : width, disc_radius, disc_radius);
+                // When no construction is supplied, estimate ventilation
+                // from plate thickness. The outer faces stay at the preset width.
+                const bool vented = disc_size.x * 0.11f >= 0.018f;
+                draw(root, prefix + " brake disc", vented ? "vented rotor" : "solid rotor", center, spin, disc_size, brake, [vented]
+                {
+                    Geometry g;
+                    constexpr float inner = car::car_preset::disc_inner_fraction;
+                    auto plate = [&](float a, float b)
+                    {
+                        g.lathe({{a,inner},{a,0.985f},{a+0.004f,1.0f},{b-0.004f,1.0f},{b,0.985f},{b,inner},{a,inner}});
+                    };
+                    if (vented)
+                    {
+                        plate(-0.055f,-0.021f);
+                        plate(0.021f,0.055f);
+                        for (int j = 0; j < 36; ++j)
+                            g.sector(-0.021f,0.021f,inner,0.985f,j*math::pi/18,0,0.026f,0.011f);
+                    }
+                    else plate(-0.055f,0.055f);
+                    return g.finish();
+                });
+                draw(root, prefix + " rotor hat", "rotor hat", center, face, disc_size, steel, []
+                {
+                    Geometry g;
+                    g.lathe({{-0.052f,0.15f},{-0.052f,0.40f},{0.055f,0.40f},{0.075f,0.35f},
+                        {0.11f,0.35f},{0.11f,0.15f},{-0.052f,0.15f}},64);
+                    g.fasteners(8,0.305f,0.03f,0.11f,0.128f);
+                    return g.finish();
+                });
+                if (full && corner.upright)
+                {
+                    // Pad housings straddle the swept ring. The bridge clears
+                    // the disc edge and follows the upright, never wheel spin.
+                    draw(root, prefix + " caliper", "caliper", center, rotation(corner.upright->getGlobalPose().q), disc_size, spring, []
+                    {
+                        Geometry g;
+                        auto arc = [&](float left, float right, float inner, float outer)
+                        {
+                            auto point = [](float x, float r, int step)
+                            {
+                                const float a = 0.16f + step * 0.05f;
+                                return Vector3(x, r * cosf(a), r * sinf(a));
+                            };
+                            for (int k = 0; k < 16; ++k)
+                            {
+                                const Vector3 corners[] = {point(left, inner, k), point(left, outer, k), point(right, outer, k), point(right, inner, k),
+                                    point(left, inner, k + 1), point(left, outer, k + 1), point(right, outer, k + 1), point(right, inner, k + 1)};
+                                auto quad = [&](int a, int b, int c, int d)
+                                {
+                                    g.triangle(corners[a], corners[b], corners[c]);
+                                    g.triangle(corners[a], corners[c], corners[d]);
+                                };
+                                if (k == 0) quad(0, 1, 2, 3);
+                                if (k == 15) quad(7, 6, 5, 4);
+                                for (int j = 0; j < 4; ++j)
+                                {
+                                    const int next = (j + 1) % 4;
+                                    quad(j, j + 4, next + 4, next);
+                                }
+                            }
+                        };
+                        arc(-0.155f, -0.06f, 0.66f, 1.08f);
+                        arc(0.06f, 0.155f, 0.66f, 1.08f);
+                        arc(-0.06f, 0.06f, 1.015f, 1.08f);
+                        return g.finish();
+                    });
+                }
             }
         }
 
@@ -340,6 +484,25 @@ namespace spartan
         {
             if (Entity* root = World::GetEntityById(root_id))
                 draw(root, "Skeleton part " + std::to_string(primitive_index++), key, position, rotation, scale, surface(color), std::forward<Builder>(build));
+        }
+
+        enum class Finish { steel, machined, seal, enamel, polished, iron };
+
+        // Reuse the same turned section at different lengths. All dimensions in
+        // the profile are fractions of the axial span and the nominal radius.
+        void turned(const char* key, const Vector3& start, const Vector3& axis, float length, float radius,
+            const std::vector<math::Vector2>& section, Finish finish)
+        {
+            const auto& metal = finish == Finish::steel ? steel : finish == Finish::machined ? alloy :
+                finish == Finish::seal ? rubber : finish == Finish::enamel ? spring : finish == Finish::polished ? chrome : brake;
+            if (Entity* root = World::GetEntityById(root_id))
+                draw(root, std::string(key) + " " + std::to_string(section_counts[key]++), key, start,
+                    Quaternion::FromRotation(Vector3::Right, axis), Vector3(length, radius, radius), metal, [&]
+                {
+                    Geometry g;
+                    g.lathe(section, 32);
+                    return g.finish();
+                });
         }
 
         void sphere(const Vector3& center, float radius, const Color& color)

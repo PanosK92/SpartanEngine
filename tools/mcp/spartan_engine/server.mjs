@@ -6975,7 +6975,12 @@ register_local_tool("vehicle_validate", {
   inputSchema: {
     hz: z.number().int().min(100).max(1000).optional(),
     tire_temperature_c: z.number().min(-20).max(120).optional(),
+    air_c: z.number().min(-90).max(60).optional(),
+    road_c: z.number().min(-90).max(120).optional(),
+    pressure_pa: z.number().min(30000).max(120000).optional(),
+    wind_ms: z.array(z.number()).length(3).optional().describe("Constant world-space wind [x,y,z] in m/s, up to 100 m/s."),
     car: z.string().regex(/^[a-z0-9_]+$/).optional().describe("Optional car file stem, e.g. rubra, for a single preset with detailed telemetry and a countersteer repeat."),
+    use_exported_chassis: z.boolean().optional().describe("Use the matching vehicle_export_hull snapshot from binaries for this single car. Re-export after changing the chassis."),
   },
   annotations: edit_tool,
 }, async (args) => tool_result(await run_vehicle_validation(project_root, args)));
