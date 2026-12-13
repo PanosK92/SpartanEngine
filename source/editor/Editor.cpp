@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "AssetThumbnails.h"
 #include "GameBuild.h"
 #include "widgets/MenuBar.h"
+#include "widgets/ProjectHealthWidget.h"
 #include "widgets/TextureViewer.h"
 #include "core/Engine.h"
 #include "core/GameManifest.h"
@@ -185,6 +186,10 @@ Editor::Editor(const vector<string>& args)
 
 Editor::~Editor()
 {
+    if (auto* health = GetWidget<ProjectHealthWidget>())
+    {
+        health->WaitForJob();
+    }
     game_build::shutdown();
     editor_mcp::Unregister();
     MenuBar::Shutdown();

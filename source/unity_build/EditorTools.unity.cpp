@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../editor/widgets/AssetBrowser.cpp"
 #include "../editor/widgets/GameBuilder.cpp"
+#include "../editor/widgets/ProjectHealthWidget.cpp"
 #include "../editor/widgets/ScriptEditor.cpp"
 #include "../editor/widgets/ShaderEditor.cpp"
 #include "../editor/widgets/TerrainEditor.cpp"

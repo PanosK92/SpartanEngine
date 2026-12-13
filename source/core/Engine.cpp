@@ -49,7 +49,7 @@ namespace spartan
     namespace
     {
         vector<string> arguments;
-        uint32_t flags = 0;
+        atomic<uint32_t> flags = 0;
 
         // milliseconds since the process was created, so time spent before main counts too
         double get_process_uptime_ms()

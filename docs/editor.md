@@ -18,6 +18,7 @@ All panels dock and are listed under **View**. They are registered in [`EditorWi
 | **Profiler** | CPU, graphics and async compute timelines |
 | **Memory** | CPU and GPU allocations and fragmentation |
 | **Resource Viewer** | Everything in the resource cache |
+| **Project Health** | [Trace references, find missing files and clean up unused assets](#project-health) |
 | **Texture Viewer** | Render targets and textures, per mip |
 | **Shader Editor** | Edit and hot-reload HLSL |
 | **Script Editor** | Edit and reload Lua |
@@ -33,6 +34,24 @@ All panels dock and are listed under **View**. They are registered in [`EditorWi
 The **Documentation** panel reads the markdown in the repository's `docs/` folder (`../docs/` from the executable), starting at `docs/README.md` and following its links, plus the root `readme.md`. The sidebar lists the pages and the open page's sections. The search box (**Ctrl+F**) matches every word typed across all pages, lists each paragraph it finds and highlights the words on the page. Links to other markdown files open in the panel, `#anchor` links scroll to the heading, web links open in the browser, and links to source files open them with the system's default program. **Alt+Left** / **Alt+Right** or the mouse side buttons go back and forward, **Reload** picks up edits to the files, and code blocks have a **Copy** button. Without a repository next to `binaries/`, as in a release download, the panel downloads the docs from GitHub in the background into `binaries/cache/docs/`, keeping the repository layout so links work the same. The saved copy opens instantly next time and is refreshed once per session (or with **Reload**). Pages linked from outside `docs/` download when opened, and links to source files open on GitHub.
 
 The **World Launcher** opens at start-up, after the welcome window. It lists every `.world` in `project/` and in the repository's `worlds/` folder (`../worlds/` from the executable). Double click a card or press Enter to open a world; F2 renames, Del deletes and right click has the rest. The **Documentation (F1)** button in its header opens these pages inside the engine. If the project assets or the world files are missing, as in a fresh release download, it offers to download them: the assets come from the project package and the worlds from GitHub, placed in `../worlds/` exactly as a clone would have them.
+
+## Project Health
+
+Loading a world logs missing paths and stale ownership records in the Console. Open **View > Widgets > Project Health** for a background scan of all saved worlds and project assets. Save edits first and use **Refresh** after changes.
+
+Select a path to follow **Used by**, **Dependencies** or **Owners**. For example, start with a missing texture and follow its material back to the world that uses it. A world can retain an ownership record after the last entity using the asset is gone.
+
+| Filter | What to do |
+| ------ | ---------- |
+| **Missing** | Follow the reference and correct the path or restore the file. Cleanup preserves broken references. |
+| **Stale ownership** | Only a world ownership record remains for a missing file. Cleanup can remove that record. |
+| **Unreferenced** | The scan found no path from a retained file. Review files without a known owner manually. |
+| **Protected** | Includes loaded resources, source files and assets the engine may find by convention. |
+| **Eligible** | Review everything the cleanup button will affect, including unused world-owned files and recognized caches from removed worlds. |
+
+**Clean all eligible** rechecks the plan, moves files to a timestamped folder under `binaries/project_recovery/`, backs up affected worlds, trims their ownership lists and scans again. Search and filters only change what you see. To undo a cleanup, close the editor and copy the recovered `project/` files into `binaries/project/` and the recovered `worlds/` files into `worlds/`. Check for newer edits before replacing a world.
+
+The scan follows saved paths, material and model dependencies, known engine conventions, and paths in scripts and available engine sources. Scripts can construct paths at runtime that a static scan cannot predict. Active worlds' generated caches are excluded from the indexed size and cleanup.
 
 ## Shortcuts
 

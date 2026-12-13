@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "PlaySession.h"
 #include "WorldPreparation.h"
 #include "WorldResources.h"
+#include "ProjectHealth.h"
 #include "Entity.h"
 #include "Prefab.h"
 #include "WorldHelpers.h"
@@ -2061,6 +2062,43 @@ namespace spartan
         return last_resource_cleanup_failures;
     }
 
+    project_health::CleanupResult project_health::Clean(const Report& report)
+    {
+        // Serialize disk changes with saves, load requests and other cleanup jobs.
+        WorldIoState expected = WorldIoState::Idle;
+        if (!io.state.compare_exchange_strong(expected, WorldIoState::Saving))
+            return {false, "The world is busy. Try again when loading or saving finishes.", {}};
+        SaveStateReset reset;
+        if (Engine::IsFlagSet(EngineMode::Playing) || !report.errors.empty() || !report.cleanup_count)
+            return {false, "Stop play and complete a scan before cleaning.", {}};
+
+        const auto current = Scan(GetRoots());
+        if (!current.errors.empty() || current.cleanup_count != report.cleanup_count)
+            return {false, "The cleanup plan changed. Review the new scan.", {}};
+        unordered_map<string, const Asset*> approved;
+        for (const Asset& item : report.assets)
+            if (item.cleanable) approved.emplace(item.path, &item);
+        for (const Asset& item : current.assets)
+        {
+            if (!item.cleanable) continue;
+            auto it = approved.find(item.path);
+            if (it == approved.end() || it->second->absolute_path != item.absolute_path ||
+                it->second->modified != item.modified || it->second->status != item.status ||
+                it->second->bytes != item.bytes || it->second->owners.size() != item.owners.size())
+                return {false, "A cleanup candidate changed. Review the new scan.", {}};
+            for (size_t i = 0; i < item.owners.size(); ++i)
+            {
+                const Asset& before = report.assets.at(it->second->owners[i].world);
+                const Asset& after = current.assets.at(item.owners[i].world);
+                if (before.absolute_path != after.absolute_path || before.modified != after.modified || before.bytes != after.bytes)
+                    return {false, "A world changed since the last scan. Review the new scan.", {}};
+            }
+        }
+        if (Engine::IsFlagSet(EngineMode::Playing))
+            return {false, "Cleanup stopped because play started.", {}};
+        return project_health::detail::ApplyCleanup(current);
+    }
+
     bool World::SaveToFile(string file_path)
     {
         WorldIoState expected = WorldIoState::Idle;
@@ -3096,6 +3134,7 @@ namespace spartan
 
                         // Parse referenced material XMLs in parallel to discover native texture dependencies.
                         vector<string> material_dep_files;
+                        map<string, string> missing_material_inputs;
                         for (const string& f : files)
                         {
                             if (FileSystem::IsEngineMaterialFile(f)) material_dep_files.push_back(f);
@@ -3146,22 +3185,23 @@ namespace spartan
                                     scan(material);
                                 }
                             }, static_cast<uint32_t>(material_dep_files.size()));
-                            for (const auto& batch : discovered)
+                            for (size_t i = 0; i < discovered.size(); ++i)
                             {
-                                for (const string& entry : batch)
+                                for (const string& entry : discovered[i])
                                 {
                                     if (!entry.empty() && entry[0] == '\1')
                                     {
                                         const auto [begin, end] = resources_by_name.equal_range(entry.substr(1));
                                         for (auto it = begin; it != end; ++it) add_dependency(it->second);
                                     }
-                                    else
+                                    else if (!add_dependency(entry))
                                     {
-                                        add_dependency(entry);
+                                        missing_material_inputs.try_emplace(entry, material_dep_files[i]);
                                     }
                                 }
                             }
                         }
+                        project_health::ReportWorld(file_path, world_node, files, missing_material_inputs);
                         SP_LOG_INFO("World dependencies: %zu native resources referenced, %zu files in resource directory",
                             files.size(), directory_files.size());
 

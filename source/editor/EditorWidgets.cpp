@@ -28,6 +28,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "widgets/AssetViewer.h"
 #include "widgets/TreeCreator.h"
 #include "widgets/GameBuilder.h"
+#include "widgets/ProjectHealthWidget.h"
 #include "widgets/VisualScriptEditor.h"
 #include "widgets/Documentation.h"
 #include "mcp/McpAssistant.h"
@@ -56,6 +57,7 @@ void Editor::RegisterWidgets()
     AddWidget<TreeCreator>();
     AddWidget<GameBuilder>();
     AddWidget<VisualScriptEditor>();
+    AddWidget<ProjectHealthWidget>();
     AddWidget<Documentation>();
     AddWidget<McpAssistant>();
 }

@@ -10,3 +10,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/Prefab.cpp"
 #include "../world/WorldPreparation.cpp"
 #include "../world/WorldResources.cpp"
+#include "../world/ProjectReferences.cpp"
+#include "../world/ProjectHealth.cpp"
+#include "../world/ProjectCleanup.cpp"
