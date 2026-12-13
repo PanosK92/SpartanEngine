@@ -61,7 +61,18 @@ Grouped by subsystem. Each cvar's description string, shown in the console and t
 
 ### Renderer: lighting and global illumination
 
-`r.ssao`, `r.ray_traced_gi`, `r.ray_traced_gi_debug`, `r.ray_traced_reflections`, `r.ray_traced_reflections_checkerboard`, `r.ray_traced_shadows`, `r.rt_light_culling`, `r.restir_pt`, `r.restir_pt_async`, `r.restir_pt_emissive_pool`, `r.restir_pt_scale`, `r.restir_pt_reference`, `r.path_tracing`, `r.path_tracing_bounces`.
+**Render Options → Lighting → Global Illumination** maps to these existing variables. Either path tracer takes precedence over the saved Aether setting.
+
+| Selection | `r.ray_traced_gi` | `r.restir_pt` | `r.path_tracing` |
+| --- | --- | --- | --- |
+| Off | 0 | 0 | 0 |
+| [Aether](rendering.md#global-illumination) | 1 | 0 | 0 |
+| ReSTIR PT | Unchanged | 1 | 0 |
+| Reference Path Tracing | Unchanged | 0 | 1 |
+
+Use `r.ray_traced_gi_debug` to inspect Aether's irradiance (1), probes (2), world cache (3) or ray hits (4). Set it back to 0 to return to normal lighting.
+
+Related controls include `r.ssao`, `r.ray_traced_reflections`, `r.ray_traced_reflections_checkerboard`, `r.ray_traced_shadows`, `r.rt_light_culling`, `r.restir_pt_async`, `r.restir_pt_emissive_pool`, `r.restir_pt_scale`, `r.restir_pt_reference`, `r.path_tracing_bounces` and `r.path_tracing_denoise`.
 
 ### Renderer: atmosphere
 

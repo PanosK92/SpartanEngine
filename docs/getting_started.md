@@ -13,7 +13,7 @@
 | **macOS 26.0+ (Apple silicon)** | Xcode 26, Homebrew `cmake` & `ninja`, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/) | Apple silicon | **Metal 4** *(recommended on macOS)* | `spartan.xcworkspace` |
 | **Web (Browser)** | [Emscripten](https://emscripten.org/) (`emsdk`), CMake, Ninja, Python 3 | Chrome, Edge or Brave with WebGPU | **WebGPU** (WebAssembly), see [WebGPU and the web](webgpu.md) | `binaries/web/spartan.html` |
 
-Hardware ray tracing is optional. When supported, it powers ReSTIR path tracing, ray-traced shadows and ray-traced reflections; on GPUs without it, those features turn off cleanly.
+Hardware ray tracing is optional. Supported GPUs can run [Aether, ReSTIR PT and Reference Path Tracing](rendering.md#global-illumination), as well as ray-traced shadows and reflections. Choose a GI method under **Render Options → Lighting → Global Illumination**.
 
 ---
 

@@ -16,8 +16,6 @@ Commercial use requires written permission and negotiated payment terms.
 // tex6    = cloud_shadow (expected by common_ray_surface.hlsl -> ray_trace_shadow)
 // tex_uav = rt_gi_probe_radiance (rgb = radiance, a = hit distance)
 
-static const uint k_cache_feedback_divisor = 4u;
-
 float4 rt_gi_trace_single_ray(
     float3    ray_origin,
     float3    dir,
@@ -26,8 +24,8 @@ float4 rt_gi_trace_single_ray(
     uint      light_count,
     float     mip_count,
     uint      probe_index,
-    uint2     local_id,
-    inout uint seed)
+    inout uint seed,
+    out bool   emitter_hit)
 {
     // hardware rt inline ray query against tlas (100% view-independent: zero screen-edge pops, zero specular leakage)
     RayDesc ray;
@@ -53,6 +51,7 @@ float4 rt_gi_trace_single_ray(
     float3 radiance = 0.0f;
     float  hit_dist = rt_gi_max_trace_dist;
 
+    emitter_hit = hit.hit && any(hit.emission > 1e-4f);
     if (!hit.hit)
     {
         // sky miss: sample prefiltered skysphere mip matching cell solid angle
@@ -63,10 +62,13 @@ float4 rt_gi_trace_single_ray(
     {
         hit_dist = hit.hit_distance;
 
-        bool has_emission = any(hit.emission > 1e-4f);
+        // Schedule whole probes. Rotate once per 32 frames so feedback visits all eight
+        // stratified ray phases instead of repeatedly hitting the same off-screen surfaces.
+        uint frame          = buffer_frame.frame;
+        uint slot           = (radiance_cache_hash(probe_index) + frame + (frame >> 5u)) & 31u;
+        bool feedback_probe = (slot & 7u) == 0u && !emitter_hit && any(hit.albedo * (1.0f - hit.metallic) > 0.0f);
+        bool refresh_probe  = feedback_probe && slot == 0u;
 
-        // far-field converged radiance cache shortcut avoids extra shadow rays on distant hits
-        const bool feedback_probe = !has_emission && ((probe_index + buffer_frame.frame) % 8u) == 0u;
         float  cache_conf    = 0.0f;
         float  cache_open    = 0.0f;
         float3 cache_direct  = 0.0f;
@@ -77,20 +79,23 @@ float4 rt_gi_trace_single_ray(
             cache_bounced = radiance_cache_lookup(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
 
         bool cache_direct_trusted = any(cache_direct > 0.0f) || (light_count == 0u);
-        if (cache_conf >= 0.75f && hit_dist > 10.0f && cache_direct_trusted)
+        if (!refresh_probe && cache_conf >= 0.75f && hit_dist > 10.0f && cache_direct_trusted)
         {
             float3 hit_diffuse = hit.albedo * (1.0f - hit.metallic);
             radiance           = hit.emission + hit_diffuse * (cache_direct + cache_bounced);
         }
         else
         {
-            // Wavefront-coherent 1/8 probe stride avoids per-lane SIMD divergence inside the 8x8 workgroup
-            // while preserving the exact same off-screen radiance-cache bootstrap rate across frames.
-            const bool bootstrap_cache = feedback_probe && cache_conf < 0.25f;
-            if (bootstrap_cache)
+            // Seed cold hits at 1/8. Keep tracing one extra bounce at 1/32 even after
+            // convergence so lighting can propagate through surfaces outside the view.
+            if (feedback_probe && (cache_conf < 0.25f || refresh_probe))
             {
+                // Keep the normal near-hit filter when refreshing a populated cell.
+                if (hit_dist <= 10.0f && cache_conf >= 0.25f)
+                    cache_bounced = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, cache_conf, cache_open, cache_direct);
+
                 float3 hit_diffuse   = hit.albedo * (1.0f - hit.metallic);
-                float3 direct_at_hit = any(hit_diffuse > 0.0f) ? ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, light_count) : 0.0f;
+                float3 direct_at_hit = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, light_count);
                 float3 open_sky      = ray_sky_ambient(tex, mip_count, hit.normal);
                 float  cache_weight  = saturate(cache_conf * 4.0f);
                 if (cache_weight < 1.0f)
@@ -123,9 +128,15 @@ float4 rt_gi_trace_single_ray(
                 {
                     incoming = ray_surface_shade_secondary_gi(far_end, -bounce_dir, tex, mip_count, ray_seed_px + float2(31.0f, 47.0f), light_count);
                 }
-                float  bc_pw   = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
-                incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, bc_pw * 12.0f), min(6.0f, bc_pw * 24.0f));
-                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit);
+                // A known mesh emitter is a real sample of incoming light. The cache
+                // bounds it separately from indirect outliers and isolated sky hits.
+                bool emissive_bounce = far_end.hit && any(far_end.emission > 1e-4f);
+                if (!emissive_bounce)
+                {
+                    float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+                    incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, paper_white * 12.0f), min(6.0f, paper_white * 24.0f));
+                }
+                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit, emissive_bounce);
             }
             else
             {
@@ -133,15 +144,13 @@ float4 rt_gi_trace_single_ray(
             }
         }
 
-        // compress tiny-filament emissives tightly while preserving full physical energy for sunlit exterior windows and diffuse bounces
+        // Bound the emitted component independently. A dim prior sample in this
+        // direction may have missed the emitter entirely.
         float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
-        float em_knee     = min(10.0f, paper_white * 6.0f);
-        float em_shoulder = min(20.0f, paper_white * 10.0f);
-        float rg_knee     = min(8.0f,  paper_white * 20.0f);
-        float rg_shoulder = min(16.0f, paper_white * 40.0f);
-        radiance = has_emission
-            ? rt_gi_compress_radiance(max(radiance, 0.0f), em_knee, em_shoulder)
-            : rt_gi_compress_radiance(max(radiance, 0.0f), rg_knee, rg_shoulder);
+        float knee        = min(8.0f,  paper_white * 20.0f);
+        float shoulder    = min(16.0f, paper_white * 40.0f);
+        radiance = rt_gi_compress_radiance(max(radiance - hit.emission, 0.0f), knee, shoulder)
+                 + rt_gi_compress_radiance(hit.emission, 12.0f, 8.0f);
     }
 
     // also bound extreme unoccluded sun-disc sky-miss spikes without dimming normal daylight entering windows
@@ -355,9 +364,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     uint seed = (probe_px.x * 1973u + probe_px.y * 9277u + cell_idx * 26699u + buffer_frame.frame * 65521u) | 1u;
 
-    // exact 4-frame periodic stratified 2x4 sub-grid inside each of the 64 hemisphere cells (512 exact directions)
-    // with 2x2 complementary tile phasing so every 2x2 probe block covers all 4 phases in a single frame
-    // and low-frequency temporal random-walk boiling is mathematically zero
+    // Cover all eight subcells per direction before changing the sample within
+    // each stratum. Neighboring probes use complementary phases.
     static const float2 k_stratified_sub[4][2] =
     {
         { float2(0.25f, 0.125f), float2(0.75f, 0.625f) },
@@ -375,35 +383,19 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float  origin_bias = max(0.015f, max(cam_dist * 0.004f, rt_lod_shadow_offset(cam_dist) * 1.5f));
     float3 ray_origin  = probe.position + probe.normal * origin_bias + to_cam * (origin_bias * 0.5f);
 
-    // deterministic 1 stratified ray/cell (64 rays/probe; 2x2 complementary tile phasing covers all 4 phases per
-    // 2x2 neighborhood every frame, followed by probe temporal + 3-pass spatial + screen temporal + 3-pass a-trous)
-    uint ray_count = 1u;
-
-    // trace stratified sub-rays per cell; track average hit distance for smooth parallax filtering
-    float3 rad_accum  = 0.0f;
-    float  dist_accum = 0.0f;
-
-    [loop]
-    for (uint sub = 0u; sub < ray_count; sub++)
-    {
-        uint   slot   = (phase8 + sub * 4u) & 7u;
-        uint   p_idx  = slot & 3u;
-        uint   s_idx  = slot >> 2u;
-        float2 sub_uv = k_stratified_sub[p_idx][s_idx];
-        float2 uv01   = (float2(local_id.xy) + sub_uv) / float(rt_gi_oct_res);
-        float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
-
-        float2 ray_seed_px = float2(probe_px) + float2(local_id.xy) * float2(13.0f, 29.0f) + float2(float(sub) * 7.0f, float(sub) * 19.0f);
-        float4 res = rt_gi_trace_single_ray(
-            ray_origin, dir, origin_bias, ray_seed_px, light_count, mip_count, probe_index, local_id.xy, seed
-        );
-
-        rad_accum  += res.rgb;
-        dist_accum += abs(res.a);
-    }
-
-    float3 final_rad  = rad_accum / float(ray_count);
-    float  final_dist = dist_accum / float(ray_count);
+    // One ray per directional cell. A fixed 512-direction pattern can miss a
+    // narrow light forever. Decorrelate probes and advance the R2 sequence once
+    // per cycle, keeping each sample inside its 2x4 stratum.
+    uint   scramble    = radiance_cache_hash(probe.screen_packed ^ (cell_idx * 0x9e3779b9u));
+    float2 jitter      = rt_gi_r2(scramble + (buffer_frame.frame >> 3u)) - 0.5f;
+    float2 sub_uv      = k_stratified_sub[phase8 & 3u][phase8 >> 2u] + jitter * float2(0.5f, 0.25f);
+    float2 uv01        = (float2(local_id.xy) + sub_uv) / float(rt_gi_oct_res);
+    float3 dir         = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
+    float2 ray_seed_px = float2(probe_px) + float2(local_id.xy) * float2(13.0f, 29.0f);
+    bool   emitter_hit;
+    float4 sample_ray = rt_gi_trace_single_ray(ray_origin, dir, origin_bias, ray_seed_px, light_count, mip_count, probe_index, seed, emitter_hit);
+    float3 final_rad  = sample_ray.rgb;
+    float  final_dist = sample_ray.a;
 
     // lumen-style probe-space temporal filter (TemporalFilterProbes):
     // uses exact locked match for stationary uniform & adaptive probes, and unbiased 2x2 uniform reprojection in motion
@@ -548,10 +540,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // A near occluder (< 4m, e.g. a moving car chassis) suddenly clearing to open sky or distant geometry
             // is a genuine disocclusion, NOT a stray firefly spike; never compress true radiance against stale dark history.
             bool   occluder_cleared = !used_lock && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
-            if (!occluder_cleared)
+            if (!occluder_cleared && !emitter_hit)
             {
-                // soft-compress single-frame stray sky/emitter spikes relative to converged history in exposure-aware units
-                // so indoor probes peeking through narrow gaps or hitting LED filaments never pop into glowing clouds
+                // soft-compress single-frame stray sky and reflected spikes relative to converged history in exposure-aware units
+                // so indoor probes peeking through narrow gaps do not pop into glowing clouds
                 float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
                 float prev_luma   = luminance(prev_rad);
                 float spike_cap   = used_lock
@@ -562,7 +554,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  history_weight = used_lock ? 0.97f : (0.86f * saturate(prev_wsum * 2.0f));
             // On unlocked probes, aggressively drop stale history when a near dynamic occluder arrives or departs
             // so moving vehicles never leave dark GI trails behind them on static asphalt.
-            if (!used_lock && min_d < 5.0f && d_jump > 0.55f)
+            // A thin emitter entering a directional cell is not a new receiver.
+            // Keep its history so a single sample cannot dominate during a pan.
+            if (!used_lock && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
             {
                 float drop_floor = (min_d < 4.0f && d_jump > 0.75f) ? 0.10f : 0.45f;
                 history_weight  *= lerp(1.0f, drop_floor, smoothstep(0.55f, 0.85f, d_jump));

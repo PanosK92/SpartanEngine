@@ -108,10 +108,11 @@ void ray_gen()
 
     // Owen-scrambled 2D Sobol per pixel eliminates directional wave scrolling while converging rapidly in NRD REBLUR;
     // under checkerboard each pixel is only traced every second frame, so shift frame by 1 to keep full Sobol stratification;
-    // gently trim the extreme grazing GGX tail on glossy/brushed metals to cut high-variance firefly rays
     uint sample_index = checkerboard ? (buffer_frame.frame >> 1u) : buffer_frame.frame;
     float2 xi         = reflections_sobol_2d(pixel, sample_index);
-    xi.x     *= lerp(0.95f, 0.45f, smoothstep(0.06f, 0.35f, roughness));
+    // Truncating the upper half of the distribution on rough surfaces loses
+    // broad area-light reflections. Reject only the high-variance tail.
+    xi.x *= 0.95f;
 
     // sample a microfacet normal and reflect about it to turn the mirror ray into a glossy lobe
     float3 tangent   = normalize(cross(abs(normal_ws.y) < 0.999f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), normal_ws));

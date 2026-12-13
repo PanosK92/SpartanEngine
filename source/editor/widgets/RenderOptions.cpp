@@ -261,9 +261,10 @@ namespace
     }
 
     // label cell: a modified dot in the gutter, indented children hang off a hairline elbow
-    bool row_begin(const char* label, const char* tooltip = nullptr, const char* cvar = nullptr, const int depth = 0)
+    bool row_begin(const char* label, const char* tooltip = nullptr, const char* cvar = nullptr, const int depth = 0, const char* keywords = nullptr)
     {
-        const bool visible = !filter.IsActive() || section.title_matches || filter.PassFilter(label) || (cvar && filter.PassFilter(cvar));
+        const bool visible = !filter.IsActive() || section.title_matches || filter.PassFilter(label) ||
+                             (cvar && filter.PassFilter(cvar)) || (keywords && filter.PassFilter(keywords));
         if (!visible || !ensure_rows())
         {
             return false;
@@ -653,11 +654,17 @@ namespace
     void section_lighting()
     {
         const bool rt_supported = RHI_Device::Caps().ray_tracing;
-        static const vector<string> modes = { "Hybrid", "ReSTIR PT", "Reference path tracer" };
-        uint32_t mode = !rt_supported ? 0 : cvar_restir_pt.GetValueAs<bool>() ? 1 : cvar_path_tracing.GetValueAs<bool>() ? 2 : 0;
-        const string& summary = modes[mode];
+        enum : uint32_t { gi_off, gi_aether, gi_restir, gi_reference };
+        static const vector<string> modes = { "Off", "Aether", "ReSTIR PT", "Reference Path Tracing" };
+        uint32_t mode = gi_off;
+        if (rt_supported)
+        {
+            mode = cvar_restir_pt.GetValueAs<bool>()     ? gi_restir :
+                   cvar_path_tracing.GetValueAs<bool>()  ? gi_reference :
+                   cvar_ray_traced_gi.GetValueAs<bool>() ? gi_aether : gi_off;
+        }
 
-        if (section_begin("Lighting", summary))
+        if (section_begin("Lighting", modes[mode]))
         {
             if (!rt_supported && section_unfiltered() && ensure_rows())
             {
@@ -665,30 +672,39 @@ namespace
             }
 
             ImGui::BeginDisabled(!rt_supported);
-            if (row_begin("Lighting mode", "ReSTIR traces direct and indirect surface lighting, including reflections and shadows. The reference tracer progressively accumulates independent samples."))
+            if (row_begin("Global Illumination",
+                "Aether uses screen probes and a world-space radiance cache for real-time bounced light. "
+                "ReSTIR PT traces direct and indirect lighting, reflections and shadows. "
+                "Reference Path Tracing accumulates independent samples while the camera is still.",
+                nullptr, 0, "Aether ReSTIR PT Reference Path Tracing RTGI r.ray_traced_gi r.restir_pt r.path_tracing"))
             {
-                if (ImGuiSp::combo_box("##lighting_mode", modes, &mode))
+                if (ImGuiSp::combo_box("##global_illumination", modes, &mode))
                 {
-                    cvar_write("r.restir_pt", mode == 1 ? 1.0f : 0.0f);
-                    cvar_write("r.path_tracing", mode == 2 ? 1.0f : 0.0f);
+                    // Both path tracers bypass the deferred GI setting. Preserve it for world overrides.
+                    if (mode == gi_off || mode == gi_aether)
+                    {
+                        cvar_write("r.ray_traced_gi", mode == gi_aether ? 1.0f : 0.0f);
+                    }
+                    cvar_write("r.restir_pt", mode == gi_restir ? 1.0f : 0.0f);
+                    cvar_write("r.path_tracing", mode == gi_reference ? 1.0f : 0.0f);
                 }
                 row_end();
             }
             ImGui::EndDisabled();
 
-            ImGui::BeginDisabled(mode != 0);
-            cvar_toggle("Ambient occlusion", "r.ssao", "Darkens creases and contact areas in Hybrid lighting using screen-space ambient occlusion.");
+            const bool deferred = mode == gi_off || mode == gi_aether;
+            ImGui::BeginDisabled(!deferred);
+            cvar_toggle("Ambient occlusion", "r.ssao", "Darkens creases and contact areas using screen-space ambient occlusion.");
             ImGui::EndDisabled();
 
-            if (mode == 0)
+            if (deferred)
             {
                 ImGui::BeginDisabled(!rt_supported);
-                cvar_toggle("Ray traced global illumination", "r.ray_traced_gi", "Screen-probe hardware ray traced multi-bounce global illumination with Hi-Z screen traces and shared world radiance cache.");
                 cvar_toggle("Ray traced reflections", "r.ray_traced_reflections", "Accurate reflections of off-screen geometry, blended with screen space and image based lighting by roughness.");
                 cvar_toggle("Ray traced shadows", "r.ray_traced_shadows", "Contact-hardening shadows for all lights, traced instead of shadow maps.");
                 ImGui::EndDisabled();
             }
-            else if (mode == 1)
+            else if (mode == gi_restir)
             {
                 cvar_slider("Resolution", "r.restir_pt_scale", "Share of the render resolution that is path traced. Lower is faster and noisier.", 0.1f, 1.0f, "%.0f%%", 100.0f, 0.0f, 1);
             }

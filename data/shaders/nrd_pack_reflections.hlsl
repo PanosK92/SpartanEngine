@@ -11,7 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 //===============================
 
 // packs gbuffer guides + shaded reflections into nrd reblur specular inputs
-// tex       = reflections (rgb radiance, a hit distance)
+// tex       = reflections (rgb radiance, a hit distance, negative for a mesh emitter)
 // tex_uav   = in_mv (prev_uv - curr_uv, prev_view_z - curr_view_z)
 // tex_uav2  = in_normal_roughness
 // tex_uav3  = in_viewz
@@ -52,7 +52,7 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
 
     float4 reflection       = tex[source];
     float3 radiance         = max(reflection.rgb, 0.0f);
-    float  hit_dist         = max(reflection.a, 0.0f);
+    float  hit_dist         = abs(reflection.a);
     float  source_coat;
     float  source_roughness = get_rt_reflection_roughness(uv, source_coat);
     float  nrd_roughness    = sqrt(ggx_alpha_from_roughness(source_roughness));
@@ -78,6 +78,13 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             int2(-1,  0),              int2(1,  0),
             int2(-1,  1), int2(0,  1), int2(1,  1)
         };
+
+        // Use the existing taps to spread sparse emitter samples over the
+        // same rough reflector before denoising. Leave mirror detail intact.
+        uint   material    = get_material_index(uv);
+        bool   emitter     = reflection.a < 0.0f;
+        float3 emitter_sum = emitter ? radiance : 0.0f;
+        float  weight      = 1.0f;
 
         float luma_sum    = 0.0f;
         float luma_max1   = 0.0f;
@@ -130,6 +137,13 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             {
                 continue;
             }
+            if (rough_t > 0.0f && get_material_index(uv_n) == material)
+            {
+                float w = smoothstep(0.97f, 0.998f, dot(ref_normal, n_n));
+                if (refl_n.a < 0.0f)
+                    emitter_sum += rad_n * w;
+                weight += w;
+            }
             luma_sum += ln;
             if (ln >= luma_max1)
             {
@@ -140,7 +154,7 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             {
                 luma_max2 = ln;
             }
-            hit_sum     += REBLUR_FrontEnd_GetNormHitDist(max(refl_n.a, 0.0f), vz_n, k_reblur_hit_dist_params, nrd_roughness);
+            hit_sum     += REBLUR_FrontEnd_GetNormHitDist(abs(refl_n.a), vz_n, k_reblur_hit_dist_params, nrd_roughness);
             valid_count += 1.0f;
         }
 
@@ -166,7 +180,7 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
             float luma_cap    = ref_luma * lerp(3.5f, 1.20f, rough_t) + paper_white * lerp(0.12f, 0.008f, rough_t);
             float cur_luma    = luminance(radiance);
-            if (cur_luma > luma_cap && cur_luma > 1e-6f)
+            if (!emitter && cur_luma > luma_cap && cur_luma > 1e-6f)
             {
                 float excess   = cur_luma - luma_cap;
                 float new_luma = luma_cap + excess / (1.0f + excess / max(luma_cap * lerp(0.25f, 0.12f, rough_t), 1e-6f));
@@ -174,6 +188,10 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             }
             if (rough_t > 0.0f)
             {
+                // Only redistribute marked energy. Unrelated sky and BRDF
+                // outliers must still go through the neighborhood limit above.
+                float blend = smoothstep(0.055f, 0.18f, source_roughness);
+                radiance = lerp(radiance, (emitter ? 0.0f : radiance) + emitter_sum / weight, blend);
                 norm_hit_dist = lerp(norm_hit_dist, hit_sum / valid_count, rough_t * 0.85f);
             }
         }
@@ -220,11 +238,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     float3 normal_ws      = get_normal(uv);
     float  nrd_roughness  = get_nrd_roughness(uv);
-    // on rough micro-bumped metals (e.g. brushed aluminum, carbon weave), sub-pixel TAA jitter swings high-frequency
-    // normal-map texels every frame and causes NRD to drop history; relax the guide normal gently toward the
-    // geometric face normal as roughness rises while keeping mirror/glossy reflections on exact shading normals
-    float3 geo_normal     = get_geometric_normal(uv);
-    if (dot(geo_normal, geo_normal) > 0.25f && nrd_roughness > 0.05f)
+    // Relax noisy normal maps toward the face normal, but keep interpolated
+    // normals on smooth meshes so the denoiser does not reveal their triangles.
+    float3 geo_normal = get_geometric_normal(uv);
+    if (dot(geo_normal, geo_normal) > 0.25f && nrd_roughness > 0.05f && material_parameters[get_material_index(uv)].has_texture_normal())
     {
         if (dot(geo_normal, normal_ws) < 0.0f)
         {

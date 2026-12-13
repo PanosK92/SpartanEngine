@@ -37,7 +37,7 @@ Before recording, `Renderer::Tick` streams textures, uploads changed geometry an
    - Early cull against last frame's Hi-Z, **visibility pass** (`Pass_Visibility`) writing depth and a 32-bit `visibility_buffer` (encoding meshlet instance + triangle ID or impostor instance ID), build an early Hi-Z.
    - Late cull of what the early pass rejected against the new Hi-Z, late **visibility pass**, build the final Hi-Z.
    - Grass population and GPU-scattered grass, then **material resolve** (`Pass_Material_Resolve`): `visibility_classify` classifies 8×8 tiles into opaque, alpha-tested and impostor indirect dispatch lists (masking pixels already shaded by scatter-first grass), and three specialized compute dispatches reconstruct attributes with analytic screen-space derivatives and evaluate the shared `g_buffer.hlsl` material pipeline once per visible pixel. Tessellated geometry and skid marks draw onto the resolved G-buffer. Setting `r.visibility_buffer 0` (or running wireframe/vertices views, stereo XR or non-mesh-shader hardware) falls back to the legacy depth prepass + G-buffer raster pass.
-8. **Hybrid lighting** computes ambient occlusion, shadows, deferred lighting, screen-probe hardware ray-traced GI (`r.ray_traced_gi`), image-based lighting, transparent lighting and reflections according to the hybrid settings.
+8. **Hybrid lighting** computes ambient occlusion, shadows, deferred lighting, Aether global illumination (`r.ray_traced_gi`), image-based lighting, transparent lighting and reflections according to the hybrid settings.
 9. **ReSTIR PT** (`r.restir_pt`) uses opaque and transparent G-buffer surfaces to initialize paths, resamples their direct and indirect contributions across frames and neighboring pixels, and composites the denoised lighting with visible emission and sky. Selecting this mode in Render Options bypasses the hybrid surface lighting passes. The saved hybrid settings apply again when switching back.
 10. Cloud composition, light flares and volumetric fog follow surface lighting.
 11. **Particles**.
@@ -104,22 +104,70 @@ When the executable sits inside a source tree, the engine compiles straight from
 
 ## Global illumination
 
-The renderer provides two real-time multi-bounce global illumination approaches (plus a progressive offline-style reference path tracer via `r.path_tracing` for ground-truth validation):
+In **Render Options → Lighting → Global Illumination**, choose **Aether**, **ReSTIR PT** or **Reference Path Tracing** (`r.path_tracing`). Choose **Off** to use deferred lighting without Aether. Reflections, shadows and ambient occlusion remain independently adjustable in both deferred modes.
 
-### 1. Screen-probe hardware ray-traced GI (`r.ray_traced_gi`) — Standard
+### How Aether works
 
-This is the **standard, default GI approach** meant for real-time games. It runs inside the hybrid deferred pipeline alongside ray-traced reflections (`r.ray_traced_reflections`) and ray-traced shadows (`r.ray_traced_shadows`), delivering stable multi-bounce indirect diffuse lighting within a practical game frame budget:
+Imagine standing in front of the center exhibit in [`lighting_example.world`](../worlds/lighting_example.world). A white block faces a red wall. The ceiling panel lights the wall, the wall reflects red light onto the block, and the camera sees a pink tint. Aether estimates that path in reverse, starting at the visible block.
 
-- **Adaptive screen-space probes** (`rt_gi_probe_place.hlsl`): places a uniform 16×16 screen-tile grid of probes and adds sparse 8×8 adaptive probes along depth/normal discontinuities and contact geometry.
-- **Hybrid tracing and temporal probe reuse** (`rt_gi_probe_trace.hlsl`): each probe traces stratified 8×8 concentric-hemisphere directions using short-range Hi-Z screen-space traces followed by inline hardware ray queries, reprojecting and locking stationary probes to previous-frame anchors for rock-solid temporal accumulation.
-- **Spatial filtering and SH3 irradiance** (`rt_gi_probe_filter.hlsl`): runs multi-pass parallax-aware neighbor filtering with angular firefly suppression before projecting each probe to 3rd-order spherical harmonics (SH3).
-- **Shared world-space radiance cache** (`common_radiance_cache.hlsl`): a distance-cascaded spatial hash grid fed by filtered screen probes and reflection bounces for infinite multi-bounce diffuse GI and smooth tangent-plane-filtered rough reflections.
-- **Integration and denoising** (`rt_gi_integrate.hlsl`, `rt_gi_temporal.hlsl`, `rt_gi_denoise.hlsl`): reconstructs per-pixel irradiance from enclosing uniform/adaptive probes, then applies hybrid static/dynamic temporal reprojection and edge-stopping bilateral filtering before feeding `light_image_based.hlsl`.
-- **Debug views** (`r.ray_traced_gi_debug`): `0` off, `1` raw irradiance, `2` probe placement & adaptive heatmap, `3` world radiance cache, `4` screen-trace vs hardware RT hits.
+```mermaid
+flowchart TD
+    A["Screen tile"] -->|Depth and normal| B["Probe on the white block"]
+    B -->|64 rays over a hemisphere| C["Incoming light by direction"]
+    C -->|Filter and project| D["Directional irradiance for nearby pixels"]
+    D -->|Evaluate at the pixel normal| E["Diffuse lighting on the block"]
+    C -->|Average for the surface normal| F["World-space radiance cache"]
+    F -->|Reuse light at later ray hits| C
+    F -.->|Fallback where probe coverage is weak| E
+```
 
-### 2. ReSTIR PT (`r.restir_pt`) — Advanced / Experimental
+#### From a pixel to a light probe
 
-**ReSTIR PT** is a very advanced, cutting-edge unified path-tracing approach that is **not yet realistic to use in real-time games**. Rather than separating rasterized direct lighting, screen probes, and reflections, it traces full multi-bounce paths directly from the G-buffer, resamples them spatiotemporally across frames and neighboring pixels (`restir_pt*.hlsl`), and denoises diffuse and specular radiance through NVIDIA NRD RELAX. It achieves higher physical generality (unified diffuse, glossy, transmissive, and multi-bounce light transport), but its ray-tracing, memory-bandwidth, and denoising costs remain too heavy for shipping general game workloads today, making it an experimental high-end mode rather than the default game path.
+1. **Choose a screen location.** [Probe placement](../data/shaders/rt_gi_probe_place.hlsl) starts with one sample per 16×16 tile of the render image. Near a silhouette, the nearest probes might all land on the background. Aether checks 8×8 subtiles and adds probes where the existing ones miss a surface.
+2. **Find the surface in 3D.** The depth buffer gives the distance needed to reconstruct the visible point. The geometric normal tells the probe which way to face. A floor probe looks up, a ceiling probe looks down and a wall probe looks into the room.
+3. **Gather incoming light.** [Probe tracing](../data/shaders/rt_gi_probe_trace.hlsl) sends one hardware ray through each of 64 direction cells over the outward hemisphere. More rays point near the surface normal, where light contributes most to diffuse shading. The sample moves within each cell over time, giving narrow lights more chances to be seen. Rays can hit geometry outside the camera view.
+
+#### What gets saved
+
+| | Screen probes | World-space radiance cache |
+| --- | --- | --- |
+| Where | Points on currently visible surfaces, indexed by screen tile | Cells keyed by world position, distance level and dominant normal direction |
+| What | Directional incoming light, hit distances and a filtered irradiance texture | Average bounced RGB lighting, direct lighting, sky openness, sample count and last update |
+| How it is used | Nearby pixels evaluate lighting for their own normals | Later rays reuse light at their hits, including off-screen hits. The cache also helps fill gaps between probes |
+
+[Probe filtering](../data/shaders/rt_gi_probe_filter.hlsl) combines measurements from nearby probes with compatible geometry. Nine spherical harmonic coefficients summarize how the light varies by direction. The shader evaluates them into a small texture so that two pixels with different normal-map directions can receive different lighting from the same probe.
+
+The [world cache](../data/shaders/common_radiance_cache.hlsl) stores a simpler average for the surface orientation. Nearby cells are 25 cm across and grow with camera distance. When you turn away from the red wall, its screen probes can disappear while its cached lighting remains available. Entries can age out or be replaced.
+
+#### How another bounce reaches the block
+
+A probe on the block sends a ray toward the red wall. At the hit, Aether combines the wall's emission, direct lighting and cached indirect lighting, using the wall's diffuse color to tint reflected light. If the cache already contains light from the ceiling panel, the probe receives that contribution without tracing the rest of the path again.
+
+A rotating subset of probes traces an extra bounce at eligible hits. One in eight probes gets a chance to seed low-confidence cells. One in 32 continues refreshing populated cells. Filtered screen probes and reflection rays also update the cache. Repeated updates carry light farther through the room, so the effective bounce depth varies with coverage and time. A sudden change in lighting can take several frames to propagate.
+
+[Integration](../data/shaders/rt_gi_integrate.hlsl) blends nearby probes that match each pixel's surface and adds short-range visibility for contact shadows. [Temporal accumulation](../data/shaders/rt_gi_temporal.hlsl) and [edge-aware filtering](../data/shaders/rt_gi_denoise.hlsl) reduce noise. Fast camera moves can briefly reveal uneven lighting where few samples are available.
+
+#### Inspect Aether
+
+Select **Aether** first, then set [`r.ray_traced_gi_debug`](console_variables.md#renderer-lighting-and-global-illumination) in the console.
+
+| Value | View | What to look for |
+| --- | --- | --- |
+| 0 | Normal lighting | Final shaded scene |
+| 1 | Irradiance | Diffuse light before the receiving material's color is applied |
+| 2 | Probe placement | Additional probes at silhouettes, thin objects and corners |
+| 3 | Radiance cache | Lighting stored near visible surfaces |
+| 4 | Ray hits | Orange for geometry hits and blue for sky misses |
+
+### Comparing the three methods
+
+Open [the lighting example](../worlds/lighting_example.world), which starts in **ReSTIR PT**. Keep the camera and exposure fixed, switch methods in the dropdown and allow the image to settle.
+
+- **Aether** estimates indirect diffuse light for the deferred renderer. Look at the red and green tint on the white blocks in the center. Reflections and shadows have separate controls.
+- **ReSTIR PT** (`r.restir_pt`) traces paths from the G-buffer and reuses samples across nearby pixels and frames. It handles direct light, diffuse bounces, glossy reflections and transmission together. The **Resolution** slider trades detail and noise for speed.
+- **Reference Path Tracing** (`r.path_tracing`) progressively averages independent camera paths. Hold the camera still and watch the sample count rise. Disable **NRD denoised preview** where available to inspect the raw accumulation. **Max bounces** controls this tracer only.
+
+Use the fins on the left to compare shadow edges and the spheres on the right to compare reflection width. Differences on the spheres also depend on the reflection pipeline, so the center exhibit is the clearest test of diffuse color transfer.
 
 ## Camera
 

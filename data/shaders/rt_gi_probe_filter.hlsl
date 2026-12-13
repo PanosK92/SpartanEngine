@@ -250,6 +250,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float3 rem_avg     = (rad_sum - max1_rad * max1_w) / rem_w;
             float  rem_luma    = luminance(rem_avg);
             float  trim        = smoothstep(rem_luma * 2.0f + paper_white * 0.15f, rem_luma * 3.5f + paper_white * 0.40f, max1_luma);
+            // Preserve finite, temporally averaged light from small panels. A bright
+            // direction can legitimately be present in only one neighboring probe.
+            trim *= smoothstep(1.0f, 4.0f, max1_luma);
             if (trim > 0.0f)
             {
                 float drop = max1_w * trim;
@@ -298,7 +301,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // neighbor-relative angular cap: multi-cell windows have high ang_mean and pass at full daylight energy,
     // while isolated 1-cell bulb/LED/1-over-r2 spikes surrounded by dark walls are suppressed cleanly
     float  ang_cap     = min(6.0f, max(ang_mean * 3.5f + paper_white * 0.30f, paper_white * 0.90f));
-    float3 clamped_r   = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
+    // After spatial filtering a single direction may still contain an entire
+    // local area light. Keep the stricter angular limit for distant sky samples.
+    ang_cap = max(ang_cap, 4.0f * (1.0f - center_open));
+    float3 clamped_r = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
 
     GroupMemoryBarrierWithGroupSync();
 

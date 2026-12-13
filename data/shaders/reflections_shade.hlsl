@@ -218,8 +218,10 @@ void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout u
     float3 incoming    = far_end.hit
         ? ray_surface_shade_secondary(far_end, -bounce, tex4, mip_count, float2(pixel), light_count)
         : tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce), mip_count * 0.5f).rgb;
-    incoming             = reflections_compress_luminance(max(incoming, 0.0f), 2.0f, 4.0f);
-    radiance_cache_update(position, normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct);
+    bool emissive = far_end.hit && any(far_end.emission > 1e-4f);
+    if (!emissive)
+        incoming = reflections_compress_luminance(max(incoming, 0.0f), 2.0f, 4.0f);
+    radiance_cache_update(position, normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct, emissive);
 }
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
@@ -550,6 +552,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             float spec_mip = env_roughness * env_roughness * (mip_count - 1.0f);
             sky_specular   = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflect_dir), spec_mip).rgb * sky_visibility;
         }
+        // A rough secondary reflection inside a room sees lit walls even where
+        // the sky is occluded. Use the local bounce estimate for that part of the lobe.
+        sky_specular = lerp(sky_specular, cached, cache_confidence * (1.0f - cache_openness));
         float3 env_base     = lerp(sky_specular, bounce_light, traced_share);
         float3 ibl_specular = env_base * env_energy;
         if (clearcoat > 0.0f)
@@ -568,26 +573,25 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         shaded                = lerp(shaded, (diffuse_color + cell_specular) * cell_light, cached_share);
     }
 
-    // sampled at the actual hit uv, in the same units as primary emission
-    float3 emission = gbuffer_emission.rgb;
-    // glossy and rough lobes undersample tiny bright emitters (e.g. dashboard switches/gauges) and bright doorway slits;
-    // keep mirror reflections (roughness < 0.04) crisp while capping rough emissive hits in exposure-aware paper-white units
+    // Bound known mesh lights in scene units. A sparse but legitimate emitter
+    // would otherwise be clipped here and again against a dark neighborhood.
     float ray_limit     = reflections_ray_limit(uv_source, source_pos, source_roughness, source_coat, source_alpha);
     float rough_clamp   = smoothstep(0.04f, 0.35f, source_roughness);
-    float emission_cap  = min(lerp(64.0f, 1.5f, rough_clamp), ray_limit * lerp(1.0f, 0.35f, rough_clamp));
-    emission            = reflections_compress_luminance(emission, emission_cap * 0.5f, emission_cap * 0.5f);
+    // Give NRD a neighborhood's worth of headroom, while limiting the single
+    // high-throughput samples that cause bright flashes on brushed metal.
+    float emission_knee = min(lerp(32.0f, 12.0f, rough_clamp), max(1.0f, 16.0f * ray_limit));
+    float3 emission     = reflections_compress_luminance(gbuffer_emission.rgb, emission_knee, emission_knee * 0.5f);
+    float3 final_color  = reflections_fog(shaded + emission, source_pos, -view_dir, view_dist);
 
-    float3 final_color  = shaded + emission;
-    final_color         = reflections_fog(final_color, source_pos, -view_dir, view_dist);
-    float  final_knee   = lerp(128.0f, 6.0f, rough_clamp);
-    final_color         = reflections_compress_luminance(final_color, final_knee, final_knee * 0.5f);
+    float final_knee = lerp(128.0f, 6.0f, rough_clamp);
+    float emitted    = luminance(emission);
+    final_color = reflections_compress_luminance(final_color, final_knee + emitted, final_knee * 0.5f);
+    final_color = reflections_compress_luminance(final_color, ray_limit * 0.5f + emitted, ray_limit * 0.5f);
 
-    // one ray per pixel finds a small light, or a wall right next to one, only a few times in a thousand
-    // once the lobe is wider than the light, the denoiser gathers a few hundred rays, so that light reaches
-    // it as isolated fireflies which it spreads into blotches that crawl, what a single ray may add to its
-    // pixel on screen is bounded instead, a light the lobe resolves keeps reading as white
-    final_color     = reflections_compress_luminance(final_color, ray_limit * 0.5f, ray_limit * 0.5f);
-
-    // a stores hit distance for nrd reblur specular
-    tex_uav[thread_id.xy] = validate_output(float4(final_color, max(hit_distance, 0.0f)));
+    // Pack the emitter flag into the distance sign until nrd_pack_reflections.
+    // validate_output clamps negatives, so validate before setting the sign.
+    float4 result = validate_output(float4(final_color, hit_distance));
+    if (emitted > 1e-4f)
+        result.a = -result.a;
+    tex_uav[thread_id.xy] = result;
 }

@@ -122,7 +122,7 @@ The release waits on this job like it does on the other platforms.
 
 ## Limitations
 
-- No ray tracing: ReSTIR path tracing, ray-traced shadows and reflections are off. Worlds that rely on path tracing (`lighting_example.world` sets `r.restir_pt`) render dark.
+- WebGPU lacks hardware ray tracing, so [Aether, ReSTIR PT and Reference Path Tracing](rendering.md#global-illumination) are unavailable, along with ray-traced shadows and reflections. Worlds that rely on emissive meshes for lighting, such as `lighting_example.world`, render dark.
 - Material textures are resampled to 1024² or 512² RGBA8 (see above), so very high-resolution or HDR material textures lose detail and range.
 - No tessellation stage: materials with tessellation draw through the regular path, without displacement.
 - No vendor upscalers: a saved XeSS or DLSS choice falls back to the engine's TAAU for the session, and `spartan.xml` keeps the saved choice for the other backends.

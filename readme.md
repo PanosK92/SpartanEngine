@@ -113,7 +113,7 @@ The bundled worlds show the range, from **Game**, a playable racing game across 
 <table>
   <tr>
     <td width="33%" valign="top" align="center"><h3>Open-world streaming</h3><sub>33 × 25 km worlds and 11M+ foliage instances streamed at 200+ km/h with zero hitching at 60+ FPS.</sub></td>
-    <td width="33%" valign="top" align="center"><h3>No bake, one draw</h3><sub>Screen-probe hardware RT GI, ReSTIR path tracing, hardware RT reflections & shadows, and GPU-driven virtualized geometry in a single indirect draw per pass.</sub></td>
+    <td width="33%" valign="top" align="center"><h3>No bake, one draw</h3><sub>Aether global illumination, ReSTIR path tracing, hardware RT reflections & shadows, and GPU-driven virtualized geometry in a single indirect draw per pass.</sub></td>
     <td width="33%" valign="top" align="center"><h3>200 Hz simulation</h3><sub>Racing-sim vehicle dynamics, Pacejka tires, thermal brakes and aero inside a general-purpose engine.</sub></td>
   </tr>
 </table>
@@ -121,23 +121,23 @@ The bundled worlds show the range, from **Game**, a playable racing game across 
 <p align="center"><sub>Expand a section for the full breakdown.</sub></p>
 
 <details>
-<summary><b>Lighting and global illumination</b> &nbsp;·&nbsp; <sub>Hybrid, ReSTIR PT and Reference path tracer</sub></summary>
+<summary><b>Lighting and global illumination</b> &nbsp;·&nbsp; <sub>Aether, ReSTIR PT and Reference Path Tracing</sub></summary>
 
 <br/>
 
-Choose among three lighting modes in **Render Options → Lighting**. Both path tracing modes require hardware ray tracing.
+Choose a method in **Render Options → Lighting → Global Illumination**. All three methods require hardware ray tracing. **Off** keeps deferred lighting and leaves reflections and shadows under separate controls.
 
-- **Hybrid** *(standard for games)* uses rasterized deferred lighting paired with **screen-probe hardware ray-traced GI** (`r.ray_traced_gi`), hardware RT reflections and RT shadows.
-- **ReSTIR PT** *(advanced / experimental)* uses unified path tracing with spatiotemporal reservoir resampling for multi-bounce global illumination — a very advanced approach that is not yet realistic to use in real-time games due to its heavy ray-tracing and denoising cost.
-- **Reference path tracer** traces independent camera paths and progressively averages samples while the scene is still, giving you a lighting reference for the other two modes. An optional NRD preview smooths diffuse lighting while preserving traced reflections and transmission. Switch it off to inspect the raw accumulation.
+- **[Aether](docs/rendering.md#global-illumination)** *(standard for games)* places light probes on visible surfaces. Each probe traces 64 rays into the scene. When a ray hits a wall, it can pick up light that bounced onto that wall in earlier frames. This lets diffuse light travel around corners without tracing a long path for every pixel.
+- **ReSTIR PT** *(experimental)* traces paths for direct lighting, indirect lighting, reflections and shadows. It reuses samples across pixels and frames at a higher GPU cost than Aether.
+- **Reference Path Tracing** traces independent camera paths and progressively averages samples while the scene is still, giving you a lighting reference for the other two modes. An optional NRD preview smooths diffuse lighting while preserving traced reflections and transmission. Switch it off to inspect the raw accumulation.
+
+**See the difference.** Open [`lighting_example.world`](worlds/lighting_example.world) and switch from ReSTIR PT to Aether. Look for the red and green light on the sides of the white blocks in the center. Switch to Reference Path Tracing and hold the camera still to compare the color transfer as the image settles.
 
 **Lighting features**
 
 - **Clustered deferred shading** with a GPU-built logarithmic-Z grid and cone-vs-AABB culling for spots, so many local lights cost near-constant time per pixel
 - **IES photometric light profiles** (LM-63): spot lights emit the measured beam of a real fixture, from car headlights with regulation cut-offs to architectural downlights, with correct lumens and candela across direct lighting, volumetric fog and path tracing. A feature usually reserved for the big commercial engines
-- **Screen-probe hardware ray-traced global illumination** (`r.ray_traced_gi`, **standard GI path**): adaptive 16×16 / 8×8 screen-space octahedral probes combining short-range Hi-Z screen-space traces, inline hardware ray queries, SH3 irradiance projection, and a shared world-space radiance cache for stable, game-ready multi-bounce diffuse GI
-- **ReSTIR PT** (`r.restir_pt`, **experimental path-traced GI**): unified spatiotemporal path resampling with NRD RELAX denoising; cutting-edge visual generality, though not yet practical for shipping real-time games
-- **Hardware ray-traced reflections and shadows** via ray queries, sharing the world-space radiance cache with ray-traced GI for coherent multi-bounce rough and mirror reflections
+- **Hardware ray-traced reflections and shadows** with a world-space radiance cache shared by reflections and Aether
 - **Subsurface scattering** for skin: a Burley diffusion profile with a per-channel radius softens and reddens the light under the surface, and ray-traced transmission lets it glow through thin parts such as ears
 - **Atmospheric scattering** and image-based lighting with bent normals
 - **Volumetric clouds** (Nubis-style) baked into the sky panorama, with cumulus and cirrus layers, multi-scatter lighting and aerial perspective

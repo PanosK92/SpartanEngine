@@ -441,7 +441,7 @@ void radiance_cache_update_direct(float3 position, float3 normal, float3 jitter,
 }
 
 // folds one sample into the entry at base, an entry that was just claimed starts from nothing
-void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct, float min_weight = (1.0f / 256.0f))
+void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct, float min_weight, bool emissive = false)
 {
     float  count = 0.0f;
     float3 value = 0.0f;
@@ -458,17 +458,19 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
         lit     = float3(f16tof32(d), f16tof32(d >> 16u), f16tof32(radiance_cache[base + 5u]));
     }
 
-    // always soft-compress extreme 1-spp lamp-filament or sky spikes even on sample #1 so a cell never burns in bright tiles
-    radiance = radiance_cache_compress(max(radiance, 0.0f), 4.0f, 8.0f);
+    // A sampled mesh emitter can legitimately be much brighter than the cell average.
+    // Keep a finite ceiling even for the first hit, and always limit unrelated direct lighting.
+    radiance = radiance_cache_compress(max(radiance, 0.0f), emissive ? 12.0f : 4.0f, 8.0f);
     direct   = radiance_cache_compress(max(direct,   0.0f), 8.0f, 16.0f);
 
     // start running outlier suppression early (count >= 2) so sparse 1-spp fireflies never bake into 0.25m ceiling/floor cells
-    if (count >= 2.0f && min_weight < 0.1f)
+    if (count >= 2.0f)
     {
         float value_luminance = luminance(value);
         float limit           = max(value_luminance * 1.8f + 0.15f, 1.0f);
         float l               = luminance(radiance);
-        radiance             *= l > limit ? limit / l : 1.0f;
+        if (!emissive && l > limit)
+            radiance *= limit / l;
 
         float direct_luma  = luminance(lit);
         float direct_limit = max(direct_luma * 1.8f + 0.15f, 0.50f);
@@ -490,7 +492,7 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
 }
 
 // sky_openness is 1 when the bounce ray that gathered the radiance left the scene, 0 when it hit something
-void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3 radiance, float sky_openness, float3 direct)
+void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3 radiance, float sky_openness, float3 direct, bool emissive = false)
 {
     if (any(isnan(radiance)) || any(isinf(radiance)) || any(isnan(direct)) || any(isinf(direct)))
         return;
@@ -529,7 +531,7 @@ void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3
             claimed = true;
         }
 
-        radiance_cache_write(base, claimed, radiance, sky_openness, direct);
+        radiance_cache_write(base, claimed, radiance, sky_openness, direct, 1.0f / 256.0f, emissive);
         return;
     }
 
@@ -542,7 +544,7 @@ void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3
         InterlockedCompareExchange(radiance_cache[idle_base], idle_key, key.checksum, evicted);
         if (evicted == idle_key)
         {
-            radiance_cache_write(idle_base, true, radiance, sky_openness, direct);
+            radiance_cache_write(idle_base, true, radiance, sky_openness, direct, 1.0f / 256.0f, emissive);
         }
     }
 }
