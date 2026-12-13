@@ -2146,8 +2146,10 @@ namespace spartan
         PxExtendedVec3 pos_ext   = controller->getPosition();
         PxVec3 pos               = PxVec3(static_cast<float>(pos_ext.x), static_cast<float>(pos_ext.y), static_cast<float>(pos_ext.z));
 
-        // ray start just below the controller
-        const float ray_length = standing_height;
+        // The ray starts at the capsule centre. A fixed standing-height ray
+        // registers the floor throughout most of a short jump.
+        const PxCapsuleController* capsule = static_cast<PxCapsuleController*>(controller);
+        const float ray_length = capsule->getHeight() * 0.5f + capsule->getRadius() + 0.06f;
         PxVec3 ray_start       = pos;
         PxVec3 ray_dir         = PxVec3(0.0f, -1.0f, 0.0f);
 
@@ -2357,7 +2359,15 @@ namespace spartan
         }
     }
 
-    void Physics::Crouch(const bool crouch)
+    void Physics::Jump(float speed)
+    {
+        if (m_body_type == BodyType::Controller && m_controller && m_velocity.y <= 0.0f && IsGrounded())
+        {
+            m_velocity.y = speed;
+        }
+    }
+
+    void Physics::Crouch(bool crouch, bool animated)
     {
         if (m_body_type != BodyType::Controller || !m_controller || !Engine::IsFlagSet(EngineMode::Playing))
         {
@@ -2367,7 +2377,8 @@ namespace spartan
         // resize the capsule
         PxCapsuleController* controller = static_cast<PxCapsuleController*>(m_controller);
         const float current_height      = controller->getHeight();
-        const float target_height       = crouch ? crouch_height : standing_height;
+        // The captured crouch puts the eyes at 1.27 m. Keep the original clearance for free cameras.
+        const float target_height       = crouch ? (animated ? 0.90f : crouch_height) : standing_height;
         const float delta_time          = static_cast<float>(Timer::GetDeltaTimeSec());
         const float speed               = 10.0f;
         const float lerped_height       = math::lerp(current_height, target_height, 1.0f - exp(-speed * delta_time));

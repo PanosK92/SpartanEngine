@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 namespace spartan
 {
     class Entity;
+    class Car;
     class RacingLine;
     namespace road_traffic { class Network; }
 }
@@ -27,6 +28,10 @@ namespace spartan::road_race
     void Clear();
     float Preview(Entity* course);
     std::shared_ptr<RacingLine> ActiveLine();
+    // Grid order is stable for a session, with the occupied player car first.
+    std::vector<Car*> GetField();
+    bool HasFinished();
+    bool SetPlayerAutopilot(bool enabled);
     bool ConsumesCarInput();
     bool Reserves(const math::Vector3& position);
 }

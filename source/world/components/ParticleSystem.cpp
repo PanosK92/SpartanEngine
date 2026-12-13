@@ -855,6 +855,10 @@ namespace spartan
 
     void ParticleSystem::UpdateRuntime(const Vector3& position, float delta_time)
     {
+        m_live_time_remaining = max(m_live_time_remaining - max(delta_time, 0.0f), 0.0f);
+        if (m_playback_delta_time >= 0.0f)
+            return; // The sampled velocity stays valid across seeks and camera cuts.
+
         Vector3 velocity = Vector3::Zero;
         if (m_has_last_position && delta_time > 0.000001f)
         {
@@ -875,8 +879,6 @@ namespace spartan
 
         m_last_position     = position;
         m_has_last_position = true;
-
-        m_live_time_remaining = max(m_live_time_remaining - max(delta_time, 0.0f), 0.0f);
     }
 
     const Vector3& ParticleSystem::GetEmitterVelocity() const

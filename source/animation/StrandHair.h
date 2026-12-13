@@ -34,8 +34,8 @@ namespace spartan
     };
 
     // High-performance strand-based hair & eyebrow groom system:
-    // - Extracts root-to-tip curves from authored hair submeshes into ~400 XPBD guide strands + ~12k interpolated child strands
-    // - Generates ~1,200 high-resolution individual 3D tapered eyebrow hairs following natural anatomical brow herringbone flow
+    // - Extracts root-to-tip curves from authored hair submeshes into ~400 XPBD guide strands + interpolated child strands
+    // - Generates high-resolution individual 3D tapered eyebrow hairs following natural anatomical brow herringbone flow
     //   and deforming in lockstep with live facial expressions (Happy, Focused, Surprised, Stern, Skeptical)
     // - Builds a trig-free 64x64 octahedral head/forehead skin heightmap directly from the character's head skin mesh
     // - Simulates guide strands in parallel with unconditionally-stable critically-damped explicit-velocity XPBD
@@ -58,6 +58,9 @@ namespace spartan
             const std::vector<Render*>& hair_renders,
             const std::vector<Render*>& head_skin_renders,
             const std::vector<Render*>& eyebrow_renders,
+            const std::vector<Render*>& beard_renders,
+            const std::vector<Render*>& upper_lashes,
+            const std::vector<Render*>& lower_lashes,
             int32_t head_joint,
             const math::Matrix& head_bind_global,
             const math::Vector3& head_center_bind,
@@ -67,6 +70,7 @@ namespace spartan
             float face_scale
         );
 
+        void AttachFacialHair(const std::vector<RHI_Vertex_PosTexNorTan>& vertices, const math::Matrix& head);
         void StepAndUpload(
             const math::Matrix& head_to_world,
             float delta_time,
@@ -128,6 +132,8 @@ namespace spartan
             uint16_t guide_idx[2] = { 0, 0 };
             float    guide_w[2]   = { 1.0f, 0.0f };
             float    width_root   = 0.0015f;
+            float    motion_limit = 1.0f;
+            float    mobility     = 0.0f;
             float    clump_weight = 0.35f;
             uint8_t  melanin_col  = 0;
             uint8_t  is_flyaway   = 0;
@@ -220,6 +226,15 @@ namespace spartan
         // Groom data (scalp hair + individual 3D eyebrow hairs)
         std::vector<GuideStrand> m_guides;
         std::vector<ChildStrand> m_strands;
+        struct FaceAnchor
+        {
+            uint32_t vertex[3];
+            float weight[3];
+            math::Vector3 rest;
+            math::Vector3 displacement = math::Vector3::Zero;
+            math::Vector3 normal = math::Vector3::Forward;
+        };
+        std::vector<FaceAnchor> m_face_anchors;
         std::vector<BrowStrand>  m_brow_strands;
         std::vector<Entity*>     m_source_hair_entities;
         std::vector<Entity*>     m_source_brow_entities;

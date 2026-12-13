@@ -9,7 +9,12 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rendering/SurfaceWater.h"
 namespace spartan
 {
+    class Car;
+    // Submit each replay car after applying its pose and before WorldTicked.
+    void SubmitReplayCarWeather(Car* car, const math::Vector3& velocity, float delta_time);
+    void ResetReplayLens();
     void TickCarWeather(float delta_time);
+    void ResetCarRain();
     void ClearCarWeather();
     void FillCarWeather(SurfaceWater& water);
 }

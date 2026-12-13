@@ -28,24 +28,27 @@ static const float fog_near_slices = 96.0f;
 static const unsigned int fog_sky_visibility_divisor_xy = 2;
 static const unsigned int fog_sky_visibility_divisor_z = 2;
 static const float fog_detail_far = 64.0f;
+// Keep local light cones on the fine grid through their distance fade.
+// Water lighting still switches to its distant approximation at fog_detail_far.
+static const float fog_slice_split = 100.0f;
 static const float fog_far = 32000.0f;
 
 FOG_INLINE float fog_slice_to_distance(float u)
 {
     float slice = clamp(u, 0.0f, 1.0f) * float(fog_depth);
     if (slice <= fog_near_slices)
-        return 2.0f * (pow(33.0f, slice / fog_near_slices) - 1.0f);
-    return fog_detail_far * pow(fog_far / fog_detail_far,
+        return 2.0f * (pow(1.0f + 0.5f * fog_slice_split, slice / fog_near_slices) - 1.0f);
+    return fog_slice_split * pow(fog_far / fog_slice_split,
         (slice - fog_near_slices) / (float(fog_depth) - fog_near_slices));
 }
 
 FOG_INLINE float fog_distance_to_slice(float distance)
 {
     distance = clamp(distance, 0.0f, fog_far);
-    float slice = distance <= fog_detail_far
-        ? fog_near_slices * log(distance * 0.5f + 1.0f) / log(33.0f)
+    float slice = distance <= fog_slice_split
+        ? fog_near_slices * log(distance * 0.5f + 1.0f) / log(1.0f + 0.5f * fog_slice_split)
         : fog_near_slices + (float(fog_depth) - fog_near_slices)
-            * log(distance / fog_detail_far) / log(fog_far / fog_detail_far);
+            * log(distance / fog_slice_split) / log(fog_far / fog_slice_split);
     return slice / float(fog_depth);
 }
 

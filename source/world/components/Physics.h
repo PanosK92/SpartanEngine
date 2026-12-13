@@ -236,7 +236,8 @@ namespace spartan
 
         // misc
         void Move(const math::Vector3& offset);
-        void Crouch(const bool crouch);
+        void Crouch(bool crouch, bool animated);
+        void Jump(float speed);
         void SetBodyTransform(const math::Vector3& position, const math::Quaternion& rotation, bool reset_simulation = true); // teleport physics body
 
         using BodyFactory = std::unique_ptr<PhysicsBody> (*)(Physics&);

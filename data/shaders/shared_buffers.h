@@ -679,6 +679,7 @@ namespace pass_ssao
 namespace pass_depth_of_field
 {
     static const SHARED_UINT aperture = 0; // float
+    static const SHARED_UINT focus_distance = 1; // meters, zero selects autofocus
 }
 
 namespace pass_motion_blur

@@ -51,6 +51,7 @@ namespace spartan
         void Stop() override;
 
         bool Play(const std::string& clip_name);
+        bool PlayAtPhase(const std::string& clip_name, float phase);
         void Pause();
         void Resume();
         bool IsPlaying() const { return m_playing; }
@@ -139,8 +140,18 @@ namespace spartan
         uint32_t GetMinSkinInterval() const { return m_min_skin_interval; }
 
         // strand-based hair groom simulation (guide strands + XPBD physics + parallel camera-facing ribbons)
-        void SetStrandHairEnabled(bool enabled) { m_strand_hair.SetEnabled(enabled); }
+        void SetStrandHairEnabled(bool enabled)
+        {
+            // A cached player can survive Stop(), which removes the transient groom.
+            // Re-run the shared face/groom binding pass on the next enable.
+            if (enabled && !m_strand_hair.IsEnabled() && !m_strand_hair.IsBuilt())
+                m_eye_state.built_mesh = nullptr;
+            m_strand_hair.SetEnabled(enabled);
+        }
         bool GetStrandHairEnabled() const { return m_strand_hair.IsEnabled(); }
+        // Bodies positioned after skinning must finish the groom after their root moves.
+        void SetDeferStrandHair(bool defer) { m_defer_strand_hair = defer; }
+        void StepStrandHair();
         void SetHairGravity(float scale) { m_strand_hair.SetGravityScale(scale); }
         float GetHairGravity() const { return m_strand_hair.GetGravityScale(); }
         void SetHairWindResponse(float response) { m_strand_hair.SetWindResponse(response); }
@@ -436,7 +447,6 @@ namespace spartan
         void ResolveProceduralEyes(Mesh* mesh, const Skeleton& skeleton);
         void StepProceduralEyes(Mesh* mesh, const Skeleton& skeleton, float delta_time);
         void ResetProceduralEyes();
-        void StepStrandHair();
         void UpdateActiveSections(Mesh* mesh, const SkeletalMeshBinding& binding);
         bool IsSubMeshActive(const SkeletalMeshBinding& binding, uint32_t sub_mesh_index) const;
         bool ResolveJointGlobal(const std::string& name, math::Matrix& out_global);
@@ -538,5 +548,6 @@ namespace spartan
         float m_emotion_intensity = 1.0f;
         bool m_talking_enabled = false;
         StrandHair m_strand_hair;
+        bool m_defer_strand_hair = false;
     };
 }

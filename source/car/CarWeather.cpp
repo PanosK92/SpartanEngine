@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "CarPhysics.h"
+#include "CarPresets.h"
 #include "CarWeather.h"
 #include "CarRain.h"
 #include "CarDirt.h"
@@ -17,6 +18,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/Entity.h"
 #include "../world/components/Physics.h"
 #include "../world/components/Camera.h"
+#include "../world/components/ParticleSystem.h"
 #include "../rendering/Renderer.h"
 #include "../commands/console/ConsoleCommands.h"
 using namespace std;
@@ -42,12 +44,149 @@ namespace spartan
         Vector3 lens_acceleration  = Vector3::Zero; // world, m/s^2
         constexpr float lens_speed_cut = 150.0f;    // m/s, faster than this the camera was cut, not moved
 
+        // A take drives the visible wheel hierarchy while the simulation stays parked.
+        // Keep only entity ids across frames so a seek or a recast can retire its emitters.
+        struct ReplayCar
+        {
+            uint64_t id = 0;
+            uint64_t mist[2] = {};
+            Vector3 velocity = Vector3::Zero;
+            float radius = 0.0f;
+            float step = 0.0f;
+            bool submitted = false;
+        };
+        vector<ReplayCar> replay;
+        bool replay_lens = false;
+
+        ParticleSystem* make_mist(Entity* root, uint64_t& id)
+        {
+            Entity* source = World::CreateEntity();
+            id = source->GetObjectId();
+            source->SetObjectName("tyre_mist");
+            source->SetTransient(true);
+            source->SetParent(root);
+            auto* p = source->AddComponent<ParticleSystem>();
+            p->ApplyPreset(ParticlePreset::Steam);
+            p->SetRenderMode(ParticleRenderMode::Vapor);
+            p->SetLightingMode(ParticleLightingMode::Lit);
+            p->SetBlendMode(ParticleBlendMode::Alpha);
+            p->SetMaxParticles(192);
+            p->SetLifetime(0.38f);
+            p->SetEmissionRadius(0.11f);
+            p->SetStartSize(0.27f);
+            p->SetStartColor(Color(0.78f, 0.86f, 0.96f, 0.42f));
+            p->SetEndColor(Color(0.83f, 0.89f, 0.97f, 0.0f));
+            p->SetDirectionalBlend(1.0f);
+            p->SetEmissionConeAngle(0.34f);
+            // Air entrained behind the tyre initially carries the droplets with
+            // the car. Drag peels the plume away before it reaches the chase lens.
+            p->SetVelocityInheritance(0.59f);
+            p->SetGravityModifier(-0.78f);
+            p->SetDrag(3.8f);
+            p->SetWindInfluence(0.55f);
+            p->SetTurbulenceStrength(0.8f);
+            p->SetSoftDepthScale(5.0f);
+            return p;
+        }
+
+        // The same water under the rear tyres drives both the visible plume and lens impacts.
+        float tick_mist(ReplayCar& car, Entity* root, bool nearby)
+        {
+            Physics* physics = root->GetComponent<Physics>();
+            const Vector3 up = root->GetUp();
+            const Vector3 travel = car.velocity - up * car.velocity.Dot(up);
+            const float speed = travel.Length();
+            const float lift = clamp((speed - 2.0f) / water_drops::spray_speed_full, 0.0f, 1.0f);
+            float water = 0.0f;
+            for (int i = 0; i < 2; ++i)
+            {
+                Entity* source = car.mist[i] ? World::GetEntityById(car.mist[i]) : nullptr;
+                ParticleSystem* p = source ? source->GetComponent<ParticleSystem>() : nullptr;
+                if (p)
+                {
+                    p->SetPlaybackMotion(car.step, car.velocity);
+                    p->SetEmissionRate(0.0f);
+                }
+                if (!nearby || !physics || lift <= 0.0f || car.step <= 0.0f)
+                    continue;
+                const WheelIndex index = i == 0 ? WheelIndex::RearLeft : WheelIndex::RearRight;
+                Entity* wheel = CarPhysics::Get(*physics).GetWheelEntity(index);
+                if (!wheel)
+                    continue;
+                const Vector3 patch = wheel->GetPosition() - up * car.radius;
+                const float depth = Weather::GetWaterDepth(patch, false);
+                const float film = clamp(depth / water_drops::road_film_depth, 0.0f, 1.0f);
+                water += film * 0.5f;
+                if (film <= 0.0f)
+                    continue;
+                if (!p)
+                {
+                    p = make_mist(root, car.mist[i]);
+                    p->SetPlaybackMotion(car.step, car.velocity);
+                }
+                const Vector3 rear = -travel / speed;
+                const Vector3 side = i == 0 ? root->GetLeft() : root->GetRight();
+                const Vector3 launch = rear * min(8.0f, speed * 0.18f) +
+                    up * (1.1f + 2.5f * lift) + side * (0.8f + 1.9f * lift);
+                p->GetEntity()->SetPosition(patch + up * (car.radius * 0.42f) + rear * (car.radius * 0.82f));
+                p->SetEmissionDirection(launch.Normalized());
+                p->SetStartSpeed(launch.Length());
+                p->SetEndSize(0.56f + 0.97f * lift);
+                p->SetEmissionRate(min(300.0f, speed * 8.0f) * lift * sqrtf(film));
+            }
+            return water;
+        }
+
         void tick_lens(Car* viewed, float delta_time)
         {
             Camera* camera      = World::GetCamera();
             const CarView view  = viewed ? viewed->GetCurrentView() : CarView::Wheel;
-            const bool outside  = viewed && viewed->IsViewed() && (view == CarView::Chase || view == CarView::Hood);
+            bool outside        = viewed && viewed->IsViewed() && (view == CarView::Chase || view == CarView::Hood);
             const float amount  = cvar_lens_rain.GetValue();
+            const Vector3 position = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
+            Vector3 initial_velocity = Vector3::Zero;
+            float spray = 0.0f;
+            if (!replay.empty())
+            {
+                // The shot camera can follow any rival. Sample every wake it crosses,
+                // including a lateral pass, without wetting an interior or aerial shot.
+                float nearest = 14.0f;
+                outside = false;
+                for (ReplayCar& car : replay)
+                {
+                    car.submitted = false;
+                    Entity* root = World::GetEntityById(car.id);
+                    if (!root)
+                        continue;
+                    const Vector3 offset = position - root->GetPosition();
+                    const float distance = offset.Length();
+                    const float water = tick_mist(car, root, camera && distance < 100.0f);
+                    const Vector3 local = root->GetRotation().Inverse() * offset;
+                    if (distance < nearest)
+                    {
+                        nearest = distance;
+                        outside = local.y < 4.0f && (abs(local.x) > 1.0f || abs(local.z) > 1.7f || local.y > 1.5f);
+                        initial_velocity = car.velocity;
+                        delta_time = car.step;
+                    }
+                    if (local.z < -1.5f && distance < 14.0f && water > 0.0f)
+                    {
+                        const float lateral = abs(local.x) / (1.5f - local.z * 0.24f);
+                        const float height = clamp(3.4f - local.y, 0.0f, 1.0f);
+                        const float wake = clamp(1.0f - lateral * lateral, 0.0f, 1.0f) * height;
+                        spray += wake * water_drops::spray_flux(water, car.velocity.Length(), distance, 4);
+                    }
+                }
+            }
+            else if (outside)
+            {
+                Entity* root = viewed->GetRootEntity();
+                Physics* physics = root ? root->GetComponent<Physics>() : nullptr;
+                initial_velocity = physics ? physics->GetLinearVelocity() : Vector3::Zero;
+                const Vector3 behind = position - (root ? root->GetPosition() : position);
+                if (view == CarView::Chase && physics && behind.Dot(root->GetForward()) < 0.0f)
+                    spray = water_drops::spray_flux(Weather::GetWetness(), initial_velocity.Length(), behind.Length(), 4);
+            }
             if (!camera || !outside || amount <= 0.0f)
             {
                 CarLens::Clear();
@@ -55,17 +194,15 @@ namespace spartan
                 return;
             }
 
-            Entity* entity         = camera->GetEntity();
-            const Vector3 position = entity->GetPosition();
+            Entity* entity = camera->GetEntity();
             if (!lens_tracking)
             {
                 lens_position_last = position;
-                lens_velocity      = viewed->GetRootEntity()->GetComponent<Physics>() ? viewed->GetRootEntity()->GetComponent<Physics>()->GetLinearVelocity() : Vector3::Zero;
+                lens_velocity      = initial_velocity;
                 lens_acceleration  = Vector3::Zero;
                 lens_tracking      = true;
             }
-
-            if (delta_time > 0.0f)
+            else if (delta_time > 0.0f)
             {
                 const Vector3 velocity = (position - lens_position_last) / delta_time;
                 if (velocity.Length() < lens_speed_cut)
@@ -73,6 +210,12 @@ namespace spartan
                     const Vector3 smoothed = Vector3::Lerp(lens_velocity, velocity, min(1.0f, delta_time / 0.05f));
                     lens_acceleration      = Vector3::Lerp(lens_acceleration, (smoothed - lens_velocity) / delta_time, min(1.0f, delta_time / acceleration_smoothing));
                     lens_velocity          = smoothed;
+                }
+                else if (!replay.empty())
+                {
+                    lens_velocity = initial_velocity;
+                    lens_acceleration = Vector3::Zero;
+                    CarLens::Clear();
                 }
                 lens_position_last = position;
             }
@@ -86,20 +229,55 @@ namespace spartan
             conditions.rain         = Weather::GetRain();
             conditions.exposure     = Weather::GetExposure(position);
 
-            // a chase camera rides in the wake of the car it follows, through the mist its tyres throw off the wet road
-            float spray          = 0.0f;
-            Entity* root         = viewed->GetRootEntity();
-            Physics* physics     = root ? root->GetComponent<Physics>() : nullptr;
-            const Vector3 behind = position - (root ? root->GetPosition() : position);
-            if (view == CarView::Chase && physics && behind.Dot(root->GetForward()) < 0.0f)
-            {
-                spray = water_drops::spray_flux(Weather::GetWetness(), physics->GetLinearVelocity().Length(), behind.Length(), 4);
-            }
             CarLens::Tick(conditions, spray, camera->GetAspectRatio(), amount, delta_time);
         }
     }
+
+    void SubmitReplayCarWeather(Car* car, const Vector3& velocity, float delta_time)
+    {
+        if (!car || !car->GetRootEntity() || !car->GetDefinition())
+            return;
+        const uint64_t id = car->GetRootEntity()->GetObjectId();
+        auto it = find_if(replay.begin(), replay.end(), [id](const ReplayCar& r) { return r.id == id; });
+        ReplayCar& r = it == replay.end() ? replay.emplace_back() : *it;
+        r.id = id;
+        r.velocity = velocity;
+        r.radius = car->GetDefinition()->performance.rear_wheel_radius;
+        r.step = clamp(delta_time, 0.0f, 0.1f);
+        r.submitted = true;
+    }
+
+    void ResetReplayLens()
+    {
+        if (!replay.empty() || replay_lens)
+        {
+            lens_tracking = false;
+            CarLens::Clear();
+        }
+    }
+
     void TickCarWeather(float delta_time)
     {
+        erase_if(replay, [](const ReplayCar& car)
+        {
+            if (car.submitted && World::GetEntityById(car.id))
+                return false;
+            for (uint64_t id : car.mist)
+            {
+                if (Entity* source = id ? World::GetEntityById(id) : nullptr)
+                {
+                    source->SetActive(false);
+                    World::RemoveEntity(source);
+                }
+            }
+            return true;
+        });
+        const bool playing_take = !replay.empty();
+        if (replay_lens != playing_take)
+        {
+            ResetReplayLens();
+            replay_lens = playing_take;
+        }
         delta_time = clamp(delta_time, 0.0f, 0.1f);
         const float wetness = Weather::GetWetness();
         const float rain = Weather::GetRain();
@@ -193,8 +371,19 @@ namespace spartan
         CarDirt::Tick(delta_time, conditions);
     }
 
+    void ResetCarRain()
+    {
+        drop_wetness = 0.0f;
+        lens_tracking = false;
+        CarLens::Clear();
+        CarRain::Dry();
+        CarDirt::ClearDropCarry();
+    }
+
     void ClearCarWeather()
     {
+        replay.clear();
+        replay_lens = false;
         drop_vehicle = nullptr;
         drop_wetness_owner = nullptr;
         drop_wetness = 0.0f;

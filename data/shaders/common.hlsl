@@ -1098,8 +1098,8 @@ float4 gbuffer_unpack_material(uint packed)
     );
 }
 
-// orthonormal tangent basis around a unit normal (Duff et al. 2017) for packing 3d strand tangents into 8 bits
-void hair_tangent_basis(float3 n, out float3 b1, out float3 b2)
+// orthonormal tangent basis around a unit normal (Duff et al. 2017) for packing a tangent direction into 8 bits
+void gbuffer_tangent_basis(float3 n, out float3 b1, out float3 b2)
 {
     float s = n.z >= 0.0f ? 1.0f : -1.0f;
     float a = -1.0f / (s + n.z);
@@ -1108,8 +1108,8 @@ void hair_tangent_basis(float3 n, out float3 b1, out float3 b2)
     b2      = float3(b, s + n.y * n.y * a, -n.y);
 }
 
-// packs a world-space root-to-tip hair strand tangent into [1/255..1], reserving 0 for legacy hair cards
-float gbuffer_pack_hair_tangent(float3 n, float3 t)
+// packs a world-space strand or iris direction into [1/255..1], reserving 0 for surfaces without a direction
+float gbuffer_pack_tangent(float3 n, float3 t)
 {
     float3 proj = t - n * dot(t, n);
     float len2  = dot(proj, proj);
@@ -1119,13 +1119,13 @@ float gbuffer_pack_hair_tangent(float3 n, float3 t)
     }
     proj *= rsqrt(len2);
     float3 b1, b2;
-    hair_tangent_basis(n, b1, b2);
+    gbuffer_tangent_basis(n, b1, b2);
     float angle = atan2(dot(proj, b2), dot(proj, b1));
     float u     = frac(angle * (0.5f / PI) + 1.0f);
     return (1.0f + floor(u * 254.0f + 0.5f)) / 255.0f;
 }
 
-float3 gbuffer_unpack_hair_tangent(float3 n, float packed_b, out bool has_tangent)
+float3 gbuffer_unpack_tangent(float3 n, float packed_b, out bool has_tangent)
 {
     if (packed_b <= (0.5f / 255.0f))
     {
@@ -1136,8 +1136,23 @@ float3 gbuffer_unpack_hair_tangent(float3 n, float packed_b, out bool has_tangen
     float u     = saturate((packed_b * 255.0f - 1.0f) / 254.0f);
     float angle = u * PI2;
     float3 b1, b2;
-    hair_tangent_basis(n, b1, b2);
+    gbuffer_tangent_basis(n, b1, b2);
     return normalize(b1 * cos(angle) + b2 * sin(angle));
+}
+
+// The reflected environment is broad across the fiber and attenuated
+// along its axis. Use the same visibility for probe and traced reflections.
+float hair_environment_weight(float3 n, float3 v, float packed_tangent, float ao)
+{
+    bool strand;
+    float3 t = gbuffer_unpack_tangent(n, packed_tangent, strand);
+    if (!strand)
+        return 0.03f;
+
+    float axial = dot(t, v);
+    float transverse = saturate(1.0f - axial * axial);
+    float exposure = smoothstep(0.48f, 1.0f, ao);
+    return lerp(0.05f, 0.38f, transverse * transverse) * exposure;
 }
 
 uint gbuffer_unpack_material_index(uint normal_packed, uint material_packed)
@@ -1533,8 +1548,17 @@ float gbuffer_pack_paint(uint flake_code, float decal_coverage)
     return (float)code / 255.0f;
 }
 
+bool material_is_eye(MaterialParameters mat)
+{
+    return !mat.is_hair() && mat.clearcoat >= 0.95f && mat.clearcoat_roughness <= 0.03f && mat.subsurface_scattering > 0.20f;
+}
+
 float gbuffer_decal_coverage(float material_b, MaterialParameters mat)
 {
+    // The eye uses the same byte for the direction of the iris fibers.
+    if (material_is_eye(mat))
+        return 0.0f;
+
     if (!material_has_flakes(mat))
         return material_b;
 

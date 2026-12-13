@@ -1,0 +1,5 @@
+Hair/Hair_S_Messy
+Eyebrows/Eyebrows_M_Natural
+Beards/Beard_S_Stubble
+Mustaches/Mustache_S_Stubble
+Eyelashes/Eyelashes_S_Fine

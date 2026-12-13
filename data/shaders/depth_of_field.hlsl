@@ -322,7 +322,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
     float fov_h = max(buffer_frame.camera_fov, 0.01f);
     float f = (SENSOR_WIDTH_MM * 0.001f) * 0.5f / max(tan(fov_h * 0.5f), 1e-4f);
-    float s = max(smooth_focus_distance(compute_focus_distance()), f + 0.01f);
+    float focus = pass_float(pass_depth_of_field::focus_distance);
+    float s = max(focus > 0.0f ? focus : smooth_focus_distance(compute_focus_distance()), f + 0.01f);
     tex_uav2[uint2(0, 0)] = float4(s, s, s, 1.0f);
 }
 #else

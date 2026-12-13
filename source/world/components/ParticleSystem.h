@@ -63,6 +63,7 @@ namespace spartan
         Seed,       // fine airborne seed filaments
         Firefly,    // small pulsing luminous core
         LeafLitter, // surface-seeded leaves, lifted by wind into the leaf simulation
+        Vapor,      // soft, evolving wisps for thin exhaust
         Count
     };
 
@@ -227,6 +228,13 @@ namespace spartan
         bool SaveEffect(const std::string& file_path);
 
         // runtime state consumed by the renderer
+        // Transient replay emitters run on the take's clock while physics is paused.
+        void SetPlaybackMotion(float delta_time, const math::Vector3& velocity)
+        {
+            m_playback_delta_time = delta_time;
+            m_emitter_velocity = velocity;
+        }
+        float GetSimulationStep(float world_step) const { return m_playback_delta_time >= 0.0f ? m_playback_delta_time : world_step; }
         uint32_t ConsumeEmissionCount(float delta_time);
         void UpdateRuntime(const math::Vector3& position, float delta_time);
         const math::Vector3& GetEmitterVelocity() const;
@@ -296,6 +304,7 @@ namespace spartan
         float m_pending_burst               = 0.0f;
         math::Vector3 m_last_position       = math::Vector3::Zero;
         math::Vector3 m_emitter_velocity    = math::Vector3::Zero;
+        float m_playback_delta_time         = -1.0f;
         bool m_has_last_position            = false;
 
         // Starts empty; emission extends this without shortening older particles' lifetimes.

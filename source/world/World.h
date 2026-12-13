@@ -151,7 +151,10 @@ namespace spartan
         static void SetFilePath(const std::string& path);
         static math::BoundingBox& GetBoundingBox();
         static Camera* GetCamera();
-        static void SetActiveCamera(Entity* entity);
+        static Camera* GetGameplayCamera(); // unaffected by a sequencer camera override
+        static void SetActiveCamera(Entity* entity, float focus_distance = 0.0f, float exposure_bias = 0.0f);
+        static float GetCameraFocusDistance();
+        static float GetCameraExposureBias();
         static Entity* GetActiveCameraOverride();
         static Light* GetDirectionalLight();
         static float GetDaylightIlluminance(); // lux the sun puts on level ground after clouds, what decides if lamps are needed

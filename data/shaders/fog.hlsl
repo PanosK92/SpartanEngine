@@ -123,7 +123,7 @@ float henyey_greenstein_phase(float cos_theta, float g)
 
 // local light direction and volumetric attenuation at a sample inside the medium
 // area lights use the closest point on the rectangle, point and spot use the centroid
-void compute_volumetric_light_sample(Light light, float3 sample_pos, out float3 light_dir, out float local_atten)
+void compute_volumetric_light_sample(Light light, float3 sample_pos, out float3 light_dir, out float local_atten, float sample_radius = 0.0f)
 {
     if (light.is_directional())
     {
@@ -155,7 +155,9 @@ void compute_volumetric_light_sample(Light light, float3 sample_pos, out float3 
 
     float dist_eff    = max(dist, soft_radius);
     float range_atten = light.compute_attenuation_range(dist);
-    local_atten       = range_atten / (dist_eff * dist_eff);
+    // Bound the peak of an unresolved emitter by the footprint being lit.
+    // A single sample passing centimetres from the bulb represents a whole cell.
+    local_atten       = range_atten / (dist_eff * dist_eff + sample_radius * sample_radius);
 
     if (light.is_spot())
     {

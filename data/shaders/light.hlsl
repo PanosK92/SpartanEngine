@@ -605,7 +605,18 @@ void evaluate_light(
         float original_roughness_alpha = surface.roughness_alpha;
         if (light.is_area())
         {
-            surface.roughness_alpha = light.compute_area_roughness_modification(surface.roughness_alpha, light.distance_to_pixel);
+            if (has_hair || (has_profile && surface.clearcoat <= 0.05f))
+            {
+                // Add the angular variance of the emitter in half-vector space.
+                // The isotropic approximation below would make a smooth fiber
+                // nearly matte under a large portrait light.
+                float2 angle = atan(0.5f * float2(light.area_width, light.area_height) / max(light.distance_to_pixel, 0.001f));
+                surface.roughness_alpha = sqrt(saturate(original_roughness_alpha * original_roughness_alpha + dot(angle, angle) / 24.0f));
+            }
+            else
+            {
+                surface.roughness_alpha = light.compute_area_roughness_modification(surface.roughness_alpha, light.distance_to_pixel);
+            }
             surface.roughness       = sqrt(surface.roughness_alpha);
         }
 
@@ -627,8 +638,31 @@ void evaluate_light(
         {
             if (is_eye_surface)
             {
-                // Physically calibrated corneal catchlight (human cornea IOR ~1.376 -> F0 ~= 0.025 vs clearcoat's 0.04)
-                L_specular_lobes += BRDF_Specular_Clearcoat(surface, angular_info) * 0.72f;
+                if (light.is_area())
+                {
+                    // A smooth cornea reflects the emitter's radiance over the
+                    // rectangle subtended by the source. Keep its actual shape.
+                    float3 ray = reflect(-angular_info.v, surface.normal);
+                    float facing = dot(ray, -light.forward);
+                    float t = dot(light.position - surface.position, -light.forward) / max(facing, 1e-4f);
+                    if (facing > 0.0f && t > 0.0f)
+                    {
+                        float3 right, up;
+                        light.compute_area_light_basis(right, up);
+                        float3 hit = surface.position + ray * t - light.position;
+                        float2 edge = 0.5f * float2(light.area_width, light.area_height) - abs(float2(dot(hit, right), dot(hit, up)));
+                        float blur = max(0.001f, t * surface.clearcoat_roughness * 2.0f);
+                        float coverage = smoothstep(-blur, blur, min(edge.x, edge.y));
+                        float fresnel = F_Schlick(0.025f, 1.0f, angular_info.n_dot_v);
+                        float3 source = light.color * light.intensity * light.compute_attenuation_range(light.distance_to_pixel);
+                        out_specular += source * specular_precomputed * L_shadow * (coverage * fresnel * micro_shadow);
+                        surface.diffuse_energy *= 1.0f - fresnel;
+                    }
+                }
+                else
+                {
+                    L_specular_lobes += BRDF_Specular_Clearcoat(surface, angular_info) * 0.72f;
+                }
             }
             else
             {
@@ -638,7 +672,7 @@ void evaluate_light(
                 }
                 else if (is_skin_surface)
                 {
-                    L_specular_lobes += BRDF_Specular_DualLobe_Skin(surface, angular_info);
+                    L_specular_lobes += BRDF_Specular_DualLobe_Skin(surface, angular_info, original_roughness);
                 }
                 else
                 {
@@ -690,10 +724,9 @@ void evaluate_light(
             float3 diffuse_lobe = BRDF_Diffuse(surface, angular_info) * reflected_fraction;
             if (is_eye_surface)
             {
-                float3 eye_albedo     = tex_albedo.SampleLevel(samplers[sampler_point_clamp], surface.uv, 0).rgb;
                 // Natural upper-eyelid & eyelash cast shadow over the upper sclera and iris
                 float  eye_lid_shadow = lerp(1.0f, 0.34f, smoothstep(0.04f, 0.52f, surface.normal.y));
-                diffuse_lobe         *= BRDF_Eye_Iris_Caustic(surface, angular_info, eye_albedo) * eye_lid_shadow;
+                diffuse_lobe         *= BRDF_Eye_Iris_Caustic(surface, angular_info) * eye_lid_shadow;
             }
             else if (is_skin_surface)
             {

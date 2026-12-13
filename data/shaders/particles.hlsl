@@ -1722,7 +1722,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     o.nature_shape.y = max(p.max_lifetime - p.lifetime, 0.0);
     // negative marks a leaf drawn in its own plane, minus two when the camera sees its underside
     if (leaf) o.nature_shape.y = dot(p.wake_axis.xyz, get_camera_position() - p.position) < 0.0 ? -2.0 : -1.0;
-    float fade_in  = saturate(age_t / (luminous ? 0.04 : 0.2));
+    float fade_in  = saturate(age_t / (luminous || emitter.render_mode == 6u ? 0.04 : 0.2));
     if (leaf) fade_in = saturate(p.ground_plane.w / 0.75);
     float alpha = p.color.a * fade_in * streak_share;
     if (emitter.render_mode >= 2u)
@@ -2053,7 +2053,25 @@ particle_output main_ps(ps_input input)
     float leaf_height = 0.0;
     bool leaf_blade   = false;
     uint nature = (uint)round(input.nature_shape.x);
-    if (nature >= 2u)
+    if (nature == 6u)
+    {
+        // Keep the density field attached to the puff. Shear its outer layers
+        // around the core as it expands, without screen-space or frame jitter.
+        float age = input.age_t;
+        float seed = input.flipbook.w;
+        float angle = seed * 6.2831853 + (seed - 0.5) * age * (2.0 + 5.0 * dist);
+        float2 q = float2(dot(input.local, float2(cos(angle), -sin(angle))),
+                          dot(input.local, float2(sin(angle),  cos(angle))));
+        float2 flow = q * 1.65 + float2(seed * 37.0, age * 0.85);
+        float billow = leaf_noise(flow);
+        float fold = leaf_noise(flow * 2.1 + float2(billow, -age));
+        float density = lerp(billow, fold, 0.26);
+        float radius = dist + (0.5 - density) * (0.24 + age * 0.52);
+        falloff = 1.0 - smoothstep(0.0, 0.98, radius);
+        falloff *= 1.0 - smoothstep(0.76, 1.0, dist);
+        alpha_mask = lerp(1.0, smoothstep(0.12, 0.72, density), smoothstep(0.05, 0.85, age));
+    }
+    else if (nature >= 2u)
     {
         float phase = input.flipbook.w * 6.2831853;
         float seconds = max(input.nature_shape.y, 0.0);
@@ -2220,7 +2238,7 @@ particle_output main_ps(ps_input input)
 
     // Discard near-transparent quad margin pixels AFTER screen derivatives and BEFORE lighting / RT shadow rays.
     float alpha = saturate(alpha_mask * input.alpha * soft_factor * falloff);
-    if (alpha <= 0.006)
+    if (alpha <= (nature == 6u ? 0.0005 : 0.006))
     {
         discard;
     }
@@ -2251,6 +2269,13 @@ particle_output main_ps(ps_input input)
             translucency            = leaf_translucency;
         }
         lit_color = evaluate_particle_lighting(uint2(pixel), surface, translucency);
+        if (nature == 6u)
+        {
+            // Thin vapor scatters a fraction of the incident light. Roll off
+            // unoccluded sky fill in dark interiors without clipping its hue.
+            float peak = max(lit_color.r, max(lit_color.g, lit_color.b));
+            lit_color *= 0.25 / (1.0 + peak * get_effective_exposure());
+        }
     }
     else if (lighting_mode == particle_lighting_emissive)
     {

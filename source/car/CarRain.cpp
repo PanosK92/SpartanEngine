@@ -1577,6 +1577,27 @@ namespace spartan
         build_gpu();
     }
 
+    void CarRain::Dry()
+    {
+        // Both the shader and the simulation age micro droplets against this clock.
+        // Expire them together without rebaking the car or invalidating its dirt.
+        clock += micro_life + 1.0f;
+        humidity = humidity_dry;
+        for (const drop& d : drops)
+        {
+            if (d.mass > 0.0f)
+                occupant[d.texel] = -1;
+        }
+        for (const CarRainTexelGpu& change : texels_pending)
+            pending_slot[change.texel] = -1;
+        drops.clear();
+        drops_free.clear();
+        drops_gpu.clear();
+        texels_pending.clear();
+        texels_frame.clear();
+        washes.clear();
+    }
+
     void CarRain::Clear()
     {
         prepared_root_id = 0;

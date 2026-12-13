@@ -71,6 +71,8 @@ namespace spartan::road_race
             int place = 0;
             bool telemetry = false;
             bool brake_reverse = false;
+            bool autopilot = false;
+            bool senna = false;
         };
         Session race;
         vector<uint64_t> meets;
@@ -260,12 +262,51 @@ namespace spartan::road_race
             return (uint64_t(uint32_t(int32_t(floorf(x / 48.f)))) << 32) | uint32_t(int32_t(floorf(z / 48.f)));
         }
 
+        AiDriverSettings grid_settings(int index)
+        {
+            AiDriverSettings settings;
+            settings.learning = false;
+            settings.launch_delay = .15f * index;
+            if (race.senna)
+            {
+                settings.difficulty = AiDifficulty::Senna;
+                settings.skill = AiDifficultyDefaultSkill(settings.difficulty);
+                settings.aggression = AiDifficultyDefaultAggression(settings.difficulty);
+            }
+            else
+            {
+                settings.difficulty = AiDifficulty::Club;
+                settings.skill = index == 0 ? .82f : .62f + .05f * index;
+                settings.max_speed = index == 0 ? 60.f : 52.f + index * 2;
+            }
+            return settings;
+        }
+
         bool begin(Entity* course, Car* car)
         {
             auto line = compile(course, anchors(course));
             if (!line || line->GetLength() < 250 || !car->GetDefinition())
                 return false;
 
+            // Optional race_rival children select catalogue cars in grid order.
+            // An unassigned slot uses the player's car as in single-make races.
+            vector<string> rivals;
+            for (Entity* child : course->GetChildren())
+            {
+                if (!child->HasTag("race_rival") || !child->GetActive()) continue;
+                const auto& registry = ::car::preset_registry;
+                const auto entry = find_if(registry.begin(), registry.end(), [child](const auto& preset)
+                {
+                    return preset.definition && preset.definition->name == child->GetObjectName();
+                });
+                if (entry == registry.end())
+                {
+                    SP_LOG_WARNING("Unknown race rival '%s'", child->GetObjectName().c_str());
+                    return false;
+                }
+                rivals.push_back(entry->definition->file_path);
+            }
+            race.senna = course->HasTag("race_senna");
             race.line = line;
             race.name = course->GetObjectName();
             race.home = car->GetRootEntity()->GetPosition() - Vector3::Up * (car->GetRootHeight() + .05f);
@@ -323,7 +364,7 @@ namespace spartan::road_race
                     continue;
                 }
                 Car::Config config;
-                config.car_file = car->GetDefinition()->file_path;
+                config.car_file = i <= static_cast<int>(rivals.size()) ? rivals[i-1] : car->GetDefinition()->file_path;
                 config.position = grid + Vector3::Up;
                 config.paint_color = paints[i-1];
                 config.drivable = true;
@@ -337,13 +378,7 @@ namespace spartan::road_race
                 rival->GetRootEntity()->SetTransient(true);
                 rival->GetRootEntity()->SetObjectName("race_rival_" + to_string(i));
                 rival->PlaceAt(grid, rot);
-                AiDriverSettings settings;
-                settings.difficulty = AiDifficulty::Club;
-                settings.skill = .62f + .05f * i;
-                settings.max_speed = 52.f + i * 2;
-                settings.learning = false;
-                settings.launch_delay = .15f * i;
-                rival->SetAiDriver(make_unique<AiDriver>(line, settings));
+                rival->SetAiDriver(make_unique<AiDriver>(line, grid_settings(i)));
                 rival->GetAiDriver()->SetGridWaiting(true);
                 race.field.push_back({rival});
             }
@@ -357,7 +392,7 @@ namespace spartan::road_race
                 Weather::SetWetness(1.0f, max(race.previous_puddles, 0.22f));
             }
             dress();
-            SP_LOG_INFO("Road race grid: %s, %.0f m, %zu gates, %zu drivers", race.name.c_str(), race.finish - start, race.gates.size(), race.field.size());
+            SP_LOG_INFO("Road race grid: %s, %.0f m, %zu gates, %zu drivers, %s", race.name.c_str(), race.finish - start, race.gates.size(), race.field.size(), AiDifficultyDisplayName(grid_settings(0).difficulty));
             return true;
         }
 
@@ -522,6 +557,9 @@ namespace spartan::road_race
                 release(player);
                 CarPhysics::Get(*player->GetRootEntity()->GetComponent<Physics>()).SetVehicleBrakeReverseEnabled(race.brake_reverse);
                 race.phase = Phase::Running;
+                // Possess after releasing the grid hold so handback restores normal player input.
+                if (race.autopilot)
+                    SetPlayerAutopilot(true);
                 SP_LOG_INFO("Road race started: %s", race.name.c_str());
             }
 
@@ -604,6 +642,42 @@ namespace spartan::road_race
             restore(true);
         else
             run(car, dt);
+    }
+
+    vector<Car*> GetField()
+    {
+        vector<Car*> field;
+        if (race.field.empty())
+            return field;
+        const auto cars = Car::GetAll();
+        for (const auto& entrant : race.field)
+        {
+            if (find(cars.begin(), cars.end(), entrant.car) == cars.end() || !entrant.car->GetRootEntity())
+                return {};
+            field.push_back(entrant.car);
+        }
+        return field;
+    }
+
+    bool HasFinished() { return race.phase == Phase::Results; }
+
+    bool SetPlayerAutopilot(bool enabled)
+    {
+        if (race.field.empty() || (enabled && race.phase == Phase::Results))
+            return false;
+        Car* player = race.field.front().car;
+        if (!alive(player) || !player->IsOccupied())
+            return false;
+        if (enabled && player->GetAiDriver())
+            return race.autopilot;
+        if (!enabled && race.autopilot && player->GetAiDriver() && player->GetAiDriver()->GetLine() == race.line)
+            player->SetAiDriver(nullptr);
+        race.autopilot = enabled;
+        if (enabled && race.phase == Phase::Running)
+        {
+            player->SetAiDriver(make_unique<AiDriver>(race.line, grid_settings(0)));
+        }
+        return true;
     }
 
     shared_ptr<RacingLine> ActiveLine()

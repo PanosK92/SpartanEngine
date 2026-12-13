@@ -403,7 +403,7 @@ namespace editor_mcp
                 const optional<Sequencer::ShotMove> parsed = Sequencer::FindMove(*move);
                 if (!parsed)
                 {
-                    error = "move must be rig, orbit, dolly_zoom or path";
+                    error = "move must be rig, orbit, dolly_zoom, path or portrait";
                     return false;
                 }
                 event.move = *parsed;
@@ -477,6 +477,8 @@ namespace editor_mcp
                 { "fov_start", &event.fov_start },
                 { "fov_end",   &event.fov_end },
                 { "aperture",  &event.aperture },
+                { "exposure_bias", &event.exposure_bias },
+                { "portrait_light", &event.portrait_light },
                 { "roll",      &event.roll },
                 { "shake",     &event.shake },
                 { "lag",       &event.lag },
@@ -719,6 +721,8 @@ namespace editor_mcp
                     json += ",\"fov_start\":" + number(event.fov_start);
                     json += ",\"fov_end\":" + number(event.fov_end);
                     json += ",\"aperture\":" + number(event.aperture);
+                    json += ",\"exposure_bias\":" + number(event.exposure_bias);
+                    if (event.move == Sequencer::ShotMove::Portrait) json += ",\"portrait_light\":" + number(event.portrait_light);
                     json += ",\"roll\":" + number(event.roll);
                     json += ",\"shake\":" + number(event.shake);
                     json += ",\"lag\":" + number(event.lag);
@@ -1208,6 +1212,37 @@ namespace editor_mcp
     void register_sequencer(Editor* editor)
     {
         add(
+            "sequencer_race",
+            [editor](const McpRequest& request) -> string
+            {
+                Sequencer* sequencer = editor->GetWidget<Sequencer>();
+                if (!sequencer) return failure(missing_panel);
+                const string* action = find(request, "action");
+                const string* name = find(request, "name");
+                const string error = sequencer->RaceCommand(action ? *action : "status", name ? *name : "",
+                    as_float(find(request, "offset")), as_float(find(request, "rate")));
+                if (!error.empty()) return failure(error);
+                const auto status = sequencer->GetRaceStatus();
+                string json = "{\"ok\":true,\"mode\":" + quote(status.armed ? "armed" : status.recording ? "recording" : status.replay ? "replay" : "live");
+                json += string(",\"ai\":") + (status.ai ? "true" : "false");
+                json += ",\"duration\":" + number(status.duration) + ",\"samples\":" + to_string(status.samples);
+                json += ",\"offset\":" + number(status.offset) + ",\"rate\":" + number(status.rate) + ",\"cars\":[";
+                for (size_t i = 0; i < status.cars.size(); ++i)
+                    json += (i ? "," : "") + quote(to_string(status.cars[i]));
+                json += "],\"highlights\":[";
+                const auto& highlights = sequencer->GetRaceHighlights();
+                for (size_t i = 0; i < highlights.size(); ++i)
+                {
+                    const auto& h = highlights[i];
+                    if (i) json += ",";
+                    json += "{\"time\":" + number(h.time) + ",\"rival\":" + to_string(h.rival) + ",\"gap_m\":" + number(h.gap)
+                        + ",\"speed_kmh\":" + number(h.speed) + ",\"braking\":" + (h.braking ? "true" : "false") + "}";
+                }
+                return json + "]}";
+            }
+        );
+
+        add(
             "sequencer_get",
             [editor](const McpRequest&) -> string
             {
@@ -1237,7 +1272,7 @@ namespace editor_mcp
                     string file_path = *file;
                     if (file_path.find('/') == string::npos && file_path.find('\\') == string::npos)
                     {
-                        const string name = FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path);
+                        const string name = file_path.ends_with(".xml") ? FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path) : file_path;
                         file_path         = string(ResourceCache::GetProjectDirectory()) + (name.rfind("sequencer_", 0) == 0 ? name : "sequencer_" + name) + ".xml";
                     }
                     if (!FileSystem::Exists(file_path))

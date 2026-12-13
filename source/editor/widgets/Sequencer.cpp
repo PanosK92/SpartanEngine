@@ -15,9 +15,14 @@ Commercial use requires written permission and negotiated payment terms.
 #include <chrono>
 #include <filesystem>
 #include "world/World.h"
+#include "world/RoadRace.h"
+#include "world/WorldSystems.h"
+#include "car/CarPresets.h"
+#include "car/CarWeather.h"
 #include "world/Weather.h"
 #include "world/Entity.h"
 #include "world/components/Camera.h"
+#include "world/components/Light.h"
 #include "world/components/Physics.h"
 #include "world/components/Spline.h"
 #include "world/components/SplineFollower.h"
@@ -283,6 +288,7 @@ namespace sequencer_common
     // what a shot does, in a few words: the camera it cuts to or the move it makes
     string shot_title(const Sequencer::CameraEvent& event)
     {
+        if (event.move == Sequencer::ShotMove::Portrait) return "player portrait";
         if (event.move == Sequencer::ShotMove::DollyZoom)
         {
             return "dolly zoom";
@@ -733,6 +739,7 @@ bool Sequencer::CameraEvent::operator==(const CameraEvent& other) const
         position_start == other.position_start && position_end == other.position_end &&
         look_start == other.look_start && look_end == other.look_end &&
         fov_start == other.fov_start && fov_end == other.fov_end && aperture == other.aperture &&
+        exposure_bias == other.exposure_bias && portrait_light == other.portrait_light &&
         roll == other.roll && shake == other.shake && lag == other.lag && ease == other.ease &&
         move == other.move && orbit_radius == other.orbit_radius && orbit_height == other.orbit_height &&
         orbit_angle_start == other.orbit_angle_start && orbit_angle_end == other.orbit_angle_end && orbit_rise == other.orbit_rise &&
@@ -757,12 +764,14 @@ Sequencer::Sequencer(Editor* editor) : Widget(editor)
 
     m_world_loaded_handle = SP_SUBSCRIBE_TO_EVENT(EventType::WorldLoaded, SP_EVENT_HANDLER(OnWorldLoaded));
     m_world_ticked_handle = SP_SUBSCRIBE_TO_EVENT(EventType::WorldTicked, SP_EVENT_HANDLER(OnWorldTicked));
+    m_race_input_handle = SP_SUBSCRIBE_TO_EVENT(EventType::InputTicked, SP_EVENT_HANDLER(BeforeRaceTick));
+    m_visibility_handle = SP_SUBSCRIBE_TO_EVENT(EventType::WorldBeforeVisibility, SP_EVENT_HANDLER(BeforeVisibility));
 
     scripting::SequencerHooks& hooks = scripting::get_sequencer_hooks();
     hooks.play         = [this](const string& name, uint64_t car_entity_id) { return PlayCutscene(name, car_entity_id); };
     hooks.stop         = [this]() { StopCutscene(); };
     hooks.is_playing   = [this]() { return m_playing || m_render_status.active; };
-    hooks.get_time     = [this]() { return m_cutscene ? m_time : 0.0f; };
+    hooks.get_time     = [this]() { return (m_cutscene || m_preview || m_playing || m_scrubbing || m_render_status.active) ? m_time : 0.0f; };
     hooks.get_duration = [this]() { return m_cutscene ? m_duration : 0.0f; };
 }
 
@@ -771,6 +780,8 @@ Sequencer::~Sequencer()
     scripting::get_sequencer_hooks() = scripting::SequencerHooks();
     SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldLoaded, m_world_loaded_handle);
     SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldTicked, m_world_ticked_handle);
+    SP_UNSUBSCRIBE_FROM_EVENT(EventType::InputTicked, m_race_input_handle);
+    SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldBeforeVisibility, m_visibility_handle);
 }
 
 bool Sequencer::PlayCutscene(const string& name, uint64_t car_entity_id)
@@ -980,6 +991,7 @@ void Sequencer::SetTimeline(const TimelineRequest& request)
 
 void Sequencer::SetPlayback(Playback action)
 {
+    m_play_warmup = 0.0f;
     switch (action)
     {
         case Playback::Play:
@@ -991,15 +1003,24 @@ void Sequencer::SetPlayback(Playback action)
             {
                 StartRainDry();
             }
-            // drive events need physics, so playing them from edit mode enters play mode instead of filming parked cars
-            if (!m_drive_events.empty() && !Engine::IsFlagSet(EngineMode::Playing))
+            // A recorded clip still needs the world tick for the driver, script
+            // and pre-visibility pose pass. Live race review owns its own pause.
+            if (HasSimulatedMotion() && !m_race.replay)
             {
-                Engine::SetFlag(EngineMode::Playing, true);
-                m_entered_play = true;
-            }
-            if (!m_drive_events.empty())
-            {
+                if (!Engine::IsFlagSet(EngineMode::Playing))
+                {
+                    Engine::SetFlag(EngineMode::Playing, true);
+                    m_entered_play = true;
+                    if (m_time == 0.0f && !m_race_clips.empty() && !m_render_status.active)
+                    {
+                        m_play_warmup = 4.0f;
+                        m_ready_frames = 0;
+                    }
+                    m_skip_advance = true;
+                }
                 Engine::SetFlag(EngineMode::Paused, false);
+                if (!m_race_clips.empty())
+                    m_preview = true; // hold the shot and script time on pause or seek
             }
             m_playing            = true;
             m_drive_wait         = 0.0f;
@@ -1018,7 +1039,11 @@ void Sequencer::SetPlayback(Playback action)
             m_time               = 0.0f;
             m_drive_wait         = 0.0f;
             m_drive_wait_expired = false;
+            ReleaseActorMotions();
             ReleaseDrives();
+            ReleaseRaceClips();
+            if (m_entered_play && !m_race_clips.empty())
+                m_preview = false;
             if (m_entered_play && Engine::IsFlagSet(EngineMode::Playing))
             {
                 Engine::SetFlag(EngineMode::Playing, false);
@@ -1232,15 +1257,414 @@ void Sequencer::OnTick()
     // moving cars see the pose that is about to be drawn rather than last frame's
 }
 
-void Sequencer::OnWorldTicked()
+namespace
 {
-    if (ProgressTracker::IsLoading())
+    uint64_t race_driver_id()
     {
-        return;
+        for (Entity* entity : World::GetEntities())
+            if (entity->GetObjectName() == "player_body" && !entity->GetParent())
+                return entity->GetObjectId();
+        return 0;
     }
 
+    // Read and write the same visible hierarchy. Physics bodies stay at the live race instant.
+    void race_pose(race_take::Frame& frame, const vector<Car*>& cars, uint64_t driver_id, bool apply)
+    {
+        auto pose = [apply](Entity* entity, race_take::Pose& value)
+        {
+            if (!entity) return;
+            if (apply)
+                entity->SetPositionAndRotation(value.position, value.rotation);
+            else
+                value = {entity->GetPosition(), entity->GetRotation()};
+        };
+        for (size_t i = 0; i < cars.size(); ++i)
+        {
+            auto& sample = frame.cars[i];
+            Car* car = cars[i];
+            Entity* root = car->GetRootEntity();
+            pose(root, sample.root);
+            if (auto* physics = root->GetComponent<Physics>())
+            {
+                for (int j = 0; j < 4; ++j)
+                {
+                    Entity* wheel = CarPhysics::Get(*physics).GetWheelEntity(static_cast<WheelIndex>(j));
+                    pose(wheel, sample.wheels[j]);
+                    if (wheel) pose(wheel->GetChildByName("brake_caliper"), sample.calipers[j]);
+                    if (apply && wheel) CarPhysics::Get(*physics).SetWheelMotionBlur(j, sample.spin[j]);
+                }
+                if (apply) CarPhysics::Get(*physics).RefreshTireBounds();
+            }
+            if (apply)
+                car->SetReplayLamps(sample.lamps.x, sample.lamps.y, sample.lamps.z);
+            else
+                sample.lamps = Vector3(car->GetHeadlightLevel(), car->GetRearLampLevel(), car->GetStopLamp());
+        }
+        if (driver_id) pose(World::GetEntityById(driver_id), frame.driver);
+    }
+
+    array<uint64_t, 4> race_ids(const vector<Car*>& cars)
+    {
+        array<uint64_t, 4> ids = {};
+        for (size_t i = 0; i < min(ids.size(), cars.size()); ++i)
+            ids[i] = cars[i]->GetRootEntity()->GetObjectId();
+        return ids;
+    }
+}
+
+Sequencer::RaceStatus Sequencer::GetRaceStatus() const
+{
+    RaceStatus status = m_race;
+    status.duration = m_take.Duration();
+    status.samples = m_take.frames.size();
+    status.cars = race_ids(road_race::GetField());
+    return status;
+}
+
+void Sequencer::LeaveReplay()
+{
+    if (!m_race.replay) return;
+    const auto cars = road_race::GetField();
+    if (race_ids(cars) == m_race.cars)
+        race_pose(m_live_frame, cars, m_driver_id, true);
+    m_race.replay = false;
+    m_last_source_time = -1.f;
+    Renderer::NotifyCameraCut();
+    m_playing = false;
+    m_preview = m_previous_preview;
+    if (!m_was_paused)
+        Engine::SetFlag(EngineMode::Paused, false);
+}
+
+void Sequencer::BeforeRaceTick()
+{
+    // The main editor pause button can resume simulation independently of the timeline.
+    if (m_race.replay && !Engine::IsFlagSet(EngineMode::Paused))
+    {
+        if (m_render_status.active) StopRender();
+        LeaveReplay();
+    }
+}
+
+string Sequencer::RaceCommand(const string& action, const string& name, optional<float> offset, optional<float> rate)
+{
+    if (action == "status") return {};
+    if (m_render_status.active || m_cutscene) return "Finish the render or cutscene first.";
+    if (action == "live")
+    {
+        LeaveReplay();
+        if (m_race.ai && m_race.recording) road_race::SetPlayerAutopilot(false);
+        m_race.armed = m_race.recording = m_race.ai = false;
+        return {};
+    }
+    if (action == "save" || action == "load")
+    {
+        if (m_race.recording || m_race.armed || (m_race.replay && action == "load"))
+            return "End recording or leave replay before loading a different take.";
+        if (name.empty() || name.size() > 64 || name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != string::npos)
+            return "Use letters, digits, underscores or hyphens for a take name.";
+        const string path = World::GetResourceDirectory() + "race_" + name + ".take";
+        if (action == "save")
+        {
+            if (filesystem::exists(path)) return "A take with that name already exists.";
+            if (!m_take.Save(path)) return "Could not write the take. Record at least two frames first.";
+        }
+        else
+        {
+            if (!m_take.Load(path)) return "Missing or invalid race take.";
+            m_highlights = m_take.Highlights();
+            m_race.offset = 0;
+            m_race.rate = 1;
+        }
+        return {};
+    }
+
+    if (!m_drive_events.empty()) return "Use a sequence without physics drive events.";
+    if (action == "arm_ai" || action == "arm")
+    {
+        if (m_race.recording || m_race.replay || m_playing) return "Return to live and stop playback first.";
+        m_race.armed = true;
+        m_race.ai = action == "arm_ai";
+        m_preview = false;
+        return {};
+    }
+    if (action != "replay" && action != "trim") return "Unknown race action.";
+    if (m_take.frames.size() < 2) return "Record or load a take first.";
+    if (offset && (!isfinite(*offset) || *offset < 0 || *offset > m_take.Duration())) return "Source time is outside the take.";
+    if (rate && (!isfinite(*rate) || *rate < .05f || *rate > 4)) return "Speed must be between 0.05 and 4.";
+    if (action == "replay" && !m_race.replay)
+    {
+        const auto cars = road_race::GetField();
+        if (!Engine::IsFlagSet(EngineMode::Playing) || cars.size() != 4 || !cars.front()->IsOccupied())
+            return "Start a four-car race with the recorded grid first.";
+        for (size_t i = 0; i < cars.size(); ++i)
+            if (!cars[i]->GetDefinition() || cars[i]->GetDefinition()->file_path != m_take.models[i])
+                return "The grid must match the recorded cars in order.";
+        m_race.cars = race_ids(cars);
+        // Rivals are transient. Rebind saved camera references by grid slot on each review.
+        auto bindings = m_race.cars;
+        bindings[0] = GetPersistentEntity(cars.front()->GetRootEntity())->GetObjectId();
+        auto rebind = [&](uint64_t& id)
+        {
+            if (!id) return;
+            for (size_t i = 0; i < bindings.size(); ++i)
+                if (id == m_race_bindings[i])
+                {
+                    id = bindings[i];
+                    return;
+                }
+        };
+        for (auto& event : m_events)
+        {
+            rebind(event.anchor_entity_id);
+            rebind(event.target_entity_id);
+        }
+        m_race_bindings = bindings;
+        m_highlights = m_take.Highlights();
+        m_driver_id = race_driver_id();
+        m_was_paused = Engine::IsFlagSet(EngineMode::Paused);
+        Engine::SetFlag(EngineMode::Paused, true);
+        race_pose(m_live_frame, cars, m_driver_id, false);
+        m_previous_preview = m_preview;
+        m_race.armed = m_race.recording = false;
+        m_race.replay = true;
+        m_time = 0;
+        m_playing = false;
+        m_preview = true;
+        m_last_event = -1;
+    }
+    if (offset) m_race.offset = *offset;
+    if (rate) m_race.rate = *rate;
+    return {};
+}
+
+void Sequencer::TickRaceTake(float dt)
+{
+    if (!m_race.armed && !m_race.recording && !m_race.replay) return;
+    const auto cars = road_race::GetField();
+    if (m_race.armed)
+    {
+        if (!Engine::IsPlayingUnpaused() || cars.size() != 4 || road_race::HasFinished() ||
+            !cars.front()->IsOccupied() || !cars.front()->GetDefinition()) return;
+        if (m_race.ai && !road_race::SetPlayerAutopilot(true))
+        {
+            m_race_message = "Player car already has a driver.";
+            m_race.armed = false;
+            return;
+        }
+        m_take.frames.clear();
+        m_highlights.clear();
+        for (size_t i = 0; i < cars.size(); ++i)
+            m_take.models[i] = cars[i]->GetDefinition()->file_path;
+        m_driver_id = race_driver_id();
+        m_race.cars = race_ids(cars);
+        m_race.offset = 0;
+        m_race.rate = 1;
+        m_race.armed = false;
+        m_race.recording = true;
+    }
+    if (!Engine::IsFlagSet(EngineMode::Playing) || race_ids(cars) != m_race.cars || !m_drive_events.empty())
+    {
+        LeaveReplay();
+        m_race.recording = false;
+        return;
+    }
+    if (m_race.replay)
+    {
+        const float time = min(m_take.Duration(), m_race.offset + max(0.f, m_time) * m_race.rate);
+        // A seek within one shot must also reset heading lag and temporal history.
+        if (m_last_source_time < 0 || time < m_last_source_time ||
+            time - m_last_source_time > (m_playing ? max(.1f, dt * m_race.rate * 2.f) : .001f))
+            m_last_event = -1;
+        m_last_source_time = time;
+        auto frame = m_take.Sample(time, m_playing || m_render_status.active ? m_race.rate : 0.f);
+        race_pose(frame, cars, m_driver_id, true);
+        for (size_t i = 0; i < cars.size(); ++i)
+            SubmitReplayCarWeather(cars[i], frame.cars[i].velocity, m_playing || m_render_status.active ? dt : 0.f);
+        return;
+    }
+    if (!Engine::IsPlayingUnpaused() || dt <= 0) return;
+    race_take::Frame frame;
+    frame.time = m_take.frames.empty() ? 0 : m_take.Duration() + dt;
+    race_pose(frame, cars, m_driver_id, false);
+    m_take.frames.push_back(frame);
+    if (road_race::HasFinished() || m_take.frames.size() == race_take::Take::limit)
+    {
+        m_race.recording = false;
+        m_race_message = RaceCommand("replay");
+    }
+}
+
+void Sequencer::DrawRaceMenu()
+{
+    const char* label = m_race.recording ? "REC" : m_race.armed ? "Armed" : m_race.replay ? "Replay" : "Race";
+    if (ImGuiSp::button(label, ImVec2(76.f, ImGui::GetFrameHeight())))
+        ImGui::OpenPopup("##race_take");
+    if (!ImGui::BeginPopup("##race_take")) return;
+    ImGui::Text("Race take    %.2f s    %zu samples", m_take.Duration(), m_take.frames.size());
+    if (!m_race.replay && !m_race.recording && !m_race.armed)
+    {
+        ImGui::TextDisabled("Recording starts on the grid and replaces the in-memory take.");
+        if (ImGui::Button("Arm with AI player")) m_race_message = RaceCommand("arm_ai");
+        ImGui::SameLine();
+        if (ImGui::Button("Arm manual")) m_race_message = RaceCommand("arm");
+    }
+    if (!m_race.replay && m_take.frames.size() > 1 && !m_race.armed)
+        if (ImGui::Button("Review take")) m_race_message = RaceCommand("replay");
+    if (m_race.armed || m_race.recording || m_race.replay)
+    {
+        if (ImGui::Button(m_race.replay ? "Return to live race" : "Stop recording")) m_race_message = RaceCommand("live");
+    }
+    if (m_race.replay)
+    {
+        float offset = m_race.offset, rate = m_race.rate;
+        if (ImGui::SliderFloat("Source in", &offset, 0, m_take.Duration(), "%.3f s"))
+            m_race_message = RaceCommand("trim", {}, offset);
+        if (ImGui::SliderFloat("Speed", &rate, .05f, 4.f, "%.2fx"))
+            m_race_message = RaceCommand("trim", {}, {}, rate);
+        if (!m_highlights.empty() && ImGui::BeginMenu("Close racing"))
+        {
+            for (const auto& h : m_highlights)
+            {
+                char caption[128];
+                snprintf(caption, sizeof(caption), "%.2fs   Rival %d   %.1fm   %.0f km/h%s",
+                    h.time, h.rival, h.gap, h.speed, h.braking ? "   Braking" : "");
+                if (ImGui::MenuItem(caption))
+                {
+                    m_race_message = RaceCommand("trim", {}, max(0.f, h.time - 2.f));
+                    if (m_race_message.empty()) m_time = 0;
+                }
+            }
+            ImGui::EndMenu();
+        }
+    }
+    if (!m_race.recording && !m_race.armed)
+    {
+        static char name[65] = "airport_01";
+        ImGui::InputText("Take name", name, sizeof(name));
+        if (ImGui::Button("Save take")) m_race_message = RaceCommand("save", name);
+        if (!m_race.replay)
+        {
+            ImGui::SameLine();
+            if (ImGui::Button("Load take")) m_race_message = RaceCommand("load", name);
+        }
+    }
+    if (!m_race_message.empty()) ImGui::TextUnformatted(m_race_message.c_str());
+    ImGui::EndPopup();
+}
+
+void Sequencer::ReleaseRaceClips()
+{
+    if (!m_clip_actors[0]) return;
+    // Parked cars outside the simulation radius can skip their physics sync.
+    // Restore their actual standing poses on a seek back to the airport.
+    if (Engine::IsFlagSet(EngineMode::Playing))
+    {
+        vector<Car*> actors;
+        for (uint64_t id : m_clip_actors)
+        {
+            Car* car = FindCar(World::GetEntityById(id));
+            if (!car || !car->GetRootEntity() || car->GetRootEntity()->GetObjectId() != id) break;
+            actors.push_back(car);
+        }
+        if (actors.size() == m_clip_actors.size())
+            race_pose(m_clip_parked, actors, 0, true);
+    }
+    m_clip_actors = {};
+}
+
+// Even on pause, vehicle pre-tick reads the last physics pose. Override it before
+// spatial queries so meshes, shadows and cameras all use the same recorded frame.
+void Sequencer::ApplyRaceClips()
+{
+    if (m_clip_take.frames.empty() || !(m_playing || m_preview || m_scrubbing || m_render_status.active))
+        return ReleaseRaceClips();
+    for (const RaceClip& clip : m_race_clips)
+    {
+        if (m_time < clip.start || m_time >= clip.end) continue;
+        const bool moving = (m_playing && !Engine::IsFlagSet(EngineMode::Paused)) || m_render_status.active;
+        auto frame = m_clip_take.Sample(clip.source + (m_time - clip.start) * clip.rate, moving ? clip.rate : 0.f);
+        vector<Car*> actors;
+        for (size_t i = 0; i < m_race_bindings.size(); ++i)
+        {
+            Car* car = FindCar(World::GetEntityById(m_race_bindings[i]));
+            if (!car || !car->IsDrivable() || !car->GetDefinition())
+                return;
+            if (car->GetDefinition()->file_path != m_clip_take.models[i])
+            {
+                // Recast the recording on a different chassis. Keep contact height,
+                // suspension travel and steering, while changing track and wheelbase.
+                const auto* source = m_clip_sources[i];
+                if (!source) return;
+                const auto& from = source->performance;
+                const auto& to = car->GetDefinition()->performance;
+                auto& sample = frame.cars[i];
+                const auto& q = sample.root.rotation;
+                const float old_height = max(from.height * .5f, from.suspension_height + max(from.front_wheel_radius, from.rear_wheel_radius));
+                sample.root.position += q * Vector3(0, car->GetRootHeight() - old_height, 0);
+                for (int j = 0; j < 4; ++j)
+                {
+                    const bool front = j < 2;
+                    const float track = front ? to.track_front - from.track_front : to.track_rear - from.track_rear;
+                    const float radius = front ? to.front_wheel_radius - from.front_wheel_radius : to.rear_wheel_radius - from.rear_wheel_radius;
+                    const Vector3 shift = q * Vector3((j % 2 ? .5f : -.5f) * track, radius, (front ? .5f : -.5f) * (to.wheelbase - from.wheelbase));
+                    sample.wheels[j].position += shift;
+                    sample.calipers[j].position += shift;
+                }
+            }
+            actors.push_back(car);
+            // The scene may be relit at dusk. Keep its headlamps and the recorded braking.
+            frame.cars[i].lamps.x = car->GetHeadlightLevel();
+            frame.cars[i].lamps.y = car->GetRearLampLevel();
+        }
+        if (!m_clip_actors[0])
+        {
+            m_clip_actors = race_ids(actors);
+            race_pose(m_clip_parked, actors, 0, false);
+        }
+        race_pose(frame, actors, 0, true);
+        const float dt = moving ? static_cast<float>(Timer::GetDeltaTimeRealSec()) : 0.f;
+        for (size_t i = 0; i < actors.size(); ++i)
+            SubmitReplayCarWeather(actors[i], frame.cars[i].velocity, dt);
+        return;
+    }
+    ReleaseRaceClips();
+}
+
+void Sequencer::BeforeVisibility()
+{
+    if (ProgressTracker::IsLoading()) return;
+    const bool clips = !m_race_clips.empty() && m_drive_events.empty() && Engine::IsFlagSet(EngineMode::Playing);
+    const bool actors = !m_actor_motions.empty() && m_drive_events.empty() && !m_race.armed && !m_race.recording &&
+        (m_playing || m_preview || m_scrubbing || m_render_status.active);
+    if (!m_race.replay && !clips && !actors) return;
+    m_clip_evaluated = true;
+    AdvanceTimeline(!m_race.replay && Engine::IsFlagSet(EngineMode::Playing) && Engine::IsFlagSet(EngineMode::Paused));
+    const float dt = static_cast<float>(Timer::GetDeltaTimeRealSec());
+    if (m_race.replay) TickRaceTake(dt);
+    else if (clips) ApplyRaceClips();
+    Evaluate(dt);
+}
+
+bool Sequencer::AdvanceTimeline(bool frozen)
+{
     const float delta_time = static_cast<float>(Timer::GetDeltaTimeRealSec());
-    const bool frozen      = Engine::IsFlagSet(EngineMode::Playing) && Engine::IsFlagSet(EngineMode::Paused);
+    // On editor-to-simulation startup, keep the playhead and music together
+    // on frame zero through initial asset uploads. Never wait on a seek or render.
+    if (m_play_warmup > 0.0f)
+    {
+        if (m_time != 0.0f || m_render_status.active)
+            m_play_warmup = 0.0f;
+        else if (!frozen)
+        {
+            if (!m_skip_advance)
+                m_play_warmup = max(0.0f, m_play_warmup - delta_time);
+            m_ready_frames = delta_time < 0.05f && Renderer::GetBlasStatus().remaining < 32 ? m_ready_frames + 1 : 0;
+            if (m_ready_frames >= 8)
+                m_play_warmup = 0.0f;
+            m_skip_advance = true;
+        }
+    }
     const bool waiting     = !frozen && WaitForDrives(delta_time);
     if (m_playing && !m_skip_advance && !frozen && !waiting)
     {
@@ -1260,8 +1684,24 @@ void Sequencer::OnWorldTicked()
         }
     }
     m_skip_advance = false;
+    return waiting;
+}
 
-    Evaluate(frozen ? 0.0f : delta_time);
+void Sequencer::OnWorldTicked()
+{
+    if (ProgressTracker::IsLoading()) return;
+    // The main toolbar can end a session started by the sequencer.
+    if (m_entered_play && !Engine::IsFlagSet(EngineMode::Playing))
+        SetPlayback(Playback::Stop);
+    bool waiting = false;
+    if (!m_clip_evaluated)
+    {
+        const bool frozen = Engine::IsFlagSet(EngineMode::Playing) && Engine::IsFlagSet(EngineMode::Paused);
+        waiting = AdvanceTimeline(frozen);
+        TickRaceTake(static_cast<float>(Timer::GetDeltaTimeSec()));
+        Evaluate(frozen ? 0.0f : static_cast<float>(Timer::GetDeltaTimeRealSec()));
+    }
+    m_clip_evaluated = false;
     if (!waiting)
     {
         TickRender();
@@ -1291,12 +1731,110 @@ void Sequencer::OnWorldTicked()
     }
 }
 
+// A portrait can use a stationary mark, like a studio rig. The animated
+// head stays free to turn without moving the camera and softboxes along with it.
+static bool portrait_pivot(uint64_t anchor_id, Vector3& eyes, Vector3& forward)
+{
+    if (Entity* mark = anchor_id ? World::GetEntityById(anchor_id) : nullptr)
+    {
+        eyes = mark->GetPosition();
+        forward = mark->GetForward();
+        return true;
+    }
+    return world_systems::GetPlayerEyes(eyes, forward);
+}
+
+void Sequencer::UpdatePortraitLights(float lux, uint64_t anchor_id, bool standby)
+{
+    Vector3 eyes, forward;
+    const bool active = lux > 0.f && portrait_pivot(anchor_id, eyes, forward);
+    // Split rig from human_example, with a reduced fill for outdoor skylight. The
+    // backdrop light belongs to the studio wall, not the actor.
+    struct Panel { const char* name; Vector3 offset; float lumens, kelvin, width, height; };
+    static const Panel panels[] = {
+        { "portrait_key",       { -1.35f,  .15f,   .14f }, 42000.f, 5400.f, .65f, .9f },
+        { "portrait_fill",      {  1.35f, -.08f,   .85f },  420.f, 7200.f, 1.2f, 1.f },
+        { "portrait_rim_right", {   .85f,  .27f, -1.00f }, 12500.f, 7000.f, .35f, 1.f },
+        { "portrait_rim_left",  {  -.65f,  .32f, -1.05f }, 14000.f, 5800.f,  .4f, 1.f }
+    };
+    const float scale = min(lux, 100000.f) * pi * panels[0].offset.LengthSquared() / panels[0].lumens;
+    for (size_t i = 0; i < m_portrait_lights.size(); ++i)
+    {
+        uint64_t& id = m_portrait_lights[i];
+        Entity* entity = id ? World::GetEntityById(id) : nullptr;
+        if (!active)
+        {
+            if (entity)
+            {
+                // Removal is deferred. Cut the light on the outgoing frame boundary.
+                entity->SetActive(false);
+                World::RemoveEntity(entity);
+            }
+            id = 0;
+            continue;
+        }
+        const auto& panel = panels[i];
+        if (!entity)
+        {
+            entity = World::CreateEntity();
+            entity->SetTransient(true);
+            entity->SetObjectName(panel.name);
+            id = entity->GetObjectId();
+            Light* light = entity->AddComponent<Light>();
+            light->SetLightType(LightType::Area);
+            light->SetFlag(LightFlags::Shadows, i != 1);
+            light->SetTemperature(panel.kelvin);
+            light->SetAreaWidth(panel.width);
+            light->SetAreaHeight(panel.height);
+            light->SetRange(4.f);
+        }
+        const Vector3 offset = Quaternion::FromAxisAngle(Vector3::Up, heading_yaw(forward)) * panel.offset;
+        entity->SetPositionAndRotation(eyes + offset, Quaternion::FromLookRotation(-offset.Normalized(), Vector3::Up));
+        if (Light* light = entity->GetComponent<Light>())
+        {
+            light->SetIntensity(standby ? 0.f : scale * panel.lumens);
+        }
+    }
+}
+
+void Sequencer::ReleaseActorMotions()
+{
+    for (const auto& [id, position] : m_actor_origins)
+        if (Entity* actor = World::GetEntityById(id))
+            actor->SetPosition(position);
+    m_actor_origins.clear();
+}
+
+void Sequencer::EvaluateActorMotions()
+{
+    // Sample each actor once. Hold the first/last pose outside the track and
+    // hold the previous endpoint across gaps, even when seeking backwards.
+    for (size_t i = 0; i < m_actor_motions.size();)
+    {
+        const uint64_t id = m_actor_motions[i].entity_id;
+        size_t selected = i++;
+        while (i < m_actor_motions.size() && m_actor_motions[i].entity_id == id)
+        {
+            if (m_actor_motions[i].start <= m_time) selected = i;
+            ++i;
+        }
+        Entity* actor = World::GetEntityById(id);
+        if (!actor) continue;
+        m_actor_origins.try_emplace(id, actor->GetPosition());
+        const ActorMotion& motion = m_actor_motions[selected];
+        const float u = clamp((m_time - motion.start) / (motion.end - motion.start), 0.0f, 1.0f);
+        actor->SetPosition(Vector3::Lerp(motion.position_start, motion.position_end, u));
+    }
+}
+
 void Sequencer::Evaluate(float delta_time)
 {
     const bool previewing = m_playing || m_scrubbing || m_preview || m_render_status.active;
     EvaluateTracks(previewing);
     if (!previewing)
     {
+        ReleaseActorMotions();
+        UpdatePortraitLights(0.f);
         if (m_was_previewing)
         {
             World::SetActiveCamera(nullptr);
@@ -1305,6 +1843,9 @@ void Sequencer::Evaluate(float delta_time)
         m_last_event     = -1;
         return;
     }
+
+    // Move the subject before evaluating its camera, on the same playhead sample.
+    EvaluateActorMotions();
 
     // each spline event drives its follower within its window, clamped at the edges, so scrubbing stays deterministic
     for (const SplineEvent& event : m_spline_events)
@@ -1324,6 +1865,15 @@ void Sequencer::Evaluate(float delta_time)
     EvaluateDrives(delta_time * m_applied_time_scale);
 
     const int index = GetEventIndexAtTime(max(m_time, 0.0f));
+    // Warm the panels with zero output during the preceding shot. Their
+    // first tick and shadow transforms must be ready on the portrait cut.
+    const int next = index + 1;
+    if (index >= 0 && m_events[index].move == ShotMove::Portrait)
+        UpdatePortraitLights(m_events[index].portrait_light, m_events[index].anchor_entity_id);
+    else if (next < static_cast<int>(m_events.size()) && m_events[next].move == ShotMove::Portrait)
+        UpdatePortraitLights(m_events[next].portrait_light, m_events[next].anchor_entity_id, true);
+    else
+        UpdatePortraitLights(0.f);
     const bool cut  = index != m_last_event;
     if (index != -1)
     {
@@ -1347,7 +1897,7 @@ void Sequencer::EvaluateCamera(int index, bool cut)
         // an animated shot owns no pose of its own, so any camera will do when the one it was authored with is gone
         camera = GetOrCreateShotCamera();
     }
-    World::SetActiveCamera(camera);
+    World::SetActiveCamera(camera, 0.f, event.exposure_bias);
     if (!camera)
     {
         return;
@@ -1358,6 +1908,7 @@ void Sequencer::EvaluateCamera(int index, bool cut)
     if (cut && (!blending || m_last_event == -1))
     {
         Renderer::NotifyCameraCut();
+        ResetReplayLens();
     }
 
     // legacy cut, the camera keeps its pose and pans to keep its target in view
@@ -1440,6 +1991,12 @@ void Sequencer::EvaluateCamera(int index, bool cut)
 
     camera->SetPosition(pose.position);
     camera->SetRotation(pose.rotation);
+    if (event.move == ShotMove::Portrait)
+    {
+        Vector3 eyes, forward;
+        if (portrait_pivot(event.anchor_entity_id, eyes, forward))
+            World::SetActiveCamera(camera, max(0.f, (eyes - pose.position).Dot(camera->GetForward())), event.exposure_bias);
+    }
     if (Camera* component = camera->GetComponent<Camera>())
     {
         if (pose.fov > 0.0f)
@@ -1505,7 +2062,24 @@ Sequencer::ShotPose Sequencer::EvaluateShotPose(const CameraEvent& event, int in
         fov                 = event.fov_start + (fov_end - event.fov_start) * u;
     }
 
-    if (event.move == ShotMove::Orbit)
+    if (event.move == ShotMove::Portrait)
+    {
+        Vector3 eyes, forward;
+        if (portrait_pivot(event.anchor_entity_id, eyes, forward))
+        {
+            const Quaternion facing = Quaternion::FromAxisAngle(Vector3::Up, heading_yaw(forward));
+            position = eyes + facing * (offset_local.LengthSquared() < .0001f ? Vector3::Forward : offset_local);
+            look = eyes + facing * look_local;
+            if (fov <= 0.f) fov = 26.f;
+        }
+        else
+        {
+            // The body loads asynchronously. Hold the camera until the joint is available.
+            position = camera->GetPosition();
+            look = position + camera->GetForward();
+        }
+    }
+    else if (event.move == ShotMove::Orbit)
     {
         // circles a center that follows the target's heading, so a frozen car can be swept around like bullet time
         float base_yaw = 0.0f;
@@ -1772,10 +2346,12 @@ void Sequencer::StageDrives()
 void Sequencer::StartRainDry()
 {
     bool rain_keyed = false;
-    EvaluateCurve(Channel::Rain, 0.0f, &rain_keyed);
+    const float rain = EvaluateCurve(Channel::Rain, 0.0f, &rain_keyed);
     if (rain_keyed)
     {
         Weather::SetWetness(0.0f, 0.0f);
+        if (rain <= 0.0f)
+            ResetCarRain();
     }
 }
 
@@ -2227,9 +2803,9 @@ bool Sequencer::StartRender(const RenderRequest& request, string& error)
         error = "a render is already running";
         return false;
     }
-    if (!m_drive_events.empty() && !Engine::IsPlayingUnpaused())
+    if (HasSimulatedMotion() && !m_race.replay && !Engine::IsPlayingUnpaused())
     {
-        error = "drive events need physics, enter play mode (unpaused) first";
+        error = "drive events and race clips need an unpaused world, enter play mode first";
         return false;
     }
     if (m_events.empty())
@@ -2315,8 +2891,7 @@ void Sequencer::StopRender()
 
 bool Sequencer::HasSimulatedMotion() const
 {
-    // drives are the only thing a jumped playhead cannot reproduce, spline followers and every track are pure functions of time
-    return !m_drive_events.empty();
+    return !m_drive_events.empty() || !m_race_clips.empty();
 }
 
 bool Sequencer::StartCapture(const CaptureRequest& request, string& error)
@@ -2334,6 +2909,11 @@ bool Sequencer::StartCapture(const CaptureRequest& request, string& error)
     if (request.times.size() > 64)
     {
         error = "at most 64 stills per capture";
+        return false;
+    }
+    if (!m_race_clips.empty() && !Engine::IsFlagSet(EngineMode::Playing))
+    {
+        error = "race clips require play mode to stage the cars and driver";
         return false;
     }
     if (m_events.empty())
@@ -3103,6 +3683,9 @@ void Sequencer::DrawToolbar()
         DrawAddMenu();
     }
 
+    place(76.f, frame_h, 8.f);
+    DrawRaceMenu();
+
     // transport capsule, it glows while the sequence plays the way the editor's play button does
     {
         const float button   = 26.0f;
@@ -3141,7 +3724,7 @@ void Sequencer::DrawToolbar()
             JumpToCut(-1);
         }
         place(big, big, gap);
-        if (glyph_button("##seq_play", m_playing ? Glyph::Pause : Glyph::Play, m_playing, m_playing ? "pause (space)" : "play (space), drive events stage their cars when playback starts in play mode", big))
+        if (glyph_button("##seq_play", m_playing ? Glyph::Pause : Glyph::Play, m_playing, m_playing ? "pause (space)" : "play (space), drive events and race clips start simulation automatically", big))
         {
             SetPlayback(m_playing ? Playback::Pause : Playback::Play);
         }
@@ -4377,13 +4960,20 @@ void Sequencer::DrawShotInspector(float width)
     }
 
     {
-        const char* move_labels[] = { "rig", "orbit", "dolly zoom", "path" };
+        const char* move_labels[] = { "rig", "orbit", "dolly zoom", "path", "player portrait" };
         int move = static_cast<int>(event.move);
         inspector_label("move", width);
         if (ImGui::Combo("##seq_i_move", &move, move_labels, IM_ARRAYSIZE(move_labels)))
         {
             const State before = CaptureState();
             event.move         = static_cast<ShotMove>(move);
+            if (event.move == ShotMove::Portrait)
+            {
+                event.position_start = event.position_end = Vector3::Forward;
+                event.look_start = event.look_end = Vector3::Zero;
+                event.fov_start = event.fov_end = 26.f;
+                event.portrait_light = 10000.f;
+            }
             CommitState(before);
         }
         ImGuiSp::tooltip("rig moves between from and to, orbit circles the look at target (bullet time with a frozen time scale),\ndolly zoom solves the fov so the subject keeps its size, path rides a spline");
@@ -4469,6 +5059,15 @@ void Sequencer::DrawShotInspector(float width)
         return;
     }
 
+    if (event.move == ShotMove::Portrait)
+    {
+        ImGui::TextWrapped("Offsets from the player's eyes in meters. Positive Z faces the player.");
+        inspector_label("key light", width);
+        ImGui::DragFloat("##seq_portrait_lux", &event.portrait_light, 50.f, 0.f, 100000.f, "%.0f lux");
+        track_edit();
+        ImGuiSp::tooltip("Warm key and cool rim follow the face. Set to zero for scene lighting only.");
+    }
+    else
     {
         int space = static_cast<int>(event.space);
         inspector_label("space", width);
@@ -4479,7 +5078,7 @@ void Sequencer::DrawShotInspector(float width)
             CommitState(before);
         }
     }
-    if (event.space != ShotSpace::World)
+    if (event.move != ShotMove::Portrait && event.space != ShotSpace::World)
     {
         uint64_t anchor_id = event.anchor_entity_id;
         inspector_label("anchor", width);
@@ -4555,6 +5154,10 @@ void Sequencer::DrawShotInspector(float width)
     inspector_label("fov to", width);
     ImGui::DragFloat("##seq_i_fe", &event.fov_end, 0.2f, 0.0f, 150.0f, event.fov_end > 0.0f ? "%.1f deg" : "same");
     track_edit();
+    inspector_label("exposure", width);
+    ImGui::DragFloat("##seq_i_exposure", &event.exposure_bias, 0.05f, -10.f, 10.f, "%+.2f EV");
+    track_edit();
+    ImGuiSp::tooltip("Bias automatic exposure for this shot only. Zero preserves the camera's setting.");
     inspector_label("aperture", width);
     ImGui::DragFloat("##seq_i_ap", &event.aperture, 0.05f, 0.0f, 32.0f, event.aperture > 0.0f ? "f/%.1f" : "camera");
     track_edit();
@@ -5254,6 +5857,30 @@ void Sequencer::Save() const
     pugi::xml_node root               = doc.append_child("sequencer");
     root.append_attribute("duration") = m_duration;
     root.append_attribute("loop")     = m_loop;
+    if (!m_race_clips.empty())
+    {
+        auto track = root.append_child("race_take");
+        track.append_attribute("name") = m_clip_name.c_str();
+        for (const auto& clip : m_race_clips)
+        {
+            auto node = track.append_child("clip");
+            node.append_attribute("start") = clip.start;
+            node.append_attribute("end") = clip.end;
+            node.append_attribute("source") = clip.source;
+            node.append_attribute("rate") = clip.rate;
+        }
+    }
+    for (size_t i = 0; i < m_race_bindings.size(); ++i)
+    {
+        const uint64_t id = m_race_bindings[i];
+        if (id && (!m_race_clips.empty() || any_of(m_events.begin(), m_events.end(), [id](const CameraEvent& e)
+            { return e.anchor_entity_id == id || e.target_entity_id == id; })))
+        {
+            auto binding = root.append_child("race_car");
+            binding.append_attribute("slot") = static_cast<unsigned>(i);
+            binding.append_attribute("entity_id") = id;
+        }
+    }
     for (const CameraEvent& event : m_events)
     {
         pugi::xml_node node = root.append_child("event");
@@ -5294,11 +5921,22 @@ void Sequencer::Save() const
             node.append_attribute("fov_start") = event.fov_start;
             node.append_attribute("fov_end")   = event.fov_end;
             node.append_attribute("aperture")  = event.aperture;
+            if (event.exposure_bias != 0.f) node.append_attribute("exposure_bias") = event.exposure_bias;
+            if (event.move == ShotMove::Portrait) node.append_attribute("portrait_light") = event.portrait_light;
             node.append_attribute("roll")      = event.roll;
             node.append_attribute("shake")     = event.shake;
             node.append_attribute("lag")       = event.lag;
             node.append_attribute("ease")      = static_cast<int>(event.ease);
         }
+    }
+    for (const ActorMotion& motion : m_actor_motions)
+    {
+        pugi::xml_node node = root.append_child("actor_motion");
+        node.append_attribute("entity_id") = motion.entity_id;
+        node.append_attribute("start")     = motion.start;
+        node.append_attribute("end")       = motion.end;
+        write_vector(node, "position_start", motion.position_start);
+        write_vector(node, "position_end", motion.position_end);
     }
     for (const SplineEvent& event : m_spline_events)
     {
@@ -5344,6 +5982,12 @@ void Sequencer::Save() const
 
 void Sequencer::OnWorldLoaded()
 {
+    m_entered_play = false;
+    m_clip_evaluated = false;
+    m_clip_actors = {};
+    m_portrait_lights = {};
+    m_race = {};
+    m_driver_id = 0;
     m_cutscene = false;
     m_cutscene_return_path.clear();
     m_file_path.clear();
@@ -5352,6 +5996,7 @@ void Sequencer::OnWorldLoaded()
 
 void Sequencer::LoadSequence(const string& file_path)
 {
+    LeaveReplay();
     SetPlayback(Playback::Stop);
     m_file_path = FileSystem::GetFileNameFromFilePath(file_path) == FileSystem::GetFileNameFromFilePath(GetDefaultFilePath()) ? "" : file_path;
     Load();
@@ -5373,11 +6018,15 @@ vector<string> Sequencer::GetSequenceFiles() const
 
 void Sequencer::Load()
 {
+    m_race_bindings = {};
+    m_race_clips.clear();
     if (m_render_status.active)
     {
         FinishRender();
     }
     m_events.clear();
+    m_actor_motions.clear();
+    m_actor_origins.clear();
     m_spline_events.clear();
     m_drive_events.clear();
     m_drive_runtime.clear();
@@ -5414,6 +6063,42 @@ void Sequencer::Load()
     pugi::xml_node root = doc.child("sequencer");
     m_duration          = root.attribute("duration").as_float(10.0f);
     m_loop              = root.attribute("loop").as_bool(false);
+    if (auto track = root.child("race_take"))
+    {
+        const string name = track.attribute("name").as_string();
+        if (!name.empty() && name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == string::npos)
+        {
+            const string path = World::GetResourceDirectory() + "race_" + name + ".take";
+            if (path != m_clip_path)
+            {
+                m_clip_take = {};
+                m_clip_name = name;
+                m_clip_path.clear();
+                m_clip_sources = {};
+                if (m_clip_take.Load(path))
+                {
+                    m_clip_path = path;
+                    for (size_t i = 0; i < m_clip_sources.size(); ++i)
+                        m_clip_sources[i] = car::load_car_file(m_clip_take.models[i]);
+                }
+                else
+                    SP_LOG_WARNING("Cannot load race take '%s'", name.c_str());
+            }
+            for (auto node : track.children("clip"))
+            {
+                RaceClip clip{node.attribute("start").as_float(), node.attribute("end").as_float(),
+                    node.attribute("source").as_float(), node.attribute("rate").as_float(1.f)};
+                if (clip.start >= 0 && clip.end > clip.start && clip.source >= 0 && clip.rate >= 0 && clip.rate <= 4)
+                    m_race_clips.push_back(clip);
+            }
+        }
+    }
+    for (auto binding : root.children("race_car"))
+    {
+        const unsigned slot = binding.attribute("slot").as_uint(4);
+        if (slot < m_race_bindings.size())
+            m_race_bindings[slot] = binding.attribute("entity_id").as_ullong();
+    }
     for (pugi::xml_node node : root.children("event"))
     {
         CameraEvent event;
@@ -5442,6 +6127,8 @@ void Sequencer::Load()
             event.fov_start        = node.attribute("fov_start").as_float(0.0f);
             event.fov_end          = node.attribute("fov_end").as_float(0.0f);
             event.aperture         = node.attribute("aperture").as_float(0.0f);
+            event.exposure_bias    = node.attribute("exposure_bias").as_float(0.f);
+            event.portrait_light   = node.attribute("portrait_light").as_float(0.f);
             event.roll             = node.attribute("roll").as_float(0.0f);
             event.shake            = node.attribute("shake").as_float(0.0f);
             event.lag              = node.attribute("lag").as_float(0.0f);
@@ -5450,6 +6137,24 @@ void Sequencer::Load()
         m_events.push_back(event);
     }
     SortCameraEvents();
+
+    for (pugi::xml_node node : root.children("actor_motion"))
+    {
+        ActorMotion motion;
+        motion.entity_id      = node.attribute("entity_id").as_ullong();
+        motion.start          = node.attribute("start").as_float();
+        motion.end            = node.attribute("end").as_float();
+        motion.position_start = read_vector(node, "position_start");
+        motion.position_end   = read_vector(node, "position_end");
+        if (motion.entity_id && isfinite(motion.start) && isfinite(motion.end) && motion.end > motion.start &&
+            node.attribute("position_start") && node.attribute("position_end") &&
+            motion.position_start.IsFinite() && motion.position_end.IsFinite())
+            m_actor_motions.push_back(motion);
+    }
+    stable_sort(m_actor_motions.begin(), m_actor_motions.end(), [](const ActorMotion& a, const ActorMotion& b)
+    {
+        return a.entity_id != b.entity_id ? a.entity_id < b.entity_id : a.start < b.start;
+    });
 
     for (pugi::xml_node node : root.children("spline_event"))
     {

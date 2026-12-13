@@ -84,6 +84,7 @@ namespace spartan::road_details
             const std::string assets=World::GetResourceDirectory()+"guardrail/";
             if (finish==Galvanized)
             {
+                materials[finish]->SetProperty(MaterialProperty::IsGuardrail,1.0f);
                 materials[finish]->SetTexture(MaterialTextureType::Color,assets+"zinc_color.png");
                 materials[finish]->SetTexture(MaterialTextureType::Normal,assets+"zinc_normal.png");
                 materials[finish]->SetPackedSources(0, assets+"zinc_ao.png", assets+"zinc_roughness.png", assets+"zinc_metalness.png", "");
@@ -696,7 +697,7 @@ namespace spartan::road_details
     )
     {
         generated_cache::Hash base;
-        base.Add(uint32_t(7)); base.Add(sizeof(BakedPart)); base.Add(sizeof(GeometryRange));
+        base.Add(uint32_t(8)); base.Add(sizeof(BakedPart)); base.Add(sizeof(GeometryRange));
         base.Add(road_guardrail::asset_hash);
         base.Add(spline->GetRoadFrames()); base.Add(spline->GetControlPointCount());
         for (const auto& f : spline->GetRoadFrames()) base.Add(spline->GetSidewalkWidthAt(f.t));

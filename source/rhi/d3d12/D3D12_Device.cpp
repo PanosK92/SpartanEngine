@@ -1007,7 +1007,9 @@ namespace spartan
             descriptors::zone_bindless_textures_base = 0;
             descriptors::zone_bindless_buffers_base  = descriptors::zone_bindless_textures_base + descriptors::bindless_textures_count;
             descriptors::zone_ring_base              = descriptors::bindless_count * descriptors::bindless_version_count;
-            descriptors::zone_ring_size              = descriptors::cbv_srv_uav_heap_size - descriptors::zone_ring_base;
+            // Even a short reflected table must leave room for the root
+            // signature's entire declared range before the end of the heap.
+            descriptors::zone_ring_size              = descriptors::cbv_srv_uav_heap_size - descriptors::zone_ring_base - rhi_max_resource_slots;
             descriptors::zone_ring_offset            = 0;
 
             // compute zone bases (samplers)

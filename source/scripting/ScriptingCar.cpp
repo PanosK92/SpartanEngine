@@ -121,6 +121,7 @@ namespace spartan::scripting
         type["GetCurrentGear"] = vehicle_method(&CarPhysics::GetCurrentGear);
         type["GetCurrentGearString"] = vehicle_method(&CarPhysics::GetCurrentGearString);
         type["GetEngineRPM"] = vehicle_method(&CarPhysics::GetEngineRPM);
+        type["IsCombustionEngineRunning"] = vehicle_method(&CarPhysics::IsCombustionEngineRunning);
         type["GetEngineTorque"] = vehicle_method(&CarPhysics::GetEngineTorque);
         type["GetMotorTorque"] = vehicle_method(&CarPhysics::GetMotorTorque);
         type["GetIdleRPM"] = vehicle_method(&CarPhysics::GetIdleRPM);

@@ -72,13 +72,13 @@ namespace spartan::layered_road_surface
                 );
             }
         }
-        material->SetColor(layer==2 ? Color(.66f,.63f,.58f,1) : Color(1,1,1,1));
+        material->SetColor(layer==2 ? Color(.46f,.64f,.82f,1) : Color(1,1,1,1));
         material->SetProperty(MaterialProperty::Metalness,0);
         material->SetProperty(MaterialProperty::Roughness,1.0f);
         material->SetProperty(MaterialProperty::Normal,layer==2 ? .55f : 1.0f);
         if (layer!=2) material->SetProperty(MaterialProperty::Height,0.5f);
-        material->SetProperty(MaterialProperty::TerrainBlend,layer==2 ? .8f : 0);
-        material->SetProperty(MaterialProperty::TerrainCoating,layer==2 ? 1.0f : 0);
+        material->SetProperty(MaterialProperty::TerrainBlend,layer==2 ? .18f : 0);
+        material->SetProperty(MaterialProperty::TerrainCoating,0.0f);
         material->SetProperty(MaterialProperty::IsRoadSurface,layer==0 ? 1.0f : 0.0f);
         material->SetProperty(MaterialProperty::IsRoadPaint,layer==1 ? 1.0f : 0.0f);
         material->SetProperty(MaterialProperty::CullMode,static_cast<float>(RHI_CullMode::None));

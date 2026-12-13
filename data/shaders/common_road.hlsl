@@ -139,7 +139,7 @@ static const uint  ROAD_POM_REFINE_STEPS        = 2;
 static const float ROAD_POM_FADE_START          = 6.0f;
 static const float ROAD_POM_FADE_END            = 15.0f;
 static const float ROAD_POM_MIN_COSINE          = 0.16f;
-static const float ROAD_POM_RELIEF_METRES       = 0.026f; // 2.6 cm effective relief across cracks, divots & crushed aggregate
+static const float ROAD_POM_RELIEF_METRES       = 0.010f; // height sampler spans 56% of this range, about 5.6 mm of aggregate
 static const uint  ROAD_POM_SHADOW_STEPS        = 2;
 static const float ROAD_POM_SHADOW_HARDNESS     = 4.0f;
 
@@ -179,7 +179,7 @@ float road_procedural_aggregate(float2 xz)
 }
 
 // Evaluates world-space imperfections (cracks, tar-snakes, repair patches, divots, oil, grit)
-RoadImperfections road_eval_imperfections(float2 xz, float footprint)
+RoadImperfections road_eval_imperfections(float2 xz, float footprint, float2 across)
 {
     RoadImperfections w;
     w.crack       = 0.0f;
@@ -201,19 +201,20 @@ RoadImperfections road_eval_imperfections(float2 xz, float footprint)
     float distress = smoothstep(0.26f, 0.76f, age_n * 0.65f + road_noise_soft(xz * 0.065f + float2(73.0f, 19.0f)) * 0.35f);
     w.age          = saturate(0.32f + 0.68f * age_n);
 
-    // 1. Saw-cut rectangular asphalt repair patches (world-space cells with per-cell rotation)
+    // Orient saw cuts along the spline. Keep the diagonal plus jitter inside each cell.
     {
-        float2 patch_cell_sz = float2(7.5f, 11.0f);
+        float2 patch_cell_sz = float2(10.0f, 10.0f);
         float2 pc = floor(xz / patch_cell_sz);
         float2 pf = frac(xz / patch_cell_sz) - 0.5f;
         float2 pc_wrap = pc - floor(pc / 289.0f) * 289.0f;
         float pick = road_hash(pc_wrap + float2(41.7f, 13.3f));
-        if (pick > 0.76f)
+        if (pick > 0.90f)
         {
             float2 jitter = (road_hash2(pc_wrap + float2(3.1f, 8.9f)) - 0.5f) * 0.28f;
-            float2 half_ext = lerp(float2(0.14f, 0.12f), float2(0.34f, 0.36f), road_hash2(pc_wrap + float2(17.5f, 29.1f)));
-            float2 q = abs((pf - jitter) * patch_cell_sz) - half_ext * patch_cell_sz;
-            float sdf = max(q.x, q.y);
+            float2 half_ext = lerp(float2(0.48f, 0.78f), float2(1.60f, 2.75f), road_hash2(pc_wrap + float2(17.5f, 29.1f)));
+            float2 offset = (pf - jitter) * patch_cell_sz;
+            float2 q = abs(float2(dot(offset, across), dot(offset, float2(-across.y, across.x)))) - half_ext;
+            float sdf = max(q.x, q.y) + (road_noise(xz * 13.0f) - 0.5f) * 0.036f;
             // Positive inside patch
             float inside = saturate(-sdf / max(fp, 0.008f) + 0.5f);
             float seam   = road_band(abs(sdf), 0.026f, fp) * 0.85f + road_band(abs(sdf), 0.048f, fp) * 0.25f;
@@ -273,7 +274,7 @@ RoadImperfections road_eval_imperfections(float2 xz, float footprint)
     if (fp < 0.08f)
     {
         float2 dp = xz / 1.85f + (float2(road_noise(xz * 1.9f), road_noise(xz * 1.9f + float2(7.0f, 23.0f))) - 0.5f) * 0.28f;
-        float d_raw = road_blobs(dp, 0.08f + 0.10f * distress, float2(0.10f, 0.26f), float2(27.0f, 63.0f));
+        float d_raw = road_blobs(dp, 0.018f + 0.06f * distress, float2(0.06f, 0.18f), float2(27.0f, 63.0f));
         w.divot = smoothstep(0.18f, 0.68f, d_raw) * (1.0f - w.repair * 0.85f) * (1.0f - w.tar_snake);
     }
 
@@ -426,7 +427,22 @@ float2 road_parallax_march(
     return hit_xz;
 }
 
-// Applies AAA micro-detail, scanned 4K aggregate, world-space imperfections, and chipped thermoplastic paint.
+// Use world height for vertical runoff across the corrugations. Project
+// horizontally along both axes so opposite sides of the road age independently.
+void road_weather_zinc(float3 p, float3 n, float footprint, inout float3 albedo, inout float roughness, inout float metalness)
+{
+    float2 uv = float2(abs(n.x) > abs(n.z) ? p.z : p.x, p.y);
+    float exposure = road_noise_soft(p.xz * 0.32f);
+    float streak = road_noise(uv * float2(31.0f, 2.8f)) - 0.5f;
+    streak *= 1.0f - smoothstep(0.012f, 0.06f, footprint);
+    float dirt = saturate(0.23f + 0.42f * exposure - 0.32f * n.y + 0.35f * streak);
+    float corrosion = smoothstep(0.69f, 0.86f, 0.54f * exposure + 0.46f * road_noise_soft(uv * 5.2f) + 0.21f * streak);
+    albedo *= lerp(1.0f, float3(0.60f, 0.55f, 0.49f), dirt);
+    albedo = lerp(albedo, float3(0.19f, 0.072f, 0.028f), corrosion);
+    roughness = lerp(roughness, 0.86f, saturate(0.53f * dirt + corrosion));
+    metalness *= (1.0f - corrosion) * (1.0f - 0.38f * dirt);
+}
+
 void road_apply_aaa_detail(
     uint         material_index,
     bool         is_paint,
@@ -434,8 +450,8 @@ void road_apply_aaa_detail(
     float2       dxz_dx,
     float2       dxz_dy,
     float3       geometric_normal,
-    float3       view_dir,
-    float3       light_dir,
+    float        atlas_u,
+    float2       across,
     float        distance,
     float        footprint,
     float        hit_height,
@@ -452,7 +468,7 @@ void road_apply_aaa_detail(
     uint detail_packed_idx = get_material_texture_index(material_index, material_texture_index_packed + 1);
 
     float detail_fade = saturate((110.0f - distance) / 85.0f);
-    float micro_fade  = saturate((42.0f - distance) / 28.0f);
+    float micro_fade = 1.0f - smoothstep(0.003f, 0.018f, footprint);
 
     // 1. Sample 4K scanned micro-asphalt detail (dual-rotated world XZ for zero repetition!)
     float3 det_albedo = float3(0.085f, 0.084f, 0.082f);
@@ -461,7 +477,11 @@ void road_apply_aaa_detail(
     float  det_rough  = 0.84f;
     float  det_height = hit_height;
 
-    if (detail_albedo_idx > 0u && detail_normal_idx > 0u && detail_packed_idx > 0u)
+    if (detail_fade <= 0.0f)
+    {
+        det_height = 0.5f;
+    }
+    else if (detail_albedo_idx > 0u && detail_normal_idx > 0u && detail_packed_idx > 0u)
     {
         float2 uv1 = road_xz / ROAD_DETAIL_REPEAT_PRIMARY;
         float2 dx1 = dxz_dx / ROAD_DETAIL_REPEAT_PRIMARY;
@@ -528,99 +548,59 @@ void road_apply_aaa_detail(
         det_ao = lerp(0.76f, 1.0f, det_height);
     }
 
-    // 2. Detect baked white road markings in the macro atlas OR explicit paint layer
+    // Both the deck atlas and the separate junction ribbons contain worn paint.
     float macro_lum    = dot(albedo, float3(0.2126f, 0.7152f, 0.0722f));
-    float macro_chroma = max(albedo.r, max(albedo.g, albedo.b)) - min(albedo.r, min(albedo.g, albedo.b));
-    float baked_paint  = smoothstep(0.24f, 0.42f, macro_lum) * (1.0f - smoothstep(0.06f, 0.16f, macro_chroma));
-    float paint_raw    = is_paint ? 1.0f : baked_paint;
+    float paint_raw = smoothstep(0.145f, 0.39f, macro_lum);
+    across = dot(across, across) > 0.01f ? normalize(across) : float2(1, 0);
+    RoadImperfections w = road_eval_imperfections(road_xz, footprint, across);
 
-    // 3. Evaluate world-space imperfections (cracks, tar-snakes, patches, divots, oil, grit)
-    RoadImperfections w = road_eval_imperfections(road_xz, footprint);
+    // Decode the lateral profile from DeckU. The first eight metres are
+    // junction fill, with no longitudinal wheel paths or shoulder deposits.
+    float u = atlas_u * 36.0f;
+    bool deck = !is_paint && u >= 8.0f;
+    float half_width = u < 13.0f ? 2.5f : (u < 21.0f ? 4.0f : 7.5f);
+    float lateral = abs(u - (u < 13.0f ? 10.5f : (u < 21.0f ? 17.0f : 28.5f)));
+    float lane = u < 13.0f ? 1.0f : (u < 21.0f ? 1.75f : (lateral < 3.5f ? 1.75f : 5.25f));
+    float drift = road_noise_soft(road_xz * 0.085f) - 0.5f;
+    float tire = abs(abs(lateral - lane + drift * 0.32f) - 0.79f);
+    float traffic = deck ? (1.0f - smoothstep(0.08f, 0.53f, tire)) * (1.0f - w.repair) : 0.0f;
+    float deposit = road_noise(road_xz * 1.7f);
+    float verge = deck ? 1.0f - smoothstep(0.04f, 0.76f, half_width - lateral + (deposit - 0.5f) * 0.29f) : 0.0f;
 
-    // 4. Rebuild crisp crushed-aggregate asphalt albedo from macro tone + high-res stone variation
-    float det_lum = max(dot(det_albedo, float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
-    // Individual exposed limestone/granite stone chips vs dark bitumen binder voids
-    float stone_mask = saturate(smoothstep(0.38f, 0.76f, det_height) * 0.70f + smoothstep(0.012f, 0.036f, det_lum) * 0.45f);
-    float fine_grain = road_noise(road_xz * 95.0f + float2(7.0f, 19.0f));
-    float stone_tint = lerp(0.78f, 1.38f, stone_mask) * lerp(0.90f, 1.12f, fine_grain);
+    // Separate the substrate from the paint so a missing flake exposes
+    // asphalt even where the macro texel itself is bright white.
+    float3 substrate = lerp(albedo, float3(0.067f, 0.066f, 0.064f), smoothstep(0.10f, 0.21f, macro_lum));
+    float det_lum = dot(det_albedo, float3(0.2126f, 0.7152f, 0.0722f));
+    float grain = clamp((sqrt(max(det_lum, 0.0f)) - 0.11f) * 3.0f + (det_height - 0.62f) * 0.65f, -0.48f, 0.85f);
+    // Coarser crushed stone stays visible after the fine scan has mipmapped out.
+    float chips = road_noise(road_xz * 68.0f) - 0.5f;
+    float resolved = 1.0f - smoothstep(0.006f, 0.028f, footprint);
+    substrate *= 1.0f + grain * detail_fade + chips * resolved * 0.42f;
+    substrate *= lerp(float3(0.72f, 0.76f, 0.81f), float3(1.21f, 1.17f, 1.10f), w.age);
+    substrate *= (1.0f + 0.17f * w.bleach - 0.18f * w.stain) * (1.0f - 0.12f * traffic);
+    substrate *= 1.0f - 0.21f * w.repair;
+    substrate = lerp(substrate, float3(0.15f, 0.133f, 0.105f), verge * (0.18f + 0.46f * deposit));
+    substrate *= 1.0f - w.divot * (0.46f - 0.35f * grain);
 
-    // Preserve macro atlas wheel-path contrast while infusing crisp micro-stone contrast & world-space age breakup
-    float3 asphalt_col = albedo;
-    if (paint_raw < 0.99f)
-    {
-        float3 base_asphalt = is_paint ? float3(0.080f, 0.079f, 0.077f) : albedo;
-        // Rich bitumen-void vs exposed crushed limestone/basalt aggregate contrast
-        float3 stone_speck = lerp(base_asphalt * 0.44f, base_asphalt * 1.65f + float3(0.028f, 0.027f, 0.025f), stone_mask);
-        // Subtle warm/cool mineral chip hue variation (limestone, feldspar, dark basalt)
-        float chip_hue = road_noise(road_xz * 145.0f + float2(43.0f, 11.0f));
-        stone_speck *= lerp(float3(0.93f, 0.95f, 1.03f), float3(1.07f, 1.02f, 0.93f), chip_hue);
-        asphalt_col = lerp(base_asphalt, stone_speck, 0.85f * detail_fade + 0.20f);
-
-        // Saw-cut relaid repair patches: slightly darker fresher finer-grain asphalt
-        asphalt_col = lerp(asphalt_col, asphalt_col * float3(0.55f, 0.56f, 0.58f), w.repair * 0.78f);
-
-        // Spalled divots: exposed pale-dusty coarse crushed limestone gravel in the depression
-        asphalt_col = lerp(asphalt_col, lerp(asphalt_col * 0.72f, float3(0.145f, 0.138f, 0.125f), stone_mask), w.divot * 0.65f);
-
-        // Sun-bleached dry patches vs damp dark stains (completely eliminates 27 m tiling!)
-        float a_lum = dot(asphalt_col, float3(0.2126f, 0.7152f, 0.0722f));
-        asphalt_col = lerp(asphalt_col, lerp(asphalt_col, a_lum, 0.4f) * 1.24f + float3(0.008f, 0.007f, 0.006f), w.bleach * 0.50f);
-        asphalt_col *= lerp(1.0f, float3(0.72f, 0.71f, 0.69f), w.stain * 0.68f);
-    }
-
-    // 5. Crisp weathered thermoplastic road paint (chipped edges + stone peaks poking through!)
     float paint_mask = 0.0f;
-    if (paint_raw > 0.02f)
+    if (paint_raw > 0.0f)
     {
-        // Sharpen soft blurry atlas paint border against high-res stone relief so edges look physically painted!
-        float edge_wear = (det_height - 0.5f) * 0.24f + (road_noise(road_xz * 34.0f) - 0.5f) * 0.16f;
-        paint_mask = smoothstep(0.18f, 0.62f, paint_raw + edge_wear);
-        // Tire abrasion wears paint off the tallest stone peaks first, leaving paint in crevices
-        float peak_chip = smoothstep(0.68f, 0.95f, det_height) * smoothstep(0.32f, 0.75f, road_noise_soft(road_xz * 2.4f + float2(17.0f, 9.0f))) * lerp(0.25f, 0.85f, w.age);
-        paint_mask *= (1.0f - peak_chip * 0.68f) * (1.0f - w.repair * 0.80f);
-
-        float3 paint_col = lerp(float3(0.72f, 0.71f, 0.67f), float3(0.54f, 0.52f, 0.47f), w.age * 0.65f);
-        // Grime collects in deep asphalt voids beneath the thermoplastic paint
-        float void_grime = saturate((0.35f - det_height) * 2.5f);
-        paint_col = lerp(paint_col, float3(0.08f, 0.08f, 0.08f), void_grime * 0.55f);
-
-        // Glass-bead micro-sparkle on sunlit thermoplastic lines
-        float2 bead_cell = floor(road_xz * 240.0f);
-        float bead = step(0.89f, road_hash(bead_cell)) * micro_fade * (1.0f - w.age * 0.45f);
-        paint_col *= 1.0f + bead * 0.35f;
-
-        albedo = lerp(asphalt_col, paint_col, paint_mask);
+        float scuff = road_noise_soft(road_xz * 3.1f + float2(17, 9));
+        float flakes = road_noise(road_xz * 48.0f);
+        float chip = smoothstep(0.65f, 0.79f, flakes * 0.52f + scuff * 0.32f + det_height * 0.16f);
+        float abrasion = lerp(0.12f * scuff, chip, micro_fade) * w.age;
+        paint_mask = paint_raw * (1.0f - abrasion) * (1.0f - 0.86f * w.repair);
     }
-    else
-    {
-        albedo = asphalt_col;
-    }
+    float3 pigment = min(albedo * float3(1.10f, 1.08f, 1.01f), 0.75f);
+    albedo = lerp(substrate, pigment, paint_mask);
 
-    // 6. Roughness: sharp contrast between rough weathered stone, smooth wheel polish, glossy tar-snakes & oil
-    float agg_rough = lerp(0.88f, 0.62f, stone_mask * 0.65f) * lerp(0.85f, 1.12f, det_rough);
-    roughness = lerp(roughness, saturate(agg_rough), 0.72f * detail_fade + 0.18f);
-    roughness = lerp(roughness, 0.60f, w.repair * 0.55f);
+    // Keep the baked wheel polish. Exposed stone, dusty margins and
+    // thermoplastic each scatter light differently at grazing angles.
+    roughness = lerp(roughness, det_rough, 0.27f * detail_fade);
+    roughness = clamp(roughness - 0.075f * traffic + 0.09f * verge - 0.10f * grain * detail_fade, 0.44f, 0.94f);
+    roughness = lerp(roughness, 0.68f, w.repair * 0.65f);
     roughness = lerp(roughness, 0.94f, w.divot * 0.70f);
-    roughness = lerp(roughness, 0.91f, w.bleach * 0.45f);
-    roughness = lerp(roughness, 0.64f, w.stain * 0.35f);
-    if (paint_mask > 0.01f)
-    {
-        roughness = lerp(roughness, lerp(0.46f, 0.66f, w.age), paint_mask);
-    }
-
-    // Subtle quartz/feldspar aggregate micro-sparkle when catching raking direct sunlight
-    if (micro_fade > 0.01f && paint_mask < 0.5f)
-    {
-        float2 spark_cell = floor(road_xz * 190.0f);
-        float  spark_id   = road_hash(spark_cell);
-        if (spark_id > 0.91f)
-        {
-            float3 h_dir = normalize(view_dir + light_dir);
-            float  spark = pow(saturate(dot(det_normal_ws, h_dir)), 28.0f) * micro_fade * stone_mask * (1.0f - w.tar_snake);
-            roughness = lerp(roughness, 0.14f, spark * 0.85f);
-            albedo   += float3(0.06f, 0.058f, 0.054f) * spark;
-        }
-    }
+    roughness = lerp(roughness, 0.53f + 0.17f * w.age, paint_mask);
 
     // 7. Apply damage on top of BOTH asphalt & paint (cracks, tar-snakes, oil, loose grit)
     // Oil stains
@@ -662,7 +642,7 @@ void road_apply_aaa_detail(
     occlusion *= 1.0f - relief_shadow * 0.70f;
     occlusion  = saturate(occlusion);
 
-    height_map = saturate(lerp(height_map, hit_height, 0.80f));
+    height_map = saturate(height_map + (det_height - 0.62f) * 0.12f * detail_fade - 0.065f * traffic - 0.22f * w.divot);
     roughness  = clamp(roughness, 0.18f, 0.98f);
 }
 

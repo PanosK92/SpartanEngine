@@ -445,8 +445,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         }
         else if (mat.is_hair())
         {
-            // Cylindrical hair scatters anisotropically along fiber tangents rather than mirroring the environment
-            specular_reflection *= 0.02f;
+            specular_reflection *= hair_environment_weight(normal, -camera_to_pixel, sample_material.b, sample_material.a);
         }
         tex_uav[thread_id.xy]     += float4(specular_reflection, 0.0f);
         return;
@@ -678,7 +677,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     }
     else if (surface.is_hair())
     {
-        specular_reflection *= 0.02f;
+        specular_reflection *= hair_environment_weight(surface.normal, -surface.camera_to_pixel, surface.hair_tangent_packed, surface.occlusion);
     }
 
     if (surface.is_alpha_blended())

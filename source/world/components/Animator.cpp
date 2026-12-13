@@ -310,7 +310,8 @@ namespace spartan
             }
             animator->MarkBlasNeedsRefit(job.mesh.get());
             animator->PublishPoseBounds(job.mesh.get());
-            animator->StepStrandHair();
+            if (!animator->m_defer_strand_hair)
+                animator->StepStrandHair();
         }
         skinning_jobs.clear();
         SP_PROFILE_CPU_END();
@@ -1040,6 +1041,17 @@ namespace spartan
             return;
         }
 
+        // The last time the feet touched ground can be before a drive or
+        // teleport. Never blend the previous floor height into a new location.
+        const Vector3 root_position = root->GetPosition();
+        if (m_foot_ik_root_previous_valid && Vector3::DistanceSquared(m_foot_ik_root_previous, root_position) > 2.0f * 2.0f)
+        {
+            m_foot_ik_l.has_smooth = false;
+            m_foot_ik_r.has_smooth = false;
+            m_foot_ik_pelvis_offset = 0.0f;
+            m_foot_ik_root_previous_valid = false;
+        }
+
         const Matrix model_to_world = root->GetMatrix();
         const Matrix world_to_model = model_to_world.Inverted();
 
@@ -1084,7 +1096,6 @@ namespace spartan
         // the root climbs steps at its own rate, carry the offset across that move so the body keeps its
         // world height and only eases toward the feet, a teleport is not carried
         // while ik fades out for a jump the body must leave with the root, so only carry when enabled
-        const Vector3 root_position = root->GetPosition();
         if (m_foot_ik_root_previous_valid && m_foot_ik_enabled)
         {
             const float root_rise = -(world_to_model * m_foot_ik_root_previous).y;
@@ -2150,7 +2161,10 @@ namespace spartan
         // The first pose always publishes. Afterwards distant and off-screen characters
         // skin at a reduced rate; off-screen ones still refresh their shadow and reflection
         // shapes. The per-entity phase spreads the reduced-rate work across frames.
-        if (!m_skin_published || m_skin_renders_mesh != mesh)
+        // The cinematic camera can cut straight to the player after a seat or
+        // location change. Publish the pose while the actor is still offscreen.
+        if (!m_skin_published || m_skin_renders_mesh != mesh ||
+            (m_defer_strand_hair && World::GetActiveCameraOverride()))
         {
             return true;
         }
@@ -2275,6 +2289,11 @@ namespace spartan
 
     bool Animator::Play(const string& clip_name)
     {
+        return PlayAtPhase(clip_name, 0.0f);
+    }
+
+    bool Animator::PlayAtPhase(const string& clip_name, float phase)
+    {
         Mesh* mesh = ResolveMesh();
         if (!mesh)
         {
@@ -2330,6 +2349,8 @@ namespace spartan
 
         if (m_clip_index != found || m_current_clip != clips[found].name)
         {
+            // Sample the actual incoming stride here. Seeking after Play would blend from the wrong foot.
+            const float start_time = clamp(phase, 0.0f, 1.0f) * clips[found].duration_seconds;
             // inertialize out of whatever is on screen: a running clip, a held one shot, the bind
             // pose, or a transition still in flight. the source is a pose, so none of those need a
             // case of their own
@@ -2345,9 +2366,9 @@ namespace spartan
 
                 // m_loop already describes the incoming clip, the caller sets it before Play
                 if (animation_evaluate::SampleLocals(
-                        clips[found], *skeleton, 0.0f, dst, m_loop) &&
+                        clips[found], *skeleton, start_time, dst, m_loop) &&
                     animation_evaluate::SampleLocals(
-                        clips[found], *skeleton, dt_clamped * m_speed, dst_next, m_loop))
+                        clips[found], *skeleton, start_time + dt_clamped * m_speed, dst_next, m_loop))
                 {
                     m_inertializer.Transition(
                         m_anim_pose,
@@ -2367,7 +2388,7 @@ namespace spartan
 
             m_clip_index   = found;
             m_current_clip = clips[found].name;
-            m_time         = 0.0f;
+            m_time         = start_time;
         }
 
         ClearExternalPose();
@@ -2609,6 +2630,8 @@ namespace spartan
             m_active_sections.size() == sections.size())
         {
             constexpr float pose_threshold = 0.0015f;
+            const bool animate_face = m_procedural_eyes_enabled && m_eyes_active &&
+                m_eye_state.valid && m_eye_state.built_mesh == mesh;
             bool any_section_active = false;
             for (size_t s = 0; s < sections.size(); ++s)
             {
@@ -2625,6 +2648,13 @@ namespace spartan
                     for (size_t k = 0; k < used.size() && !section_moved; ++k)
                     {
                         const uint16_t b = used[k];
+                        // Blinks and expressions deform vertices after skinning. Give the face
+                        // a fresh base and publish it even when the head bone barely moves.
+                        if (animate_face && b == m_eye_state.head_joint)
+                        {
+                            section_moved = true;
+                            break;
+                        }
                         if (b >= m_global_matrices.size())
                         {
                             continue;
@@ -2739,7 +2769,8 @@ namespace spartan
 
             MarkBlasNeedsRefit(mesh);
             PublishPoseBounds(mesh);
-            StepStrandHair();
+            if (!m_defer_strand_hair)
+                StepStrandHair();
         }
         SP_PROFILE_CPU_END();
     }
@@ -3522,12 +3553,13 @@ namespace spartan
         }
         m_eye_state.rng_state = seed != 0u ? seed : 0x5A17E3u;
 
-        // 1. Locate eyeball submesh(es) (specifically mh_eyes / cornea — excluding tearline & eyeshell)
+        // 1. Locate eyeball submesh(es) (specifically mh_eyes / cornea â€” excluding tearline & eyeshell)
         vector<Render*> eyeball_renders;
         vector<Render*> head_skin_renders;
         vector<Render*> upper_lash_renders;
         vector<Render*> lower_lash_renders;
         vector<Render*> eyeshell_renders;
+        vector<Render*> tearline_renders;
         vector<Render*> eyebrow_renders;
         vector<Render*> beard_renders;
         vector<Render*> teeth_renders;
@@ -3545,6 +3577,7 @@ namespace spartan
 
             if (mname.find("tearline") != string::npos || mname.find("eyeedge") != string::npos)
             {
+                tearline_renders.push_back(render);
                 continue;
             }
             if (mname.find("eyeshell") != string::npos)
@@ -3743,14 +3776,15 @@ namespace spartan
 
         const float pi_half = 1.57079632679f;
 
-        // Head skin eyelids (smooth cosine envelope peaking right at the upper lash margin, zero at brow & nose bridge!)
-        for (Render* r : head_skin_renders)
+        // The tear film is a separate strip on the lid margin. Use the same
+        // deformation field for both surfaces, without adding it to scalp collision.
+        auto bind_lids = [&](Render* r)
         {
             uint32_t v_off = 0;
             uint32_t v_cnt = 0;
             if (!get_submesh_range(r, v_off, v_cnt))
             {
-                continue;
+                return;
             }
             for (uint32_t v = 0; v < v_cnt; ++v)
             {
@@ -3825,7 +3859,11 @@ namespace spartan
                     m_eye_state.eyelid_vertices.push_back({ gidx, side, uw, lw });
                 }
             }
-        }
+        };
+        for (Render* r : head_skin_renders)
+            bind_lids(r);
+        for (Render* r : tearline_renders)
+            bind_lids(r);
 
         // Upper eyelashes move in 100% lockstep with the upper eyelid margin
         for (Render* r : upper_lash_renders)
@@ -4069,6 +4107,7 @@ namespace spartan
         };
 
         add_facial_renders(head_skin_renders, false, false);
+        add_facial_renders(tearline_renders, false, false);
         add_facial_renders(eyebrow_renders,   true,  false);
         add_facial_renders(beard_renders,     false, false);
         add_facial_renders(teeth_renders,     false, true);
@@ -4083,6 +4122,9 @@ namespace spartan
                 hair_renders,
                 head_skin_renders,
                 eyebrow_renders,
+                beard_renders,
+                upper_lash_renders,
+                lower_lash_renders,
                 m_eye_state.head_joint,
                 head_bind,
                 head_pos,
@@ -4504,6 +4546,7 @@ namespace spartan
                 v.pos[1] = p_new.y;
                 v.pos[2] = p_new.z;
                 v.set_normal(rotate_in_eye_basis(v.get_normal(), cp, sp, 1.0f, 0.0f).Normalized());
+                v.set_tangent(rotate_in_eye_basis(v.get_tangent(), cp, sp, 1.0f, 0.0f).Normalized());
             }
         }
 
@@ -4676,7 +4719,7 @@ namespace spartan
 
     void Animator::StepStrandHair()
     {
-        if (!m_strand_hair.IsBuilt() || !m_strand_hair.IsEnabled())
+        if (!m_mesh || !m_strand_hair.IsBuilt() || !m_strand_hair.IsEnabled())
         {
             return;
         }
@@ -4686,10 +4729,7 @@ namespace spartan
             return;
         }
 
-        // head_to_world transforms head-joint local coordinates -> model space -> world space (Spartan row-vector matrix order).
-        // Always read live GetEntity()->GetMatrix() so scripts that rotate/move the character during logic tick stay 0-frame-synced with the scalp.
-        const Matrix world_matrix  = GetEntity() ? GetEntity()->GetMatrix() : m_cached_world_matrix;
-        const Matrix head_to_world = m_global_matrices[head_joint] * world_matrix;
+        const Matrix& world_matrix = GetEntity() ? GetEntity()->GetMatrix() : m_cached_world_matrix;
 
         StrandHair::BrowExpressionPose brow_pose;
         if (m_eye_state.valid)
@@ -4700,7 +4740,21 @@ namespace spartan
             brow_pose.outer_r = m_eye_state.current_face.brow_outer_r;
             brow_pose.knit    = m_eye_state.current_face.brow_knit;
         }
-        m_strand_hair.StepAndUpload(head_to_world, m_cloth_dt, brow_pose);
+        const Matrix head_world = m_global_matrices[head_joint] * world_matrix;
+        // The face mesh is model-local, but the groom is rendered from a separate
+        // head origin. At island distances rounding that origin can move a brow
+        // through the skin. Bind to the translation the GPU will actually see.
+        Matrix basis = world_matrix;
+        basis.m30 = basis.m31 = basis.m32 = 0.f;
+        const Vector3 origin = (head_world.GetTranslation() - world_matrix.GetTranslation()) * basis.Inverted();
+        Matrix attachment = m_global_matrices[head_joint];
+        attachment.m30 = origin.x;
+        attachment.m31 = origin.y;
+        attachment.m32 = origin.z;
+        // The batch swaps the published pose into the mesh, leaving the previous
+        // pose in m_skinned_vertices. Immediate skinning copies into the same mesh.
+        m_strand_hair.AttachFacialHair(m_mesh->GetVertices(), attachment);
+        m_strand_hair.StepAndUpload(head_world, m_cloth_dt, brow_pose);
     }
 
     void Animator::Tick()
@@ -4845,7 +4899,9 @@ namespace spartan
         m_anim_pose = local_matrices;
 
         bool run_foot_ik = is_playing_mode && m_foot_ik_enabled;
-        if (run_foot_ik)
+        // Match IsSkinDue during cinematic pre-roll. The player may have
+        // already changed locations while the camera is still on the last shot.
+        if (run_foot_ik && !(m_defer_strand_hair && World::GetActiveCameraOverride()))
         {
             if (Camera* camera = World::GetCamera())
             {

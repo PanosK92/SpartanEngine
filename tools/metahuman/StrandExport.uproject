@@ -1,0 +1,25 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "5.9",
+    "Modules": [
+        {
+            "Name": "StrandExport",
+            "Type": "Runtime",
+            "LoadingPhase": "Default"
+        }
+    ],
+    "Plugins": [
+        {
+            "Name": "Fab",
+            "Enabled": false
+        },
+        {
+            "Name": "HairStrands",
+            "Enabled": true
+        },
+        {
+            "Name": "MetaHumanCharacter",
+            "Enabled": true
+        }
+    ]
+}

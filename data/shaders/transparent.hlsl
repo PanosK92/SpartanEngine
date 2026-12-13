@@ -303,15 +303,20 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
     float2 render_res      = get_render_resolution_active();
     float2 screen_uv       = vertex.position.xy / render_res;
     float2 render_uv       = screen_uv_to_render_uv(screen_uv);
-    float3 position_world  = get_position_for_view(vertex.position.z, screen_uv, vertex.view_id);
-    float3 camera_position = get_camera_position_for_view(vertex.view_id);
-    float3 camera_to_pixel = position_world - camera_position;
+    // On close glass a pixel can be smaller than a world-space float step several
+    // kilometres from the origin. Keep the reflection normal and footprint relative
+    // to the eye. The inverse projection is captured before temporal jitter.
+    float2 ndc             = uv_to_ndc(screen_uv) - buffer_frame.taa_jitter_current;
+    matrix inv_projection  = is_right_eye_for_view(vertex.view_id) ? buffer_frame.projection_inverted_right : buffer_frame.projection_inverted;
+    float4 view_position   = mul(float4(ndc, vertex.position.z, 1.0f), inv_projection);
+    float3 camera_to_pixel = mul(view_position.xyz / view_position.w, (float3x3)get_view_inverted_for_view(vertex.view_id));
+    float3 position_world  = get_camera_position_for_view(vertex.view_id) + camera_to_pixel;
     float  distance        = fast_sqrt(max(dot(camera_to_pixel, camera_to_pixel), 1e-8f));
     float3 view_dir_in     = camera_to_pixel / distance; // camera -> surface
     float3 view_dir        = -view_dir_in;               // surface -> camera
 
-    float3 dpdx_world     = ddx(position_world);
-    float3 dpdy_world     = ddy(position_world);
+    float3 dpdx_world     = ddx(camera_to_pixel);
+    float3 dpdy_world     = ddy(camera_to_pixel);
     float3 face_normal    = cross(dpdx_world, dpdy_world);
     float  face_len_sq    = dot(face_normal, face_normal);
     face_normal           = face_len_sq > 0.0f ? face_normal * rsqrt(face_len_sq) : normalize(vertex.normal);

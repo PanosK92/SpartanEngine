@@ -177,22 +177,23 @@ float3 BRDF_Specular_Isotropic(inout Surface surface, AngularInfo angular_info)
 // translucent vellus ("peach fuzz") hairs that catch grazing rim light along cheekbones, jaw, and ears:
 // Evaluate masking separately for the broad epidermal and narrower oil lobes.
 // A roughness floor on the oil lobe keeps individual pores from flashing under a rim light.
-float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_info)
+float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_info, float material_roughness)
 {
-    const float lobe0_rough = clamp(surface.roughness, 0.49f, 0.94f);
-    const float lobe1_rough = clamp(surface.roughness * 0.76f, 0.37f, 0.58f);
-    const float lobe_mix    = 0.10f;
-
-    const float a0  = D_GGX_Alpha(lobe0_rough);
-    const float a1  = D_GGX_Alpha(lobe1_rough);
-    const float a02 = a0 * a0;
-    const float a12 = a1 * a1;
+    // glTF perceptual roughness maps to GGX slope width via r squared.
+    // Preserve the emitter variance in both lobes, including the narrower
+    // lipid layer. Scaling the combined width would shrink the light too.
+    float base_alpha = material_roughness * material_roughness;
+    float emitter_variance = max(0.0f, surface.roughness_alpha * surface.roughness_alpha - base_alpha * base_alpha);
+    float oil_alpha = max(0.065f, base_alpha * 0.26f);
+    float a02 = max(0.0081f, surface.roughness_alpha * surface.roughness_alpha);
+    float a12 = saturate(oil_alpha * oil_alpha + emitter_variance);
+    float lobe_mix = lerp(0.32f, 0.10f, smoothstep(0.45f, 0.86f, material_roughness));
     const float broad = D_GGX(angular_info.n_dot_h, a02) * V_SmithGGX(angular_info.n_dot_v, angular_info.n_dot_l, a02);
     const float oil   = D_GGX(angular_info.n_dot_h, a12) * V_SmithGGX(angular_info.n_dot_v, angular_info.n_dot_l, a12);
     const float3 F  = F_Schlick(surface.F0, compute_f90(surface.F0), angular_info.v_dot_h);
     float3       Fr = lerp(broad, oil, lobe_mix) * F;
 
-    Fr                     *= compute_multiscatter_energy(surface.F0, angular_info.n_dot_v, lobe0_rough);
+    Fr                     *= compute_multiscatter_energy(surface.F0, angular_info.n_dot_v, surface.roughness);
     surface.diffuse_energy *= compute_diffuse_energy(F, surface.metallic);
 
     // Translucent vellus peach-fuzz grazing rim sheen (strongest on cheeks, jaw, ears under rim/key wrap)
@@ -204,24 +205,22 @@ float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_in
 }
 
 /*------------------------------------------------------------------------------
-    EYE - CONCAVE REFRACTIVE IRIS CAUSTIC (Unreal Engine 5 EyeBxDF)
+    EYE - CONCAVE REFRACTIVE IRIS CAUSTIC
 ------------------------------------------------------------------------------*/
 
-// Models light refracted through the convex cornea (IOR 1.336) onto the recessed iris:
-// energy-bounded warm iris translucency without singularities or over-brightening.
-float3 BRDF_Eye_Iris_Caustic(Surface surface, AngularInfo angular_info, float3 real_albedo)
+float BRDF_Eye_Iris_Caustic(Surface surface, AngularInfo angular_info)
 {
-    const float luma      = dot(real_albedo, float3(0.2126f, 0.7152f, 0.0722f));
-    const float iris_mask = smoothstep(0.015f, 0.070f, luma) * (1.0f - smoothstep(0.26f, 0.48f, luma));
-    if (iris_mask <= 0.001f)
-    {
-        return float3(1.0f, 1.0f, 1.0f);
-    }
+    bool iris;
+    float3 radial = gbuffer_unpack_tangent(surface.normal, surface.iris_radial_packed, iris);
+    if (!iris)
+        return 1.0f;
 
-    const float3 refr_l        = -refract(-angular_info.l, surface.normal, 1.0f / 1.336f);
-    const float  caustic_focus = pow(saturate(dot(refr_l, angular_info.v)), 2.5f) * (1.0f - saturate(angular_info.n_dot_l) * 0.5f);
-    const float3 caustic_rgb   = float3(0.86f, 0.86f, 0.86f) + float3(0.34f, 0.26f, 0.16f) * caustic_focus;
-    return lerp(float3(1.0f, 1.0f, 1.0f), caustic_rgb, iris_mask);
+    // The incoming radiance already includes the convex surface cosine.
+    // Replace it with the cupped iris response, bounding grazing amplification.
+    float3 through_cornea = -refract(-angular_info.l, surface.normal, 1.0f / 1.336f);
+    float3 iris_normal = normalize(surface.normal - 0.95f * radial);
+    float incidence = saturate(dot(iris_normal, through_cornea));
+    return lerp(1.0f, min(2.8f, 1.38f * incidence / max(angular_info.n_dot_l, 0.22f)), 0.85f);
 }
 
 /*------------------------------------------------------------------------------
@@ -382,7 +381,7 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
 
     // Use true 3D per-strand root-to-tip tangent when packed by strand hair grooms; fall back to scalp flow for cards/brows/lashes
     bool   has_strand_tangent = false;
-    float3 t                  = gbuffer_unpack_hair_tangent(n, surface.hair_tangent_packed, has_strand_tangent);
+    float3 t                  = gbuffer_unpack_tangent(n, surface.hair_tangent_packed, has_strand_tangent);
     if (!has_strand_tangent)
     {
         float3 ref_a    = normalize(float3(0.0f, -1.0f, -0.15f));
@@ -443,13 +442,17 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
     // - TT only appears on true backlit silhouette rims proportional to real melanin transmission
     const float ndotl       = dot(n, l);
     const float ndotv       = saturate(dot(n, v));
-    const float macro_front = smoothstep(-0.04f, 0.22f, ndotl) * saturate(ndotl + 0.04f);
+    // Projected area is already in cos_theta_l for cylindrical fibers.
+    // Use the scalp normal for visibility only, retaining the grazing highlight.
+    const float macro_front = has_strand_tangent
+        ? smoothstep(-0.30f, 0.26f, ndotl)
+        : smoothstep(-0.04f, 0.22f, ndotl) * saturate(ndotl + 0.04f);
     const float volume_vis  = lerp(0.24f, 1.0f, saturate(surface.occlusion));
     const float card_scale  = has_strand_tangent ? 1.0f : 0.70f;
     const float inv_cos2_d  = 1.0f / max(cos_theta_d * cos_theta_d, 0.36f);
     const float cyl_irrad   = cos_theta_l * min(inv_cos2_d, 1.35f) * volume_vis * card_scale;
 
-    const float3 lobe_r   = (m_r   * n_r   * a_r)   * (macro_front * cyl_irrad * 0.58f);
+    const float3 lobe_r   = (m_r   * n_r   * a_r)   * (macro_front * cyl_irrad * (has_strand_tangent ? 1.0f : 0.58f));
     const float3 lobe_trt = (m_trt * n_trt * a_trt) * (macro_front * cyl_irrad * 0.90f);
     const float  rim_graz = pow(1.0f - ndotv, 2.2f);
     const float  back_rim = smoothstep(-0.25f, 0.35f, -ndotl) * rim_graz * pow(saturate(dot(-v, l)), 3.0f);

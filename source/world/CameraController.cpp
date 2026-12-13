@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "CameraController.h"
+#include "PlayerMotion.h"
 #include "../world/World.h"
 #include "../world/Entity.h"
 #include "../world/components/Physics.h"
@@ -437,10 +438,18 @@ namespace spartan
                 m_movement_scroll_accumulator
             );
             float target_speed = is_on_foot ?
-                (button_sprint ? run_speed : walk_speed) :
+                (is_crouching ? 1.05f : (button_sprint ? run_speed : walk_speed)) :
                 fly_speed *
                 fly_speed_scale *
                 (button_sprint ? 10.0f : 1.0f);
+
+            if (is_on_foot && m_camera.GetFlag(CameraFlags::PhysicalBodyAnimation))
+            {
+                const Vector3 right = m_camera.GetEntity()->GetRight();
+                const float side = Vector3::Dot(movement_direction, right);
+                const float ahead = movement_direction.z * right.x - movement_direction.x * right.z;
+                target_speed = player_motion::speed(player_motion::direction(side, ahead), is_crouching, button_sprint);
+            }
 
             // on foot the body responds fast, the editor fly is snappy on input and releases into a short glide
             bool has_input   = movement_direction.LengthSquared() > 0.0f;
@@ -544,7 +553,15 @@ namespace spartan
         {
             if (has_physics_body && is_playing && is_grounded && button_jump)
             {
-                m_jump_velocity = sqrt(2.0f * jump_acceleration * jump_height); // initial velocity from v^2 = 2*a*h
+                if (m_camera.GetFlag(CameraFlags::PhysicalBodyAnimation))
+                {
+                    // One impulse, then let the controller integrate gravity through the apex.
+                    physics_body->Jump(3.15f);
+                }
+                else
+                {
+                    m_jump_velocity = sqrt(2.0f * jump_acceleration * jump_height);
+                }
                 m_jump_time     = 0.0f;
             }
         
@@ -571,9 +588,18 @@ namespace spartan
         }
 
         // behavior: crouching
-        if (has_physics_body && is_playing)
+        if (has_physics_body && is_playing && physics_body->GetBodyType() == BodyType::Controller)
         {
-            physics_body->Crouch(is_crouching);
+            // PhysX lowers the capsule centre by half the height change. Move the eye
+            // by the other half while preserving the camera spring and any view offset.
+            const Vector3 previous_eye = physics_body->GetControllerTopLocal();
+            physics_body->Crouch(is_crouching, m_camera.GetFlag(CameraFlags::PhysicalBodyAnimation));
+            const Vector3 adjustment = physics_body->GetControllerTopLocal() - previous_eye;
+            if (adjustment != Vector3::Zero)
+            {
+                Entity* camera = m_camera.GetEntity();
+                camera->SetPositionLocal(camera->GetPositionLocal() + adjustment);
+            }
         }
         
         // behavior: apply movement (skip during focus lerp - the lerp controls the camera)

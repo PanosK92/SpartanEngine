@@ -305,6 +305,7 @@ namespace spartan::scripting
         table["SetAmbientWildlife"]   = [](bool enabled) { world_systems::GetMutableConfig().ambient_wildlife = enabled; };
         table["SetAmbientAtmosphere"] = [](bool enabled) { world_systems::GetMutableConfig().ambient_atmosphere = enabled; };
         table["SetRoadDetails"]       = [](bool enabled) { world_systems::GetMutableConfig().road_details = enabled; };
+        table["SetPlayerModel"]       = [](const std::string& path) { world_systems::GetMutableConfig().player_model = path; };
         table["SetLayeredRoads"]      = [](const std::string& parent_name, const std::string& material_dir, sol::optional<std::string> material_prefix)
         {
             world_systems::Config& config        = world_systems::GetMutableConfig();

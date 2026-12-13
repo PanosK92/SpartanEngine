@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 #include <string>
+namespace spartan::math { class Vector3; }
 namespace spartan::world_systems
 {
     // Optional world systems, all off until a world script turns them on (WorldSystems table in lua).
@@ -16,6 +17,7 @@ namespace spartan::world_systems
         bool ambient_wildlife   = false;
         bool ambient_atmosphere = false;
         bool road_details       = false;
+        std::string player_model; // optional compatible player rig, selected before play
         std::string layered_roads_parent;       // splines under this entity get the layered asphalt/paint/shoulder finish
         std::string layered_roads_material_dir; // holds asphalt_track_* and gravel_road_* textures
         std::string layered_roads_material_prefix = "road"; // materials are <prefix>_asphalt, <prefix>_road_paint, <prefix>_road_shoulder
@@ -23,5 +25,6 @@ namespace spartan::world_systems
 
     const Config& GetConfig();
     Config& GetMutableConfig();
+    bool GetPlayerEyes(math::Vector3& eyes, math::Vector3& forward);
     void Initialize();
 }

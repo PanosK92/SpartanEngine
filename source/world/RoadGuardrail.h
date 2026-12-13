@@ -222,11 +222,22 @@ namespace spartan::road_guardrail
                 auto& geometry = output.geometry;
                 auto& instances = output.instances;
                 const Vector3 origin = output.origin = sample(chunk).center;
+                auto rail=[&](const Station& s){return s.center+s.right*side*(s.half_width+.8f+s.sidewalk);};
                 auto instance=[&](Module module,float at)
                 {
                     const Station s=sample(at);
                     const Vector3 x=s.right*side, z=s.forward*side;
-                    const Vector3 p=s.center+x*(s.half_width+.8f+s.sidewalk)-origin;
+                    // The beam is a straight chord. On tight bends a post placed
+                    // on the spline can sit completely clear of its mounting plate.
+                    const float offset = fmodf(at-chunk,module_length);
+                    const float from = at-offset;
+                    const float length = std::min(module_length,chunk_end-from);
+                    Vector3 p = rail(s)-origin;
+                    if (offset > .001f && length > .001f)
+                    {
+                        const Vector3 a = rail(sample(from));
+                        p = a + (rail(sample(from+length))-a)*(offset/length)-origin;
+                    }
                     // Hardware is symmetric along its length. Rotating the left
                     // side preserves winding and normal-map handedness.
                     instances[module].emplace_back(x.x,x.y,x.z,0.0f,s.up.x,s.up.y,s.up.z,0.0f,
@@ -257,7 +268,6 @@ namespace spartan::road_guardrail
                 // straight module replaces a bent copy per chunk; the left side is rotated, never mirrored
                 auto beam=[&](float at,float length)
                 {
-                    auto rail=[&](const Station& s){return s.center+s.right*side*(s.half_width+.8f+s.sidewalk);};
                     const Station a=sample(at), b=sample(at+length), m=sample(at+length*.5f);
                     const Vector3 start=rail(a), end=rail(b);
                     const float chord=(end-start).Length();

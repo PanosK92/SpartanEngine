@@ -9,6 +9,8 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ===========================
 #include "World.h"
+#include "WorldSystems.h"
+#include "PlayerMotion.h"
 #include "Entity.h"
 #include "components/Animator.h"
 #include "components/Camera.h"
@@ -25,7 +27,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../math/Helper.h"
 #include "../math/Quaternion.h"
 #include "../math/Vector3.h"
-#include "../physics/PhysicsWorld.h"
 #include "../resource/ResourceCache.h"
 #include "../scripting/Scripting.h"
 #include <algorithm>
@@ -41,19 +42,15 @@ namespace spartan::player_body
 {
     namespace detail
     {
-        constexpr const char* model_path = "project/models/human_male/human_male.gltf";
+        constexpr const char* default_model_path = "project/models/human_male/human_male.gltf";
 
         // the model, in its own space: y up, he faces -z as an imported gltf does
-        constexpr float eye_height      = 1.69f; // standing
         constexpr float eye_up          = 0.092f; // the eye from the head joint
         constexpr float eye_forward     = 0.092f;
         constexpr float stand_back      = 0.10f; // how far behind the camera his eyes stay on foot, so a look down sees a chest and not inside it
 
-        // ground speed baked into the locomotion clips, playback is scaled by camera speed over clip speed so the feet do not slide
-        constexpr float walk_clip_speed = 1.25f;
-        constexpr float run_clip_speed  = 6.3f;
-        constexpr float idle_below      = 0.25f; // m/s
-        constexpr float run_above       = 3.4f;
+        // Octants clockwise from forward, matching tools/animation/bake_motion.py
+        constexpr const char* directions[] = {"", "_fr", "_r", "_br", "_b", "_bl", "_l", "_fl"};
 
         // the hand: from the wrist joint to the middle of the palm, and from the palm's skin up to the joint
         constexpr float palm_along      = 0.078f;
@@ -205,6 +202,12 @@ namespace spartan::player_body
             int head_visible              = -1;
             std::string clip;
             std::string mode;
+            bool has_strides              = false;
+            bool moving_jump              = false;
+            float airborne                = 0.0f;
+            float landing                 = 0.0f;
+            float last_seated             = 0.0f;
+            math::Vector3 velocity        = math::Vector3::Zero;
             float speed                   = 0.0f;
             float reach                   = 0.0f;
             SteeringHands hands;
@@ -213,12 +216,10 @@ namespace spartan::player_body
             int last_gear                 = -1;
             float shift_hold              = 0.0f;
             float shift                   = 0.0f;
-            bool has_last_camera          = false;
-            math::Vector3 last_camera     = math::Vector3::Zero;
+            bool has_last_position        = false;
+            math::Vector3 last_position   = math::Vector3::Zero;
             bool has_facing               = false;
             math::Vector3 facing          = math::Vector3::Forward;
-            bool has_stand_height         = false;
-            float stand_height            = eye_height;
             bool has_lean                 = false;
             float lean                    = 0.0f;
         };
@@ -291,7 +292,8 @@ namespace spartan::player_body
                 {
                     continue;
                 }
-                entity->SetActive(true);
+                // StrandHair owns source mesh visibility. Reactivating those
+                // cards here draws two hair styles on top of one another.
                 if (Render* render = entity->GetComponent<Render>())
                 {
                     render->SetFlag(RenderFlags::ExcludeFromPrimaryCamera, !visible);
@@ -397,6 +399,7 @@ namespace spartan::player_body
             // the first-person body hides its head on foot/interior and only needs skeletal skinning;
             // skip expensive 3d strand hair groom, facial wrinkle rig, shirt cloth, and bone entity mirrors
             animator->SetStrandHairEnabled(false);
+            animator->SetDeferStrandHair(true);
             animator->SetProceduralEyesEnabled(false);
             animator->SetClothEnabled(false);
             animator->SetBoneEntitiesEnabled(false);
@@ -407,6 +410,7 @@ namespace spartan::player_body
             state.mesh     = mesh;
             state.root     = root;
             state.animator = animator;
+            state.has_strides = animator->GetClipDuration("stride_walk") > 0.0f;
 
             // the rest pose, read before any clip plays: he stands in a t-pose, palms down, toes forward
             state.pelvis          = animator->GetJointPosition("pelvis");
@@ -428,6 +432,8 @@ namespace spartan::player_body
                 return false;
             }
 
+            const std::string& selected = world_systems::GetConfig().player_model;
+            const std::string model_path = selected.empty() ? default_model_path : selected;
             if (state.preload)
             {
                 if (!state.preload->completed.load(std::memory_order_acquire))
@@ -438,7 +444,7 @@ namespace spartan::player_body
                 std::shared_ptr<PreloadState> finished = std::move(state.preload);
                 if (!finished->succeeded.load(std::memory_order_acquire) || !adopt_mesh(finished->mesh))
                 {
-                    SP_LOG_WARNING("player_body: failed to load %s", model_path);
+                    SP_LOG_WARNING("player_body: failed to load %s", model_path.c_str());
                     state.load_failed = true;
                     return false;
                 }
@@ -460,10 +466,13 @@ namespace spartan::player_body
             flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale);
             flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
             flags |= static_cast<uint32_t>(MeshFlags::ImportBackground);
+            // Authored grooms bind by source vertex and triangle.
+            if (!selected.empty())
+                flags |= static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry);
 
             auto preload = std::make_shared<PreloadState>();
             state.preload = preload;
-            ThreadPool::AddTask([preload, flags]()
+            ThreadPool::AddTask([preload, flags, model_path]()
             {
                 World::EntityBatch entity_batch;
                 bool succeeded = false;
@@ -511,9 +520,7 @@ namespace spartan::player_body
             state.reach            = 0.0f;
             state.brake            = 0.0f;
             state.clutch           = 0.0f;
-            state.has_last_camera  = false;
-            state.has_stand_height = false;
-            state.stand_height     = eye_height;
+            state.has_last_position  = false;
             state.has_lean         = false;
             state.lean             = 0.0f;
 
@@ -521,7 +528,7 @@ namespace spartan::player_body
             state.animator->SetSpeed(1.0f);
             show_body(true);
             show_head(false);
-            play_clip("idle", true);
+            play_clip(state.has_strides ? "stand_idle" : "idle", true);
         }
 
         inline void hide_session()
@@ -539,64 +546,13 @@ namespace spartan::player_body
             show_body(false);
         }
 
-        // how high the camera rides over the ground while the player stands. crouching is read directly from the capsule controller
-        // height (standing GetControllerTopLocal().y is ~0.77m, crouching drops to ~0.37m), so non-floor static colliders never
-        // falsely hide the body
-        inline void track_stand_height(Entity* camera_entity, const math::Vector3& position, bool& out_standing, bool& out_grounded)
-        {
-            Entity* player   = camera_entity->GetParent();
-            Physics* physics = player ? player->GetComponent<Physics>() : nullptr;
-            out_grounded     = !physics || physics->IsGrounded();
-
-            float controller_eye_height = eye_height;
-            out_standing                = true;
-            if (physics && physics->GetBodyType() == BodyType::Controller)
-            {
-                const float top_local_y = physics->GetControllerTopLocal().y;
-                out_standing            = top_local_y > 0.60f;
-                // capsule center to bottom = top_local_y + eye_offset_from_top (0.13m), so eye to bottom = 2 * top_local_y + 0.13m
-                if (out_standing)
-                {
-                    controller_eye_height = std::clamp(2.0f * top_local_y + 0.13f, 1.4f, 2.0f);
-                }
-            }
-
-            math::Vector3 hit_position;
-            Entity* hit_entity = nullptr;
-            const bool hit = out_grounded && out_standing && PhysicsWorld::RaycastStatic(position, math::Vector3::Down, 2.5f, hit_position, hit_entity) && hit_entity != nullptr;
-            if (hit)
-            {
-                const float height = position.y - hit_position.y;
-                if (std::fabs(height - controller_eye_height) < 0.25f)
-                {
-                    if (!state.has_stand_height)
-                    {
-                        state.stand_height     = height;
-                        state.has_stand_height = true;
-                    }
-                    else
-                    {
-                        state.stand_height += (height - state.stand_height) * 0.15f;
-                    }
-                    return;
-                }
-            }
-
-            if (!state.has_stand_height)
-            {
-                state.stand_height     = controller_eye_height;
-                state.has_stand_height = true;
-            }
-            else if (out_standing)
-            {
-                state.stand_height += (controller_eye_height - state.stand_height) * 0.15f;
-            }
-        }
-
         inline void tick_on_foot(Entity* camera_entity, float dt)
         {
             Animator* animator            = state.animator;
-            const math::Vector3 position  = camera_entity->GetPosition();
+            // The capsule moves with the player. The camera also moves with the head bob.
+            Entity* player                = camera_entity->GetParent();
+            Physics* controller           = player->GetComponent<Physics>();
+            const math::Vector3 position  = player->GetPosition();
             math::Vector3 forward         = state.has_facing ? state.facing : math::Vector3::Forward;
             if (flat_direction(camera_entity->GetForward(), forward))
             {
@@ -607,8 +563,10 @@ namespace spartan::player_body
             if (state.mode != "on_foot")
             {
                 state.mode             = "on_foot";
-                state.has_last_camera  = false;
-                state.has_stand_height = false;
+                state.airborne         = 0.0f;
+                state.landing          = 0.0f;
+                state.velocity         = math::Vector3::Zero;
+                state.has_last_position  = false;
                 state.has_lean         = false;
                 animator->ClearLimbIk();
                 animator->SetBlendDuration(0.2f);
@@ -616,46 +574,103 @@ namespace spartan::player_body
                 animator->SetFootIkWeight(1.0f);
             }
 
-            bool standing = true;
-            bool grounded = true;
-            track_stand_height(camera_entity, position, standing, grounded);
+            const float eye = controller->GetControllerTopLocal().y;
+            const bool standing = eye > 0.71f;
+            const bool grounded = controller->IsGrounded();
 
-            // how fast the player travels over the ground picks the clip and its rate
-            float speed = 0.0f;
-            if (state.has_last_camera && dt > 0.0f)
+            math::Vector3 velocity = math::Vector3::Zero;
+            if (state.has_last_position && dt > 0.0f)
             {
-                const float dx = position.x - state.last_camera.x;
-                const float dz = position.z - state.last_camera.z;
-                speed          = std::sqrt(dx * dx + dz * dz) / dt;
+                velocity = (position - state.last_position) / dt;
+                velocity.y = 0.0f;
+                if (velocity.LengthSquared() > 144.0f) // teleport
+                {
+                    velocity = math::Vector3::Zero;
+                }
             }
-            state.last_camera     = position;
-            state.has_last_camera = true;
-            state.speed          += (std::min(speed, 12.0f) - state.speed) * std::clamp(dt * 10.0f, 0.0f, 1.0f);
+            state.last_position = position;
+            state.has_last_position = true;
+            state.velocity = math::Vector3::Lerp(state.velocity, velocity, 1.0f - std::exp(-18.0f * dt));
+            state.speed = state.velocity.Length();
 
-            animator->SetFootIkEnabled(grounded);
             if (!grounded)
             {
-                play_clip("air_jump", false);
-                animator->SetSpeed(1.0f);
-            }
-            else if (state.speed < idle_below)
-            {
-                play_clip("idle", true);
-                animator->SetSpeed(1.0f);
-            }
-            else if (state.speed < run_above)
-            {
-                play_clip("walk", true);
-                animator->SetSpeed(std::clamp(state.speed / walk_clip_speed, 0.5f, 2.6f));
+                if (state.airborne == 0.0f)
+                {
+                    state.moving_jump = state.speed > 0.5f;
+                }
+                state.airborne += dt;
+                state.landing = 0.0f;
             }
             else
             {
-                play_clip("run", true);
-                animator->SetSpeed(std::clamp(state.speed / run_clip_speed, 0.6f, 1.6f));
+                const float recovery = state.speed > 0.5f ? 0.13f : 0.34f;
+                state.landing = state.airborne > 0.15f ? recovery : std::clamp(state.landing - dt, 0.0f, recovery);
+                state.airborne = 0.0f;
+            }
+
+            // Use the studio idle for a stationary portrait. The camera is
+            // external, so the body needn't counteract the animated head lean.
+            const bool portrait = standing && state.speed < .16f && World::GetCameraFocusDistance() > 0.f;
+            animator->SetFootIkEnabled(grounded && !portrait);
+            animator->SetSpeed(1.0f);
+            const bool crouch = !standing && state.has_strides;
+            if (portrait)
+            {
+                animator->SetBlendDuration(.2f);
+                play_clip("idle", true);
+            }
+            else if (state.airborne > 0.018f)
+            {
+                animator->SetBlendDuration(0.12f);
+                play_clip(state.has_strides ? (state.moving_jump ? "leap_flight" : "jump_flight") : "air_jump", false);
+            }
+            else if (!crouch && state.landing > 0.0f)
+            {
+                animator->SetBlendDuration(0.09f);
+                play_clip(state.has_strides ? (state.moving_jump ? "leap_recover" : "jump_recover") : "air_land", false);
+            }
+            else if (state.speed < 0.16f)
+            {
+                animator->SetBlendDuration(0.22f);
+                play_clip(crouch ? "crouch_idle" : state.has_strides ? "stand_idle" : "idle", true);
+            }
+            else
+            {
+                const float side = forward.z * state.velocity.x - forward.x * state.velocity.z;
+                const int octant = player_motion::direction(side, math::Vector3::Dot(forward, state.velocity));
+                const float walk = player_motion::speed(octant, crouch, false);
+                const float run = player_motion::speed(octant, crouch, true);
+                const bool was_running = state.clip.find("run") != std::string::npos;
+                const bool running = !crouch && state.speed > walk + (run - walk) * (was_running ? 0.35f : 0.55f);
+                if (state.has_strides)
+                {
+                    const char* gait = crouch ? "stride_low" : running ? "stride_run" : "stride_walk";
+                    const std::string next = std::string(gait) + directions[octant];
+                    animator->SetSpeed(std::clamp(state.speed / (running ? run : walk), 0.25f, 1.18f));
+                    if (state.clip != next)
+                    {
+                        const bool moving = state.clip.rfind("stride_", 0) == 0;
+                        const float duration = moving ? animator->GetClipDuration(state.clip) : 0.0f;
+                        animator->SetBlendDuration(0.18f);
+                        animator->SetLoop(true);
+                        if (animator->PlayAtPhase(next, duration > 0.0f ? animator->GetTime() / duration : 0.0f))
+                        {
+                            state.clip = next;
+                        }
+                    }
+                }
+                else
+                {
+                    animator->SetBlendDuration(0.2f);
+                    play_clip(running ? "run" : "walk", true);
+                    animator->SetSpeed(std::clamp(state.speed / (running ? 6.3f : 1.25f), 0.5f, 1.8f));
+                }
             }
 
             // he stands on the ground under the camera, facing where it looks, his eyes a little behind it however far the clip leans him
-            const float feet = position.y - state.stand_height + (grounded ? animator->GetFootIkGroundOffset() : 0.0f);
+            // The eye rests 13 cm below the capsule top (Physics::GetControllerTopLocal).
+            const float feet = position.y - (eye + 0.13f) + (grounded ? animator->GetFootIkGroundOffset() : 0.0f);
             const float lean = eye_forward - animator->GetJointPosition("head").z;
             if (state.has_lean)
             {
@@ -666,13 +681,12 @@ namespace spartan::player_body
                 state.lean     = lean;
                 state.has_lean = true;
             }
-            const float back = state.lean + stand_back;
+            const float back = portrait ? .105f : state.lean + stand_back;
             state.root->SetRotation(math::Quaternion::FromLookRotation(math::Vector3(-forward.x, 0.0f, -forward.z), math::Vector3::Up));
             state.root->SetPosition(math::Vector3(position.x - forward.x * back, feet, position.z - forward.z * back));
 
-            // there is no crouch for him yet, a crouching player has no body
-            show_body(standing);
-            show_head(false);
+            show_body(standing || crouch);
+            show_head(World::GetActiveCameraOverride() != nullptr);
         }
 
         // a target a car anchor gives a hand or a foot, in the body's own space: where the end joint goes and how it turns
@@ -792,8 +806,7 @@ namespace spartan::player_body
             flat_direction(camera_entity->GetForward(), forward);
             out_rotation = math::Quaternion::FromLookRotation(math::Vector3(-forward.x, 0.0f, -forward.z), math::Vector3::Up);
             const math::Vector3 head = state.animator->GetJointPosition("head");
-            const float current_stand = state.has_stand_height ? state.stand_height : eye_height;
-            const math::Vector3 eye(head.x, head.y + eye_up + (current_stand - eye_height), head.z - eye_forward);
+            const math::Vector3 eye(head.x, head.y + eye_up, head.z - eye_forward);
             out_position = camera_entity->GetPosition() - out_rotation * eye;
         }
 
@@ -807,6 +820,7 @@ namespace spartan::player_body
             if (state.mode != "in_car")
             {
                 state.mode        = "in_car";
+                state.last_seated = 0.0f;
                 state.hands       = {};
                 state.reach       = 0.0f;
                 state.last_gear   = -1;
@@ -818,10 +832,17 @@ namespace spartan::player_body
 
             if (has_motion)
             {
-                // the car is moving the camera through the door, the clip is scrubbed along with it
-                play_clip("car_enter", false);
+                const bool exiting = seated < state.last_seated || (seated == state.last_seated &&
+                    (state.clip == "drive" || state.clip == "car_exit"));
+                const char* clip = exiting ? "car_exit" : "car_enter";
+                const float phase = exiting ? 1.0f - seated : seated;
                 animator->SetSpeed(0.0f);
-                animator->SetTime(seated * animator->GetClipDuration("car_enter"));
+                animator->SetLoop(false);
+                if (state.clip != clip && animator->PlayAtPhase(clip, phase))
+                {
+                    state.clip = clip;
+                }
+                animator->SetTime(phase * animator->GetClipDuration(clip));
                 state.reach = smoothstep((seated - 0.72f) / 0.28f);
             }
             else
@@ -831,6 +852,7 @@ namespace spartan::player_body
                 state.reach = std::clamp(state.reach + dt / reach_time, 0.0f, 1.0f);
             }
 
+            state.last_seated = has_motion ? seated : 1.0f;
             math::Vector3 position;
             math::Quaternion rotation;
             seat_pose(seat, position, rotation);
@@ -900,7 +922,7 @@ namespace spartan::player_body
 
             show_body(true);
             const bool external_camera = World::GetActiveCameraOverride() != nullptr;
-            const bool show_driver_head = (external_camera || car->GetView() != CarView::Interior) && !has_motion;
+            const bool show_driver_head = external_camera || (car->GetView() != CarView::Interior && !has_motion);
             show_head(show_driver_head);
             if (state.animator)
             {
@@ -917,6 +939,9 @@ namespace spartan::player_body
         if (state.root && World::EntityExists(state.root) && state.animator)
         {
             state.animator->ClearLimbIk();
+            state.animator->ClearLookAtTarget();
+            state.animator->SetProceduralEyesEnabled(false);
+            state.animator->SetStrandHairEnabled(false);
             state.animator->SetFootIkEnabled(false);
             state.animator->SetMinSkinInterval(1u);
             state.animator->Stop();
@@ -958,7 +983,8 @@ namespace spartan::player_body
             return;
         }
 
-        Camera* camera        = World::GetCamera();
+        // An external shot must not move the character to the lens or hide the first-person body.
+        Camera* camera        = World::GetGameplayCamera();
         Entity* camera_entity = camera ? camera->GetEntity() : nullptr;
         if (!camera || !camera_entity)
         {
@@ -987,6 +1013,11 @@ namespace spartan::player_body
             return;
         }
 
+        // Prepare the groom before a cut to the face so it can settle off camera.
+        const bool portrait = World::GetCameraFocusDistance() > 0.0f ||
+            (on_foot_active && World::GetActiveCameraOverride() != nullptr);
+        state.animator->SetProceduralEyesEnabled(portrait);
+        state.animator->SetStrandHairEnabled(portrait);
         if (in_car_active)
         {
             tick_in_car(car, seat, camera_entity, dt);
@@ -995,5 +1026,9 @@ namespace spartan::player_body
         {
             tick_on_foot(camera_entity, dt);
         }
+        // The body compensates for animated head lean here, after world skinning.
+        // Even a single frame of lag can put the eyebrow ribbons under the skin.
+        if (portrait)
+            state.animator->StepStrandHair();
     }
 }

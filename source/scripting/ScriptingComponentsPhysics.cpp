@@ -89,6 +89,8 @@ namespace spartan::scripting
                 "SetBodyType",                  &Physics::SetBodyType,
                 "IsStatic",                     &Physics::IsStatic,
                 "SetStatic",                    &Physics::SetStatic,
+                "GetDistanceStreaming",         &Physics::GetDistanceStreaming,
+                "SetDistanceStreaming",         &Physics::SetDistanceStreaming,
                 "SetBodyTransform",             [](Physics& physics, const Vector3& position, const Quaternion& rotation) { physics.SetBodyTransform(position, rotation, false); }
             );
         }
@@ -111,6 +113,7 @@ namespace spartan::scripting
                 "GetJointPosition",       &Animator::GetJointPosition,
                 "GetJointRotation",       &Animator::GetJointRotation,
                 "Play",                   &Animator::Play,
+                "PlayAtPhase",            &Animator::PlayAtPhase,
                 "Stop",                   &Animator::Stop,
                 "Pause",                  &Animator::Pause,
                 "Resume",                 &Animator::Resume,

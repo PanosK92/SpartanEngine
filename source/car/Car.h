@@ -212,6 +212,14 @@ namespace spartan
         float GetHeadlightLevel() const { return m_headlight_level; }
         float GetRearLampLevel() const { return m_rear_lamp_level; }
         float GetStopLamp() const { return m_stop_lamp; }
+        // Visual override for paused takes, leaves pedal input and lamp targets untouched.
+        void SetReplayLamps(float headlights, float rear, float stop)
+        {
+            m_headlight_level = headlights;
+            m_rear_lamp_level = rear;
+            m_stop_lamp = stop;
+            ApplyLamps();
+        }
         // true when the car carries headlight entities to switch
         bool HasLights() const;
         // true when the car has lamps of any kind to switch, entities or emissive lenses

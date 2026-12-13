@@ -9,13 +9,17 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==============
 #include "Widget.h"
+#include "RaceTake.h"
 #include <vector>
+#include <unordered_map>
 #include <string>
 #include <optional>
 #include <cstdint>
 #include "math/Vector3.h"
 #include "math/Quaternion.h"
 //=========================
+
+namespace car { struct car_definition; }
 
 namespace spartan
 {
@@ -65,7 +69,8 @@ public:
         Rig,       // from position_start to position_end in the shot space
         Orbit,     // circles the target (or a world center), the bullet time move
         DollyZoom, // rig motion with the fov solved so the subject keeps its size, the vertigo effect
-        Path       // rides a spline entity
+        Path,      // rides a spline entity
+        Portrait   // tracks the player's eyes in a level frame
     };
 
     // a cut to a camera, active from its time until the next event
@@ -100,6 +105,8 @@ public:
         float fov_start   = 0.0f; // horizontal degrees, 0 keeps the camera's own
         float fov_end     = 0.0f;
         float aperture    = 0.0f; // f-stop, 0 keeps the camera's own
+        float exposure_bias = 0.0f; // EV relative to the camera's automatic exposure
+        float portrait_light = 0.0f; // key light in lux at the face, zero uses the scene alone
         float roll        = 0.0f; // degrees
         float shake       = 0.0f; // handheld sway, 0 to 1
         float lag         = 0.0f; // seconds the heading space trails the anchor
@@ -318,6 +325,7 @@ public:
     // target or ride it. once the timeline ends the last shot holds until StopCutscene
     bool PlayCutscene(const std::string& name, uint64_t car_entity_id);
     void StopCutscene();
+    bool IsPresenting() const { return (m_playing || m_render_status.active) && !m_events.empty(); }
     // offline frame sequence capture
     struct RenderRequest
     {
@@ -392,6 +400,17 @@ public:
     // parsing belong to whoever is driving it. an out of range index is reported rather than clamped
     // so a caller is told it addressed nothing
     void SetTimeline(const TimelineRequest& request);
+    struct RaceStatus
+    {
+        bool armed = false, recording = false, replay = false, ai = false;
+        float duration = 0, offset = 0, rate = 1;
+        size_t samples = 0;
+        std::array<uint64_t, 4> cars = {};
+    };
+    RaceStatus GetRaceStatus() const;
+    const std::vector<race_take::Highlight>& GetRaceHighlights() const { return m_highlights; }
+    std::string RaceCommand(const std::string& action, const std::string& name = {},
+        std::optional<float> offset = {}, std::optional<float> rate = {});
     void SetPlayback(Playback action);
     void AddCameraEvent(const CameraEvent& event);
     bool UpdateCameraEvent(int index, const CameraEvent& event);
@@ -475,7 +494,52 @@ private:
     };
 
     void OnWorldTicked();
+    void TickRaceTake(float dt);
+    void LeaveReplay();
+    void DrawRaceMenu();
+    void UpdatePortraitLights(float lux, uint64_t anchor_id = 0, bool standby = false);
+    std::array<uint64_t, 4> m_portrait_lights = {};
+    void BeforeRaceTick();
+    void BeforeVisibility();
+    bool AdvanceTimeline(bool frozen);
+    uint64_t m_visibility_handle = 0;
+    float m_last_source_time = -1.f;
+    race_take::Take m_take;
+    // A saved take can also be cut into a camera sequence using four prefab actors.
+    struct RaceClip { float start, end, source, rate; };
+    std::vector<RaceClip> m_race_clips;
+    std::string m_clip_name;
+    std::string m_clip_path;
+    std::array<const car::car_definition*, 4> m_clip_sources = {};
+    race_take::Take m_clip_take;
+    void ApplyRaceClips();
+    void ReleaseRaceClips();
+    std::array<uint64_t, 4> m_clip_actors = {};
+    race_take::Frame m_clip_parked;
+    bool m_clip_evaluated = false;
+    std::vector<race_take::Highlight> m_highlights;
+    std::array<uint64_t, 4> m_race_bindings = {};
+    RaceStatus m_race;
+    race_take::Frame m_live_frame;
+    uint64_t m_driver_id = 0;
+    uint64_t m_race_input_handle = 0;
+    bool m_was_paused = false;
+    bool m_previous_preview = false;
+    std::string m_race_message;
     void Evaluate(float delta_time);
+    // A world-space translation track can drive a camera anchor without a physics body.
+    struct ActorMotion
+    {
+        uint64_t entity_id = 0;
+        float start = 0.0f;
+        float end = 0.0f;
+        spartan::math::Vector3 position_start;
+        spartan::math::Vector3 position_end;
+    };
+    std::vector<ActorMotion> m_actor_motions;
+    std::unordered_map<uint64_t, spartan::math::Vector3> m_actor_origins;
+    void EvaluateActorMotions();
+    void ReleaseActorMotions();
     void EvaluateCamera(int index, bool cut);
     // stateful shots update the heading lag, a previous shot sampled for a blend does not
     ShotPose EvaluateShotPose(const CameraEvent& event, int index, float time, bool cut, bool stateful, spartan::Entity* camera);
@@ -586,6 +650,8 @@ private:
     bool m_preview        = false;
     bool m_was_previewing = false;
     bool m_skip_advance   = false;
+    float m_play_warmup   = 0.0f;
+    unsigned m_ready_frames = 0;
     bool m_filming        = false;
     std::string m_checkerboard_restore;
     float m_drive_wait    = 0.0f;  // seconds playback has been held waiting for drive cars to stage
@@ -631,6 +697,7 @@ private:
     Cinematic m_cinematic;
     bool m_tracks_applied        = false; // the tracks drove the world last frame and must hand it back
     bool m_world_snapshot_valid  = false;
+    bool m_world_initial_dry     = false; // inside the dry lead-in of the rain track
     double m_world_time_scale    = 0.0;   // the environment's own day speed, pinned while time of day is keyed
     float m_world_rain           = 0.0f;
     float m_world_clouds         = 0.0f;

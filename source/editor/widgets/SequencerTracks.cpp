@@ -67,7 +67,7 @@ namespace
     static_assert(size(channel_infos) == static_cast<size_t>(Sequencer::Channel::Count), "one entry per channel");
 
     const char* ease_names[]  = { "linear", "in_out", "in", "out", "hold" };
-    const char* move_names[]  = { "rig", "orbit", "dolly_zoom", "path" };
+    const char* move_names[]  = { "rig", "orbit", "dolly_zoom", "path", "portrait" };
     const char* group_names[] = { "time", "audio", "world", "overlay" };
     const char* music_entity_name = "sequencer_music";
 
@@ -523,6 +523,14 @@ void Sequencer::ApplyWorldTrack(bool previewing)
         m_world_applied       |= 1u << 0;
     }
     const float rain = EvaluateCurve(Channel::Rain, t, &keyed);
+    // A seek can enter the opening directly, bypassing Play from zero. Keep
+    // residual rain after a shower, but never carry it back into a dry opening.
+    const auto& rain_keys = m_cinematic.curves[index_of(Channel::Rain)];
+    const bool initial_dry = keyed && rain <= 0.0f && none_of(rain_keys.begin(), rain_keys.end(),
+        [t](const CurveKey& key) { return key.time <= t && key.value > 0.0f; });
+    if (initial_dry && (!m_world_initial_dry || !(m_world_applied & (1u << 1))))
+        StartRainDry();
+    m_world_initial_dry = initial_dry;
     if (keyed)
     {
         settings.rain    = rain;
@@ -592,7 +600,7 @@ void Sequencer::ApplyMusic(bool previewing)
     AudioSource* source   = entity ? entity->GetComponent<AudioSource>() : nullptr;
 
     // music follows real playback only, scrubbing, stills and offline renders are silent
-    const bool audible = previewing && m_playing && !m_render_status.active && !clip.path.empty() && m_time >= clip.start;
+    const bool audible = previewing && m_playing && m_play_warmup <= 0.0f && !m_render_status.active && !clip.path.empty() && m_time >= clip.start;
     if (!audible)
     {
         if (source && source->IsPlaying())

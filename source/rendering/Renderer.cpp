@@ -1696,11 +1696,13 @@ namespace spartan
             m_frame_packet.camera_right                      = camera->GetEntity() ? camera->GetEntity()->GetRight() : Vector3::Right;
             m_frame_packet.camera_up                         = camera->GetEntity() ? camera->GetEntity()->GetUp() : Vector3::Up;
             m_frame_packet.camera_aperture                   = camera->GetAperture();
+            const bool shot_camera                          = camera->GetEntity() == World::GetActiveCameraOverride();
+            m_frame_packet.camera_focus_distance             = shot_camera ? World::GetCameraFocusDistance() : 0.0f;
             m_frame_packet.camera_shutter_speed              = camera->GetShutterSpeed();
             m_frame_packet.camera_iso                        = camera->GetIso();
             m_frame_packet.camera_auto_exposure_enabled      = camera->GetExposureMode() == CameraExposureMode::automatic;
             m_frame_packet.camera_auto_exposure_adaptation   = camera->GetAutoExposureAdaptationSpeed();
-            m_frame_packet.camera_auto_exposure_compensation = camera->GetAutoExposureCompensation();
+            m_frame_packet.camera_auto_exposure_compensation = camera->GetAutoExposureCompensation() + (shot_camera ? World::GetCameraExposureBias() : 0.f);
             m_frame_packet.camera_near                       = camera->GetNearPlane();
             m_frame_packet.camera_far                        = camera->GetFarPlane();
             m_frame_packet.camera_fov_horizontal             = camera->GetFovHorizontalRad();
@@ -4798,14 +4800,15 @@ namespace spartan
         const float in_kick  = ease_out((enter - fade * 0.15f) / fade);
         const float in_head  = ease_out((enter - fade * 0.3f) / fade);
         const float in_body  = ease_out((enter - fade * 0.6f) / fade);
-        const float s_kick   = 20.0f * unit / label.GetPixelSize();
+        // Keep the small line legible when a large legend is viewed at phone size.
+        const float s_kick   = (title.large ? 27.0f : 20.0f) * unit / label.GetPixelSize();
         const float s_head   = 50.0f * unit / head.GetPixelSize();
         const float s_body   = 25.0f * unit / label.GetPixelSize();
         const float slide    = 46.0f * unit;
         const float drift    = (1.0f - out) * -18.0f * unit; // leaving, everything eases back to the left
         const float left     = width_px * title.position.x;
         const float top      = height_px * title.position.y;
-        const float k_track  = 20.0f * unit * 0.5f;
+        const float k_track  = (title.large ? 5.0f : 10.0f) * unit;
         const float h_track  = 50.0f * unit * 0.03f;
         const float b_track  = 25.0f * unit * 0.02f;
         const float kick_h   = label.GetLineHeight() * s_kick;
@@ -4869,7 +4872,10 @@ namespace spartan
         float y            = top;
         if (!kicker.empty())
         {
-            label.AddText(kicker.c_str(), Vector2(text_x - (1.0f - in_kick) * slide, y), with_alpha(accent, in_kick * out), false, k_track, s_kick);
+            const float x = text_x - (1.0f - in_kick) * slide;
+            if (title.large)
+                label.AddText(kicker.c_str(), Vector2(x + shadow, y + shadow), Color(0.0f, 0.0f, 0.0f, 0.55f * in_kick * out), false, k_track, s_kick);
+            label.AddText(kicker.c_str(), Vector2(x, y), with_alpha(accent, in_kick * out), false, k_track, s_kick);
             y += kicker_h;
         }
         head.AddText(headline.c_str(), Vector2(text_x - (1.0f - in_head) * slide + shadow, y + shadow), Color(0.0f, 0.0f, 0.0f, 0.4f * in_head * out), false, h_track, s_head);
@@ -5216,6 +5222,7 @@ namespace spartan
                 properties[count].flags |= is_pooled_emitter_material(material)                                ? (1U << 24) : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::PaintPreset) > 0.0f        ? (1U << 25) : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsHair)                    ? (1U << 26) : 0;
+                properties[count].flags |= material->GetProperty(MaterialProperty::IsGuardrail)               ? (1U << 27) : 0;
                 // keep in sync with Surface struct in common_structs.hlsl
             }
         };
@@ -5460,6 +5467,8 @@ namespace spartan
         Light* first_directional      = nullptr;
         static array<uint32_t, rhi_max_array_size> volumetric_indices;
         const bool ray_traced_or_restir = IsRayTracedShadowsActive() || IsRestirActive();
+        Camera* camera = Renderer::GetViewCamera();
+        const Vector3 camera_pos = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
     
         auto fill_light = [&](Light* light_component)
         {
@@ -5516,6 +5525,14 @@ namespace spartan
             // compact volumetric index list, slot 0 is skipped because the sun is already evaluated unconditionally
             if (volumetric_effective && index > 0 && volumetric_count < rhi_max_array_size)
             {
+                // Bits 24-31 fade only the air scattering over the last fifth of the
+                // light's budget. Keep surface lighting and the IES slot untouched.
+                const float budget = min(light_component->GetVolumetricDistance(), light_component->GetDrawDistance());
+                if (budget > 0.0f && light_component->GetLightType() != LightType::Directional)
+                {
+                    const float t = clamp((Vector3::Distance(camera_pos, light_buffer_entry.position) / budget - 0.8f) * 5.0f, 0.0f, 1.0f);
+                    light_buffer_entry.flags |= static_cast<uint32_t>(255.0f * t * t * (3.0f - 2.0f * t) + 0.5f) << 24;
+                }
                 volumetric_indices[volumetric_count++] = index;
             }
 
@@ -5575,8 +5592,6 @@ namespace spartan
         }
     
         // remaining lights
-        Camera* camera = Renderer::GetViewCamera();
-        const Vector3 camera_pos = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
         const float flare_max_distance = 2000.0f; // flare-only lights stay visible this far past the lighting draw distance
         const float flare_max_distance_sq = flare_max_distance * flare_max_distance;
         // Indirect transport can reach lights outside the camera frustum and

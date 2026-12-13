@@ -183,6 +183,14 @@ void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light
     write_local_shadow(launch_id, slice, visibility.rgb, shadow_blocker_distance(any_hit, hit_min, visibility.w));
 }
 
+// Keep the normal bias camera-relative until the final addition for the TLAS.
+// At several kilometres from the origin, a millimetre spans only a few float values.
+float3 shadow_ray_origin(float3 position_relative, float3 normal, float offset)
+{
+    precise float3 origin = get_camera_position() + (position_relative + normal * offset);
+    return origin;
+}
+
 [shader("raygeneration")]
 void ray_gen()
 {
@@ -214,8 +222,13 @@ void ray_gen()
         return;
     }
 
-    float3 pos_ws    = get_position(depth, render_uv_to_screen_uv(uv));
-    float3 normal_ws = get_normal(uv);
+    // The inverse projection predates jitter. Unproject relative to the eye as in
+    // the visibility pass so a large world translation never enters the divide.
+    float2 ndc          = uv_to_ndc(render_uv_to_screen_uv(uv)) - buffer_frame.taa_jitter_current;
+    float4 view         = mul(float4(ndc, depth, 1.0f), get_projection_inverted());
+    float3 pos_relative = mul(view.xyz / view.w, (float3x3)get_view_inverted());
+    float3 pos_ws       = get_camera_position() + pos_relative;
+    float3 normal_ws    = get_normal(uv);
     uint material_index = get_material_index(uv);
     MaterialParameters material = material_parameters[material_index];
     Surface receiver;
@@ -225,7 +238,7 @@ void ray_gen()
     bool has_scattering = material.subsurface_scattering > 0.0f;
     bool thin_foliage = has_scattering && receiver.is_foliage();
 
-    float3 to_camera      = get_camera_position() - pos_ws;
+    float3 to_camera      = -pos_relative;
     float camera_distance = length(to_camera);
 
     float base_offset     = 0.01f + camera_distance * 0.0001f;
@@ -268,7 +281,7 @@ void ray_gen()
                 float3 sample_dir  = normalize(light_dir + (i == 0u ? disk_offset : -disk_offset));
                 float normal_sign  = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
                 float sample_offset = max(base_offset, rt_lod_shadow_offset(camera_distance));
-                float3 origin      = pos_ws + offset_normal * (sample_offset * normal_sign);
+                float3 origin      = shadow_ray_origin(pos_relative, offset_normal, sample_offset * normal_sign);
                 float2 vis         = camera_distance > 35.0f
                     ? trace_fast_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE)
                     : (thin_foliage
@@ -325,7 +338,8 @@ void ray_gen()
         float3 to_light    = normalize(light.position - pos_ws);
         float local_offset = max(0.001f + min(camera_distance * 0.00001f, 0.002f), rt_lod_shadow_offset(camera_distance));
         float normal_sign  = thin_foliage && dot(offset_normal, to_light) < 0.0f ? -1.0f : 1.0f;
-        trace_local_light_shadow(pixel, slot, light, pos_ws + offset_normal * (local_offset * normal_sign), camera_distance, checkerboard);
+        float3 origin      = shadow_ray_origin(pos_relative, offset_normal, local_offset * normal_sign);
+        trace_local_light_shadow(pixel, slot, light, origin, camera_distance, checkerboard);
     }
 }
 

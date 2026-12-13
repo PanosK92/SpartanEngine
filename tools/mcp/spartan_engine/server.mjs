@@ -2907,6 +2907,20 @@ register_tool(
 
 register_tool(
   server,
+  "sequencer_race",
+  "Arm before a four-car road race. arm_ai drives the occupied player car at green. replay freezes live physics and binds the take to the same car model on a live grid. Use sequencer_playback or sequencer_render with no drive events. live exits review or cancels recording. cars lists current camera target IDs, player first.",
+  {
+    action: z.enum(["status", "arm_ai", "arm", "replay", "trim", "live", "save", "load"]),
+    name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional().describe("local take name for save or load"),
+    offset: z.number().nonnegative().optional().describe("source seconds at timeline zero for replay or trim"),
+    rate: z.number().min(0.05).max(4).optional().describe("source seconds per timeline second"),
+  },
+  "sequencer_race",
+  { annotations: edit_tool },
+);
+
+register_tool(
+  server,
   "sequencer_playback",
   "Control sequencer playback. While playing, the event under the playhead drives the render camera. Play stages every drive event car at its start pose once the play boot is done, entering (and unpausing) play mode itself when the sequence has drive events; stop rewinds, hands the cars back and leaves play mode again if play entered it.",
   {
@@ -2933,11 +2947,14 @@ const sequencer_shot_schema = {
   fov_start: z.number().min(0).max(150).optional(),
   fov_end: z.number().min(0).max(150).optional().describe("animate to this fov, a zoom"),
   aperture: z.number().min(0).max(32).optional().describe("f-stop, low values (1.4-2.8) give shallow depth of field with auto focus on the screen centre"),
+  portrait_light: z.number().min(0).max(100000).optional().describe("portrait key light in lux at the face, with a cooler rim. Zero uses only scene lighting"),
+  exposure_bias: z.number().min(-10).max(10).optional().describe("shot compensation in stops relative to the camera's automatic exposure"),
   roll: z.number().min(-45).max(45).optional().describe("dutch angle degrees"),
   shake: z.number().min(0).max(3).optional().describe("handheld sway 0-1, anchor space also adds engine vibration"),
   lag: z.number().min(0).max(2).optional().describe("heading space only, seconds the camera heading trails the car so it swings out into corners"),
   ease: z.enum(["linear", "in_out", "in", "out"]).optional().describe("motion curve from start to end over the shot, default in_out"),
-  move: z.enum(["rig", "orbit", "dolly_zoom", "path"]).optional().describe([
+  move: z.enum(["rig", "orbit", "dolly_zoom", "path", "portrait"]).optional().describe([
+    "portrait: position and look offsets from the animated player's eyes, +Z in front of the face. Defaults to a 1 m distance and 26 degree horizontal FOV. Focus follows the eyes when depth of field is enabled.",
     "camera move. rig: position/look start to end. orbit: circles the target (or look point) from orbit_angle_start to orbit_angle_end degrees at orbit_radius/orbit_height, pair with a sequencer_time span at 0 for a frozen-time Matrix shot.",
     "dolly_zoom: moves position_start to position_end while the fov compensates so the subject keeps its size (vertigo). path: flies along a spline (path) from path_start to path_end (0-1), offset by position_start/end in the path frame, looking at target or ahead",
   ].join(" ")),

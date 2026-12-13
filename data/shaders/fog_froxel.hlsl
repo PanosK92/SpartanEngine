@@ -215,14 +215,15 @@ float3 fog_evaluate_light(
     uint2 pixel,
     bool in_water,
     float3 sigma_s,
-    float angular_footprint
+    float angular_footprint,
+    float sample_radius
 )
 {
     // Celestial scattering in clear air is already evaluated by the atmosphere.
     if (!in_water && light.is_directional() && !any(sigma_s > 0.0f)) return 0.0f;
     float3 light_dir;
     float local_atten;
-    compute_volumetric_light_sample(light, sample_pos, light_dir, local_atten);
+    compute_volumetric_light_sample(light, sample_pos, light_dir, local_atten, sample_radius);
     if (local_atten <= 0.0f)
     {
         return 0.0f;
@@ -324,7 +325,8 @@ float3 fog_light_samples(
     float3 ray_direction,
     bool in_water,
     float3 sigma_s,
-    float angular_footprint
+    float angular_footprint,
+    float sample_radius = 0.0f
 )
 {
     LightParameters parameters = light_parameters[light_index];
@@ -351,11 +353,31 @@ float3 fog_light_samples(
         return 0.0f;
     }
 
+    float3 first_position = positions[0];
+    if (!in_water && !light.is_directional())
+    {
+        // Renderer::UpdateLights stores the distance fade above the IES slot.
+        light.intensity *= 1.0f - float(light.flags >> 24u) / 255.0f;
+        // A long headlight beam can span much of the grid. Beyond its narrow
+        // core use one stable shadow ray, keeping two only near the projector.
+        if (count == 2u && light.has_shadows() && sample_radius > 0.25f)
+        {
+            float3 midpoint = lerp(positions[0], positions[1], 0.5f);
+            float3 delta = midpoint - light.position;
+            if (dot(delta, delta) > 20.0f * 20.0f)
+            {
+                first_position = midpoint;
+                count = 1u;
+            }
+        }
+    }
+
     float3 rate = 0.0f;
     [loop]
     for (uint i = 0u; i < count; i++)
     {
-        rate += fog_evaluate_light(light, positions[i], ray_direction, surface.pos, in_water, sigma_s, angular_footprint);
+        float3 position = i == 0u ? first_position : positions[1];
+        rate += fog_evaluate_light(light, position, ray_direction, surface.pos, in_water, sigma_s, angular_footprint, sample_radius);
     }
     return rate / float(count);
 }
@@ -368,7 +390,8 @@ float3 fog_light_medium(
     float2 uv,
     bool in_water,
     float3 sigma_s,
-    float angular_footprint = 0.0f
+    float angular_footprint = 0.0f,
+    float2 air_segment = float2(0.0f, 0.0f)
 )
 {
     // Clear air still scatters local lights through the baseline atmosphere.
@@ -377,6 +400,21 @@ float3 fog_light_medium(
     float3 rate = 0.0f;
     if (buffer_frame.cluster_light_count > 0u)
         rate += fog_light_samples(0u, surface, positions, count, ray_direction, in_water, sigma_s, angular_footprint);
+
+    // A beam can fit entirely between the sun's alternating sample positions.
+    // Always integrate the same two strata for local emitters in the fine grid.
+    float3 local_positions[2] = { positions[0], positions[1] };
+    float sample_radius = 0.0f;
+    if (!in_water)
+    {
+        float centre = air_segment.x;
+        float width = air_segment.y;
+        count = width >= 0.25f && centre < fog_slice_split ? 2u : 1u;
+        float offset = count == 2u ? width * 0.25f : 0.0f;
+        local_positions[0] = get_camera_position() + ray_direction * (centre - offset);
+        local_positions[1] = get_camera_position() + ray_direction * (centre + offset);
+        sample_radius = max(0.5f * centre / float(fog_height), 0.25f * width);
+    }
     if (!in_water && buffer_frame.volumetric_light_count <= fog_light_mask_words * 32u)
     {
         uint words = (buffer_frame.volumetric_light_count + 31u) / 32u;
@@ -387,14 +425,14 @@ float3 fog_light_medium(
             {
                 uint k = word * 32u + firstbitlow(lights);
                 lights &= lights - 1u;
-                rate += fog_light_samples(volumetric_light_indices[k], surface, positions, count, ray_direction, in_water, sigma_s, angular_footprint);
+                rate += fog_light_samples(volumetric_light_indices[k], surface, local_positions, count, ray_direction, in_water, sigma_s, angular_footprint, sample_radius);
             }
         }
     }
     else
     {
         [loop] for (uint k = 0u; k < buffer_frame.volumetric_light_count; k++)
-            rate += fog_light_samples(volumetric_light_indices[k], surface, positions, count, ray_direction, in_water, sigma_s, angular_footprint);
+            rate += fog_light_samples(volumetric_light_indices[k], surface, local_positions, count, ray_direction, in_water, sigma_s, angular_footprint, sample_radius);
     }
     return rate;
 }
@@ -505,7 +543,7 @@ void fog_inject_cell(uint3 thread_id, inout bool water_cache_valid, inout float3
                 positions[0] = get_camera_position() + ray_direction * (air_start + air_length * stratum_t);
             }
         }
-        scatter_rate = fog_light_medium(positions, air_samples, ray_direction, thread_id, uv, false, sigma_s);
+        scatter_rate = fog_light_medium(positions, air_samples, ray_direction, thread_id, uv, false, sigma_s, 0.0f, float2(air_distance, air_length));
         if (air_extinction > 0.0f)
             scatter_rate += fog_ambient_medium(sky, uv, air_distance, air_position, ray_direction, false) * sigma_s;
     }

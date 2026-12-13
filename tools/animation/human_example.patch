@@ -1,0 +1,249 @@
+--- a/binaries/project/human_example_resources/scripts/human_example.lua
++++ b/binaries/project/human_example_resources/scripts/human_example.lua
+@@ -40,14 +40,23 @@
+ local camera_target     = Vector3(0.0, 1.73, 0.0)
+
+--- Locomotion & Foot IK parameters (calibrated 1:1 to retargeted UE 5.9 optical mocap stride speeds)
+-local walk_speed         = 2.20
+-local run_speed          = 5.45
+-local walk_clip_speed    = 2.62
+-local run_clip_speed     = 6.09
++-- Ground speeds match tools/animation/bake_motion.py.
++local function stride_speed(octant, low, run)
++    local side = octant == 2 or octant == 6
++    local back = octant >= 3 and octant <= 5
++    if low then return side and 0.59 or back and 0.70 or 0.96 end
++    if run then return side and 1.52 or back and 1.00 or 3.34 end
++    return side and 0.56 or back and 0.64 or 1.30
++end
++
++local function stride_direction(side, forward)
++    return math.floor(math.atan(side, forward) * 4/math.pi + 0.5) % 8
++end
++
+ local char_turn_speed    = 11.5
+-local jump_speed         = 6.90
+-local gravity            = 19.5
++local jump_speed         = 3.15
++local gravity            = 9.81
+ local base_ground_y      = 0.12
+-local land_hold          = 0.26
++local land_hold          = 0.34
++local stride_suffix      = {"", "_fr", "_r", "_br", "_b", "_bl", "_l", "_fl"}
+ local ground_ray_up      = 1.50
+ local ground_ray_down    = 4.50
+@@ -65,4 +74,5 @@
+ local char_airborne_time = 0.0
+ local char_land_timer    = 0.0
++local jump_motion        = "jump"
+ local char_ground_y      = base_ground_y
+ local char_height_offset = 0.0
+@@ -292,5 +302,10 @@
+     end
+     human_animator:SetLoop(loop)
+-    if human_animator:Play(name) then
++    local phase = 0.0
++    if name:match("^stride_") and current_clip:match("^stride_") then
++        local duration = human_animator:GetClipDuration(current_clip)
++        if duration > 0 then phase = human_animator:GetTime() / duration end
++    end
++    if human_animator:PlayAtPhase(name, phase) then
+         current_clip = name
+     end
+@@ -833,4 +848,8 @@
+ end
+
++local function seat_clip(action)
++    return (seated_seat.arm_mode == "chair" and "seat_chair_" or "seat_") .. action
++end
++
+ local function stand_up()
+     if not seated_seat or sit_state == "stand_up" then
+@@ -844,5 +863,5 @@
+         human_animator:SetSpeed(1.0)
+         human_animator:SetBlendDuration(0.18)
+-        play_clip("stand_up", false)
++        play_clip(seat_clip("rise"), false)
+     end
+ end
+@@ -868,5 +887,9 @@
+         human_animator:SetFootIkEnabled(false)
+         human_animator:SetSpeed(1.0)
+-        play_clip("walk", true)
++        local d = seat.sit_pos + seat.face_dir * 0.37 - sit_start_pos
++        local forward = d.x*seat.face_dir.x + d.z*seat.face_dir.z
++        local side = d.x*seat.face_dir.z - d.z*seat.face_dir.x
++        local octant = stride_direction(side, forward)
++        play_clip("stride_walk" .. stride_suffix[octant+1], true)
+     end
+ end
+@@ -1274,7 +1297,16 @@
+
+         if sit_state == "align" then
+-            local dur = 0.26
+-            local a = smooth01(sit_timer / dur)
+-            char_pos = sit_start_pos + (seated_seat.sit_pos - sit_start_pos) * a
++            -- End the approach over the planted shoes, in front of the cushion.
++            local approach = seated_seat.sit_pos + seated_seat.face_dir * 0.37
++            local delta = approach - sit_start_pos
++            local distance = math.sqrt(delta.x^2 + delta.z^2)
++            local side = delta.x*seated_seat.face_dir.z - delta.z*seated_seat.face_dir.x
++            local ahead = delta.x*seated_seat.face_dir.x + delta.z*seated_seat.face_dir.z
++            local speed = stride_speed(stride_direction(side, ahead), false, false)
++            local dur = math.max(0.38, distance / (0.74 * speed))
++            local u = math.min(1, sit_timer / dur)
++            local a = smooth01(u)
++            human_animator:SetSpeed(6*u*(1-u)*distance/(dur*speed))
++            char_pos = sit_start_pos + delta * a
+             human_entity:SetPosition(char_pos)
+             human_entity:SetRotation(Quaternion.Lerp(sit_start_rot, target_rot, a))
+@@ -1286,19 +1318,22 @@
+                     fp_pitch_deg = 4.0
+                 end
++                human_animator:SetSpeed(1.0)
++                -- The capture includes the entire pelvis translation relative to the seat.
++                char_pos = seated_seat.sit_pos + seated_seat.face_dir * 0.37
++                human_entity:SetPosition(char_pos)
+                 human_animator:SetBlendDuration(0.16)
+-                human_animator:SetSpeed(1.0)
+-                play_clip(seated_seat.arm_mode == "chair" and "sit_down_chair" or "sit_down", false)
++                play_clip(seat_clip("lower"), false)
+             end
+             return
+         elseif sit_state == "sit_down" then
+-            char_pos = seated_seat.sit_pos
++            char_pos = seated_seat.sit_pos + seated_seat.face_dir * 0.37
+             human_entity:SetPosition(char_pos)
+             human_entity:SetRotation(target_rot)
+-            if sit_timer >= 1.15 then
++            if sit_timer >= human_animator:GetClipDuration(seat_clip("lower")) then
+                 sit_state = "seated"
+                 sit_timer = 0.0
+                 human_animator:SetBlendDuration(0.24)
+                 human_animator:SetSpeed(1.0)
+-                play_clip(seated_seat.arm_mode == "chair" and "sit_chair_idle" or "sit_idle", true)
++                play_clip(seat_clip("rest"), true)
+             end
+             return
+@@ -1313,9 +1348,9 @@
+                 return
+             end
+-            char_pos = seated_seat.sit_pos
++            char_pos = seated_seat.sit_pos + seated_seat.face_dir * 0.37
+             human_entity:SetPosition(char_pos)
+             human_entity:SetRotation(target_rot)
+             human_animator:SetSpeed(1.0)
+-            play_clip(seated_seat.arm_mode == "chair" and "sit_chair_idle" or "sit_idle", true)
++            play_clip(seat_clip("rest"), true)
+
+             if manual_look_target then
+@@ -1329,8 +1364,15 @@
+             return
+         elseif sit_state == "stand_up" then
+-            local dur = 1.00
+-            -- Step gently forward onto stand_pos as he rises onto both feet
+-            local step_a = smooth01((sit_timer - 0.35) / 0.65)
+-            char_pos = seated_seat.sit_pos + (seated_seat.stand_pos - seated_seat.sit_pos) * step_a
++            local rise = human_animator:GetClipDuration(seat_clip("rise"))
++            local dur = rise + 0.46
++            char_pos = seated_seat.sit_pos + seated_seat.face_dir * 0.37
++            if sit_timer >= rise then
++                local planted = seated_seat.sit_pos + seated_seat.face_dir * 0.37
++                local step = math.min(1.0, (sit_timer - rise) / 0.46)
++                char_pos = planted + (seated_seat.stand_pos - planted) * smooth01(step)
++                human_animator:SetBlendDuration(0.16)
++                human_animator:SetSpeed(0.74)
++                play_clip("stride_walk", true)
++            end
+             human_entity:SetPosition(char_pos)
+             human_entity:SetRotation(target_rot)
+@@ -1396,5 +1438,7 @@
+     local dir_x     = 0.0
+     local dir_z     = 0.0
+-    local max_spd   = running and run_speed or walk_speed
++    local crouch = not free_cam_flying and char_grounded and Input.GetKey(KeyCode.Ctrl_Left)
++    local octant = mode == "first_person" and stride_direction(move_x, move_z) or 0
++    local max_spd = stride_speed(octant, crouch, running)
+
+     if moving then
+@@ -1423,8 +1467,11 @@
+     -- Jump
+     if not free_cam_flying and char_grounded and Input.GetKeyDown(KeyCode.Space) then
++        jump_motion = horiz_speed > 0.5 and "leap" or "jump"
++        human_animator:SetSpeed(1.0)
++        human_animator:SetBlendDuration(0.10)
+         char_vel_y      = jump_speed
+         char_grounded   = false
+         char_land_timer = 0.0
+-        play_clip("air_jump", false)
++        play_clip(jump_motion .. "_flight", false)
+     end
+
+@@ -1529,6 +1576,7 @@
+
+     if just_landed then
+-        char_land_timer = land_hold
+-        play_clip("air_land", false)
++        char_land_timer = horiz_speed > 0.5 and 0.13 or land_hold
++        human_animator:SetBlendDuration(0.09)
++        play_clip(jump_motion .. "_recover", false)
+     end
+
+@@ -1542,13 +1590,24 @@
+         clip_rate = 1.0
+     elseif not char_grounded then
+-        play_clip("air_jump", false)
++        play_clip(jump_motion .. "_flight", false)
+         clip_rate = 1.0
+     elseif actual_speed > 0.14 then
+-        local is_run_clip = (actual_speed > 3.25) or (running and actual_speed > 2.35)
+-        play_clip(is_run_clip and "run" or "walk", true)
+-        clip_rate = math.max(0.58, math.min(1.65, actual_speed / (is_run_clip and run_clip_speed or walk_clip_speed)))
++        if mode == "first_person" then
++            local side = (next_x-pos.x)*rgt_x + (next_z-pos.z)*rgt_z
++            local forward = (next_x-pos.x)*fwd_x + (next_z-pos.z)*fwd_z
++            octant = stride_direction(side, forward)
++        end
++        local walk = stride_speed(octant, crouch, false)
++        local sprint = stride_speed(octant, crouch, true)
++        local threshold = current_clip:match("^stride_run") and 0.35 or 0.55
++        local run = not crouch and actual_speed > walk + (sprint - walk)*threshold
++        local gait = crouch and "stride_low" or run and "stride_run" or "stride_walk"
++        clip_rate = math.max(0.25, math.min(1.18, actual_speed / (run and sprint or walk)))
++        human_animator:SetSpeed(clip_rate)
++        human_animator:SetBlendDuration(0.18)
++        play_clip(gait .. stride_suffix[octant+1], true)
+     else
+-        play_clip("idle", true)
+-        clip_rate = 1.0
++        human_animator:SetBlendDuration(0.22)
++        play_clip(crouch and "crouch_idle" or "stand_idle", true)
+     end
+
+@@ -1642,4 +1701,9 @@
+         local pivot_y = seated_seat and 1.12 or 1.46
+         local pivot = char_pos + Vector3(0.0, pivot_y, 0.0)
++        if seated_seat and human_animator then
++            -- The seat origin is at the shoes. Keep the camera centred on the moving torso.
++            local hips = human_animator:GetJointPosition("pelvis")
++            pivot = pivot + human_entity:GetRotation() * Vector3(hips.x, 0.0, hips.z)
++        end
+         local yr = orbit_yaw_deg * (math.pi / 180.0)
+         local pr = orbit_pitch_deg * (math.pi / 180.0)
+@@ -1827,10 +1891,12 @@
+         local clip_names = {
+             idle = "Idle", walk = "Walk", run = "Run",
+-            air_jump = "Jump", air_land = "Land", drive = "Seated",
+-            sit_down = "Sitting", sit_down_chair = "Sitting",
+-            sit_idle = "Seated", sit_chair_idle = "Seated",
++            jump_flight = "Jump", jump_recover = "Land", drive = "Seated",
++            stride_walk = "Walk", stride_run = "Run", stride_low = "Crouch walk", crouch_idle = "Crouch",
++            seat_lower = "Sitting", seat_rest = "Seated", seat_rise = "Standing",
++            seat_chair_lower = "Sitting", seat_chair_rest = "Seated", seat_chair_rise = "Standing",
++            leap_flight = "Jump", leap_recover = "Land",
+             stand_up = "Standing", door_open_push = "Door", door_open_pull = "Door"
+         }
+-        local telem_str = string.format("%s  •  %.1f m/s  •  %.2fx", clip_names[current_clip] or "Idle", last_move_speed, last_clip_rate)
++        local telem_str = string.format("%s  •  %.1f m/s  •  %.2fx", clip_names[current_clip:match("^stride_%a+") or current_clip] or "Idle", last_move_speed, last_clip_rate)
+         local telem_w   = Hud.TextWidth(telem_str, fsz, "regular", 0.0) + 12.0 * sc
+         local row0_w    = lw + mode_total + (not portrait and (sw_s + ik_w + sw_s + telem_w) or 0.0)

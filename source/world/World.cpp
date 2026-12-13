@@ -584,6 +584,8 @@ namespace spartan
         BoundingBox bounding_box    = BoundingBox::Unit;
         Entity* camera              = nullptr;
         Entity* camera_override     = nullptr; // set by the sequencer or gameplay, takes precedence over the default camera
+        float camera_focus_distance = 0.0f;
+        float camera_exposure_bias = 0.0f;
         Entity* light               = nullptr;
 
         // The default camera belongs to the player capsule. A menu or
@@ -1441,6 +1443,7 @@ namespace spartan
             // Physics and car follow have settled. Apply camera input and refresh its
             // matrices before either the spatial query or per-render frustum tests.
             if (callbacks.controls) callbacks.controls();
+            SP_FIRE_EVENT(EventType::WorldBeforeVisibility);
             if (Camera* active_camera = GetCamera()) active_camera->RefreshMatrices();
             update_collision_streaming();
             Animator::BeginSkinningBatch();
@@ -4129,12 +4132,29 @@ namespace spartan
             }
         }
 
+        return GetGameplayCamera();
+    }
+
+    Camera* World::GetGameplayCamera()
+    {
         return camera ? camera->GetComponent<Camera>() : nullptr;
     }
 
-    void World::SetActiveCamera(Entity* entity)
+    void World::SetActiveCamera(Entity* entity, float focus_distance, float exposure_bias)
     {
         camera_override = entity;
+        camera_focus_distance = focus_distance;
+        camera_exposure_bias = std::clamp(exposure_bias, -10.f, 10.f);
+    }
+
+    float World::GetCameraExposureBias()
+    {
+        return camera_override ? camera_exposure_bias : 0.f;
+    }
+
+    float World::GetCameraFocusDistance()
+    {
+        return camera_override ? camera_focus_distance : 0.0f;
     }
 
     Entity* World::GetActiveCameraOverride()

@@ -47,6 +47,7 @@ struct Surface
     float  occlusion;
     float  foliage_sun_shadow;
     float  hair_tangent_packed;
+    float  iris_radial_packed;
     float3 emissive;
     float3 F0;
     uint2  pos;
@@ -123,6 +124,7 @@ struct Surface
         F0                     = lerp(f0_dielectric, sample_albedo.rgb, metallic);
         foliage_sun_shadow     = is_foliage() ? sample_material.b : 0.0f;
         hair_tangent_packed    = is_hair() ? sample_material.b : 0.0f;
+        iris_radial_packed     = material_is_eye(material) ? sample_material.b : 0.0f;
         float decal_coverage   = (is_foliage() || is_hair()) ? 0.0f : gbuffer_decal_coverage(sample_material.b, material);
         anisotropic           = material.anisotropic;
         anisotropic_rotation  = material.anisotropic_rotation;

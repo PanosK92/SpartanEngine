@@ -493,6 +493,7 @@ namespace spartan
             math::Vector3 camera_right          = math::Vector3::Right;
             math::Vector3 camera_up             = math::Vector3::Up;
             float camera_aperture                   = 2.8f;
+            float camera_focus_distance             = 0.0f;
             float camera_shutter_speed              = 1.0f / 60.0f;
             float camera_iso                        = 500.0f;
             bool  camera_auto_exposure_enabled      = false;

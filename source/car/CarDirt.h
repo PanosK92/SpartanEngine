@@ -48,6 +48,7 @@ namespace spartan
 
         // the airflow lifts loose dry dust off the open panels and the rain rinses the faces it strikes, the hollows keep theirs
         static void Tick(float delta_time, const CarRain::Conditions& conditions);
+        static void ClearDropCarry(); // discard only the sediment held by removed rain drops
         static void Clear();   // washes the car, the atlas stays
         static void Wash();    // lifts the dirt, the scratches stay in the paint
         static void Release(); // forgets the car and its atlas

@@ -112,6 +112,7 @@ namespace spartan
                 case MaterialProperty::IsHair:                      return "is_hair";
                 case MaterialProperty::IsRoadSurface:               return "is_road_surface";
                 case MaterialProperty::IsRoadPaint:                 return "is_road_paint";
+                case MaterialProperty::IsGuardrail:                 return "is_guardrail";
                 case MaterialProperty::RoadHalfWidth:               return "road_half_width";
                 case MaterialProperty::WindAnimation:              return "wind_animation";
                 case MaterialProperty::ColorVariationFromInstance: return "color_variation_from_instance";

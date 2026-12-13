@@ -185,6 +185,7 @@ namespace spartan
 
             {
                 RenderPass pass("depth_of_field_focus", Renderer_Shader::depth_of_field_focus_c);
+                pass.Set(pass_depth_of_field::focus_distance, m_frame_packet.valid ? m_frame_packet.camera_focus_distance : 0.0f);
                 pass.CommonTextures(eye_layer);
                 pass.Bind(Renderer_BindingsSrv::tex2, tex_dof_focus_previous);
                 pass.Bind(Renderer_BindingsUav::tex2, tex_dof_focus);
@@ -1371,7 +1372,8 @@ namespace spartan
         volume_shaders_ready = volume_shaders_ready && buf_volume_density && buf_volume_color && tex_volume && tex_volume_history && tex_volume_age && tex_volume_age_history;
 
         auto environmental = [](ParticleSystem* emitter) {
-            return emitter->GetRenderMode() >= ParticleRenderMode::Leaf;
+            const auto mode = emitter->GetRenderMode();
+            return mode >= ParticleRenderMode::Leaf && mode <= ParticleRenderMode::LeafLitter;
         };
         std::stable_partition(emitters.begin(), emitters.end(), environmental);
 
@@ -1441,10 +1443,11 @@ namespace spartan
         {
             ParticleSystem* emitter = emitters[i];
             math::Vector3 position  = emitter->GetEntity()->GetPosition();
-            if (!paused)
+            const float emitter_step = emitter->GetSimulationStep(delta_time);
+            if (!paused || emitter_step > 0.0f)
             {
-                emitter->UpdateRuntime(position, delta_time);
-                emit_counts[i] = std::min(emitter->ConsumeEmissionCount(delta_time), range_counts[i]);
+                emitter->UpdateRuntime(position, emitter_step);
+                emit_counts[i] = std::min(emitter->ConsumeEmissionCount(emitter_step), range_counts[i]);
             }
             emitter_distance[i] = math::Vector3::Distance(position, camera_position);
 
@@ -1459,7 +1462,7 @@ namespace spartan
             params.end_color            = emitter->GetEndColor();
             params.gravity_modifier     = emitter->GetGravityModifier();
             params.radius               = emitter->GetEmissionRadius();
-            params.delta_time           = delta_time;
+            params.delta_time           = emitter_step;
             params.max_particles        = total_particles;
             params.range_start          = range_starts[i];
             params.range_count          = range_counts[i];

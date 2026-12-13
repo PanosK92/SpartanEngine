@@ -1,0 +1,144 @@
+--- a/binaries/project/human_example_resources/scripts/human_example.lua
++++ b/binaries/project/human_example_resources/scripts/human_example.lua
+@@ -24,11 +24,11 @@
+ }
+ local active_mode_idx = 1
+ 
+--- Smooth 85mm cinema portrait camera framing presets (studio f/4.5-5.6 keeps eyes, hair & ears tack-sharp without DoF ear haloing)
++-- Smooth 85mm cinema portrait camera framing presets
+ local camera_presets = {
+-    { id = "portrait",   label = "Portrait",  dist = 1.56, y_off =  0.02, cam_yaw =  0.0, aperture = 4.5, fov_deg = 24.0 },
+-    { id = "macro",      label = "Eyes",      dist = 0.88, y_off =  0.045, cam_yaw = 5.0, aperture = 5.6, fov_deg = 24.0 },
+-    { id = "profile",    label = "3/4 View",  dist = 1.48, y_off =  0.02, cam_yaw = 42.0, aperture = 4.5, fov_deg = 24.0 },
++    { id = "portrait",   label = "Portrait",  dist = 1.61, y_off =  0.027, cam_yaw =  0.0, aperture = 14.0, fov_deg = 24.0 },
++    { id = "macro",      label = "Eyes",      dist = 0.88, y_off =  0.045, cam_yaw = 5.0, aperture = 16.0, fov_deg = 24.0 },
++    { id = "profile",    label = "3/4 View",  dist = 1.74, y_off =  0.031, cam_yaw = 32.0, aperture = 13.0, fov_deg = 24.0 },
+     { id = "upper_body", label = "Upper",     dist = 2.48, y_off = -0.09, cam_yaw =  0.0, aperture = 4.0, fov_deg = 24.0 }
+ }
+ local active_camera_idx = 1
+@@ -164,37 +164,37 @@
+     { id = "silver",   label = "Silver",   r = 0.240, g = 0.248, b = 0.262 }
+ }
+ 
+--- Studio portrait lighting presets (large 1.85m soft octabox key + warm studio bounce reflector + crisp rim hair lights)
++-- Studio portrait lighting presets
+ local studio_light_presets = {
+     {
+         id = "rembrandt", label = "Rembrandt",
+-        key  = { pos = Vector3(-0.96, 2.08,  1.12), lumens = 33500, temp = 6000, w = 1.85, h = 1.65 },
+-        fill = { pos = Vector3( 1.24, 1.48,  1.24), lumens = 11500, temp = 6500, w = 2.00, h = 1.35 },
+-        rimr = { pos = Vector3( 0.66, 2.04, -1.08), lumens =  5200, temp = 6100, w = 0.55, h = 1.15 },
+-        riml = { pos = Vector3(-0.84, 2.04, -1.02), lumens =  8500, temp = 5900, w = 0.55, h = 1.15 },
+-        back = { pos = Vector3( 0.00, 1.48, -1.25), lumens = 20000, temp = 6200 }
++        key  = { pos = Vector3(-1.24, 2.52,  1.12), lumens = 38500, temp = 5750, w = 1.24, h = 1.36 },
++        fill = { pos = Vector3( 0.52, 1.99,  1.41), lumens = 7200, temp = 7300, w = 0.36, h = 0.41 },
++        rimr = { pos = Vector3( 0.85, 2.56, -0.78), lumens = 29000, temp = 8500, w = 0.46, h = 1.01 },
++        riml = { pos = Vector3(-0.25, 2.90, -0.75), lumens = 33500, temp = 5100, w = 0.82, h = 0.50 },
++        back = { pos = Vector3( 0.00, 1.68, -1.25), lumens = 11000, temp = 8500 }
+     },
+     {
+         id = "butterfly", label = "Butterfly",
+         key  = { pos = Vector3( 0.00, 2.42,  1.22), lumens = 44000, temp = 5500, w = 1.90, h = 1.35 },
+         fill = { pos = Vector3( 0.00, 1.12,  1.24), lumens = 12500, temp = 5800, w = 1.80, h = 0.85 },
+-        rimr = { pos = Vector3( 0.85, 2.02, -0.95), lumens = 38000, temp = 6500, w = 0.50, h = 1.10 },
+-        riml = { pos = Vector3(-0.85, 2.02, -0.95), lumens = 38000, temp = 6500, w = 0.50, h = 1.10 },
++        rimr = { pos = Vector3( 0.85, 2.02, -0.95), lumens = 14400, temp = 6500, w = 0.50, h = 1.10 },
++        riml = { pos = Vector3(-0.85, 2.02, -0.95), lumens = 14400, temp = 6500, w = 0.50, h = 1.10 },
+         back = { pos = Vector3( 0.00, 1.50, -1.25), lumens = 18000, temp = 6000 }
+     },
+     {
+         id = "rim", label = "Rim Noir",
+         key  = { pos = Vector3(-0.95, 2.05,  1.05), lumens =  7000, temp = 5600, w = 0.9, h = 0.9 },
+         fill = { pos = Vector3( 1.30, 1.65,  1.10), lumens =   800, temp = 7000, w = 1.2, h = 1.0 },
+-        rimr = { pos = Vector3( 0.72, 2.05, -0.92), lumens = 68000, temp = 6800, w = 0.4, h = 1.1 },
+-        riml = { pos = Vector3(-0.78, 2.02, -0.92), lumens = 58000, temp = 6200, w = 0.4, h = 1.1 },
++        rimr = { pos = Vector3( 0.72, 2.05, -0.92), lumens = 16800, temp = 6800, w = 0.4, h = 1.1 },
++        riml = { pos = Vector3(-0.78, 2.02, -0.92), lumens = 14700, temp = 6200, w = 0.4, h = 1.1 },
+         back = { pos = Vector3( 0.00, 1.45, -1.25), lumens =  9000, temp = 7200 }
+     },
+     {
+         id = "split", label = "Split",
+         key  = { pos = Vector3(-1.35, 1.88,  0.14), lumens = 42000, temp = 5400, w = 0.65, h = 0.9 },
+         fill = { pos = Vector3( 1.35, 1.65,  0.85), lumens =  1600, temp = 7200, w = 1.2, h = 1.0 },
+-        rimr = { pos = Vector3( 0.85, 2.00, -1.00), lumens = 46000, temp = 7000, w = 0.35, h = 1.0 },
++        rimr = { pos = Vector3( 0.85, 2.00, -1.00), lumens = 12500, temp = 7000, w = 0.35, h = 1.0 },
+         riml = { pos = Vector3(-0.65, 2.05, -1.05), lumens = 14000, temp = 5800, w = 0.4, h = 1.0 },
+         back = { pos = Vector3( 0.00, 1.45, -1.25), lumens = 12000, temp = 6500 }
+     },
+@@ -202,8 +202,8 @@
+         id = "neon", label = "Neon",
+         key  = { pos = Vector3(-1.05, 1.98,  0.90), lumens = 38000, color = { 1.00, 0.24, 0.56 }, w = 0.85, h = 1.1 },
+         fill = { pos = Vector3( 1.15, 1.68,  0.95), lumens = 14000, color = { 0.12, 0.78, 1.00 }, w = 1.2, h = 1.0 },
+-        rimr = { pos = Vector3( 0.80, 2.02, -0.95), lumens = 64000, color = { 0.14, 0.92, 1.00 }, w = 0.45, h = 1.1 },
+-        riml = { pos = Vector3(-0.82, 2.04, -0.95), lumens = 42000, color = { 1.00, 0.35, 0.18 }, w = 0.45, h = 1.1 },
++        rimr = { pos = Vector3( 0.80, 2.02, -0.95), lumens = 18800, color = { 0.14, 0.92, 1.00 }, w = 0.45, h = 1.1 },
++        riml = { pos = Vector3(-0.82, 2.04, -0.95), lumens = 14900, color = { 1.00, 0.35, 0.18 }, w = 0.45, h = 1.1 },
+         back = { pos = Vector3( 0.00, 1.45, -1.25), lumens = 24000, color = { 0.28, 0.18, 0.95 } }
+     }
+ }
+@@ -213,7 +213,7 @@
+     {
+         id = "studio", label = "Studio", key = KeyCode.F1,
+         outdoor = false, preset = nil, rain = 0.0, wetness = 0.0, puddles = 0.0, clouds = 0.25,
+-        wind = Vector3(0.0, 0.0, 0.0), exposure_comp = 0.0, fill_lux = 0.0, rim_lux = 0.0
++        wind = Vector3(0.0, 0.0, 0.0), exposure_comp = -1.65, fill_lux = 0.0, rim_lux = 0.0
+     },
+     {
+         id = "golden_hour", label = "Golden Hour", key = KeyCode.F2,
+@@ -221,15 +221,15 @@
+         sun_dir = Vector3(0.58, -0.24, -0.78),
+         rain = 0.0, wetness = 0.0, puddles = 0.0, clouds = 0.34,
+         wind = Vector3(3.6, 0.0, -1.4), exposure_comp = 0.55,
+-        fill_lux = 5200.0, fill_temp = 5800.0, rim_lux = 22000.0, rim_temp = 3800.0
++        fill_lux = 54000.0, fill_temp = 4700.0, rim_lux = 22000.0, rim_temp = 3800.0
+     },
+     {
+         id = "overcast", label = "Windy", key = KeyCode.F3,
+         outdoor = true, preset = LightPreset.day,
+         sun_dir = Vector3(0.52, -0.58, -0.63),
+         rain = 0.0, wetness = 0.06, puddles = 0.0, clouds = 0.78,
+-        wind = Vector3(11.5, 0.0, -4.0), exposure_comp = 0.75,
+-        fill_lux = 6500.0, fill_temp = 6600.0, rim_lux = 18000.0, rim_temp = 7000.0
++        wind = Vector3(11.5, 0.0, -4.0), exposure_comp = 1.25,
++        fill_lux = 95000.0, fill_temp = 6000.0, rim_lux = 18000.0, rim_temp = 7000.0
+     },
+     {
+         id = "rainstorm", label = "Rainstorm", key = KeyCode.F4,
+@@ -499,18 +499,10 @@
+     if mode == "portrait" then
+         local cam_p = camera_presets[active_camera_idx] or camera_presets[1]
+         camera:SetFovHorizontalDeg(cam_p.fov_deg or 24.0)
+-        if preset.outdoor then
+-            camera:SetExposureMode(CameraExposureMode.automatic)
+-            camera:SetAutoExposureAdaptationSpeed(6.0)
+-            camera:SetAutoExposureCompensation(preset.exposure_comp)
+-            camera:SetAperture(cam_p.aperture)
+-        else
+-            camera:SetExposureMode(CameraExposureMode.manual)
+-            camera:SetAutoExposureCompensation(0.0)
+-            camera:SetAperture(cam_p.aperture)
+-            local aperture_ratio = cam_p.aperture / 2.2
+-            camera:SetShutterSpeed(0.00102 * aperture_ratio * aperture_ratio)
+-        end
++        camera:SetExposureMode(CameraExposureMode.automatic)
++        camera:SetAutoExposureAdaptationSpeed(6.0)
++        camera:SetAutoExposureCompensation(preset.exposure_comp)
++        camera:SetAperture(cam_p.aperture)
+     else
+         local fov = (mode == "first_person") and 78.0 or 62.0
+         camera:SetFovHorizontalDeg(fov)
+@@ -603,11 +595,13 @@
+             if p.outdoor then
+                 if portrait_fill and name == "light_fill" and p.fill_lux and p.fill_lux > 0.0 then
+                     e:SetActive(true)
+-                    local pos = Vector3(1.15, 1.68, 1.35)
++                    local pos = Vector3(0.84, 2.36, 1.48)
+                     e:SetPosition(pos)
+                     e:SetRotation(Quaternion.FromLookRotation((face - pos):Normalized(), Vector3(0.0, 1.0, 0.0)))
+                     local l = e:GetComponent(ComponentType.Light)
+                     if l then
++                        l:SetAreaWidth(1.55)
++                        l:SetAreaHeight(1.30)
+                         l:SetIntensity(p.fill_lux)
+                         l:SetTemperature(p.fill_temp or 6500.0)
+                     end

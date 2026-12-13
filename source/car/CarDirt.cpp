@@ -1013,6 +1013,11 @@ namespace spartan
         }
     }
 
+    void CarDirt::ClearDropCarry()
+    {
+        fill(carry.begin(), carry.end(), carried());
+    }
+
     void CarDirt::Clear()
     {
         if (!dirty)
@@ -1021,7 +1026,7 @@ namespace spartan
         fill(color.begin(), color.end(), 0u);
         fill(state.begin(), state.end(), 0u);
         fill(wear.begin(), wear.end(), 0u);
-        fill(carry.begin(), carry.end(), carried());
+        ClearDropCarry();
         reupload();
         dust_remainder = 0.0f;
         dirty          = false;
@@ -1034,7 +1039,7 @@ namespace spartan
 
         fill(color.begin(), color.end(), 0u);
         fill(state.begin(), state.end(), 0u);
-        fill(carry.begin(), carry.end(), carried());
+        ClearDropCarry();
         reupload();
         dust_remainder = 0.0f;
         SP_LOG_INFO("car paint, washed");

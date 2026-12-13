@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ====================
 #include "pch.h"
 #include "ProgressDialog.h"
+#include "Sequencer.h"
 #include "Viewport.h"
 #include "../Editor.h"
 #include "../imgui/source/imgui_internal.h"
@@ -440,7 +441,10 @@ void ProgressDialog::OnTick()
     }
 
     const bool visible = (m_alpha_anim > 0.005f) && (m_entry_count > 0);
-    SetVisible(visible);
+    // Background shader and acceleration-structure updates can continue
+    // across cuts. Keep those notices off the shot, retaining real loading UI.
+    const Sequencer* sequencer = m_editor->GetWidget<Sequencer>();
+    SetVisible(visible && (show_tracker || !sequencer || !sequencer->IsPresenting()));
     if (!visible)
     {
         m_entry_count    = 0;

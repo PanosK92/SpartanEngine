@@ -1259,7 +1259,9 @@ namespace spartan
         const uint32_t srv_needed = min(cmd->GetMaxSrvSlots(), d3d12_root_slot::srv_space0_count);
         if (srv_needed > 0 && (b.srv_dirty || srv_needed > b.srv_copied_count))
         {
-            uint32_t base = d3d12_descriptors::AllocateRing(cmd_list, d3d12_root_slot::srv_space0_count);
+            // Reserve exactly the reflected register span copied below. Rebinding a
+            // larger span already allocates a fresh table via srv_copied_count.
+            uint32_t base = d3d12_descriptors::AllocateRing(cmd_list, srv_needed);
             D3D12_CPU_DESCRIPTOR_HANDLE null_srv = cmd_state::ensure_null_srv(b);
             array<D3D12_CPU_DESCRIPTOR_HANDLE, d3d12_root_slot::srv_space0_count> sources;
             for (uint32_t i = 0; i < srv_needed; i++)
@@ -1293,7 +1295,7 @@ namespace spartan
         const uint32_t uav_needed = min(cmd->GetMaxUavSlots(), d3d12_root_slot::uav_space0_count);
         if (uav_needed > 0 && (b.uav_dirty || uav_needed > b.uav_copied_count))
         {
-            uint32_t base = d3d12_descriptors::AllocateRing(cmd_list, d3d12_root_slot::uav_space0_count);
+            uint32_t base = d3d12_descriptors::AllocateRing(cmd_list, uav_needed);
             D3D12_CPU_DESCRIPTOR_HANDLE null_uav = cmd_state::ensure_null_uav(b);
             array<D3D12_CPU_DESCRIPTOR_HANDLE, d3d12_root_slot::uav_space0_count> sources;
             for (uint32_t i = 0; i < uav_needed; i++)

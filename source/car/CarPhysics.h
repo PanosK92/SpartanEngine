@@ -33,6 +33,8 @@ namespace spartan
         void SetVehicleHandbrake(float value);  // 0 to 1 (locks rear wheels for drifting)
         void SetVehicleSimulationActive(bool active);
         bool IsVehicleSimulationActive() const;
+        bool IsParked() const;
+        bool IsCombustionEngineRunning() const;
         void UpdateTrafficWheels(float speed, float curvature, float delta_time);
         void SetVehicleBrakeReverseEnabled(bool enabled);
         bool GetVehicleBrakeReverseEnabled() const;
@@ -44,6 +46,8 @@ namespace spartan
         // vehicle wheel entities (visual meshes that rotate with physics)
         void SetWheelEntity(WheelIndex wheel, Entity* entity);
         Entity* GetWheelEntity(WheelIndex wheel) const;
+        void RefreshTireBounds();
+        void SetWheelMotionBlur(int wheel_index, const math::Vector3& angular_velocity);
 
         // chassis visual entity and optional convex exclusions
         void SetChassisEntity(Entity* entity, const std::vector<Entity*>& entities_to_exclude = {});

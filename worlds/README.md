@@ -20,6 +20,7 @@ publish the package. Read it before touching assets.
 | World | What it shows |
 | ----- | ------------- |
 | `game.world` | Plan, the game: the Zakynthos island with roads, traffic, races, the home garage and tune shop |
+| `arrival.world` | Arrival, a 34.73-second airport and AI race film on a staged subset of Zakynthos. Sequencer Play starts simulation at the playhead. World Play starts the film after three seconds. Include `sequencer_arrival.xml` and `arrival_resources/` from `binaries/project/` in the asset package. |
 | `empty_example.world` | The smallest complete world, a character camera, a sun and a floor; the template for new worlds |
 | `sponza_example.world` | The Sponza atrium, a rendering reference |
 | `lighting_example.world` | ReSTIR path-traced exhibits on penumbra, Cornell-box colour bleed and metal roughness. E switches the shadow source size |

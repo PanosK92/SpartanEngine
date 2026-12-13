@@ -141,9 +141,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     else if (surface.is_hair())
     {
-        // Strictly energy-conserving hair IBL: deep fiber trapping absorbs most indirect sky light
-        // so hair matches shadowed environments instead of floating brighter than skin and clothing
-        specular_ibl *= 0.03f * ibl_visibility;
+        specular_ibl *= hair_environment_weight(surface.normal, view_dir, surface.hair_tangent_packed, surface.occlusion) * ibl_visibility;
         diffuse_ibl  *= lerp(0.24f, 0.52f, ibl_visibility);
     }
     else if (!surface.is_transparent() && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f)

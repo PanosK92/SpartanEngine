@@ -115,6 +115,21 @@ namespace spartan
     bool CarPhysics::IsVehicleSimulationActive() const
     { return VehicleState().vehicle_simulation_active; }
 
+    bool CarPhysics::IsParked() const
+    {
+        const auto* owner = GetCar();
+        const auto* simulation = GetVehicleSimulation();
+        return owner && !owner->IsOccupied() && !owner->IsExternallyControlled() && !(simulation && simulation->dyno.mounted);
+    }
+
+    bool CarPhysics::IsCombustionEngineRunning() const
+    {
+        // A parked car retains its idle RPM. Check ownership even before the first physics step.
+        const auto* simulation = GetVehicleSimulation();
+        return simulation && IsVehicleSimulationActive() && !IsParked() && simulation->get_engine_running()
+            && simulation->get_spec().engine_peak_torque > 0.0f;
+    }
+
     void CarPhysics::SetVehicleBrakeReverseEnabled(bool enabled)
     { VehicleState().vehicle_brake_reverse_enabled = enabled; }
 
@@ -538,8 +553,7 @@ namespace spartan
 
         // Derive parking from ownership every physics step, including spawn,
         // reset and driver exit. Traffic and external controllers own their inputs.
-        VehicleState().vehicle_simulation->set_parked(VehicleState().car && !VehicleState().car->IsOccupied()
-            && !VehicleState().car->IsExternallyControlled() && !VehicleState().vehicle_simulation->dyno.mounted);
+        VehicleState().vehicle_simulation->set_parked(IsParked());
 
         // explicit spring, damper and tire forces held over several physx steps go unstable,
         // so a reduced rate only applies to the kinematic cheap mode
@@ -2395,24 +2409,8 @@ namespace spartan
             const Vector3 axle = upright_rotation * Vector3::Right;
             const Vector3 angular = axle * from_px_vec3(corner.wheel_body->getAngularVelocity()).Dot(axle);
             const Vector3 angular_render = TransformVehicleRotationToRender(Quaternion::Identity) * angular;
-            // All mesh parts use the same wheel-space pivot. Compute it once,
-            // and reuse traversal storage rather than allocating for every wheel.
-            const Vector3 pivot_local = wheel_entity->GetMatrix().Inverted() *
-                (wheel_position + wheel_rotation * VehicleState().wheel_mesh_center_offsets[i]);
-            thread_local vector<Entity*> spinning_parts;
-            spinning_parts.clear();
-            spinning_parts.push_back(wheel_entity);
-            wheel_entity->GetDescendants(&spinning_parts);
+            SetWheelMotionBlur(i, angular_render);
             Entity* caliper = VehicleState().wheel_calipers[i];
-            for (Entity* part : spinning_parts)
-            {
-                // the caliper is parented to the wheel but follows the upright, it must not be blurred as spinning
-                if (caliper && (part == caliper || part->IsDescendantOf(caliper)))
-                    continue;
-                if (Render* render = part->GetComponent<Render>())
-                    render->SetMotionBlurAngularVelocity(angular_render, pivot_local, wheel_entity->GetObjectId());
-            }
-
             pending_tires.push_back({GetEntity()->GetObjectId(), wheel_entity->GetObjectId(), i});
 
             // The caliper shares the axle origin and scale, but follows the upright,
@@ -2501,6 +2499,57 @@ namespace spartan
             for (auto& upload : batch.uploads) upload();
         }
         SP_PROFILE_CPU_END();
+    }
+
+    static void update_tire_bounds(const TireVisualState::Part& part, Entity* entity, Render* render)
+    {
+        // The override also selects the deformable meshlet path. Rest-pose
+        // cone tests are not conservative for the flattened contact patch.
+        const BoundingBox local = part.source->GetSubMesh(part.submesh).root.aabb;
+        const BoundingBox world = local * entity->GetMatrix();
+        const BoundingBox bounds(world.GetMin() - Vector3(0.06f), world.GetMax() + Vector3(0.06f));
+        if (!render->HasBoundingBoxOverride() || !(render->GetBoundingBox() == bounds))
+            render->SetBoundingBoxOverride(bounds);
+    }
+
+    void CarPhysics::SetWheelMotionBlur(int i, const Vector3& angular_velocity)
+    {
+        Entity* wheel_entity = VehicleState().wheel_entities[i];
+        if (!wheel_entity) return;
+        // All mesh parts use the same wheel-space pivot. Compute it once,
+        // and reuse traversal storage rather than allocating for every wheel.
+        const Vector3 pivot_local = wheel_entity->GetMatrix().Inverted() *
+            (wheel_entity->GetPosition() + wheel_entity->GetRotation() * VehicleState().wheel_mesh_center_offsets[i]);
+        thread_local vector<Entity*> spinning_parts;
+        spinning_parts.clear();
+        spinning_parts.push_back(wheel_entity);
+        wheel_entity->GetDescendants(&spinning_parts);
+        Entity* caliper = VehicleState().wheel_calipers[i];
+        for (Entity* part : spinning_parts)
+        {
+            // the caliper is parented to the wheel but follows the upright, it must not be blurred as spinning
+            if (caliper && (part == caliper || part->IsDescendantOf(caliper)))
+                continue;
+            if (Render* render = part->GetComponent<Render>())
+                render->SetMotionBlurAngularVelocity(angular_velocity, pivot_local, wheel_entity->GetObjectId());
+        }
+    }
+
+    void CarPhysics::RefreshTireBounds()
+    {
+        // Sequencer can move the wheels after the deformation batch, even
+        // with physics paused. Rebase only the world-space overrides.
+        for (const auto& visual : VehicleState().tire_visuals)
+        {
+            if (!visual) continue;
+            for (const auto& part : visual->parts)
+            {
+                Entity* entity = World::GetEntityById(part.entity_id);
+                Render* render = entity ? entity->GetComponent<Render>() : nullptr;
+                if (render && render->GetMesh() == part.mesh.get())
+                    update_tire_bounds(part, entity, render);
+            }
+        }
     }
 
     void CarPhysics::UpdateTireDeformation(int wheel_index, bool grounded, TireDeformationBatch* batch)
@@ -2677,12 +2726,7 @@ namespace spartan
             Entity* entity = World::GetEntityById(part.entity_id);
             Render* render = entity ? entity->GetComponent<Render>() : nullptr;
             if (!render || render->GetMesh() != part.mesh.get()) continue;
-            // A conservative world bound also selects the renderer's deformable
-            // meshlet path: rest-pose cone/bounds tests cannot reject this tire.
-            const BoundingBox local = part.source->GetSubMesh(part.submesh).root.aabb;
-            const BoundingBox world = local * entity->GetMatrix();
-            const BoundingBox bounds(world.GetMin() - Vector3(0.06f), world.GetMax() + Vector3(0.06f));
-            if (!render->HasBoundingBoxOverride() || !(render->GetBoundingBox() == bounds)) render->SetBoundingBoxOverride(bounds);
+            update_tire_bounds(part, entity, render);
             if (upload)
             {
                 auto& vertices = part.mesh->GetVertices();

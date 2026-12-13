@@ -59,6 +59,7 @@ namespace spartan
 
         static void PrepareAtlas(Entity* root);
         static void Tick(Entity* root, const Conditions& conditions, float delta_time);
+        static void Dry(); // evaporate the water without replacing the atlas shared with the paint
         static void Clear();
         static bool IsActive();
 

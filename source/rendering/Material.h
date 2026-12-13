@@ -129,6 +129,8 @@ namespace spartan
     
         ThinWalled,                  // transmission through a pane that does not enclose a medium
 
+        IsGuardrail,                // galvanized roadside hardware
+
         // sentinel
         Max                         // total number of properties
     };

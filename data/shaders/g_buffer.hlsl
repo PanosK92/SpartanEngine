@@ -1498,6 +1498,9 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     }
 
     // albedo sampling
+    // Corneal clearcoat over a scattering eye substrate.
+    const bool is_eye_mat = material_is_eye(material);
+    float3 iris_radial = 0.0f;
     float4 albedo_sample = 1.0f;
     if (is_impostor)
     {
@@ -1510,7 +1513,46 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     }
     else if (!terrain_shaded && surface.has_texture_albedo())
     {
-        albedo_sample = sample_texture(vertex, material_texture_index_albedo);
+        gbuffer_vertex color_vertex = vertex;
+        if (is_eye_mat)
+        {
+            // The eye atlas spans ~37 mm across the cornea. Its painted
+            // limbus at UV radius 0.19 maps onto the 6.2 mm iris aperture.
+            float2 offset = vertex.uv_misc.xy - 0.5f;
+            float radius = length(offset);
+            float2 radial = offset / max(radius, 1e-5f);
+            float3 n = normalize(vertex.normal);
+            float3 ray = refract(camera_to_pixel / max(distance, 1e-4f), n, 1.0f / 1.336f);
+            float3 local_ray = mul(make_tangent_to_world_matrix(n, vertex.tangent), ray);
+#ifdef VISIBILITY_RESOLVE
+            float2 eye_dx = vis_duv_dx;
+            float2 eye_dy = vis_duv_dy;
+#else
+            float2 eye_dx = ddx(vertex.uv_misc.xy);
+            float2 eye_dy = ddy(vertex.uv_misc.xy);
+#endif
+            float handedness = uv_handedness(n, vertex.tangent, dpdx_world, dpdy_world, eye_dx, eye_dy);
+            local_ray.y *= handedness;
+
+            // Rotate from the curved tangent frame into the iris plane.
+            // The chamber tapers to zero at the limbus, keeping the rim
+            // continuous with the sclera even at an oblique viewing angle.
+            float r = saturate(radius / 0.168f);
+            float tilt = r * 0.64f;
+            float axial = sqrt(1.0f - tilt * tilt);
+            float along = dot(local_ray.xy, radial);
+            float2 lateral = local_ray.xy + radial * ((axial - 1.0f) * along + tilt * local_ray.z);
+            float depth = 0.069f * (1.0f - r * r);
+            float2 hit = offset + lateral * depth / max(0.48f, tilt * along - axial * local_ray.z);
+            float scale = lerp(1.13f, 1.0f, smoothstep(0.17f, 0.34f, radius));
+            color_vertex.uv_misc.xy = 0.5f + hit * scale;
+            float iris_radius = length(hit) * scale;
+            if (iris_radius > 0.06f && iris_radius < 0.185f)
+            {
+                iris_radial = mul(float3(hit.x, hit.y * handedness, 0.0f), make_tangent_to_world_matrix(n, vertex.tangent));
+            }
+        }
+        albedo_sample = sample_texture(color_vertex, material_texture_index_albedo);
 #ifndef INDIRECT_DRAW
         // non-indirect opaque draws (including skinned hair and gpu-scattered foliage) own their depth write with no prepass
         if (pass_is_opaque() && material.is_alpha_tested())
@@ -1530,44 +1572,13 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         }
         albedo *= albedo_sample;
 
-        // UE5 EyeBxDF corneal refraction parallax + dark limbal ring + luminous warm ivory sclera:
-        // Refracts the view ray through the convex aqueous cornea (IOR 1.336) onto the recessed iris plane for true 3D liquid lens depth.
-        const bool is_eye_mat = !surface.is_hair() && material.clearcoat >= 0.95f && material.clearcoat_roughness <= 0.03f && material.subsurface_scattering > 0.20f;
         if (is_eye_mat)
         {
-            const float base_luma   = dot(albedo.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-            const float iris_region = 1.0f - smoothstep(0.26f, 0.50f, base_luma);
-            if (iris_region > 0.01f)
-            {
-                const float3 eye_n   = normalize(vertex.normal);
-                const float3 view_ws = -camera_to_pixel / max(distance, 1e-4f);
-                const float3 refr_ws = refract(-view_ws, eye_n, 1.0f / 1.336f);
-                const float3x3 w2t   = make_world_to_tangent_matrix(eye_n, vertex.tangent);
-                float3 refr_t        = mul(refr_ws, w2t);
-#ifdef VISIBILITY_RESOLVE
-                float2 eye_dx = vis_duv_dx;
-                float2 eye_dy = vis_duv_dy;
-#else
-                float2 eye_dx = ddx(vertex.uv_misc.xy);
-                float2 eye_dy = ddy(vertex.uv_misc.xy);
-#endif
-                refr_t.y            *= uv_handedness(eye_n, vertex.tangent, dpdx_world, dpdy_world, eye_dx, eye_dy);
-                const float2 uv_off  = (refr_t.xy / max(abs(refr_t.z), 0.35f)) * (0.022f * iris_region);
-                gbuffer_vertex eye_v = vertex;
-                eye_v.uv_misc.xy    += uv_off;
-                float3 refr_sample   = sample_texture(eye_v, material_texture_index_albedo).rgb;
-                if (material.is_albedo_srgb())
-                {
-                    refr_sample = srgb_to_linear(refr_sample);
-                }
-                const float3 refr_col = material.color.rgb * refr_sample;
-                albedo.rgb            = lerp(albedo.rgb, refr_col, iris_region * 0.85f);
-            }
-
-            // Subtle limbal ring framing without over-brightening the authored sclera albedo
-            const float new_luma = dot(albedo.rgb, float3(0.2126f, 0.7152f, 0.0722f));
-            const float limbus   = smoothstep(0.14f, 0.25f, new_luma) * (1.0f - smoothstep(0.27f, 0.42f, new_luma));
-            albedo.rgb          *= lerp(1.0f, 0.84f, limbus);
+            float radius = length(color_vertex.uv_misc.xy - 0.5f);
+            float fibers = smoothstep(0.060f, 0.079f, radius) * (1.0f - smoothstep(0.155f, 0.185f, radius));
+            // Preserve the dark pupil and the authored limbal ring.
+            float contrast = clamp(1.0f + (luminance(albedo.rgb) - 0.065f) * 4.0f, 0.80f, 1.35f);
+            albedo.rgb *= lerp(1.0f, 1.40f * contrast, fibers);
         }
     }
 
@@ -1657,10 +1668,52 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 #endif
         }
     
+        // Optional skin layers in the three secondary BC5 slots. These
+        // tangent-space normals are DirectX encoded, independent of the base map.
+        if (material.subsurface_scattering > 0.0f && material.clearcoat <= 0.05f &&
+            get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 1) != 0u &&
+            get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u &&
+            get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 3) != 0u)
+        {
+#ifdef VISIBILITY_RESOLVE
+            float2 pore_dx = vis_duv_dx;
+            float2 pore_dy = vis_duv_dy;
+#else
+            float2 pore_dx = ddx(vertex.uv_misc.xy);
+            float2 pore_dy = ddy(vertex.uv_misc.xy);
+#endif
+            float2 skin_uv = vertex.uv_misc.xy;
+            // A groom can supply an optional base pigment layer beneath its
+            // roots. Keep the original surface detail and animated skin normals.
+            if (get_material_texture_index(pass_get_material_index(), material_texture_index_albedo + 1) != 0u)
+            {
+                float4 pigment = sample_texture(vertex, material_texture_index_albedo + 1);
+                if (material.is_albedo_srgb())
+                    pigment.rgb = srgb_to_linear(pigment.rgb);
+                albedo.rgb = lerp(albedo.rgb, pigment.rgb * material.color.rgb, pigment.a);
+            }
+            float coverage = sample_texture(vertex, material_texture_index_normal + 3).r;
+            float2 detail = GET_TEXTURE(material_texture_index_normal + 1).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                skin_uv * 28.0f, pore_dx * 28.0f, pore_dy * 28.0f).xy * 2.0f - 1.0f;
+            float2 pores = GET_TEXTURE(material_texture_index_normal + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                skin_uv * 22.0f, pore_dx * 22.0f, pore_dy * 22.0f).xy * 2.0f - 1.0f;
+            float2 slope = detail * 0.24f + pores * (0.22f + 0.20f * smoothstep(0.80f, 1.0f, coverage));
+            slope.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, pore_dx, pore_dy);
+            tangent_normal.xy += slope * coverage;
+        }
         // reconstruct z for bc5 two-channel normal maps
         tangent_normal.z = fast_sqrt(max(0.0f, 1.0f - dot(tangent_normal.xy, tangent_normal.xy)));
 
         float normal_intensity     = saturate(max(0.01f, material.normal)) * distance_fade;
+        // The eye normal map contains the recessed iris. Preserve its relief
+        // in the color response, keeping the outer corneal reflection smooth.
+        if (is_eye_mat)
+        {
+            float iris = 1.0f - smoothstep(0.12f, 0.32f, luminance(albedo.rgb));
+            float relief = 1.0f - saturate(length(tangent_normal.xy) * normal_intensity);
+            albedo.rgb *= lerp(1.0f, 0.82f + 0.24f * relief, iris);
+            normal_intensity *= lerp(0.35f, 0.06f, iris);
+        }
         tangent_normal.xy         *= normal_intensity;
         float3x3 tangent_to_world  = make_tangent_to_world_matrix(vertex.normal, vertex.tangent);
         normal                     = normalize(mul(tangent_normal, tangent_to_world).xyz);
@@ -1762,6 +1815,9 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
     // aaa road surface: contact-refinement parallax occlusion mapping, 4k scanned micro-aggregate,
     // world-space thermal/fatigue cracks, tar-snake sealants, repair patches, divots & chipped paint
+    if ((material.flags & (1u << 27)) != 0 && !is_impostor)
+        road_weather_zinc(position_world, vertex.normal, max(length(dpdx_world), length(dpdy_world)), albedo.rgb, roughness, metalness);
+
     if (is_road_material && !terrain_shaded && !is_impostor)
     {
         float3 road_geom_n     = normalize(vertex.normal);
@@ -1797,8 +1853,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             dpdx_world.xz,
             dpdy_world.xz,
             road_geom_n,
-            road_view_dir,
-            road_light_dir,
+            vertex.uv_misc.x,
+            vertex.tangent.xz,
             distance,
             road_footprint,
             road_hit_height,
@@ -2136,6 +2192,19 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float3 dndv = ddy(normal);
 #endif
 
+        // Ribbon normals span a cylinder across less than a pixel. The hair BRDF
+        // already integrates that cross-section. Only changes along the fiber
+        // should broaden its longitudinal highlight.
+        if (surface.is_hair() && material.anisotropic > 0.5f)
+        {
+#ifdef VISIBILITY_RESOLVE
+            // Analytic normal derivatives here do not describe fiber curvature.
+            dndu = dndv = 0.0f;
+#else
+            dndu = ddx(strand_tangent_world);
+            dndv = ddy(strand_tangent_world);
+#endif
+        }
         float variance  = SPECULAR_AA_SIGMA2 * (dot(dndu, dndu) + dot(dndv, dndv));
         float kernel    = min(2.0f * variance, SPECULAR_AA_KAPPA);
         // FFT water already transfers unresolved slope variance to roughness.
@@ -2154,8 +2223,13 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         if (material.anisotropic > 0.5f)
         {
             const float strand_v = saturate(vertex.uv_misc.y);
-            occlusion           *= lerp(0.66f, 1.0f, smoothstep(0.0f, 0.45f, strand_v));
-            hair_tangent_code    = gbuffer_pack_hair_tangent(normal, strand_tangent_world);
+            // The strand atlas carries the local optical depth before tinting.
+            // Attenuate the sheen of buried fibers too, otherwise broad light
+            // sources wash out the separation between neighboring locks.
+            float exposure = smoothstep(0.06f, 0.70f, albedo_sample.r);
+            occlusion *= lerp(0.58f, 1.0f, exposure) * lerp(0.66f, 1.0f, smoothstep(0.0f, 0.45f, strand_v));
+            roughness = max(0.30f, roughness * lerp(1.10f, 0.78f, exposure));
+            hair_tangent_code    = gbuffer_pack_tangent(normal, strand_tangent_world);
         }
     }
 
@@ -2164,6 +2238,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     g_buffer.albedo   = albedo;
     uint  material_index = pass_get_material_index();
     float paint          = surface.is_foliage() ? saturate(foliage_sun_shadow) : (hair_tangent_code > 0.0f ? hair_tangent_code : (material_has_flakes(material) ? gbuffer_pack_paint(flake_code, decal_coverage) : decal_coverage));
+    if (is_eye_mat)
+        paint = gbuffer_pack_tangent(normal, iris_radial);
     g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, 0u));
     g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
     // previous surface depth lets temporal reconstruction validate object motion along the view axis.

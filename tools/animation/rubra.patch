@@ -1,0 +1,22 @@
+--- a/binaries/project/game_resources/cars/rubra/rubra.lua
++++ b/binaries/project/game_resources/cars/rubra/rubra.lua
+@@ -83,7 +83,7 @@
+     door = { position = Vector3(1.30, 0.0, 0.18), look = Vector3(-0.80, -0.45, -0.25), up = Vector3(0.0, 1.0, 0.0) },
+     -- head down and in under the roof, leaning towards the cabin
+-    duck = { position = Vector3(0.98, 0.80, 0.24), look = Vector3(-0.55, -0.75, -0.35), up = Vector3(-0.30, 1.0, 0.0) },
++    duck = { position = Vector3(1.04, 0.72, 0.04), look = Vector3(-0.55, -0.75, -0.35), up = Vector3(-0.30, 1.0, 0.0) },
+     -- backside over the sill, the head clears the roof rail and turns to the windscreen
+-    sill = { position = Vector3(0.66, 0.50, 0.32), look = Vector3(-0.35, -0.30, -0.90), up = Vector3(-0.15, 1.0, 0.0) },
++    sill = { position = Vector3(0.66, 0.48, -0.04), look = Vector3(-0.35, -0.30, -0.90), up = Vector3(-0.15, 1.0, 0.0) },
+     -- settled in the seat, looking down the road
+     seat = { position = Vector3(0.36, 0.555, -0.135), look = Vector3(0.0, 0.0, -1.0), up = Vector3(0.0, 1.0, 0.0) },
+@@ -594,4 +594,9 @@
+     local start_position = camera:GetPosition()
+     local start_rotation = camera:GetRotation()
++    -- The approach is a straight walk to the driver door. Never cross the cabin.
++    if to_local(self, start_position).x < 0.0 then
++        say(self, "walk around to the driver's door")
++        return
++    end
+
+     -- how tall the player stands, the way out puts them back on their feet at that height

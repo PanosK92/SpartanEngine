@@ -4043,6 +4043,7 @@ namespace spartan
         cache_hash.Add(sizeof(RHI_Vertex_PosTexNorTan));
         if (layered_finish)
         {
+            cache_hash.Add(uint32_t(3)); // smooth junction shading, atlas inset and tapered gravel shelf
             cache_hash.Add(road_surface::asphalt_width);
             cache_hash.Add(road_surface::asphalt_length);
             cache_hash.Add(road_surface::paint_width_metres);
@@ -4282,6 +4283,22 @@ namespace spartan
         vector<Vector2> previous_profile;
         vector<float> previous_u;
 
+        // Fade the shelf into the junction skirt over metres, independent of
+        // how densely the curve was sampled on each side of a junction.
+        const bool gravel_shelf = layered_finish && embankment;
+        vector<float> border_distance;
+        if (gravel_shelf)
+        {
+            border_distance.resize(frames.size());
+            for (uint32_t i = 1; i <= total_samples; ++i)
+                if (i-1 >= m_junction_segments.size() || !m_junction_segments[i-1])
+                    border_distance[i] = border_distance[i-1] + (frames[i].distance - frames[i-1].distance);
+            border_distance.back() = 0.0f;
+            for (uint32_t i = total_samples; i > 0; --i)
+                border_distance[i-1] = i-1 < m_junction_segments.size() && m_junction_segments[i-1] ? 0.0f :
+                    min(border_distance[i-1], border_distance[i] + (frames[i].distance - frames[i-1].distance));
+        }
+
         for (uint32_t i = 0; i < frames.size(); i++)
         {
             const SplineFrame& frame = frames[i];
@@ -4299,14 +4316,6 @@ namespace spartan
             }
             uint32_t cur_profile_count = static_cast<uint32_t>(cur_profile.size());
 
-            if (layered_finish && embankment)
-            {
-                // A low, irregular gravel verge, not an asphalt-coated cliff.
-                const float verge=.85f+.08f*sinf(frame.distance*.047f)+.035f*sinf(frame.distance*.119f);
-                cur_profile.front().x-=verge;
-                cur_profile.back().x+=verge;
-            }
-
             if (m_profile == SplineProfile::Road && m_sidewalk_enabled)
             {
                 const uint32_t first = embankment ? 1u : 0u;
@@ -4320,6 +4329,28 @@ namespace spartan
                     cur_profile.front().x += m_sidewalk_width - width;
                     cur_profile.back().x -= m_sidewalk_width - width;
                 }
+            }
+
+            if (gravel_shelf)
+            {
+                // Carry gravel under the posts at 0.8 m before dropping to the
+                // bank. At a trimmed end split the original skirt on its line
+                // so the adjoining junction border still shares both endpoints.
+                const float t = clamp(border_distance[i] / 8.0f, 0.0f, 1.0f);
+                const float blend = t * t * (3.0f - 2.0f * t);
+                const float variation = .08f * sinf(frame.distance * .047f) + .035f * sinf(frame.distance * .119f);
+                const float verge = .85f + .5f * blend + variation;
+                auto shelf = [&](Vector2& toe, const Vector2& edge, float side)
+                {
+                    toe.x += side * verge;
+                    const Vector2 gravel(edge.x + side * verge, -min(.04f * verge, -toe.y * .5f));
+                    return (edge + toe) * (.5f * (1.0f - blend)) + gravel * blend;
+                };
+                const Vector2 left = shelf(cur_profile.front(), cur_profile[1], -1.0f);
+                const Vector2 right = shelf(cur_profile.back(), cur_profile[cur_profile_count-2], 1.0f);
+                cur_profile.insert(cur_profile.begin()+1, left);
+                cur_profile.insert(cur_profile.end()-1, right);
+                cur_profile_count += 2;
             }
 
             vector<float> u = spline_geometry::profile_u(cur_profile, m_profile == SplineProfile::Road, close_profile, current_width);
@@ -4347,11 +4378,11 @@ namespace spartan
             for (uint32_t j = 0; j < edge_count; j++)
             {
                 const uint32_t next = (j + 1) % cur_profile_count;
-                const uint32_t first = embankment ? 1u : 0u;
+                const uint32_t first = gravel_shelf ? 2u : (embankment ? 1u : 0u);
                 const bool sidewalk = m_profile == SplineProfile::Road && m_sidewalk_enabled &&
                     j >= first && j < first + 5 && j != first + 2;
                 if (sidewalk && GetSidewalkWidthAt(frames[i - 1].t) == 0.0f && GetSidewalkWidthAt(frame.t) == 0.0f) continue;
-                const bool shoulder=layered_finish && embankment && (j==0 || next==cur_profile_count-1);
+                const bool shoulder = gravel_shelf && (j < first || next >= cur_profile_count - first);
                 auto& target_vertices = sidewalk ? geometry.sidewalk_vertices : shoulder ? geometry.shoulder_vertices : geometry.vertices;
                 auto& target_indices = sidewalk ? geometry.sidewalk_indices : shoulder ? geometry.shoulder_indices : geometry.indices;
                 const uint32_t base = static_cast<uint32_t>(target_vertices.size());
@@ -4460,7 +4491,22 @@ namespace spartan
                 }
                 return result;
             };
-            for (size_t i = 0; i < patch.boundary.size(); i++)
+            // Share shading normals across the fan, including vertices cut by
+            // atlas strips. Keep the original collision triangles and grades.
+            const size_t count = patch.boundary.size();
+            vector<Vector3> rim(count, Vector3::Zero);
+            Vector3 hub = Vector3::Zero;
+            for (size_t i = 0; i < count; ++i)
+            {
+                const size_t next = (i + 1) % count;
+                const Vector3 area = (patch.boundary[next] - patch.center).Cross(patch.boundary[i] - patch.center);
+                hub += area;
+                rim[i] += area;
+                rim[next] += area;
+            }
+            hub.Normalize();
+            for (Vector3& n : rim) n.Normalize();
+            for (size_t i = 0; i < count; i++)
             {
                 const Vector3 a = patch.boundary[i];
                 const Vector3 b = patch.boundary[(i + 1) % patch.boundary.size()];
@@ -4481,11 +4527,25 @@ namespace spartan
                     {
                         float u = clamp((p.x - x) / strip_width, 0.0f, 1.0f);
                         if (mirror) u = 1.0f - u;
+                        Vector3 shading = normal;
+                        if (layered_finish)
+                        {
+                            // Avoid filtering across the edge of the unmarked panel.
+                            u = .01f + .98f * u;
+                            const Vector3 da = a - patch.center, db = b - patch.center, dp = p - patch.center;
+                            const float area = db.Cross(da).Dot(normal);
+                            if (area > 1e-6f)
+                            {
+                                const float wa = db.Cross(dp).Dot(normal) / area;
+                                const float wb = dp.Cross(da).Dot(normal) / area;
+                                shading = (hub * (1-wa-wb) + rim[i] * wa + rim[(i+1)%count] * wb).Normalized();
+                            }
+                        }
                         const Vector2 uv = layered_finish ? Vector2(u * strip_width / road_surface::asphalt_width,
                             (p.z - patch.center.z) / road_surface::asphalt_length) :
                             Vector2(0.15f + u * 0.24f, (p.z - patch.center.z) / width * m_uv_tiling_v);
                         geometry.vertices.emplace_back(p, uv,
-                            normal, mirror ? -Vector3::Right : Vector3::Right);
+                            shading, mirror ? -Vector3::Right : Vector3::Right);
                     }
                     for (uint32_t k = 1; k + 1 < polygon.size(); k++)
                         geometry.indices.insert(geometry.indices.end(), {base, base + k, base + k + 1});

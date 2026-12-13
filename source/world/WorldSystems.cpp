@@ -100,6 +100,18 @@ namespace spartan::world_systems
     const Config& GetConfig() { return config; }
     Config& GetMutableConfig() { return config; }
 
+    bool GetPlayerEyes(math::Vector3& eyes, math::Vector3& forward)
+    {
+        using namespace player_body::detail;
+        if (!state.started || !state.root || !state.animator || !World::EntityExists(state.root) || !state.root->GetActive())
+            return false;
+        const math::Vector3 head = state.animator->GetJointPosition("head");
+        if (head == math::Vector3::Zero) return false;
+        eyes = state.root->GetPosition() + state.root->GetRotation() * (head + math::Vector3(0, eye_up, -eye_forward));
+        forward = -state.root->GetForward();
+        return true;
+    }
+
     void Initialize()
     {
         road_surface::enabled = layered_road_surface::Enabled;
