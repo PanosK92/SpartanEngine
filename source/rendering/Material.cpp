@@ -116,6 +116,7 @@ namespace spartan
                 case MaterialProperty::RoadHalfWidth:               return "road_half_width";
                 case MaterialProperty::WindAnimation:              return "wind_animation";
                 case MaterialProperty::ColorVariationFromInstance: return "color_variation_from_instance";
+                case MaterialProperty::IsRiver:                    return "is_river";
                 case MaterialProperty::IsWater:                    return "vertex_animate_water";
                 case MaterialProperty::MotionBlurRadial:           return "motion_blur_radial";
                 case MaterialProperty::IsSkidMark:                 return "is_skid_mark";

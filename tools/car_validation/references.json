@@ -1,0 +1,90 @@
+{
+  "rubra": {
+    "vehicle": "1985 Ferrari Testarossa",
+    "source": "https://www.caranddriver.com/reviews/a15142218/1985-ferrari-testarossa-archived-road-test-review/",
+    "zero_to_60mph_s": 5,
+    "brake_70mph_ft": 210,
+    "skidpad_300ft_g": 0.87,
+    "notes": "Proxy only. US test car with Michelin TRX and 3766 lb curb mass. Rubra uses European dry mass and 16-inch tires."
+  },
+  "mini_cooper_s_r53": {
+    "vehicle": "2002 MINI Cooper S",
+    "source": "https://www.caranddriver.com/reviews/a60802509/2002-mini-cooper-s-archive-test/",
+    "zero_to_60mph_s": 7,
+    "brake_70mph_ft": 169,
+    "skidpad_300ft_g": 0.85,
+    "notes": "US Cooper S with 205/45R17 run-flats and 2767 lb curb mass. The preset uses 195 mm tires."
+  },
+  "mazda_mx5_nd_2_0": {
+    "vehicle": "2019 Mazda MX-5 Club manual",
+    "source": "https://www.caranddriver.com/reviews/a22678665/2019-mazda-mx-5-miata-engine-more-power/",
+    "zero_to_60mph_s": 5.7,
+    "brake_70mph_ft": 170,
+    "skidpad_300ft_g": 0.9,
+    "notes": "US Club roadster on 205/45R17 Potenza S001. Preset represents the European 184 PS version."
+  },
+  "porsche_911_gt3": {
+    "vehicle": "2022 Porsche 911 GT3 PDK",
+    "source": "https://www.caranddriver.com/reviews/a36164987/2022-porsche-911-gt3-drive/",
+    "zero_to_60mph_s": 2.7,
+    "brake_70mph_ft": 133,
+    "skidpad_300ft_g": 1.11,
+    "notes": "Michelin Cup 2 R. Acceleration omits 0.2 s rollout. EU preset has standard brakes."
+  },
+  "nissan_gt_r_r35": {
+    "vehicle": "2018 Nissan GT-R Track Edition",
+    "source": "https://www.caranddriver.com/reviews/a23405694/2018-nissan-gt-r-by-the-numbers/",
+    "zero_to_60mph_s": 2.9,
+    "brake_70mph_ft": 148,
+    "skidpad_300ft_g": 1.04,
+    "notes": "Proxy for the 2017 EU preset. Track Edition suspension and launch control."
+  },
+  "ferrari_laferrari": {
+    "vehicle": "2014 Ferrari LaFerrari",
+    "source": "https://www.caranddriver.com/reviews/a15107243/ferrari-laferrari-hypercar-tested-review/",
+    "zero_to_60mph_s": 2.5,
+    "brake_70mph_ft": 136,
+    "skidpad_300ft_g": null,
+    "notes": "No skidpad measurement reported. Hybrid charge and launch procedure affect acceleration."
+  },
+  "bugatti_veyron_16_4": {
+    "vehicle": "2008 Bugatti Veyron 16.4",
+    "source": "https://www.caranddriver.com/reviews/a15152105/bugatti-veyron-164-road-test/",
+    "zero_to_60mph_s": 2.5,
+    "brake_70mph_ft": 158,
+    "skidpad_300ft_g": 1,
+    "notes": "Michelin Pilot Sport PS2 PAX tires. Test curb mass 4486 lb."
+  },
+  "ferrari_f40": {
+    "vehicle": "1991 Ferrari F40",
+    "source": "https://www.caranddriver.com/reviews/a32983963/tested-1991-ferrari-f40/",
+    "zero_to_60mph_s": 4.2,
+    "brake_70mph_ft": 218,
+    "skidpad_300ft_g": 1.01,
+    "notes": "US car with Pirelli P Zero tires. Driver brake modulation is unknown."
+  },
+  "porsche_718_cayman_gt4": {
+    "vehicle": "2020 Porsche 718 Cayman GT4",
+    "source": "https://www.caranddriver.com/reviews/a32417763/2020-porsche-718-cayman-gt4-by-the-numbers/",
+    "zero_to_60mph_s": 3.7,
+    "brake_70mph_ft": 148,
+    "skidpad_300ft_g": 1.1,
+    "notes": "US test on Michelin Pilot Sport Cup 2 tires. EU preset is the 2019 manual."
+  },
+  "lamborghini_huracan_lp610_4": {
+    "vehicle": "2015 Lamborghini Huracán LP610-4",
+    "source": "https://www.caranddriver.com/reviews/a15108747/2015-lamborghini-huracan-lp610-4-tested-review/",
+    "zero_to_60mph_s": 2.5,
+    "brake_70mph_ft": 144,
+    "skidpad_300ft_g": 1.01,
+    "notes": "US test car at 3423 lb. EU preset represents the 2014 coupe."
+  },
+  "toyota_gr_supra_3_0": {
+    "vehicle": "2020 Toyota GR Supra 3.0",
+    "source": "https://www.caranddriver.com/reviews/a27440454/2020-toyota-supra-by-the-numbers/",
+    "zero_to_60mph_s": 3.8,
+    "brake_70mph_ft": 148,
+    "skidpad_300ft_g": 1.07,
+    "notes": "US test car on Michelin Pilot Super Sport tires. EU preset has the eight-speed automatic."
+  }
+}

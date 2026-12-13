@@ -74,6 +74,7 @@ struct Surface
     bool color_variation_from_instance() { return flags & uint(1U << 10); }
     bool is_grass_blade()                { return flags & uint(1U << 11); }
     bool is_flower()                     { return flags & uint(1U << 12); }
+    bool is_river()                      { return flags & uint(1U << 28); }
     bool is_water()                      { return flags & uint(1U << 13); }
     bool is_tessellated()                { return flags & uint(1U << 14); }
     bool is_motion_blur_radial()         { return flags & uint(1U << 19); }

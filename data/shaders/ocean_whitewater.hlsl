@@ -118,6 +118,13 @@ void ocean_whitewater(Surface surface, out float foam, out float foam_churn)
     foam = 0.0f;
     foam_churn = 0.0f;
 
+    if (surface.is_river())
+    {
+        foam = surface.albedo.r;
+        foam_churn = foam;
+        return;
+    }
+
     if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
     {
         // recover the undisplaced fft grid so foam sits on the crest that produced it

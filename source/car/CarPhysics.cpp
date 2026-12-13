@@ -592,6 +592,7 @@ namespace spartan
             for (int i = 0; i < 4; ++i)
             {
                 auto& wheel = VehicleState().vehicle_simulation->get_wheel_state(i);
+                wheel.thermal = {};
                 wheel.thermal.core = environment.air_temperature;
                 for (float& zone : wheel.thermal.surface) zone = environment.air_temperature;
                 wheel.brake_temp = environment.air_temperature;

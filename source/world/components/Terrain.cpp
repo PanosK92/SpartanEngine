@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cctype>
 #include <fstream>
 #include <functional>
+#include <unordered_map>
 #include <unordered_set>
 #include "Terrain.h"
 #include "TerrainCommon.h"
@@ -2289,6 +2290,10 @@ namespace spartan
                 generated_cache::Save(erosion_path, erosion_key.value, m_erosion_maps.wear, m_erosion_maps.deposition);
             }
 
+            // Cut the exact water paths once on both cache hits and fresh builds.
+            // Sculpting, roads, physics and tile caches then see the same bed.
+            PrepareFlowRivers();
+
             // the cache above is pure procedural ground, hand sculpting goes on top of it and the seed
             // the pads paint from has to include it
             m_progress.SetStep("Applying sculpt layer");
@@ -2500,9 +2505,7 @@ namespace spartan
             FinalizeSurfaceCommit();
             if (m_props_commit_pending.load(memory_order_acquire))
             {
-                // Flow rivers spawned during FinalizeSurfaceCommit live in pending_additions
-                // until World::ProcessPendingAdditions runs. Return now so their splines tick
-                // first and CommitProps computes road exclusions and scatters vegetation once.
+                // Flush pending terrain children before committing props.
                 return;
             }
         }
@@ -5153,6 +5156,131 @@ namespace spartan
         );
     }
 
+    namespace
+    {
+        float river_radius(const TerrainFlowPath& path, size_t i)
+        {
+            if (i == 0) return 0.01f; // close the spring to a point
+            const float t = float(i) / float(path.points.size() - 1);
+            const float width = lerp(path.width_start, path.width_end, t);
+            const Vector3& p = path.points[i];
+            const float variation = 0.10f * sinf(p.x * 0.023f + p.z * 0.017f) + 0.07f * sinf(p.z * 0.041f - p.x * 0.027f);
+            return width * 0.5f * (1.0f + variation);
+        }
+
+        struct RiverSample
+        {
+            float distance;
+            float level;
+            float radius;
+        };
+
+        // Rasterise only the strip around each reach. Resolve overlaps before
+        // changing heights so adjacent segments don't repeatedly cut a bend.
+        unordered_map<uint32_t, RiverSample> river_samples(const vector<TerrainFlowPath>& paths,
+            const Vector3& lo, const Vector3& hi, uint32_t width, uint32_t height)
+        {
+            unordered_map<uint32_t, RiverSample> samples;
+            const float dx = (hi.x - lo.x) / (width - 1);
+            const float dz = (hi.z - lo.z) / (height - 1);
+            for (const auto& path : paths)
+            {
+                for (size_t i = 1; i < path.points.size(); ++i)
+                {
+                    const Vector3& a = path.points[i - 1];
+                    const Vector3& b = path.points[i];
+                    const float ra = river_radius(path, i - 1);
+                    const float rb = river_radius(path, i);
+                    const float reach = max(ra, rb) * 2.2f + max(dx, dz);
+                    const int x0 = max(0, int((min(a.x, b.x) - reach - lo.x) / dx));
+                    const int z0 = max(0, int((min(a.z, b.z) - reach - lo.z) / dz));
+                    const int x1 = min(int(width) - 1, int((max(a.x, b.x) + reach - lo.x) / dx));
+                    const int z1 = min(int(height) - 1, int((max(a.z, b.z) + reach - lo.z) / dz));
+                    const float vx = b.x - a.x;
+                    const float vz = b.z - a.z;
+                    const float inv = 1.0f / max(vx * vx + vz * vz, 0.001f);
+                    for (int z = z0; z <= z1; ++z)
+                    for (int x = x0; x <= x1; ++x)
+                    {
+                        const float px = lo.x + x * dx - a.x;
+                        const float pz = lo.z + z * dz - a.z;
+                        const float t = clamp((px * vx + pz * vz) * inv, 0.0f, 1.0f);
+                        const float u = px - vx * t;
+                        const float v = pz - vz * t;
+                        const float distance = sqrtf(u * u + v * v);
+                        const uint32_t index = z * width + x;
+                        auto it = samples.find(index);
+                        if (it == samples.end() || distance < it->second.distance)
+                            samples[index] = {distance, lerp(a.y, b.y, t), lerp(ra, rb, t)};
+                    }
+                }
+            }
+            return samples;
+        }
+    }
+
+    void Terrain::PrepareFlowRivers()
+    {
+        auto& paths = m_rivers;
+        paths.clear();
+        const float sea_level = ResolveSeaLevelLocal();
+        constexpr uint32_t max_paths = 16;
+        generated_cache::Hash recipe;
+        recipe.Add(uint32_t(2)); // flow tracing policy
+        recipe.Add(max_paths);
+        recipe.Add(m_dense_width);
+        recipe.Add(m_dense_height);
+        recipe.Add(sea_level);
+        recipe.Add(generated_cache::HashBytes(m_positions.data(), m_positions.size() * sizeof(Vector3)));
+        const auto bake = generated_cache::Path(World::GetResourceDirectory(), "river_paths", recipe.value);
+        struct River { uint32_t count; float width_start, width_end; };
+        vector<River> rivers;
+        vector<Vector3> points;
+        bool hit = generated_cache::Load(bake, recipe.value, rivers, points) && rivers.size() <= max_paths;
+        size_t offset = 0;
+        if (hit)
+        {
+            for (const River& river : rivers)
+            {
+                if (river.count < 3 || river.count > points.size() - offset)
+                {
+                    hit = false;
+                    break;
+                }
+                paths.push_back({{points.begin() + offset, points.begin() + offset + river.count}, river.width_start, river.width_end});
+                offset += river.count;
+            }
+            hit = hit && offset == points.size();
+        }
+        if (!hit)
+        {
+            TerrainSystem::TraceFlowPaths(paths, m_positions, m_dense_width, m_dense_height, sea_level, max_paths);
+            rivers.clear();
+            points.clear();
+            for (const TerrainFlowPath& path : paths)
+            {
+                rivers.push_back({static_cast<uint32_t>(path.points.size()), path.width_start, path.width_end});
+                points.insert(points.end(), path.points.begin(), path.points.end());
+            }
+            generated_cache::Save(bake, recipe.value, rivers, points);
+        }
+
+
+        const auto samples = river_samples(paths, m_positions.front(), m_positions.back(), m_dense_width, m_dense_height);
+        for (const auto& [index, sample] : samples)
+        {
+            const float r = sample.distance / sample.radius;
+            if (r >= 2.2f) continue;
+            const float depth = clamp(sample.radius * 0.12f, 1.0f, 2.8f);
+            const float bed = sample.level + depth * (min(r * r, 1.6f) - 1.0f);
+            const float t = saturate((r - 1.25f) / 0.95f);
+            float& y = m_positions[index].y;
+            // Leave the seabed open at the mouth.
+            y = lerp(sample.level <= sea_level ? min(bed, y) : bed, y, t * t * (3.0f - 2.0f * t));
+            m_height_data[index] = y;
+        }
+    }
+
     void Terrain::SpawnFlowRivers()
     {
         Entity* root = GetEntity();
@@ -5199,49 +5327,7 @@ namespace spartan
             }
         }
 
-        vector<TerrainFlowPath> paths;
-        const float sea_level = ResolveSeaLevelLocal();
-        constexpr uint32_t max_paths = 16;
-        generated_cache::Hash recipe;
-        recipe.Add(uint32_t(1)); // flow tracing policy
-        recipe.Add(max_paths);
-        recipe.Add(m_dense_width);
-        recipe.Add(m_dense_height);
-        recipe.Add(sea_level);
-        recipe.Add(generated_cache::HashBytes(m_positions.data(), m_positions.size() * sizeof(Vector3)));
-        const auto bake = generated_cache::Path(World::GetResourceDirectory(), "river_paths", recipe.value);
-        struct River { uint32_t count; float width_start, width_end; };
-        vector<River> rivers;
-        vector<Vector3> points;
-        bool hit = generated_cache::Load(bake, recipe.value, rivers, points) && rivers.size() <= max_paths;
-        size_t offset = 0;
-        if (hit)
-        {
-            for (const River& river : rivers)
-            {
-                if (river.count < 3 || river.count > points.size() - offset)
-                {
-                    hit = false;
-                    break;
-                }
-                paths.push_back({{points.begin() + offset, points.begin() + offset + river.count}, river.width_start, river.width_end});
-                offset += river.count;
-            }
-            hit = hit && offset == points.size();
-        }
-        if (!hit)
-        {
-            TerrainSystem::TraceFlowPaths(paths, m_positions, m_dense_width, m_dense_height, sea_level, max_paths);
-            rivers.clear();
-            points.clear();
-            for (const TerrainFlowPath& path : paths)
-            {
-                rivers.push_back({static_cast<uint32_t>(path.points.size()), path.width_start, path.width_end});
-                points.insert(points.end(), path.points.begin(), path.points.end());
-            }
-            generated_cache::Save(bake, recipe.value, rivers, points);
-        }
-
+        const auto& paths = m_rivers;
         if (paths.empty())
         {
             return;
@@ -5254,6 +5340,7 @@ namespace spartan
         water_material->SetProperty(MaterialProperty::Roughness,            0.05f);
         water_material->SetProperty(MaterialProperty::SubsurfaceScattering, 0.3f);
         water_material->SetProperty(MaterialProperty::IsWater,              1.0f);
+        water_material->SetProperty(MaterialProperty::IsRiver,              1.0f);
         water_material->SetProperty(MaterialProperty::Ior,                  Material::EnumToIor(MaterialIor::Water));
         water_material->SetProperty(MaterialProperty::CullMode,             static_cast<float>(RHI_CullMode::None));
 
@@ -5292,39 +5379,45 @@ namespace spartan
             river->SetParent(tile);
             river->SetPositionLocal(Vector3::Zero);
 
-            Spline* spline = river->AddComponent<Spline>();
-            spline->SetMeshEnabled(true);
-            spline->SetProfile(SplineProfile::Road);
-            spline->SetClosedLoop(false);
-            spline->SetRoadWidth(path.width_start);
-            spline->SetRoadWidthEnd(path.width_end);
-            spline->SetConformToTerrain(true);
-            spline->SetTerrainOffset(0.28f);
-            spline->SetResolution(6);
-
+            // Tangent follows the current. U is signed distance in bank radii.
+            // Wrap downstream metres per segment for half precision.
+            vector<RHI_Vertex_PosTexNorTan> vertices;
+            vector<uint32_t> indices;
             const Vector3 tile_offset = m_tile_offsets[tile_index];
-            for (const Vector3& point : path.points)
+            float distance = 0.0f;
+            constexpr float cross_section[] = {-1.45f, -0.94f, 0.0f, 0.94f, 1.45f};
+            for (size_t j = 1; j < path.points.size(); ++j)
             {
-                spline->AddControlPoint(point - tile_offset);
-            }
-
-            for (Entity* point : river->GetChildren())
-            {
-                if (point)
+                const float length = Vector3::Distance(path.points[j - 1], path.points[j]);
+                const float start = fmodf(distance, 32.0f);
+                const uint32_t base = static_cast<uint32_t>(vertices.size());
+                for (size_t k : {j - 1, j})
                 {
-                    point->SetTransient(true);
+                    const Vector3 tangent = (path.points[min(k + 1, path.points.size() - 1)] - path.points[k ? k - 1 : 0]).Normalized();
+                    const Vector3 side = Vector3(tangent.z, 0, -tangent.x).Normalized();
+                    const Vector3 normal = Vector3::Cross(tangent, side);
+                    for (float u : cross_section)
+                    {
+                        Vector3 p = path.points[k] - tile_offset + side * (u * river_radius(path, k));
+                        // Submerge the skirts inside the banks.
+                        if (fabsf(u) > 1.0f) p.y -= 3.5f;
+                        vertices.emplace_back(p, Vector2(u, k == j ? start + length : start), normal, tangent);
+                    }
                 }
+                for (uint32_t n = base; n < base + 4; ++n)
+                    indices.insert(indices.end(), {n, n + 5, n + 1, n + 1, n + 5, n + 6});
+                distance += length;
             }
-
-            spline->GenerateRoadMesh();
-
-            if (Render* render = river->GetComponent<Render>())
-            {
-                render->SetMaterial(water_material);
-                render->SetFlag(RenderFlags::CastsShadows, false);
-            }
-
-            river->RemoveComponent<Physics>();
+            auto mesh = make_shared<Mesh>();
+            mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);
+            mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale), false);
+            mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessSkipCache), true);
+            mesh->AddGeometry(vertices, indices);
+            mesh->CreateGpuBuffers();
+            Render* render = river->AddComponent<Render>();
+            render->SetOwnedMesh(mesh);
+            render->SetMaterial(water_material);
+            render->SetFlag(RenderFlags::CastsShadows, false);
         }
     }
 
@@ -5634,7 +5727,7 @@ namespace spartan
                     surface_hash = (surface_hash ^ bytes[i]) * 1099511628211ull;
                 }
             };
-            const uint32_t analysis_cache_version = 1;
+            const uint32_t analysis_cache_version = 2;
             const float sea_level = GetSeaLevelLocal();
             hash_bytes(&analysis_cache_version, sizeof(analysis_cache_version));
             hash_bytes(&m_dense_width, sizeof(m_dense_width));
@@ -5688,11 +5781,20 @@ namespace spartan
 
                     m_map_b_pixels[offset + 0] = to_byte(analysis.wear[i]);
                     m_map_b_pixels[offset + 1] = to_byte(analysis.insolation[i]);
-                    m_map_b_pixels[offset + 2] = to_byte(analysis.height_norm[i]);
+                    m_map_b_pixels[offset + 2] = 0; // river sediment
                     m_map_b_pixels[offset + 3] = to_byte(analysis.talus[i]);
                 }
             };
             ThreadPool::ParallelLoop(encode, static_cast<uint32_t>(cell_count));
+
+            // The analysis grid can be coarser than the bed. Feather the
+            // sediment footprint over one texel to keep narrow reaches connected.
+            const float texel = (m_positions.back().x - m_positions.front().x) / (m_map_width - 1);
+            for (const auto& [index, sample] : river_samples(m_rivers, m_positions.front(), m_positions.back(), m_map_width, m_map_height))
+            {
+                const float bank = saturate(0.65f + (sample.radius * 1.45f - sample.distance) / texel);
+                m_map_b_pixels[index * 4 + 2] = to_byte(bank);
+            }
 
             BakePropMask();
             if (allow_cache)
@@ -6024,7 +6126,7 @@ namespace spartan
         PushToRenderer();
         if (!preview)
         {
-            // the channels moved with the ground, retrace them whether or not the tiles were reused
+            // Reattach the original water profile so raised roads can cover it.
             SpawnFlowRivers();
         }
 
@@ -6193,6 +6295,7 @@ namespace spartan
         m_positions_seed.clear();
         m_height_data.clear();
         m_erosion_maps = TerrainErosionMaps();
+        m_rivers.clear();
         m_prop_mask_seed.clear();
         m_prop_instance_seed.clear();
         m_prop_entity_seed.clear();

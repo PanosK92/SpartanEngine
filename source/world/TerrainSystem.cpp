@@ -2753,12 +2753,6 @@ namespace spartan
         vector<float> heights;
         resample_grid(heights, analysis_width, analysis_height, dense_heights, width, height);
 
-        // normalized altitude, kept separate from the rules so the shader can use it for macro tints
-        {
-            maps_out.height_norm = heights;
-            autolevel(maps_out.height_norm, 0.001f, 0.999f);
-        }
-
         // multi scale curvature, laplacian at three octaves so both the gully and the basin register
         {
             maps_out.curvature.resize(cell_count);
@@ -3240,168 +3234,121 @@ namespace spartan
         vector<float> drained = heights;
         fill_sinks(drained, analysis_width, analysis_height, sqrtf(cell_x * cell_z) * 1e-4f);
 
-        vector<float> accumulation;
-        accumulate_flow(accumulation, drained, analysis_width, analysis_height, cell_x, cell_z);
+        // Only border-connected salt water is an outlet. Route each land cell along
+        // its steepest descent on the filled grid, including through shallow sinks.
+        vector<uint8_t> land(cell_count), ocean;
+        for (uint32_t i = 0; i < cell_count; ++i)
+            land[i] = heights[i] > sea_level;
+        flood_ocean_from_border(ocean, land, analysis_width, analysis_height);
 
-        vector<float> channel;
-        compute_channel_mask(channel, heights, analysis_width, analysis_height, cell_x, cell_z);
-
-        const int32_t neighbor_x[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
-        const int32_t neighbor_z[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
-
-        vector<uint32_t> down(cell_count);
-        for (uint32_t i = 0; i < cell_count; i++)
+        vector<uint32_t> down(cell_count), upstream(cell_count), area(cell_count, 1), donors(cell_count);
+        queue<uint32_t> ready;
+        for (uint32_t i = 0; i < cell_count; ++i)
         {
-            const int32_t cx = static_cast<int32_t>(i % analysis_width);
-            const int32_t cz = static_cast<int32_t>(i / analysis_width);
-            uint32_t best    = i;
-            float best_h     = drained[i];
-            for (uint32_t n = 0; n < 8; n++)
-            {
-                const int32_t nx = cx + neighbor_x[n];
-                const int32_t nz = cz + neighbor_z[n];
-                if (nx < 0 || nz < 0 ||
-                    nx >= static_cast<int32_t>(analysis_width) ||
-                    nz >= static_cast<int32_t>(analysis_height))
-                {
-                    continue;
-                }
+            down[i] = upstream[i] = i;
+            if (ocean[i]) continue;
 
-                const uint32_t ni = static_cast<uint32_t>(nz) * analysis_width + static_cast<uint32_t>(nx);
-                if (drained[ni] < best_h)
+            float steepest = 0.0f;
+            for (int dz = -1; dz <= 1; ++dz)
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                const int x = int(i % analysis_width) + dx;
+                const int z = int(i / analysis_width) + dz;
+                if ((!dx && !dz) || x < 0 || z < 0 || x >= int(analysis_width) || z >= int(analysis_height)) continue;
+                const uint32_t j = z * analysis_width + x;
+                const float slope = (drained[i] - drained[j]) / sqrtf(dx * dx * cell_x * cell_x + dz * dz * cell_z * cell_z);
+                if (slope > steepest)
                 {
-                    best_h = drained[ni];
-                    best   = ni;
+                    steepest = slope;
+                    down[i] = j;
                 }
             }
-            down[i] = best;
+            if (down[i] != i) ++donors[down[i]];
         }
 
-        const float channel_on = 0.35f;
-        vector<uint32_t> inbound(cell_count, 0);
-        for (uint32_t i = 0; i < cell_count; i++)
+        // Accumulate contributing area in topological order, retaining the main
+        // stem at every fork. Small coastal gullies never compete with whole basins.
+        for (uint32_t i = 0; i < cell_count; ++i)
+            if (!donors[i] && !ocean[i]) ready.push(i);
+
+        vector<uint32_t> mouths;
+        const float cell_area = cell_x * cell_z;
+        while (!ready.empty())
         {
-            if (channel[i] < channel_on)
+            const uint32_t i = ready.front();
+            ready.pop();
+            const uint32_t j = down[i];
+            if (j == i) continue;
+            if (ocean[j])
             {
+                if (area[i] * cell_area >= 1500000.0f) mouths.push_back(i);
                 continue;
             }
-
-            const uint32_t next = down[i];
-            if (next != i && channel[next] >= channel_on)
-            {
-                inbound[next]++;
-            }
+            if (upstream[j] == j || area[i] > area[upstream[j]]) upstream[j] = i;
+            area[j] += area[i];
+            if (--donors[j] == 0) ready.push(j);
         }
-
-        vector<float> channel_acc;
-        channel_acc.reserve(cell_count / 8);
-        for (uint32_t i = 0; i < cell_count; i++)
+        sort(mouths.begin(), mouths.end(), [&](uint32_t a, uint32_t b)
         {
-            if (channel[i] >= channel_on)
-            {
-                channel_acc.push_back(accumulation[i]);
-            }
-        }
-        if (channel_acc.size() < 8)
-        {
-            return;
-        }
-        sort(channel_acc.begin(), channel_acc.end());
-        const float acc_cut = channel_acc[static_cast<size_t>(0.70f * static_cast<float>(channel_acc.size() - 1))];
-
-        vector<uint32_t> seeds;
-        for (uint32_t i = 0; i < cell_count; i++)
-        {
-            if (channel[i] >= channel_on && inbound[i] == 0 && accumulation[i] >= acc_cut)
-            {
-                seeds.push_back(i);
-            }
-        }
-        sort(seeds.begin(), seeds.end(), [&accumulation](uint32_t a, uint32_t b)
-        {
-            return accumulation[a] > accumulation[b];
+            return area[a] == area[b] ? a < b : area[a] > area[b];
         });
 
-        vector<uint8_t> visited(cell_count, 0);
-        const float scale_x = static_cast<float>(width  - 1) / static_cast<float>(analysis_width);
-        const float scale_z = static_cast<float>(height - 1) / static_cast<float>(analysis_height);
-
-        for (uint32_t seed : seeds)
+        const float pitch = max(positions[1].x - positions[0].x, positions[width].z - positions[0].z);
+        for (uint32_t mouth : mouths)
         {
-            if (visited[seed] || paths_out.size() >= path_max)
+            if (paths_out.size() >= path_max) break;
+            vector<Vector3> route;
+            for (uint32_t i = down[mouth]; ; )
             {
-                continue;
+                const float x = (i % analysis_width + 0.5f) * width / analysis_width - 0.5f;
+                const float z = (i / analysis_width + 0.5f) * height / analysis_height - 0.5f;
+                route.push_back(sample_position_bilinear(positions, width, height, x, z));
+                if (ocean[i]) i = mouth;
+                else if (upstream[i] == i || area[upstream[i]] * cell_area < 250000.0f) break;
+                else i = upstream[i];
             }
+            if (route.size() < 10 || route.back().y < sea_level + 5.0f) continue;
 
-            vector<uint32_t> cells;
-            uint32_t cell  = seed;
-            uint32_t guard = 0;
-            while (guard++ < cell_count)
+            // Round grid corners while keeping both ends anchored. Reject a path
+            // through a deep basin instead of cutting a canyon through its rim.
+            for (int pass = 0; pass < 5; ++pass)
             {
-                cells.push_back(cell);
-                visited[cell] = 1;
-
-                const uint32_t next = down[cell];
-                if (next == cell)
-                {
-                    break;
-                }
-                if (heights[next] < sea_level)
-                {
-                    cells.push_back(next);
-                    break;
-                }
-                if (visited[next])
-                {
-                    cells.push_back(next);
-                    break;
-                }
-                if (channel[next] < 0.20f && heights[next] > sea_level + 1.5f)
-                {
-                    break;
-                }
-                cell = next;
-            }
-
-            if (cells.size() < 8)
-            {
-                continue;
+                const auto old = route;
+                for (size_t i = 1; i + 1 < route.size(); ++i)
+                    route[i] = old[i] * 0.5f + (old[i - 1] + old[i + 1]) * 0.25f;
             }
 
             TerrainFlowPath path;
-            const float acc_a = max(accumulation[cells.front()], 1.0f);
-            const float acc_b = max(accumulation[cells.back()], 1.0f);
-            path.width_start = clamp(logf(acc_a) * 1.15f, 6.0f, 16.0f);
-            path.width_end   = clamp(logf(acc_b) * 1.35f, 10.0f, 24.0f);
-
-            Vector3 previous = Vector3::Zero;
-            bool has_previous = false;
-            for (size_t i = 0; i < cells.size(); i++)
+            path.width_start = max(10.0f, pitch * 2.4f);
+            path.width_end = max(path.width_start * 1.35f, min(48.0f, 12.0f + sqrtf(area[mouth] * cell_area) * 0.006f));
+            float level = sea_level - 0.25f;
+            float distance = 0.0f;
+            for (size_t i = 0; i < route.size(); ++i)
             {
-                const uint32_t index = cells[i];
-                const float ax = static_cast<float>(index % analysis_width) + 0.5f;
-                const float az = static_cast<float>(index / analysis_width) + 0.5f;
-                const Vector3 point = sample_position_bilinear(
-                    positions,
-                    width,
-                    height,
-                    ax * scale_x,
-                    az * scale_z
-                );
-
-                const bool last = (i + 1 == cells.size());
-                if (!has_previous || last || Vector3::Distance(previous, point) >= 28.0f)
+                Vector3 point = route[i];
+                const float ground = sample_position_bilinear(positions, width, height,
+                    (point.x - positions.front().x) / (positions[1].x - positions.front().x),
+                    (point.z - positions.front().z) / (positions[width].z - positions.front().z)).y;
+                if (i > 0)
                 {
-                    path.points.push_back(point);
-                    previous     = point;
-                    has_previous = true;
+                    const float rise = max(0.0f, min(point.y, ground) - 0.65f - level);
+                    const float length = Vector3(point.x - route[i - 1].x, 0, point.z - route[i - 1].z).Length();
+                    level += clamp(rise, length * 0.0004f, length * 0.18f);
+                    if (ground < level - 1.5f || ground > level + 9.0f)
+                        break;
+                    distance += length;
                 }
+                point.y = level;
+                path.points.push_back(point);
             }
+            if (path.points.size() < 10 || distance < 550.0f || path.points.back().y < sea_level + 4.0f) continue;
 
-            if (path.points.size() >= 3)
-            {
-                paths_out.push_back(move(path));
-            }
+            // Smooth grade changes with a positive kernel to preserve downhill flow.
+            const auto profile = path.points;
+            for (size_t i = 1; i + 1 < profile.size(); ++i)
+                path.points[i].y = (profile[i - 1].y + 2.0f * profile[i].y + profile[i + 1].y) * 0.25f;
+            reverse(path.points.begin(), path.points.end());
+            paths_out.push_back(move(path));
         }
     }
 
@@ -3783,7 +3730,7 @@ namespace spartan
         }
         else if (!initial_commit_pending && !surface_busy && terrain_busy)
         {
-            // Flush newly added flow-river splines before the next tick runs CommitProps.
+            // Flush newly added terrain children before the next tick runs CommitProps.
             for (Entity* entity : entities)
                 if (Spline* spline = entity->GetComponent<Spline>(); spline && entity->GetActive()) spline->Tick();
             Spline::ProcessPendingRoadMeshes();

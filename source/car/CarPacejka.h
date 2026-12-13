@@ -123,7 +123,7 @@ namespace car
 
     // tread elements enter the patch undeflected, bend as they travel and break away once local friction
     // runs out, so the curve and the friction ellipse come out of stiffness and mu, not shape factors
-    inline tire_force_result evaluate_brush_model(const car_preset& preset, const brush_tire_params& params, float slip_ratio, float slip_angle, float camber, float tire_load, float peak_force_longitudinal, float peak_force_lateral, float camber_thrust_sign, float& saturation, float rolling_direction = 1.0f)
+    inline tire_force_result evaluate_brush_model(const car_preset& preset, const brush_tire_params& params, float slip_ratio, float slip_angle, float camber, float tire_load, float peak_force_longitudinal, float peak_force_lateral, float camber_thrust_sign, float& saturation, float rolling_direction = 1.0f, float slide_long = 0.0f, float slide_lat = 0.0f)
     {
         tire_force_result result;
         saturation = 0.0f;
@@ -159,40 +159,39 @@ namespace car
             return result;
         }
 
-        // rubber grips less the faster it is dragged, so mu decays as the sliding part of the patch grows,
-        // which is what turns the flat topped brush plateau into a real peak followed by a drop
-        float slide = PxClamp(preset.tire_slide_friction_ratio, 0.2f, 1.0f);
-        float decay = combined * combined;
-        float mu_scale = slide + (1.0f - slide) / (1.0f + decay * decay);
+        // The adhesive part of the patch still has its full shear stiffness.
+        // Below saturation the brush already models progressive breakaway.
+        // Applying a second friction penalty there lowered the configured peak
+        // and made unloaded tires lose grip disproportionately early.
+        const float slide = PxClamp(preset.tire_slide_friction_ratio, 0.2f, 1.0f);
+        const float excess = PxMax(combined - 1.0f, 0.0f);
+        const float sliding_mu = slide + (1.0f - slide) / (1.0f + 0.25f * excess * excess);
 
-        // one minus the cube of the adhesion length fraction, unit slope at the origin and full mu at one
-        float adhesion = PxMax(1.0f - combined, 0.0f);
-        float utilization = (1.0f - adhesion * adhesion * adhesion) * mu_scale;
+        // Integrate the two regions of a parabolic brush separately. For
+        // sliding length x, the sliding load is integral(6t(1-t), 0..x).
+        // Adhering tread carries the remaining triangular shear distribution.
+        // Their sum in pure slip is 1 - (1-x)^3.
+        const float x = PxMin(combined, 1.0f);
+        const float adhering_force = 3.0f * x * (1.0f - x) * (1.0f - x);
+        const float sliding_force = x * x * (3.0f - 2.0f * x);
 
-        // adhering tread pulls along its deflection, sliding tread along the sliding velocity, so the
-        // direction walks from one to the other as the sliding part of the patch grows
-        float direction_long = normalized_long / combined;
-        float direction_lat  = normalized_lat / combined;
-        float slide_long = practical_long / PxMax(peak_force_longitudinal, 1.0f);
-        float slide_lat  = practical_lat / PxMax(peak_force_lateral, 1.0f);
-        float slide_length = sqrtf(slide_long * slide_long + slide_lat * slide_lat);
-        if (slide_length > 1e-9f)
+        // In normal rolling use the relaxed slip vector for both regions.
+        // Instantaneous wheel speed can cross zero slip within a substep and
+        // reversing the sliding force there would excite the driveline.
+        if (slide_long == 0.0f && slide_lat == 0.0f)
         {
-            float sliding = PxMin(combined, 1.0f);
-            direction_long += (slide_long / slide_length - direction_long) * sliding;
-            direction_lat  += (slide_lat / slide_length - direction_lat) * sliding;
-            float direction_length = sqrtf(direction_long * direction_long + direction_lat * direction_lat);
-            if (direction_length > 1e-6f)
-            {
-                direction_long /= direction_length;
-                direction_lat  /= direction_length;
-            }
+            slide_long = practical_long;
+            slide_lat = practical_lat;
         }
-
-        result.longitudinal =  peak_force_longitudinal * utilization * direction_long;
-        result.lateral      = -peak_force_lateral      * utilization * direction_lat;
+        slide_long /= PxMax(peak_force_longitudinal, 1.0f);
+        slide_lat  /= PxMax(peak_force_lateral, 1.0f);
+        const float slide_length = sqrtf(slide_long * slide_long + slide_lat * slide_lat);
+        const float sliding_scale = slide_length > 1e-9f ? sliding_mu * sliding_force / slide_length : 0.0f;
+        const float adhering_scale = adhering_force / combined;
+        result.longitudinal =  peak_force_longitudinal * (normalized_long * adhering_scale + slide_long * sliding_scale);
+        result.lateral      = -peak_force_lateral      * (normalized_lat  * adhering_scale + slide_lat  * sliding_scale);
         // camber thrust has to come out of the same friction budget, it cannot survive a full slide
-        result.camber = camber_thrust * PxMax(1.0f - PxMin(combined, 1.0f), 0.0f);
+        result.camber = camber_thrust * (1.0f - x);
         result.lateral += result.camber;
         return result;
     }

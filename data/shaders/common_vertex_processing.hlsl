@@ -920,7 +920,7 @@ struct vertex_processing
 #endif
 
         // fft ocean, displace the camera-centered clipmap by the summed cascade displacement
-        if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
+        if (surface.is_water() && !surface.is_river() && buffer_frame.ocean_enabled > 0.5f)
         {
             float2 world_xz = position_world.xz;
             float depth     = get_ocean_water_depth(world_xz);
@@ -962,7 +962,7 @@ struct vertex_processing
                 disp += displacement * scale;
             }
 
-            // river ribbons sit above the sea, keep the fft as ripples not open ocean swell
+            // attenuate open ocean swell on elevated water surfaces
             float above = position_world.y - buffer_frame.ocean_sea_level;
             disp *= lerp(1.0f, 0.22f, saturate(above / 1.5f));
 

@@ -630,6 +630,7 @@ namespace engine_sound
             int   bank        = 0;
             float fire_angle  = 0.0f;
             float imbalance   = 1.0f;
+            float lever_m     = 0.0f;
             // crank degrees since the exhaust valve opened, huge means the valve is shut
             float valve_phase = 1.0e9f;
             // the trapped charge while the exhaust valve is open, si units
@@ -665,7 +666,10 @@ namespace engine_sound
             muffler    can_open;
             pipe       tailpipe;
             dc_blocker dc;
-            // what the tailpipe radiates, the open end differentiates below its cutoff
+            // Low-frequency pressure transmitted by the exhaust casing and its mounts.
+            biquad     shell;
+            one_pole   outlet_loss;
+            // The open end differentiates below its cutoff.
             one_pole   radiation;
             one_pole   exit_reflection;
             // afterfire and overrun pops are injected here, at the collector; a pocket of charge burns in a fraction
@@ -678,6 +682,7 @@ namespace engine_sound
             float pop_kick_delay[2] = { -1.0f, -1.0f };
             float pop_kick_amp[2]   = { 0.0f, 0.0f };
             float cylinder_count = 1.0f;
+            float collector_flow_damping = 1.0f;
             // how fast the gas moves where this bank's primaries merge, mach, whichever way it goes, and what
             // a wave turning back there keeps of itself
             float primary_mach    = 0.0f;
@@ -697,6 +702,8 @@ namespace engine_sound
                 can_open.reset();
                 tailpipe.reset();
                 dc.reset();
+                outlet_loss.reset();
+                shell.reset();
                 radiation.reset();
                 exit_reflection.reset();
                 pop_env  = 0.0f;
@@ -712,7 +719,15 @@ namespace engine_sound
             float sample_rate = 48000.0f;
             std::vector<cylinder> cylinders;
             std::vector<exhaust_bank> banks;
+            // Reaction of the headers on their mounts, before either bank merges.
+            biquad header_motion;
+            float mount_gain = 0.0f;
             pipe intake_runner;
+            delay_line intake_crossfeed;
+            float intake_delay = 0.0f;
+            float intake_duration = 220.0f;
+            float intake_gain = 1.0f;
+            std::vector<float> intake_table;
             float intake_resonance_hz = 300.0f;
             int   next_event      = 0;
             float crank_angle     = 0.0f;
@@ -745,7 +760,6 @@ namespace engine_sound
             // where the exhaust stream separates into a jet it sheds vortices that eat sound, a reflection keeps
             // (1 - m) / (1 + m) of itself at flow mach m; negligible at idle, large flat out; the primaries
             // measure theirs, see exhaust_bank::primary_mach
-            float collector_flow_damping = 1.0f;
             float primary_mach_follow    = 1.0f;
             // the limiter fires every this many sparks; it shares no factor with the cylinder count, or the same few
             // cylinders would get every spark, all of them on one bank where the firing order goes from bank to bank
@@ -779,6 +793,33 @@ namespace engine_sound
             float gear_whine        = 1.0f;
             float gas_temperature   = primary_cold_temperature;
             float back_pressure     = ambient_pressure;
+
+            void set_exhaust_valve(float opening)
+            {
+                exhaust_valve_open = opening;
+                // Match the returning wave and level compensation to the same two
+                // paths as the outgoing sound. The bypass uses half the packing.
+                const float closed = muffler::area_ratio(config.muffler_level);
+                const float bypass = muffler::area_ratio(config.muffler_level * 0.5f);
+                auto reflection = [](float ratio) { return (1.0f - ratio) / (1.0f + ratio); };
+                can_reflection = lerp(reflection(closed), reflection(bypass), opening);
+                tailpipe_feedback = -0.95f * can_reflection;
+
+                // Compensate for half the chamber loss in dB, preserving the
+                // difference in loudness between a road muffler and a straight pipe.
+                auto gain = [](float ratio)
+                {
+                    const float pass = 2.0f * ratio / (ratio * ratio + 1.0f);
+                    return powf(pass, -0.5f * static_cast<float>(muffler::chamber_count));
+                };
+                const float recording_gain = lerp(gain(closed), gain(bypass), opening);
+                radiation_gain = tailpipe_radius / (4.0f * listener_distance_m) * pascal_per_bar / full_scale_pascal * recording_gain;
+            }
+
+            float shaft_hz(float speed) const
+            {
+                return (250.0f + 2100.0f * speed) * turbo_pitch;
+            }
 
             float volume(float crank_deg) const
             {
@@ -824,25 +865,42 @@ namespace engine_sound
                 const float rod_length   = 1.6f * stroke;
                 const float piston_area  = 0.25f * pi * bore * bore;
                 const float clearance    = piston_area * stroke / std::max(config.compression_ratio - 1.0f, 1.0f);
+                // The far bank draws through the width of the vee to a common inlet. Keep
+                // this delay upstream of the runner so alternating gulps retain their phase.
+                const float bank_sine = sinf(std::clamp(config.bank_angle_deg, 0.0f, 180.0f) * pi / 360.0f);
+                intake_delay = 2.0f * (rod_length + crank_radius) * bank_sine * sample_rate / 343.0f;
+                intake_crossfeed.resize(static_cast<int>(ceilf(intake_delay)) + 2);
+                intake_gain = sqrtf(6.0f / n) * std::clamp(piston_area * stroke / 0.0005f, 0.4f, 1.6f);
+                intake_duration = std::clamp(config.intake_valve_duration_deg, 120.0f, 320.0f);
                 volume_table.resize(720 * volume_steps_per_degree + 2);
+                intake_table.resize(volume_table.size());
                 for (size_t i = 0; i < volume_table.size(); i++)
                 {
                     float theta = static_cast<float>(i) / volume_steps_per_degree * pi / 180.0f;
                     float s = sinf(theta);
-                    float travel = crank_radius * (1.0f - cosf(theta)) + rod_length - sqrtf(rod_length * rod_length - crank_radius * crank_radius * s * s);
+                    const float rod_height = sqrtf(rod_length * rod_length - crank_radius * crank_radius * s * s);
+                    const float travel = crank_radius * (1.0f - cosf(theta)) + rod_length - rod_height;
                     volume_table[i] = clearance + piston_area * travel;
+
+                    // Normalised slider-crank velocity times valve lift. A late closing
+                    // inlet admits a short reverse pulse as the piston starts back up.
+                    const float angle = static_cast<float>(i) / volume_steps_per_degree - intake_valve_open_deg;
+                    const float lift = sinf(pi * std::clamp(angle / intake_duration, 0.0f, 1.0f));
+                    const float velocity = s * (1.0f + crank_radius * cosf(theta) / rod_height);
+                    intake_table[i] = velocity * lift * (config.individual_throttle_bodies ? lift : 1.0f);
                 }
 
-                // heads are sized to breathe at the redline: taylor's inlet mach index, (bore / valves)^2 * piston speed
-                // / (mean flow coefficient * sound speed), is held near 0.5; two exhaust valves of 0.85 the intake's
-                // diameter lift a quarter of theirs, discharge coefficient 0.65
-                const float piston_speed   = 2.0f * config.stroke_mm * 1.0e-3f * std::max(config.redline_rpm, 3000.0f) / 60.0f;
+                // Estimate total area from redline piston speed. Two and three valve
+                // heads have one larger exhaust valve, four and five valve heads have two.
+                const int valves = std::clamp(config.valves_per_cylinder, 2, 5);
+                const float ports = valves < 4 ? 1.0f : 2.0f;
+                const float piston_speed   = 2.0f * stroke * std::max(config.redline_rpm, 3000.0f) / 60.0f;
                 const float intake_valves  = bore * sqrtf(piston_speed / (0.5f * 0.35f * 343.0f));
-                const float valve_diameter = std::clamp(0.85f * intake_valves / sqrtf(2.0f), 0.28f * bore, 0.4f * bore);
-                const float valve_ports    = 2.0f * 0.25f * pi * valve_diameter * valve_diameter;
-                valve_curtain  = 0.65f * 2.0f * pi * valve_diameter * 0.26f * valve_diameter;
+                const float valve_diameter = std::clamp(0.85f * intake_valves / sqrtf(ports), 0.28f * bore, (ports == 1.0f ? 0.46f : 0.4f) * bore);
+                const float valve_ports    = ports * 0.25f * pi * valve_diameter * valve_diameter;
+                valve_curtain  = 0.65f * ports * pi * valve_diameter * 0.26f * valve_diameter;
                 valve_throat   = 0.65f * 0.9f * valve_ports;
-                valve_duration = std::clamp(config.intake_valve_duration_deg + 20.0f + 20.0f * config.engine_stage, 200.0f, 320.0f);
+                valve_duration = std::clamp(intake_duration + 20.0f + 20.0f * config.engine_stage, 200.0f, 320.0f);
                 // a higher expansion ratio takes more out of the gas before the valve opens
                 fired_pressure_ratio = 4.6f * powf(10.0f / std::max(config.compression_ratio, 6.0f), 0.25f);
                 const float psi_choked = sqrtf(gas_gamma) * powf(2.0f / (gas_gamma + 1.0f), (gas_gamma + 1.0f) / (2.0f * (gas_gamma - 1.0f)));
@@ -854,11 +912,7 @@ namespace engine_sound
                 collector_area             = primary_area * (0.5f + 0.45f * per_bank);
                 tailpipe_area              = 0.25f * pi * 0.06f * 0.06f * powf(std::max(config.displacement_l, 0.3f) / 2.0f, 0.8f) / static_cast<float>(nb);
                 tailpipe_radius            = sqrtf(tailpipe_area / pi);
-                // area steps reflect: the collector sees the can, the tailpipe sees the can behind it and the open end ahead
-                const float chamber_ratio      = muffler::area_ratio(config.muffler_level);
-                const float into_can           = (1.0f - chamber_ratio) / (1.0f + chamber_ratio);
-                can_reflection                 = into_can;
-                tailpipe_feedback              = 0.95f * -into_can;
+                set_exhaust_valve(0.0f);
                 // walls take a little of every pass, bends and welds a little more
                 const float pass_gain          = 0.95f;
                 // an open end reflects low frequencies and lets the rest through, the corner is where ka is one
@@ -869,17 +923,11 @@ namespace engine_sound
                 const float primary_loss_hz   = open_end_hz(primary_area, primary_cold_temperature);
                 const float collector_loss_hz = open_end_hz(collector_area, collector_cold_temperature);
                 const float tailpipe_loss_hz  = open_end_hz(tailpipe_area, tailpipe_cold_temperature);
-                // a recording sets its gain to the car: a quiet road can is recorded hotter, making up half of what
-                // its chambers take in the firing band, so cars stay in their order of loudness but all stay heard
-                const float chamber_pass    = 2.0f * chamber_ratio / (chamber_ratio * chamber_ratio + 1.0f);
-                const float recording_gain  = powf(chamber_pass, -0.5f * static_cast<float>(muffler::chamber_count));
-                radiation_gain       = tailpipe_radius / (4.0f * listener_distance_m) * pascal_per_bar / full_scale_pascal * recording_gain;
                 const bool exhaust_turbine = config.turbo_enabled && config.induction == forced_induction::turbo;
                 turbine_transmission = exhaust_turbine ? 0.5f : 1.0f;
                 wastegate_open       = 0.0f;
                 const bool has_catalyst = config.catalytic_converter || config.particulate_filter;
-                // the pipes were voiced with a catalyst in them, a particulate filter's walls take a good deal more
-                aftertreatment_keep  = config.particulate_filter ? 0.4f : 1.0f;
+                aftertreatment_keep = config.particulate_filter ? 0.25f : (has_catalyst ? 0.65f : 1.0f);
                 const float aftertreatment_hz = 3500.0f;
                 switch (config.crossover)
                 {
@@ -889,7 +937,6 @@ namespace engine_sound
                     default: crossover_mix = 0.0f; break;
                 }
                 crossover_mix = nb > 1 ? crossover_mix : 0.0f;
-                exhaust_valve_open = 0.0f;
 
                 turbocharged = exhaust_turbine;
                 {
@@ -900,7 +947,6 @@ namespace engine_sound
 
                 // two big valves are heavier and land lower than four or five small ones; rockers on a single
                 // cam add their own clatter, and solid lifters tap on every lash they take up
-                const int valves = std::clamp(config.valves_per_cylinder, 2, 5);
                 tick_hz      = valves <= 2 ? 2300.0f : (valves == 3 ? 2800.0f : (valves == 4 ? 3200.0f : 3600.0f));
                 tick_level   = (valves <= 2 ? 1.1f : 1.0f) * (config.camshafts_per_bank <= 1 ? 1.25f : 1.0f) * (config.solid_lifters ? 1.8f : 1.0f);
                 tick_decay_s = config.solid_lifters ? 0.002f : 0.0012f;
@@ -930,6 +976,9 @@ namespace engine_sound
                     bank_position[static_cast<size_t>(i)] = bank_size[static_cast<size_t>(bank)]++;
                 }
                 const float cylinder_pitch = 1.12f * bore;
+                // Use displacement as a proxy for the mass carried by the mounts.
+                mount_gain = 0.0018f * sqrtf(3.0f / std::max(config.displacement_l, 1.0f));
+                header_motion.set_bandpass(140.0f, 1.0f, sample_rate);
 
                 cylinders.clear();
                 cylinders.resize(static_cast<size_t>(n));
@@ -954,7 +1003,12 @@ namespace engine_sound
                     // an outer cylinder is further from the merge than an inner one, the routing of the pipes only
                     // makes up part of it; the rest is a bend here and a weld there
                     const float centre       = 0.5f * static_cast<float>(bank_size[static_cast<size_t>(bank)] - 1);
-                    const float from_centre  = fabsf(static_cast<float>(bank_position[static_cast<size_t>(cylinder_index)]) - centre);
+                    const float position = static_cast<float>(bank_position[static_cast<size_t>(cylinder_index)]) - centre;
+                    // Signed distance from the middle of the block. Opposite ends
+                    // rock the manifold in opposite directions, as do the two heads.
+                    const float lateral = nb > 1 ? (bank == 0 ? -1.0f : 1.0f) * bank_sine * (rod_length + crank_radius) : 0.0f;
+                    c.lever_m = position * cylinder_pitch + lateral;
+                    const float from_centre = fabsf(position);
                     const float mean_from_centre = 0.25f * static_cast<float>(bank_size[static_cast<size_t>(bank)]);
                     const float unequal      = (1.0f - header_equalization) * (from_centre - mean_from_centre) * cylinder_pitch;
                     float length = std::max(config.primary_length_m + unequal, 0.1f) * (1.0f + 0.01f * seed_rng.bipolar());
@@ -986,12 +1040,17 @@ namespace engine_sound
                     const float steepening_length = has_catalyst ? std::min(config.collector_length_m, catalyst_distance_m) : config.collector_length_m;
                     bank.collector_front.configure(steepening_length, sound_speed(collector_cold_temperature), sample_rate);
                     bank.tailpipe_front.configure(config.tailpipe_length_m, sound_speed(tailpipe_cold_temperature), sample_rate);
-                    bank.turbine.set_cutoff(2500.0f, sample_rate);
+                    bank.turbine.set_cutoff(1550.0f * turbo_pitch, sample_rate);
                     bank.aftertreatment.set_cutoff(aftertreatment_hz, sample_rate);
                     bank.can.configure(config.muffler_level, config.displacement_l, config.tailpipe_length_m, tailpipe_radius, tailpipe_cold_temperature, sample_rate);
                     bank.can_open.configure(config.muffler_level * 0.5f, config.displacement_l, config.tailpipe_length_m, tailpipe_radius, tailpipe_cold_temperature, sample_rate);
                     bank.tailpipe.configure(config.tailpipe_length_m, sound_speed(tailpipe_cold_temperature), tailpipe_feedback, tailpipe_loss_hz, sample_rate);
-                    // Keep the bass cutoff in Hz when the internal sample rate changes.
+                    const float shell_hz = 343.0f / (4.0f * std::max(config.tailpipe_length_m, 0.2f));
+                    // Wall and bend losses along the run to the outlet. Longer runs
+                    // attenuate the upper partials more strongly.
+                    const float run = collector_length + config.tailpipe_length_m;
+                    bank.outlet_loss.set_cutoff(3200.0f / sqrtf(std::max(run, 0.5f)), sample_rate);
+                    bank.shell.set_bandpass(shell_hz, 0.65f, sample_rate);
                     bank.dc.r = expf(-two_pi * 18.0f / sample_rate);
                     bank.pop_decay      = expf(-1.0f / ((0.005f + 0.004f * openness) * sample_rate));
                     bank.pop_rise_decay = expf(-1.0f / (0.0004f * sample_rate));
@@ -1012,7 +1071,9 @@ namespace engine_sound
 
             void reset()
             {
+                header_motion.reset();
                 intake_runner.reset();
+                intake_crossfeed.clear();
                 for (cylinder& c : cylinders)
                 {
                     c.valve_phase = 1.0e9f;
@@ -1076,7 +1137,7 @@ namespace engine_sound
             for (exhaust_bank& b : model.banks)
             {
                 const float bank_flow = cylinder_flow * b.cylinder_count;
-                model.collector_flow_damping = damping(bank_flow, model.collector_area, collector_temperature);
+                b.collector_flow_damping = damping(bank_flow, model.collector_area, collector_temperature);
                 b.tailpipe.feedback = model.tailpipe_feedback * damping(bank_flow, model.tailpipe_area, tailpipe_temperature);
             }
         }
@@ -1617,14 +1678,12 @@ namespace engine_sound
                     frame.blend(previous, sinf(0.5f * pi * fade), cosf(0.5f * pi * fade));
                     m_crossfade = std::min(m_crossfade + dt / 0.03f, 1.0f);
                 }
-                const int n = static_cast<int>(model.cylinders.size());
                 const float crank_ripple = frame.ripple;
                 const float pulse_env_smooth = m_pulse_env_smooth.process(frame.pulse_env);
                 bank_out[0] = frame.bank[0];
                 bank_out[1] = frame.bank[1];
                 const float pop_mono = frame.pops;
                 const float exhaust_gain = 0.55f * p.exhaust_level * m_view_weight[0];
-                const float exhaust_mono = frame.exhaust * exhaust_gain;
 
                 // induction roar: the charge follows manifold pressure, the plate only adds its hiss
                 float intake = 0.0f;
@@ -1645,7 +1704,10 @@ namespace engine_sound
                 float turbo = 0.0f;
                 if (model.turbocharged)
                 {
-                    float shaft_target = 0.08f + 0.92f * sqrtf(clamp01(boost_norm));
+                    // Pressure head scales roughly with shaft speed squared. Even at
+                    // regulated boost the wheel has to supply more mass flow as revs rise.
+                    const float flow = clamp01(load * rpm_norm);
+                    float shaft_target = 0.08f + (0.68f + 0.24f * flow) * sqrtf(std::clamp(boost, 0.0f, 1.6f));
                     shaft_target = std::max(shaft_target, 0.12f + 0.3f * throttle * rpm_norm);
                     // a surging wheel is being slammed by its own charge and slows down fast
                     shaft_target *= 1.0f - 0.55f * m_surge_env;
@@ -1653,34 +1715,22 @@ namespace engine_sound
                     float shaft = shaft_target < m_shaft_smooth.z
                         ? (m_shaft_smooth.z += (shaft_target - m_shaft_smooth.z) * m_shaft_coast)
                         : m_shaft_smooth.process(shaft_target);
-                    float freq  = (900.0f + 6500.0f * powf(shaft, 1.6f)) * model.turbo_pitch;
+                    const float freq = model.shaft_hz(shaft);
                     m_whistle_phase += two_pi * freq * dt;
-                    m_whistle_phase2 += two_pi * freq * 1.985f * dt;
-                    if (m_whistle_phase > two_pi)
+                    if (m_whistle_phase >= two_pi)
                     {
                         m_whistle_phase -= two_pi;
                     }
-                    if (m_whistle_phase2 > two_pi)
-                    {
-                        m_whistle_phase2 -= two_pi;
-                    }
-                    float tone = sinf(m_whistle_phase);
-                    if (cfg.turbo_count > 1)
-                    {
-                        // no two wheels spin at quite the same speed, the pair beats against each other
-                        m_whistle_phase3 += two_pi * freq * 1.012f * dt;
-                        if (m_whistle_phase3 > two_pi)
-                        {
-                            m_whistle_phase3 -= two_pi;
-                        }
-                        tone = 0.62f * (tone + sinf(m_whistle_phase3));
-                    }
-                    float whistle = tone * 0.6f + sinf(m_whistle_phase2) * 0.15f + m_whistle_bp.process(white) * 0.18f;
+                    // A weak shaft tone under a much broader compressor band. Multiple
+                    // wheels spread the band and reduce the coherent part of the sound.
+                    const float tone = sinf(m_whistle_phase) * (cfg.turbo_count > 1 ? 0.018f : 0.03f);
+                    const float whistle = tone + m_whistle_bp.process(white) * 0.5f;
                     float whistle_gain = powf(shaft, 2.5f) * (0.35f + 0.65f * boost_norm) * (0.5f + 0.5f * cfg.turbo_stage) * (0.4f + 0.6f * throttle);
 
                     // A wastegate regulates exhaust flow; it does not periodically reverse
                     // compressor flow. Steady boost gets broadband air noise, not a 27 Hz chop.
-                    float hiss = m_hiss_bp.process(white) * (boost_norm * 0.15f + model.wastegate_open * 0.1f);
+                    const float rush = (0.25f + 0.75f * flow) * (boost_norm * 0.15f + model.wastegate_open * 0.1f);
+                    const float hiss = m_hiss_bp.process(white) * rush;
 
                     // compressor surge, the trapped charge stalls the wheel in a train of chops that
                     // slows and falls in pitch as the wheel spins down, the stutututu after a shift
@@ -1762,10 +1812,8 @@ namespace engine_sound
                 float mech = 0.0f;
                 {
                     // every cylinder seats its intake and its exhaust valves once a cycle
-                    m_tick_phase += rpm / 60.0f * static_cast<float>(n) * dt;
-                    if (m_tick_phase >= 1.0f)
+                    if (frame.valve_seated)
                     {
-                        m_tick_phase -= 1.0f;
                         m_tick_env = 0.6f + 0.4f * m_noise.uniform();
                     }
                     float tick = m_tick_hp.process(white) * m_tick_env * 0.3f;
@@ -1788,10 +1836,8 @@ namespace engine_sound
                     float injectors = 0.0f;
                     if (cfg.injection == fuel_injection::direct || cfg.injection == fuel_injection::port_direct)
                     {
-                        m_injector_phase += rpm / 60.0f * static_cast<float>(n) * 0.5f * dt;
-                        if (m_injector_phase >= 1.0f)
+                        if (frame.injected)
                         {
-                            m_injector_phase -= 1.0f;
                             m_injector_env = 0.75f + 0.25f * m_noise.uniform();
                         }
                         m_pump_phase += rpm / 60.0f * 1.5f * dt;
@@ -1871,7 +1917,9 @@ namespace engine_sound
                         motor = ripple + carrier;
                     }
 
-                    mech = ((tick * tick_gain + timing + injectors) * model.structure_gain + fan + whine + motor) * p.mechanical_level * m_view_weight[3];
+                    // The mounts transmit through the body even when the bonnet masks the valve gear.
+                    const float mechanisms = (tick * tick_gain + timing + injectors) * model.structure_gain + fan + whine + motor;
+                    mech = (frame.motion + mechanisms * m_view_weight[3]) * p.mechanical_level;
                     // Measured starts have a broad gear/brush rasp, pulsed by
                     // compression, rather than a single low electronic tone.
                     if (starter_env > 0.0f || starter_click > 1e-5f)
@@ -1909,6 +1957,7 @@ namespace engine_sound
                 const bool bank_0_left = m_bank_pan >= 0.0f;
                 float left   = 0.5f * (m_bank_delay[0].read(bank_0_left ? 1.0f : lag) + m_bank_delay[1].read(bank_0_left ? lag : 1.0f));
                 float right  = 0.5f * (m_bank_delay[1].read(bank_0_left ? 1.0f : lag) + m_bank_delay[0].read(bank_0_left ? lag : 1.0f));
+                const float exhaust_mono = 0.5f * (left + right) * exhaust_gain;
                 left  = left * exhaust_gain + center;
                 right = right * exhaust_gain + center;
                 float mono = 0.5f * (left + right);
@@ -2124,19 +2173,21 @@ namespace engine_sound
         struct model_frame
         {
             float bank[2]   = { 0.0f, 0.0f };
-            float exhaust   = 0.0f;
             float pops      = 0.0f;
             float pulse_env = 0.0f;
             float breath    = 0.0f;
+            float motion    = 0.0f;
             float ripple    = 0.0f;
+            bool valve_seated = false;
+            bool injected = false;
 
             void blend(const model_frame& previous, float gain_new, float gain_previous)
             {
                 bank[0]   = bank[0] * gain_new + previous.bank[0] * gain_previous;
                 bank[1]   = bank[1] * gain_new + previous.bank[1] * gain_previous;
-                exhaust   = exhaust * gain_new + previous.exhaust * gain_previous;
                 pops      = pops * gain_new + previous.pops * gain_previous;
                 pulse_env = pulse_env * gain_new + previous.pulse_env * gain_previous;
+                motion    = motion * gain_new + previous.motion * gain_previous;
                 breath    = breath * gain_new + previous.breath * gain_previous;
             }
         };
@@ -2238,12 +2289,11 @@ namespace engine_sound
             }
 
             // cylinders into their primaries, a cylinder's event angle is its exhaust valve opening
-            const float duration = std::clamp(cfg.intake_valve_duration_deg, 120.0f, 320.0f);
-            const float inverse_duration = 1.0f / duration;
             const float inverse_reference_flow = 1.0f / model.reference_flow;
             float bank_in[2] = { 0.0f, 0.0f };
-            float induction = 0.0f;
+            float induction[2] = {};
             float torque = 0.0f;
+            float header_moment = 0.0f;
             for (cylinder& c : model.cylinders)
             {
                 c.at_valve    = c.up.arrive();
@@ -2255,6 +2305,7 @@ namespace engine_sound
                     const float flow = valve_flow(model, c, tables, dt, jet_noise);
                     // the wave the flow launches, plus the roar of the jet's turbulence
                     excitation = model.primary_impedance * flow + c.turbulence * jet_noise * combustion_noise;
+                    header_moment += c.lever_m * excitation;
                     frame.pulse_env += std::max(flow, 0.0f) * inverse_reference_flow;
                     c.valve_phase += deg_per_sample;
                 }
@@ -2269,20 +2320,33 @@ namespace engine_sound
                 {
                     torque += tables.sine_lobe(since_tdc * (1.0f / 180.0f));
                 }
-                float intake_angle = wrap_720(since_tdc - intake_valve_open_deg);
-                if (intake_angle < duration)
+                const float intake_angle = since_tdc - intake_valve_open_deg;
+                if (intake_angle >= 0.0f && intake_angle < model.intake_duration)
                 {
-                    float valve = tables.sine_lobe(intake_angle * inverse_duration);
-                    float pulse = valve * valve;
-                    // a trumpet per cylinder has no plenum to round each gulp off
-                    induction += (cfg.individual_throttle_bodies ? pulse * pulse : pulse) * c.imbalance;
+                    const float f = since_tdc * engine_model::volume_steps_per_degree;
+                    const int i = static_cast<int>(f);
+                    induction[c.bank] += lerp(model.intake_table[i], model.intake_table[i + 1], f - i) * c.imbalance;
+                    frame.injected |= intake_angle < deg_per_sample && !fuel_cut && m_overrun_level < 0.98f;
                 }
+                // Seat impacts follow the actual cam events, including odd firing intervals.
+                const float inlet_close = intake_angle - model.intake_duration;
+                const float exhaust_close = since_tdc - exhaust_valve_open_deg - model.valve_duration;
+                frame.valve_seated |= (inlet_close >= 0.0f && inlet_close < deg_per_sample) ||
+                                      (exhaust_close >= 0.0f && exhaust_close < deg_per_sample);
             }
             model.torque_ripple = torque;
+            // Pressure times port area gives the force on a bend. This path retains
+            // the firing sequence even when a crossover evens out the tailpipe pulses.
+            frame.motion = model.header_motion.process(header_moment) * model.primary_area * pascal_per_bar * model.mount_gain;
 
-            // airflow follows manifold pressure, so the charge is carried by load and boost, not the pedal
-            const float manifold = std::clamp(0.12f + 0.88f * load + 0.35f * boost_norm, 0.0f, 1.5f);
-            frame.breath = model.intake_runner.process(induction * sqrtf(6.0f / static_cast<float>(n)) * manifold);
+            float demand = induction[0];
+            if (model.banks.size() > 1)
+            {
+                model.intake_crossfeed.write(induction[1]);
+                demand += model.intake_crossfeed.read(1.0f + model.intake_delay);
+            }
+            const float manifold = 0.12f + 0.88f * load + 0.35f * boost_norm * cfg.boost_max_pressure;
+            frame.breath = model.intake_runner.process(demand * model.intake_gain * manifold);
 
             // each junction settles at one pressure, set by every pipe that meets it weighted by its area; each
             // pipe then carries away that pressure less what it brought, so a pulse runs on down the collector and
@@ -2311,7 +2375,7 @@ namespace engine_sound
             for (int b = 0; b < nb; b++)
             {
                 exhaust_bank& bank = model.banks[static_cast<size_t>(b)];
-                bank.primary_mach += (merge_swing[b] * mach_per_bar / bank.cylinder_count - bank.primary_mach) * model.primary_mach_follow;
+                bank.primary_mach += (merge_swing[b] * mach_per_bar / std::max(bank.cylinder_count, 1.0f) - bank.primary_mach) * model.primary_mach_follow;
                 const float mach = std::min(bank.primary_mach, 0.6f);
                 bank.primary_damping = (1.0f - mach) / (1.0f + mach);
             }
@@ -2350,7 +2414,7 @@ namespace engine_sound
 
                 float x = bank.collector_down.arrive();
                 bank.collector_down.send(junction[b] - collector_back[b] + pop);
-                bank.collector_up.send(model.can_reflection * model.collector_flow_damping * x);
+                bank.collector_up.send(model.can_reflection * bank.collector_flow_damping * x);
                 // what goes on into the can has steepened on its way down, outside the loop so no bounce steepens twice
                 x = bank.collector_front.process(x);
                 if (model.turbine_transmission < 1.0f)
@@ -2379,6 +2443,9 @@ namespace engine_sound
             for (int b = 0; b < nb; b++)
             {
                 exhaust_bank& bank = model.banks[static_cast<size_t>(b)];
+                // The can also radiates through its walls. Drive this path from the
+                // inlet pressure, before the chambers and open-end differentiation.
+                const float shell = bank.shell.process(into_can[b]);
                 float x = bank.can.process(into_can[b]);
                 if (cfg.exhaust_valve)
                 {
@@ -2392,8 +2459,7 @@ namespace engine_sound
                 x += bank.exit_reflection.process(x);
                 // far field of the open end, rising with frequency below its corner and flat above
                 x = (x - bank.radiation.process(x)) * model.radiation_gain;
-                frame.bank[b] = x;
-                frame.exhaust += x;
+                frame.bank[b] = bank.outlet_loss.process(x) + shell * (0.45f + 0.55f * model.openness);
             }
             if (nb == 1)
             {
@@ -2508,10 +2574,10 @@ namespace engine_sound
             m_noise.seed(0xA5A5F00Du);
             m_event_rng.seed(0x1234ABCDu);
             m_control_counter = 0;
-            m_whistle_phase = m_whistle_phase2 = m_whistle_phase3 = 0.0f;
-            m_tick_phase = m_whine_phase = m_surge_phase = 0.0f;
+            m_whistle_phase = 0.0f;
+            m_whine_phase = m_surge_phase = 0.0f;
             m_blower_phase = m_cam_drive_phase = m_fan_phase = 0.0f;
-            m_injector_phase = m_injector_env = m_pump_phase = m_pump_env = 0.0f;
+            m_injector_env = m_pump_phase = m_pump_env = 0.0f;
             m_motor_phase = m_motor_electrical_phase = m_inverter_phase = 0.0f;
             m_bov_freq = 3000.0f;
             m_surge_rate = 22.0f;
@@ -2567,7 +2633,7 @@ namespace engine_sound
             if (previous)
             {
                 // carry the crank over so the sound does not restart on an upgrade
-                m_model->crank_angle = fmodf(std::max(previous->crank_angle, 0.0f), 720.0f);
+                m_model->crank_angle = wrap_720(previous->crank_angle);
                 int n = static_cast<int>(m_model->cylinders.size());
                 m_model->next_event = 0;
                 for (int k = 0; k < n; k++)
@@ -2679,17 +2745,24 @@ namespace engine_sound
             m_spark_retard = shifting && throttle > 0.5f;
             m_bank_pan = m_bank_pan_smooth.process(bank_pan);
 
+            // an active flap opens once the driver leans on it past the lower revs, and takes a moment to swing
+            if (cfg.exhaust_valve)
+            {
+                const float flap_target = smoothstep(0.45f, 0.75f, load) * smoothstep(0.2f, 0.45f, rpm_norm);
+                model.set_exhaust_valve(lerp(model.exhaust_valve_open, flap_target, 1.0f - expf(-block_dt / 0.25f)));
+            }
+
             // exhaust gas temperature at the head, about 600 k at idle and 1150 k flat out, it follows slowly as
             // the pipes heat up; hot gas raises every exhaust resonance
             float gas_heat = m_gas_temperature.process(clamp01(load) * (0.3f + 0.7f * rpm_norm));
-            model.set_gas_temperature(600.0f + 550.0f * gas_heat);
             // the flow pushes against the muffler's restriction, and a turbine holds about boost pressure upstream
             const float boost_bar = boost_norm * cfg.boost_max_pressure;
-            model.back_pressure = ambient_pressure * (1.0f + 0.2f * cfg.muffler_level * clamp01(load) * (0.3f + 0.7f * rpm_norm));
-            if (cfg.turbo_enabled)
+            model.back_pressure = ambient_pressure * (1.0f + 0.2f * cfg.muffler_level * (1.0f - 0.5f * model.exhaust_valve_open) * clamp01(load) * (0.3f + 0.7f * rpm_norm));
+            if (model.turbocharged)
             {
                 model.back_pressure += 0.8f * boost_bar * pascal_per_bar;
             }
+            model.set_gas_temperature(600.0f + 550.0f * gas_heat);
             // each cylinder breathes a charge at manifold density every other turn, and pushes it out as exhaust
             const float manifold = ambient_pressure * lerp(0.3f, 1.0f, clamp01(load / 0.85f)) + boost_bar * pascal_per_bar;
             const float charge = manifold / (gas_constant * 320.0f) * 0.9f * cfg.displacement_l * 1.0e-3f / static_cast<float>(model.cylinders.size());
@@ -2726,13 +2799,6 @@ namespace engine_sound
                 m_fan_bp.set_bandpass(std::clamp(blade_hz * 1.4f, 200.0f, 9000.0f), 1.2f, m_sample_rate);
             }
 
-            // an active flap opens once the driver leans on it past the lower revs, and takes a moment to swing
-            if (cfg.exhaust_valve)
-            {
-                const float flap_target = smoothstep(0.45f, 0.75f, load) * smoothstep(0.2f, 0.45f, rpm_norm);
-                model.exhaust_valve_open += (flap_target - model.exhaust_valve_open) * (1.0f - expf(-block_dt / 0.25f));
-            }
-
             if (model.turbocharged)
             {
                 // the gate opens to hold boost, and wider still where the boost is tapered off at the top
@@ -2743,9 +2809,8 @@ namespace engine_sound
                 }
                 model.wastegate_open += (gate - model.wastegate_open) * (1.0f - expf(-block_dt / 0.05f));
 
-                float shaft = m_shaft_smooth.z;
-                float freq  = (900.0f + 6500.0f * powf(shaft, 1.6f)) * model.turbo_pitch;
-                m_whistle_bp.set_bandpass(freq, 8.0f, m_sample_rate);
+                const float band = model.shaft_hz(m_shaft_smooth.z) * 2.6f;
+                m_whistle_bp.set_bandpass(band, cfg.turbo_count > 1 ? 3.5f : 5.0f, m_sample_rate);
                 m_bov_bp.set_bandpass(m_bov_freq, 1.5f, m_sample_rate);
                 // Each returning flow packet sweeps down through the intake resonance.
                 m_surge_bp.set_bandpass(2600.0f + 1800.0f * sqrtf(m_surge_env)
@@ -2878,15 +2943,12 @@ namespace engine_sound
         float m_ear_lag_samples = 0.0f;
 
         float m_whistle_phase  = 0.0f;
-        float m_whistle_phase2 = 0.0f;
-        float m_whistle_phase3 = 0.0f;
         float m_blower_phase   = 0.0f;
         float m_cam_drive_phase = 0.0f;
         one_pole m_chain_slap;
         biquad m_injector_bp;
         biquad m_pump_bp;
         biquad m_fan_bp;
-        float m_injector_phase = 0.0f;
         float m_injector_env   = 0.0f;
         float m_injector_decay = 0.99f;
         float m_pump_phase     = 0.0f;
@@ -2917,7 +2979,6 @@ namespace engine_sound
         float m_shaft_coast = 0.001f;
         float m_surge_rate_slew   = 0.0001f;
         bool  m_prev_shifting  = false;
-        float m_tick_phase     = 0.0f;
         float m_tick_env       = 0.0f;
         float m_tick_decay     = 0.98f;
         float m_whine_phase    = 0.0f;

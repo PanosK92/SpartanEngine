@@ -390,6 +390,7 @@ namespace spartan
         // raise the real coastline above the waves and cut a beach, no full regenerate
         void LockShoreline();
         // trace the flow map into spline ribbons that use the ocean water material
+        void PrepareFlowRivers();
         void SpawnFlowRivers();
 
         // find the first terrain with a heightfield in the loaded world
@@ -754,6 +755,7 @@ namespace spartan
         math::Vector4 m_world_mapping = math::Vector4::Zero;
         // what the erosion simulation moved, only populated on a from-scratch generate
         TerrainErosionMaps m_erosion_maps;
+        std::vector<TerrainFlowPath> m_rivers;
         std::vector<math::Vector3> m_tile_offsets;
         std::vector<math::Vector3> m_positions;
         // unpadded heightfield, procedural ground plus the sculpt layer, live pads restore from this

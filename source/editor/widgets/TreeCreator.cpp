@@ -849,7 +849,7 @@ bool TreeCreator::SaveSpecies(const string& json, string& path, string& error)
         return false;
     }
 
-    // Keep edits to project species alongside the original instead of copying them into engine data.
+    // Keep edits alongside the original preset.
     string root = trees::species_directory();
     for (const auto& existing : m_species)
     {

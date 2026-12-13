@@ -422,6 +422,8 @@ namespace car
             fixed |= sanitize_float(w.thermal.surface[1]);
             fixed |= sanitize_float(w.thermal.surface[2]);
             fixed |= sanitize_float(w.thermal.core);
+            for (auto& sector : w.thermal.offset)
+                for (float& t : sector) fixed |= sanitize_float(t);
             fixed |= sanitize_float(w.effective_radius);
             fixed |= sanitize_float(w.dynamic_camber);
             fixed |= sanitize_float(w.dynamic_toe);
@@ -487,13 +489,46 @@ namespace car
     }
 
 
-    float Simulation::get_assisted_steering_target(float raw_input)
+    void Simulation::update_steering(float dt)
     {
-            float deadzone = PxClamp(spec.steering_deadzone, 0.0f, 0.95f);
-            float magnitude = fabsf(raw_input);
-            float filtered_input = magnitude <= deadzone ? 0.0f : copysignf((magnitude - deadzone) / (1.0f - deadzone), raw_input);
-            float steering_limit = get_steering_speed_limit();
-            return PxClamp(filtered_input, -steering_limit, steering_limit);
+        const float raw = input_target.steering;
+        const float deadzone = PxClamp(spec.steering_deadzone, 0.0f, 0.95f);
+        const float stick = copysignf(PxMax(fabsf(raw) - deadzone, 0.0f) / (1.0f - deadzone), raw);
+        const float limit = get_steering_speed_limit();
+        // Use the full stick travel even at speed. Clipping it left the outer half
+        // of the stick unable to make fine corrections on a loaded front axle.
+        float target = stick * limit;
+        float rate = spec.steering_rate * (input.steering * (target - input.steering) < 0.0f ? 1.0f : limit);
+
+        if (limit < 1.0f && body && wheels[front_left].grounded && wheels[front_right].grounded)
+        {
+            // A position-controlled rack cannot unwind under caster like a loose
+            // steering wheel. During oversteer allow the driver to reach the rolling
+            // direction of the front axle and steer beyond it to arrest the yaw.
+            const PxTransform pose = body->getGlobalPose();
+            const PxVec3 front = (wheel_offsets[front_left] + wheel_offsets[front_right]) * 0.5f;
+            const PxVec3 velocity = pose.q.rotateInv(actor_point_velocity(body, pose.transform(front)));
+            const float yaw = pose.q.rotateInv(body->getAngularVelocity()).y;
+            if (velocity.z > 2.0f && velocity.x * yaw < 0.0f)
+            {
+                const float heading = atan2f(velocity.x, velocity.z);
+                const float slide = PxClamp((fabsf(heading) - 0.025f) / 0.12f, 0.0f, 1.0f);
+                const float yaw_weight = PxClamp(fabsf(yaw) / 0.12f, 0.0f, 1.0f);
+                const float assist = slide * yaw_weight * PxClamp((1.0f - limit) / 0.45f, 0.0f, 1.0f);
+                // Limit the extra lock to a few degrees past the rolling direction.
+                // Handing back full lock on a small slide causes a second snap
+                // as the rear tires regain grip. Always preserve the driver's lock.
+                const bool countering = stick * heading > 0.0f;
+                const float catch_angle = heading + (countering ? stick * 0.08f : 0.0f);
+                const float rack = tanf(PxClamp(catch_angle, -spec.max_steer_angle, spec.max_steer_angle)) / tanf(spec.max_steer_angle);
+                const float aligned = copysignf(powf(fabsf(rack), 1.0f / spec.steering_linearity), rack);
+                const float correction = countering ? copysignf(PxMax(fabsf(target), fabsf(aligned)), stick)
+                                                    : aligned * (1.0f - fabsf(stick)) + target;
+                target = lerp(target, correction, assist);
+                rate = lerp(rate, spec.steering_rate * 3.0f, assist);
+            }
+        }
+        input.steering += PxClamp(target - input.steering, -rate * dt, rate * dt);
     }
 
 
@@ -518,7 +553,7 @@ namespace car
                         // to correct a small yaw disturbance. Peak tracking may
                         // lower the driver's slip limit, never override it upward.
                         const float threshold = spec.tc_use_tire_peak
-                            ? PxMin(configured_limit, get_traction_slip_target(i)) : configured_limit;
+                            ? PxMin(configured_limit, get_peak_slip_ratio(i, false)) : configured_limit;
                         excess_slip = PxMax(excess_slip, wheels[i].slip_ratio - threshold);
                     }
                 }
@@ -549,6 +584,7 @@ namespace car
 
             abs_phase += spec.abs_pulse_frequency * dt;
             abs_phase -= floorf(abs_phase);
+            const float travel_sign = body && body->getGlobalPose().q.rotateInv(body->getLinearVelocity()).z < 0.0f ? -1.0f : 1.0f;
             // Each wheel has its own pressure modulator, as on a real unit. The old controller only cut
             // the torque to abs_release_rate for half of every pulse, so a pedal asking for more than
             // about 1.2 times the grip locked the wheel for the whole stop with the lamp lit.
@@ -557,7 +593,7 @@ namespace car
                 abs_active[i] = false;
                 // the controller reads the wheel speed sensor, the relaxed slip the tire force uses trails it
                 // by a relaxation length of travel and at low speed that lag turns the loop into a lock and release hammer
-                const float slip = -wheels[i].wheel_speed_slip;
+                const float slip = -travel_sign * wheels[i].wheel_speed_slip;
                 const float previous_slip = abs_slip[i];
                 abs_slip[i] = slip;
                 if (!spec.abs_enabled || spec.assists.abs_level <= 0.0f || !wheels[i].grounded)
@@ -571,7 +607,7 @@ namespace car
                 float threshold = spec.abs_slip_threshold * (1.0f - spec.abs_load_sensitivity * (load_factor - 1.0f));
                 // Stay on the rising side of the tire curve. Past the peak the force falls as the slip
                 // grows and the wheel runs away to lock faster than the valves can follow.
-                threshold = PxMax(PxMin(threshold, 0.9f * get_traction_slip_target(i)), 0.01f);
+                threshold = PxMax(PxMin(threshold, 0.9f * get_peak_slip_ratio(i, true)), 0.01f);
                 const float over = slip / threshold - 1.0f;
                 if (over > 0.0f)
                 {
@@ -603,7 +639,7 @@ namespace car
     }
 
 
-    float Simulation::get_traction_slip_target(int i)
+    float Simulation::get_peak_slip_ratio(int i, bool braking)
     {
         const wheel& w = wheels[i];
         const float surface = w.surface_grip > 0 ? w.surface_grip : get_surface_friction(w.contact_surface);
@@ -621,14 +657,17 @@ namespace car
         float best_force = -1, best_slip = 0.01f;
         for (int n = 1; n <= 100; ++n)
         {
-            const float slip = n * 0.01f;
+            // The stored denominator is max(road speed, tread speed). Equal
+            // magnitudes under braking and drive do not give equal brush deflection.
+            const float slip = (braking ? -0.01f : 0.01f) * n;
             float saturation = 0;
             const auto force = spec.tire_model_type == static_cast<int>(tire_model::brush)
                 ? evaluate_brush_model(spec, brush, slip, angle, w.dynamic_camber, w.tire_load, peak_long, peak_lat,
                     (i == front_left || i == rear_left) ? -1.0f : 1.0f, saturation)
                 : evaluate_magic_formula(spec, slip, angle, w.dynamic_camber, w.tire_load, peak_long, peak_lat,
                     w.condition_stiffness, (i == front_left || i == rear_left) ? -1.0f : 1.0f);
-            if (force.longitudinal > best_force) { best_force = force.longitudinal; best_slip = slip; }
+            const float magnitude = fabsf(force.longitudinal);
+            if (magnitude > best_force) { best_force = magnitude; best_slip = fabsf(slip); }
         }
         return best_slip;
     }
@@ -746,12 +785,12 @@ namespace car
     }
 
 
-    tire_condition_modifiers Simulation::get_tire_condition_modifiers(float surface_temperature, float core_temperature, float wear, float load)
+    tire_condition_modifiers Simulation::get_tire_condition_modifiers(float surface_temperature, float core_temperature, float wear, float load, float pressure_bar)
     {
             tire_condition_modifiers modifiers;
             float temperature_range = PxMax(spec.tire_temp_range, 1.0f);
             float core_offset = PxClamp((core_temperature - spec.tire_optimal_temp) / temperature_range, -1.5f, 1.5f);
-            float pressure_ratio = PxClamp(hot_tire_pressure(spec, core_temperature, 0, ambient_pressure / 100000.0f) / PxMax(spec.tire_pressure_optimal, 0.1f), 0.6f, 1.4f);
+            float pressure_ratio = PxClamp(pressure_bar / PxMax(spec.tire_pressure_optimal, 0.1f), 0.6f, 1.4f);
             float pressure_error = pressure_ratio - 1.0f;
             float pressure_grip = PxClamp(1.0f - pressure_error * pressure_error * 0.45f, 0.75f, 1.0f);
             float pressure_stiffness = powf(pressure_ratio, 0.55f);
@@ -965,13 +1004,10 @@ namespace car
             float forward_speed = vel.dot(local_fwd);
             float lateral_speed = vel.dot(local_right);
 
-            float yaw_angle = 0.0f;
-            if (speed > 1.0f)
-            {
-                PxVec3 vel_norm = vel.getNormalized();
-                float cos_yaw = PxClamp(vel_norm.dot(local_fwd), -1.0f, 1.0f);
-                yaw_angle = acosf(fabsf(cos_yaw));
-            }
+            // Yaw is the azimuth of the relative wind. Ignore heave and fold
+            // reverse travel into the same unsigned coefficient tables.
+            const float planar_speed_sq = forward_speed * forward_speed + lateral_speed * lateral_speed;
+            const float yaw_angle = planar_speed_sq > 1.0f ? atan2f(fabsf(lateral_speed), fabsf(forward_speed)) : 0.0f;
 
             // Measure the underfloor gap in metres at both axle stations.
             // Suspension compression includes preload and is not a ride height.
@@ -987,7 +1023,7 @@ namespace car
             float front_gap = floor_gap(cfg.wheelbase * 0.5f), rear_gap = floor_gap(-cfg.wheelbase * 0.5f);
             float ride_height = (front_gap + rear_gap) * 0.5f;
             float pitch_angle = atan2f(front_gap - rear_gap, cfg.wheelbase);
-            float speed_scale = sample_curve(spec.aero_speed_x, spec.aero_speed_scale, spec.aero_speed_count, speed, 1);
+            float speed_scale = sample_curve(spec.aero_speed_x, spec.aero_speed_scale, spec.aero_speed_count, sqrtf(planar_speed_sq), 1);
 
             // speed threshold avoids normalizing zero velocity
             PxVec3 drag_force_vec(0);
@@ -1002,7 +1038,7 @@ namespace car
                     yaw_drag_factor = 1.0f + yaw_factor * (spec.yaw_drag_multiplier - 1.0f);
                 }
 
-                yaw_drag_factor = sample_curve(spec.aero_yaw_x, spec.aero_drag_scale, spec.aero_yaw_count, yaw_angle, yaw_drag_factor);
+                if (spec.yaw_aero_enabled) yaw_drag_factor = sample_curve(spec.aero_yaw_x, spec.aero_drag_scale, spec.aero_yaw_count, yaw_angle, yaw_drag_factor);
                 drag_force_vec = -vel.getNormalized() * base_drag * yaw_drag_factor;
                 // drag acts at the centre of pressure, above the centre of mass, so it also pitches the car
                 safe_add_force_at_pos(body, drag_force_vec, (front_pos + rear_pos) * 0.5f);
@@ -1024,10 +1060,11 @@ namespace car
             PxVec3 rear_downforce_vec(0);
             float ground_effect_factor = 1.0f;
 
-            // low threshold keeps quadratic downforce continuous near rest
-            if (speed > 1.0f)
+            // The lift maps describe flow along the floor. Pure vertical
+            // motion still produces drag, but cannot drive the underfloor.
+            if (planar_speed_sq > 1.0f)
             {
-                float dyn_pressure = 0.5f * air_density * speed * speed;
+                float dyn_pressure = 0.5f * air_density * planar_speed_sq;
 
                 float front_cl = spec.lift_coeff_front;
                 float rear_cl  = spec.lift_coeff_rear;
@@ -2151,6 +2188,28 @@ namespace car
     }
 
 
+    float anti_roll_bar::twist() const
+    {
+        return torsion_joint ? torsion_joint->getTwistAngle() : 0.0f;
+    }
+
+    float anti_roll_bar::torque() const
+    {
+        if (!torsion_joint) return 0.0f;
+        PxVec3 force, moment;
+        torsion_joint->getConstraint()->getForce(force, moment);
+        const PxTransform frame = left_half->getGlobalPose() * torsion_joint->getLocalPose(PxJointActorIndex::eACTOR0);
+        return moment.dot(frame.q.getBasisVector0());
+    }
+
+    PxVec3 anti_roll_bar::reaction(PxSphericalJoint* lower)
+    {
+        if (!lower) return PxVec3(0.0f);
+        PxVec3 force, moment;
+        lower->getConstraint()->getForce(force, moment);
+        return force;
+    }
+
     bool Simulation::create_anti_roll_bar(anti_roll_bar& arb, int left, int right, float stiffness)
     {
             if (stiffness <= 0.0f)
@@ -2166,29 +2225,75 @@ namespace car
             }
 
             PxTransform chassis_pose = body->getGlobalPose();
-            float bar_y = (left_corner.chassis_shock_anchor.y + right_corner.chassis_shock_anchor.y) * 0.5f;
-            float bar_z = (left_corner.chassis_shock_anchor.z + right_corner.chassis_shock_anchor.z) * 0.5f;
-            float track = is_front(left) ? cfg.track_front : cfg.track_rear;
-            float half_span = track * 0.42f;
-            float arm_length = 0.16f;
-            arb.arm_length = arm_length;
-            float arm_z = is_front(left) ? -arm_length : arm_length;
+            // The lower arm is built first for wishbones/struts and after the upper
+            // pair for multi-link suspensions. Mount on the leg facing the bar.
+            const auto& geometry = is_front(left) ? spec.front_geometry : spec.rear_geometry;
+            const int lower = geometry.mechanism == suspension_mechanism::multi_link ? 2 : 0;
+            auto lower_leg = [&](const suspension_corner& corner) -> const suspension_member&
+            {
+                const auto& a = corner.members[lower];
+                const auto& b = corner.members[lower + 1];
+                const float za = chassis_pose.transformInv(a.actor->getGlobalPose().transform(a.local_start)).z;
+                const float zb = chassis_pose.transformInv(b.actor->getGlobalPose().transform(b.local_start)).z;
+                return (is_front(left) ? za < zb : za > zb) ? a : b;
+            };
+            const auto& left_leg = lower_leg(left_corner);
+            const auto& right_leg = lower_leg(right_corner);
+            // Infer the outboard-most pickup with room for the sidewall and link.
+            // Keep it inboard of the steered tire even at full lock.
+            const float sweep = is_front(left) ? cfg.wheel_radius_for(left) * sinf(spec.max_steer_angle) : 0.0f;
+            const float clearance = 0.5f * cfg.wheel_width_for(left) + 0.04f + sweep;
+            const float half_track = 0.5f * (is_front(left) ? cfg.track_front : cfg.track_rear);
+            auto pickup_ratio = [&](const suspension_member& leg)
+            {
+                const PxTransform pose = chassis_pose.transformInv(leg.actor->getGlobalPose());
+                const float inner = fabsf(pose.transform(leg.local_start).x);
+                const float outer = fabsf(pose.transform(leg.local_end).x);
+                return PxClamp((half_track - clearance - inner) / PxMax(outer - inner, 0.01f), 0.35f, 0.8f);
+            };
+            arb.pickup_ratio = PxMin(pickup_ratio(left_leg), pickup_ratio(right_leg));
+            auto pickup = [&](const suspension_member& leg)
+            {
+                return leg.actor->getGlobalPose().transform(leg.local_start + (leg.local_end - leg.local_start) * arb.pickup_ratio);
+            };
+            const PxVec3 left_bottom = pickup(left_leg);
+            const PxVec3 right_bottom = pickup(right_leg);
+            const PxVec3 l = chassis_pose.transformInv(left_bottom);
+            const PxVec3 r = chassis_pose.transformInv(right_bottom);
+            arb.arm_length = PxMax(0.16f, 1.25f * cfg.suspension_travel * arb.pickup_ratio);
+            const float arm_z = is_front(left) ? arb.arm_length : -arb.arm_length;
+            const float bar_y = PxMax(0.5f * (left_corner.chassis_shock_anchor.y + right_corner.chassis_shock_anchor.y),
+                PxMax(l.y, r.y) + cfg.suspension_travel + 0.05f);
+            const float bar_z = 0.5f * (l.z + r.z) - arm_z;
 
-            PxVec3 left_inboard_world = hardpoint_world(chassis_pose, PxVec3(-0.04f, bar_y, bar_z));
-            PxVec3 right_inboard_world = hardpoint_world(chassis_pose, PxVec3(0.04f, bar_y, bar_z));
+            PxVec3 left_inboard_world = hardpoint_world(chassis_pose, PxVec3(-arb.bearing_offset, bar_y, bar_z));
+            PxVec3 right_inboard_world = hardpoint_world(chassis_pose, PxVec3(arb.bearing_offset, bar_y, bar_z));
             PxVec3 left_arm_world = hardpoint_world(
-                chassis_pose, PxVec3(-half_span, bar_y, bar_z + arm_z));
+                chassis_pose, PxVec3(l.x, bar_y, bar_z + arm_z));
             PxVec3 right_arm_world = hardpoint_world(
-                chassis_pose, PxVec3(half_span, bar_y, bar_z + arm_z));
+                chassis_pose, PxVec3(r.x, bar_y, bar_z + arm_z));
             PxVec3 center_world = hardpoint_world(chassis_pose, PxVec3(0.0f, bar_y, bar_z));
 
             auto make_half = [&](const PxVec3& inboard_world, const PxVec3& arm_world, float mass) -> PxRigidDynamic*
             {
-                PxRigidDynamic* half = create_segment_actor(inboard_world, arm_world, 0.016f, mass);
+                // A rigid L-shaped half, with both segments contributing to inertia.
+                const PxVec3 lever = chassis_pose.q.rotate(PxVec3(0, 0, arm_z));
+                const PxVec3 elbow = arm_world - lever;
+                constexpr float radius = 0.016f;
+                PxRigidDynamic* half = create_segment_actor(inboard_world, elbow, radius, mass);
                 if (!half)
                 {
                     return nullptr;
                 }
+                PxShape* arm = multibody.physics->createShape(PxCapsuleGeometry(radius, arb.arm_length * 0.5f - radius), *material, true);
+                if (!arm) return nullptr;
+                configure_mechanism_shape(arm);
+                const PxTransform pose(arm_world - lever * 0.5f, chassis_pose.q * PxQuat(PxHalfPi, PxVec3(0, 1, 0)));
+                arm->setLocalPose(half->getGlobalPose().transformInv(pose));
+                const bool attached = half->attachShape(*arm);
+                arm->release();
+                if (!attached || !PxRigidBodyExt::setMassAndUpdateInertia(*half, mass)) return nullptr;
+
                 // revolute about chassis lateral so each half follows wheel travel
                 PxQuat bar_rotation = chassis_pose.q;
                 PxTransform body_frame(
@@ -2238,32 +2343,22 @@ namespace car
             {
                 return false;
             }
-            // free twist, roll stiffness stays in the force couple path
-            arb.torsion_joint->setMotion(PxD6Axis::eX, PxD6Motion::eLOCKED);
-            arb.torsion_joint->setMotion(PxD6Axis::eY, PxD6Motion::eLOCKED);
-            arb.torsion_joint->setMotion(PxD6Axis::eZ, PxD6Motion::eLOCKED);
-            arb.torsion_joint->setMotion(PxD6Axis::eTWIST, PxD6Motion::eFREE);
-            arb.torsion_joint->setMotion(PxD6Axis::eSWING1, PxD6Motion::eLOCKED);
-            arb.torsion_joint->setMotion(PxD6Axis::eSWING2, PxD6Motion::eLOCKED);
-            arb.torsion_joint->setConstraintFlag(PxConstraintFlag::eENABLE_EXTENDED_LIMITS, true);
+            // The bearings already locate both halves. Couple only their relative twist.
+            for (auto axis : {PxD6Axis::eX, PxD6Axis::eY, PxD6Axis::eZ, PxD6Axis::eTWIST, PxD6Axis::eSWING1, PxD6Axis::eSWING2})
+                arb.torsion_joint->setMotion(axis, PxD6Motion::eFREE);
+            arb.torsion_joint->setConstraintFlag(PxConstraintFlag::eDRIVE_LIMITS_ARE_FORCES, true);
             register_multibody_joint(arb.torsion_joint);
 
-            PxVec3 left_bottom = left_corner.upright->getGlobalPose().transform(
-                left_corner.upright_shock_anchor);
-            PxVec3 right_bottom = right_corner.upright->getGlobalPose().transform(
-                right_corner.upright_shock_anchor);
             arb.left_drop = create_link(left_arm_world, left_bottom, drop_mass, arb.left_half);
             arb.right_drop = create_link(right_arm_world, right_bottom, drop_mass, arb.right_half);
             if (!arb.left_drop || !arb.right_drop)
             {
                 return false;
             }
-            if (!connect_link_to_upright(arb.left_drop, left_corner.upright, left_bottom)
-                || !connect_link_to_upright(arb.right_drop, right_corner.upright, right_bottom))
-            {
-                return false;
-            }
-            return true;
+            // The lower member is actor zero for joint force reporting.
+            arb.left_lower = create_spherical_joint(left_leg.actor, arb.left_drop, left_bottom);
+            arb.right_lower = create_spherical_joint(right_leg.actor, arb.right_drop, right_bottom);
+            return arb.left_lower && arb.right_lower;
     }
 
 
@@ -3012,59 +3107,24 @@ namespace car
                 spring_force[i] = force_magnitude;
             }
 
-            // physical arb bars carry mass only, roll stiffness and bush damping live in the force couple
-            auto apply_anti_roll = [&](int left, int right, float stiffness)
+            // At design height the link travels pickup_ratio times wheel travel.
+            // Virtual work converts wheel rate to torsion rate via (arm / ratio)^2.
+            auto tune_bar = [&](anti_roll_bar& bar, float rate)
             {
-                stiffness *= 0.8f + 0.2f * condition.chassis_quality;
-                if (stiffness <= 0.0f)
-                {
-                    return;
-                }
-                suspension_corner& left_corner = multibody.corners[left];
-                suspension_corner& right_corner = multibody.corners[right];
-                float left_compression = PxClamp(
-                    (left_corner.shock_rest_length - left_corner.shock_length) / left_corner.design_motion_ratio,
-                    -cfg.suspension_travel,
-                    cfg.suspension_travel);
-                float right_compression = PxClamp(
-                    (right_corner.shock_rest_length - right_corner.shock_length) / right_corner.design_motion_ratio,
-                    -cfg.suspension_travel,
-                    cfg.suspension_travel);
-                // shock_velocity > 0 on extension, compression rate delta matches the spring term sign
-                float compression_delta = left_compression - right_compression;
-                float compression_rate_delta =
-                    right_corner.shock_velocity / right_corner.design_motion_ratio - left_corner.shock_velocity / left_corner.design_motion_ratio;
-                float arb_mass = PxMax(spec.arb_mass, 1.0f);
-                float roll_mass = PxMax(cfg.mass * 0.05f, arb_mass);
-                float arb_damping = 2.0f * 0.4f * sqrtf(stiffness * roll_mass);
-                float force_magnitude = PxClamp(
-                    compression_delta * stiffness + compression_rate_delta * arb_damping,
-                    -spec.max_susp_force,
-                    spec.max_susp_force);
-                PxVec3 up = body->getGlobalPose().q.rotate(PxVec3(0.0f, 1.0f, 0.0f));
-                PxVec3 left_bottom = left_corner.upright->getGlobalPose().transform(
-                    left_corner.upright_shock_anchor);
-                PxVec3 right_bottom = right_corner.upright->getGlobalPose().transform(
-                    right_corner.upright_shock_anchor);
-                PxVec3 left_top = body->getGlobalPose().transform(
-                    left_corner.chassis_shock_anchor);
-                PxVec3 right_top = body->getGlobalPose().transform(
-                    right_corner.chassis_shock_anchor);
-                PxVec3 left_force = -up * force_magnitude;
-                PxVec3 right_force = up * force_magnitude;
-                left_corner.forces.arb_on_upright = left_force;
-                right_corner.forces.arb_on_upright = right_force;
-                PxRigidBodyExt::addForceAtPos(
-                    *left_corner.upright, left_force, left_bottom, PxForceMode::eFORCE);
-                PxRigidBodyExt::addForceAtPos(
-                    *right_corner.upright, right_force, right_bottom, PxForceMode::eFORCE);
-                PxRigidBodyExt::addForceAtPos(
-                    *body, -left_force, left_top, PxForceMode::eFORCE);
-                PxRigidBodyExt::addForceAtPos(
-                    *body, -right_force, right_top, PxForceMode::eFORCE);
+                if (!bar.torsion_joint) return;
+                rate = PxMax(0.0f, rate * (0.8f + 0.2f * condition.chassis_quality));
+                const float lever = bar.arm_length / bar.pickup_ratio;
+                const float r2 = lever * lever;
+                const float damping = 0.8f * sqrtf(rate * PxMax(cfg.mass * 0.05f, spec.arb_mass));
+                const PxD6JointDrive current = bar.torsion_joint->getDrive(PxD6Drive::eTWIST);
+                const float limit = spec.max_susp_force * lever;
+                if (current.stiffness == rate * r2 && current.damping == damping * r2 && current.forceLimit == limit) return;
+                PxD6JointDrive drive(rate * r2, damping * r2, limit, false);
+                drive.flags |= PxD6JointDriveFlag::eOUTPUT_FORCE;
+                bar.torsion_joint->setDrive(PxD6Drive::eTWIST, drive);
             };
-            apply_anti_roll(front_left, front_right, spec.front_arb_stiffness);
-            apply_anti_roll(rear_left, rear_right, spec.rear_arb_stiffness);
+            tune_bar(multibody.front_arb, spec.front_arb_stiffness);
+            tune_bar(multibody.rear_arb, spec.rear_arb_stiffness);
     }
 
 
@@ -3532,7 +3592,10 @@ namespace car
             }
             else if (spec.drivetrain_type == 2)
             {
-                raw_radius = (cfg.front_wheel_radius + cfg.rear_wheel_radius) * 0.5f;
+                // The centre shaft sees a weighted sum of wheel speeds, hence
+                // a weighted harmonic radius for equal linear road speeds.
+                const float inverse = lerp(1.0f / PxMax(cfg.rear_wheel_radius, 0.05f), 1.0f / PxMax(cfg.front_wheel_radius, 0.05f), spec.torque_split_front);
+                raw_radius = 1.0f / inverse;
             }
             return std::isfinite(raw_radius) && raw_radius > 0.0f ? PxMax(raw_radius, 0.05f) : 0.34f;
     }
@@ -3540,21 +3603,19 @@ namespace car
 
     float Simulation::get_average_driven_angular_velocity(bool absolute, int* count )
     {
-            float angular_velocity = 0.0f;
-            int driven_count = 0;
-            for (int i = 0; i < wheel_count; i++)
-            {
-                if (is_driven(i))
-                {
-                    angular_velocity += absolute ? fabsf(wheels[i].angular_velocity) : wheels[i].angular_velocity;
-                    driven_count++;
-                }
-            }
-            if (count)
-            {
-                *count = driven_count;
-            }
-            return driven_count > 0 ? angular_velocity / static_cast<float>(driven_count) : 0.0f;
+        auto axle_speed = [&](int left, int right)
+        {
+            const float a = wheels[left].angular_velocity;
+            const float b = wheels[right].angular_velocity;
+            return 0.5f * (absolute ? fabsf(a) + fabsf(b) : a + b);
+        };
+        if (count) *count = spec.drivetrain_type == 2 ? 4 : 2;
+        if (spec.drivetrain_type == 0) return axle_speed(rear_left, rear_right);
+        if (spec.drivetrain_type == 1) return axle_speed(front_left, front_right);
+
+        // Match apply_drive_torque so shaft power equals the sum of the two
+        // axle powers before the centre coupling dissipates relative motion.
+        return lerp(axle_speed(rear_left, rear_right), axle_speed(front_left, front_right), spec.torque_split_front);
     }
 
 
@@ -4125,7 +4186,9 @@ namespace car
         float motor_speed = wheel_speed * spec.final_drive;
         float thermal_limit = PxClamp((spec.battery_cutoff_temp - battery.temperature) / (spec.battery_cutoff_temp - spec.battery_derate_temp), 0.0f, 1.0f);
         float target = is_in_forward_gear() ? get_electric_motor_torque(angular_velocity_to_rpm(fabsf(motor_speed)), input.throttle) * assisted_actuators.engine_torque_scale * thermal_limit : 0;
-        motor_torque = demand > spec.input_deadzone ? lerp(motor_torque, target, exp_decay(spec.electric_torque_response, dt)) : 0;
+        // Regen is a brake request. Do not carry its negative torque into
+        // the motor response filter when the driver gets back on the gas.
+        motor_torque = demand > spec.input_deadzone ? lerp(PxMax(motor_torque, 0.0f), target, exp_decay(spec.electric_torque_response, dt)) : 0;
         motor_torque = PxMin(motor_torque, target);
         regen_axle_torque = 0;
         if (spec.electric_enabled && is_in_forward_gear() && input.brake > 0 && input.throttle <= spec.input_deadzone && fabsf(motor_speed) > 10 && angular_velocity_to_rpm(fabsf(motor_speed)) < spec.electric_motor_max_rpm && !burnout_active)
@@ -4339,8 +4402,8 @@ namespace car
             for (int i = 0; i < wheel_count; i++)
             {
                 wheel& w = wheels[i];
-                tire_condition_modifiers condition = get_tire_condition_modifiers(w.thermal.avg_surface(), w.thermal.core, w.wear, w.tire_load);
                 w.pressure_bar = hot_tire_pressure(spec, w.thermal.core, w.damage, ambient_pressure / 100000.0f);
+                const auto condition = get_tire_condition_modifiers(w.thermal.contact_average(w.rotation), w.thermal.core, w.wear, w.tire_load, w.pressure_bar);
                 w.condition_grip = condition.peak_grip * (1.0f - 0.8f * w.damage);
                 w.condition_stiffness = condition.stiffness;
                 w.condition_relaxation = condition.relaxation;
@@ -4573,6 +4636,10 @@ namespace car
                 // only the drive, the caliper in net_torque is signed against the step start spin and the
                 // loop resigns it every substep instead
                 const float drive_torque = w.drive_torque;
+                // Near sideways travel the clamped slip angle no longer encodes
+                // patch direction. Blend to the measured velocity as the *relaxed*
+                // angle approaches its limit, away from launch and lock-up chatter.
+                const float angle_limit = PxClamp(spec.max_slip_angle, 0.01f, 1.4f);
                 const float rolling_direction = fabsf(vx) > 0.01f ? copysignf(1.0f, vx) : copysignf(1.0f, omega);
                 // Match the torque PhysX receives from the actual contact point,
                 // including camber and off-centre contact. Effective rolling radius
@@ -4589,6 +4656,7 @@ namespace car
                 float sum_camber = 0.0f;
                 float sum_slip_speed = 0.0f;
                 float sum_slip_power = 0.0f;
+                float sector_power[tire_thermal::sectors] = {};
                 float sum_weight = 0.0f;
                 float sum_saturation = 0.0f;
                 float sum_brake = 0.0f;
@@ -4672,7 +4740,16 @@ namespace car
                     if (use_brush)
                     {
                         brush_tire_params brush = evaluate_brush_params(spec, wr_eff, tread_width, w.tire_load, w.condition_stiffness, w.pressure_bar);
-                        dynamic_force = evaluate_brush_model(spec, brush, w.slip_ratio, curve_slip_angle, dyn_camb, w.tire_load, peak_force_long, peak_force_lat, camber_thrust_sign, saturation, rolling_direction);
+                        float slide_long = 0.0f;
+                        float slide_lat = 0.0f;
+                        if (fabsf(w.slip_angle) > 0.8f * angle_limit)
+                        {
+                            const float blend = PxClamp(5.0f * (fabsf(w.slip_angle) / angle_limit - 0.8f), 0.0f, 1.0f);
+                            slide_long = lerp(w.slip_ratio * slip_denominator, wheel_speed - vx, blend);
+                            slide_lat = lerp(tanf(PxClamp(curve_slip_angle, -angle_limit, angle_limit)) * fabsf(vx), vy, blend);
+                        }
+                        dynamic_force = evaluate_brush_model(spec, brush, w.slip_ratio, curve_slip_angle, dyn_camb, w.tire_load,
+                            peak_force_long, peak_force_lat, camber_thrust_sign, saturation, rolling_direction, slide_long, slide_lat);
                         patch_half_length = brush.patch_half_length;
                     }
                     else
@@ -4702,7 +4779,11 @@ namespace car
                     sum_slip_speed += substep_slip_v;
                     // Friction work is force dotted with relative sliding velocity.
                     // A stationary burnout still dissipates power at the tread.
-                    sum_slip_power += PxMax(substep_long * (wheel_speed - vx) - substep_lat * vy, 0.0f);
+                    const float power = PxMax(substep_long * (wheel_speed - vx) - substep_lat * vy, 0.0f);
+                    sum_slip_power += power;
+                    const tire_thermal::footprint patch(w.rotation + 0.5f * omega * substep);
+                    sector_power[patch.first] += power * substep_inverse * (1.0f - patch.fraction);
+                    sector_power[patch.second] += power * substep_inverse * patch.fraction;
                     sum_weight += substep_weight;
                     sum_saturation += saturation;
 
@@ -4779,15 +4860,15 @@ namespace car
 
                 float slip_energy = sum_slip_power * substep_inverse * dt;
                 w.dissipated_energy_j += slip_energy;
-                if (w.thermal.avg_surface() > spec.tire_damage_temp)
+                if (w.thermal.contact_average(w.rotation) > spec.tire_damage_temp)
                     w.damage = PxClamp(w.damage + slip_energy / spec.tire_damage_energy, 0.0f, 1.0f);
-                integrate_tire_thermal(w.thermal, spec, zone_share, sum_slip_power * substep_inverse, rolling_power, environment_enabled ? (body->getLinearVelocity() - wind_velocity).magnitude() : ground_speed, dt, environment_enabled ? ambient_temperature : NAN, environment_enabled ? road_temperature : NAN, environment_enabled ? 1.0f : 0.0f, PxClamp(w.water_depth / 0.0005f, 0.0f, 1.0f));
+                integrate_tire_thermal(w.thermal, spec, zone_share, w.rotation, sector_power, rolling_power, environment_enabled ? (body->getLinearVelocity() - wind_velocity).magnitude() : ground_speed, dt, environment_enabled ? ambient_temperature : NAN, environment_enabled ? road_temperature : NAN, environment_enabled ? 1.0f : 0.0f, PxClamp(w.water_depth / 0.0005f, 0.0f, 1.0f));
 
                 // --- tire wear (per-zone based on local temperature) ---
                 float total_wear = 0.0f;
                 for (int z = 0; z < 3; z++)
                 {
-                    float zone_excess = PxMax(w.thermal.surface[z] - spec.tire_optimal_temp, 0.0f) / PxMax(spec.tire_temp_range, 1.0f);
+                    float zone_excess = PxMax(w.thermal.contact(w.rotation, z) - spec.tire_optimal_temp, 0.0f) / PxMax(spec.tire_temp_range, 1.0f);
                     float zone_wear = spec.tire_wear_rate * (1.0f + zone_excess * spec.tire_wear_heat_mult);
                     total_wear += zone_wear;
                 }
@@ -4900,7 +4981,7 @@ namespace car
         }
 
         const float shares[3] = { 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };
-        integrate_tire_thermal(w.thermal, spec, shares, 0.0f, 0.0f, (body->getLinearVelocity() - wind_velocity).magnitude(), dt, environment_enabled ? ambient_temperature : NAN);
+        integrate_tire_thermal(w.thermal, spec, shares, w.rotation, nullptr, 0.0f, (body->getLinearVelocity() - wind_velocity).magnitude(), dt, environment_enabled ? ambient_temperature : NAN);
         w.rotation += w.angular_velocity * dt;
     }
 
@@ -5317,6 +5398,7 @@ namespace car
                 wheels[i].wear = 0.0f;
                 wheels[i].damage = 0;
                 wheels[i].dissipated_energy_j = 0;
+                wheels[i].thermal = {};
                 wheels[i].thermal.surface[0] = environment_enabled ? ambient_temperature : PxMax(spec.tire_ambient_temp, 0.0f);
                 wheels[i].thermal.surface[1] = environment_enabled ? ambient_temperature : PxMax(spec.tire_ambient_temp, 0.0f);
                 wheels[i].thermal.surface[2] = environment_enabled ? ambient_temperature : PxMax(spec.tire_ambient_temp, 0.0f);
@@ -6342,14 +6424,7 @@ namespace car
                 return;
             }
 
-            float steering_target = get_assisted_steering_target(input_target.steering);
-            float diff = steering_target - input.steering;
-            // Winding lock on slows with the speed limited lock, so a key or stick takes the same time
-            // to reach whatever lock the speed allows. At a fixed rate a tenth of a second on a key
-            // at 250 km/h asked for well over a g. Unwinding toward centre keeps the full rate.
-            float winding_scale = diff * input.steering < 0.0f ? 1.0f : get_steering_speed_limit();
-            float max_change = spec.steering_rate * winding_scale * dt;
-            input.steering = (fabsf(diff) <= max_change) ? steering_target : input.steering + ((diff > 0) ? max_change : -max_change);
+            update_steering(dt);
 
             // pedals smooth application but release immediately
             input.throttle = (input_target.throttle < input.throttle) ? input_target.throttle
@@ -6678,7 +6753,7 @@ namespace car
                     const float shares[3] = { 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };
                     for (int i = 0; i < wheel_count; i++)
                     {
-                        integrate_tire_thermal(wheels[i].thermal, spec, shares, 0.0f, 0.0f, wind_velocity.magnitude(), dt, environment_enabled ? ambient_temperature : NAN, environment_enabled ? road_temperature : NAN, environment_enabled && wheels[i].grounded ? 1.0f : 0.0f, PxClamp(wheels[i].water_depth / 0.0005f, 0.0f, 1.0f));
+                        integrate_tire_thermal(wheels[i].thermal, spec, shares, wheels[i].rotation, nullptr, 0.0f, wind_velocity.magnitude(), dt, environment_enabled ? ambient_temperature : NAN, environment_enabled ? road_temperature : NAN, environment_enabled && wheels[i].grounded ? 1.0f : 0.0f, PxClamp(wheels[i].water_depth / 0.0005f, 0.0f, 1.0f));
                         float retention = expf(-spec.brake_cooling_base * dt / PxMax(spec.brake_thermal_mass * spec.brake_specific_heat, 1.0f));
                         wheels[i].brake_temp = (environment_enabled ? ambient_temperature : spec.brake_ambient_temp) + (wheels[i].brake_temp - (environment_enabled ? ambient_temperature : spec.brake_ambient_temp)) * retention;
                     }

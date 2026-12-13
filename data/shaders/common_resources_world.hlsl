@@ -16,7 +16,7 @@ Texture2D tex_blue_noise : register(t19);
 
 // terrain heightfield analysis, baked once per terrain generate, sampled in normalized terrain xz
 // map a: r = curvature (0.5 is flat), g = flow accumulation, b = sky occlusion, a = sediment deposition
-// map b: r = wear (bedrock exposure), g = insolation, b = normalized height, a = talus (scree)
+// map b: r = wear (bedrock exposure), g = insolation, b = river sediment, a = talus (scree)
 // space 0, next to perlin, bindless arrays live in other spaces so these registers are free here
 Texture2D<float4> tex_terrain_map_a : register(t15);
 Texture2D<float4> tex_terrain_map_b : register(t16);

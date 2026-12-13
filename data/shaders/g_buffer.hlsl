@@ -1888,8 +1888,32 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         foliage_sun_shadow = max(foliage_sun_shadow, (1.0f - crown_ao) * 0.48f);
     }
 
+    // V measures metres downstream, wrapped at 32 m. Integer cycles per
+    // interval keep the phases continuous across segment boundaries.
+    if (surface.is_river())
+    {
+        float u = vertex.uv_misc.x;
+        float v = vertex.uv_misc.y * (6.2831853f / 32.0f);
+        float time = (float)buffer_frame.time;
+        float3 flow = normalize(vertex.tangent);
+        float3 side = normalize(cross(vertex.normal, flow));
+        float eddy = sin(13.0f * u + 3.0f * v - time * 0.75f);
+        float ripple = sin(17.0f * v - time * 4.6f + 4.0f * u + eddy);
+        float chop = sin(41.0f * v - time * 9.7f - 19.0f * u + 1.8f * eddy);
+        float fade = 1.0f - smoothstep(40.0f, 220.0f, distance);
+        float bank = smoothstep(0.52f, 1.0f, abs(u));
+        normal = normalize(vertex.normal + fade * (flow * (0.055f * ripple + 0.035f * chop)
+            + side * (0.035f * eddy + 0.025f * chop)));
+        roughness = 0.11f + bank * 0.09f;
+        // Water has no diffuse lobe. Carry advected froth in its unused red
+        // channel for the reflection and transmission composite.
+        float streak = sin(72.0f * u + 2.0f * eddy + 5.0f * v - time * 1.3f);
+        float rapids = saturate(-flow.y * 9.0f);
+        albedo.r = fade * (0.48f * bank + 0.65f * rapids) * smoothstep(0.52f, 0.96f,
+            0.52f * streak + 0.30f * ripple + 0.18f * chop);
+    }
     // fft ocean shading, normal from the displaced surface so lighting follows the swell
-    if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
+    else if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
     {
 #ifndef VISIBILITY_RESOLVE
         [loop] for (uint h = 0; h < buffer_frame.ocean_hull_count; ++h)

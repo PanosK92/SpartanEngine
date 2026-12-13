@@ -55,7 +55,7 @@ Brush work lives in the **sculpt layer**, apart from the generated ground. It is
 
 Choose **Raise** or **Lower** to move ground, **Smooth** to average neighboring samples, or **Flatten** to bring them toward one elevation. **Terrace** pulls each point to the nearest multiple of **Step height**. **Noise** roughens a surface with hills and dips anchored to the terrain. **Restore** brushes away the accumulated sculpt displacement toward the original generated height. On the example island this can expose the flat starting terrain. Undo restores the stroke.
 
-Use **Round** for an even footprint, **Ring** for a raised rim and **Ridge** for a narrow crest. **Rotation** turns directional tips. **Import brush image** reads a grayscale mask, fitted to a 128 × 128 square inside the brush circle. White gives full strength and black leaves the ground untouched. A preview shows the sampled footprint. Imported images stay in the Tip menu for the editor session. Try the [striated rock tip](../data/brushes/striated_rock.png) on a hillside with Raise. In an installed project the same image is available at `project/terrain_example_resources/brushes/striated_rock.png`.
+Use **Round** for an even footprint, **Ring** for a raised rim and **Ridge** for a narrow crest. **Rotation** turns directional tips. **Import brush image** reads a grayscale mask, fitted to a 128 × 128 square inside the brush circle. White gives full strength and black leaves the ground untouched. A preview shows the sampled footprint. Imported images stay in the Tip menu for the editor session. Try `project/terrain_example_resources/brushes/striated_rock.png` on a hillside with Raise.
 
 ### Ground
 

@@ -100,6 +100,26 @@ namespace spartan::world_systems
     const Config& GetConfig() { return config; }
     Config& GetMutableConfig() { return config; }
 
+    // A zero delay hands the next wildlife update to the script. A positive delay
+    // retires the animal into the existing population pool until it can be placed again.
+    bool ControlWildlife(Entity* entity, float respawn_delay)
+    {
+        if (!config.ambient_wildlife || !entity || !entity->IsActive()) return false;
+        for (auto& animal : ambient_wildlife::animals)
+        {
+            if (animal.id != entity->GetObjectId() || !animal.placed) continue;
+            animal.script_controlled = respawn_delay <= 0;
+            if (!animal.script_controlled)
+            {
+                entity->SetActive(false);
+                animal.placed = false;
+                animal.retry = respawn_delay;
+            }
+            return true;
+        }
+        return false;
+    }
+
     bool GetPlayerEyes(math::Vector3& eyes, math::Vector3& forward)
     {
         using namespace player_body::detail;

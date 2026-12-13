@@ -120,6 +120,39 @@ namespace car
         float surface[3] = { 50.0f, 50.0f, 50.0f }; // inside, middle, outside
         float core        = 50.0f;
 
+        // Circumferential deviations from each zone mean, in degrees C.
+        // A locked wheel keeps heating the same tread instead of the whole belt.
+        static constexpr int sectors = 16;
+        float offset[sectors][3] = {};
+
+        struct footprint
+        {
+            int first, second;
+            float fraction;
+
+            explicit footprint(float rotation)
+            {
+                const float turns = rotation / PxTwoPi;
+                const float index = (turns - floorf(turns)) * sectors;
+                first = static_cast<int>(index) % sectors;
+                second = (first + 1) % sectors;
+                fraction = index - floorf(index);
+            }
+
+            float weight(int i) const { return i == first ? 1.0f - fraction : i == second ? fraction : 0.0f; }
+        };
+
+        float contact(float rotation, int zone) const
+        {
+            const footprint f(rotation);
+            return surface[zone] + offset[f.first][zone] * (1.0f - f.fraction) + offset[f.second][zone] * f.fraction;
+        }
+
+        float contact_average(float rotation) const
+        {
+            return (contact(rotation, 0) + contact(rotation, 1) + contact(rotation, 2)) / 3.0f;
+        }
+
         float avg_surface() const { return (surface[0] + surface[1] + surface[2]) / 3.0f; }
     };
 

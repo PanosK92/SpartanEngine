@@ -5223,6 +5223,7 @@ namespace spartan
                 properties[count].flags |= material->GetProperty(MaterialProperty::PaintPreset) > 0.0f        ? (1U << 25) : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsHair)                    ? (1U << 26) : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsGuardrail)               ? (1U << 27) : 0;
+                properties[count].flags |= material->GetProperty(MaterialProperty::IsRiver)                   ? (1U << 28) : 0;
                 // keep in sync with Surface struct in common_structs.hlsl
             }
         };
@@ -9135,14 +9136,23 @@ namespace spartan
             }
         }
         Pass_LightFlares(eye_layer);
+        // Fog the background to scene depth. Clouds add only the fog in front
+        // of their own layer. Keep fog inspection modes on top of the scene.
+        const bool inspect_fog = cvar_fog_debug.GetValue() >= 0.5f;
+        if (!inspect_fog)
+        {
+            Pass_Fog_Composite(eye_layer);
+        }
         if (clouds_prepared)
         {
             const bool xr_stereo = IsStereoView();
             Pass_Clouds(eye_layer, !xr_stereo || eye == Xr::eye_count - 1);
         }
 
-        // Compose camera transport once, including sky, clouds, IBL and reflections.
-        Pass_Fog_Composite(eye_layer);
+        if (inspect_fog)
+        {
+            Pass_Fog_Composite(eye_layer);
+        }
 
         // forward glass and alpha-blended meshes composite over the finished opaque + water + clouds + fog frame
         if (!IsRestirActive() && m_forward_transparents_present)

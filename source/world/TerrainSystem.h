@@ -96,7 +96,7 @@ namespace spartan
         float flow_high = 0.85f;
     };
 
-    // one traced drainage path in terrain local space, ready for a spline ribbon
+    // one traced drainage path in terrain local space, ordered from source to sea
     struct TerrainFlowPath
     {
         std::vector<math::Vector3> points;
@@ -138,7 +138,6 @@ namespace spartan
         std::vector<float> deposition;  // sediment accumulation
         std::vector<float> wear;        // bedrock exposure
         std::vector<float> insolation;  // fraction of the sun path that reaches the surface
-        std::vector<float> height_norm; // normalized altitude
         std::vector<float> talus;       // scree, slope just under the angle of repose
 
         bool IsValid() const
@@ -146,7 +145,7 @@ namespace spartan
             const size_t n = static_cast<size_t>(width) * height;
             return n > 0 && curvature.size() == n && flow.size() == n && occlusion.size() == n &&
                    deposition.size() == n && wear.size() == n && insolation.size() == n &&
-                   height_norm.size() == n && talus.size() == n;
+                   talus.size() == n;
         }
     };
 
@@ -398,7 +397,7 @@ namespace spartan
             const TerrainChannelCarve& params
         );
 
-        // walk the channel mask downhill into polylines the spline water can extrude
+        // trace the main stems of coastal drainage basins
         static void TraceFlowPaths(
             std::vector<TerrainFlowPath>& paths_out,
             const std::vector<math::Vector3>& positions,

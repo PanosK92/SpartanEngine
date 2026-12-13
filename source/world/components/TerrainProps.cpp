@@ -984,6 +984,7 @@ namespace spartan
                 const float deposition  = m_map_a_pixels[offset + 3] * (1.0f / 255.0f);
                 const float wear        = m_map_b_pixels[offset + 0] * (1.0f / 255.0f);
                 const float insolation  = m_map_b_pixels[offset + 1] * (1.0f / 255.0f);
+                const float river       = m_map_b_pixels[offset + 2] * (1.0f / 255.0f);
                 const float talus       = m_map_b_pixels[offset + 3] * (1.0f / 255.0f);
 
                 auto score = [&](int layer_index) -> float
@@ -1016,6 +1017,12 @@ namespace spartan
                         continue;
                     }
 
+                    // Match the river sediment blend in terrain_layer_weight.
+                    if (river > 0.0f)
+                    {
+                        const float sediment = int(layer) == sand_i ? 2.4f : (int(layer) == gravel_i ? 1.8f : 0.0f);
+                        scores[layer] = lerp(scores[layer], sediment, river);
+                    }
                     if (scores[layer] > 0.0f)
                     {
                         const float breakup = terrain_jitter(perlin, world_x, world_z, 3.1f + static_cast<float>(shader_index) * 2.3f);
@@ -1155,6 +1162,10 @@ namespace spartan
                     rock = saturate(rock_raw);
                 }
 
+                grass *= saturate(1.0f - river * 2.0f);
+                trees *= saturate(1.0f - river * 2.0f);
+                // Favour loose stones on the gravel fringe, keeping the bed clear.
+                rock = lerp(rock, 1.0f, saturate(river * 2.0f)) * saturate((1.0f - river) * 3.0f);
                 m_prop_mask_pixels[offset + 0] = static_cast<uint8_t>(grass * 255.0f + 0.5f);
                 m_prop_mask_pixels[offset + 1] = static_cast<uint8_t>(trees * 255.0f + 0.5f);
                 m_prop_mask_pixels[offset + 2] = static_cast<uint8_t>(rock * 255.0f + 0.5f);

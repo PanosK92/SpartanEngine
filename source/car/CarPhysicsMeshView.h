@@ -387,8 +387,7 @@ namespace spartan
             tangent.Normalize();
             Quaternion orientation;
             orientation.FromAxes(axis, tangent, Vector3::Cross(axis, tangent).Normalized());
-            // Same six turns, reference direction and sin(pi*t) envelope as the
-            // debug spring, sampled densely for a smooth solid wire.
+            // Keep all six turns outside the damper, including at the spring seats.
             primitive("unit coil", start, orientation, Vector3(length, radius, radius), color, []
             {
                 Geometry g;
@@ -397,12 +396,9 @@ namespace spartan
                 {
                     const float t = static_cast<float>(step) / steps;
                     const float a = t * 12.0f * math::pi;
-                    const float envelope = sinf(t * math::pi);
                     const Vector3 radial(0, cosf(a), sinf(a));
-                    const Vector3 center(t, radial.y * envelope, radial.z * envelope);
-                    const float derivative = math::pi * cosf(t * math::pi);
-                    const Vector3 along = Vector3(1, derivative * cosf(a) - envelope * sinf(a) * 12 * math::pi,
-                        derivative * sinf(a) + envelope * cosf(a) * 12 * math::pi).Normalized();
+                    const Vector3 center(t, radial.y, radial.z);
+                    const Vector3 along = Vector3(1, -sinf(a) * 12 * math::pi, cosf(a) * 12 * math::pi).Normalized();
                     const Vector3 across = Vector3::Cross(along, radial).Normalized();
                     const Vector3 normal_axis = Vector3::Cross(across, along).Normalized();
                     for (uint32_t side = 0; side <= sides; ++side)

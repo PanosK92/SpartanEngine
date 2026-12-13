@@ -414,7 +414,7 @@ namespace editor_mcp
                 const string* json = find_any(request, { "json", "species" });
                 if (!json || json->empty())
                 {
-                    return failure("pass the species as json, the schema is the one in data/trees/species");
+                    return failure("pass the species as json, the schema is the one in project/game_resources/trees/species");
                 }
 
                 string path;

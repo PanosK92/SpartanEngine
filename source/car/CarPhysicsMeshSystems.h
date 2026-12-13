@@ -334,13 +334,12 @@ namespace spartan
                 box("ABS / wheel channel "+std::to_string(i),ecu+Vector3((static_cast<float>(i)-1.5f)*0.05f,0.04f,0),Vector3(0.03f,0.015f,0.045f),sim.is_abs_active(i) ? spring : alloy);
             box("Traction control / intervention",ecu+Vector3(0.15f,0,0),Vector3(0.03f,0.035f,0.05f),sim.is_tc_active() ? spring : alloy);
         }
-        // Aero force application sites come from the solver, not the decorative body.
+        // Force application points are drawn by the skeleton traversal. A lift
+        // coefficient alone does not imply a separate physical wing.
         const auto& aero = sim.get_aero_debug();
         if (aero.valid)
         {
-            if (p.lift_coeff_front != 0)
-                box("Aerodynamics / front force surface",local_actor(aero.front_aero_pos),Vector3(cfg.track_front*0.7f,0.012f,0.12f),steel);
-            if (p.lift_coeff_rear != 0)
+            if (p.drs_enabled && p.lift_coeff_rear != 0)
                 part("Aerodynamics / rear DRS surface","box",local_actor(aero.rear_aero_pos),Quaternion::FromAxisAngle(Vector3::Right,sim.get_drs_active() ? -0.35f : 0.10f),Vector3(cfg.track_rear*0.7f,0.012f,0.15f),steel);
             if (p.ground_effect_enabled)
                 box("Aerodynamics / ground effect surface",Vector3(0,p.underfloor_y,0),Vector3(0.25f,0.012f,cfg.wheelbase*0.5f),steel);

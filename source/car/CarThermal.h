@@ -10,11 +10,11 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace car
 {
-    // Three equal-capacity surface zones exchange energy with one bulk carcass.
+    // Each of three tread zones shares its heat capacity among equal sectors.
     // Shares sum to one; powers are W. Evaluate every flux from the old state so
     // surface/core exchange conserves energy independently of zone order.
     inline void integrate_tire_thermal(tire_thermal& thermal, const car_preset& preset,
-        const float shares[3], float slip_power, float rolling_power, float airspeed, float dt, float ambient = NAN, float road = NAN, float contact = 0, float wet = 0)
+        const float shares[3], float rotation, const float* sector_power, float rolling_power, float airspeed, float dt, float ambient = NAN, float road = NAN, float contact = 0, float wet = 0)
     {
         if (!std::isfinite(ambient)) ambient = preset.tire_ambient_temp;
         if (!std::isfinite(road)) road = ambient;
@@ -28,16 +28,27 @@ namespace car
         const float conductance = preset.tire_surface_core_conductance / 3.0f;
         const float cooling = (preset.tire_heat_transfer_static + preset.tire_heat_transfer_airflow * fabsf(airspeed)) * (1.0f + 1.5f * water);
         float core_power = PxMax(rolling_power, 0.0f) - 0.1f * cooling * (thermal.core - ambient);
+        constexpr int count = tire_thermal::sectors;
+        const tire_thermal::footprint patch(rotation);
+        const float road_transfer = 40.0f * (1.0f + 3.0f * water) * PxClamp(contact, 0.0f, 1.0f);
         for (int zone = 0; zone < 3; ++zone)
         {
-            float exchange = conductance * (thermal.surface[zone] - thermal.core);
-            // A fixed heat partition is an approximation; the remainder heats the road.
-            float surface_power = 0.9f * PxMax(slip_power, 0.0f) * shares[zone]
-                - exchange - cooling / 3.0f * (thermal.surface[zone] - ambient)
-                + 40.0f * (1.0f + 3.0f * water) * PxClamp(contact, 0.0f, 1.0f) * shares[zone] * (road - thermal.surface[zone]);
-            core_power += exchange;
-            thermal.surface[zone] = PxClamp(thermal.surface[zone] + surface_power * dt / surface_capacity,
-                minimum, preset.tire_max_temp);
+            // Heat exchange and air cooling act on the full circumference. Only
+            // contacting sectors exchange heat with the road and receive slip work.
+            core_power += conductance * (thermal.surface[zone] - thermal.core);
+            float sum = 0.0f;
+            for (int i = 0; i < count; ++i)
+            {
+                const float t = thermal.surface[zone] + thermal.offset[i][zone];
+                const float local = 0.9f * (sector_power ? sector_power[i] : 0.0f)
+                    + road_transfer * patch.weight(i) * (road - t);
+                const float power = local * shares[zone] * count - conductance * (t - thermal.core)
+                    - cooling / 3.0f * (t - ambient);
+                thermal.offset[i][zone] = PxClamp(t + power * dt / surface_capacity, minimum, preset.tire_max_temp);
+                sum += thermal.offset[i][zone];
+            }
+            thermal.surface[zone] = sum / count;
+            for (auto& sector : thermal.offset) sector[zone] -= thermal.surface[zone];
         }
         thermal.core = PxClamp(thermal.core + core_power * dt / core_capacity, minimum, preset.tire_max_temp);
     }

@@ -32,9 +32,10 @@ static const float cumulus_thickness      = cumulus_top_alt - cumulus_bottom_alt
 static const float cumulus_shape_scale    = 1.0 / 12000.0;
 static const float cumulus_detail_scale   = 1.0 / 2600.0;
 static const float cumulus_coverage_scale = 1.0 / 60000.0;
-static const float cumulus_coverage_open   = 0.38;   // coverage under which the base shape leaves no cloud
-static const float cumulus_coverage_closed = 0.70;   // coverage over which the base shape leaves no gap
+static const float cumulus_coverage_open   = 0.30;
+static const float cumulus_coverage_closed = 0.70;
 static const float cumulus_weather_fringe  = 0.70;   // share of the weather signal a cloud field takes from its clear edge to its closed core
+static const float cumulus_detail_bound    = 0.10;   // maximum outward displacement in density space
 static const float cumulus_density_mul    = 1.30;
 
 // coverage is authored on the directional light, 0 is clear and 1 is overcast
@@ -47,7 +48,7 @@ float cloud_coverage_cirrus()
 {
     return saturate(buffer_frame.cloud_coverage) * 0.58;
 }
-static const float cumulus_sigma_t        = 0.012;
+static const float cumulus_sigma_t        = 0.029;
 
 static const float cumulus_shell_padding      = 0.0;
 
@@ -89,13 +90,10 @@ static const float  cloud_ambient_sky      = 0.80;   // share of the mean sky ra
 static const float  cloud_ambient_sky_base = 0.20;   // share of it that still reaches the base through the cloud
 static const float3 cloud_ground_albedo    = float3(0.20, 0.18, 0.14); // warm terrain under the clouds
 
-// multiple scattering octaves, every octave halves the extinction and the phase eccentricity
-// and keeps 0.85 of the energy, eight of them bring an optically thick sunlit face to ~0.25 of
-// the sun illuminance per steradian, the 0.8 / pi a water cloud of albedo 0.8 reflects, five
-// at 0.75 stopped at half of that and the clouds rendered no brighter than the blue sky
+// Higher orders lose directionality faster than extinction so thick cores stay shaded.
 static const int    cloud_scatter_octaves       = 8;
-static const float  cloud_scatter_extinction    = 0.5;
-static const float  cloud_scatter_contribution  = 0.85;
+static const float  cloud_scatter_extinction    = 0.69;
+static const float  cloud_scatter_contribution  = 0.91;
 static const float  cloud_scatter_eccentricity  = 0.5;
 
 // night lighting, moon and airglow share night_sky_* / night_moon_to_sun from common.hlsl
@@ -108,7 +106,7 @@ static const float  cloud_aerial_falloff  = 4.0e-5;
 
 // distance adaptive steps preserve nearby detail while bounding ray cost
 static const int    cumulus_march_steps   = 512;
-static const float  cumulus_step_min      = 48.0;
+static const float  cumulus_step_min      = 32.0;
 static const float  cumulus_step_max      = 192.0;
 static const float  cumulus_step_far      = 384.0;    // step at the range limit, a cloud pixel is ~100 m wide out there
 static const float  cumulus_range_max     = 60000.0;  // haze leaves ~9 percent contribution at this distance
@@ -382,14 +380,12 @@ float2 cloud_weather(Texture3D noise, SamplerState samp, float3 pos)
 
     // towers stand in the cores of the fields, the low flat types fill the rest of the sky
     float type_signal = smoothstep(0.0, 1.0, saturate((nb.b - 0.33) / 0.34) * 0.7 + cells_a * 0.3);
-    float type        = lerp(0.2, 1.0, type_signal * type_signal);
+    float type        = lerp(0.2, 1.0, type_signal);
     if (fill <= 0.0)
     {
         return float2(0.0, type);
     }
 
-    // the base shape sits between 0.3 and 0.45 nearly everywhere, so it goes from scattered puffs
-    // to a closed deck inside a narrow band of coverage, past that band a deck only gets thicker
     float coverage = lerp(cumulus_coverage_open, cumulus_coverage_closed, pow(fill, 0.35));
     coverage       = lerp(coverage, 1.0, fill * smoothstep(0.7, 1.0, authored));
     return float2(coverage, type);
@@ -400,117 +396,47 @@ float3 cloud_rotate_detail(float3 p)
     return float3(dot(p, float3(0.36, 0.48, 0.80)), dot(p, float3(-0.80, 0.60, 0.0)), dot(p, float3(-0.48, -0.64, 0.60)));
 }
 
-float cloud_shape_cumulus(float4 shape_noise)
+// Use the same coarse field for empty-space probes, lighting and the camera.
+// Worley peaks are cell centres. Keeping them positive builds convex lobes.
+float cloud_cumulus_field(float3 pos, Texture3D noise, SamplerState samp, float2 weather, out float h_norm, out float3 local)
 {
-    float worley_fbm =
-        shape_noise.g * 0.625 +
-        shape_noise.b * 0.250 +
-        shape_noise.a * 0.125;
-    return cloud_remap(
-        shape_noise.r,
-        -(1.0 - worley_fbm),
-        1.0,
-        0.0,
-        1.0
-    );
+    float altitude = length(pos - cloud_earth_center) - cloud_earth_radius;
+    h_norm = (altitude - cumulus_bottom_alt) / cumulus_thickness;
+    local = pos + cloud_wind_drift(cumulus_wind_speed_mul) + cumulus_wind_offset;
+    float profile = cloud_height_profile_cumulus(h_norm, weather.y);
+    if (profile <= 0.0 || weather.x <= 0.0)
+        return -1.0;
+
+    float3 uvw = local * cumulus_shape_scale;
+    uvw.y *= lerp(1.0, 0.68, weather.y);
+    float4 shape = noise.SampleLevel(samp, uvw, 0);
+    float lobes = dot(shape.gba, float3(0.58, 0.25, 0.10)) + shape.r * 0.12;
+    return lobes - 0.16 + profile * weather.x - 1.0;
 }
 
 float cloud_density_cumulus(float3 pos, Texture3D noise, SamplerState samp, float2 weather, out float h_norm)
 {
-    float altitude = length(pos - cloud_earth_center) -
-        cloud_earth_radius;
-    h_norm = (altitude - cumulus_bottom_alt) /
-        cumulus_thickness;
-    float profile = cloud_height_profile_cumulus(
-        h_norm,
-        weather.y
-    );
-    if (profile <= 0.0 || weather.x <= 0.0)
-    {
+    float3 local;
+    float field = cloud_cumulus_field(pos, noise, samp, weather, h_norm, local);
+    if (field <= -cumulus_detail_bound)
         return 0.0;
-    }
 
-    float3 pos_n = pos +
-        cloud_wind_drift(cumulus_wind_speed_mul) +
-        cumulus_wind_offset;
-    float4 shape_noise = cloud_sample_noise(
-        noise,
-        samp,
-        pos_n * cumulus_shape_scale
-    );
-    float base_shape = cloud_shape_cumulus(shape_noise);
-    float dimensional_profile = profile * weather.x;
-    float density = saturate(
-        base_shape -
-        (1.0 - dimensional_profile)
-    );
-    if (density <= 0.0)
-    {
-        return 0.0;
-    }
-
-    float3 detail_position = cloud_rotate_detail(pos_n);
-    float4 detail_noise = cloud_sample_noise(
-        noise,
-        samp,
-        detail_position * cumulus_detail_scale +
-        0.217
-    );
-    float detail_fbm =
-        detail_noise.g * 0.625 +
-        detail_noise.b * 0.250 +
-        detail_noise.a * 0.125;
-    detail_fbm = lerp(
-        1.0 - detail_fbm,
-        detail_fbm,
-        saturate(h_norm * 10.0)
-    );
-    density = cloud_remap(
-        density,
-        detail_fbm * 0.30,
-        1.0,
-        0.0,
-        1.0
-    );
-    return pow(saturate(density), 0.65) *
-        cumulus_density_mul;
+    // Rotate the smaller billows away from the shape grid and break up their
+    // edges at a second, non-integral frequency. Both travel with the wind.
+    float3 uvw = cloud_rotate_detail(local) * cumulus_detail_scale + 0.217;
+    float3 detail = noise.SampleLevel(samp, uvw, 0).gba;
+    float billows = dot(detail, float3(0.62, 0.26, 0.12));
+    float wisps = noise.SampleLevel(samp, uvw.zxy * 4.37 + 0.53, 0).g;
+    float erosion = (billows - 0.47) * 0.275 + (wisps - 0.47) * 0.105;
+    return pow(saturate(field + min(erosion, cumulus_detail_bound)), 0.64) * cumulus_density_mul;
 }
 
-// low frequency density for the sun shadow march, the horizon zero dawn trick, shadow rays
-// only need the coarse silhouette so the shape warp and the detail erosion are skipped which
-// halves the texture fetches of the inner loop, the slight density overestimate from the
-// missing erosion only deepens self-shadow marginally and is visually near lossless
 float cloud_density_cumulus_cheap(float3 pos, Texture3D noise, SamplerState samp, float2 weather)
 {
-    float altitude = length(pos - cloud_earth_center) -
-        cloud_earth_radius;
-    float h_norm = (altitude - cumulus_bottom_alt) /
-        cumulus_thickness;
-    float profile = cloud_height_profile_cumulus(
-        h_norm,
-        weather.y
-    );
-    if (profile <= 0.0 || weather.x <= 0.0)
-    {
-        return 0.0;
-    }
-
-    float3 pos_n = pos +
-        cloud_wind_drift(cumulus_wind_speed_mul) +
-        cumulus_wind_offset;
-    float4 shape_noise = cloud_sample_noise(
-        noise,
-        samp,
-        pos_n * cumulus_shape_scale
-    );
-    float base_shape = cloud_shape_cumulus(shape_noise);
-    float dimensional_profile = profile * weather.x;
-    float density = saturate(
-        base_shape -
-        (1.0 - dimensional_profile)
-    );
-    return pow(density, 0.65) *
-        cumulus_density_mul;
+    float h_norm;
+    float3 local;
+    float field = cloud_cumulus_field(pos, noise, samp, weather, h_norm, local);
+    return pow(saturate(field), 0.64) * cumulus_density_mul;
 }
 
 float cloud_density_cirrus(float3 pos, Texture3D noise, SamplerState samp)
@@ -593,8 +519,9 @@ float cloud_powder(float density, float cos_theta)
 {
     float powder      = 1.0 - exp(-2.0 * density);
     float back_weight = saturate(0.5 - 0.5 * cos_theta);
-    float powder_term = lerp(0.75, 1.0, powder);
-    return lerp(1.0, powder_term, back_weight);
+    float powder_term = lerp(0.80, 1.0, powder);
+    float rim = smoothstep(0.45, 0.95, cos_theta) * exp(-6.0 * density);
+    return lerp(1.0, powder_term, back_weight) + rim;
 }
 
 float3 cloud_sun_illuminance(float3 sample_pos, float3 sun_dir, Texture2D transmittance_lut, SamplerState samp)
@@ -644,7 +571,11 @@ float cloud_sun_optical_depth_cumulus(
         // Weather varies along the light path, especially near sunset.
         float2 weather = cloud_weather(noise, samp, p);
         // no cloud is as deep as a long step, a wisp caught by one must not shade like a wall
-        optical_depth += cloud_density_cumulus_cheap(p, noise, samp, weather) * min(dt, cumulus_light_depth_max);
+        float light_height;
+        float density = i < 2
+            ? cloud_density_cumulus(p, noise, samp, weather, light_height)
+            : cloud_density_cumulus_cheap(p, noise, samp, weather);
+        optical_depth += density * min(dt, cumulus_light_depth_max);
         previous_t = t;
         // the sample is already in deep shade, the rest of the path cannot change what is seen
         if (optical_depth * cumulus_sigma_t > cumulus_light_tau_max)
@@ -824,6 +755,11 @@ void cloud_march_cumulus(
     float3 ambient_top   = cloud_sky_ambient(sky_view_lut, samp_lut) * cloud_ambient_sky;
     float3 ground_sun    = cloud_ground_albedo * (cloud_ambient_sky / PI) * saturate(sun_dir.y) * lerp(1.0, 0.3, cloud_coverage_cumulus());
     float3 ground_sky    = cloud_ground_albedo * ambient_top;
+    // Broad, indirect illumination from the surrounding sky and other clouds.
+    // Use the zenith colour so that low, warm sunlight keeps cool shadows.
+    float3 zenith = sample_sky_view_lut_unit(sky_view_lut, samp_lut, float2(0.5, 1.0), 0.0);
+    float3 diffuse_sky = zenith / max(max(zenith.r, zenith.g), max(zenith.b, 1e-5));
+    diffuse_sky *= get_sun_radiance_toa() * (0.022 * smoothstep(-0.06, 0.21, sun_dir.y));
     
     // the light march is the expensive part of a sample, thin samples reuse the depth of the step before
     float sun_od      = 0.0;
@@ -858,7 +794,9 @@ void cloud_march_cumulus(
         if (probing)
         {
             weather = cloud_weather(noise_tex, samp_noise, pos);
-            if (cloud_density_cumulus_cheap(pos, noise_tex, samp_noise, weather) > 0.0)
+            float probe_height;
+            float3 probe_local;
+            if (cloud_cumulus_field(pos, noise_tex, samp_noise, weather, probe_height, probe_local) > -cumulus_detail_bound)
             {
                 // a cloud is somewhere in this interval, march it again from its start in fine steps
                 probing     = false;
@@ -937,8 +875,10 @@ void cloud_march_cumulus(
             // height inside the cloud, 0 at the base and 1 at the top of a cloud of this type
             float h_rel      = saturate(h_norm / cloud_top_norm(weather.y));
             float ground_w   = (1.0 - h_rel) * (1.0 - h_rel);
-            float3 ambient   = ambient_top * lerp(cloud_ambient_sky_base, 1.0, h_rel);
-            ambient         += (sun_light * ground_sun + ground_sky) * ground_w;
+            // Dense pockets receive less diffuse skylight than exposed tufts.
+            float sky_access = lerp(0.45, 1.0, exp(-4.0 * density));
+            float3 ambient   = (ambient_top + diffuse_sky) * sky_access * lerp(cloud_ambient_sky_base, 1.0, h_rel);
+            ambient         += (sun_light * ground_sun + ground_sky) * ground_w * sky_access;
             
             // night ambient, sky fill locked to night_sky_radiance so clouds cannot fall below the exposed sky
             float3 ambient_night = night_sky_radiance(h_norm * 2.0 - 1.0) + night_airglow_rad;
@@ -1379,6 +1319,8 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 #endif
 
 #if defined(CLOUD_COMPOSITE)
+#include "../fog_volume.hlsl"
+
 [numthreads(8, 8, 1)]
 void main_cs(uint3 tid : SV_DispatchThreadID)
 {
@@ -1441,12 +1383,20 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     }
 
     float4 cloud_value = weight_sum > 1e-5 ? cloud_sum / weight_sum : float4(0.0, 0.0, 0.0, 1.0);
+    float resolved_cloud_distance = cloud_distance_weight > 1e-5 ? cloud_distance_sum / cloud_distance_weight : 0.0;
+    // The refraction snapshot is unfogged. In the final frame the background
+    // already carries its share of the in-scattering through the cloud gaps.
+    if (pass_bool(pass_clouds::write_velocity) && resolved_cloud_distance > 0.0)
+    {
+        float2 screen_uv = (float2(tid.xy) + 0.5) / float2(resolution);
+        FogTransport fog = sample_fog_volume(screen_uv, resolved_cloud_distance);
+        cloud_value.rgb = cloud_value.rgb * fog.transmittance + fog.scattering * (1.0 - cloud_value.a);
+    }
     float4 scene_color = tex_uav[tid.xy];
     tex_uav[tid.xy] = float4(scene_color.rgb * cloud_value.a + cloud_value.rgb, scene_color.a);
     if (!pass_bool(pass_clouds::write_velocity))
         return;
 
-    float resolved_cloud_distance = cloud_distance_weight > 1e-5 ? cloud_distance_sum / cloud_distance_weight : 0.0;
     bool has_cloud = resolved_cloud_distance > 0.0 && cloud_value.a < 0.98;
     bool has_sky = scene_distance > 1e20;
     float4 velocity_output = tex4.Load(int3(tid.xy, 0));

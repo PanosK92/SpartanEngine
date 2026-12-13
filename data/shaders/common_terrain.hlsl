@@ -127,7 +127,7 @@ struct TerrainAnalysis
     float deposition;  // 0 bare, 1 thick sediment
     float wear;        // 0 untouched, 1 scoured bedrock
     float insolation;  // 0 permanently shaded, 1 baked
-    float height_norm; // 0 lowest point, 1 highest
+    float river;       // sediment coverage along carved channels
     float talus;       // 0 no scree, 1 scree fan
 };
 
@@ -140,7 +140,7 @@ TerrainAnalysis terrain_analysis_neutral()
     a.deposition  = 0.3f;
     a.wear        = 0.3f;
     a.insolation  = 0.5f;
-    a.height_norm = 0.5f;
+    a.river       = 0.0f;
     a.talus       = 0.2f;
     return a;
 }
@@ -174,7 +174,7 @@ TerrainAnalysis terrain_sample_analysis(MaterialParameters surface, float3 posit
     a.deposition  = map_a.a;
     a.wear        = map_b.r;
     a.insolation  = map_b.g;
-    a.height_norm = map_b.b;
+    a.river       = map_b.b;
     a.talus       = map_b.a;
     return a;
 }
@@ -311,9 +311,11 @@ float terrain_layer_weight(
         terrain_height_domain_max
     );
 
+    // Deposited sand and gravel also occur above the coastal altitude band.
+    float sediment = layer.terrain_layer_sand() ? 2.4f : (layer.terrain_talus_influence > 0.0f ? 1.8f : 0.0f);
     if (weight <= 0.0f)
     {
-        return 0.0f;
+        return analysis.river * sediment;
     }
 
     if ((layer.terrain_flags & 192u) != 0u)
@@ -339,7 +341,8 @@ float terrain_layer_weight(
     // the influences bias a layer, they must not decide it, an unclamped sum of seven signed channels
     // fed into exp2 lets a layer with strong influences outscore the slope and height rules by an order
     // of magnitude, which is how gravel ends up on flat ground it has no business being on
-    return weight * exp2(clamp(push, -1.0f, 1.0f) * 1.25f) * layer.terrain_weight_bias;
+    float score = weight * exp2(clamp(push, -1.0f, 1.0f) * 1.25f) * layer.terrain_weight_bias;
+    return lerp(score, sediment, analysis.river);
 }
 
 // Sand stays visibly granular when wet. Flow-map basins at sea level must not

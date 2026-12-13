@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 #include <string>
 namespace spartan::math { class Vector3; }
+namespace spartan { class Entity; }
 namespace spartan::world_systems
 {
     // Optional world systems, all off until a world script turns them on (WorldSystems table in lua).
@@ -25,6 +26,7 @@ namespace spartan::world_systems
 
     const Config& GetConfig();
     Config& GetMutableConfig();
+    bool ControlWildlife(Entity* entity, float respawn_delay);
     bool GetPlayerEyes(math::Vector3& eyes, math::Vector3& forward);
     void Initialize();
 }

@@ -176,7 +176,8 @@ namespace car
             out << ",\"packer_force_n\":"; number(c.forces.packer);
             out << ",\"unclamped_shock_force_n\":"; number(c.forces.unclamped);
             out << ",\"shock_force_on_chassis_world\":"; vec(c.forces.shock_on_chassis);
-            out << ",\"arb_force_on_upright_world\":"; vec(c.forces.arb_on_upright);
+            const auto& bar = is_front(i) ? multibody.front_arb : multibody.rear_arb;
+            out << ",\"arb_force_on_lower_arm_world\":"; vec(bar.reaction(i % 2 == 0 ? bar.left_lower : bar.right_lower));
             out << ",\"rolling_resistance_torque_world_nm\":"; vec(wheels[i].force_debug.rolling_torque);
             out << ",\"members\":[";
             for (int m = 0; m < c.member_count; ++m) {
@@ -190,7 +191,8 @@ namespace car
         out << "],\"rack\":" << actor_id(multibody.rack) << ",\"rack_joint\":" << joint_id(multibody.rack_joint);
         auto arb = [&](const char* name, const anti_roll_bar& bar) {
             out << ",\"" << name << "\":{\"actors\":[" << actor_id(bar.left_half) << ',' << actor_id(bar.right_half) << ','
-                << actor_id(bar.left_drop) << ',' << actor_id(bar.right_drop) << "],\"torsion_joint\":" << joint_id(bar.torsion_joint) << '}';
+                << actor_id(bar.left_drop) << ',' << actor_id(bar.right_drop) << "],\"torsion_joint\":" << joint_id(bar.torsion_joint)
+                << ",\"lower_joints\":[" << joint_id(bar.left_lower) << ',' << joint_id(bar.right_lower) << "],\"pickup_ratio\":" << bar.pickup_ratio << '}';
         };
         arb("front_arb", multibody.front_arb); arb("rear_arb", multibody.rear_arb);
         const auto& d = multibody.driveline;
@@ -396,6 +398,9 @@ namespace car
                     fprintf(file, ",%s_surface_name,%s_surface_grip,%s_surface_rolling,%s_surface_mixed", prefix, prefix, prefix, prefix);
                 fputs(",stability_active,target_yaw_rate,fl_stability_brake_torque,fr_stability_brake_torque,rl_stability_brake_torque,rr_stability_brake_torque", file);
                 fputs(",engine_net_output_torque", file);
+                fputs(",front_arb_twist_rad,front_arb_torque_nm,fl_arb_arm_world_y_n,fr_arb_arm_world_y_n", file);
+                fputs(",rear_arb_twist_rad,rear_arb_torque_nm,rl_arb_arm_world_y_n,rr_arb_arm_world_y_n", file);
+                fputs(",fl_patch_temp_c,fr_patch_temp_c,rl_patch_temp_c,rr_patch_temp_c", file);
                 fputs(",physics_skeleton_json", file);
                 fputc('\n', file);
                 frame_counter = 0;
@@ -586,6 +591,10 @@ namespace car
                     assisted_actuators.stability_brake_torque[1], assisted_actuators.stability_brake_torque[2],
                     assisted_actuators.stability_brake_torque[3]);
                 fprintf(file, ",%.6g", engine_net_output_torque);
+                for (const auto* bar : {&multibody.front_arb, &multibody.rear_arb})
+                    fprintf(file, ",%.6g,%.6g,%.6g,%.6g", bar->twist(), bar->torque(),
+                        bar->reaction(bar->left_lower).y, bar->reaction(bar->right_lower).y);
+                for (const auto& w : wheels) fprintf(file, ",%.6g", w.thermal.contact_average(w.rotation));
                 fputs(",\"", file);
                 if (log_skeleton)
                 {

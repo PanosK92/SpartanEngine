@@ -168,8 +168,7 @@ namespace spartan
             {
                 const float t     = static_cast<float>(i) / static_cast<float>(segments);
                 const float angle = t * turns * math::pi * 2.0f;
-                const float envelope = sinf(t * math::pi);
-                const math::Vector3 point = lerp_skeleton(start, end, t) + (tangent * cosf(angle) + bitangent * sinf(angle)) * radius * envelope;
+                const math::Vector3 point = lerp_skeleton(start, end, t) + (tangent * cosf(angle) + bitangent * sinf(angle)) * radius;
                 if (i > 0)
                 {
                     Renderer::DrawLine(previous, point, color, color);
@@ -651,7 +650,6 @@ namespace spartan
         math::Vector3 wheel_local[4];
         math::Vector3 wheel_world[4];
         math::Vector3 shock_top_world[4];
-        math::Vector3 shock_bottom_world[4];
         for (int i = 0; i < 4; i++)
         {
             const ::car::suspension_corner& corner = multibody.corners[i];
@@ -681,7 +679,9 @@ namespace spartan
             physx::PxVec3 previous_temperature[3];
             const float inside_direction = i == 0 || i == 2 ? 1.0f : -1.0f;
             const float zone_offset[3] = { inside_direction * wheel_half_width * 0.66f, 0.0f, -inside_direction * wheel_half_width * 0.66f };
-            const Color zone_color[3] = { get_skeleton_tire_temperature_color(wheel.thermal.surface[0], wheel.wear, preset), get_skeleton_tire_temperature_color(wheel.thermal.surface[1], wheel.wear, preset), get_skeleton_tire_temperature_color(wheel.thermal.surface[2], wheel.wear, preset) };
+            // Measure tread phase from the current contact direction, independently
+            // of the actor's initial spin orientation.
+            const float bottom = atan2f(-wheel.contact_normal.dot(wheel_radial_z), -wheel.contact_normal.dot(wheel_radial_y));
             for (int segment = 0; segment <= wheel_segments; segment++)
             {
                 const float angle = static_cast<float>(segment) / static_cast<float>(wheel_segments) * math::pi * 2.0f;
@@ -697,7 +697,9 @@ namespace spartan
                     Renderer::DrawLine(to_render(previous_effective), to_render(effective_point), skeleton_color_contact, skeleton_color_contact);
                     for (int zone = 0; zone < 3; zone++)
                     {
-                        Renderer::DrawLine(to_render(previous_temperature[zone]), to_render(temperature_point[zone]), zone_color[zone], zone_color[zone]);
+                        const float phase = wheel.rotation + bottom - angle;
+                        const Color heat = get_skeleton_tire_temperature_color(wheel.thermal.contact(phase, zone), wheel.wear, preset);
+                        Renderer::DrawLine(to_render(previous_temperature[zone]), to_render(temperature_point[zone]), heat, heat);
                     }
                 }
                 if (segment % 4 == 0)
@@ -751,9 +753,9 @@ namespace spartan
             draw_skeleton_actor_shapes(corner.upright, skeleton_color_suspension, to_render);
             draw_skeleton_joint(to_render(upright_pose.transform(corner.upright_shock_anchor)), skeleton_color_suspension);
 
-            // the wheel carries a sphere for its rotational inertia, it is not the tyre outline and
-            // seeing the two apart is the only way to tell the collision proxy from the visual radius
-            draw_skeleton_actor_shapes(corner.wheel_body, skeleton_color_wheel, to_render);
+            // The solid inertia proxy hides the brake disc and protrudes through the rim.
+            if (!skeleton_meshes || m_skeleton_show_collision)
+                draw_skeleton_actor_shapes(corner.wheel_body, skeleton_color_wheel, to_render);
 
             physx::PxRigidDynamic* drawn_members[::car::max_suspension_members] = {};
             int drawn_member_count = 0;
@@ -782,11 +784,17 @@ namespace spartan
                     }
                 }
 
+                // A wishbone's inertia box fills the gap between its legs. In solid
+                // mode follow each real pivot to the shared outer ball joint.
+                const bool paired = already_drawn || (member_index + 1 < corner.member_count &&
+                    corner.members[member_index + 1].actor == member.actor);
+                if (skeleton_meshes && paired && !m_skeleton_show_collision)
+                    draw_skeleton_cylinder(start, end, 0.018f, member_color);
                 if (!already_drawn)
                 {
                     drawn_members[drawn_member_count++] = member.actor;
-                    // a wishbone is a box and a link is a capsule, both were drawn as one thin rod
-                    draw_skeleton_actor_shapes(member.actor, member_color, to_render);
+                    if (!skeleton_meshes || !paired || m_skeleton_show_collision)
+                        draw_skeleton_actor_shapes(member.actor, member_color, to_render);
                 }
 
                 // outboard is always a bearing, inboard is a rubber bush unless the preset disabled it
@@ -810,7 +818,6 @@ namespace spartan
             const math::Vector3 shock_top = to_render(body->getGlobalPose().transform(corner.chassis_shock_anchor));
             const math::Vector3 shock_bottom = to_render(upright_pose.transform(corner.upright_shock_anchor));
             shock_top_world[i] = shock_top;
-            shock_bottom_world[i] = shock_bottom;
             const math::Vector3 shock_mid = lerp_skeleton(shock_top, shock_bottom, 0.48f);
             const float suspension_force = simulation->get_wheel_suspension_force(i);
             const float spring_load = std::clamp(fabsf(suspension_force) / std::max(preset.max_susp_force, 1.0f), 0.0f, 1.0f);
@@ -823,20 +830,22 @@ namespace spartan
             {
                 draw_skeleton_actor_shapes(coilover_unit.tube, damper_color, to_render);
                 draw_skeleton_actor_shapes(coilover_unit.rod, skeleton_color_suspension, to_render);
-                draw_skeleton_spring(shock_top, shock_bottom, vehicle_rotation * math::Vector3::Forward, 0.055f, spring_color);
-                draw_skeleton_joint(shock_top, skeleton_color_suspension);
-                draw_skeleton_joint(shock_bottom, skeleton_color_suspension);
             }
             else
             {
                 draw_skeleton_cylinder(shock_top, shock_mid, 0.030f, damper_color);
                 if (skeleton_meshes) draw_skeleton_cylinder(shock_mid, shock_bottom, 0.012f, skeleton_color_suspension);
                 else Renderer::DrawLine(shock_mid, shock_bottom, skeleton_color_suspension, skeleton_color_suspension);
-                draw_skeleton_spring(shock_top, shock_bottom, vehicle_rotation * math::Vector3::Forward, 0.055f, spring_color);
-                draw_skeleton_joint(shock_top, skeleton_color_suspension);
-                draw_skeleton_joint(shock_bottom, skeleton_color_suspension);
             }
             const math::Vector3 shock_axis = (shock_top - shock_bottom).Normalized();
+            const float inset = std::min(0.035f, (shock_top - shock_bottom).Length() * 0.12f);
+            const auto upper_seat = shock_top - shock_axis * inset;
+            const auto lower_seat = shock_bottom + shock_axis * inset;
+            draw_skeleton_cylinder(upper_seat, upper_seat + shock_axis * 0.009f, 0.063f, damper_color);
+            draw_skeleton_cylinder(lower_seat, lower_seat - shock_axis * 0.009f, 0.063f, damper_color);
+            draw_skeleton_spring(upper_seat, lower_seat, vehicle_rotation * math::Vector3::Forward, 0.055f, spring_color);
+            draw_skeleton_joint(shock_top, skeleton_color_suspension);
+            draw_skeleton_joint(shock_bottom, skeleton_color_suspension);
             const math::Vector3 spring_force_vector = shock_axis * (suspension_force * 0.00001f);
             Renderer::DrawLine(shock_top, shock_top + spring_force_vector, spring_color, spring_color);
             Renderer::DrawLine(shock_bottom, shock_bottom - spring_force_vector, spring_color, spring_color);
@@ -1011,131 +1020,41 @@ namespace spartan
         draw_skeleton_cylinder(frame_rear_left, shock_top_world[2], 0.018f, skeleton_color_frame);
         draw_skeleton_cylinder(frame_rear_right, shock_top_world[3], 0.018f, skeleton_color_frame);
 
-        auto draw_physical_anti_roll = [&](const ::car::anti_roll_bar& arb, int left, int right, float stiffness)
+        auto draw_physical_anti_roll = [&](const ::car::anti_roll_bar& bar)
         {
-            if (!arb.left_half || !arb.right_half)
+            if (!bar.torsion_joint) return;
+            const float limit = std::max(preset.max_susp_force * bar.arm_length / bar.pickup_ratio, 1.0f);
+            const float load = std::clamp(fabsf(bar.torque()) / limit, 0.0f, 1.0f);
+            const Color loaded = tint_skeleton_color(skeleton_color_suspension, load, 0.40f);
+            draw_skeleton_actor_shapes(bar.left_half, loaded, to_render);
+            draw_skeleton_actor_shapes(bar.right_half, loaded, to_render);
+
+            // The torsion frames meet at the centre. Their local X axes lead to
+            // the two bearings and local Y tracks the actual rotation of each half.
+            physx::PxTransform a, b;
+            if (::car::joint_world_frames(bar.torsion_joint, a, b))
             {
-                // no physx bar, fall back to the old travel-difference sketch
-                if (stiffness <= 0.0f)
-                {
-                    return;
-                }
-                const ::car::suspension_corner& left_corner = multibody.corners[left];
-                const ::car::suspension_corner& right_corner = multibody.corners[right];
-                const float compression_difference =
-                    (left_corner.shock_rest_length - left_corner.shock_length)
-                    - (right_corner.shock_rest_length - right_corner.shock_length);
-                const float anti_roll_load = std::clamp(
-                    fabsf(compression_difference * stiffness) / std::max(preset.max_susp_force, 1.0f),
-                    0.0f,
-                    1.0f);
-                const Color loaded = tint_skeleton_color(skeleton_color_suspension, anti_roll_load, 0.40f);
-                const math::Vector3 left_arm_end = lerp_skeleton(shock_top_world[left], shock_bottom_world[left], 0.24f);
-                const math::Vector3 right_arm_end = lerp_skeleton(shock_top_world[right], shock_bottom_world[right], 0.24f);
-                const float anti_roll_twist =
-                    compression_difference / std::max(config.suspension_travel, 0.01f) * math::pi;
-                draw_skeleton_shaft(shock_top_world[left], shock_top_world[right], 0.020f, 0.0f, anti_roll_twist, loaded);
-                draw_skeleton_cylinder(shock_top_world[left], left_arm_end, 0.014f, loaded);
-                draw_skeleton_cylinder(shock_top_world[right], right_arm_end, 0.014f, loaded);
-                return;
+                const auto left = a.transform(physx::PxVec3(-bar.bearing_offset, 0, 0));
+                const auto right = b.transform(physx::PxVec3(bar.bearing_offset, 0, 0));
+                draw_skeleton_shaft(to_render(left), to_render(right), 0.016f, 0.0f, bar.twist(), loaded);
+                draw_skeleton_cylinder(to_render(left), to_render(left + a.q.getBasisVector1() * 0.06f), 0.004f, skeleton_color_steering);
+                draw_skeleton_cylinder(to_render(right), to_render(right + b.q.getBasisVector1() * 0.06f), 0.004f, skeleton_color_steering);
             }
 
-            const ::car::suspension_corner& left_corner = multibody.corners[left];
-            const ::car::suspension_corner& right_corner = multibody.corners[right];
-            const float compression_difference =
-                (left_corner.shock_rest_length - left_corner.shock_length)
-                - (right_corner.shock_rest_length - right_corner.shock_length);
-            float twist = 0.0f;
-            if (arb.torsion_joint)
+            auto draw_drop = [&](physx::PxRigidDynamic* link, physx::PxSphericalJoint* lower)
             {
-                const physx::PxQuat relative = arb.torsion_joint->getRelativeTransform().q;
-                twist = 2.0f * atanf(relative.x / std::max(relative.w, 1e-6f));
-                if (!std::isfinite(twist))
-                {
-                    twist = 0.0f;
-                }
-            }
-            else
-            {
-                twist = compression_difference / std::max(arb.arm_length, 0.05f);
-            }
-            const float anti_roll_load = std::clamp(
-                fabsf(compression_difference * stiffness) / std::max(preset.max_susp_force, 1.0f),
-                0.0f,
-                1.0f);
-            const Color loaded = tint_skeleton_color(skeleton_color_suspension, anti_roll_load, 0.40f);
-
-            physx::PxVec3 left_start, left_end, right_start, right_end;
-            float left_radius = 0.016f;
-            float right_radius = 0.016f;
-            const bool left_caps = get_capsule_endpoints(arb.left_half, left_start, left_end, left_radius);
-            const bool right_caps = get_capsule_endpoints(arb.right_half, right_start, right_end, right_radius);
-            draw_skeleton_actor_shapes(arb.left_half, loaded, to_render);
-            draw_skeleton_actor_shapes(arb.right_half, loaded, to_render);
-
-            if (left_caps && right_caps)
-            {
-                // inboard is the end with smaller chassis local |x|
-                const physx::PxTransform pose = body->getGlobalPose();
-                auto local_abs_x = [&](const physx::PxVec3& world) -> float
-                {
-                    return fabsf(pose.transformInv(world).x);
-                };
-                const physx::PxVec3 left_inboard =
-                    local_abs_x(left_start) < local_abs_x(left_end) ? left_start : left_end;
-                const physx::PxVec3 left_outboard = left_inboard == left_start ? left_end : left_start;
-                const physx::PxVec3 right_inboard =
-                    local_abs_x(right_start) < local_abs_x(right_end) ? right_start : right_end;
-                const physx::PxVec3 right_outboard = right_inboard == right_start ? right_end : right_start;
-                draw_skeleton_shaft(
-                    to_render(left_inboard),
-                    to_render(right_inboard),
-                    std::max(left_radius, right_radius) * 0.85f,
-                    0.0f,
-                    twist,
-                    loaded);
-                draw_skeleton_joint(to_render(left_inboard), skeleton_color_suspension);
-                draw_skeleton_joint(to_render(right_inboard), skeleton_color_suspension);
-                draw_skeleton_joint(to_render(left_outboard), loaded);
-                draw_skeleton_joint(to_render(right_outboard), loaded);
-            }
-
-            auto draw_drop = [&](physx::PxRigidDynamic* drop, int corner_index)
-            {
-                if (!drop)
-                {
-                    return;
-                }
-                draw_skeleton_actor_shapes(drop, loaded, to_render);
-                physx::PxVec3 drop_start, drop_end;
-                float drop_radius = 0.014f;
-                if (get_capsule_endpoints(drop, drop_start, drop_end, drop_radius))
-                {
-                    draw_skeleton_joint(to_render(drop_start), loaded);
-                    draw_skeleton_joint(to_render(drop_end), loaded);
-                    // load stalk along the link, same units as the old force sketch
-                    const math::Vector3 a = to_render(drop_start);
-                    const math::Vector3 b = to_render(drop_end);
-                    math::Vector3 along = b - a;
-                    if (along.LengthSquared() > 1e-6f)
-                    {
-                        along.Normalize();
-                        const float force_scale = anti_roll_load * 0.12f;
-                        Renderer::DrawLine(a, a - along * force_scale, loaded, loaded);
-                        Renderer::DrawLine(b, b + along * force_scale, loaded, loaded);
-                    }
-                }
-                else
-                {
-                    draw_skeleton_joint(to_render(drop->getGlobalPose().p), loaded);
-                    draw_skeleton_joint(shock_bottom_world[corner_index], loaded);
-                }
+                draw_skeleton_actor_shapes(link, loaded, to_render);
+                physx::PxTransform arm, drop;
+                if (!lower || !::car::joint_world_frames(lower, arm, drop)) return;
+                const auto force = bar.reaction(lower);
+                draw_skeleton_joint(to_render(arm.p), loaded);
+                draw_skeleton_cylinder(to_render(arm.p), to_render(arm.p + force * 0.00001f), 0.004f, skeleton_color_long_force);
             };
-            draw_drop(arb.left_drop, left);
-            draw_drop(arb.right_drop, right);
+            draw_drop(bar.left_drop, bar.left_lower);
+            draw_drop(bar.right_drop, bar.right_lower);
         };
-        draw_physical_anti_roll(multibody.front_arb, 0, 1, preset.front_arb_stiffness);
-        draw_physical_anti_roll(multibody.rear_arb, 2, 3, preset.rear_arb_stiffness);
+        draw_physical_anti_roll(multibody.front_arb);
+        draw_physical_anti_roll(multibody.rear_arb);
 
         const physx::PxTransform body_pose = body->getGlobalPose();
         const math::Vector3 center_of_mass = to_render(body_pose.transform(body->getCMassLocalPose().p));
@@ -1166,6 +1085,7 @@ namespace spartan
             auto draw_aero_force = [&](const physx::PxVec3& position, const physx::PxVec3& force)
             {
                 const math::Vector3 start = to_render(position);
+                draw_visualization_sphere(start, 0.018f, 5, skeleton_color_aero);
                 Renderer::DrawLine(start, to_render(position + force * 0.00002f), skeleton_color_aero, skeleton_color_aero);
             };
             draw_aero_force(aero_debug.position, aero_debug.drag_force);

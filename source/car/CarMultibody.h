@@ -27,7 +27,15 @@ namespace car
         PxRigidDynamic* left_drop  = nullptr;
         PxRigidDynamic* right_drop = nullptr;
         PxD6Joint* torsion_joint   = nullptr;
-        float arm_length           = 0.16f;
+        PxSphericalJoint* left_lower  = nullptr;
+        PxSphericalJoint* right_lower = nullptr;
+        float arm_length = 0.0f;
+        float pickup_ratio = 1.0f;
+        static constexpr float bearing_offset = 0.04f;
+
+        float twist() const;
+        float torque() const;
+        static PxVec3 reaction(PxSphericalJoint* lower);
     };
 
     struct driveline_assembly
@@ -70,7 +78,6 @@ namespace car
             bool applied = false;
             float elastic = 0, damper = 0, bump_stop = 0, packer = 0, unclamped = 0;
             PxVec3 shock_on_chassis = PxVec3(0);
-            PxVec3 arb_on_upright = PxVec3(0);
         } forces;
         PxRigidDynamic* upright = nullptr;
         PxRigidDynamic* wheel_body = nullptr;

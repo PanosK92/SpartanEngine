@@ -13,9 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Terrain.h"
 #include "components/Camera.h"
 #include "components/Render.h"
-#include "../geometry/GeometryGeneration.h"
-#include "../geometry/Mesh.h"
-#include "../rendering/Material.h"
+#include "WildlifeModel.h"
 #include "../rendering/Renderer.h"
 #include "OceanWake.h"
 #include <array>
@@ -28,33 +26,28 @@ namespace spartan::marine_life
     struct Habitat
     {
         const char* name;
-        Color color;
+        const char* asset;
         int coastal_groups, ocean_groups, members;
-        float length, orbit, speed, depth, clearance;
+        float length, orbit, speed, depth, clearance, beat_rate;
     };
 
     inline const Habitat habitats[Water::SpeciesCount] = {
-        { "Schooling fish", Color(.15f,.51f,.59f,1), 4, 3, 7, .65f, 5, 1.6f, 2, .28f },
-        { "Shark",          Color(.21f,.29f,.34f,1), 1, 3, 1, 3.2f, 13, 2.5f, 2.2f, .8f },
-        { "Jellyfish",      Color(.70f,.43f,.78f,1), 4, 2, 2, .75f, 1.8f, .18f, 1.6f, .7f },
-        { "Whale",          Color(.12f,.19f,.24f,1), 1, 2, 1, 11, 24, 2.8f, 4, 2.8f },
-        { "Crab",           Color(.65f,.19f,.08f,1), 5, 2, 1, .45f, 1.4f, .22f, 0, .08f }
+        { "Schooling fish", "fish", 4, 3, 7, .65f, 5, 1.6f, 2, .28f, 13 },
+        { "Shark",          "shark", 1, 3, 1, 3.2f, 13, 2.5f, 2.2f, .8f, 4.5f },
+        { "Jellyfish",      "jellyfish", 4, 2, 2, .75f, 1.8f, .18f, 1.6f, .7f, 2.8f },
+        { "Whale",          "whale", 1, 2, 1, 11, 24, 2.8f, 4, 2.8f, 1.7f },
+        { "Crab",           "crab", 5, 2, 1, .45f, 1.4f, .22f, 0, .08f, 9 }
     };
 
-    struct Model
-    {
-        std::shared_ptr<Mesh> body, tail;
-        std::shared_ptr<Material> material;
-    };
     struct Group
     {
         Vector3 center;
-        float phase = 0, retry = 0;
+        float phase = 0, retry = 0, cycle = 0;
         bool placed = false;
         std::array<uint64_t, 7> members{};
     };
 
-    inline std::array<Model, Water::SpeciesCount> models;
+    inline std::array<wildlife::Model, Water::SpeciesCount> models;
     inline std::array<std::vector<Group>, Water::SpeciesCount> groups;
     inline uint64_t root_id = 0, ocean_id = 0;
     inline std::mt19937 generator(3541);
@@ -82,113 +75,6 @@ namespace spartan::marine_life
         generator.seed(3541);
     }
 
-    // Bake the lobes, fins and limbs into one small mesh per species and a separate articulated tail.
-    inline std::shared_ptr<Mesh> BuildMesh(Water::Species species, bool tail)
-    {
-        std::vector<RHI_Vertex_PosTexNorTan> sphere, vertices;
-        std::vector<uint32_t> triangles, indices;
-        geometry_generation::generate_sphere(&sphere, &triangles, 1, 12, 8);
-        auto lobe = [&](Vector3 center, Vector3 radii, Vector3 angles = Vector3::Zero)
-        {
-            const Quaternion rotation = Quaternion::FromEulerAngles(angles);
-            const uint32_t offset = static_cast<uint32_t>(vertices.size());
-            for (auto vertex : sphere)
-            {
-                vertex.set_position(center + rotation * (vertex.get_position() * radii));
-                vertex.set_normal(rotation * (vertex.get_normal() / radii).Normalized());
-                vertex.set_tangent(rotation * (vertex.get_tangent() * radii).Normalized());
-                vertices.push_back(vertex);
-            }
-            for (uint32_t i : triangles) indices.push_back(offset + i);
-        };
-        if (species == Water::Jellyfish)
-        {
-            lobe({0,.09f,0}, {.38f,.21f,.38f});
-            for (int i = 0; i < 8; ++i)
-            {
-                const float a = i * pi / 4;
-                lobe({.24f*cosf(a),-.23f,.24f*sinf(a)}, {.022f,.30f+.05f*cosf(3*a),.022f});
-            }
-        }
-        else if (species == Water::Crab)
-        {
-            lobe({0,0,0}, {.38f,.15f,.26f});
-            for (float side : {-1.0f, 1.0f})
-            {
-                for (int i = 0; i < 4; ++i)
-                    lobe({side*.41f,-.07f,i*.10f-.19f}, {.22f,.027f,.035f}, {0,side*(i*12-18),-side*20});
-                lobe({side*.33f,.04f,.29f}, {.12f,.09f,.19f}, {0,side*25,0});
-            }
-        }
-        else if (tail)
-        {
-            for (float side : {-1.0f, 1.0f})
-            {
-                if (species == Water::Whale)
-                    lobe({side*.105f,0,-.065f}, {.16f,.021f,.056f}, {0,side*24,0});
-                else
-                    lobe({0,side*.09f,-.065f}, {.022f,.14f,.052f}, {-side*30,0,0});
-            }
-        }
-        else
-        {
-            const bool fish = species == Water::Fish;
-            lobe({0,0,.09f}, {fish ? .10f : .12f,fish ? .17f : .12f,.40f});
-            lobe({0,0,-.23f}, {.062f,.072f,.21f});
-            lobe({0,.12f,-.04f}, {.015f,species == Water::Shark ? .14f : .075f,.064f}, {-26,0,0});
-            for (float side : {-1.0f, 1.0f})
-                lobe({side*.13f,-.052f,.035f}, {.15f,.018f,.055f}, {0,side*28,-side*15});
-        }
-        auto mesh = std::make_shared<Mesh>();
-        mesh->SetObjectName(std::string(habitats[species].name) + (tail ? " tail" : " body"));
-        mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);
-        mesh->AddGeometry(vertices, indices);
-        mesh->CreateGpuBuffers();
-        return mesh;
-    }
-
-    inline Model& PrepareModel(Water::Species species)
-    {
-        Model& model = models[species];
-        if (!model.body)
-        {
-            model.body = BuildMesh(species, false);
-            if (species != Water::Jellyfish && species != Water::Crab) model.tail = BuildMesh(species, true);
-            model.material = std::make_shared<Material>();
-            model.material->SetPersistent(false);
-            model.material->SetObjectName(std::string("marine_") + habitats[species].name);
-            model.material->SetColor(habitats[species].color);
-            model.material->SetProperty(MaterialProperty::Roughness, .42f);
-        }
-        return model;
-    }
-
-    inline Entity* Spawn(Water::Species species, Entity* root, Vector3 position, float size)
-    {
-        Model& model = PrepareModel(species);
-        auto part = [&](Entity* parent, const char* name, const std::shared_ptr<Mesh>& mesh, Vector3 local)
-        {
-            Entity* entity = World::CreateEntity();
-            entity->SetTransient(true);
-            entity->AddTag("dynamic");
-            entity->SetObjectName(name);
-            entity->SetParent(parent);
-            entity->SetPositionLocal(local);
-            entity->SetScaleLocal(Vector3::One);
-            entity->SetRotationLocal(Quaternion::Identity);
-            Render* render = entity->AddComponent<Render>();
-            render->SetOwnedMesh(mesh);
-            render->SetMaterial(model.material);
-            render->SetMaxRenderDistance(160);
-            render->SetFlag(RenderFlags::ExcludeFromRayTracing);
-            return entity;
-        };
-        Entity* body = part(root, habitats[species].name, model.body, position);
-        body->SetScaleLocal(Vector3::One * size);
-        if (model.tail) part(body, "Tail", model.tail, {0,0,-.40f});
-        return body;
-    }
-
     inline void Tick(float dt)
     {
         const Water* water = Renderer::GetActiveOcean();
@@ -210,11 +96,6 @@ namespace spartan::marine_life
             root->SetObjectName("Marine life");
             root_id = root->GetObjectId();
             ocean_id = owner;
-            // Build the small shared meshes before the camera reaches the coast.
-            // Placement stays lazy, including species enabled later in the editor.
-            for (uint32_t i = 0; i < Water::SpeciesCount; ++i)
-                if (water->GetSpeciesMask() & (1u << i))
-                    PrepareModel(static_cast<Water::Species>(i));
         }
         const Vector3 viewer = camera->GetEntity()->GetPosition();
         Terrain* terrain = Terrain::FindActive();
@@ -268,9 +149,11 @@ namespace spartan::marine_life
                     group.center = viewer + Vector3(cosf(angle)*range, 0, sinf(angle)*range);
                     group.center.y = layer;
                     group.phase = random(0, 2*pi);
+                    group.cycle = group.phase;
                     group.placed = true;
                 }
                 const bool spawning = group.retry > 0;
+                group.cycle = fmodf(group.cycle + dt*habitat.beat_rate, 2*pi);
                 group.phase += dt * habitat.speed / habitat.orbit;
                 bool occupied = false;
                 for (int i = 0; i < habitat.members; ++i)
@@ -295,19 +178,42 @@ namespace spartan::marine_life
                     const float size = habitat.length * (1-.05f*(i%4));
                     if (!entity)
                     {
-                        entity = Spawn(species, root, pos, size);
+                        entity = models[index].Spawn(root, habitat.asset, habitat.name, species == Water::Jellyfish ? .22f : .42f, 160);
+                        if (!entity) continue;
+                        entity->SetScaleLocal(Vector3::One * size);
                         group.members[i] = entity->GetObjectId();
                     }
                     entity->SetActive(true);
                     entity->SetPositionLocal(pos);
                     const float yaw = angle*rad_to_deg + (species == Water::Crab ? 0 : 90);
                     entity->SetRotationLocal(Quaternion::FromEulerAngles(0,yaw,0));
-                    const float beat = sinf(group.phase * (species == Water::Fish ? 17 : 10) + i);
-                    if (species == Water::Jellyfish)
-                        entity->SetScaleLocal(Vector3(1+.10f*beat,1-.16f*beat,1+.10f*beat)*size);
-                    else if (species != Water::Crab)
-                        if (Entity* tail = entity->GetChildByIndex(0))
-                            tail->SetRotationLocal(species == Water::Whale ? Quaternion::FromEulerAngles(18*beat,0,0) : Quaternion::FromEulerAngles(0,24*beat,0));
+                    const float beat = sinf(group.cycle + i);
+                    if (species == Water::Crab)
+                    {
+                        for (Entity* part : entity->GetChildren())
+                        {
+                            const std::string& name = part->GetObjectName();
+                            const float side = part->GetPositionLocal().x > 0 ? 1.0f : -1.0f;
+                            if (name == "claw_l" || name == "claw_r")
+                                part->SetRotationLocal(Quaternion::FromEulerAngles(-8+6*side*beat,side*8*beat,0));
+                            else
+                            {
+                                const float step = name == "legs0_l" || name == "legs1_r" ? beat : -beat;
+                                part->SetRotationLocal(Quaternion::FromEulerAngles(0,step*6,side*std::max(0.0f,step)*12));
+                            }
+                        }
+                    }
+                    else if (Entity* joint = entity->GetChildByIndex(0))
+                    {
+                        if (species == Water::Jellyfish)
+                        {
+                            entity->SetScaleLocal(Vector3(1+.10f*beat,1-.16f*beat,1+.10f*beat)*size);
+                            joint->SetScaleLocal(Vector3(1,1+.24f*beat,1));
+                            joint->SetRotationLocal(Quaternion::FromEulerAngles(7*cosf(group.cycle+i),0,0));
+                        }
+                        else
+                            joint->SetRotationLocal(species == Water::Whale ? Quaternion::FromEulerAngles(18*beat,0,0) : Quaternion::FromEulerAngles(0,24*beat,0));
+                    }
 
                     // surfacing whales and sharks gently disturb the ocean surface through the same unified wake solver
                     if (species == Water::Whale || species == Water::Shark)

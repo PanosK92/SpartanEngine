@@ -87647,8 +87647,8 @@
     <Entity name="ufo_cockpit_glow" id="11390538800032939151" active="true" position="0 3.4 0" rotation="0 0 0 1" scale="1 1 1">
      <light flags="0" light_type="1" color_r="0.891752899" color_g="1.00028503" color_b="1.31592071" temperature="8500" intensity="8" intensity_photometric="9000" range="14" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="80" distance_shadows="45" distance_volumetric="32" />
     </Entity>
-    <Entity name="ufo_tractor_beam" id="11073604764320520540" active="true" position="0 -2.2 0" rotation="0.0137074 0 0 0.999906" scale="1 1 1">
-     <light flags="5" light_type="2" color_r="0.916081607" color_g="0.998275638" color_b="1.26418674" temperature="8000" intensity="8" intensity_photometric="18000" range="38" angle="0.733038306" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="80" distance_volumetric="100" />
+    <Entity name="ufo_tractor_beam" id="11073604764320520540" active="true" position="0 -2.2 0" rotation="0.70710678 0 0 0.70710678" scale="1 1 1">
+     <light flags="5" light_type="2" color_r="0.916081607" color_g="0.998275638" color_b="1.26418674" temperature="8000" intensity="8" intensity_photometric="0" range="38" angle="0.174532925" preset="5" area_width="1" area_height="1" draw_distance="200" distance_shadows="80" distance_volumetric="180" />
     </Entity>
    </Entity>
   </Entity>

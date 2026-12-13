@@ -292,11 +292,11 @@ namespace car
         bool is_valid_wheel(int i);
         void clear_abs_state();
         float get_steering_speed_limit();
-        float get_assisted_steering_target(float raw_input);
+        void update_steering(float dt);
         void update_stability_controller();
         const assist_command& get_assist_state() const { return assisted_actuators; }
         void update_assist_controller(bool traction_requested, bool braking_requested, float dt);
-        float get_traction_slip_target(int wheel_index);
+        float get_peak_slip_ratio(int wheel_index, bool braking);
         void update_burnout(float forward_speed_ms);
 
         // lateral grip peaks at a slightly negative camber and falls off quadratically
@@ -306,7 +306,7 @@ namespace car
         float get_weight_distribution_front();
         float load_sensitive_grip(float load);
         float get_tire_temp_grip_factor(float temperature);
-        tire_condition_modifiers get_tire_condition_modifiers(float surface_temperature, float core_temperature, float wear, float load);
+        tire_condition_modifiers get_tire_condition_modifiers(float surface_temperature, float core_temperature, float wear, float load, float pressure_bar);
         float get_surface_friction(surface_type surface);
         float get_brake_efficiency(float temp);
         void compute_aero_from_shape(const std::vector<PxVec3>& vertices);

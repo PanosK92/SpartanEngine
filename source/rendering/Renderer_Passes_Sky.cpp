@@ -261,6 +261,11 @@ namespace spartan
         RenderPass pass("clouds_composite", Renderer_Shader::clouds_composite_c);
         // Every invocation reads and writes its own scene pixel. The refraction snapshot needs colour only.
         pass.Set(pass_clouds::write_velocity, tex_scene == GetRenderTarget(Renderer_RenderTarget::frame_render));
+        pass.Bind("tex_fog_extinction", Renderer_RenderTarget::fog_extinction);
+        pass.Bind("tex_fog_air_source", m_pass_state.fog_source);
+        pass.Bind("tex_fog_water_source", m_pass_state.fog_water_source);
+        pass.Bind("tex_fog_scattering", Renderer_RenderTarget::fog_integrated);
+        pass.Bind("tex_fog_transmittance", Renderer_RenderTarget::fog_transmittance);
         pass.Bind(Renderer_BindingsSrv::gbuffer_depth, Renderer_RenderTarget::gbuffer_depth, rhi_all_mips, 0, eye_layer);
         pass.Bind(Renderer_BindingsSrv::tex2,          resolved_targets[output_index], rhi_all_mips, 0, eye_layer);
         pass.Bind(Renderer_BindingsSrv::tex3,          distance_targets[output_index], rhi_all_mips, 0, eye_layer);

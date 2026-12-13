@@ -5842,7 +5842,7 @@ register_tool(
 register_tool(
   server,
   "tree_species_list",
-  "List the Tree Creator species presets grouped by region, with their defaults. Pass reload to re-read data/trees/species/**.json from disk.",
+  "List the Tree Creator species presets grouped by region, with their defaults. Pass reload to re-read project/game_resources/trees/species/**.json from disk.",
   {
     region: z.string().optional().describe("filter by region name, e.g. Greece"),
     reload: z.boolean().optional(),
@@ -5935,7 +5935,7 @@ register_tool(
 register_tool(
   server,
   "tree_species_save",
-  "Write a species preset JSON (same schema as data/trees/species/<region>/<id>.json) and reload the species list, so an agent can author new regional presets.",
+  "Write a species preset JSON (same schema as project/game_resources/trees/species/<region>/<id>.json) and reload the species list, so an agent can author new regional presets.",
   {
     json: z.string().describe("the full species JSON document"),
   },
@@ -6971,10 +6971,11 @@ register_tool(
 
 register_local_tool("vehicle_validate", {
   title: "Validate vehicle physics without rendering",
-  description: "Build and run all local car presets through production C++/PhysX: settle, acceleration, braking and hub dyno. Returns measurements, manufacturer references and CSV paths, never an implied calibration pass. Requires Windows/MSVC; use async_task_start for this long-running tool.",
+  description: "Build and run all local car presets through production C++/PhysX: acceleration, braking, cornering, steering recovery and peak output. Returns measurements, road-test references and CSV paths, never an implied calibration pass. Requires Windows/MSVC; use async_task_start for this long-running tool.",
   inputSchema: {
     hz: z.number().int().min(100).max(1000).optional(),
     tire_temperature_c: z.number().min(-20).max(120).optional(),
+    car: z.string().regex(/^[a-z0-9_]+$/).optional().describe("Optional car file stem, e.g. rubra, for a single preset with detailed telemetry and a countersteer repeat."),
   },
   annotations: edit_tool,
 }, async (args) => tool_result(await run_vehicle_validation(project_root, args)));

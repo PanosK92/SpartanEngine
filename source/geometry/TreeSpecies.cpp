@@ -9,7 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "TreeSpecies.h"
 #include "../mcp/McpJson.h"
-#include "../file_system/FileSystem.h"
+#include "../resource/ResourceCache.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -194,11 +194,6 @@ namespace spartan::trees
             hash_float(hash, value.y);
             hash_float(hash, value.z);
         }
-
-        bool is_species_root(const string& directory)
-        {
-            return FileSystem::IsDirectory(directory);
-        }
     }
 
     const char* to_string(const season value)
@@ -241,24 +236,7 @@ namespace spartan::trees
 
     string species_directory()
     {
-        // walk up from the executable to the repository so the json in data/ is read live, a packaged build has it next to the exe
-        string current = filesystem::path(FileSystem::GetExecutableDirectory()).lexically_normal().generic_string();
-        for (uint32_t level = 0; level < 8; level++)
-        {
-            const string candidate = current + "/data/trees/species";
-            if (FileSystem::IsDirectory(current + "/source/core") && is_species_root(candidate))
-            {
-                return candidate;
-            }
-
-            const string parent = FileSystem::GetParentDirectory(current);
-            if (parent == current)
-            {
-                break;
-            }
-            current = parent;
-        }
-        return "data/trees/species";
+        return string(ResourceCache::GetProjectDirectory()) + "game_resources/trees/species";
     }
 
     vector<string> region_order()
@@ -433,24 +411,21 @@ namespace spartan::trees
     vector<species> load_all_species(string* errors)
     {
         vector<species> result;
-        for (const string& directory : { species_directory(), string("project/game_resources/trees/species") })
+        const string directory = species_directory();
+        error_code ec;
+        if (!filesystem::is_directory(directory, ec))
+            return result;
+
+        for (const auto& entry : filesystem::recursive_directory_iterator(directory, ec))
         {
-            error_code ec;
-            if (!filesystem::is_directory(directory, ec))
+            if (!entry.is_regular_file() || entry.path().extension() != ".json")
                 continue;
-
-            for (const auto& entry : filesystem::recursive_directory_iterator(directory, ec))
-            {
-                if (!entry.is_regular_file() || entry.path().extension() != ".json")
-                    continue;
-
-                species loaded;
-                string error;
-                if (load_species(entry.path().generic_string(), loaded, error))
-                    result.push_back(move(loaded));
-                else if (errors)
-                    *errors += error + "\n";
-            }
+            species loaded;
+            string error;
+            if (load_species(entry.path().generic_string(), loaded, error))
+                result.push_back(move(loaded));
+            else if (errors)
+                *errors += error + "\n";
         }
 
         const vector<string> order = region_order();

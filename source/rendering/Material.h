@@ -132,6 +132,7 @@ namespace spartan
         IsGuardrail,                // galvanized roadside hardware
 
         // sentinel
+        IsRiver,                    // flowing water with downstream mesh coordinates
         Max                         // total number of properties
     };
 
