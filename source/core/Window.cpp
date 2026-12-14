@@ -60,7 +60,7 @@ namespace spartan
         uint64_t next_progress_update      = 0;
 
         #ifdef _WIN32
-        // MFPlay presents directly to the splash window while the renderer starts.
+        // MFPlay renders to a child of the splash while the renderer starts.
         // Keep the callback independent of SDL: it runs on a media worker thread.
         namespace wrl = Microsoft::WRL;
         struct IntroEvents final : wrl::RuntimeClass<wrl::RuntimeClassFlags<wrl::ClassicCom>, IMFPMediaPlayerCallback>
@@ -78,6 +78,7 @@ namespace spartan
 
         wrl::ComPtr<IMFPMediaPlayer> intro_player;
         wrl::ComPtr<IntroEvents> intro_events;
+        HWND intro_view = nullptr;
         uint64_t intro_deadline = 0;
         bool intro_com_initialized = false;
 
@@ -89,6 +90,11 @@ namespace spartan
                 intro_player.Reset();
             }
             intro_events.Reset();
+            if (intro_view)
+            {
+                DestroyWindow(intro_view);
+                intro_view = nullptr;
+            }
             if (intro_com_initialized)
             {
                 CoUninitialize();
@@ -113,9 +119,18 @@ namespace spartan
                 return false;
 
             intro_com_initialized = SUCCEEDED(result);
+            // SDL's software surface and the Windows video renderer cannot share a
+            // presentation target. Removing this child reveals the SDL surface again.
+            RECT area = {};
+            if (GetClientRect(handle, &area))
+            {
+                intro_view = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", nullptr,
+                    WS_CHILD | WS_VISIBLE | WS_DISABLED | SS_BLACKRECT, 0, 0, area.right, area.bottom,
+                    handle, nullptr, GetModuleHandleW(nullptr), nullptr);
+            }
             intro_events = wrl::Make<IntroEvents>();
             intro_deadline = SDL_GetTicks() + 5000;
-            if (!intro_events || FAILED(create_player(path.c_str(), TRUE, MFP_OPTION_FREE_THREADED_CALLBACK, intro_events.Get(), handle, &intro_player)))
+            if (!intro_view || !intro_events || FAILED(create_player(path.c_str(), TRUE, MFP_OPTION_FREE_THREADED_CALLBACK, intro_events.Get(), intro_view, &intro_player)))
             {
                 stop_intro();
                 return false;
@@ -129,7 +144,8 @@ namespace spartan
                 SDL_HasEvent(SDL_EVENT_KEY_DOWN) || SDL_HasEvent(SDL_EVENT_MOUSE_BUTTON_DOWN) || SDL_HasEvent(SDL_EVENT_QUIT)))
             {
                 stop_intro();
-                SDL_UpdateWindowSurface(m_splash_screen_window);
+                if (!SDL_UpdateWindowSurface(m_splash_screen_window))
+                    SP_LOG_WARNING("Could not refresh the splash after the intro: %s", SDL_GetError());
             }
         }
         #endif
@@ -216,17 +232,17 @@ namespace spartan
             if (!surface)
                 return;
 
-            if (next_progress_update == 0)
+            const bool first_update = next_progress_update == 0;
+            if (first_update)
             {
                 // Games can supply their own artwork for the wait after the engine intro.
-                const char* artwork = "data/textures/loading.bmp";
+                const string artwork = FileSystem::GetExecutableDirectory() + "/data/textures/loading.bmp";
                 if (FileSystem::Exists(artwork))
                 {
-                    if (SDL_Surface* image = SDL_LoadBMP(artwork))
-                    {
-                        SDL_BlitSurfaceScaled(image, nullptr, surface, nullptr, SDL_SCALEMODE_LINEAR);
-                        SDL_DestroySurface(image);
-                    }
+                    SDL_Surface* image = SDL_LoadBMP(artwork.c_str());
+                    if (!image || !SDL_BlitSurfaceScaled(image, nullptr, surface, nullptr, SDL_SCALEMODE_LINEAR))
+                        SP_LOG_WARNING("Could not draw loading artwork: %s", SDL_GetError());
+                    SDL_DestroySurface(image);
                 }
             }
             next_progress_update = now + 100;
@@ -241,7 +257,8 @@ namespace spartan
                 const SDL_Rect bar = {0, band.y, static_cast<int>(task.fraction * surface->w), 3};
                 SDL_FillSurfaceRect(surface, &bar, SDL_MapSurfaceRGB(surface, 72, 188, 255));
             }
-            SDL_UpdateWindowSurface(m_splash_screen_window);
+            if (!SDL_UpdateWindowSurface(m_splash_screen_window) && first_update)
+                SP_LOG_WARNING("Could not present loading progress: %s", SDL_GetError());
         }
 
         // custom title bar
