@@ -287,7 +287,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
 
     // schlick, from the side of the larger angle, all of it reflected past the critical angle
     float cos_out     = escapes ? saturate(dot(leaving, normal)) : 0.0f;
-    float transmitted = escapes ? 1.0f - (0.02f + 0.98f * pow(1.0f - cos_out, 5.0f)) : 0.0f;
+    float transmitted = escapes ? 1.0f - (0.02f + 0.98f * pow5(1.0f - cos_out)) : 0.0f;
 
     // the cap shrinks the scene into itself, one pixel of it gathers this many of the scene's, the image it forms is small and upside down,
     // a little softer than its minification for the focus it shifts

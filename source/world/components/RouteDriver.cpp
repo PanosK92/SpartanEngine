@@ -380,11 +380,11 @@ namespace spartan
         vector<RacingLine::Sample> samples;
         vector<uint64_t> roads;
         road_traffic::Path path;
-        auto add = [&](const Vector3& p, float half)
+        auto add = [&](const RacingLine::Sample& sample)
         {
-            path.Add(p);
+            path.Add(sample.center);
             if (path.points.size() > samples.size())
-                samples.push_back({p, half, half, half});
+                samples.push_back(sample);
         };
         road_traffic::Pose previous;
         for (const Span& span : route)
@@ -394,6 +394,10 @@ namespace spartan
                 roads.push_back(edge.road);
 
             const float half = traffic ? lane_half_width(edge) : edge.width * 0.5f;
+            auto add_road = [&](const Vector3& p)
+            {
+                add(traffic ? lane_sample(edge, p) : RacingLine::Sample{p, half, half, half});
+            };
             auto pose = [&](float d)
             {
                 auto p = edge.lane.Sample(d);
@@ -409,18 +413,18 @@ namespace spartan
                 append_curve(junction, previous, begin);
                 const float room = min(half, samples.back().half_width);
                 for (const auto& p : junction.points)
-                    add(p, room);
+                    add({p, room, room, room});
             }
             for (float d = span.from; d < span.to; d += 2.0f)
-                add(pose(d).position, half);
+                add_road(pose(d).position);
             previous = pose(span.to);
-            add(previous.position, half);
+            add_road(previous.position);
         }
         if (circuit && Vector3::Distance(samples.front().center, samples.back().center) > 1.0f)
             return nullptr;
         // Keep the optimized line away from roadside trees and rail ends.
         // Narrow roads naturally converge to the middle of the usable lane.
-        return RacingLine::BuildRoute(samples, roads, traffic ? 1.65f : 4.5f, circuit);
+        return RacingLine::BuildRoute(samples, roads, traffic ? 1.65f : 4.5f, circuit, traffic);
     }
 
     RouteDriver::RouteDriver(Entity* entity) : Component(entity)
@@ -976,7 +980,7 @@ namespace spartan
     void RouteDriver::Launch(Car* car, float launch_delay)
     {
         Route route;
-        m_line = BuildRoute(car, route) ? RacingLine::BuildRoute(route.samples, route.roads, m_edge_margin) : nullptr;
+        m_line = BuildRoute(car, route) ? RacingLine::BuildRoute(route.samples, route.roads, m_edge_margin, false, true) : nullptr;
         if (!m_line)
         {
             SP_LOG_ERROR("route_driver: %s, trying again in 5 s", m_status.c_str());
@@ -992,6 +996,8 @@ namespace spartan
         }
 
         AiDriverSettings settings;
+        settings.difficulty   = AiDifficultyFromSkill(m_skill);
+        settings.aggression   = AiDifficultyDefaultAggression(settings.difficulty);
         settings.skill        = m_skill;
         settings.max_speed    = m_max_speed;
         settings.launch_delay = launch_delay;
@@ -1034,7 +1040,7 @@ namespace spartan
             {
                 Route route;
                 m_preview.clear();
-                const shared_ptr<RacingLine> line = BuildRoute(car, route) ? RacingLine::BuildRoute(route.samples, route.roads, m_edge_margin) : nullptr;
+                const shared_ptr<RacingLine> line = BuildRoute(car, route) ? RacingLine::BuildRoute(route.samples, route.roads, m_edge_margin, false, true) : nullptr;
                 for (size_t i = 0; line && i < line->GetCount(); i++)
                 {
                     m_preview.push_back(line->GetPoint(i).position);

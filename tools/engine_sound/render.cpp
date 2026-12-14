@@ -368,7 +368,8 @@ namespace
             c.load = game_load(c.throttle, c.combustion_nm / std::max(1.0f, spec.peak_torque));
             c.boost = value("boost_pressure");
             c.fuel_cut = value("rev_limiter") != 0;
-            c.gear = static_cast<int>(std::clamp(value("gear"), 0.0f, 32.0f));
+            // Telemetry stores the gearbox index (reverse, neutral, first, ...).
+            c.gear = static_cast<int>(std::clamp(value("gear"), 0.0f, 32.0f)) - 1;
             c.shifting = value("is_shifting") != 0;
             c.gearbox_rpm = value("gearbox_input_angular_velocity") * (60.0f / 6.2831853f);
             c.overrun = value("engine_running") != 0 && c.throttle < 0.05f &&

@@ -18,20 +18,10 @@ static const float CURL_DRIFT     = 0.03; // per-octave tile fraction drifted pe
 static const float MICRO_SPEED    = 0.12;  // tile fractions per second the micro pattern slides
 static const float LIFE_RATE      = 0.55; // octave breathing rate, controls birth/death of features
 
-uint hash_u32(uint x)
-{
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
 float2 hash22(int2 p)
 {
-    uint h0 = hash_u32(uint(p.x) * 374761393u + uint(p.y) * 668265263u);
-    uint h1 = hash_u32(h0 ^ 0x9e3779b9u);
+    uint h0 = hash_mix(uint(p.x) * 374761393u + uint(p.y) * 668265263u);
+    uint h1 = hash_mix(h0 ^ 0x9e3779b9u);
     return float2(h0, h1) * (2.0 / 4294967295.0) - 1.0;
 }
 

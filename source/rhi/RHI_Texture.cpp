@@ -321,15 +321,17 @@ namespace spartan
                 return false;
             }
 
-            // the spec only guarantees 65535 groups per axis, bail when even a 2d dispatch cannot cover the work
+            // One thread compresses a complete 4x4 block. Tile large mips across dispatch rows.
+            constexpr uint32_t max_groups_per_axis = 65535;
+            auto group_count = [](uint32_t blocks)
             {
-                constexpr uint32_t max_groups_per_axis = 65535;
-                uint32_t max_dispatch_groups = (mip_block_counts[0] + 3) / 4;
-                if (max_dispatch_groups > static_cast<uint64_t>(max_groups_per_axis) * max_groups_per_axis)
-                {
-                    Breadcrumbs::EndMarker(); // compress_gpu
-                    return false;
-                }
+                constexpr uint32_t group_size = pass_texture_compress::blocks_per_group;
+                return (blocks + group_size - 1) / group_size;
+            };
+            if (group_count(mip_block_counts[0]) > static_cast<uint64_t>(max_groups_per_axis) * max_groups_per_axis)
+            {
+                Breadcrumbs::EndMarker(); // compress_gpu
+                return false;
             }
 
             // bail out if we don't have enough vram headroom, accounts for the worst case
@@ -428,15 +430,13 @@ namespace spartan
                 {
                     uint32_t mip_h = max(1u, height >> mip);
 
-                    constexpr uint32_t max_groups = 65535;
-                    uint32_t total_groups         = (mip_block_counts[mip] + 3) / 4;
-                    uint32_t dispatch_x           = min(total_groups, max_groups);
-                    uint32_t dispatch_y           = (total_groups + dispatch_x - 1) / dispatch_x;
+                    uint32_t total_groups = group_count(mip_block_counts[mip]);
+                    uint32_t dispatch_x   = min(total_groups, max_groups_per_axis);
+                    uint32_t dispatch_y   = (total_groups + dispatch_x - 1) / dispatch_x;
 
                     Pcb_Pass pass = {};
                     pass.set(pass_texture_compress::block_count_x, mip_blocks_x[mip]);
                     pass.set(pass_texture_compress::block_count, mip_block_counts[mip]);
-                    pass.set(pass_texture_compress::quality, 0.6f);
                     pass.set(pass_texture_compress::input_offset, mip_input_offsets[mip]);
                     pass.set(pass_texture_compress::output_offset, mip_output_offsets[mip]);
                     pass.set(pass_texture_compress::mip_width, mip_widths[mip]);

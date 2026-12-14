@@ -6,7 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES ========================
-#include "common.hlsl"
+#include "common_vertex_processing.hlsl"
 #include "brdf.hlsl"
 #include "shadow_mapping.hlsl"
 #include "sky/cloud_shadow.hlsl"
@@ -723,7 +723,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         float2 env_brdf       = tex3.SampleLevel(samplers[sampler_bilinear_clamp], float2(n_dot_v, surface.roughness), 0.0f).xy;
         float  f90            = compute_f90(surface.F0);
         float3 spec_energy    = (surface.F0 * env_brdf.x + f90 * env_brdf.y) * compute_multiscatter_energy_split_sum(surface.F0, env_brdf);
-        float3 F_rough        = surface.F0 + (max(1.0f - surface.roughness.xxx, surface.F0) - surface.F0) * f90 * pow(saturate(1.0f - n_dot_v), 5.0f);
+        float3 F_rough        = surface.F0 + (max(1.0f - surface.roughness.xxx, surface.F0) - surface.F0) * f90 * pow5(saturate(1.0f - n_dot_v));
         float3 diffuse_energy = compute_diffuse_energy(F_rough, surface.metallic);
 
         float3 sky_sh[9];

@@ -15,32 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 // keyed off coordinates that do not move with the camera, so blade placement is stable
 uint hash_u32(uint x, uint y, uint seed)
 {
-    uint h = (x * 73856093u) ^ (y * 19349663u) ^ (seed * 83492791u);
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    h *= 0x846ca68bu;
-    h ^= h >> 16;
-    return h;
-}
-
-float hash_unit(uint h)
-{
-    return float(h) * (1.0f / 4294967296.0f);
-}
-
-// avalanche one hash into an independent one. deriving a second random by multiplying or xoring the
-// first is not enough, a multiply only carries bits upward and an xor flips fixed ones, so the second
-// value stays a linear function of the first and the pair lands on a rank 1 lattice, which draws the
-// scatter as evenly spaced parallel rows the moment a cell holds more than a handful of instances
-uint hash_mix(uint h)
-{
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    h *= 0x846ca68bu;
-    h ^= h >> 16;
-    return h;
+    return hash_mix((x * 73856093u) ^ (y * 19349663u) ^ (seed * 83492791u));
 }
 
 // bilinear value noise, used to warp lod ring distances into blobs

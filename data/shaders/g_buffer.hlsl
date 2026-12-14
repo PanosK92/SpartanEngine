@@ -6,8 +6,8 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES ======================
-#include "common.hlsl"
-#include "common_tessellation.hlsl"
+#include "common_vertex_processing.hlsl"
+#include "common_terrain.hlsl"
 #include "common_decals.hlsl"
 #include "common_puddles.hlsl"
 #include "common_rain.hlsl"
@@ -59,10 +59,6 @@ static const float TERRAIN_POM_MIN_COSINE      = 0.14f; // bound ray travel at t
 static const uint  TERRAIN_POM_SHADOW_STEPS    = 2;
 static const float TERRAIN_POM_SHADOW_HARDNESS = 3.0f;
 static const float TERRAIN_RELIEF_SHADOW       = 0.75f; // how much occlusion a fully buried texel loses
-// scatter detail, a chip swaps the ground blend for sinking to its dirt line somewhere between the blend reach and this many times it
-static const float scatter_blend_hand_over = 2.0f;
-// height of the dirt line in bands, terrain_blend_weights puts the middle of the fade half way up
-static const float scatter_blend_dirt_line = 0.5f;
 
 static float4 sample_texture(gbuffer_vertex vertex, uint texture_index)
 {
@@ -76,12 +72,7 @@ static float4 sample_texture(gbuffer_vertex vertex, uint texture_index)
 uint paint_hash(int2 cell, uint seed)
 {
     uint h = (uint)cell.x * 0x8da6b343u ^ (uint)cell.y * 0xd8163841u ^ seed * 0xcb1ab31fu;
-    h ^= h >> 16u;
-    h *= 0x7feb352du;
-    h ^= h >> 15u;
-    h *= 0x846ca68bu;
-    h ^= h >> 16u;
-    return h;
+    return hash_mix(h);
 }
 
 // gradient of smooth value noise
@@ -780,93 +771,6 @@ float3 compute_flower_color(float2 uv, float packed_variant)
     col          *= mottle * cup_ao * lerp(1.0f, 0.92f, edge * edge);
     return col;
 }
-
-#ifndef VISIBILITY_RESOLVE
-#ifdef INDIRECT_DRAW
-gbuffer_indirect_vertex main_vs(uint vertex_id : SV_VertexID, uint view_id : SV_ViewID)
-{
-    MeshletInstance mi;
-    Vertex_PosUvNorTan input = pull_visible_triangle_vertex(vertex_id, mi);
-    uint instance_id         = mi.instance_index;
-#elif defined(GRASS_INSTANCED)
-#ifdef GRASS_SPECIALIZED
-gbuffer_scatter_vertex main_vs(Vertex_PosUvNorTan_Cpu cpu_input, uint instance_id : SV_InstanceID, uint view_id : SV_ViewID)
-#else
-gbuffer_vertex main_vs(Vertex_PosUvNorTan_Cpu cpu_input, uint instance_id : SV_InstanceID, uint view_id : SV_ViewID)
-#endif
-{
-    Vertex_PosUvNorTan input = to_full_vertex(cpu_input);
-    // pull the per-instance transform from the dedicated procedural grass buffer
-    // lod_base lets the same vs handle all three lod rings
-    uint slot = pass_uint(pass_grass_draw::lod_base) + instance_id;
-    GrassInstance gi = grass_instances[slot];
-    input.instance_transform = compose_instance_transform(gi.pos_x, gi.pos_y, gi.pos_z,
-        (gi.normal_yaw_scale >> 16) & 0xFFFFu, (gi.normal_yaw_scale >> 8) & 0xFFu, gi.normal_yaw_scale & 0xFFu);
-    // synthesize an identity per-renderable draw data, the instance carries the world transform
-    _draw                    = (DrawData)0;
-    _draw.transform          = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
-    _draw.transform_previous = _draw.transform;
-    _draw.material_index     = buffer_pass.material_index;
-    _draw.uv_tiling          = float2(1.0f, 1.0f);
-
-    // a solid detail instance, a stone chip, has a planar uv that covers the whole material, so every
-    // one of them would carry an identical copy of the texture. give each a small random patch of it
-    // instead and a field of chips reads as many different pieces of the same stone
-    float uv_patch = pass_float(pass_grass_draw::uv_patch);
-    if (uv_patch > 0.0f)
-    {
-        uint h = (asuint(gi.pos_x) * 73856093u) ^
-                 (asuint(gi.pos_z) * 19349663u) ^
-                 (gi.normal_yaw_scale * 83492791u);
-        h ^= h >> 16;
-        h *= 0x7feb352du;
-        h ^= h >> 15;
-
-        _draw.uv_tiling = float2(uv_patch, uv_patch);
-        _draw.uv_offset = float2(
-            float(h & 0xFFFFu),
-            float((h >> 16) & 0xFFFFu)
-        ) * (1.0f / 65535.0f) * (1.0f - uv_patch);
-
-        // the ground blend shades the whole terrain material on every pixel of a chip, and from a few metres away all
-        // that is left to see of it is the part of the chip below the dirt line going missing. a far chip sinks to that
-        // line and opts out instead, each one at its own distance so no edge sweeps across the field with the camera
-        float blend_reach = pass_float(pass_grass_draw::blend_reach);
-        float band        = buffer_frame.terrain_blend_height * material_parameters[buffer_pass.material_index].terrain_blend;
-        if (blend_reach > 0.0f && band > 0.0f)
-        {
-            float3 to_chip   = float3(gi.pos_x, gi.pos_y, gi.pos_z) - buffer_frame.camera_position;
-            float  hand_over = blend_reach * lerp(1.0f, scatter_blend_hand_over, float((h * 0x9e3779b9u) >> 8) * (1.0f / 16777215.0f));
-            if (dot(to_chip, to_chip) > hand_over * hand_over)
-            {
-                input.instance_transform[3].y -= band * scatter_blend_dirt_line;
-                _draw.flags                   |= 1u << 6;
-            }
-        }
-    }
-#else
-gbuffer_vertex main_vs(Vertex_PosUvNorTan_Cpu cpu_input, uint instance_id : SV_InstanceID, uint view_id : SV_ViewID)
-{
-    Vertex_PosUvNorTan input = to_full_vertex(cpu_input);
-    _draw = draw_data[buffer_pass.draw_index];
-#endif
-
-    float3 position_world             = 0.0f;
-    float3 position_world_previous    = 0.0f;
-    float3 position_relative          = 0.0f;
-    float3 position_relative_previous = 0.0f;
-    gbuffer_vertex vertex             = transform_to_world_space(input, instance_id, _draw.transform, position_world, position_world_previous, position_relative, position_relative_previous);
-    vertex.material_index             = _draw.material_index;
-    vertex = transform_to_clip_space(vertex, position_relative, position_relative_previous, view_id);
-#if defined(GRASS_SPECIALIZED) && defined(GRASS_INSTANCED)
-    return pack_gbuffer_scatter(vertex);
-#elif defined(INDIRECT_DRAW)
-    return pack_gbuffer_indirect(vertex, meshlet_instance_draw_index(mi));
-#else
-    return vertex;
-#endif
-}
-#endif
 
 #ifdef VISIBILITY_RESOLVE
 gbuffer evaluate_gbuffer(gbuffer_vertex vertex, bool is_front_face, float3 dpdx_world, float3 dpdy_world, float3 face_normal_in, float3 dndx_normal, float3 dndy_normal)
@@ -2133,7 +2037,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // the occupied car (draws flagged with bit 7) carries its own water and dirt
 #if defined(INDIRECT_DRAW)
     bool rain_vehicle = (_draw.flags & (1u << 7)) != 0;
-#elif !defined(GRASS_INSTANCED) && !defined(GRASS_SPECIALIZED)
+#elif !defined(GRASS_SPECIALIZED)
     bool rain_vehicle = (draw_data[buffer_pass.draw_index].flags & (1u << 7)) != 0;
 #else
     bool rain_vehicle = false;
@@ -2179,7 +2083,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     {
 #if defined(INDIRECT_DRAW)
         float4x4 object_transform = _draw.transform;
-#elif !defined(GRASS_INSTANCED) && !defined(GRASS_SPECIALIZED)
+#elif !defined(GRASS_SPECIALIZED)
         float4x4 object_transform = draw_data[buffer_pass.draw_index].transform;
 #else
         float4x4 object_transform = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
@@ -2196,7 +2100,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         rain_surface.footprint        = footprint;
         rain_surface.exposure         = rain_exposed;
         rain_surface.macro_height     = (is_road || is_paint) ? height_map : -1.0f;
-#if defined(GRASS_INSTANCED) || defined(GRASS_SPECIALIZED)
+#if defined(GRASS_SPECIALIZED)
         rain_surface.detail           = false;
 #else
         rain_surface.detail           = !is_ground;

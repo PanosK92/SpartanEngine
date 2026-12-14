@@ -286,7 +286,7 @@ namespace spartan
         return line;
     }
 
-    shared_ptr<RacingLine> RacingLine::BuildRoute(const vector<Sample>& samples, const vector<uint64_t>& roads, float edge_margin, bool closed)
+    shared_ptr<RacingLine> RacingLine::BuildRoute(const vector<Sample>& samples, const vector<uint64_t>& roads, float edge_margin, bool closed, bool traffic)
     {
         if (samples.size() < 2)
         {
@@ -311,6 +311,7 @@ namespace spartan
 
         shared_ptr<RacingLine> line = make_shared<RacingLine>();
         line->m_closed              = closed;
+        line->m_has_traffic         = traffic;
         line->m_road_entity_ids     = roads;
         line->m_points.resize(count - (closed ? 1 : 0));
         size_t segment = 0;
@@ -354,6 +355,20 @@ namespace spartan
         {
             point.offset = 0.0f;
             point.position = point.center;
+        }
+
+        // A live course follows the home lane. At sharp junctions leave
+        // extra room for the front and rear corners as the chassis rotates.
+        // Only the passing planner can borrow the rest of the road.
+        vector<float> margins(count, edge_margin);
+        if (m_has_traffic)
+        {
+            for (size_t i = 0; i < count; ++i)
+            {
+                const Vector3& before = m_points[Wrap(static_cast<int64_t>(i) - 1)].right;
+                const Vector3& after  = m_points[Wrap(static_cast<int64_t>(i) + 1)].right;
+                margins[i] += min(0.75f, 1.6f * (after - before).Length());
+            }
         }
 
         if (m_closed)
@@ -440,8 +455,8 @@ namespace spartan
                         const double hessian = (upper - 2.0 * current + lower) / (probe * probe);
                         float step = hessian > 1e-12 ? static_cast<float>(-gradient / hessian) : (gradient > 0 ? -probe : probe);
                         step = clamp(step, -1.0f, 1.0f);
-                        const float min_off = -max(point.room_left - edge_margin, 0.0f);
-                        const float max_off = max(point.room_right - edge_margin, 0.0f);
+                        const float min_off = -max((m_has_traffic ? point.half_width : point.room_left) - margins[i], 0.0f);
+                        const float max_off = max((m_has_traffic ? point.half_width : point.room_right) - margins[i], 0.0f);
                         for (int trial = 0; trial < 6; ++trial)
                         {
                             const float candidate = clamp(point.offset + step, min_off, max_off);
@@ -482,9 +497,7 @@ namespace spartan
                         const Vector3& back  = m_points[Wrap(static_cast<int64_t>(i) - reach)].position;
                         const Vector3& ahead = m_points[Wrap(static_cast<int64_t>(i) + reach)].position;
                         const Vector3 chord  = (back + ahead) * 0.5f;
-                        // Keep the cruising line in its lane. The extra room across
-                        // the center line is only available to the passing planner.
-                        const float margin   = max(point.half_width - edge_margin, 0.0f);
+                        const float margin   = max(point.half_width - margins[i], 0.0f);
                         const float pull     = planar(chord - point.position).Dot(point.right);
                         point.offset         = clamp(point.offset + pull * 0.6f, -margin, margin);
                         point.position       = point.center + point.right * point.offset;
@@ -685,8 +698,10 @@ namespace spartan
         Projection projection;
         projection.index         = best_index;
         projection.distance      = point.distance + point.step * best_t;
-        projection.line_error    = planar(position - point.position).Dot(point.line_right);
-        projection.center_offset = planar(position - point.center).Dot(point.right);
+        const Point& next        = m_points[Wrap(static_cast<int64_t>(best_index) + 1)];
+        const float t            = m_has_traffic ? best_t : 0.0f;
+        projection.line_error    = (position - Vector3::Lerp(point.position, next.position, t)).Dot(point.line_right);
+        projection.center_offset = (position - Vector3::Lerp(point.center, next.center, t)).Dot(point.right);
         return projection;
     }
 

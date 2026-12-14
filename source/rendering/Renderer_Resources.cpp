@@ -1625,11 +1625,8 @@ namespace spartan
             { Renderer_Shader::outline_c,                             RHI_Shader_Type::Compute, "outline.hlsl"                                                               },
 
             // depth
-            { Renderer_Shader::depth_prepass_v,                       RHI_Shader_Type::Vertex,  "depth_prepass.hlsl",                         RHI_Vertex_Type::PosUvNorTan  },
             { Renderer_Shader::depth_light_v,                         RHI_Shader_Type::Vertex,  "depth_light.hlsl",                           RHI_Vertex_Type::PosUvNorTan  },
-            { Renderer_Shader::depth_light_multi_draw_v,              RHI_Shader_Type::Vertex,  "depth_light.hlsl",                           RHI_Vertex_Type::PosUvNorTan, "INDEXED_MULTI_DRAW" },
             { Renderer_Shader::depth_light_alpha_color_p,             RHI_Shader_Type::Pixel,   "depth_light.hlsl"                                                           },
-            { Renderer_Shader::depth_light_multi_draw_alpha_color_p,  RHI_Shader_Type::Pixel,   "depth_light.hlsl",                           RHI_Vertex_Type::Max,         "INDEXED_MULTI_DRAW" },
             { Renderer_Shader::depth_light_gpu_v,                     RHI_Shader_Type::Vertex,  "depth_light.hlsl",                           RHI_Vertex_Type::PosUvNorTan, "SHADOW_GPU_DRIVEN" },
             { Renderer_Shader::shadow_cull_clear_c,                   RHI_Shader_Type::Compute, "shadow_cull.hlsl",                           RHI_Vertex_Type::Max,         "SHADOW_CULL_CLEAR" },
             { Renderer_Shader::shadow_cull_c,                         RHI_Shader_Type::Compute, "shadow_cull.hlsl"                                                                                 },
@@ -1637,7 +1634,7 @@ namespace spartan
             { Renderer_Shader::tessellated_cull_c,                    RHI_Shader_Type::Compute, "tessellated_cull.hlsl"                                                                                 },
 
             // g-buffer
-            { Renderer_Shader::gbuffer_v,                             RHI_Shader_Type::Vertex,  "g_buffer.hlsl",                              RHI_Vertex_Type::PosUvNorTan  },
+            { Renderer_Shader::gbuffer_v,                             RHI_Shader_Type::Vertex,  "g_buffer_vertex.hlsl",                       RHI_Vertex_Type::PosUvNorTan   },
             { Renderer_Shader::gbuffer_p,                             RHI_Shader_Type::Pixel,   "g_buffer.hlsl"                                                              },
             { Renderer_Shader::skid_marks_p,                          RHI_Shader_Type::Pixel,   "skid_marks.hlsl"                                                            },
             { Renderer_Shader::transparent_p,                         RHI_Shader_Type::Pixel,   "transparent.hlsl"                                                           },
@@ -1664,24 +1661,18 @@ namespace spartan
 
             // blur
             { Renderer_Shader::blur_gaussian_c,                       RHI_Shader_Type::Compute, "blur.hlsl"                                                                  },
-            { Renderer_Shader::blur_gaussian_bilateral_c,             RHI_Shader_Type::Compute, "blur.hlsl",                                  RHI_Vertex_Type::Max, "PASS_BLUR_GAUSSIAN_BILATERAL" },
             { Renderer_Shader::blur_composite_c,                      RHI_Shader_Type::Compute, "blur.hlsl",                                  RHI_Vertex_Type::Max, "PASS_BLUR_COMPOSITE" },
             { Renderer_Shader::blur_downsample_c,                     RHI_Shader_Type::Compute, "blur.hlsl",                                  RHI_Vertex_Type::Max, "PASS_BLUR_DOWNSAMPLE" },
 
             // bloom
-            { Renderer_Shader::bloom_prefilter_c,                     RHI_Shader_Type::Compute, "bloom.hlsl",                                 RHI_Vertex_Type::Max, "PREFILTER"           },
-            { Renderer_Shader::bloom_downsample_c,                    RHI_Shader_Type::Compute, "bloom.hlsl",                                 RHI_Vertex_Type::Max, "DOWNSAMPLE"          },
-            { Renderer_Shader::bloom_upsample_blend_mip_c,            RHI_Shader_Type::Compute, "bloom.hlsl",                                 RHI_Vertex_Type::Max, "UPSAMPLE_BLEND_MIP"  },
-            { Renderer_Shader::bloom_blend_frame_c,                   RHI_Shader_Type::Compute, "bloom.hlsl",                                 RHI_Vertex_Type::Max, "BLEND_FRAME"         },
+            { Renderer_Shader::bloom_downsample_c,                    RHI_Shader_Type::Compute, "bloom.hlsl"                                                                 },
+            { Renderer_Shader::bloom_upsample_c,                      RHI_Shader_Type::Compute, "bloom.hlsl",                                 RHI_Vertex_Type::Max, "UPSAMPLE" },
 
             // amd fidelityfx
             { Renderer_Shader::ffx_cas_c,                             RHI_Shader_Type::Compute, "amd_fidelity_fx/cas.hlsl"                                                   },
-            { Renderer_Shader::ffx_spd_average_c,                     RHI_Shader_Type::Compute, "amd_fidelity_fx/spd.hlsl",                   RHI_Vertex_Type::Max, "AVERAGE" },
-            { Renderer_Shader::ffx_spd_min_c,                         RHI_Shader_Type::Compute, "amd_fidelity_fx/spd.hlsl",                   RHI_Vertex_Type::Max, "MIN"     },
-            { Renderer_Shader::ffx_spd_max_c,                         RHI_Shader_Type::Compute, "amd_fidelity_fx/spd.hlsl",                   RHI_Vertex_Type::Max, "MAX"     },
-            { Renderer_Shader::ffx_spd_average_one_c,                 RHI_Shader_Type::Compute, "amd_fidelity_fx/spd.hlsl",                   RHI_Vertex_Type::Max, "AVERAGE", true, false, "ONE_MIP" },
-            { Renderer_Shader::ffx_spd_min_one_c,                     RHI_Shader_Type::Compute, "amd_fidelity_fx/spd.hlsl",                   RHI_Vertex_Type::Max, "MIN",     true, false, "ONE_MIP" },
-            { Renderer_Shader::ffx_spd_max_one_c,                     RHI_Shader_Type::Compute, "amd_fidelity_fx/spd.hlsl",                   RHI_Vertex_Type::Max, "MAX",     true, false, "ONE_MIP" },
+            { Renderer_Shader::ffx_spd_average_c,                     RHI_Shader_Type::Compute, "amd_fidelity_fx/spd.hlsl"                                                   },
+            { Renderer_Shader::ffx_spd_min_c,                         RHI_Shader_Type::Compute, "amd_fidelity_fx/spd.hlsl",                   RHI_Vertex_Type::Max, "SPD_MIN" },
+            { Renderer_Shader::downsample_one_c,                      RHI_Shader_Type::Compute, "downsample_one.hlsl"                                                        },
 
             // sky
             { Renderer_Shader::skysphere_c,                           RHI_Shader_Type::Compute, "sky/skysphere.hlsl"                                                         },
@@ -1737,31 +1728,25 @@ namespace spartan
             { Renderer_Shader::indirect_cull_triangle_c,              RHI_Shader_Type::Compute, "indirect_cull_triangle.hlsl"                                                },
             { Renderer_Shader::water_visibility_c,                    RHI_Shader_Type::Compute, "water_visibility.hlsl"                                                      },
             { Renderer_Shader::cull_phase_c,                          RHI_Shader_Type::Compute, "cull_phase.hlsl"                                                            },
-            { Renderer_Shader::gbuffer_indirect_v,                    RHI_Shader_Type::Vertex,  "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "INDIRECT_DRAW"        },
+            { Renderer_Shader::gbuffer_indirect_v,                    RHI_Shader_Type::Vertex,  "g_buffer_vertex.hlsl",                       RHI_Vertex_Type::Max, "INDIRECT_DRAW" },
             { Renderer_Shader::gbuffer_indirect_p,                    RHI_Shader_Type::Pixel,   "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "INDIRECT_DRAW"        },
             { Renderer_Shader::gbuffer_impostor_p,                    RHI_Shader_Type::Pixel,   "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "INDIRECT_DRAW", true, false, "IMPOSTOR_SPECIALIZED" },
             { Renderer_Shader::gbuffer_alpha_p,                       RHI_Shader_Type::Pixel,   "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "INDIRECT_DRAW", true, false, "ALPHA_SPECIALIZED" },
             { Renderer_Shader::depth_prepass_indirect_v,              RHI_Shader_Type::Vertex,  "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "INDIRECT_DRAW"        },
-            { Renderer_Shader::depth_prepass_indirect_alpha_test_p,   RHI_Shader_Type::Pixel,   "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "ALPHA_TEST_INDIRECT"  },
-            { Renderer_Shader::depth_prepass_mesh_alpha_p,            RHI_Shader_Type::Pixel,   "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "ALPHA_TEST_INDIRECT", true, false, "DEPTH_MESH_ALPHA", true },
+            { Renderer_Shader::depth_prepass_indirect_alpha_test_p,   RHI_Shader_Type::Pixel,   "depth_prepass.hlsl"                                                         },
+            { Renderer_Shader::depth_prepass_mesh_alpha_p,            RHI_Shader_Type::Pixel,   "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "DEPTH_MESH_ALPHA", true, false, nullptr, true },
             { Renderer_Shader::meshlet_mesh_m,                        RHI_Shader_Type::MeshShader,    "meshlet_mesh.hlsl",                          RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::meshlet_mesh_alpha_m,                  RHI_Shader_Type::MeshShader,    "meshlet_mesh.hlsl",                          RHI_Vertex_Type::Max, "GBUFFER_ALPHA", true, false, nullptr, true },
-            { Renderer_Shader::grass_mesh_m,                          RHI_Shader_Type::MeshShader,    "grass_mesh.hlsl",                            RHI_Vertex_Type::Max, "GRASS_INSTANCED", true, false, "GRASS_SPECIALIZED", true },
+            { Renderer_Shader::grass_mesh_m,                          RHI_Shader_Type::MeshShader,    "grass_mesh.hlsl",                            RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::meshlet_mesh_depth_m,                  RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::meshlet_mesh_depth_alpha_m,            RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, "DEPTH_ALPHA", true, false, nullptr, true },
-            { Renderer_Shader::meshlet_mesh_depth_late_m,             RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, "DEPTH_LATE", true, false, nullptr, true },
-            { Renderer_Shader::meshlet_mesh_depth_alpha_late_m,       RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, "DEPTH_ALPHA", true, false, "DEPTH_LATE", true },
             { Renderer_Shader::meshlet_mesh_visibility_m,             RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, "VISIBILITY_PASS", true, false, nullptr, true },
             { Renderer_Shader::meshlet_mesh_visibility_alpha_m,       RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, "VISIBILITY_ALPHA", true, false, nullptr, true },
-            { Renderer_Shader::meshlet_mesh_visibility_late_m,        RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, "VISIBILITY_PASS", true, false, "DEPTH_LATE", true },
-            { Renderer_Shader::meshlet_mesh_visibility_alpha_late_m,  RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, "VISIBILITY_ALPHA", true, false, "DEPTH_LATE", true },
             { Renderer_Shader::impostor_mesh_m,                       RHI_Shader_Type::MeshShader,    "impostor_mesh.hlsl",                         RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::impostor_mesh_depth_m,                 RHI_Shader_Type::MeshShader,    "impostor_mesh.hlsl",                         RHI_Vertex_Type::Max, "DEPTH_ONLY", true, false, nullptr, true },
-            { Renderer_Shader::impostor_mesh_depth_late_m,            RHI_Shader_Type::MeshShader,    "impostor_mesh.hlsl",                         RHI_Vertex_Type::Max, "DEPTH_ONLY", true, false, "DEPTH_LATE", true },
             { Renderer_Shader::impostor_mesh_visibility_m,            RHI_Shader_Type::MeshShader,    "impostor_mesh.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_PASS", true, false, nullptr, true },
-            { Renderer_Shader::impostor_mesh_visibility_late_m,       RHI_Shader_Type::MeshShader,    "impostor_mesh.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_PASS", true, false, "DEPTH_LATE", true },
-            { Renderer_Shader::visibility_opaque_p,                   RHI_Shader_Type::Pixel,         "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_OPAQUE", true, false, nullptr, true },
-            { Renderer_Shader::visibility_alpha_p,                    RHI_Shader_Type::Pixel,         "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_ALPHA", true, false, nullptr, true },
+            { Renderer_Shader::visibility_opaque_p,                   RHI_Shader_Type::Pixel,   "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_OPAQUE", true, false, nullptr, true },
+            { Renderer_Shader::visibility_alpha_p,                    RHI_Shader_Type::Pixel,   "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "VISIBILITY_ALPHA", true, false, nullptr, true },
             { Renderer_Shader::visibility_classify_c,                 RHI_Shader_Type::Compute,       "visibility_classify.hlsl",                   RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_c,           RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_standard_c,  RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, nullptr, true },
@@ -1783,20 +1768,17 @@ namespace spartan
 
             // ray tracing, only compiled when supported
             { Renderer_Shader::reflections_ray_generation_r,          RHI_Shader_Type::RayGeneration, "reflections_trace.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
-            { Renderer_Shader::reflections_ray_miss_r,                RHI_Shader_Type::RayMiss,       "reflections_trace.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
-            { Renderer_Shader::reflections_ray_hit_r,                 RHI_Shader_Type::RayHit,        "reflections_trace.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::ray_miss_r,                            RHI_Shader_Type::RayMiss,       "ray_hit.hlsl",                         RHI_Vertex_Type::Max, nullptr, true, true },
+            { Renderer_Shader::ray_hit_r,                             RHI_Shader_Type::RayHit,        "ray_hit.hlsl",                         RHI_Vertex_Type::Max, nullptr, true, true },
             { Renderer_Shader::reflections_shade_c,                   RHI_Shader_Type::Compute,       "reflections_shade.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::nrd_pack_reflections_c,                RHI_Shader_Type::Compute,       "nrd_pack_reflections.hlsl",            RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::nrd_unpack_reflections_c,              RHI_Shader_Type::Compute,       "nrd_unpack_reflections.hlsl",          RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::shadows_ray_generation_r,              RHI_Shader_Type::RayGeneration, "ray_traced_shadows.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
-            { Renderer_Shader::shadows_ray_miss_r,                    RHI_Shader_Type::RayMiss,       "ray_traced_shadows.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
-            { Renderer_Shader::shadows_ray_hit_r,                     RHI_Shader_Type::RayHit,        "ray_traced_shadows.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::ray_traced_shadows_fill_c,             RHI_Shader_Type::Compute,       "ray_traced_shadows_fill.hlsl",         RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::nrd_pack_shadows_c,                    RHI_Shader_Type::Compute,       "nrd_pack_shadows.hlsl",                RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::nrd_unpack_shadows_c,                  RHI_Shader_Type::Compute,       "nrd_unpack_shadows.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::path_tracing_sky_c,                  RHI_Shader_Type::Compute,       "path_tracing.hlsl",                    RHI_Vertex_Type::Max, "PATH_TRACING_SKY_ONLY",       true,  true },
             { Renderer_Shader::path_tracing_c,                      RHI_Shader_Type::Compute,       "path_tracing.hlsl",                    RHI_Vertex_Type::Max, nullptr,                       true,  true },
-            { Renderer_Shader::path_tracing_diffuse_c,                   RHI_Shader_Type::Compute,       "path_tracing.hlsl",                    RHI_Vertex_Type::Max, "PATH_TRACING_DIFFUSE",         true,  true },
             { Renderer_Shader::path_tracing_guided_c,                   RHI_Shader_Type::Compute,       "path_tracing.hlsl",                    RHI_Vertex_Type::Max, "PATH_TRACING_GUIDES",         true,  true },
             { Renderer_Shader::path_tracing_nrd_resolve_c,              RHI_Shader_Type::Compute,       "path_tracing_nrd_resolve.hlsl",        RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_probe_place_c,                   RHI_Shader_Type::Compute,       "rt_gi_probe_place.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
@@ -1806,8 +1788,6 @@ namespace spartan
             { Renderer_Shader::rt_gi_temporal_c,                      RHI_Shader_Type::Compute,       "rt_gi_temporal.hlsl",                  RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_denoise_c,                       RHI_Shader_Type::Compute,       "rt_gi_denoise.hlsl",                   RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_ray_generation_r,            RHI_Shader_Type::RayGeneration, "restir_pt.hlsl",                       RHI_Vertex_Type::Max, nullptr,                       true,  true },
-            { Renderer_Shader::restir_pt_ray_miss_r,                  RHI_Shader_Type::RayMiss,       "restir_pt.hlsl",                       RHI_Vertex_Type::Max, "MAIN_MISS",                   true,  true },
-            { Renderer_Shader::restir_pt_ray_hit_r,                   RHI_Shader_Type::RayHit,        "restir_pt.hlsl",                       RHI_Vertex_Type::Max, "MAIN_HIT",                    true,  true },
             { Renderer_Shader::restir_pt_temporal_c,                  RHI_Shader_Type::Compute,       "restir_pt_temporal.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_spatial_shift_c,             RHI_Shader_Type::Compute,       "restir_pt_spatial_shift.hlsl",         RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_spatial_c,                   RHI_Shader_Type::Compute,       "restir_pt_spatial.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
@@ -1831,8 +1811,7 @@ namespace spartan
             // fft ocean
             { Renderer_Shader::ocean_spectrum_init_c,                 RHI_Shader_Type::Compute, "ocean/ocean_spectrum.hlsl",                  RHI_Vertex_Type::Max, "INIT"                           },
             { Renderer_Shader::ocean_spectrum_update_c,               RHI_Shader_Type::Compute, "ocean/ocean_spectrum.hlsl",                  RHI_Vertex_Type::Max, "UPDATE"                         },
-            { Renderer_Shader::ocean_fft_horizontal_c,                RHI_Shader_Type::Compute, "ocean/ocean_fft.hlsl",                       RHI_Vertex_Type::Max, "HORIZONTAL"                     },
-            { Renderer_Shader::ocean_fft_vertical_c,                  RHI_Shader_Type::Compute, "ocean/ocean_fft.hlsl",                       RHI_Vertex_Type::Max, "VERTICAL"                       },
+            { Renderer_Shader::ocean_fft_c,                           RHI_Shader_Type::Compute, "ocean/ocean_fft.hlsl"                                                       },
             { Renderer_Shader::ocean_assemble_c,                      RHI_Shader_Type::Compute, "ocean/ocean_assemble.hlsl"                                                                          },
 
             // gpu-driven particles
@@ -1856,11 +1835,11 @@ namespace spartan
             { Renderer_Shader::grass_interaction_c,                   RHI_Shader_Type::Compute, "grass_interaction.hlsl"                                                                           },
             { Renderer_Shader::vegetation_interaction_c,              RHI_Shader_Type::Compute, "vegetation_interaction.hlsl"                                                                      },
             { Renderer_Shader::grass_indirect_args_c,                 RHI_Shader_Type::Compute, "grass_indirect_args.hlsl"                                                                         },
-            { Renderer_Shader::grass_blade_prepare_c,                 RHI_Shader_Type::Compute, "grass_blade_prepare.hlsl", RHI_Vertex_Type::Max, "GRASS_INSTANCED", true, false, "GRASS_SPECIALIZED", true },
-            { Renderer_Shader::grass_gbuffer_v,                       RHI_Shader_Type::Vertex,  "g_buffer.hlsl",                              RHI_Vertex_Type::PosUvNorTan, "GRASS_INSTANCED"        },
-            { Renderer_Shader::grass_blade_v,                         RHI_Shader_Type::Vertex, "g_buffer.hlsl", RHI_Vertex_Type::PosUvNorTan, "GRASS_INSTANCED", true, false, "GRASS_SPECIALIZED" },
-            { Renderer_Shader::grass_gbuffer_p,                       RHI_Shader_Type::Pixel, "g_buffer.hlsl", RHI_Vertex_Type::Max, "GRASS_SPECIALIZED"                                        },
-            { Renderer_Shader::grass_opaque_p,                        RHI_Shader_Type::Pixel, "g_buffer.hlsl", RHI_Vertex_Type::Max, "GRASS_SPECIALIZED", true, false, "GRASS_OPAQUE" },
+            { Renderer_Shader::grass_blade_prepare_c,                 RHI_Shader_Type::Compute, "grass_blade_prepare.hlsl",                   RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
+            { Renderer_Shader::grass_gbuffer_v,                       RHI_Shader_Type::Vertex,  "grass_vertex.hlsl",                          RHI_Vertex_Type::PosUvNorTan   },
+            { Renderer_Shader::grass_blade_v,                         RHI_Shader_Type::Vertex,  "grass_vertex.hlsl",                          RHI_Vertex_Type::PosUvNorTan, "GRASS_SPECIALIZED" },
+            { Renderer_Shader::grass_gbuffer_p,                       RHI_Shader_Type::Pixel,   "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "GRASS_SPECIALIZED" },
+            { Renderer_Shader::grass_opaque_p,                        RHI_Shader_Type::Pixel,   "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "GRASS_SPECIALIZED", true, false, "GRASS_OPAQUE" },
 
             // gpu texture compression, synchronous so encode-on-load can wait
             { Renderer_Shader::texture_compress_bc1_c,                RHI_Shader_Type::Compute, "texture_compress_bc1.hlsl",                  RHI_Vertex_Type::Max, nullptr,                         true },
@@ -1869,6 +1848,8 @@ namespace spartan
             { Renderer_Shader::texture_compress_bc7_c,                RHI_Shader_Type::Compute, "texture_compress_bc7.hlsl",                  RHI_Vertex_Type::Max, nullptr,                         true },
         };
 
+        static_assert(size(table) == static_cast<size_t>(Renderer_Shader::max));
+
         for (const ShaderEntry& e : table)
         {
             if (e.rt_only && !rt)
@@ -1876,6 +1857,13 @@ namespace spartan
                 continue;
             }
             if (e.ms_only && !ms)
+            {
+                continue;
+            }
+            // The GPU shadow list uses firstInstance to address its visible instances.
+            if (!RHI_Device::Caps().shader_base_instance &&
+                (e.id == Renderer_Shader::depth_light_gpu_v || e.id == Renderer_Shader::shadow_cull_clear_c ||
+                 e.id == Renderer_Shader::shadow_cull_c || e.id == Renderer_Shader::shadow_cull_args_c))
             {
                 continue;
             }

@@ -5,18 +5,17 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-
-// the per blade state a grass mesh shader group needs, the bend, root pressure and interaction of this frame and the
-// previous one, grass_blade_prepare.hlsl computes it one thread per blade and frame so the heavy wind, track and
-// interaction work runs on full simd groups, the mesh shader only unpacks it
-//
-// two uint4 per frame, four per blade, halves, the draw lists of the grass slot are packed one after the other by their
-// blade counts of this frame, blades past GRASS_BLADE_STATE_CAPACITY have no state and the mesh shader computes theirs
-// include after g_buffer.hlsl and grass_mesh_layout.hlsl, it uses the grass functions of common_vertex_processing.hlsl
-
 #ifndef SPARTAN_GRASS_BLADE_STATE
 #define SPARTAN_GRASS_BLADE_STATE
 
+#define GRASS_BEND_PRECOMPUTED
+#define GRASS_SPECIALIZED
+#include "grass_instance.hlsl"
+#include "grass_mesh_layout.hlsl"
+
+// Each blade stores two uint4s per frame for its bend, root pressure and interaction.
+// The prepare pass computes both frames. Blades beyond the buffer capacity compute
+// the same state in the mesh shader.
 #if defined(SP_SHADER_STAGE_COMPUTE)
 RWStructuredBuffer<uint4> grass_blade_state : register(u15);
 #else

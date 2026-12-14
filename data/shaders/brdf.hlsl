@@ -17,11 +17,8 @@ Commercial use requires written permission and negotiated payment terms.
 ------------------------------------------------------------------------------*/
 
 // schlick 1994 - attempt to provide energy conserving f90
-float3 compute_f90(float3 f0) { return saturate(50.0 * dot(f0, 0.33333)); }
+float compute_f90(float3 f0) { return saturate(50.0 * dot(f0, 0.33333)); }
 float3 get_f90()              { return 1.0; } // for legacy/external use
-
-// (1 - x)^5 expressed as four multiplies, much cheaper than pow which lowers to exp2/log2
-float pow5(float x) { float x2 = x * x; return x2 * x2 * x; }
 
 float3 F_Schlick(float3 f0, float3 f90, float v_dot_h)
 {
@@ -55,11 +52,11 @@ float3 BRDF_Diffuse(Surface surface, AngularInfo angular_info)
     DISTRIBUTION
 ------------------------------------------------------------------------------*/
 
-// attempt to remap roughness to alpha - call of duty: wwii, attempt to provide wider range
+// The sampler and the BRDF must agree on the roughness to alpha mapping.
 float D_GGX_Alpha(float roughness)
 {
     float gloss = 1.0 - roughness;
-    return sqrt(2.0 / (1.0 + pow(2.0, 18.0 * gloss)));
+    return sqrt(2.0 / (1.0 + exp2(18.0 * gloss)));
 }
 
 // walter et al. 2007 - attempt to provide ggx/trowbridge-reitz ndf, takes alpha^2

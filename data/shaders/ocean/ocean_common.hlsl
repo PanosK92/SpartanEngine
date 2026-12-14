@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 // shared math for the fft ocean, tessendorf spectrum and complex helpers
 
 #include "../common_resources.hlsl"
+#include "../common_hash.hlsl"
 
 static const uint  OCEAN_N          = 512;
 static const uint  OCEAN_LOG2N      = 9;
@@ -38,26 +39,16 @@ float2 ocean_mul_neg_i(float2 a)
     return float2(a.y, -a.x);
 }
 
-uint ocean_hash(uint x)
-{
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
 float ocean_rand01(inout uint state)
 {
-    state = ocean_hash(state);
+    state = hash_mix(state);
     return (state & 0x00ffffffu) / 16777216.0;
 }
 
 // two independent gaussian samples via box-muller
 float2 ocean_gauss(uint seed)
 {
-    uint state = ocean_hash(seed);
+    uint state = hash_mix(seed);
     float u1   = max(ocean_rand01(state), 1e-6);
     float u2   = ocean_rand01(state);
     float r    = sqrt(-2.0 * log(u1));

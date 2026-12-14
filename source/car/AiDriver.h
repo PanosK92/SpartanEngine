@@ -41,7 +41,7 @@ namespace spartan
     {
         AiDifficulty difficulty = AiDifficulty::Pro;
         float skill             = 0.78f;  // 0 to 1, fine-tunes pace and precision
-        float aggression        = 0.65f;  // 0 to 1, overtaking boldness, dive-bombs, and defense
+        float aggression        = 0.65f;  // 0 to 1, overtaking and defensive positioning
         float max_speed         = 110.0f; // m/s
         float launch_delay      = 0.0f;   // seconds on the handbrake after taking over, a grid start
         bool learning           = true;   // relearn every corner's grip after each lap
@@ -59,12 +59,14 @@ namespace spartan
         float trail_brake_blend = 0.82f; // how cleanly brakes bleed off into the apex
         float steer_precision   = 0.94f; // steering tracking crispness
         float line_wander       = 0.08f; // meters of subtle organic apex/line variance
-        float pass_clearance    = 0.72f; // extra lateral clearance beside a rival's body (meters)
-        float follow_headway_s  = 0.22f; // closed-circuit slipstream headway (seconds)
-        float overtake_boldness = 0.65f; // willingness to dive-bomb / hold outside / chain-pass
+        float overtake_boldness = 0.65f; // willingness to try an inside or outside pass
         float defense_strength  = 0.55f; // willingness to defend the inside line before braking
-        float lane_change_rate  = 5.0f;  // max lateral lane-change speed on straights (m/s)
         float late_brake_bonus  = 0.04f; // extra braking commitment when out-braking a rival
+
+        // Derived from overtake boldness after applying the driver's aggression.
+        float pass_clearance    = 1.1f;  // extra lateral clearance beside a rival's body (meters)
+        float follow_headway_s  = 0.34f; // desired following time in a race (seconds)
+        float lane_change_rate  = 4.1f;  // maximum lateral speed on straights (m/s)
     };
 
     struct AiDriverStats
@@ -118,8 +120,10 @@ namespace spartan
         void SetGridWaiting(bool waiting)                  { m_grid_waiting = waiting; }
         bool IsFinished() const                            { return m_stats.finished; }
 
-        // Live runtime difficulty/settings updates (rebuilds speed profile immediately)
+        static bool IsRecoveryClear(const Car* car, const math::Vector3& candidate);
         void RecoverAt(size_t index);
+
+        // Live runtime difficulty/settings updates (rebuilds speed profile immediately)
         void SetDifficulty(AiDifficulty difficulty);
         void ApplySettings(const AiDriverSettings& settings);
 
@@ -134,8 +138,9 @@ namespace spartan
             void Seed(Physics* physics);
             void Measure(Physics* physics, float delta_time, float speed, bool on_road);
             float CorneringLimit(float speed) const; // m/s^2 the car can corner with at this speed
+            float LowGripFactor() const;           // 0 above 0.92 g, 1 below 0.67 g
             float BrakingLimit(float speed) const;   // m/s^2 the car can stop with at this speed
-            float AccelLimit(float speed) const;     // m/s^2 net forward acceleration at this speed
+            float AccelLimit(float speed, float traction = 1.0f) const; // m/s^2 net forward acceleration at this speed
             float AeroDragDecel(float speed) const;  // m/s^2 aerodynamic + rolling drag at this speed
             float Key() const;                       // moves when the speed plan is out of date
 
@@ -148,6 +153,7 @@ namespace spartan
             float long_ratio        = 1.0f;    // peak drive/brake force over peak cornering force
             float balance           = 0.92f;   // share of total tire grip chassis achieves before one axle saturates
             float brake_efficiency  = 0.88f;   // seeded realistically for ABS-equipped cars and refined on stops
+            float brake_decel       = 15.0f;   // brake force per unit mass at full pedal
             float peak_power_w      = 350000.0f; // peak wheel power (W) for forward acceleration pass
             float traction_ratio    = 0.65f;   // share of vehicle weight on driven axle(s) for launch/low-speed accel
             float roll_limit        = 1000.0f; // m/s^2 dynamic rollover ceiling (critical for tall UTVs)
@@ -216,7 +222,7 @@ namespace spartan
             float gap     = 0.0f; // bumper to bumper, meters
             float speed   = 0.0f; // along the line, m/s (negative if oncoming)
             bool can_queue = false; // a car ahead, except one facing us on an open road
-            bool drafting = false;
+            float decel   = 0.0f; // lead car braking, m/s^2
         };
 
         void Possess(Car* car);
@@ -224,7 +230,8 @@ namespace spartan
         void Tick(float delta_time);
         void WatchTrafficOpenRoad(float delta_time, float speed, float plan_speed);
         void WatchTrafficRace(float delta_time, float speed, float plan_speed);
-        float ObstacleGap(float offset, float speed) const;
+        float LeadDeceleration(const Car* car, float speed) const;
+        float ObstacleGap(float offset, float speed, float minimum_reach = 20.0f) const;
 
         Physics* GetPhysics() const;
         float SpeedAt(float distance) const;
@@ -263,6 +270,7 @@ namespace spartan
         uint32_t m_seed           = 1;
 
         // Traffic & racecraft state
+        std::vector<uint64_t> m_traffic_sources;
         std::unordered_map<const Car*, TrafficCar> m_traffic;
         Blocker m_blocker;
         const Car* m_pass_car   = nullptr; // compared by identity only; never dereferenced

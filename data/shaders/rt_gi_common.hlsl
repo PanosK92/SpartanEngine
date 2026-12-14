@@ -58,13 +58,6 @@ float2 rt_gi_r2(uint index)
     return float2(q >> 8u) * (1.0f / 16777216.0f);
 }
 
-float rt_gi_hash_float(inout uint seed)
-{
-    seed      = seed * 747796405u + 2891336453u;
-    uint word = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
-    return float((word >> 22u) ^ word) * 2.3283064365386963e-10f;
-}
-
 // branchless orthonormal basis (duff et al. 2017): deterministic, smooth, zero gimbal flips
 void rt_gi_build_basis(float3 n, out float3 t, out float3 b)
 {

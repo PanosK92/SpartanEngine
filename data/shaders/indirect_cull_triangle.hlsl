@@ -6,7 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES =========
-#include "common.hlsl"
+#include "common_vertex_processing.hlsl"
 //====================
 
 // per-triangle cull, dispatched indirectly with one workgroup per surviving meshlet

@@ -224,15 +224,22 @@ namespace spartan::road_race
             auto& line = *race.line;
             const bool circuit = line.IsClosed();
             const size_t first = index_at(start);
-            arch(race.props, line.GetPoint(first).center, line.DirectionAt(first), line.GetPoint(first).half_width, true);
+            // Live routes are measured from the home lane. A clean pass in
+            // another lane must still cross the gate and clear its uprights.
+            auto add_gate = [&](size_t index, bool finish)
+            {
+                const auto& p = line.GetPoint(index);
+                const Vector3 center = p.center + p.right * (0.5f * (p.room_right - p.room_left));
+                arch(race.props, center, line.DirectionAt(index), 0.5f * (p.room_left + p.room_right), finish);
+            };
+            add_gate(first, true);
             const int count = max(2, static_cast<int>(ceilf((race.finish - start) / 225.f)));
             for (int i = 1; i <= count; ++i)
             {
                 const size_t idx = circuit && i == count ? first : index_at(start + (race.finish - start) * i / count);
                 race.gates.push_back(idx);
-                const auto& p = line.GetPoint(idx);
                 if (idx != first)
-                    arch(race.props, p.center, line.DirectionAt(idx), p.half_width, i == count);
+                    add_gate(idx, i == count);
             }
             // Catch the outside of each bend with a striped barrier and three arrows.
             for (float d = start + 45; d < race.finish - 30; d += 8)
@@ -243,7 +250,8 @@ namespace spartan::road_race
                     continue;
                 const float side = Vector3::Up.Cross(in).Dot(out) > 0 ? 1.f : -1.f;
                 const auto& p = line.GetPoint(index_at(d));
-                const Vector3 base = p.center - p.right * (side * (p.half_width + .55f));
+                const float outside = side > 0 ? p.room_left : p.room_right;
+                const Vector3 base = p.center - p.right * (side * (outside + .55f));
                 const Quaternion q = Quaternion::FromLookRotation(in);
                 const Vector3 across = Vector3::Up.Cross(in);
                 panel(race.props, base + Vector3::Up * 1.4f, {5.6f, 2.6f, .22f}, q, false);
@@ -473,17 +481,20 @@ namespace spartan::road_race
             return result;
         }
 
-        void recover(Entrant& entry)
+        bool recover(Entrant& entry)
         {
             const size_t gate = entry.next % race.gates.size();
             const size_t index = gate ? race.gates[gate-1] : index_at(start);
             const auto& p = race.line->GetPoint(index);
-            if (auto* driver = entry.car->GetAiDriver())
+            auto* driver = entry.car->GetAiDriver();
+            if ((race.live_traffic || driver) && !AiDriver::IsRecoveryClear(entry.car, driver ? p.position : p.center))
+                return false;
+            if (driver)
             {
                 for (auto& other : race.field)
                     if (other.car != entry.car && alive(other.car) &&
                         Vector3::DistanceSquared(other.car->GetRootEntity()->GetPosition(), p.position) < 20.f * 20.f)
-                        return;
+                        return false;
                 driver->RecoverAt(index);
                 entry.resets_at_gate = driver->GetStats().resets;
             }
@@ -493,6 +504,7 @@ namespace spartan::road_race
             }
             entry.previous = entry.car->GetRootEntity()->GetPosition();
             entry.gate_time = 0;
+            return true;
         }
 
         void progress(Entrant& entry, float dt)
@@ -501,13 +513,14 @@ namespace spartan::road_race
                 return;
             // Local AI recovery can repeatedly place a car beside the same
             // obstruction. Retry the sector from its last validated gate.
-            entry.gate_time += dt;
             auto* driver = entry.car->GetAiDriver();
-            if (driver && (driver->GetStats().resets >= entry.resets_at_gate + 2 || entry.gate_time > 45))
-            {
-                recover(entry);
+            // A driver waiting for a gap in live traffic has not missed a gate.
+            const bool queued = race.live_traffic && driver && !driver->IsFinished()
+                && driver->GetStats().following && driver->GetStats().speed_kmh < 20.0f;
+            if (!queued)
+                entry.gate_time += dt;
+            if (driver && (driver->GetStats().resets >= entry.resets_at_gate + 2 || entry.gate_time > 45) && recover(entry))
                 return;
-            }
             const Vector3 pos = entry.car->GetRootEntity()->GetPosition();
             const size_t index = race.gates[entry.next % race.gates.size()];
             const auto& gate = race.line->GetPoint(index);
@@ -519,7 +532,8 @@ namespace spartan::road_race
             {
                 const float t = -before / (after - before);
                 const Vector3 cross = Vector3::Lerp(entry.previous, pos, t) - gate.center;
-                if (fabsf(cross.Dot(gate.right)) < gate.half_width + 2 && fabsf(cross.y) < 5)
+                const float across = cross.Dot(gate.right);
+                if (across > -gate.room_left - 2 && across < gate.room_right + 2 && fabsf(cross.y) < 5)
                 {
                     ++entry.next;
                     entry.gate_time = 0;

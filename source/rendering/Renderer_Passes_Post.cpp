@@ -497,7 +497,8 @@ namespace spartan
 
         RHI_CommandList::BeginMarker("bloom_prefilter");
         {
-            pass.Shader(Renderer_Shader::bloom_prefilter_c, "bloom_prefilter");
+            pass.Shader(Renderer_Shader::bloom_downsample_c, "bloom_prefilter");
+            pass.Set(pass_bloom::prefilter, true);
             pass.Bind(Renderer_BindingsSrv::tex, tex_in, input_mip, input_mip_range);
             pass.Bind(Renderer_BindingsUav::tex, pyramid, 0, 1);
             dispatch_mip(0);
@@ -510,6 +511,7 @@ namespace spartan
         RHI_CommandList::BeginMarker("bloom_downsample");
         {
             pass.Shader(Renderer_Shader::bloom_downsample_c, "bloom_downsample");
+            pass.Set(pass_bloom::prefilter, false);
             for (uint32_t mip = 1; mip < mip_count; mip++)
             {
                 pass.Bind(Renderer_BindingsSrv::tex, pyramid, mip - 1, 1);
@@ -521,8 +523,10 @@ namespace spartan
 
         RHI_CommandList::BeginMarker("bloom_reconstruct");
         {
-            pass.Shader(Renderer_Shader::bloom_upsample_blend_mip_c, "bloom_reconstruct");
-            pass.Set(pass_bloom::scatter, cvar_bloom_scatter.GetValue());
+            pass.Shader(Renderer_Shader::bloom_upsample_c, "bloom_reconstruct");
+            pass.Set(pass_bloom::composite, false);
+            pass.Set(pass_bloom::weight, clamp(cvar_bloom_scatter.GetValue(), 0.05f, 0.95f));
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
             for (uint32_t mip = mip_count - 1; mip > 0; mip--)
             {
                 // Each thread reads/writes only its own high-resolution texel;
@@ -536,10 +540,13 @@ namespace spartan
 
         RHI_CommandList::BeginMarker("bloom_composite");
         {
-            pass.Shader(Renderer_Shader::bloom_blend_frame_c, "bloom_composite");
-            pass.Set(pass_bloom::intensity, cvar_bloom.GetValue());
-            pass.Bind(Renderer_BindingsSrv::tex,  tex_in, input_mip, input_mip_range);
-            pass.Bind(Renderer_BindingsSrv::tex2, pyramid, 0, 1);
+            // At unit intensity about 4% of the scene's energy moves into the halo.
+            const float weight = 1.0f - exp2(-0.06f * max(cvar_bloom.GetValue(), 0.0f));
+            pass.Shader(Renderer_Shader::bloom_upsample_c, "bloom_composite");
+            pass.Set(pass_bloom::composite, true);
+            pass.Set(pass_bloom::weight, weight);
+            pass.Bind(Renderer_BindingsSrv::tex, pyramid, 0, 1);
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
             pass.Bind(Renderer_BindingsUav::tex,  tex_out);
             pass.Dispatch(tex_out);
         }
@@ -857,13 +864,8 @@ namespace spartan
         constexpr uint32_t spd_max_mips = 12;
     #endif
 
-        Renderer_Shader shader_spd = Renderer_Shader::ffx_spd_average_c;
-        shader_spd = filter == Renderer_DownsampleFilter::Min ? Renderer_Shader::ffx_spd_min_c : shader_spd;
-        shader_spd = filter == Renderer_DownsampleFilter::Max ? Renderer_Shader::ffx_spd_max_c : shader_spd;
-
-        Renderer_Shader shader_one = Renderer_Shader::ffx_spd_average_one_c;
-        shader_one = filter == Renderer_DownsampleFilter::Min ? Renderer_Shader::ffx_spd_min_one_c : shader_one;
-        shader_one = filter == Renderer_DownsampleFilter::Max ? Renderer_Shader::ffx_spd_max_one_c : shader_one;
+        const bool minimum = filter == Renderer_DownsampleFilter::Min;
+        const Renderer_Shader shader_spd = minimum ? Renderer_Shader::ffx_spd_min_c : Renderer_Shader::ffx_spd_average_c;
 
         RHI_Buffer* spd_counter = (RHI_Device::GetBoundQueueType() == RHI_Queue_Type::Compute)
             ? GetBuffer(Renderer_Buffer::SpdCounterCompute)
@@ -878,11 +880,11 @@ namespace spartan
             const uint32_t height    = max(tex->GetHeight() >> mip_start, 1u);
             const uint32_t remaining = mip_count - (mip_start + 1);
 
-            // Conservative min/max pyramids need exact footprints on odd-sized mips.
+            // Conservative depth pyramids need exact footprints on odd-sized mips.
             // Use AMD SPD for any leading prefix of strictly-even dimensions (e.g. 3840x2088 -> 1920x1044 -> 960x522 -> 480x261 in one dispatch),
             // then fall back to one-mip exact reduction for odd-sized tail mips.
             uint32_t output_mip_count = min(remaining, spd_max_mips);
-            if (filter != Renderer_DownsampleFilter::Average)
+            if (minimum)
             {
                 uint32_t even_mips = 0;
                 uint32_t w = width;
@@ -896,12 +898,13 @@ namespace spartan
                 output_mip_count = even_mips;
             }
 
-            if (output_mip_count < (filter == Renderer_DownsampleFilter::Average ? 1u : 2u) || width > spd_max_size || height > spd_max_size)
+            if (output_mip_count < (minimum ? 2u : 1u) || width > spd_max_size || height > spd_max_size)
             {
                 const uint32_t dst_w = max(width  >> 1, 1u);
                 const uint32_t dst_h = max(height >> 1, 1u);
 
-                pass.Shader(shader_one, "downscale_one_mip");
+                pass.Shader(Renderer_Shader::downsample_one_c, "downscale_one_mip");
+                pass.Set(pass_downsample::minimum, minimum);
                 set_source(mip_start);
                 pass.Bind(Renderer_BindingsUav::tex, tex, mip_start + 1, 1);
                 constexpr uint32_t thread_group = 8;
@@ -927,7 +930,7 @@ namespace spartan
         }
     }
 
-    void Renderer::Pass_Blur(RHI_Texture* tex_in, const bool bilateral, const float radius, const uint32_t mip /*= rhi_all_mips*/)
+    void Renderer::Pass_Blur(RHI_Texture* tex_in, const float radius, const uint32_t mip /*= rhi_all_mips*/)
     {
         const bool mip_requested            = mip != rhi_all_mips;
         const uint32_t mip_range            = mip_requested ? 1 : 0;
@@ -941,7 +944,7 @@ namespace spartan
         RHI_Texture* tex_blur = GetRenderTarget(Renderer_RenderTarget::blur);
         SP_ASSERT_MSG(width <= tex_blur->GetWidth() && height <= tex_blur->GetHeight(), "Input texture is larger than the blur scratch buffer");
 
-        RenderPass pass("blur", bilateral ? Renderer_Shader::blur_gaussian_bilateral_c : Renderer_Shader::blur_gaussian_c, false);
+        RenderPass pass("blur", Renderer_Shader::blur_gaussian_c, false);
         pass.Set(pass_blur::radius, radius);
 
         // horizontal

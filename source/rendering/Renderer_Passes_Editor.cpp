@@ -390,8 +390,6 @@ namespace spartan
                 run_icons++;
             }
             flush_run();
-
-            pass.CullMode(RHI_CullMode::Back);
         }
     }
 
@@ -463,7 +461,6 @@ namespace spartan
         pass.VertexBuffer(vertex_buffer.get());
         pass.CullMode(RHI_CullMode::None);
         pass.Draw(frame.debug_triangles_vertex_count);
-        pass.CullMode(RHI_CullMode::Back);
     }
 
     void Renderer::Pass_Lines(RHI_Texture* tex_out)
@@ -503,7 +500,6 @@ namespace spartan
             pass.VertexBuffer(vertex_buffer.get());
             pass.CullMode(RHI_CullMode::None);
             pass.Draw(vertex_count);
-            pass.CullMode(RHI_CullMode::Back);
         }
     }
 
@@ -553,7 +549,7 @@ namespace spartan
 
             if (any_rendered)
             {
-                Pass_Blur(tex_outline, false, 30.0f);
+                Pass_Blur(tex_outline, 30.0f);
 
                 RenderPass pass("composition", shader_c);
                 pass.Bind(Renderer_BindingsUav::tex, tex_out);
@@ -682,7 +678,7 @@ namespace spartan
                 {
                     {
                         const float radius = 30.0f;
-                        Pass_Blur(tex_outline, false, radius);
+                        Pass_Blur(tex_outline, radius);
                     }
 
                     RenderPass pass("composition", shader_c);
@@ -756,8 +752,8 @@ namespace spartan
                     if (!captured)
                     {
                         RHI_CommandList::Blit(tex_out, tex_backdrop, false);
-                        Pass_Blur(tex_backdrop, false, 10.0f);
-                        Pass_Blur(tex_backdrop, false, 10.0f);
+                        Pass_Blur(tex_backdrop, 10.0f);
+                        Pass_Blur(tex_backdrop, 10.0f);
                         captured = true;
                     }
 

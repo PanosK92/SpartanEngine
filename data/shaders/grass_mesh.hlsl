@@ -15,12 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 // the bend a blade shares between its vertices, the wind, the resting arch and the slope limit, is computed once per
 // blade and frame instead of once per vertex, see grass_bend_compute in common_vertex_processing.hlsl
 
-//= INCLUDES ===================
-#define GRASS_BEND_PRECOMPUTED
-#include "g_buffer.hlsl"
-#include "grass_mesh_layout.hlsl"
 #include "grass_blade_state.hlsl"
-//==============================
 
 static const uint grass_mesh_threads = 32;
 
@@ -48,14 +43,8 @@ void main_ms(
     uint  first_blade      = group_index * blades_per_group;
     uint  blade_count      = first_blade < section_blades ? min(blades_per_group, section_blades - first_blade) : 0u;
 
-    // identity draw data, the instance carries the world transform, the same as the instanced vertex shader
-    _draw                    = (DrawData)0;
-    _draw.transform          = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
-    _draw.transform_previous = _draw.transform;
-    _draw.material_index     = buffer_pass.material_index;
-    _draw.uv_tiling          = float2(1.0f, 1.0f);
-
-    uint lod_base      = pass_uint(pass_grass_draw::lod_base);
+    setup_grass_draw();
+    uint lod_base = pass_uint(pass_grass_draw::lod_base);
 
     // per blade, the instance transform and the bend of this frame and the previous one, for the motion vectors
     // split in two tasks per blade, this frame and the previous one, so twice as many threads share the heaviest work in the shader
@@ -71,8 +60,7 @@ void main_ms(
         uint          instance_id = first_blade + blade;
         uint          slot        = lod_base + instance_id;
         GrassInstance gi          = grass_instances[slot];
-        float4x4      transform   = compose_instance_transform(gi.pos_x, gi.pos_y, gi.pos_z,
-            (gi.normal_yaw_scale >> 16) & 0xFFFFu, (gi.normal_yaw_scale >> 8) & 0xFFu, gi.normal_yaw_scale & 0xFFu);
+        float4x4      transform   = grass_instance_transform(gi);
 
         grass_blade_frame state;
         if (state_first + instance_id < GRASS_BLADE_STATE_CAPACITY)
@@ -136,14 +124,8 @@ void main_ms(
         grass_bend_precomputed[0] = blade_bends_current[blade];
         grass_bend_precomputed[1] = blade_bends_previous[blade];
 
-        float3 position_world             = 0.0f;
-        float3 position_world_previous    = 0.0f;
-        float3 position_relative          = 0.0f;
-        float3 position_relative_previous = 0.0f;
-        gbuffer_vertex vertex             = transform_to_world_space(input, instance_id, _draw.transform, position_world, position_world_previous, position_relative, position_relative_previous);
-        vertex.material_index             = _draw.material_index;
-        vertex                            = transform_to_clip_space(vertex, position_relative, position_relative_previous, 0);
-        vertices[vertex_index]            = pack_gbuffer_scatter(vertex);
+        gbuffer_vertex vertex = transform_draw_vertex(input, instance_id, 0u);
+        vertices[vertex_index] = pack_gbuffer_scatter(vertex);
     }
 
     for (uint triangle_index = thread_index; triangle_index < blade_count * blade_triangles; triangle_index += grass_mesh_threads)

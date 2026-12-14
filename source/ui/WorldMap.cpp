@@ -66,12 +66,22 @@ namespace spartan::world_map
             bool main;
         };
 
+        enum PlaceType { Garage, CarCare, TuneShop, RaceMeet, Landmark, Planned, PlaceTypeCount };
+
+        struct MapLayer
+        {
+            const char* name;
+            ImU32 color;
+            bool visible = true;
+        };
+
         struct Place
         {
             uint64_t id;
             Vector2 point;
             string name;
             int priority;
+            PlaceType type;
         };
 
         struct Footprint
@@ -91,6 +101,15 @@ namespace spartan::world_map
             vector<Place> places;
             vector<Footprint> buildings;
             unique_ptr<road_traffic::Network> edited_network;
+            // Keep filters across map opens and apply them to the minimap too.
+            array<MapLayer, PlaceTypeCount> layers = {{
+                {"Garage", blue},
+                {"Car Care", IM_COL32(68, 231, 217, 255)},
+                {"Tune Shop", IM_COL32(255, 151, 85, 255)},
+                {"Race meets", IM_COL32(203, 255, 72, 255)},
+                {"Landmarks", white},
+                {"Planned", IM_COL32(210, 182, 255, 255), false}
+            }};
         } atlas;
 
         struct Destination
@@ -116,6 +135,7 @@ namespace spartan::world_map
             bool pressed = false;
             bool dragging = false;
             bool select = false;
+            int layer = 0;
             Vector2 click;
             Vector2 start;
             Vector2 center;
@@ -151,6 +171,49 @@ namespace spartan::world_map
                 return;
             buildings.push_back({xz(e->GetMatrix() * bounds.GetCenter()), xz(e->GetRight()) * (size.x * 0.5f),
                 xz(e->GetForward()) * (size.z * 0.5f), max(size.x, size.z)});
+        }
+
+        void add_place(Entity* e)
+        {
+            string name;
+            for (const string& tag : e->GetTags())
+                if (tag.starts_with("map_label=") && tag.size() > 10)
+                    name = tag.substr(10);
+
+            PlaceType type = Landmark;
+            if (e->HasTag("race_meet"))
+            {
+                // Route to the drive-up arch, even if the courses start elsewhere.
+                const auto courses = e->GetChildren();
+                if (none_of(courses.begin(), courses.end(), [](Entity* course)
+                    { return course->GetActive() && (course->HasTag("race_sprint") || course->HasTag("race_circuit")); }))
+                    return;
+                type = RaceMeet;
+                if (name.empty())
+                {
+                    name = e->GetObjectName();
+                    for (char& c : name) c = ImToUpper(c);
+                }
+            }
+            if (name.empty()) return;
+            if (e->HasTag("home_garage")) type = Garage;
+            else if (e->HasTag("tune_shop")) type = TuneShop;
+            else if (e->HasTag("car_service")) type = CarCare;
+            else if (type != RaceMeet && (e->HasTag("pin_event") || e->HasTag("pin_dealer") ||
+                e->HasTag("pin_used_cars") || e->HasTag("pin_license") || e->HasTag("pin_tune") || e->HasTag("pin_service")))
+                type = Planned;
+
+            const int priority = type < Landmark ? -1 : e->HasTag("pin_city") ? 0 :
+                e->HasTag("pin_town") || e->HasTag("pin_airport") ? 1 :
+                e->HasTag("pin_village") || e->HasTag("pin_mountain") ? 2 : 3;
+            atlas.places.push_back({e->GetObjectId(), xz(e->GetPosition()), name, priority, type});
+            const Place& place = atlas.places.back();
+            if (target.place_id == place.id)
+            {
+                if (target.point != place.point) target.next_check = 0;
+                target.point = place.point;
+                target.name = place.name;
+            }
         }
 
         // Recheck membership, labels and static footprints at low frequency. A spline
@@ -217,23 +280,7 @@ namespace spartan::world_map
                     continue;
                 }
                 if (e->GetComponent<Traffic>()) traffic_id = e->GetObjectId();
-                for (const string& tag : e->GetTags())
-                {
-                    if (tag.starts_with("map_label=") && tag.size() > 10)
-                    {
-                        int priority = e->HasTag("pin_city") || e->HasTag("home_garage") ? 0 :
-                            e->HasTag("pin_town") || e->HasTag("pin_airport") || e->HasTag("car_service") ? 1 :
-                            e->HasTag("pin_village") || e->HasTag("pin_mountain") ? 2 : 3;
-                        atlas.places.push_back({e->GetObjectId(), xz(e->GetPosition()), tag.substr(10), priority});
-                        const Place& place = atlas.places.back();
-                        if (target.place_id == place.id)
-                        {
-                            if (target.point != place.point) target.next_check = 0;
-                            target.point = place.point;
-                            target.name = place.name;
-                        }
-                    }
-                }
+                add_place(e);
             }
             stable_sort(atlas.places.begin(), atlas.places.end(), [](const Place& a, const Place& b) { return a.priority < b.priority; });
 
@@ -349,11 +396,50 @@ namespace spartan::world_map
             map = {};
         }
 
+        constexpr float legend_header = 32, legend_row = 32;
+
+        ImRect legend_bounds(const View& view, float s)
+        {
+            const Vector2 corner = view.min + Vector2(24, 76) * s;
+            return {pixel(corner), pixel(corner + Vector2(196.0f, legend_header + float(PlaceTypeCount) * legend_row + 6) * s)};
+        }
+
+        int hovered_layer(const ImRect& bounds, float s, Vector2 mouse)
+        {
+            const float y = (mouse.y - bounds.Min.y) / s - legend_header;
+            return bounds.Contains(pixel(mouse)) && y >= 0 && y < float(PlaceTypeCount) * legend_row ? int(y / legend_row) : -1;
+        }
+
         void navigate(Vector2 position)
         {
             const View view = view_for(position);
             const Vector2 mouse = hud::get_origin() + hud::get_mouse_position();
-            const bool over = view.Inside(mouse);
+            const float s = ui_scale();
+            const ImRect legend = legend_bounds(view, s);
+            const bool over = view.Inside(mouse) && !legend.Contains(pixel(mouse));
+            auto toggle = [](int i) { atlas.layers[i].visible = !atlas.layers[i].visible; };
+            if (Input::GetKeyDown(KeyCode::Click_Left) && legend.Contains(pixel(mouse)))
+            {
+                map.gamepad = map.crosshair = false;
+                const int row = hovered_layer(legend, s, mouse);
+                if (row >= 0) toggle(row);
+            }
+            for (int i = 0; i < PlaceTypeCount; ++i)
+            {
+                if (Input::GetKeyDown(static_cast<KeyCode>(int(KeyCode::Alpha1) + i)))
+                {
+                    map.gamepad = false;
+                    toggle(i);
+                }
+            }
+            const int step = int(Input::GetKeyDown(KeyCode::DPad_Down)) - int(Input::GetKeyDown(KeyCode::DPad_Up));
+            const bool switch_layer = Input::GetKeyDown(KeyCode::DPad_Left) || Input::GetKeyDown(KeyCode::DPad_Right);
+            if (step || switch_layer)
+            {
+                map.gamepad = map.crosshair = true;
+                map.layer = (map.layer + step + PlaceTypeCount) % PlaceTypeCount;
+                if (switch_layer) toggle(map.layer);
+            }
             const float wheel = over ? Input::GetMouseWheelDelta().y : 0.0f;
             const float dt = min(0.1f, static_cast<float>(Timer::GetDeltaTimeRealSec()));
             Vector2 pan = Input::GetGamepadThumbStickLeft();
@@ -437,6 +523,72 @@ namespace spartan::world_map
             dl->AddText(font, size, pixel(point), color, text.c_str());
         }
 
+        void marker(ImDrawList* dl, Vector2 center, PlaceType type, float s)
+        {
+            const ImU32 color = atlas.layers[type].color;
+            auto p = [&](int x, int y) { return pixel(center + Vector2(x, y) * s); };
+            if (type == Landmark || type == Planned)
+            {
+                dl->AddCircleFilled(pixel(center), (type == Landmark ? 4.1f : 6.5f) * s, ink);
+                if (type == Landmark) dl->AddCircleFilled(pixel(center), 2.5f * s, color);
+                else dl->AddQuad(p(0,-5), p(5,0), p(0,5), p(-5,0), color, 2 * s);
+                return;
+            }
+            dl->AddCircleFilled(pixel(center), 12 * s, ink);
+            dl->AddCircle(pixel(center), 10 * s, color, 0, 1.5f * s);
+            if (type == Garage)
+            {
+                dl->AddTriangleFilled(p(-7,0), p(0,-6), p(7,0), color);
+                dl->AddRectFilled(p(-5,0), p(5,5), color);
+                dl->AddRectFilled(p(-3,1), p(3,5), ink);
+            }
+            else if (type == CarCare)
+            {
+                dl->AddTriangleFilled(p(-4,1), p(0,-7), p(4,1), color);
+                dl->AddCircleFilled(p(0,2), 4.3f * s, color);
+            }
+            else if (type == TuneShop)
+            {
+                for (int y : {-4, 0, 4})
+                {
+                    dl->AddLine(p(-5,y), p(5,y), color, 1.5f * s);
+                    dl->AddCircleFilled(p(y ? -2 : 2,y), 1.8f * s, color);
+                }
+            }
+            else if (type == RaceMeet)
+            {
+                dl->AddLine(p(-5,-5), p(-5,6), color, 1.8f * s);
+                for (int y = 0; y < 3; ++y)
+                for (int x = y % 2; x < 3; x += 2)
+                    dl->AddRectFilled(p(3*x-4,3*y-5), p(3*x-1,3*y-2), color);
+            }
+        }
+
+        void draw_legend(ImDrawList* dl, const View& view, float s)
+        {
+            const ImRect box = legend_bounds(view, s);
+            const int hover = map.gamepad ? map.layer : hovered_layer(box, s, hud::get_origin() + hud::get_mouse_position());
+            const ImU32 muted = IM_COL32(159, 177, 196, 255);
+            const float x = box.Min.x;
+            dl->AddRectFilled(box.Min, box.Max, ink, 7 * s);
+            label(dl, {x + 15 * s, box.Min.y + 17 * s}, "LEGEND", 13 * s, blue);
+            label(dl, {box.Max.x - 15 * s, box.Min.y + 17 * s}, map.gamepad ? "D-PAD" : "FILTERS", 12 * s, muted, 1);
+            for (int i = 0; i < PlaceTypeCount; ++i)
+            {
+                const MapLayer& layer = atlas.layers[i];
+                const float y = box.Min.y + (legend_header + (i + 0.5f) * legend_row) * s;
+                if (i == hover)
+                    dl->AddRectFilled({x + 5 * s, y - 15 * s}, {box.Max.x - 5 * s, y + 15 * s}, IM_COL32(63, 97, 130, 160), 4 * s);
+                marker(dl, {x + 23 * s, y}, static_cast<PlaceType>(i), s);
+                label(dl, {x + 44 * s, y}, layer.name, 15 * s, layer.visible ? white : muted);
+                if (!map.gamepad) label(dl, {x + 137 * s, y}, to_string(i + 1), 12 * s, muted, 0.5f);
+                else if (i == hover) label(dl, {x + 137 * s, y}, "< >", 12 * s, white, 0.5f);
+                dl->AddRectFilled({x + 153 * s, y - 7 * s}, {x + 181 * s, y + 7 * s},
+                    layer.visible ? layer.color : IM_COL32(74, 88, 104, 255), 7 * s);
+                dl->AddCircleFilled({x + (layer.visible ? 174 : 160) * s, y}, 5 * s, layer.visible ? ink : muted);
+            }
+        }
+
         // Keep every visible bend. Skip only sub-pixel samples and runs outside the clip rect.
         void path(ImDrawList* dl, const View& view, span<const Vector2> points, float width, ImU32 color)
         {
@@ -512,45 +664,80 @@ namespace spartan::world_map
         {
             vector<ImRect> occupied;
             auto reserve = [&](Vector2 p, float r) { occupied.emplace_back(pixel(p - Vector2(r)), pixel(p + Vector2(r))); };
+            if (map.open) occupied.push_back(legend_bounds(view, s));
             reserve(view.Screen(position), 17 * s);
             if (target.set) reserve(view.Screen(target.point), 18 * s);
             const Vector2 mouse = map.crosshair ? view.Mid() : hud::get_origin() + hud::get_mouse_position();
             const Place* selected = nullptr;
             const float top = view.min.y + (map.open ? 64.0f : 6.0f) * s;
             const float bottom = view.max.y - (map.open ? 55.0f : 30.0f) * s;
+            auto fits = [&](const ImRect& rect)
+            {
+                return rect.Min.y >= top && rect.Max.y <= bottom && rect.Min.x >= view.min.x && rect.Max.x <= view.max.x &&
+                    none_of(occupied.begin(), occupied.end(), [&](const ImRect& r) { return r.Overlaps(rect); });
+            };
+            // Reserve the destination icons first. A long race name should never
+            // crowd a nearby shop or the garage off the map.
+            struct Pin { const Place* place; Vector2 point; };
+            vector<Pin> pins;
+            const float badge = (map.open ? 12.0f : 10.0f) * s;
             for (const Place& place : atlas.places)
             {
-                const Vector2 p = view.Screen(place.point);
-                if (!view.Inside(p, 6 * s) || p.y < top || p.y > bottom) continue;
-                const float size = map.open ? max(13.0f, (20.0f - place.priority * 2) * s) : max(11.0f, 13 * s);
+                if (!atlas.layers[place.type].visible || target.place_id == place.id) continue;
+                const Vector2 anchor = view.Screen(place.point);
+                if (!view.Inside(anchor, 6 * s) || anchor.y < top || anchor.y > bottom) continue;
+                if (place.type >= Landmark)
+                {
+                    pins.push_back({&place, anchor});
+                    continue;
+                }
+                // Keep destinations beneath the player arrow selectable at island scale.
+                for (Vector2 offset : {Vector2::Zero, Vector2(-34, 0), Vector2(34, 0), Vector2(0, -34), Vector2(0, 34)})
+                {
+                    if (!map.open && offset != Vector2::Zero) break;
+                    const Vector2 p = anchor + offset * s;
+                    if (!fits({pixel(p - Vector2(badge)), pixel(p + Vector2(badge))})) continue;
+                    reserve(p, badge);
+                    pins.push_back({&place, p});
+                    break;
+                }
+            }
+            for (const Pin& pin : pins)
+            {
+                const Place& place = *pin.place;
+                const bool primary = place.type < Landmark;
+                const Vector2 p = pin.point;
+                const float radius = primary ? badge : 6.5f * s;
+                if (!primary && !fits({pixel(p - Vector2(radius)), pixel(p + Vector2(radius))})) continue;
+                const float size = map.open ? max(13.0f, (primary ? 16.0f : 20.0f - place.priority * 2) * s) : max(11.0f, 13 * s);
                 const float width = gui::font_bold->CalcTextSizeA(size, FLT_MAX, 0, place.name.c_str()).x;
-                for (Vector2 offset : {Vector2(0.0f, -size), Vector2(0.0f, size),
-                    Vector2(0.5f * width + 9 * s, 0.0f), Vector2(-0.5f * width - 9 * s, 0.0f)})
+                const float dx = 0.5f * width + radius + 10 * s, dy = size * 0.6f + radius + 5 * s;
+                bool visible = primary;
+                auto hit = [&](Vector2 cursor) { return Vector2::Distance(cursor, p) <= max(7.0f, radius); };
+                bool hover = map.open && hit(mouse);
+                bool clicked = map.select && hit(map.click);
+                for (Vector2 offset : {Vector2(0.0f, -dy), Vector2(0.0f, dy), Vector2(dx, 0.0f), Vector2(-dx, 0.0f)})
                 {
                     const Vector2 center = p + offset;
                     const Vector2 extent(width * 0.5f + 5 * s, size * 0.6f);
                     const ImRect text(pixel(center - extent), pixel(center + extent));
                     ImRect rect = text;
-                    rect.Add(pixel(p));
-                    rect.Expand((map.open && map.zoom < 1.6f ? 9 : 4) * s);
-                    if (rect.Min.y < top || rect.Max.y > bottom || rect.Min.x < view.min.x || rect.Max.x > view.max.x ||
-                        any_of(occupied.begin(), occupied.end(), [&](const ImRect& r) { return r.Overlaps(rect); }))
-                        continue;
+                    rect.Expand((!primary && map.open && map.zoom < 1.6f ? 9 : 4) * s);
+                    if (!fits(rect)) continue;
                     occupied.push_back(rect);
-                    // Padding separates labels visually. It mustn't pull a click on a
-                    // nearby road to a landmark that can be kilometres away at full zoom.
-                    auto hit = [&](Vector2 cursor)
-                    {
-                        return text.Contains(pixel(cursor)) || Vector2::Distance(cursor, p) <= max(7.0f, 6 * s);
-                    };
-                    const bool hover = map.open && hit(mouse);
-                    if (map.select && hit(map.click)) selected = &place;
-                    const ImU32 color = hover ? gold : white;
-                    dl->AddCircleFilled(pixel(p), 4.1f * s, ink);
-                    dl->AddCircleFilled(pixel(p), 2.5f * s, color);
-                    label(dl, center, place.name, size, color, 0.5f, true);
+                    visible = true;
+                    hover |= map.open && text.Contains(pixel(mouse));
+                    clicked |= map.select && text.Contains(pixel(map.click));
+                    label(dl, center, place.name, size, hover ? gold : white, 0.5f, true);
                     break;
                 }
+                if (!visible) continue;
+                if (clicked) selected = &place;
+                if (!primary) reserve(p, radius);
+                const Vector2 anchor = view.Screen(place.point);
+                if (p != anchor) dl->AddLine(pixel(anchor), pixel(p), white, 1.5f * s);
+                marker(dl, p, place.type, primary ? radius / 12 : s);
+                if (hover) dl->AddCircle(pixel(p), radius + 2 * s, gold, 0, 2 * s);
             }
 
             if (map.select)
@@ -705,6 +892,7 @@ namespace spartan::world_map
             }
 
             draw_controls(dl, view, s);
+            draw_legend(dl, view, s);
             if (map.crosshair)
             {
                 dl->AddCircle(pixel(view.Mid()), 9 * s, white, 0, 2 * s);

@@ -6,7 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES =========
-#include "common.hlsl"
+#include "common_vertex_processing.hlsl"
 //====================
 
 // batched impostor mesh shader: packs 16 camera-facing tree impostor quads (64 vertices, 32 triangles)
@@ -43,9 +43,9 @@ void main_ms(
 {
     const uint tid        = thread_id.x;
     const uint group_idx  = group_id.x + group_id.y * MESH_GRID_WIDTH;
-#ifdef DEPTH_LATE
+#ifdef DEPTH_ONLY
     const uint list_base  = cull_phase[CULL_PHASE_IMPOSTOR_BASE];
-    const uint list_count = cull_phase[CULL_PHASE_IMPOSTOR_COUNT + 1u];
+    const uint list_count = cull_phase[CULL_PHASE_IMPOSTOR_DRAW_COUNT];
 #else
     const uint list_base  = 0u;
     const uint list_count = cull_phase[CULL_PHASE_IMPOSTOR_COUNT];

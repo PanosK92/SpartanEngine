@@ -6,7 +6,6 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES ======================
-#include "common.hlsl"
 #include "common_vertex_processing.hlsl"
 //=================================
 
@@ -20,20 +19,9 @@ struct vis_vertex
     nointerpolation uint draw_id       : TEXCOORD1;
 };
 
-// integer hash producing three pseudo-random bytes packed into the low 24 bits
-uint hash_u32(uint x)
-{
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
 float3 meshlet_color(uint id)
 {
-    uint h  = hash_u32(id + 0x9e3779b9u);
+    uint h  = hash_mix(id + 0x9e3779b9u);
     float r = ((h      ) & 0xffu) / 255.0f;
     float g = ((h >> 8 ) & 0xffu) / 255.0f;
     float b = ((h >> 16) & 0xffu) / 255.0f;
@@ -46,14 +34,7 @@ vis_vertex main_vs(uint vertex_id : SV_VertexID, uint view_id : SV_ViewID)
 {
     MeshletInstance mi;
     Vertex_PosUvNorTan input = pull_visible_triangle_vertex(vertex_id, mi);
-    uint instance_id         = mi.instance_index;
-
-    float3 position_world             = 0.0f;
-    float3 position_world_previous    = 0.0f;
-    float3 position_relative          = 0.0f;
-    float3 position_relative_previous = 0.0f;
-    gbuffer_vertex base               = transform_to_world_space(input, instance_id, _draw.transform, position_world, position_world_previous, position_relative, position_relative_previous);
-    base                              = transform_to_clip_space(base, position_relative, position_relative_previous, view_id);
+    gbuffer_vertex base = transform_draw_vertex(input, mi.instance_index, view_id);
 
     vis_vertex o;
     o.position      = base.position;

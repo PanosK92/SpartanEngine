@@ -265,8 +265,13 @@ namespace spartan::road_traffic
         {
             if (incoming >= edges.size()) return invalid;
             const Edge& edge = edges[incoming];
+            return ChooseExit(edge, nodes[edge.to].exits, random);
+        }
+
+        static size_t ChooseExit(const Edge& edge, const std::vector<size_t>& exits, uint32_t& random)
+        {
             std::vector<size_t> choices;
-            for (size_t next : nodes[edge.to].exits)
+            for (size_t next : exits)
                 if (next != edge.reverse) choices.push_back(next);
             // A dead end turns back onto its other lane, never wraps to a
             // distant road or crosses the terrain to find a new destination.

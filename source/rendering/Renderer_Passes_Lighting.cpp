@@ -184,8 +184,8 @@ namespace spartan
         pass.CommonTextures(eye_layer, false);
         pass.Shaders(
             Renderer_Shader::reflections_ray_generation_r,
-            Renderer_Shader::reflections_ray_miss_r,
-            Renderer_Shader::reflections_ray_hit_r
+            Renderer_Shader::ray_miss_r,
+            Renderer_Shader::ray_hit_r
         );
         pass.Bind(Renderer_BindingsSrv::tlas, tlas);
         pass.Bind(Renderer_BindingsSrv::tex3, Renderer_RenderTarget::skysphere);
@@ -425,8 +425,8 @@ namespace spartan
         }
         
         RHI_Shader* shader_rgen = GetShader(Renderer_Shader::shadows_ray_generation_r);
-        RHI_Shader* shader_miss = GetShader(Renderer_Shader::shadows_ray_miss_r);
-        RHI_Shader* shader_hit  = GetShader(Renderer_Shader::shadows_ray_hit_r);
+        RHI_Shader* shader_miss = GetShader(Renderer_Shader::ray_miss_r);
+        RHI_Shader* shader_hit  = GetShader(Renderer_Shader::ray_hit_r);
         if (!shader_rgen || !shader_miss || !shader_hit)
         {
             return false;
@@ -1005,8 +1005,8 @@ namespace spartan
         // amd tdrs when tracerays dispatches with uninitialized push constants, all raygen passes must push constants
         RenderPass pass("restir_pt_initial",
             Renderer_Shader::restir_pt_ray_generation_r,
-            Renderer_Shader::restir_pt_ray_miss_r,
-            Renderer_Shader::restir_pt_ray_hit_r);
+            Renderer_Shader::ray_miss_r,
+            Renderer_Shader::ray_hit_r);
         pass.CommonTextures();
         pass.Bind(Renderer_BindingsSrv::tlas, tlas);
         pass.Bind(Renderer_BindingsSrv::tex3, tex_skysphere);
@@ -1284,8 +1284,8 @@ namespace spartan
             return;
 
         RHI_Shader* shader_rgen = GetShader(Renderer_Shader::restir_pt_ray_generation_r);
-        RHI_Shader* shader_miss = GetShader(Renderer_Shader::restir_pt_ray_miss_r);
-        RHI_Shader* shader_hit  = GetShader(Renderer_Shader::restir_pt_ray_hit_r);
+        RHI_Shader* shader_miss = GetShader(Renderer_Shader::ray_miss_r);
+        RHI_Shader* shader_hit  = GetShader(Renderer_Shader::ray_hit_r);
         if (!shader_rgen || !shader_miss || !shader_hit)
         {
             return;

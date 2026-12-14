@@ -34,13 +34,9 @@ static const float leaf_translucency           = 0.5f;
 static const float churn_speed                 = 1.1f;
 static const float churn_frequency             = 5.0f;
 
-// xorshift-based rng
 float rng(uint seed)
 {
-    seed = seed * 747796405u + 2891336453u;
-    seed = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
-    seed = (seed >> 22u) ^ seed;
-    return float(seed) / 4294967295.0;
+    return float(pcg_hash(seed)) / 4294967295.0;
 }
 
 float3 random_direction(uint seed)

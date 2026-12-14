@@ -6,7 +6,8 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES =========
-#include "common.hlsl"
+#include "common_vertex_processing.hlsl"
+#include "common_terrain.hlsl"
 //====================
 
 #define MAX_POINTS 3

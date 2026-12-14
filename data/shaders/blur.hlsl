@@ -6,12 +6,12 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES =========
-#include "common.hlsl"
+#include "common_resources.hlsl"
 //====================
 
 float compute_gaussian_weight(int sample_distance, const float sigma2)
 {
-    float g = 1.0f / sqrt(PI2 * sigma2);
+    float g = 1.0f / sqrt(6.28318530f * sigma2);
     return (g * exp(-(sample_distance * sample_distance) / (2.0f * sigma2)));
 }
 
@@ -24,14 +24,8 @@ float3 gaussian_blur(const uint2 pos, float2 resolution_in, float2 resolution_ou
     const float2 texel_size      = 1.0f / resolution_in;
     const float2 direction_texel = direction * texel_size;
 
-    #if PASS_BLUR_GAUSSIAN_BILATERAL
-    const float center_depth   = get_linear_depth(pos);
-    const float3 center_normal = get_normal(pos);
-    #endif
-
     float3 color  = 0.0f;
     float weights = 0.0f;
-#if !PASS_BLUR_GAUSSIAN_BILATERAL
     const uint pairs = uint(max(1, int(ceil(radius)))) + 1u;
     if (radius > 0.0f && pairs <= max_pairs)
     {
@@ -45,21 +39,12 @@ float3 gaussian_blur(const uint2 pos, float2 resolution_in, float2 resolution_ou
         }
         return color / weights;
     }
-#endif
+
     for (int i = -radius; i < radius; i++)
     {
         float2 sample_uv = uv + (i * direction_texel);
 
-        float depth_awareness = 1.0f;
-        #if PASS_BLUR_GAUSSIAN_BILATERAL
-        float sample_depth     = get_linear_depth(sample_uv);
-        float3 sample_normal   = get_normal(sample_uv);
-        float awareness_depth  = saturate(0.1f - abs(center_depth - sample_depth));
-        float awareness_normal = saturate(dot(center_normal, sample_normal)) + FLT_MIN; // FLT_MIN prevents NaN
-        depth_awareness        = awareness_normal * awareness_depth;
-        #endif
-
-        float weight  = compute_gaussian_weight(i, sigma2) * depth_awareness;
+        float weight = compute_gaussian_weight(i, sigma2);
         // during the vertical pass, the input texture is secondary scratch texture which belongs to the blur pass
         // it's at least as big as the original input texture (to be blurred), so we have to adapt the sample uv
         // clamp to the populated region, not the larger scratch texture's edge
@@ -69,7 +54,7 @@ float3 gaussian_blur(const uint2 pos, float2 resolution_in, float2 resolution_ou
         weights   += weight;
     }
 
-    return color / (weights + FLT_MIN);
+    return color / (weights + 1e-8f);
 }
 
 #if PASS_BLUR_DOWNSAMPLE
@@ -147,7 +132,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         resolution_in  = resolution_out;
         resolution_out = temp;
     }
-#if !PASS_BLUR_GAUSSIAN_BILATERAL
     const int  extent = max(1, int(ceil(radius)));
     const uint pairs  = uint(extent) + 1u;
     if (radius > 0.0f && pairs <= max_pairs)
@@ -161,7 +145,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         }
         GroupMemoryBarrierWithGroupSync();
     }
-#endif
+
     // dispatch dimensions are rounded up to whole thread groups
     if (any(thread_id.xy >= resolution_in))
         return;

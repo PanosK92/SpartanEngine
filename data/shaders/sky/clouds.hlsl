@@ -136,23 +136,12 @@ static const int   cloud_shadow_steps       = 16;
 // noise generation (used by the CLOUD_NOISE compute kernel)
 // =====================================================================
 
-// integer-mix hash, stable and well distributed across the cell grid we use for noise
-uint cloud_hash_uint(uint x)
-{
-    x ^= x >> 16u;
-    x *= 0x7feb352du;
-    x ^= x >> 15u;
-    x *= 0x846ca68bu;
-    x ^= x >> 16u;
-    return x;
-}
-
 uint cloud_hash3_to_uint(int3 c, int wrap)
 {
     uint x = uint(((c.x % wrap) + wrap) % wrap);
     uint y = uint(((c.y % wrap) + wrap) % wrap);
     uint z = uint(((c.z % wrap) + wrap) % wrap);
-    return cloud_hash_uint(x + cloud_hash_uint(y * 19349663u + cloud_hash_uint(z * 83492791u)));
+    return hash_mix(x + hash_mix(y * 19349663u + hash_mix(z * 83492791u)));
 }
 
 // tileable 3d worley noise, returns 1 - distance_to_nearest so high values are inside cells
@@ -1144,7 +1133,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 
     float3 sun_dir = normalize(-light_parameters[0].direction);
 
-    uint hash    = cloud_hash_uint(pixel.x + cloud_hash_uint(pixel.y + cloud_hash_uint(buffer_frame.frame)));
+    uint hash    = hash_mix(pixel.x + hash_mix(pixel.y + hash_mix(buffer_frame.frame)));
     float jitter = float(hash) / 4294967295.0;
     float3 radiance;
     float transmittance;
@@ -1439,7 +1428,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     float3 clear_sky = tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, sky_mip).rgb;
 
     float3 sun_dir = normalize(-light_parameters[0].direction);
-    uint hash      = cloud_hash_uint(pixel.x + cloud_hash_uint(pixel.y));
+    uint hash      = hash_mix(pixel.x + hash_mix(pixel.y));
     float jitter   = float(hash) / 4294967295.0;
     float3 radiance;
     float transmittance;

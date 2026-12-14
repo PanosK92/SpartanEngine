@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #ifndef SPARTAN_RESTIR_SURFACE
 #define SPARTAN_RESTIR_SURFACE
+#include "common_terrain.hlsl"
 #include "common_decals.hlsl"
 #include "common_ray_hit.hlsl"
 

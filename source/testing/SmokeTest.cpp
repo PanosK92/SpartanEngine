@@ -700,7 +700,7 @@ namespace spartan
         }
 
         auto shader = std::make_unique<RHI_Shader>();
-        shader->Compile(RHI_Shader_Type::Vertex, test_vs_path, true);
+        shader->Compile(RHI_Shader_Type::Vertex, test_vs_path, true, RHI_Vertex_Type::Pos);
         RHI_Compiler::Shaders().Flush();
         
         // Cleanup file
@@ -715,7 +715,9 @@ namespace spartan
         // Hold the queue to exercise a deterministic pending pipeline and a skipped draw.
         std::promise<void> release;
         auto gate = release.get_future().share();
-        RHI_Compiler::Pipelines().Submit([gate] { gate.wait(); });
+        auto& pipelines = RHI_Compiler::Pipelines();
+        for (uint32_t i = 0; i < pipelines.GetWorkerCount(); ++i)
+            pipelines.Submit([gate] { gate.wait(); });
         auto target = std::make_unique<RHI_Texture>(
             RHI_Texture_Type::Type2D, 16, 16, 1, 1, RHI_Format::D32_Float,
             RHI_Texture_Srv | RHI_Texture_Rtv, "smoke_async_depth");

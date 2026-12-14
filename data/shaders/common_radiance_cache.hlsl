@@ -33,19 +33,22 @@ static const float radiance_cache_cell_near = 0.25f; // metres, cell size up to 
 static const float radiance_cache_window    = 63.0f; // moving average length in samples (6-bit packed max = 63)
 static const float radiance_cache_trusted   = 24.0f; // samples before a cell fully replaces the fallback
 
-uint radiance_cache_hash(uint x)
-{
-    // pcg
-    uint state = x * 747796405u + 2891336453u;
-    uint word  = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
 struct RadianceCacheKey
 {
     uint slot;
     uint checksum;
 };
+
+// Every lookup and update uses the same cell hash. Zero marks an empty slot.
+RadianceCacheKey radiance_cache_cell_key(int3 cell, uint tag)
+{
+    uint3 c = asuint(cell);
+    uint h  = pcg_hash(c.x + pcg_hash(c.y + pcg_hash(c.z + pcg_hash(tag))));
+    RadianceCacheKey key;
+    key.slot     = h & (radiance_cache_capacity - 1u);
+    key.checksum = pcg_hash(h ^ 0x9e3779b9u ^ (c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u)) | 1u;
+    return key;
+}
 
 // cells double in size with every doubling of the camera distance past 12.5 m
 uint radiance_cache_level(float camera_distance)
@@ -74,11 +77,7 @@ RadianceCacheKey radiance_cache_key_face(float3 position, float3 normal, float3 
     int3 cell      = int3(floor(biased));
     uint tag       = level | (face << 4u);
 
-    uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
-    RadianceCacheKey key;
-    key.slot     = h & (radiance_cache_capacity - 1u);
-    key.checksum = radiance_cache_hash(h ^ 0x9e3779b9u ^ (asuint(cell.x) * 73856093u) ^ (asuint(cell.y) * 19349663u) ^ (asuint(cell.z) * 83492791u)) | 1u;
-    return key;
+    return radiance_cache_cell_key(cell, tag);
 }
 
 // the face of the axis the normal leans on the most, samples are written there
@@ -190,10 +189,7 @@ float3 radiance_cache_lookup_bounced_smooth(float3 position, float3 normal, out 
             cell[ax_u] = base_uv.x + du;
             cell[ax_v] = base_uv.y + dv;
 
-            uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
-            RadianceCacheKey key;
-            key.slot     = h & (radiance_cache_capacity - 1u);
-            key.checksum = radiance_cache_hash(h ^ 0x9e3779b9u ^ (asuint(cell.x) * 73856093u) ^ (asuint(cell.y) * 19349663u) ^ (asuint(cell.z) * 83492791u)) | 1u;
+            RadianceCacheKey key = radiance_cache_cell_key(cell, tag);
 
             float3 b_tap;
             float  c_tap;
@@ -284,10 +280,7 @@ float3 radiance_cache_lookup_filtered(float3 position, float3 normal, float3 jit
             cell[ax_u] = base_uv.x + du;
             cell[ax_v] = base_uv.y + dv;
 
-            uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
-            RadianceCacheKey key;
-            key.slot     = h & (radiance_cache_capacity - 1u);
-            key.checksum = radiance_cache_hash(h ^ 0x9e3779b9u ^ (asuint(cell.x) * 73856093u) ^ (asuint(cell.y) * 19349663u) ^ (asuint(cell.z) * 83492791u)) | 1u;
+            RadianceCacheKey key = radiance_cache_cell_key(cell, tag);
 
             float3 b_tap, d_tap;
             float  c_tap, o_tap;
@@ -364,10 +357,7 @@ float3 radiance_cache_lookup_smooth(float3 position, float3 normal, float3 jitte
             cell[ax_u] = base_uv.x + du;
             cell[ax_v] = base_uv.y + dv;
 
-            uint h = radiance_cache_hash(asuint(cell.x) + radiance_cache_hash(asuint(cell.y) + radiance_cache_hash(asuint(cell.z) + radiance_cache_hash(tag))));
-            RadianceCacheKey key;
-            key.slot     = h & (radiance_cache_capacity - 1u);
-            key.checksum = radiance_cache_hash(h ^ 0x9e3779b9u ^ (asuint(cell.x) * 73856093u) ^ (asuint(cell.y) * 19349663u) ^ (asuint(cell.z) * 83492791u)) | 1u;
+            RadianceCacheKey key = radiance_cache_cell_key(cell, tag);
 
             float3 b_tap, d_tap;
             float  c_tap, o_tap;

@@ -18,18 +18,9 @@ static const float vhs_field_rate = 60000.0f / 1001.0f;
 // Supplied by the pass: samples the source in display-referred, nonlinear RGB.
 float3 vhs_read_rgb(float2 uv);
 
-uint vhs_hash(uint value)
-{
-    value ^= value >> 16;
-    value *= 0x7feb352du;
-    value ^= value >> 15;
-    value *= 0x846ca68bu;
-    return value ^ (value >> 16);
-}
-
 float vhs_random(uint x, uint y, uint seed)
 {
-    return float(vhs_hash(x ^ vhs_hash(y + 0x9e3779b9u) ^ seed) >> 8) / 16777216.0f;
+    return hash_unit_high24(hash_mix(x ^ hash_mix(y + 0x9e3779b9u) ^ seed));
 }
 
 float vhs_signed(uint x, uint y, uint seed)

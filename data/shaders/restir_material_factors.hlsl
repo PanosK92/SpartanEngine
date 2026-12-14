@@ -38,34 +38,25 @@ void restir_nrd_material_factors(float3 albedo, float metallic, float alpha, flo
     specular = max(0.01f, restir_integrated_specular(lerp(0.04f, albedo, metallic), alpha, no_v));
 }
 
-// The color on a glass interface describes absorption. Its camera signal consists
-// of reflection and transmission, so sending any of it to diffuse REBLUR erases lens detail.
-bool restir_nrd_glass(float2 uv)
+bool restir_is_dielectric(MaterialParameters mat)
 {
-    MaterialParameters mat = material_parameters[get_material_index(uv)];
     return mat.color.a < 1.0f && mat.alpha_blend <= 0.5f && !mat.is_alpha_tested();
 }
 
-void restir_nrd_material_factors_full(float2 uv, float3 albedo, float metallic, float raw_roughness, float no_v,
-    out float3 diffuse, out float3 specular, out float nrd_roughness)
+bool restir_nrd_glass(float2 uv)
 {
-    float clamped_roughness = max(raw_roughness, 0.04f);
-    float alpha = ggx_alpha_from_roughness(clamped_roughness);
-    nrd_roughness = sqrt(alpha);
-    if (restir_nrd_glass(uv))
-    {
-        // Route glass/water transmission through NRD diffuse (smoothly denoises rough interiors and
-        // underwater seabed) while keeping mirror reflection in NRD specular at a tight lobe.
-        diffuse = 1.0f;
-        specular = 1.0f;
-        float dielectric_alpha = clamped_roughness * clamped_roughness;
-        nrd_roughness = dielectric_alpha < 0.0064f ? 0.04f : sqrt(dielectric_alpha);
-        return;
-    }
+    return restir_is_dielectric(material_parameters[get_material_index(uv)]);
+}
 
+// The reference tracer and ReSTIR demodulate the same base and clearcoat colors.
+// Only ReSTIR broadens the guide lobe to filter the noisy base under the coat.
+void restir_nrd_opaque_factors(MaterialParameters mat, float3 albedo, float metallic, float roughness, float no_v,
+    bool broaden_clearcoat, out float3 diffuse, out float3 specular, out float nrd_roughness)
+{
+    float alpha = ggx_alpha_from_roughness(max(roughness, 0.04f));
+    nrd_roughness = sqrt(alpha);
     diffuse = albedo * (1.0f - metallic);
     float3 base_specular = restir_integrated_specular(lerp(0.04f, albedo, metallic), alpha, no_v);
-    MaterialParameters mat = material_parameters[get_material_index(uv)];
     float clearcoat = saturate(mat.clearcoat);
     if (clearcoat > 0.0f)
     {
@@ -80,13 +71,9 @@ void restir_nrd_material_factors_full(float2 uv, float3 albedo, float metallic, 
         float max_spec = max(total_specular.r, max(total_specular.g, total_specular.b));
         total_specular = max(total_specular, max_spec * (0.5f * clearcoat));
         float coat_weight = get_rt_reflection_coat(clearcoat, metallic);
-        // Clearcoat car paint combines a sharp coat with a broader rough/flaked base lobe inside
-        // NRD's single specular channel. Collapsing nrd_roughness all the way to coat_nrd_r causes
-        // NRD to skip prepass/A-Trous filtering on the noisy base coat.
         float coat_nrd_r = min(sqrt(coat_alpha), sqrt(ggx_alpha_from_roughness(mat.clearcoat_roughness)));
-        float base_nrd_r = nrd_roughness;
-        nrd_roughness = lerp(base_nrd_r, coat_nrd_r, coat_weight * 0.5f);
-        if (mat.flake_strength > 0.0f)
+        nrd_roughness = lerp(nrd_roughness, coat_nrd_r, broaden_clearcoat ? coat_weight * 0.5f : coat_weight);
+        if (broaden_clearcoat && mat.flake_strength > 0.0f)
         {
             nrd_roughness = max(nrd_roughness, 0.20f);
         }
@@ -96,6 +83,25 @@ void restir_nrd_material_factors_full(float2 uv, float3 albedo, float metallic, 
     {
         specular = max(0.01f, base_specular);
     }
+}
+
+void restir_nrd_material_factors_full(float2 uv, float3 albedo, float metallic, float raw_roughness, float no_v,
+    out float3 diffuse, out float3 specular, out float nrd_roughness)
+{
+    MaterialParameters mat = material_parameters[get_material_index(uv)];
+    if (restir_is_dielectric(mat))
+    {
+        // Route glass/water transmission through NRD diffuse (smoothly denoises rough interiors and
+        // underwater seabed) while keeping mirror reflection in NRD specular at a tight lobe.
+        diffuse = 1.0f;
+        specular = 1.0f;
+        float clamped_roughness = max(raw_roughness, 0.04f);
+        float dielectric_alpha = clamped_roughness * clamped_roughness;
+        nrd_roughness = dielectric_alpha < 0.0064f ? 0.04f : sqrt(dielectric_alpha);
+        return;
+    }
+
+    restir_nrd_opaque_factors(mat, albedo, metallic, raw_roughness, no_v, true, diffuse, specular, nrd_roughness);
 }
 
 float3 restir_primary_specular_fraction(float3 normal, float3 view, float3 albedo, float roughness, float metallic)

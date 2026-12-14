@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ====================
 #include "common_resources.hlsl"
 #include "common_colorspace.hlsl"
+#include "common_hash.hlsl"
 #include "shared_lighting.h"
 //===============================
 
@@ -28,11 +29,15 @@ static const float FLT_MAX_16U          = 65504.0f;
 static const float RPC_9                = 0.11111111111f;
 static const float RPC_16               = 0.0625f;
 static const float RPC_32               = 0.03125f;
-static const uint  THREAD_GROUP_COUNT_X = 8;
-static const uint  THREAD_GROUP_COUNT_Y = 8;
-static const uint  THREAD_GROUP_COUNT   = 64;
 static const float DEG_TO_RAD           = PI / 180.0f;
 static const float LUMINOUS_EFFICACY_MAX = lighting_luminous_efficacy;
+
+// Fifth power in the Schlick Fresnel approximation.
+float pow5(float x)
+{
+    float x2 = x * x;
+    return x2 * x2 * x;
+}
 
 float radiometric_to_photometric(float value)
 {
@@ -1971,11 +1976,7 @@ float get_hair_alpha_threshold(float2 screen_pos, float cutoff, bool temporal)
     return lerp(lo, 0.72f, dither);
 }
 
-//= INCLUDES ===========================
 #include "common_structs.hlsl"
-#include "common_terrain.hlsl"
-#include "common_vertex_processing.hlsl"
-//======================================
 
 matrix light_get_transform(Light light, uint array_index)
 {
@@ -1994,58 +1995,25 @@ float2 light_get_atlas_texel_size(Light light, uint array_index)
 
 uint light_get_screen_space_shadow_slice(Light light)
 {
-    return light_parameters[
-        light.index
-    ].screen_space_shadow_slice_index;
+    return light_parameters[light.index].screen_space_shadow_slice_index;
 }
 
-float light_compare_depth(
-    Light light,
-    float3 uv,
-    float compare
-)
+float2 light_shadow_atlas_uv(Light light, float3 uv)
 {
-    uint array_index = (uint)uv.z;
-    float2 atlas_offset =
-        light_parameters[
-            light.index
-        ].atlas_offsets[array_index];
-    float2 atlas_scale =
-        light_parameters[
-            light.index
-        ].atlas_scales[array_index];
-    float2 atlas_uv = atlas_offset + uv.xy * atlas_scale;
-    atlas_uv = clamp(
-        atlas_uv,
-        atlas_offset,
-        atlas_offset + atlas_scale
-    );
+    uint slice    = (uint)uv.z;
+    float2 offset = light_parameters[light.index].atlas_offsets[slice];
+    float2 scale  = light_get_atlas_scale(light, slice);
+    return clamp(offset + uv.xy * scale, offset, offset + scale);
+}
 
-    return tex2.SampleCmpLevelZero(
-        samplers_comparison[sampler_compare_depth],
-        atlas_uv,
-        compare
-    ).r;
+float light_compare_depth(Light light, float3 uv, float compare)
+{
+    return tex2.SampleCmpLevelZero(samplers_comparison[sampler_compare_depth], light_shadow_atlas_uv(light, uv), compare).r;
 }
 
 float light_sample_depth(Light light, float3 uv)
 {
-    uint array_index = (uint)uv.z;
-    float2 atlas_offset =
-        light_parameters[
-            light.index
-        ].atlas_offsets[array_index];
-    float2 atlas_scale =
-        light_parameters[
-            light.index
-        ].atlas_scales[array_index];
-    float2 atlas_uv = atlas_offset + uv.xy * atlas_scale;
-    atlas_uv = clamp(
-        atlas_uv,
-        atlas_offset,
-        atlas_offset + atlas_scale
-    );
-
+    float2 atlas_uv = light_shadow_atlas_uv(light, uv);
 #if defined(API_WEBGPU)
     // webgpu can't filter depth textures
     return tex2.SampleLevel(

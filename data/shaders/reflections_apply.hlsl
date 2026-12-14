@@ -666,7 +666,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         // the normal-incidence limit and a continuous response at the horizon.
         float alpha = surface.roughness_alpha;
         float cosine = sqrt(lerp(n_dot_v * n_dot_v, 1.0f, alpha * alpha));
-        reflectance = lerp(F0_dielectric, 1.0f, pow(1.0f - cosine, 5.0f));
+        reflectance = lerp(F0_dielectric, 1.0f, pow5(1.0f - cosine));
     }
     else if (surface.is_water())
         reflectance = saturate(reflectance);

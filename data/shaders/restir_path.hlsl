@@ -81,7 +81,7 @@ bool restir_surface_component_is_rough(PathSurface surface, uint component)
 {
     if (component != 2u) return true;
     float r = restir_surface_is_dielectric(surface) ? sqrt(restir_dielectric_alpha(surface.roughness))
-        : sqrt(restir_d_ggx_alpha(surface.roughness));
+        : sqrt(D_GGX_Alpha(surface.roughness));
     if (surface.layered)
     {
         MaterialParameters mat = material_parameters[surface.material_index];

@@ -66,13 +66,15 @@ namespace spartan
             float room_right = 0.0f;
         };
 
-        // A closed route repeats the first sample at the end.
+        // A closed route repeats the first sample at the end. A live route can be
+        // a sprint or a loop. Its samples follow the right-hand traffic lane.
         // roads are the entities whose collision the line needs, the first one is reported as the track
-        static std::shared_ptr<RacingLine> BuildRoute(const std::vector<Sample>& samples, const std::vector<uint64_t>& roads, float edge_margin, bool closed = false);
+        static std::shared_ptr<RacingLine> BuildRoute(const std::vector<Sample>& samples, const std::vector<uint64_t>& roads, float edge_margin, bool closed = false, bool traffic = false);
 
         uint64_t GetTrackEntityId() const { return m_road_entity_ids.empty() ? 0 : m_road_entity_ids.front(); }
         const std::vector<uint64_t>& GetRoads() const { return m_road_entity_ids; }
         bool IsClosed() const             { return m_closed; }
+        bool HasTraffic() const           { return m_has_traffic; }
         float GetLength() const           { return m_length; }
         size_t GetCount() const           { return m_points.size(); }
         const Point& GetPoint(size_t index) const { return m_points[index]; }
@@ -101,5 +103,6 @@ namespace spartan
         std::vector<uint64_t> m_road_entity_ids;
         float m_length = 0.0f;
         bool m_closed  = true;
+        bool m_has_traffic = false;
     };
 }

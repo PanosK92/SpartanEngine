@@ -49,7 +49,7 @@ bool lens_on_glass(float2 p)
 float lens_pinning(float2 p)
 {
     int2 c      = int2(floor(p / lens_speck_size));
-    float speck = float(drop_hash(uint(c.x) * 2654435761u ^ uint(c.y) * 1013904223u) & 0xffff) / 65535.0f;
+    float speck = float(hash_mix(uint(c.x) * 2654435761u ^ uint(c.y) * 1013904223u) & 0xffff) / 65535.0f;
     return drop_pinning(lens_hysteresis) * (0.8f + 0.4f * speck);
 }
 
@@ -60,10 +60,10 @@ float lens_patchiness(float2 p)
     int2 c   = int2(floor(g));
     float2 f = g - float2(c);
     f        = f * f * (3.0f - 2.0f * f);
-    float a  = float(drop_hash(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u) & 0xffff) / 65535.0f;
-    float b  = float(drop_hash(uint(c.x + 1) * 73856093u ^ uint(c.y) * 19349663u) & 0xffff) / 65535.0f;
-    float d  = float(drop_hash(uint(c.x) * 73856093u ^ uint(c.y + 1) * 19349663u) & 0xffff) / 65535.0f;
-    float e  = float(drop_hash(uint(c.x + 1) * 73856093u ^ uint(c.y + 1) * 19349663u) & 0xffff) / 65535.0f;
+    float a  = float(hash_mix(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u) & 0xffff) / 65535.0f;
+    float b  = float(hash_mix(uint(c.x + 1) * 73856093u ^ uint(c.y) * 19349663u) & 0xffff) / 65535.0f;
+    float d  = float(hash_mix(uint(c.x) * 73856093u ^ uint(c.y + 1) * 19349663u) & 0xffff) / 65535.0f;
+    float e  = float(hash_mix(uint(c.x + 1) * 73856093u ^ uint(c.y + 1) * 19349663u) & 0xffff) / 65535.0f;
     return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
 }
 
@@ -183,7 +183,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (thread_id.x >= rain + spray)
         return;
 
-    uint state = drop_hash(thread_id.x * 747796405u + buffer_frame.frame * 2891336453u);
+    uint state = hash_mix(thread_id.x * 747796405u + buffer_frame.frame * 2891336453u);
     float hh   = lens_half_height();
     LensDrop d = (LensDrop)0;
     d.position.x = (drop_random(state) * 2.0f - 1.0f) * hh * lens_aspect() * lens_glass_margin;

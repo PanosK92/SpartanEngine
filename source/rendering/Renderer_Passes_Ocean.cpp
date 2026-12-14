@@ -700,14 +700,12 @@ namespace spartan
 
         RHI_Shader* shader_init     = GetShader(Renderer_Shader::ocean_spectrum_init_c);
         RHI_Shader* shader_update   = GetShader(Renderer_Shader::ocean_spectrum_update_c);
-        RHI_Shader* shader_fft_h    = GetShader(Renderer_Shader::ocean_fft_horizontal_c);
-        RHI_Shader* shader_fft_v    = GetShader(Renderer_Shader::ocean_fft_vertical_c);
+        RHI_Shader* shader_fft      = GetShader(Renderer_Shader::ocean_fft_c);
         RHI_Shader* shader_assemble = GetShader(Renderer_Shader::ocean_assemble_c);
         const bool shaders_ready =
             shader_init     && shader_init->IsCompiled()     &&
             shader_update   && shader_update->IsCompiled()   &&
-            shader_fft_h    && shader_fft_h->IsCompiled()    &&
-            shader_fft_v    && shader_fft_v->IsCompiled()    &&
+            shader_fft      && shader_fft->IsCompiled()      &&
             shader_assemble && shader_assemble->IsCompiled();
         if (!shaders_ready)
         {
@@ -717,7 +715,7 @@ namespace spartan
         // The FFT chain must start together; otherwise a skipped spectrum init
         // would be marked clean and subsequent frames would consume uninitialized data.
         bool pipelines_ready = true;
-        for (RHI_Shader* shader : {shader_init, shader_update, shader_fft_h, shader_fft_v, shader_assemble})
+        for (RHI_Shader* shader : {shader_init, shader_update, shader_fft, shader_assemble})
         {
             RHI_PipelineState pso;
             pso.name = shader->GetObjectName().c_str();
@@ -844,15 +842,11 @@ namespace spartan
             pass.Dispatch(n / 8, n / 8, cascades);
         }
 
-        // inverse fft, one dimension at a time, in place on the working textures
+        // Keep the two UAV binds per dispatch so the RHI orders the in-place transforms.
+        for (bool vertical : { false, true })
         {
-            pass.Shader(shader_fft_h, "ocean_fft_horizontal");
-            pass.Bind(Renderer_BindingsUav::ocean_fft_a, tex_fft_a);
-            pass.Bind(Renderer_BindingsUav::ocean_fft_b, tex_fft_b);
-            pass.Dispatch(1, n, cascades);
-        }
-        {
-            pass.Shader(shader_fft_v, "ocean_fft_vertical");
+            pass.Shader(shader_fft, vertical ? "ocean_fft_vertical" : "ocean_fft_horizontal");
+            pass.Set(pass_ocean::fft_vertical, vertical);
             pass.Bind(Renderer_BindingsUav::ocean_fft_a, tex_fft_a);
             pass.Bind(Renderer_BindingsUav::ocean_fft_b, tex_fft_b);
             pass.Dispatch(1, n, cascades);

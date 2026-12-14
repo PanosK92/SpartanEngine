@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #ifndef SPARTAN_RESTIR_RESERVOIR
 #define SPARTAN_RESTIR_RESERVOIR
+#include "brdf.hlsl"
 #include "common_ray_hit.hlsl"
 #include "rt_visibility.hlsl"
 #include "restir_environment.hlsl"
@@ -935,13 +936,6 @@ void clamp_reservoir_M(inout Reservoir reservoir, float max_M)
 }
 
 // rng
-uint pcg_hash(uint seed)
-{
-    uint state = seed * 747796405u + 2891336453u;
-    uint word  = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
 uint xxhash32(uint seed)
 {
     const uint PRIME1 = 2654435761u;
@@ -956,10 +950,9 @@ uint xxhash32(uint seed)
 
 float random_float(inout uint seed)
 {
+    // ReSTIR feeds the permuted output back into the next hash.
     seed = pcg_hash(seed);
-    // Keep the upper 24 bits so FP32 conversion cannot round up to 1.
-    // Reservoir selection and inverse-CDF sampling require [0, 1).
-    return float(seed >> 8u) * (1.0f / 16777216.0f);
+    return hash_unit_high24(seed);
 }
 
 float2 random_float2(inout uint seed) { return float2(random_float(seed), random_float(seed)); }
@@ -1115,7 +1108,7 @@ float3 world_to_local(float3 world_dir, float3 n)
 }
 
 // visible ggx normal sampling, heitz 2018, ve is the view direction in local tangent space
-// alpha must match the brdf model via restir_d_ggx_alpha or the pdf and integrand densities diverge
+// alpha must match the brdf model via D_GGX_Alpha or the pdf and integrand densities diverge
 float3 sample_ggx_vndf(float3 ve, float2 xi, float alpha)
 {
     // Keep the sampled distribution consistent with the alpha used by the PDF.
@@ -1192,7 +1185,7 @@ float compute_spec_probability(float3 albedo, float roughness, float metallic, f
     // StandardBSDF applies its dielectric blend weight to the sampling weight.
     float3 diffuse = albedo * (1.0f - metallic);
     float3 f0 = lerp(0.04f, albedo, metallic);
-    float3 fresnel = f0 + (1.0f - f0) * pow(1.0f - n_dot_v, 5.0f);
+    float3 fresnel = F_Schlick(f0, 1.0f, n_dot_v);
     // Do not use the engine luminance floor: absent lobes must retain zero weight.
     float spec_w = dot(fresnel, srgb_color_space_coefficient);
     float diff_w = dot(diffuse, srgb_color_space_coefficient) * (1.0f - metallic);
@@ -1201,28 +1194,6 @@ float compute_spec_probability(float3 albedo, float roughness, float metallic, f
 }
 
 // Shared path-tracing BRDF helpers for initial sampling, replay and reconnection.
-float restir_pow5(float x)
-{
-    float x2 = x * x;
-    return x2 * x2 * x;
-}
-
-float restir_d_ggx_alpha(float roughness)
-{
-    float gloss = 1.0f - roughness;
-    return sqrt(2.0f / (1.0f + pow(2.0f, 18.0f * gloss)));
-}
-
-float3 restir_f_schlick(float3 f0, float3 f90, float v_dot_h)
-{
-    return f0 + (f90 - f0) * restir_pow5(1.0f - v_dot_h);
-}
-
-float restir_f_schlick_scalar(float f0, float f90, float v_dot_h)
-{
-    return f0 + (f90 - f0) * restir_pow5(1.0f - v_dot_h);
-}
-
 float restir_v_smithggx_cos(float n_dot_v, float n_dot_l, float a2)
 {
     float ggxv = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0f - a2) + a2);
@@ -1255,8 +1226,8 @@ float3 restir_diffuse_frostbite(float3 diffuse_color, float roughness, float n_d
 {
     float f90           = roughness * (0.5f + 2.0f * v_dot_h * v_dot_h);
     float energy_factor = lerp(1.0f, 1.0f / 1.51f, roughness);
-    float light_scatter = restir_f_schlick_scalar(1.0f, f90, n_dot_l);
-    float view_scatter  = restir_f_schlick_scalar(1.0f, f90, n_dot_v);
+    float light_scatter = F_Schlick(1.0f, f90, n_dot_l);
+    float view_scatter  = F_Schlick(1.0f, f90, n_dot_v);
     return diffuse_color * (light_scatter * view_scatter * energy_factor * (1.0f / PI));
 }
 
@@ -1296,7 +1267,7 @@ float3 evaluate_brdf(float3 albedo, float roughness, float metallic, float3 n, f
     }
 
     float3 f0     = lerp(float3(0.04f, 0.04f, 0.04f), albedo, metallic);
-    float3 f_term = restir_f_schlick(f0, 1.0f, v_dot_h);
+    float3 f_term = F_Schlick(f0, 1.0f, v_dot_h);
 
     float3 diffuse_color = albedo * (1.0f - metallic);
     float3 diffuse       = restir_diffuse_frostbite(diffuse_color, roughness, n_dot_v, n_dot_l, v_dot_h);
@@ -1312,7 +1283,7 @@ float3 evaluate_brdf(float3 albedo, float roughness, float metallic, float3 n, f
     }
 
     // ggx specular, the same alpha feeds the d term, the pdf and the vndf sampler so densities match
-    float  a       = restir_d_ggx_alpha(roughness);
+    float  a       = D_GGX_Alpha(roughness);
     float  a2      = a * a;
     float  d_term  = restir_d_ggx(n_dot_h, a2);
     float  v_cos   = restir_v_smithggx_cos(n_dot_v, n_dot_l, a2);
@@ -1363,7 +1334,7 @@ float3 sample_brdf(float3 albedo, float roughness, float metallic, float3 n, flo
         xi.x = (xi.x - prob_diffuse) / spec_prob;
         float3 v_local = world_to_local(v, n);
         v_local.z      = max(v_local.z, 0.0f);
-        float3 h_local = sample_ggx_vndf(v_local, xi, restir_d_ggx_alpha(roughness));
+        float3 h_local = sample_ggx_vndf(v_local, xi, D_GGX_Alpha(roughness));
         float3 h_world = local_to_world(h_local, n);
         l = reflect(-v, h_world);
     }
@@ -1388,7 +1359,7 @@ float3 sample_brdf(float3 albedo, float roughness, float metallic, float3 n, flo
     float3 h       = h_unnorm * rsqrt(h_len_sq);
     float n_dot_h  = max(dot(n, h), 0.0f);
     // vndf pdf for the reflection direction, heitz 2018 eq 17
-    float a           = restir_d_ggx_alpha(roughness);
+    float a           = D_GGX_Alpha(roughness);
     float a2          = a * a;
     float d           = restir_d_ggx(n_dot_h, a2);
     float spec_pdf    = restir_vndf_reflection_pdf(d, n_dot_v, a2);
@@ -1426,7 +1397,7 @@ float restir_component_pdf(float3 albedo, float roughness, float metallic, float
     float h_length_sq = dot(h, h);
     if (!(h_length_sq > 0.0f)) return 0.0f;
     h *= rsqrt(h_length_sq);
-    float alpha = restir_d_ggx_alpha(roughness);
+    float alpha = D_GGX_Alpha(roughness);
     float d = restir_d_ggx(max(dot(normal, h), 0.0f), alpha * alpha);
     return p * restir_vndf_reflection_pdf(d, nv, alpha * alpha);
 }
@@ -1701,7 +1672,7 @@ float3 rc_outgoing_radiance(PathSample src, float3 dir_primary_to_rc)
 
 bool restir_opaque_component_is_rough(float roughness, uint component)
 {
-    return component != 2u || sqrt(restir_d_ggx_alpha(roughness)) > RESTIR_RC_MIN_ROUGHNESS;
+    return component != 2u || sqrt(D_GGX_Alpha(roughness)) > RESTIR_RC_MIN_ROUGHNESS;
 }
 
 float3 restir_primary_connection_f(PathSample s, float3 albedo, float roughness, float metallic,

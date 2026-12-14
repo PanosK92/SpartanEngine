@@ -244,14 +244,10 @@ namespace spartan
             RHI_Shader* mesh_alpha_shader  = Renderer::GetShader(Renderer_Shader::meshlet_mesh_alpha_m);
             RHI_Shader* depth_shader       = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_m);
             RHI_Shader* depth_alpha_shader = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_alpha_m);
-            RHI_Shader* depth_late_shader  = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_late_m);
-            RHI_Shader* depth_alpha_late   = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_alpha_late_m);
             return mesh_shader && mesh_shader->IsCompiled() &&
                    mesh_alpha_shader && mesh_alpha_shader->IsCompiled() &&
                    depth_shader && depth_shader->IsCompiled() &&
-                   depth_alpha_shader && depth_alpha_shader->IsCompiled() &&
-                   depth_late_shader && depth_late_shader->IsCompiled() &&
-                   depth_alpha_late && depth_alpha_late->IsCompiled();
+                   depth_alpha_shader && depth_alpha_shader->IsCompiled();
         }
 
         bool use_visibility_buffer()
@@ -267,10 +263,7 @@ namespace spartan
             {
                 Renderer_Shader::meshlet_mesh_visibility_m,
                 Renderer_Shader::meshlet_mesh_visibility_alpha_m,
-                Renderer_Shader::meshlet_mesh_visibility_late_m,
-                Renderer_Shader::meshlet_mesh_visibility_alpha_late_m,
                 Renderer_Shader::impostor_mesh_visibility_m,
-                Renderer_Shader::impostor_mesh_visibility_late_m,
                 Renderer_Shader::visibility_opaque_p,
                 Renderer_Shader::visibility_alpha_p,
                 Renderer_Shader::visibility_classify_c,
@@ -818,6 +811,13 @@ namespace spartan
                     }
 
                     slice.visible_draws.push_back(&draw_call);
+
+                    // Without firstInstance the entire slice is direct. Avoid building unused batches and cluster ranges.
+                    if (!RHI_Device::Caps().shader_base_instance)
+                    {
+                        continue;
+                    }
+
                     RHI_Buffer* vertex_buffer = render->GetVertexBuffer();
                     RHI_Buffer* index_buffer  = render->GetIndexBuffer();
                     const bool alpha_tested   = material->IsAlphaTested();
@@ -869,10 +869,10 @@ namespace spartan
         }
 
         RHI_Buffer* argument_buffer = GetBuffer(Renderer_Buffer::CpuIndirectDrawArgs);
-        RHI_Shader* multi_vertex_shader = GetShader(Renderer_Shader::depth_light_multi_draw_v);
-        RHI_Shader* multi_pixel_shader  = GetShader(Renderer_Shader::depth_light_multi_draw_alpha_color_p);
-        const bool shaders_supported    = multi_vertex_shader && multi_vertex_shader->IsCompiled() && (!has_alpha_draws || (multi_pixel_shader && multi_pixel_shader->IsCompiled()));
-        const bool use_batches          = RHI_Device::Caps().shader_base_instance && shaders_supported && argument_buffer && argument_count != 0 && m_cpu_indirect_draw_arg_count + argument_count <= renderer_max_cpu_indirect_draws;
+        RHI_Shader* shader_vertex   = GetShader(Renderer_Shader::depth_light_v);
+        RHI_Shader* shader_alpha    = GetShader(Renderer_Shader::depth_light_alpha_color_p);
+        const bool shaders_ready    = shader_vertex && shader_vertex->IsCompiled() && (!has_alpha_draws || (shader_alpha && shader_alpha->IsCompiled()));
+        const bool use_batches      = shaders_ready && argument_buffer && argument_count != 0 && m_cpu_indirect_draw_arg_count + argument_count <= renderer_max_cpu_indirect_draws;
         if (use_batches)
         {
             vector<Sb_IndirectDrawArgs> arguments;
@@ -889,15 +889,15 @@ namespace spartan
             m_cpu_indirect_draw_arg_count += argument_count;
         }
 
-        RHI_Shader* current_vs             = use_batches ? multi_vertex_shader : GetShader(Renderer_Shader::depth_light_v);
-        RHI_Shader* current_ps             = nullptr;
-        RHI_RasterizerMode current_raster  = RHI_RasterizerMode::SolidNoDepthClip;
+        RHI_Shader* current_ps            = nullptr;
+        RHI_RasterizerMode current_raster = RHI_RasterizerMode::SolidNoDepthClip;
 
-        RenderPass pass("shadow_maps", current_vs);
+        RenderPass pass("shadow_maps", shader_vertex);
         pass.Blend(RHI_BlendMode::Off);
         pass.Depth(RHI_DepthMode::ReadWrite);
         pass.Rasterizer(current_raster);
         pass.DepthTarget(Renderer_RenderTarget::shadow_atlas, 0.0f);
+        pass.Transparent(false);
 
         for (ShadowSlice& slice : slices)
         {
@@ -910,28 +910,30 @@ namespace spartan
             viewport.height = slice.rect.height;
             pass.Viewport(viewport);
             pass.Scissor(slice.rect);
+            pass.Set(pass_depth_light::light_index, static_cast<uint32_t>(light->GetIndex()));
+            pass.Set(pass_depth_light::array_index, slice.array_index);
+
+            auto set_pipeline = [&](const bool alpha_tested)
+            {
+                RHI_Shader* pixel_shader = alpha_tested ? shader_alpha : nullptr;
+                if (current_ps != pixel_shader || current_raster != raster_mode)
+                {
+                    current_ps     = pixel_shader;
+                    current_raster = raster_mode;
+                    pass.Shaders(shader_vertex, current_ps);
+                    pass.Rasterizer(current_raster);
+                    pass.Viewport(viewport);
+                    pass.Scissor(slice.rect);
+                }
+            };
 
             if (use_batches)
             {
+                // The shader takes the draw index from each indirect argument's firstInstance.
+                pass.DrawIndex(numeric_limits<uint32_t>::max());
                 for (ShadowBatch& batch : slice.batches)
                 {
-                    RHI_Shader* vertex_shader = multi_vertex_shader;
-                    RHI_Shader* pixel_shader  = batch.alpha_tested ? multi_pixel_shader : nullptr;
-                    if (current_vs != vertex_shader || current_ps != pixel_shader || current_raster != raster_mode)
-                    {
-                        current_vs     = vertex_shader;
-                        current_ps     = pixel_shader;
-                        current_raster = raster_mode;
-                        pass.Shaders(current_vs, current_ps);
-                        pass.Rasterizer(current_raster);
-                        pass.Viewport(viewport);
-                        pass.Scissor(slice.rect);
-                    }
-
-                    pass.DrawIndex(numeric_limits<uint32_t>::max());
-                    pass.Transparent(false);
-                    pass.Set(pass_depth_light::light_index, static_cast<uint32_t>(light->GetIndex()));
-                    pass.Set(pass_depth_light::array_index, static_cast<uint32_t>(slice.array_index));
+                    set_pipeline(batch.alpha_tested);
                     pass.CullMode(batch.cull_mode);
                     pass.VertexBuffer(batch.vertex_buffer);
                     pass.IndexBuffer(batch.index_buffer);
@@ -943,25 +945,9 @@ namespace spartan
             {
                 Render* render = draw_call.render;
                 Material* material = render->GetMaterial();
-                RHI_Shader* vertex_shader = use_batches ? multi_vertex_shader : GetShader(Renderer_Shader::depth_light_v);
-                RHI_Shader* pixel_shader  = material->IsAlphaTested() ? (use_batches ? multi_pixel_shader : GetShader(Renderer_Shader::depth_light_alpha_color_p)) : nullptr;
-                if (current_vs != vertex_shader || current_ps != pixel_shader || current_raster != raster_mode)
-                {
-                    current_vs     = vertex_shader;
-                    current_ps     = pixel_shader;
-                    current_raster = raster_mode;
-                    pass.Shaders(current_vs, current_ps);
-                    pass.Rasterizer(current_raster);
-                    pass.Viewport(viewport);
-                    pass.Scissor(slice.rect);
-                }
-
+                set_pipeline(material->IsAlphaTested());
                 pass.DrawIndex(draw_call.draw_data_index);
-                pass.Transparent(false);
                 pass.MaterialIndex(material->GetIndex());
-                pass.Set(pass_depth_light::has_albedo, material->HasTextureOfType(MaterialTextureType::Color));
-                pass.Set(pass_depth_light::light_index, static_cast<uint32_t>(light->GetIndex()));
-                pass.Set(pass_depth_light::array_index, static_cast<uint32_t>(slice.array_index));
                 pass.CullMode(static_cast<RHI_CullMode>(material->GetProperty(MaterialProperty::CullMode)));
                 RHI_Buffer* instance_buffer = GeometryBuffer::GetInstanceBuffer() ? GeometryBuffer::GetInstanceBuffer() : GetBuffer(Renderer_Buffer::DummyInstance);
                 pass.VertexBuffer(render->GetVertexBuffer(), instance_buffer);
@@ -1056,7 +1042,8 @@ namespace spartan
     bool Renderer::Pass_ShadowMaps_GpuDriven()
     {
         SP_ASSERT_MSG(!IsRayTracedShadowsActive(), "Shadow techniques are mutually exclusive: GPU raster shadow pass entered with RT shadows active");
-        if (IsRayTracedShadowsActive())
+        // The raster pass finds its range of the visible list through firstInstance.
+        if (IsRayTracedShadowsActive() || !RHI_Device::Caps().shader_base_instance)
         {
             return false;
         }
@@ -1065,19 +1052,13 @@ namespace spartan
         RHI_Shader* shader_cull   = GetShader(Renderer_Shader::shadow_cull_c);
         RHI_Shader* shader_args   = GetShader(Renderer_Shader::shadow_cull_args_c);
         RHI_Shader* shader_vertex = GetShader(Renderer_Shader::depth_light_gpu_v);
-        RHI_Shader* shader_alpha  = GetShader(Renderer_Shader::depth_light_multi_draw_alpha_color_p);
+        RHI_Shader* shader_alpha  = GetShader(Renderer_Shader::depth_light_alpha_color_p);
         for (RHI_Shader* shader : { shader_clear, shader_cull, shader_args, shader_vertex, shader_alpha })
         {
             if (!shader || !shader->IsCompiled())
             {
                 return false;
             }
-        }
-
-        // the raster finds its range of the visible list through firstInstance
-        if (!RHI_Device::Caps().shader_base_instance)
-        {
-            return false;
         }
 
         // slices, the gpu culls every caster against each of them
@@ -1322,6 +1303,8 @@ namespace spartan
             pass.Depth(RHI_DepthMode::ReadWrite);
             pass.Rasterizer(current_raster);
             pass.DepthTarget(Renderer_RenderTarget::shadow_atlas, 0.0f);
+            pass.Transparent(false);
+            pass.DrawIndex(numeric_limits<uint32_t>::max());
 
             const uint32_t arg_stride = static_cast<uint32_t>(sizeof(Sb_IndirectDrawArgs));
             for (uint32_t slice_index = 0; pair_count != 0 && slice_index < slice_count; slice_index++)
@@ -1333,6 +1316,8 @@ namespace spartan
                 viewport.y      = slice.rect.y;
                 viewport.width  = slice.rect.width;
                 viewport.height = slice.rect.height;
+                pass.Set(pass_depth_light::light_index, static_cast<uint32_t>(slice.light->GetIndex()));
+                pass.Set(pass_depth_light::array_index, slice.array_index);
 
                 bool state_dirty = true;
                 for (const ShadowGroup& group : groups)
@@ -1355,10 +1340,6 @@ namespace spartan
                         state_dirty = false;
                     }
 
-                    pass.DrawIndex(numeric_limits<uint32_t>::max());
-                    pass.Transparent(false);
-                    pass.Set(pass_depth_light::light_index, static_cast<uint32_t>(slice.light->GetIndex()));
-                    pass.Set(pass_depth_light::array_index, slice.array_index);
                     pass.CullMode(group.cull_mode);
                     pass.VertexBuffer(group.vertex_buffer);
                     pass.IndexBuffer(group.index_buffer);
@@ -1774,6 +1755,7 @@ namespace spartan
                 pass.Name(pass_name);
                 pass.Shaders(primary_shader, pixel_shader);
                 pass.Rasterizer(raster_mode);
+                pass.CullMode(RHI_CullMode::None);
                 pass.Topology(topology);
                 pass.Blend(RHI_BlendMode::Off);
                 pass.Depth(RHI_DepthMode::ReadWrite);
@@ -1792,9 +1774,9 @@ namespace spartan
             {
                 RenderPass pass(vis_path ? "visibility_opaque" : "depth_prepass_opaque");
                 RHI_Shader* opaque_primary = vis_path
-                    ? GetShader(late ? Renderer_Shader::meshlet_mesh_visibility_late_m : Renderer_Shader::meshlet_mesh_visibility_m)
+                    ? GetShader(Renderer_Shader::meshlet_mesh_visibility_m)
                     : (mesh_path
-                        ? GetShader(late ? Renderer_Shader::meshlet_mesh_depth_late_m : Renderer_Shader::meshlet_mesh_depth_m)
+                        ? GetShader(Renderer_Shader::meshlet_mesh_depth_m)
                         : GetShader(Renderer_Shader::depth_prepass_indirect_v));
                 RHI_Shader* opaque_pixel = vis_path ? GetShader(Renderer_Shader::visibility_opaque_p) : nullptr;
                 configure_pass(
@@ -1808,7 +1790,6 @@ namespace spartan
 
                 if (m_indirect_draw_count > 0)
                 {
-                    pass.CullMode(RHI_CullMode::None);
                     if (mesh_path)
                     {
                         bind_mesh_shader_geometry(pass);
@@ -1830,9 +1811,9 @@ namespace spartan
             {
                 RenderPass pass(vis_path ? "visibility_alpha" : "depth_prepass_alpha");
                 RHI_Shader* alpha_primary = vis_path
-                    ? GetShader(late ? Renderer_Shader::meshlet_mesh_visibility_alpha_late_m : Renderer_Shader::meshlet_mesh_visibility_alpha_m)
+                    ? GetShader(Renderer_Shader::meshlet_mesh_visibility_alpha_m)
                     : (mesh_path
-                        ? GetShader(late ? Renderer_Shader::meshlet_mesh_depth_alpha_late_m : Renderer_Shader::meshlet_mesh_depth_alpha_m)
+                        ? GetShader(Renderer_Shader::meshlet_mesh_depth_alpha_m)
                         : GetShader(Renderer_Shader::depth_prepass_indirect_v));
                 RHI_Shader* alpha_pixel = vis_path
                     ? GetShader(Renderer_Shader::visibility_alpha_p)
@@ -1847,7 +1828,6 @@ namespace spartan
                     rhi_color_load,
                     rhi_depth_load
                 );
-                pass.CullMode(RHI_CullMode::None);
                 if (mesh_path)
                 {
                     bind_mesh_shader_geometry(pass);
@@ -1869,8 +1849,8 @@ namespace spartan
             {
                 RenderPass pass(vis_path ? "visibility_impostor" : "depth_prepass_impostor");
                 RHI_Shader* impostor_mesh = GetShader(vis_path
-                    ? (late ? Renderer_Shader::impostor_mesh_visibility_late_m : Renderer_Shader::impostor_mesh_visibility_m)
-                    : (late ? Renderer_Shader::impostor_mesh_depth_late_m : Renderer_Shader::impostor_mesh_depth_m));
+                    ? Renderer_Shader::impostor_mesh_visibility_m
+                    : Renderer_Shader::impostor_mesh_depth_m);
                 RHI_Shader* impostor_pixel = vis_path
                     ? GetShader(Renderer_Shader::visibility_alpha_p)
                     : GetShader(Renderer_Shader::depth_prepass_mesh_alpha_p);
@@ -1882,7 +1862,6 @@ namespace spartan
                     rhi_color_load,
                     rhi_depth_load
                 );
-                pass.CullMode(RHI_CullMode::None);
                 bind_mesh_shader_geometry(pass);
                 pass.Bind(98u, GetBuffer(Renderer_Buffer::ImpostorInstances));
                 set_mesh_draw_constants(pass);
@@ -1923,7 +1902,7 @@ namespace spartan
                 if (!pipeline_set)
                 {
                     outer_pass.Name(vis_path ? "visibility_tessellated" : "depth_prepass_tessellated");
-                    outer_pass.Shaders(Renderer_Shader::depth_prepass_v, Renderer_Shader::tessellation_h, Renderer_Shader::tessellation_d);
+                    outer_pass.Shaders(Renderer_Shader::gbuffer_v, Renderer_Shader::tessellation_h, Renderer_Shader::tessellation_d);
                     outer_pass.Rasterizer(raster_mode);
                     outer_pass.Blend(RHI_BlendMode::Off);
                     outer_pass.Depth(RHI_DepthMode::ReadWrite);
@@ -1937,7 +1916,6 @@ namespace spartan
                 outer_pass.DrawIndex(draw_call.draw_data_index);
                 outer_pass.Transparent(false);
                 outer_pass.MaterialIndex(material->GetIndex());
-                outer_pass.Set(pass_depth_prepass::has_albedo, material->HasTextureOfType(MaterialTextureType::Color));
 
                 RHI_CullMode cull_mode = is_wireframe ? RHI_CullMode::None : static_cast<RHI_CullMode>(material->GetProperty(MaterialProperty::CullMode));
                 outer_pass.CullMode(cull_mode);
@@ -2229,14 +2207,8 @@ namespace spartan
                                                ? GetRenderTarget(Renderer_RenderTarget::shading_rate)
                                                : nullptr;
 
-        // both halves of this pass own their depth
-        //
-        // the tessellated half cannot use equal-z. the indirect path can, because there the prepass and the
-        // g buffer rasterize the same vertices through the same transform. here the vertices are generated,
-        // the patch is subdivided and displaced by a chain that reads the layer rules and a height map, and
-        // it is driven by two separately compiled vertex shaders, depth_prepass_v in the prepass and
-        // gbuffer_v here. those agree only to the last bit, and equal-z rejects anything inexact, so a
-        // disagreement costs the whole patch its shading
+        // Tessellation shares its vertex shader with the prepass. Keep read/write depth
+        // for displaced patches and transparent surfaces that have no prepass coverage.
         pass.Name(is_transparent_pass ? "g_buffer_transparent" : "g_buffer_tessellated");
         pass.Blend(RHI_BlendMode::Off);
         pass.Rasterizer(raster_mode);

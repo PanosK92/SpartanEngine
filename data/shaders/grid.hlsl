@@ -6,7 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES =========
-#include "common.hlsl"
+#include "common_vertex_processing.hlsl"
 //====================
 
 // based on the grid shader found in: https://github.com/deg3x/GraphicsPlayground

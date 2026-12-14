@@ -8,31 +8,10 @@ Commercial use requires written permission and negotiated payment terms.
 // gpu bc7 texture compression for opaque color maps, mode 6 only
 // mode 6 stores one rgba line per 4x4 block with 7 bit endpoints plus a p-bit and 4 bit indices,
 // so dark near-neutral colors keep their hue where bc1's 565 endpoints split them into tinted blocks
-// each 64-thread group compresses 4 bc blocks, input is a flat buffer of packed rgba8 pixels (all mips concatenated)
 
-#include "common_resources_buffers.hlsl"
-#include "common_resources_gpu_driven.hlsl"
-
-uint get_num_block_x()      { return pass_uint(pass_texture_compress::block_count_x); }
-uint get_num_total_blocks() { return pass_uint(pass_texture_compress::block_count); }
-uint get_input_mip_offset() { return pass_uint(pass_texture_compress::input_offset); }
-uint get_output_offset()    { return pass_uint(pass_texture_compress::output_offset); }
-uint get_mip_width()        { return pass_uint(pass_texture_compress::mip_width); }
-uint get_mip_height()       { return pass_uint(pass_texture_compress::mip_height); }
-uint get_groups_per_row()   { return pass_uint(pass_texture_compress::groups_per_row); }
+#include "texture_compress_common.hlsl"
 
 static const uint bc7_weights[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
-
-#define MAX_USED_THREAD   16
-#define BLOCK_IN_GROUP    4
-#define THREAD_GROUP_SIZE 64
-
-groupshared float3 shared_pixels[THREAD_GROUP_SIZE];
-
-float3 unpack_rgb8(uint packed)
-{
-    return float3(float(packed & 0xFFu), float((packed >> 8) & 0xFFu), float((packed >> 16) & 0xFFu));
-}
 
 uint3 quantize_endpoint(float3 value, uint p_bit)
 {
@@ -249,44 +228,13 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
     return uint4(words[0], words[1], words[2], words[3]);
 }
 
-[numthreads(THREAD_GROUP_SIZE, 1, 1)]
-void main_cs(uint GI : SV_GroupIndex, uint3 groupID : SV_GroupID)
+void compress_bc_block(BcBlock block)
 {
-    uint num_block_x      = get_num_block_x();
-    uint num_total_blocks = get_num_total_blocks();
-    uint input_mip_offset = get_input_mip_offset();
-    uint mip_width        = get_mip_width();
-    uint mip_height       = get_mip_height();
-
-    uint block_in_group = GI / MAX_USED_THREAD;
-    uint linear_group   = groupID.y * get_groups_per_row() + groupID.x;
-    uint block_id       = linear_group * BLOCK_IN_GROUP + block_in_group;
-    uint pixel_base     = block_in_group * MAX_USED_THREAD;
-    uint pixel_in_block = GI - pixel_base;
-
-    // every thread must reach the barrier, so work is guarded instead of returning early
-    bool valid_block = (block_id < num_total_blocks);
-
-    uint block_y = block_id / num_block_x;
-    uint block_x = block_id - block_y * num_block_x;
-
-    if (valid_block)
+    float3 pixels[bc_pixels_per_block];
+    for (uint i = 0; i < bc_pixels_per_block; ++i)
     {
-        uint px = min(block_x * 4 + pixel_in_block % 4, mip_width - 1);
-        uint py = min(block_y * 4 + pixel_in_block / 4, mip_height - 1);
-        shared_pixels[GI] = unpack_rgb8(tex_compress_in[input_mip_offset + py * mip_width + px]);
+        pixels[i] = load_bc_rgba8(block, i).rgb;
     }
 
-    GroupMemoryBarrierWithGroupSync();
-
-    if (valid_block && pixel_in_block == 0)
-    {
-        float3 pixels[16];
-        for (uint i = 0; i < 16; i++)
-        {
-            pixels[i] = shared_pixels[pixel_base + i];
-        }
-
-        tex_compress_out[get_output_offset() + block_id] = compress_block_bc7_mode6(pixels);
-    }
+    tex_compress_out[block.output_index] = compress_block_bc7_mode6(pixels);
 }

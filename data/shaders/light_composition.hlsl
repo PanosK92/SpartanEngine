@@ -64,7 +64,7 @@ float3 compose_traced_ocean(Surface surface, float3 radiance)
     float bed_depth = tex4.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r;
     float end_distance = bed_depth > 0.0f ? length(get_position(bed_depth, uv) - get_camera_position()) : fog_far;
     float incidence = saturate(abs(dot(surface.normal, surface.camera_to_pixel)));
-    float transmission = (1.0f - surface.F0.x) * (1.0f - pow(1.0f - incidence, 5.0f));
+    float transmission = (1.0f - surface.F0.x) * (1.0f - pow5(1.0f - incidence));
     if (get_camera_position().y >= buffer_frame.ocean_sea_level)
         radiance += transmission * fog_transmit_water_segment(0.0f, uv, surface.camera_to_pixel_length, end_distance);
 

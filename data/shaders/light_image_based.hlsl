@@ -28,7 +28,7 @@ float3 gtao_multi_bounce(float visibility, float3 albedo)
 float3 fresnel_schlick_roughness(float cos_theta, float3 F0, float roughness)
 {
     // roughness modified fresnel
-    return F0 + (max(1.0f - roughness.xxx, F0) - F0) * pow(saturate(1.0f - cos_theta), 5.0f);
+    return F0 + (max(1.0f - roughness.xxx, F0) - F0) * pow5(saturate(1.0f - cos_theta));
 }
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]

@@ -42,6 +42,7 @@ namespace spartan
 
         const road_traffic::Network& GetRoadNetwork() const { return m_road_network; }
         uint64_t GetRoadNetworkRevision() const { return m_road_network_revision; }
+        const road_traffic::Path* GetRoadPath(const Car* car, float& progress) const;
 
     private:
         enum class RecoveryState
@@ -142,6 +143,8 @@ namespace spartan
             road_traffic::Path road_path;
             float road_elapsed = 0.0f;
             float road_progress = 0.0f;
+            float road_offset = 0.0f;
+            float approach_width = 0.0f;
             uint32_t route_random = 1;
             std::unordered_map<uint64_t, uint16_t> visits;
         };
@@ -157,7 +160,13 @@ namespace spartan
         void BuildRoadNetwork();
         void UpdatePopulation(float delta_time);
         bool FindRoadSpawn(uint32_t index, Driver& driver, math::Vector3& position, math::Quaternion& rotation);
-        void UpdateRoadDriver(Driver& driver, float delta_time, bool has_player, const math::Vector3& player_position, const math::Vector3& player_velocity);
+        struct RoadUser
+        {
+            math::Vector3 position;
+            math::Vector3 velocity;
+            math::Vector3 half_axis;
+        };
+        void UpdateRoadDriver(Driver& driver, float delta_time, const std::vector<RoadUser>& road_users);
         void SpawnNext();
         bool SpawnCar(uint32_t index);
         void InitializeLimits(Driver& driver);
@@ -179,6 +188,7 @@ namespace spartan
 
         std::vector<Driver> m_drivers;
         road_traffic::Network m_road_network;
+        std::vector<std::vector<size_t>> m_junction_exits;
         uint64_t m_road_network_revision = 0;
         road_traffic::LocalPopulation m_population;
         float m_population_timer = 0.0f;

@@ -7,15 +7,13 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES =========
 #define CACHE_MESH_TREE_WIND
-#include "common.hlsl"
+#include "common_meshlet.hlsl"
 #undef MESH_SHADER_NUMTHREADS
 #define MESH_SHADER_NUMTHREADS 64
 //====================
 
 // gbuffer mesh path, one workgroup per survivor, the indirect group count bounds the dispatch
 
-// the opaque and alpha halves are separate shader variants, so the half is a compile time constant
-// it used to come from a push constant, which never landed in the mesh stage and filtered out every survivor
 #ifdef GBUFFER_ALPHA
 static const bool want_alpha = true;
 #else
@@ -48,7 +46,6 @@ groupshared uint            gs_first_vertex;
 groupshared uint            gs_first_micro;
 groupshared bool            gs_skip_backface;
 groupshared bool            gs_emit;
-groupshared float3          gs_world[MESHLET_MAX_VERTICES];
 
 [outputtopology("triangle")]
 [numthreads(MESH_SHADER_NUMTHREADS, 1, 1)]
@@ -65,13 +62,11 @@ void main_ms(
 )
 {
     const uint tid = thread_id.x;
-    // Each material category dispatches only its compacted half of the list.
-    uint meshlet_capacity, meshlet_stride;
-    meshlet_instances.GetDimensions(meshlet_capacity, meshlet_stride);
-    // the grid rounds up to whole rows, groups past the meshlet count emit nothing
+    // The final grid row may contain padding groups.
+    const uint category   = want_alpha ? 1u : 0u;
     const uint mesh_group = group_id.x + group_id.y * MESH_GRID_WIDTH;
-    const uint mesh_count = cull_phase[CULL_PHASE_MESHLET_COUNT + (want_alpha ? 1u : 0u)];
-    const uint mi_idx     = mesh_group + (want_alpha ? meshlet_capacity / 2u : 0u);
+    const uint mesh_count = cull_phase[CULL_PHASE_MESHLET_COUNT + category];
+    const uint mi_idx     = meshlet_list_base(want_alpha) + mesh_group;
 
     if (tid == 0)
     {
@@ -97,7 +92,7 @@ void main_ms(
                 gs_triangle_count = min(meshlet_decode_triangle_count(gs_mb), MESHLET_MAX_TRIANGLES);
                 gs_first_vertex   = gs_draw.meshlet_vertex_base + meshlet_decode_first_vertex(gs_mb);
                 gs_first_micro    = gs_draw.meshlet_micro_base + gs_mb.first_micro;
-                gs_skip_backface  = ((gs_draw.flags & 1u) | (gs_draw.flags & 8u)) != 0u;
+                gs_skip_backface  = meshlet_skip_backface(gs_draw);
                 cache_mesh_instance(gs_draw, gs_mi.instance_index, meshlet_instance_wind_slot(gs_mi, gs_draw.instance_offset));
             }
         }
@@ -123,17 +118,8 @@ void main_ms(
             continue;
         }
 
-        uint local_vertex_id  = meshlet_vertices[gs_first_vertex + v_index];
-        uint global_vertex_id = local_vertex_id + gs_draw.geometry_vertex_offset;
-        Vertex_PosUvNorTan input = pull_vertex_cached(global_vertex_id);
-
-        float3 position_world             = 0.0f;
-        float3 position_world_previous    = 0.0f;
-        float3 position_relative          = 0.0f;
-        float3 position_relative_previous = 0.0f;
-        gbuffer_vertex vertex             = transform_to_world_space(input, gs_mi.instance_index, gs_draw.transform, position_world, position_world_previous, position_relative, position_relative_previous);
-        vertex.material_index             = gs_draw.material_index;
-        gbuffer_vertex clipped            = transform_to_clip_space(vertex, position_relative, position_relative_previous, 0);
+        float3 position_world;
+        gbuffer_vertex clipped = meshlet_vertex(gs_mi.instance_index, gs_first_vertex, v_index, position_world);
 #ifdef MESHLET_VISUALIZE
         MeshletDebugVertex debug_vertex;
         debug_vertex.position = clipped.position;
@@ -162,30 +148,13 @@ void main_ms(
             continue;
         }
 
-        uint corner = gs_first_micro + t_index * 3u;
-        uint i0     = meshlet_micro_index_load(corner + 0u);
-        uint i1     = meshlet_micro_index_load(corner + 1u);
-        uint i2     = meshlet_micro_index_load(corner + 2u);
-
-        bool cull = false;
-
-        if (!gs_skip_backface)
-        {
-            // match indirect_cull_triangle: lh + cw, keep when face points toward camera
-            float3 p0w = gs_world[i0];
-            float3 p1w = gs_world[i1];
-            float3 p2w = gs_world[i2];
-            float3 face_normal = cross(p1w - p0w, p2w - p0w);
-            float3 view_dir    = p0w - buffer_frame.camera_position;
-            cull = dot(face_normal, view_dir) > 0.0f;
-        }
-
+        uint3 indices = meshlet_triangle(gs_first_micro, t_index);
         MeshPrimitive prim;
-        prim.cull_primitive     = cull;
+        prim.cull_primitive = meshlet_cull_triangle(indices, gs_skip_backface);
 #ifdef MESHLET_VISUALIZE
         prim.primitive_id = t_index;
 #endif
         out_primitives[t_index] = prim;
-        out_indices[t_index]    = uint3(i0, i1, i2);
+        out_indices[t_index]    = indices;
     }
 }

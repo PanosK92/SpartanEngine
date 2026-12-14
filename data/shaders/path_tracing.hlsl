@@ -13,46 +13,27 @@ Commercial use requires written permission and negotiated payment terms.
 #include "restir_reservoir.hlsl"
 #include "rt_visibility.hlsl"
 
-#if defined(PATH_TRACING_GUIDES) || defined(PATH_TRACING_DIFFUSE)
-#define PT_SPLIT_DIFFUSE
-#include "nrd/NRD.hlsli"
-#include "restir_material_factors.hlsl"
-[[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_diffuse_history  : register(u68);
 #ifdef PATH_TRACING_GUIDES
+#include "nrd/NRD.hlsli"
+[[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_diffuse_history  : register(u68);
 [[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_specular_history : register(u71);
 [[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_diffuse_factor   : register(u72);
 [[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_specular_factor  : register(u73);
 [[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_emission_history : register(u74);
-#endif
 
-void pt_nrd_material_factors(RaySurface hit, MaterialParameters mat, float3 view_dir, out float3 diffuse_factor, out float3 specular_factor, out float nrd_roughness)
+void pt_nrd_material_factors(RaySurface hit, MaterialParameters mat, float3 view_dir,
+    out float3 diffuse_factor, out float3 specular_factor, out float nrd_roughness)
 {
-    float clamped_roughness = max(hit.roughness, 0.04f);
-    float alpha             = ggx_alpha_from_roughness(clamped_roughness);
-    nrd_roughness           = sqrt(alpha);
-    float no_v              = saturate(dot(hit.normal, view_dir));
+    restir_nrd_opaque_factors(mat, hit.albedo, hit.metallic, hit.roughness, saturate(dot(hit.normal, view_dir)),
+        false, diffuse_factor, specular_factor, nrd_roughness);
+}
 
-    diffuse_factor       = hit.albedo * (1.0f - hit.metallic);
-    float3 base_specular = restir_integrated_specular(lerp(0.04f, hit.albedo, hit.metallic), alpha, no_v);
-    float clearcoat      = saturate(mat.clearcoat);
-    if (clearcoat > 0.0f)
-    {
-        float coat_alpha     = max(mat.clearcoat_roughness, 0.004f);
-        float3 coat_specular = restir_integrated_specular(0.04f, coat_alpha, no_v) * clearcoat;
-        float coat_f         = saturate(coat_specular.x);
-        diffuse_factor      *= (1.0f - coat_f);
-        float3 total_spec    = base_specular * (1.0f - coat_f) + coat_specular;
-        float max_spec       = max(total_spec.r, max(total_spec.g, total_spec.b));
-        total_spec           = max(total_spec, max_spec * (0.5f * clearcoat));
-        float coat_weight    = get_rt_reflection_coat(clearcoat, hit.metallic);
-        float coat_nrd_r     = min(sqrt(coat_alpha), sqrt(ggx_alpha_from_roughness(mat.clearcoat_roughness)));
-        nrd_roughness        = lerp(nrd_roughness, coat_nrd_r, coat_weight);
-        specular_factor      = max(0.01f, total_spec);
-    }
-    else
-    {
-        specular_factor = max(0.01f, base_specular);
-    }
+float pt_nrd_hit_distance(float3 direct, float3 indirect, float direct_dist, float bounce_dist)
+{
+    float direct_lum   = luminance(direct);
+    float indirect_lum = luminance(indirect);
+    float total_lum    = direct_lum + indirect_lum;
+    return total_lum > 1e-6f ? (direct_lum * direct_dist + indirect_lum * bounce_dist) / total_lum : bounce_dist;
 }
 #endif
 
@@ -87,11 +68,6 @@ RaySurface pt_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF)
 bool pt_is_blended(MaterialParameters mat)
 {
     return mat.alpha_blend > 0.5f && !mat.is_alpha_tested();
-}
-
-bool pt_is_dielectric(MaterialParameters mat)
-{
-    return mat.color.a < 1.0f && mat.alpha_blend <= 0.5f && !mat.is_alpha_tested();
 }
 
 // the engine authors beer lambert density in units of 1/50 metre, a thin shell tints once over its thickness
@@ -161,7 +137,7 @@ float3 pt_visibility(float3 origin, float3 direction, float distance)
         {
             transmittance *= 1.0f - surface.alpha;
         }
-        else if (pt_is_dielectric(mat) && mat.is_thin_walled())
+        else if (restir_is_dielectric(mat) && mat.is_thin_walled())
         {
             float reflectance = pt_sheet_reflectance(saturate(dot(-direction, surface.normal)), max(mat.ior, 1.0f));
             transmittance *= (1.0f - reflectance) * pt_transmittance(surface.albedo, mat.absorption, mat.thickness);
@@ -303,7 +279,7 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
     {
         direct_dist = is_directional ? 100.0f : light_dist;
     }
-#ifdef PT_SPLIT_DIFFUSE
+#ifdef PATH_TRACING_GUIDES
     if (split_diffuse)
         diffuse_light += restir_surface_evaluate(bsdf, view_dir, light_dir, pdf, 1.0f, false, 1.0f, 1.0f, 1u) * visibility * incoming;
 #endif
@@ -357,7 +333,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         if (guide.hit)
         {
             MaterialParameters guide_mat = material_parameters[guide.material_index];
-            if (!pt_is_dielectric(guide_mat))
+            if (!restir_is_dielectric(guide_mat))
             {
                 valid_guide  = true;
                 guide_normal = guide.normal;
@@ -407,7 +383,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
             break;
         }
         MaterialParameters mat = material_parameters[surface.material_index];
-        bool is_dielectric = pt_is_dielectric(mat);
+        bool is_dielectric = restir_is_dielectric(mat);
 
         throughput *= pt_medium_transmittance(medium, surface.hit_distance, dot(surface.geometric_normal, ray.Direction));
         if (pt_is_blended(mat) && random_float(seed) >= surface.alpha)
@@ -451,7 +427,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         {
             float3 direct_total = pt_direct(surface, bsdf, -ray.Direction, seed, false, 1.0f, medium, bounce == 0, diffuse_light, direct_dist);
             radiance += throughput * direct_total;
-#ifdef PT_SPLIT_DIFFUSE
+#ifdef PATH_TRACING_GUIDES
             if (bounce == 0)
             {
                 primary_opaque   = true;
@@ -470,7 +446,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
             if (!(pdf > 0.0f)) break;
             float eval_pdf;
             float3 total = restir_surface_evaluate(bsdf, -ray.Direction, direction, eval_pdf, 1.0f);
-#ifdef PT_SPLIT_DIFFUSE
+#ifdef PATH_TRACING_GUIDES
             if (bounce == 0)
             {
                 float3 diffuse = restir_surface_evaluate(bsdf, -ray.Direction, direction, eval_pdf, 1.0f, false, 1.0f, 1.0f, 1u);
@@ -479,7 +455,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 #endif
             throughput *= total / pdf;
         }
-        if (any(isnan(throughput)) || any(isinf(throughput))) break;
+        if (!all(isfinite(throughput))) break;
         if (bounce >= 3)
         {
             float survival = clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05f, 0.95f);
@@ -493,15 +469,15 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         ray.Direction = direction;
         ++bounce;
     }
-    if (any(isnan(radiance)) || any(isinf(radiance))) radiance = 0.0f;
-#ifdef PT_SPLIT_DIFFUSE
+    if (!all(isfinite(radiance))) radiance = 0.0f;
+#ifdef PATH_TRACING_GUIDES
     uint denoiser_samples = pass_uint(pass_path_tracing::denoiser_samples);
     float3 diff_irrad     = 0.0f;
     float3 spec_irrad     = 0.0f;
     float  diff_hit_dist  = 10.0f;
     float  spec_hit_dist  = 10.0f;
     float3 emit_sample    = primary_is_dielectric ? radiance : primary_emission;
-    if (any(isnan(emit_sample)) || any(isinf(emit_sample))) emit_sample = 0.0f;
+    if (!all(isfinite(emit_sample))) emit_sample = 0.0f;
 
     if (primary_opaque)
     {
@@ -520,20 +496,12 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 
         float bounce_dist = has_bounce1 ? clamp(bounce1_dist, 0.01f, 100.0f) : 10.0f;
         float direct_d    = direct_hit_dist > 0.0f ? clamp(direct_hit_dist, 0.01f, 100.0f) : bounce_dist;
-        float d_dir_lum   = luminance(primary_diffuse);
-        float d_ind_lum   = luminance(diff_indirect);
-        diff_hit_dist     = (d_dir_lum + d_ind_lum) > 1e-6f
-            ? (d_dir_lum * direct_d + d_ind_lum * bounce_dist) / (d_dir_lum + d_ind_lum)
-            : bounce_dist;
-        float s_dir_lum   = luminance(primary_specular);
-        float s_ind_lum   = luminance(spec_indirect);
-        spec_hit_dist     = (s_dir_lum + s_ind_lum) > 1e-6f
-            ? (s_dir_lum * direct_d + s_ind_lum * bounce_dist) / (s_dir_lum + s_ind_lum)
-            : bounce_dist;
+        diff_hit_dist     = pt_nrd_hit_distance(primary_diffuse, diff_indirect, direct_d, bounce_dist);
+        spec_hit_dist     = pt_nrd_hit_distance(primary_specular, spec_indirect, direct_d, bounce_dist);
     }
 
-    if (any(isnan(diff_irrad)) || any(isinf(diff_irrad))) diff_irrad = 0.0f;
-    if (any(isnan(spec_irrad)) || any(isinf(spec_irrad))) spec_irrad = 0.0f;
+    if (!all(isfinite(diff_irrad))) diff_irrad = 0.0f;
+    if (!all(isfinite(spec_irrad))) spec_irrad = 0.0f;
 
     float4 diff_accum = float4(diff_irrad, diff_hit_dist);
     float4 spec_accum = float4(spec_irrad, spec_hit_dist);
@@ -542,18 +510,14 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     {
         float weight = rcp(float(denoiser_samples) + 1.0f);
         diff_accum   = lerp(pt_diffuse_history[pixel], diff_accum, weight);
-#ifdef PATH_TRACING_GUIDES
         spec_accum   = lerp(pt_specular_history[pixel], spec_accum, weight);
         emit_accum   = lerp(pt_emission_history[pixel].rgb, emit_accum, weight);
-#endif
     }
-    pt_diffuse_history[pixel] = diff_accum;
-#ifdef PATH_TRACING_GUIDES
+    pt_diffuse_history[pixel]  = diff_accum;
     pt_specular_history[pixel] = spec_accum;
     pt_emission_history[pixel] = float4(emit_accum, 1.0f);
     tex_uav4[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(diff_accum.rgb, diff_accum.a, true);
     tex_uav5[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(spec_accum.rgb, spec_accum.a, true);
-#endif
 #endif
     if (samples == 0 && phase == 0)
     {

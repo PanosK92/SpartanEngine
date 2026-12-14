@@ -856,7 +856,7 @@ namespace spartan
         hit_group.ClosestHitShaderImport = L"ClosestHit";
         hit_group.IntersectionShaderImport = nullptr;
 
-        // Reflection/GI HitPayload is 16 bytes; shadows use 8. Triangle attributes remain 8 bytes.
+        // The shared HitPayload is 16 bytes. Triangle attributes are two floats.
         D3D12_RAYTRACING_SHADER_CONFIG shader_config = {};
         shader_config.MaxPayloadSizeInBytes   = 16;
         shader_config.MaxAttributeSizeInBytes = 8;

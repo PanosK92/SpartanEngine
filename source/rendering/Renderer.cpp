@@ -126,15 +126,13 @@ namespace spartan
             {
                 const char* name;
                 Renderer_Shader raygen;
-                Renderer_Shader miss;
-                Renderer_Shader hit;
             };
 
             constexpr RtRecipe rt_recipes[] =
             {
-                { "reflections_trace",  Renderer_Shader::reflections_ray_generation_r, Renderer_Shader::reflections_ray_miss_r, Renderer_Shader::reflections_ray_hit_r },
-                { "ray_traced_shadows", Renderer_Shader::shadows_ray_generation_r,     Renderer_Shader::shadows_ray_miss_r,     Renderer_Shader::shadows_ray_hit_r     },
-                { "restir_pt",          Renderer_Shader::restir_pt_ray_generation_r,   Renderer_Shader::restir_pt_ray_miss_r,   Renderer_Shader::restir_pt_ray_hit_r   },
+                { "reflections_trace",  Renderer_Shader::reflections_ray_generation_r },
+                { "ray_traced_shadows", Renderer_Shader::shadows_ray_generation_r     },
+                { "restir_pt",          Renderer_Shader::restir_pt_ray_generation_r   },
             };
 
             mutex recipe_mutex;
@@ -493,8 +491,8 @@ namespace spartan
                         }
 
                         RHI_Shader* raygen = shaders[static_cast<size_t>(rt.raygen)].get();
-                        RHI_Shader* miss   = shaders[static_cast<size_t>(rt.miss)].get();
-                        RHI_Shader* hit    = shaders[static_cast<size_t>(rt.hit)].get();
+                        RHI_Shader* miss   = shaders[static_cast<size_t>(Renderer_Shader::ray_miss_r)].get();
+                        RHI_Shader* hit    = shaders[static_cast<size_t>(Renderer_Shader::ray_hit_r)].get();
                         if (!raygen || !miss || !hit || !raygen->IsCompiled() || !miss->IsCompiled() || !hit->IsCompiled())
                         {
                             continue;
@@ -9440,62 +9438,45 @@ namespace spartan
     {
         SP_PROFILE_CPU();
 
-        // Reservoir readers and writers share a layout. Keep the complete live
-        // ReSTIR group until every requested replacement is ready. Failed
-        // members retain their old modules; successful replacements stay staged
-        // until the failed source is repaired and recompiled.
+        // ReSTIR readers and writers share a reservoir layout. When the common
+        // hit or miss program changes, all ray pipelines also share a payload.
+        // Keep the old modules live until every affected replacement is ready.
+        const auto& shaders = GetShaders();
         auto is_restir_shader = [](const auto& shader)
         {
             return shader->GetFilePath().find("restir_pt") != string::npos;
         };
-        bool restir_reload_pending = false;
-        bool restir_reload_waiting = false;
-        bool restir_reload_failed = false;
-        for (const auto& shader : GetShaders())
+        auto needs_reload = [&](Renderer_Shader id)
         {
-            if (!shader || !is_restir_shader(shader))
-                continue;
-            if (shader->IsReloading())
-            {
-                restir_reload_pending = true;
-                if (!shader->IsReloadReady())
-                    restir_reload_waiting = true;
-                else if (shader->ReloadReadyFailed())
-                {
-                    shader->ApplyReload(); // Report failure without replacing its live module.
-                    restir_reload_failed = true;
-                }
-            }
-            else if (shader->ReloadFailed())
-                restir_reload_failed = true;
-        }
-        const bool apply_restir_reload = restir_reload_pending && !restir_reload_waiting && !restir_reload_failed;
+            const auto& shader = shaders[static_cast<size_t>(id)];
+            return shader && (shader->IsReloading() || shader->ReloadFailed());
+        };
+        const bool shared_stages_changed = needs_reload(Renderer_Shader::ray_miss_r) || needs_reload(Renderer_Shader::ray_hit_r);
+        auto reload_together = [&](const auto& shader)
+        {
+            const auto stage = shader->GetShaderStage();
+            const bool ray_stage = stage == RHI_Shader_Type::RayGeneration || stage == RHI_Shader_Type::RayMiss || stage == RHI_Shader_Type::RayHit;
+            return (shared_stages_changed && ray_stage) || is_restir_shader(shader);
+        };
 
-        // The stages of each RT library compile on independent workers. Avoid
-        // creating intermediate state objects from a mix of old and new stages.
-        const auto& shaders = GetShaders();
-        array<bool, static_cast<size_t>(Renderer_Shader::max)> defer_reload = {};
-        for (const auto& recipe : pso_prewarm::rt_recipes)
+        bool group_ready = true;
+        for (const auto& shader : shaders)
         {
-            const size_t slots[] = { static_cast<size_t>(recipe.raygen), static_cast<size_t>(recipe.miss), static_cast<size_t>(recipe.hit) };
-            for (size_t slot : slots)
-            {
-                const auto& stage = shaders[slot];
-                if (stage && stage->IsReloading() && !stage->IsReloadReady())
-                {
-                    for (size_t member : slots)
-                        defer_reload[member] = true;
-                    break;
-                }
-            }
+            if (!shader || !reload_together(shader))
+                continue;
+
+            if (shader->ReloadReadyFailed())
+                shader->ApplyReload(); // Report the error and keep the last good module.
+
+            if (shader->IsReloading() ? !shader->IsReloadReady() : shader->ReloadFailed())
+                group_ready = false;
         }
 
         // Hot reloaded shaders swap before this frame builds any pipelines.
         bool restir_changed = false;
-        for (size_t i = 0; i < shaders.size(); ++i)
+        for (const auto& shader : shaders)
         {
-            const auto& shader = shaders[i];
-            if (shader && !defer_reload[i] && shader->IsReloadReady() && (!is_restir_shader(shader) || apply_restir_reload))
+            if (shader && shader->IsReloadReady() && (group_ready || !reload_together(shader)))
             {
                 const uint64_t previous_hash = shader->GetHash();
                 shader->ApplyReload();

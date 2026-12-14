@@ -14,13 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 // blockers beyond this distance are treated as non occluding, prunes traversal through the far tlas
 static const float SHADOW_RAY_MAX_DISTANCE = 200.0f;
 
-struct [raypayload] ShadowPayload
-{
-    float hit_distance : read(caller) : write(caller, closesthit, miss);
-    float shadow_alpha : read(caller) : write(caller, closesthit, miss); // how much light is blocked (0 = transparent, 1 = opaque)
-};
-
-// inline query so alpha tested foliage resolves its cutouts, the hit group below stays for the pipeline
+// Inline queries resolve foliage cutouts here. The pipeline's shared hit group is unused.
 float2 trace_opaque_shadow(float3 origin, float3 direction, float t_max)
 {
     float hit_distance = rt_trace_foliage_shadow(origin, direction, t_max);
@@ -341,18 +335,4 @@ void ray_gen()
         float3 origin      = shadow_ray_origin(pos_relative, offset_normal, local_offset * normal_sign);
         trace_local_light_shadow(pixel, slot, light, origin, camera_distance, checkerboard);
     }
-}
-
-[shader("miss")]
-void miss(inout ShadowPayload payload : SV_RayPayload)
-{
-    payload.hit_distance = -1.0f;
-    payload.shadow_alpha = 0.0f;
-}
-
-[shader("closesthit")]
-void closest_hit(inout ShadowPayload payload : SV_RayPayload, in BuiltInTriangleIntersectionAttributes attribs : SV_IntersectionAttributes)
-{
-    payload.hit_distance = RayTCurrent();
-    payload.shadow_alpha = 1.0f;
 }

@@ -9,12 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 // the per blade state of a grass mesh shader draw list, one thread per blade and frame, see grass_blade_state.hlsl
 // draw_index is the draw list, the args build wrote its blade count and where its blades start in the state buffer
 
-//= INCLUDES ===================
-#define GRASS_BEND_PRECOMPUTED
-#include "g_buffer.hlsl"
-#include "grass_mesh_layout.hlsl"
 #include "grass_blade_state.hlsl"
-//==============================
 
 [numthreads(64, 1, 1)]
 void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
@@ -33,8 +28,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     uint          instance_id = task_index - frame_index * blade_count;
     float         time_offset = frame_index == 0u ? 0.0f : (buffer_frame.delta_time > 1e-6f ? -buffer_frame.delta_time : 0.0f);
     GrassInstance gi          = grass_instances[pass_uint(pass_grass_draw::lod_base) + instance_id];
-    float4x4      transform   = compose_instance_transform(gi.pos_x, gi.pos_y, gi.pos_z,
-        (gi.normal_yaw_scale >> 16) & 0xFFFFu, (gi.normal_yaw_scale >> 8) & 0xFFu, gi.normal_yaw_scale & 0xFFu);
+    float4x4      transform   = grass_instance_transform(gi);
 
     grass_blade_state_store(state_first + instance_id, frame_index, grass_blade_frame_compute(transform, time_offset, instance_id));
 }

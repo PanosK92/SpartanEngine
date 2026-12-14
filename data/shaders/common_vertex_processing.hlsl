@@ -5,15 +5,16 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-//= INCLUDES =========
+#ifndef SPARTAN_COMMON_VERTEX_PROCESSING
+#define SPARTAN_COMMON_VERTEX_PROCESSING
+
 #include "common.hlsl"
+#include "terrain_deformation.hlsl"
 #if defined(GRASS_INSTANCED)
 #include "grass_body.hlsl"
 #endif
-//====================
 
-// - the functions are shared between depth_prepass.hlsl, g_buffer.hlsl and depth_light.hlsl
-// - this is because the calculations have to be exactly the same and therefore produce identical values over time (motion vectors) and space (depth pre-pass vs g-buffer)
+// Depth, shadow and G-buffer passes share the transforms to keep depth and motion vectors consistent.
 
 // shared in-shader vertex container
 // holds the 24-byte cpu vertex plus per-instance fields populated from the geometry_instances buffer in gpu-driven paths
@@ -40,7 +41,9 @@ struct Vertex_PosUvNorTan_Cpu
     uint   tangent_packed : TANGENT;
 };
 
-// expands a cpu input to the in-shader vertex with zeroed instance fields, identity-instance is detected by compose_instance_transform
+static const float4x4 identity_transform = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+
+// Direct draws start with an identity instance transform.
 Vertex_PosUvNorTan to_full_vertex(Vertex_PosUvNorTan_Cpu cpu_input)
 {
     Vertex_PosUvNorTan v;
@@ -49,47 +52,35 @@ Vertex_PosUvNorTan to_full_vertex(Vertex_PosUvNorTan_Cpu cpu_input)
     v.uv_packed           = cpu_input.uv_packed;
     v.normal_packed       = cpu_input.normal_packed;
     v.tangent_packed      = cpu_input.tangent_packed;
-    v.instance_transform = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+    v.instance_transform = identity_transform;
     return v;
 }
 
-// CPU mesh instances retain independent scales and a high precision quaternion. The compact
-// procedural grass format remains separate. Rendering, depth and culling all use this decoder.
+// CPU meshes and procedural grass use different encodings for the same affine transform.
+float4x4 instance_matrix(float3 position, float4 q, float3 scale)
+{
+    float xx = q.x * q.x, xy = q.x * q.y, xz = q.x * q.z, xw = q.x * q.w;
+    float yy = q.y * q.y, yz = q.y * q.z, yw = q.y * q.w;
+    float zz = q.z * q.z, zw = q.z * q.w;
+    return float4x4(
+        float4(float3(1.0f - 2.0f * (yy + zz), 2.0f * (xy + zw), 2.0f * (xz - yw)) * scale.x, 0),
+        float4(float3(2.0f * (xy - zw), 1.0f - 2.0f * (xx + zz), 2.0f * (yz + xw)) * scale.y, 0),
+        float4(float3(2.0f * (xz + yw), 2.0f * (yz - xw), 1.0f - 2.0f * (xx + yy)) * scale.z, 0),
+        float4(position, 1));
+}
+
+// Mesh instances store a signed 16-bit quaternion and three independent scales.
 float4x4 compose_packed_instance(PackedInstance instance)
 {
     float4 q = normalize(float4(
         (int(instance.rotation_xy << 16) >> 16), (int(instance.rotation_xy) >> 16),
         (int(instance.rotation_zw << 16) >> 16), (int(instance.rotation_zw) >> 16)) / 32767.0f);
-    float xx = q.x * q.x, xy = q.x * q.y, xz = q.x * q.z, xw = q.x * q.w;
-    float yy = q.y * q.y, yz = q.y * q.z, yw = q.y * q.w;
-    float zz = q.z * q.z, zw = q.z * q.w;
-    return float4x4(
-        float4(float3(1.0f - 2.0f * (yy + zz), 2.0f * (xy + zw), 2.0f * (xz - yw)) * instance.scale_x, 0),
-        float4(float3(2.0f * (xy - zw), 1.0f - 2.0f * (xx + zz), 2.0f * (yz + xw)) * instance.scale_y, 0),
-        float4(float3(2.0f * (xz + yw), 2.0f * (yz - xw), 1.0f - 2.0f * (xx + yy)) * instance.scale_z, 0),
-        float4(instance.pos_x, instance.pos_y, instance.pos_z, 1));
+    float3 position = float3(instance.pos_x, instance.pos_y, instance.pos_z);
+    float3 scale    = float3(instance.scale_x, instance.scale_y, instance.scale_z);
+    return instance_matrix(position, q, scale);
 }
 
-Vertex_PosUvNorTan pull_vertex(uint vertex_id, uint instance_id, uint instance_offset)
-{
-    PulledVertex pulled = load_pulled_vertex(vertex_id);
-
-    // slot 0 of the global instance pool is seeded with an identity instance, non-instanced renderables pass instance_offset=0 and read it
-    PackedInstance pi = geometry_instances[instance_offset + instance_id];
-
-    Vertex_PosUvNorTan v;
-    v.position            = pulled.position;
-    v.vertex_id           = vertex_id;
-    v.uv_packed           = pulled.uv;
-    v.normal_packed       = pulled.normal;
-    v.tangent_packed      = pulled.tangent;
-    v.instance_transform = compose_packed_instance(pi);
-
-    return v;
-}
-
-// Variant for mesh shaders that already cached mesh_transform in groupshared via cache_mesh_instance()
-// so each vertex skips the redundant per-vertex PackedInstance load and quaternion matrix unpack.
+// Mesh shaders cache the instance transform once per meshlet.
 Vertex_PosUvNorTan pull_vertex_cached(uint vertex_id)
 {
     PulledVertex pulled = load_pulled_vertex(vertex_id);
@@ -100,8 +91,16 @@ Vertex_PosUvNorTan pull_vertex_cached(uint vertex_id)
     v.uv_packed          = pulled.uv;
     v.normal_packed      = pulled.normal;
     v.tangent_packed     = pulled.tangent;
-    v.instance_transform = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+    v.instance_transform = identity_transform;
 
+    return v;
+}
+
+Vertex_PosUvNorTan pull_vertex(uint vertex_id, uint instance_id, uint instance_offset)
+{
+    // Non-instanced draws address the identity instance at slot zero.
+    Vertex_PosUvNorTan v = pull_vertex_cached(vertex_id);
+    v.instance_transform = compose_packed_instance(geometry_instances[instance_offset + instance_id]);
     return v;
 }
 
@@ -257,82 +256,11 @@ struct depth_mesh_vertex
     nointerpolation uint view_id        : TEXCOORD4;
 };
 
-float4x4 compose_instance_transform(float instance_position_x, float instance_position_y, float instance_position_z, uint instance_normal_oct, uint instance_yaw, uint instance_scale)
-{
-    // compose position
-    float3 instance_position = float3(instance_position_x, instance_position_y, instance_position_z);
-    
-    // check for identity
-    float pos_sq = dot(instance_position, instance_position);
-    if (pos_sq < 1e-10 && instance_normal_oct == 0 && instance_yaw == 0 && instance_scale == 0)
-        return float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
-    
-    // compose octahedral normal
-    static const float rcp_255 = 1.0 / 255.0;
-    float x            = (float(instance_normal_oct >> 8) * rcp_255) * 2.0 - 1.0;
-    float y            = (float(instance_normal_oct & 0xFF) * rcp_255) * 2.0 - 1.0;
-    float3 n           = float3(x, y, 1.0 - abs(x) - abs(y));
-    float mask         = step(0.0, n.z);
-    float2 adjusted_xy = (float2(1.0, 1.0) - abs(n.yx)) * sign(n.xy);
-    n.xy               = mask * n.xy + (1.0 - mask) * adjusted_xy;
-    float3 normal      = normalize(n);
-    
-    // compose yaw and scale
-    static const float pi_2 = 6.28318530718;
-    static const float scale_min_log2 = -6.643856; // log2(0.01)
-    static const float scale_max_log2 = 6.643856;  // log2(100)
-    float yaw   = float(instance_yaw) * rcp_255 * pi_2;
-    float scale = exp2(lerp(scale_min_log2, scale_max_log2, float(instance_scale) * rcp_255));
-    
-    // compose quaternion
-    static const float3 up = float3(0, 1, 0);
-    float up_dot_normal = dot(up, normal);
-    float4 quat;
-    if (abs(up_dot_normal) >= 0.999999)
-    {
-        quat = up_dot_normal > 0 ? float4(0, 0, 0, 1) : float4(1, 0, 0, 0);
-    }
-    else
-    {
-        float s = fast_sqrt(2.0 + 2.0 * up_dot_normal);
-        quat    = float4(cross(up, normal) / s, s * 0.5);
-    }
-    float yaw_half = -yaw * 0.5;
-    float cy        = cos(yaw_half);
-    float sy        = sin(yaw_half);
-    float4 quat_yaw = float4(0, sy, 0, cy);
-    
-    // quaternion multiplication
-    float qx = quat.w * quat_yaw.x + quat.x * quat_yaw.w + quat.y * quat_yaw.z - quat.z * quat_yaw.y;
-    float qy = quat.w * quat_yaw.y - quat.x * quat_yaw.z + quat.y * quat_yaw.w + quat.z * quat_yaw.x;
-    float qz = quat.w * quat_yaw.z + quat.x * quat_yaw.y - quat.y * quat_yaw.x + quat.z * quat_yaw.w;
-    float qw = quat.w * quat_yaw.w - quat.x * quat_yaw.x - quat.y * quat_yaw.y - quat.z * quat_yaw.z;
-    
-    // compose rotation matrix directly as 4x4 with scale applied
-    float xx = qx * qx;
-    float xy = qx * qy;
-    float xz = qx * qz;
-    float xw = qx * qw;
-    float yy = qy * qy;
-    float yz = qy * qz;
-    float yw = qy * qw;
-    float zz = qz * qz;
-    float zw = qz * qw;
-    
-    // compose final transform directly (scale applied during matrix construction)
-    return float4x4(
-        float4((1.0 - 2.0 * (yy + zz)) * scale, 2.0 * (xy + zw) * scale, 2.0 * (xz - yw) * scale, 0.0),
-        float4(2.0 * (xy - zw) * scale, (1.0 - 2.0 * (xx + zz)) * scale, 2.0 * (yz + xw) * scale, 0.0),
-        float4(2.0 * (xz + yw) * scale, 2.0 * (yz - xw) * scale, (1.0 - 2.0 * (xx + yy)) * scale, 0.0),
-        float4(instance_position, 1.0)
-    );
-}
-
 // Culling must use exactly the same transform as the visible and depth geometry.
 float4x4 pull_instance_transform(uint instance_offset, uint instance_id)
 {
     if (instance_offset == 0u)
-        return float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+        return identity_transform;
     return compose_packed_instance(geometry_instances[instance_offset + instance_id]);
 }
 
@@ -1921,3 +1849,26 @@ gbuffer_vertex transform_to_clip_space(gbuffer_vertex vertex, float3 position_re
 
     return vertex;
 }
+
+// All camera passes use the same draw record and camera-relative projection.
+// Mesh shaders also need the displaced world position for backface culling.
+gbuffer_vertex transform_draw_vertex(Vertex_PosUvNorTan input, uint instance_id, uint view_id, out float3 position_world)
+{
+    position_world                    = 0.0f;
+    float3 position_world_previous    = 0.0f;
+    float3 position_relative          = 0.0f;
+    float3 position_relative_previous = 0.0f;
+    gbuffer_vertex vertex = transform_to_world_space(
+        input, instance_id, _draw.transform, position_world, position_world_previous, position_relative, position_relative_previous
+    );
+    vertex.material_index = _draw.material_index;
+    return transform_to_clip_space(vertex, position_relative, position_relative_previous, view_id);
+}
+
+gbuffer_vertex transform_draw_vertex(Vertex_PosUvNorTan input, uint instance_id, uint view_id)
+{
+    float3 position_world;
+    return transform_draw_vertex(input, instance_id, view_id, position_world);
+}
+
+#endif

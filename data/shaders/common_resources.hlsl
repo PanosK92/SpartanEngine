@@ -8,6 +8,10 @@ Commercial use requires written permission and negotiated payment terms.
 #ifndef SPARTAN_COMMON_RESOURCES
 #define SPARTAN_COMMON_RESOURCES
 
+static const uint THREAD_GROUP_COUNT_X = 8;
+static const uint THREAD_GROUP_COUNT_Y = 8;
+static const uint THREAD_GROUP_COUNT   = 64;
+
 #include "shared_buffers.h"
 #include "common_resources_gbuffer.hlsl"
 #include "common_resources_pass.hlsl"

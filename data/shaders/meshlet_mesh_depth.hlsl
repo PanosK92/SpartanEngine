@@ -9,7 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #define CACHE_MESH_TREE_WIND_CURRENT_ONLY
 #define CACHE_MESH_TREE_WIND_PER_THREAD
 #define CACHE_MESH_TREE_WIND
-#include "common.hlsl"
+#include "common_meshlet.hlsl"
 //====================
 
 // depth/visibility pass mesh path, opaque emits position only, alpha emits slim uv+material for cutout ps
@@ -20,19 +20,10 @@ Commercial use requires written permission and negotiated payment terms.
 #define VISIBILITY_PASS
 #endif
 
-// the opaque and alpha halves are separate shader variants, so the half is a compile time constant
-// it used to come from a push constant, which never landed in the mesh stage and filtered out every survivor
 #ifdef DEPTH_ALPHA
 static const bool want_alpha = true;
 #else
 static const bool want_alpha = false;
-#endif
-
-// the late variants draw only the meshlets the late cull appended after the early survivors
-#ifdef DEPTH_LATE
-static const bool want_late = true;
-#else
-static const bool want_late = false;
 #endif
 
 struct MeshPrimitive
@@ -42,8 +33,6 @@ struct MeshPrimitive
     uint vis_id         : SV_PrimitiveID;
 #endif
 };
-
-groupshared float3          gs_world[MESHLET_MAX_VERTICES];
 
 [outputtopology("triangle")]
 [numthreads(MESH_SHADER_NUMTHREADS, 1, 1)]
@@ -60,21 +49,18 @@ void main_ms(
 )
 {
     const uint tid = thread_id.x;
-    // Each material category dispatches only its compacted half of the list.
-    uint meshlet_capacity, meshlet_stride;
-    meshlet_instances.GetDimensions(meshlet_capacity, meshlet_stride);
-    // the grid rounds up to whole rows, groups past the meshlet count emit nothing
+    // The final grid row may contain padding groups.
+    const uint category   = want_alpha ? 1u : 0u;
     const uint mesh_group = group_id.x + group_id.y * MESH_GRID_WIDTH;
-    const uint mesh_count = cull_phase[CULL_PHASE_MESHLET_COUNT + (want_late ? 2u : 0u) + (want_alpha ? 1u : 0u)];
-    uint mi_idx           = mesh_group + (want_alpha ? meshlet_capacity / 2u : 0u);
-    if (want_late)
-        mi_idx += cull_phase[want_alpha ? CULL_PHASE_MESHLET_BASE_ALPHA : CULL_PHASE_MESHLET_BASE_OPAQUE];
+    const uint mesh_count = cull_phase[CULL_PHASE_MESHLET_DRAW_COUNT + category];
+    const uint list_base  = meshlet_list_base(want_alpha) + cull_phase[CULL_PHASE_MESHLET_BASE_OPAQUE + category];
+    const uint mi_idx     = list_base + mesh_group;
 
     // Keep the draw and wind state local to avoid a lane-zero staging barrier.
     // The default 32 threads can each emit two vertices of a full meshlet.
     // A nonempty dispatch may have a partial last row. Pad with its first valid
     // record and emit zero primitives for those groups.
-    MeshletInstance mi = meshlet_instances[mesh_group < mesh_count ? mi_idx : mi_idx - mesh_group];
+    MeshletInstance mi = meshlet_instances[mesh_group < mesh_count ? mi_idx : list_base];
     DrawData draw = indirect_draw_data[meshlet_instance_draw_index(mi)];
     MeshletBounds mb = meshlet_bounds[mi.meshlet_index];
     bool emit_mesh = mesh_group < mesh_count && (((draw.flags & 16u) != 0u) == want_alpha);
@@ -83,7 +69,7 @@ void main_ms(
     SetMeshOutputCounts(vertex_count, triangle_count);
     uint first_vertex = draw.meshlet_vertex_base + meshlet_decode_first_vertex(mb);
     uint first_micro = draw.meshlet_micro_base + mb.first_micro;
-    bool skip_backface = (draw.flags & 9u) != 0u;
+    bool skip_backface = meshlet_skip_backface(draw);
     _draw = draw;
     cache_mesh_instance(draw, mi.instance_index, meshlet_instance_wind_slot(mi, draw.instance_offset));
 #ifdef DEPTH_ALPHA
@@ -105,18 +91,8 @@ void main_ms(
             continue;
         }
 
-        uint local_vertex_id  = meshlet_vertices[first_vertex + v_index];
-        uint global_vertex_id = local_vertex_id + draw.geometry_vertex_offset;
-        Vertex_PosUvNorTan input = pull_vertex_cached(global_vertex_id);
-
-        float3 position_world             = 0.0f;
-        float3 position_world_previous    = 0.0f;
-        float3 position_relative          = 0.0f;
-        float3 position_relative_previous = 0.0f;
-        gbuffer_vertex vertex             = transform_to_world_space(input, mi.instance_index, draw.transform, position_world, position_world_previous, position_relative, position_relative_previous);
-        vertex.material_index             = draw.material_index;
-        gbuffer_vertex clipped            = transform_to_clip_space(vertex, position_relative, position_relative_previous, 0);
-
+        float3 position_world;
+        gbuffer_vertex clipped = meshlet_vertex(mi.instance_index, first_vertex, v_index, position_world);
 #ifdef DEPTH_ALPHA
         depth_mesh_vertex out_v;
         out_v.position       = clipped.position;
@@ -153,29 +129,13 @@ void main_ms(
             continue;
         }
 
-        uint corner = first_micro + t_index * 3u;
-        uint i0     = meshlet_micro_index_load(corner + 0u);
-        uint i1     = meshlet_micro_index_load(corner + 1u);
-        uint i2     = meshlet_micro_index_load(corner + 2u);
-
-        bool cull = false;
-
-        if (!skip_backface)
-        {
-            float3 p0w = gs_world[i0];
-            float3 p1w = gs_world[i1];
-            float3 p2w = gs_world[i2];
-            float3 face_normal = cross(p1w - p0w, p2w - p0w);
-            float3 view_dir    = p0w - buffer_frame.camera_position;
-            cull = dot(face_normal, view_dir) > 0.0f;
-        }
-
+        uint3 indices = meshlet_triangle(first_micro, t_index);
         MeshPrimitive prim;
-        prim.cull_primitive     = cull;
+        prim.cull_primitive = meshlet_cull_triangle(indices, skip_backface);
 #ifdef VISIBILITY_PASS
-        prim.vis_id             = VIS_FLAG_MESHLET | ((mi_idx & VIS_MESHLET_MASK) << VIS_TRI_BITS) | (t_index & VIS_TRI_MASK);
+        prim.vis_id = VIS_FLAG_MESHLET | ((mi_idx & VIS_MESHLET_MASK) << VIS_TRI_BITS) | (t_index & VIS_TRI_MASK);
 #endif
         out_primitives[t_index] = prim;
-        out_indices[t_index]    = uint3(i0, i1, i2);
+        out_indices[t_index]    = indices;
     }
 }

@@ -77,20 +77,10 @@ float drop_mass_sample(float diameter, float diameter_max, float u)
     return drop_water_density * drop_pi / 6.0f * d * d * d;
 }
 
-uint drop_hash(uint x)
-{
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
 float drop_random(inout uint state)
 {
-    state = drop_hash(state + 0x9e3779b9u);
-    return float(state >> 8) / 16777216.0f;
+    state = hash_mix(state + 0x9e3779b9u);
+    return hash_unit_high24(state);
 }
 
 #endif

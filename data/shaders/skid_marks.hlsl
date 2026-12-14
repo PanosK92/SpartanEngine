@@ -5,7 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-#include "common.hlsl"
+#include "common_vertex_processing.hlsl"
 
 float4 main_ps(gbuffer_vertex vertex) : SV_Target0
 {

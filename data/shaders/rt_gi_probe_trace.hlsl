@@ -106,7 +106,7 @@ float4 rt_gi_trace_single_ray(
             // Seed cold hits at 1/8 and refresh converged cells at 1/32.
             if (feed_cache)
             {
-                float2 xi = float2(rt_gi_hash_float(seed), rt_gi_hash_float(seed));
+                float2 xi = float2(pcg_random(seed), pcg_random(seed));
                 float3 t_vec, b_vec;
                 rt_gi_build_basis(hit.normal, t_vec, b_vec);
                 float  rad_b      = sqrt(xi.x);
@@ -380,7 +380,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // can be reused. Stagger refreshes over three frames to visit all eight ray
     // phases. Always trace cache feedback, new surfaces and moving probes.
     uint frame         = buffer_frame.frame;
-    uint feedback_slot = (radiance_cache_hash(probe_index) + frame + (frame >> 5u)) & 31u;
+    uint feedback_slot = (pcg_hash(probe_index) + frame + (frame >> 5u)) & 31u;
     if (exact_lock && (feedback_slot & 7u) != 0u && (sub_tile.x + sub_tile.y + frame) % 3u != 0u)
     {
         uint2 prev_origin = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x);
@@ -421,7 +421,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // One ray per directional cell. A fixed 512-direction pattern can miss a
     // narrow light forever. Decorrelate probes and advance the R2 sequence once
     // per cycle, keeping each sample inside its 2x4 stratum.
-    uint   scramble    = radiance_cache_hash(probe.screen_packed ^ (cell_idx * 0x9e3779b9u));
+    uint   scramble    = pcg_hash(probe.screen_packed ^ (cell_idx * 0x9e3779b9u));
     float2 jitter      = rt_gi_r2(scramble + (buffer_frame.frame >> 3u)) - 0.5f;
     float2 sub_uv      = k_stratified_sub[phase8 & 3u][phase8 >> 2u] + jitter * float2(0.5f, 0.25f);
     float2 uv01        = (float2(local_id.xy) + sub_uv) / float(rt_gi_oct_res);

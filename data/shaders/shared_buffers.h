@@ -360,16 +360,10 @@ namespace pass_meshlet_visualize
     static const SHARED_UINT color_by_draw_id = 1; // bool
 }
 
-namespace pass_depth_prepass
-{
-    static const SHARED_UINT has_albedo = 1; // bool
-}
-
 namespace pass_depth_light
 {
-    static const SHARED_UINT has_albedo  = 0; // bool
-    static const SHARED_UINT light_index = 1; // uint
-    static const SHARED_UINT array_index = 2; // uint
+    static const SHARED_UINT light_index = 0; // uint
+    static const SHARED_UINT array_index = 1; // uint
 }
 
 // g_buffer.hlsl and common_vertex_processing.hlsl, grass scatter draws
@@ -667,6 +661,7 @@ namespace pass_ocean
     static const SHARED_UINT choppiness         = 9;  // float
     static const SHARED_UINT displacement_scale = 10; // float
     static const SHARED_UINT elapsed            = 11; // seconds since previous FFT update
+    static const SHARED_UINT fft_vertical       = 12; // bool
 }
 
 namespace pass_ssao
@@ -725,8 +720,9 @@ namespace pass_xr_mirror
 
 namespace pass_bloom
 {
-    static const SHARED_UINT scatter   = 0; // float, upsample
-    static const SHARED_UINT intensity = 0; // float, composite
+    static const SHARED_UINT prefilter = 0; // bool, downsample from the scene
+    static const SHARED_UINT composite = 0; // bool, upsample into the frame
+    static const SHARED_UINT weight    = 1; // float, fraction of the lower mip
 }
 
 namespace pass_output
@@ -756,6 +752,11 @@ namespace pass_auto_exposure
 {
     static const SHARED_UINT adaptation_speed      = 0; // float
     static const SHARED_UINT exposure_compensation = 1; // float
+}
+
+namespace pass_downsample
+{
+    static const SHARED_UINT minimum = 0; // bool
 }
 
 namespace pass_spd
@@ -831,9 +832,10 @@ namespace pass_imgui
 // texture_compress_bc1/3/5/7.hlsl
 namespace pass_texture_compress
 {
+    static const SHARED_UINT blocks_per_group = 64;
+
     static const SHARED_UINT block_count_x  = 0; // uint
     static const SHARED_UINT block_count    = 1; // uint
-    static const SHARED_UINT quality        = 2; // float
     static const SHARED_UINT input_offset   = 3; // uint
     static const SHARED_UINT output_offset  = 4; // uint
     static const SHARED_UINT mip_width      = 5; // uint
@@ -1186,15 +1188,17 @@ struct SurvivingInstance
 // occlusion culling runs twice a frame over the same survivor lists
 // early: test against last frame's hi-z, draw the depth prepass, build a hi-z from it
 // late: test against that hi-z, append what the early cull rejected, draw only the appended range
-// cull_phase holds where the early survivors end, triangle_dispatch_args slots 2 and 3 and indirect_draw_args
-// slots 2 and 3 hold the late ranges, slots 0 and 1 keep counting both so the g-buffer draws everything at once
+// Depth and visibility consume (base, draw count) for the current phase. G-buffer and
+// debug draws use the full counts, starting at zero. Each meshlet pair is opaque, alpha.
 #define CULL_PHASE_MESHLET_BASE_OPAQUE  0u
 #define CULL_PHASE_MESHLET_BASE_ALPHA   1u
 #define CULL_PHASE_TRIANGLE_BASE_OPAQUE 2u
 #define CULL_PHASE_TRIANGLE_BASE_ALPHA  3u
-#define CULL_PHASE_MESHLET_COUNT        4u // 4 entries, the meshlets in triangle_dispatch_args slots 0 to 3, the mesh grids round them up
-#define CULL_PHASE_IMPOSTOR_BASE        8u // where early impostor survivors end in impostor_instances
-#define CULL_PHASE_IMPOSTOR_COUNT       9u // 2 entries: total/early impostor count (slot 0) and late appended count (slot 1)
+#define CULL_PHASE_MESHLET_COUNT        4u // 2 totals
+#define CULL_PHASE_MESHLET_DRAW_COUNT   6u // 2 active counts
+#define CULL_PHASE_IMPOSTOR_BASE        8u
+#define CULL_PHASE_IMPOSTOR_COUNT       9u
+#define CULL_PHASE_IMPOSTOR_DRAW_COUNT  10u
 #define CULL_PHASE_COUNT                11u
 #define CULL_PHASE_MODE_SNAPSHOT        0u
 #define CULL_PHASE_MODE_LATE_MESHLETS   1u

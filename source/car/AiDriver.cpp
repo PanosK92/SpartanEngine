@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/Environment.h"
 #include "../world/components/Light.h"
 #include "../world/components/Physics.h"
+#include "../world/components/Traffic.h"
 #include "../physics/PhysicsWorld.h"
 #include <algorithm>
 #include <array>
@@ -36,6 +37,7 @@ namespace spartan
         constexpr float open_car_length     = 5.2f;
         constexpr float open_corridor       = 2.6f;
         constexpr float open_pass_spacing   = 3.4f;
+        constexpr float traffic_pace        = 17.0f; // highest ambient road cruise speed in Traffic::SpawnCar
         constexpr uint32_t wheel_count      = static_cast<uint32_t>(WheelIndex::Count);
 
         Vector3 planar(Vector3 value)
@@ -183,19 +185,15 @@ namespace spartan
 
     AiDriverProfile AiDriver::BuildProfile(const AiDriverSettings& settings)
     {
-        // Base curves indexed by AiDifficulty (Rookie .. Senna), then fine-tuned by skill & aggression
+        // Pace and racecraft before applying individual skill and aggression.
         static constexpr AiDriverProfile presets[5] =
         {
-            // Rookie: smooth, predictable, leaves clear pace and space for beginners
-            { 0.68f, 0.72f, 0.80f, 0.24f, 0.74f, 0.30f, 0.70f, 0.38f, 1.20f, 0.55f, 0.22f, 0.00f, 2.6f, 0.00f },
-            // Club: brisk club-racer pace, clean overtakes on straights, light defense
-            { 0.78f, 0.80f, 0.90f, 0.17f, 0.84f, 0.55f, 0.84f, 0.18f, 0.95f, 0.36f, 0.45f, 0.18f, 3.4f, 0.01f },
-            // Pro: strong, decisive GT/supercar pace, trail braking, confident inside overtakes & defense
-            { 0.88f, 0.88f, 0.97f, 0.11f, 0.93f, 0.78f, 0.94f, 0.06f, 0.72f, 0.24f, 0.68f, 0.55f, 4.4f, 0.025f },
-            // Expert: near-limit qualifying pace, aggressive late-braking dive-bombs, proactive defense
-            { 0.93f, 0.92f, 1.00f, 0.07f, 0.98f, 0.90f, 0.98f, 0.02f, 0.60f, 0.18f, 0.85f, 0.80f, 5.0f, 0.035f },
-            // Senna: maximum physical tire utilization, razor-sharp trail braking, ruthless clean racecraft
-            { 0.965f, 0.95f, 1.00f, 0.04f, 1.00f, 0.98f, 1.00f, 0.00f, 0.52f, 0.13f, 0.96f, 0.95f, 5.4f, 0.045f }
+            // grip  brake  accel  reaction throttle trail steer  wander attack defend braking bonus
+            { 0.72f,  0.76f, 0.85f, 0.22f, 0.76f, 0.35f, 0.78f, 0.18f, 0.22f, 0.00f, 0.000f }, // Rookie
+            { 0.82f,  0.83f, 0.93f, 0.16f, 0.86f, 0.58f, 0.88f, 0.10f, 0.45f, 0.18f, 0.010f }, // Club
+            { 0.91f,  0.90f, 0.99f, 0.11f, 0.93f, 0.78f, 0.94f, 0.06f, 0.68f, 0.55f, 0.025f }, // Pro
+            { 0.95f,  0.94f, 1.00f, 0.07f, 0.98f, 0.90f, 0.98f, 0.02f, 0.85f, 0.80f, 0.035f }, // Expert
+            { 0.975f, 0.96f, 1.00f, 0.04f, 1.00f, 0.98f, 1.00f, 0.00f, 0.96f, 0.95f, 0.045f }  // Senna
         };
 
         const uint32_t tier = clamp<uint32_t>(static_cast<uint32_t>(settings.difficulty), 0u, 4u);
@@ -213,9 +211,9 @@ namespace spartan
         const float agg           = clamp(settings.aggression, 0.0f, 1.0f);
         profile.overtake_boldness = clamp(0.35f * profile.overtake_boldness + 0.65f * agg, 0.10f, 1.00f);
         profile.defense_strength  = clamp(profile.defense_strength * (0.5f + 0.7f * agg), 0.0f, 1.00f);
-        profile.pass_clearance    = clamp(1.25f - 0.75f * profile.overtake_boldness, 0.48f, 1.30f);
-        profile.follow_headway_s  = clamp(0.56f - 0.44f * profile.overtake_boldness, 0.11f, 0.60f);
-        profile.lane_change_rate  = clamp(2.8f + 3.8f * profile.overtake_boldness, 2.5f, 6.8f);
+        profile.pass_clearance    = clamp(1.45f - 0.55f * profile.overtake_boldness, 0.90f, 1.45f);
+        profile.follow_headway_s  = clamp(0.52f - 0.28f * profile.overtake_boldness, 0.24f, 0.52f);
+        profile.lane_change_rate  = clamp(2.8f + 2.0f * profile.overtake_boldness, 2.8f, 4.8f);
         profile.late_brake_bonus  = clamp(profile.late_brake_bonus * (0.5f + 0.8f * agg), 0.0f, 0.09f);
 
         return profile;
@@ -251,15 +249,28 @@ namespace spartan
         peak_slip         = clamp(tanf(pi / (2.0f * shape)) / max(spec.long_B, 1.0f), 0.04f, 0.30f);
 
         // Realistic initial brake efficiency from brake hardware vs tire peak force (accounts for ABS & pitch load transfer)
+        brake_decel                  = spec.brake_force > 100.0f ? spec.brake_force / mass : grip_lateral * long_ratio;
         const float max_tire_brake_n = mass * grip_lateral * long_ratio;
         const float hardware_ratio   = spec.brake_force > 100.0f ? clamp(spec.brake_force / max(max_tire_brake_n, 1000.0f), 0.45f, 1.0f) : 0.90f;
-        const float susp_brake_scale = spec.suspension_height > 0.65f ? 0.54f : 0.64f;
-        brake_efficiency             = clamp(hardware_ratio * susp_brake_scale, 0.42f, 0.65f);
+        const float susp_brake_scale = spec.suspension_height > 0.65f ? 0.54f : 0.77f;
+        brake_efficiency             = clamp(hardware_ratio * susp_brake_scale, 0.42f, 0.77f);
         balance                      = 0.88f;
 
-        // Powertrain & traction estimates for forward acceleration planning
-        const float omega_peak = max(spec.engine_peak_torque_rpm, 3500.0f) * (2.0f * pi / 60.0f);
-        const float ice_w      = max(spec.engine_peak_torque, 100.0f) * omega_peak * 0.92f;
+        // Peak torque and peak power occur at different engine speeds.
+        // Use the same torque normalization as the simulation's engine map.
+        float power = max(spec.engine_peak_torque, 100.0f) * max(spec.engine_peak_torque_rpm, 3500.0f);
+        if (spec.engine_map_count >= 2 && spec.engine_map_count <= 16)
+        {
+            float peak_torque = 1.0f;
+            float peak_power = 0.0f;
+            for (int i = 0; i < spec.engine_map_count; ++i)
+            {
+                peak_torque = max(peak_torque, spec.engine_map_torque[i]);
+                peak_power = max(peak_power, spec.engine_map_torque[i] * spec.engine_map_rpm[i]);
+            }
+            power = peak_power * spec.engine_peak_torque / peak_torque;
+        }
+        const float ice_w      = power * (2.0f * pi / 60.0f) * 0.92f;
         const float motor_w    = max(spec.electric_motor_power_kw, 0.0f) * 1000.0f * 0.92f;
         peak_power_w           = clamp(ice_w + motor_w, 40000.0f, 1500000.0f);
         is_awd                 = spec.drivetrain_type == 2;
@@ -379,9 +390,16 @@ namespace spartan
         return min(grip_lateral * balance * car::lateral_speed_factor(speed) * (1.0f + aero * speed * speed), roll_limit);
     }
 
+    float AiDriver::CarModel::LowGripFactor() const
+    {
+        // Use the measured surface grip without downforce. A fast car will
+        // lose that downforce during the very stop we are planning.
+        return clamp((0.92f * gravity - grip_lateral * balance) / (0.25f * gravity), 0.0f, 1.0f);
+    }
+
     float AiDriver::CarModel::BrakingLimit(float speed) const
     {
-        return grip_lateral * long_ratio * brake_efficiency * (1.0f + aero * speed * speed);
+        return min(brake_decel, grip_lateral * long_ratio * brake_efficiency * (1.0f + aero * speed * speed));
     }
 
     float AiDriver::CarModel::AeroDragDecel(float speed) const
@@ -389,11 +407,13 @@ namespace spartan
         return drag_coeff_mass * speed * speed + rolling_decel;
     }
 
-    float AiDriver::CarModel::AccelLimit(float speed) const
+    float AiDriver::CarModel::AccelLimit(float speed, float traction) const
     {
         const float power_accel    = peak_power_w / (mass * max(speed, 8.0f));
         const float traction_accel = grip_lateral * long_ratio * traction_ratio * (1.0f + aero * speed * speed);
-        return max(min(power_accel, traction_accel) - AeroDragDecel(speed), 0.0f);
+        // Cornering consumes tire force, not engine power. At high speed
+        // the engine may already be delivering less than the tires can take.
+        return max(min(power_accel, traction_accel * traction) - AeroDragDecel(speed), 0.0f);
     }
 
     float AiDriver::CarModel::Key() const
@@ -481,6 +501,13 @@ namespace spartan
 
         m_model = CarModel();
         m_model.Seed(physics);
+        m_traffic_sources.clear();
+        if (m_line->HasTraffic())
+        {
+            for (Entity* entity : World::GetEntities())
+                if (entity && entity->GetComponent<Traffic>())
+                    m_traffic_sources.push_back(entity->GetObjectId());
+        }
         m_plan.assign(m_line->GetCount(), Plan());
         m_stats = AiDriverStats();
         m_profile = BuildProfile(m_settings);
@@ -498,9 +525,9 @@ namespace spartan
             m_line_error    = projection.line_error;
             m_center_offset = projection.center_offset;
             m_pass_offset   = projection.line_error;
-            m_pass_target   = projection.line_error;
+            m_pass_target   = m_line->HasTraffic() ? 0.0f : projection.line_error;
             // Hold grid lane briefly off the line so rows launch cleanly side-by-side without piling into one lane
-            m_pass_commit   = m_line->IsClosed() && m_settings.launch_delay > 0.0f ? 1.8f : 0.0f;
+            m_pass_commit   = !m_line->HasTraffic() && m_settings.launch_delay > 0.0f ? 1.8f : 0.0f;
         }
         else
         {
@@ -569,7 +596,8 @@ namespace spartan
         const size_t count     = m_plan.size();
         const bool closed      = m_line->IsClosed();
         const float grip_use   = m_profile.corner_grip_use;
-        const float brake_use  = m_profile.brake_use;
+        // Leave a reserve for ABS cycling and steering on a slippery road.
+        const float brake_use  = m_profile.brake_use * (1.0f - 0.20f * m_model.LowGripFactor());
         const float accel_use  = m_profile.accel_use;
 
         // Pass 1: Cornering speed limit at every point
@@ -615,7 +643,7 @@ namespace spartan
             const float lat_req            = v * v * fabsf(point.curvature);
             const float lat_ratio          = min(lat_req / grip, 0.98f);
             const float ellipse            = sqrtf(max(1.0f - lat_ratio * lat_ratio, 0.05f));
-            const float a_avail            = max(m_model.AccelLimit(v) * accel_use * ellipse - gravity * point.grade, 0.0f);
+            const float a_avail            = max(m_model.AccelLimit(v, ellipse) * accel_use - gravity * point.grade, 0.0f);
             const float v_reach            = sqrtf(v * v + 2.0f * a_avail * point.step);
             m_plan[next_i].speed           = min(m_plan[next_i].speed, v_reach);
         }
@@ -633,7 +661,7 @@ namespace spartan
             const float lat_ratio          = min(v_next * v_next * fabsf(point.curvature) / grip, 0.97f);
             // Trail braking: higher tiers use more of the combined friction ellipse into the apex
             const float trail_ellipse      = sqrtf(max(1.0f - lat_ratio * lat_ratio, 0.04f));
-            const float ellipse_scale      = 0.70f + 0.20f * m_profile.trail_brake_blend;
+            const float ellipse_scale      = 0.91f + 0.08f * m_profile.trail_brake_blend - 0.22f * lat_ratio * lat_ratio;
             const float brake_tire         = m_model.BrakingLimit(v_next) * brake_use * trail_ellipse * ellipse_scale;
             const float decel              = max(brake_tire + m_model.AeroDragDecel(v_next) + gravity * point.grade, 0.8f);
             plan.speed                     = min(plan.speed, sqrtf(v_next * v_next + 2.0f * decel * point.step));
@@ -651,11 +679,36 @@ namespace spartan
         }
     }
 
+    // Both local recovery and the last validated checkpoint must leave
+    // space for cars already there and cars approaching at racing speed.
+    bool AiDriver::IsRecoveryClear(const Car* car, const Vector3& candidate)
+    {
+        for (Car* other : Car::GetAll())
+        {
+            Entity* root = other && other != car ? other->GetRootEntity() : nullptr;
+            if (!root || !root->IsActive())
+                continue;
+
+            // Distant traffic moves on splines with its rigid body asleep.
+            Physics* body = root->GetComponent<Physics>();
+            Vector3 velocity = body ? body->GetLinearVelocity() : Vector3::Zero;
+            if (!body || !CarPhysics::Get(*body).IsVehicleSimulationActive() || !velocity.IsFinite())
+                velocity = root->GetForward() * traffic_pace;
+            const Vector3 relative = root->GetPosition() - candidate;
+            const float time       = clamp(-relative.Dot(velocity) / max(velocity.LengthSquared(), 0.01f), 0.0f, 2.0f);
+            if ((relative + velocity * time).LengthSquared() < 12.0f * 12.0f)
+                return false;
+        }
+        return true;
+    }
+
     void AiDriver::RecoverAt(size_t index)
     {
         if (!m_car || !m_line || index >= m_line->GetCount())
             return;
         PlaceOnLine(index);
+        m_stats.finished = false;
+        m_stats.following = false;
         m_car->PlaceAt(m_line->GetPoint(index).position, Quaternion::FromLookRotation(m_line->DirectionAt(index), Vector3::Up));
         ++m_stats.resets;
     }
@@ -693,9 +746,19 @@ namespace spartan
         m_corridor_speed      = m_settings.max_speed;
     }
 
-    float AiDriver::ObstacleGap(float offset, float speed) const
+    float AiDriver::LeadDeceleration(const Car* car, float speed) const
     {
-        const float reach = clamp(speed * speed / max(m_model.BrakingLimit(speed), 1.0f) + speed + 15.0f, 20.0f, 180.0f);
+        if (const AiDriver* driver = car->GetAiDriver())
+            return driver->m_brake > 0.05f ? clamp(driver->m_decel, 0.0f, 16.0f) : 0.0f;
+        if (Physics* body = car->GetRootEntity()->GetComponent<Physics>(); body && CarPhysics::Get(*body).IsVehicleSimulationActive())
+            return CarPhysics::Get(*body).GetVehicleBrake() * m_model.BrakingLimit(speed);
+        return 0.0f;
+    }
+
+    float AiDriver::ObstacleGap(float offset, float speed, float minimum_reach) const
+    {
+        const float stopping = speed * speed / max(m_model.BrakingLimit(speed), 1.0f) + speed + 15.0f;
+        const float reach = min(max(stopping, minimum_reach), 180.0f);
         for (float ahead = 0.0f; ahead < reach; ahead += 5.0f)
         {
             float blend_a = 0.0f, blend_b = 0.0f;
@@ -744,6 +807,7 @@ namespace spartan
             const Car* car         = nullptr;
         };
 
+        const float sight = max(traffic_range, speed * speed / max(m_model.BrakingLimit(speed) * 1.35f, 2.0f) + 20.0f);
         vector<Rival> rivals;
         unordered_map<const Car*, TrafficCar> seen;
         for (Car* other : Car::GetAll())
@@ -754,7 +818,7 @@ namespace spartan
                 continue;
             }
             const Vector3 at = root->GetPosition();
-            if (Vector3::DistanceSquared(at, position) > traffic_range * traffic_range)
+            if (Vector3::DistanceSquared(at, position) > sight * sight)
             {
                 continue;
             }
@@ -775,7 +839,9 @@ namespace spartan
             float other_half_l = 2.35f;
             if (Physics* body = root->GetComponent<Physics>(); body && CarPhysics::Get(*body).IsVehicleSimulationActive())
             {
-                track.velocity = body->GetLinearVelocity();
+                const Vector3 velocity = body->GetLinearVelocity();
+                if (velocity.IsFinite())
+                    track.velocity = velocity;
                 if (const car::Simulation* sim = CarPhysics::Get(*body).GetVehicleSimulation())
                 {
                     other_half_w = max(sim->get_spec().width * 0.5f, 0.7f);
@@ -784,23 +850,25 @@ namespace spartan
             }
 
             float along = projection.distance - m_distance;
-            if (fabsf(along) > track_length * 0.5f)
+            if (m_line->IsClosed() && fabsf(along) > track_length * 0.5f)
             {
                 along -= copysignf(track_length, along);
             }
 
             const RacingLine::Point& point = m_line->GetPoint(projection.index);
-            const bool on_track            = projection.center_offset > -point.room_left - 2.5f && projection.center_offset < point.room_right + 2.5f && fabsf(at.y - point.position.y) < 4.5f;
+            const bool on_track = projection.center_offset > -point.room_left - 2.5f && projection.center_offset < point.room_right + 2.5f
+                && fabsf(at.y - point.position.y) < 4.5f
+                && (m_line->IsClosed() || fabsf((at - point.position).Dot(point.direction)) < point.step + 4.0f);
 
             // Track completed clean overtakes
             if (on_track && m_race_clock > 3.0f && speed > 6.0f)
             {
-                if (track.was_ahead && along < -1.5f && fabsf(along - track.last_along) < 40.0f)
+                if (track.was_ahead && along < -my_half_l - other_half_l && fabsf(along - track.last_along) < 40.0f)
                 {
                     m_stats.overtakes++;
                     track.was_ahead = false;
                 }
-                else if (along > 1.5f && along < 80.0f)
+                else if (along > my_half_l + other_half_l && along < 80.0f)
                 {
                     track.was_ahead = true;
                 }
@@ -808,7 +876,7 @@ namespace spartan
             track.last_along = along;
             seen[other]      = track;
 
-            if (on_track && along > -55.0f && along < 200.0f)
+            if (on_track && along > -55.0f && along < sight)
             {
                 float intended = projection.line_error;
                 if (const AiDriver* driver = other->GetAiDriver(); driver && driver->m_line->GetTrackEntityId() == m_line->GetTrackEntityId())
@@ -827,8 +895,8 @@ namespace spartan
         m_attack_bonus    = max(m_attack_bonus - delta_time * 0.25f, 0.0f);
 
         // Local drivable offset bounds (relative to racing line) and short corridor lookahead
-        const float local_min = -here.room_left + edge_clearance - here.offset;
-        const float local_max = here.room_right - edge_clearance - here.offset;
+        const float local_min = min(0.0f, -here.room_left + edge_clearance - here.offset);
+        const float local_max = max(0.0f, here.room_right - edge_clearance - here.offset);
 
         float corridor_min = local_min;
         float corridor_max = local_max;
@@ -837,42 +905,47 @@ namespace spartan
         {
             float frac = 0.0f;
             const auto& pt = m_line->GetPoint(m_line->IndexAt(m_distance + d, frac));
-            corridor_min   = max(corridor_min, -pt.room_left + edge_clearance - pt.offset);
-            corridor_max   = min(corridor_max, pt.room_right - edge_clearance - pt.offset);
-        }
-        if (corridor_min > corridor_max)
-        {
-            corridor_min = local_min;
-            corridor_max = max(local_min, local_max);
+            corridor_min   = max(corridor_min, min(0.0f, -pt.room_left + edge_clearance - pt.offset));
+            corridor_max   = min(corridor_max, max(0.0f, pt.room_right - edge_clearance - pt.offset));
         }
 
         // Side-by-side racing room: never squeeze or turn into an overlapping rival
         float side_min = local_min;
         float side_max = local_max;
         bool side_by_side = false;
-        const float side_gap = max(0.35f, m_profile.pass_clearance * 0.65f);
+        const float side_gap = m_profile.pass_clearance;
         for (const Rival& r : rivals)
         {
-            const float overlap_len = my_half_l + r.half_l + 0.8f;
-            if (fabsf(r.along) < overlap_len)
+            // Hold a side before the noses overlap. During a turn-in there
+            // may already be lateral speed that the rack cannot undo in time.
+            const float closing = r.along > 0.0f ? speed - r.speed : r.speed - speed;
+            const float overlap = my_half_l + r.half_l + 2.0f + clamp(closing * 1.1f, 0.0f, 12.0f);
+            if (fabsf(r.along) >= overlap || fabsf(r.lateral - m_line_error) < 0.8f * (my_half_w + r.half_w))
+                continue;
+
+            side_by_side = true;
+            const float sep = my_half_w + r.half_w + side_gap;
+            // Spend some of the preferred side clearance before pushing
+            // the outside car past the usable width at the next apex.
+            const float give = max(0.0f, side_gap - 0.4f);
+            const float drift = clamp(r.lateral_speed * 0.35f, -0.8f, 0.8f);
+            // The inside car must make space too. Leave a lane through
+            // the next apex before the outside car runs out of road.
+            if (r.lateral < m_line_error)
             {
-                side_by_side = true;
-                const float req_sep = my_half_w + r.half_w + side_gap;
-                if (r.lateral < m_line_error)
-                {
-                    side_min = max(side_min, r.lateral + req_sep);
-                }
-                else
-                {
-                    side_max = min(side_max, r.lateral - req_sep);
-                }
+                const float room = max(corridor_min, r.lateral + max(0.0f, drift)) + sep;
+                side_min = max(side_min, room - clamp(room - corridor_max, 0.0f, give));
+            }
+            else
+            {
+                const float room = min(corridor_max, r.lateral + min(0.0f, drift)) - sep;
+                side_max = min(side_max, room + clamp(corridor_min - room, 0.0f, give));
             }
         }
         if (side_min > side_max)
         {
-            const float mid = clamp(m_line_error, local_min, local_max);
-            side_min        = mid;
-            side_max        = mid;
+            const float mid = clamp((side_min + side_max) * 0.5f, local_min, local_max);
+            side_min = side_max = mid;
         }
 
         // Build candidate lateral offsets across the full drivable track width
@@ -934,7 +1007,7 @@ namespace spartan
         const Rival* attacker_behind = nullptr;
         for (const Rival& r : rivals)
         {
-            if (r.along < -my_half_l - r.half_l && r.along > -32.0f && r.speed > speed + 0.6f)
+            if (r.along < -my_half_l - r.half_l && r.along > -min(32.0f, 10.0f + 2.0f * (r.speed - speed)) && r.speed > speed + 0.6f)
             {
                 if (!attacker_behind || r.along > attacker_behind->along)
                 {
@@ -966,15 +1039,21 @@ namespace spartan
         // tire budget in each direction. Reserve time for steering and tire lag.
         const float available = m_model.CorneringLimit(speed) * m_profile.corner_grip_use;
         const float response  = 0.2f / m_model.steering_rate + 0.14f + m_model.relaxation_length / max(speed, 6.0f);
-        const float max_rate  = (in_grid_launch ? min(1.6f, m_profile.lane_change_rate) : m_profile.lane_change_rate)
-            * clamp(speed / 6.0f, 0.20f, 1.0f);
+        const float bend = m_line->CurvatureAt(m_distance + max(speed, 0.0f) * (response + 0.6f));
+        const float turn_load = clamp(speed * speed * fabsf(bend) / available, 0.0f, 1.0f);
+        const float max_rate = (in_grid_launch ? min(1.6f, m_profile.lane_change_rate) : m_profile.lane_change_rate)
+            * clamp(speed / 6.0f, 0.20f, 1.0f) * (1.0f - 0.6f * turn_load);
         auto advance_lane = [&](float& offset, float& rate, float target, float lateral, float dt)
         {
             const float remaining = target - offset;
             const float spare     = max(available - (remaining > 0.0f ? lateral : -lateral), 0.0f);
             const float frequency = min(1.0f / response, sqrtf(spare / max(fabsf(remaining), 0.01f)));
-            const float desired   = clamp(0.5f * frequency * remaining, -max_rate, max_rate);
-            const float accel     = (desired - rate) * (2.0f / response);
+            // Moving to the outside is easy. Stopping that motion while
+            // the car is loaded up takes the same grip needed for turn-in.
+            const float stopping = max(available + (remaining > 0.0f ? lateral : -lateral), 0.0f);
+            const float limit = min(max_rate, sqrtf(stopping * fabsf(remaining)));
+            const float desired = clamp(0.5f * frequency * remaining, -limit, limit);
+            const float accel     = (desired - rate) * (1.7f / response);
             rate   += clamp(accel, -max(available + lateral, 0.0f), max(available - lateral, 0.0f)) * dt;
             offset += rate * dt;
         };
@@ -985,11 +1064,12 @@ namespace spartan
         for (int i = 0; i < steps; ++i)
         {
             const float distance = m_distance + speed * interval * i;
-            corner_lat[i] = speed * speed * m_line->CurvatureAt(distance);
+            const float pace = min(speed, SpeedAt(distance));
+            corner_lat[i] = pace * pace * m_line->CurvatureAt(distance);
             float fraction = 0.0f;
             const auto& point = m_line->GetPoint(m_line->IndexAt(distance + speed * interval, fraction));
-            left_limit[i]  = -point.room_left + edge_clearance - point.offset;
-            right_limit[i] = point.room_right - edge_clearance - point.offset;
+            left_limit[i]  = min(0.0f, -point.room_left + edge_clearance - point.offset);
+            right_limit[i] = max(0.0f, point.room_right - edge_clearance - point.offset);
         }
         auto predict_lane = [&](float target)
         {
@@ -1009,12 +1089,19 @@ namespace spartan
             return path;
         };
 
+        // A car still accelerating from the previous bend may be well
+        // below the theoretical line speed. Only leave the line for pace
+        // we can actually reach in the next part of the maneuver.
+        const float attainable = min(plan_speed, max(speed, 0.0f) + 1.25f * m_model.AccelLimit(speed));
+        const float braking_load = clamp((speed - SpeedAt(m_distance + max(speed, 0.0f))) / max(m_model.BrakingLimit(speed), 1.0f), 0.0f, 1.0f);
+        const float hold_line = 3.0f * m_model.LowGripFactor() * braking_load;
+
         // Score candidate lanes over the next 2.4 seconds.
-        float best_offset     = clamp(0.0f, side_min, side_max);
+        float best_offset     = clamp(m_line_error, side_min, side_max);
         float best_score      = -1e9f;
         bool best_is_defend   = false;
         bool best_is_slip     = false;
-        bool best_is_divebomb = false;
+        bool best_inside_pass = false;
 
         for (float cand : candidates)
         {
@@ -1023,11 +1110,11 @@ namespace spartan
 
             // Check if changing to cand collides with any rival along the swept maneuver
             bool merge_safe       = true;
-            float achievable_v    = plan_speed;
+            float achievable_v    = attainable;
             float min_rival_gap   = 200.0f;
             for (const Rival& r : rivals)
             {
-                const float req_lat = my_half_w + r.half_w + max(0.35f, m_profile.pass_clearance * 0.72f);
+                const float req_lat = my_half_w + r.half_w + side_gap * 0.85f;
                 const float req_lon = my_half_l + r.half_l + 0.9f;
 
                 // Swept collision check during lane transition + following horizon
@@ -1035,17 +1122,23 @@ namespace spartan
                 {
                     const float t       = interval * i;
                     const float my_lat  = path[i];
-                    const float r_lat   = r.lateral + clamp(r.lateral_speed * min(t, 1.2f), -3.0f, 3.0f);
-                    const float r_along = r.along + (r.speed - max(speed, 4.0f)) * t;
+                    const float drift   = clamp(r.lateral_speed * min(t, 0.6f), -2.0f, 2.0f);
+                    const float intent  = clamp(r.intended_lateral - r.lateral, -max_rate * t, max_rate * t);
+                    const float r_lat   = r.lateral + lerp(drift, intent, clamp((t - 0.25f) * 0.5f, 0.0f, 0.65f));
+                    const float r_along = r.along + (r.speed - speed) * t;
 
-                    // Reject cutting across a car right beside or closing from behind
+                    // Include the transition, not just the endpoint. A lead
+                    // car may still be clearing our chosen side when we arrive.
                     if (fabsf(r_along) < req_lon && fabsf(my_lat - r_lat) < req_lat)
                     {
-                        if (r.along < req_lon && shift_dist > 0.6f)
+                        const bool moving_closer = (cand - m_line_error) * (r.lateral - m_line_error) > 0.0f;
+                        if (r.along < req_lon && moving_closer && shift_dist > 0.25f)
                         {
                             merge_safe = false;
                             break;
                         }
+                        if (r.along >= req_lon && t < 1.5f)
+                            achievable_v = min(achievable_v, max(0.0f, r.speed));
                     }
 
                     // If rival occupies the candidate lane ahead, our speed along this lane is capped by theirs
@@ -1053,7 +1146,7 @@ namespace spartan
                     {
                         const float gap_now = max(r.along - my_half_l - r.half_l, 0.0f);
                         min_rival_gap       = min(min_rival_gap, gap_now);
-                        const float v_cap   = max(r.speed, 0.0f) + gap_now * 0.12f;
+                        const float v_cap   = max(r.speed, 0.0f) + max(gap_now - speed * m_profile.follow_headway_s, 0.0f) * 0.45f;
                         achievable_v        = min(achievable_v, v_cap);
                     }
                 }
@@ -1073,6 +1166,10 @@ namespace spartan
             // Racing-line affinity: strong inside corners, light on straights
             const float corner_weight = here.in_corner ? 0.95f : (approaching_corner ? 0.50f : 0.22f);
             score -= fabsf(cand) * corner_weight;
+            // Settling on one line is faster than weaving across a braking
+            // zone. At high lateral load leave the tires free for turn-in.
+            const float load = fabsf(corner_lat[0]) / max(available, 1.0f);
+            score -= fabsf(cand - m_pass_offset) * (clamp((load - 0.4f) * 3.0f, 0.0f, 1.5f) + hold_line);
 
             // A safe endpoint can still take us over the kerb while the
             // racing line crosses the road. Check the swept path as well.
@@ -1081,10 +1178,10 @@ namespace spartan
             {
                 outside = max(outside, max(left_limit[i] - path[i + 1], path[i + 1] - right_limit[i]));
             }
-            score -= outside * 14.0f;
+            score -= outside * 32.0f;
 
             // Hysteresis: avoid jittering between equally good lanes
-            score -= fabsf(cand - m_pass_target) * (m_pass_commit > 0.0f ? 1.1f : 0.30f);
+            score -= fabsf(cand - m_pass_target) * (m_pass_commit > 0.0f ? 1.4f : 0.14f);
 
             // Grid launch stability: hold grid lane cleanly for the first 2 seconds unless directly blocked
             if (in_grid_launch && min_rival_gap > 12.0f)
@@ -1092,14 +1189,14 @@ namespace spartan
                 score -= fabsf(cand - m_pass_target) * 2.5f;
             }
 
-            bool is_divebomb = false;
+            bool inside_pass = false;
             bool is_slip     = false;
             bool is_defend   = false;
 
             // Attacking racecraft when closing on a rival ahead
             if (primary_ahead)
             {
-                const float speed_adv = plan_speed - primary_ahead->speed;
+                const float speed_adv = attainable - primary_ahead->speed;
                 const float gap_now   = max(primary_ahead->along - my_half_l - primary_ahead->half_l, 0.0f);
 
                 // Slipstream on long straight when speed advantage is modest: tuck behind until close, then pop out
@@ -1112,14 +1209,14 @@ namespace spartan
                     }
                 }
 
-                // Inside dive-bomb / out-braking when approaching a corner
-                if ((approaching_corner || here.in_corner) && gap_now < 55.0f && achievable_v >= plan_speed - 2.0f)
+                // Out-brake a nearby rival on the inside before turn-in
+                if (approaching_corner && gap_now < min(45.0f, 10.0f + 2.0f * (speed - primary_ahead->speed)) && achievable_v >= plan_speed - 2.0f)
                 {
                     const bool on_inside = (cand - primary_ahead->lateral) * corner_dir > 0.5f;
                     if (on_inside)
                     {
                         score      += 5.5f * m_profile.overtake_boldness;
-                        is_divebomb = true;
+                        inside_pass = true;
                     }
                     else if (gap_now < 18.0f && (primary_ahead->lateral * corner_dir > 0.5f))
                     {
@@ -1129,8 +1226,9 @@ namespace spartan
                 }
             }
 
-            // Defensive driving (Pro+): cover the inside line once before a braking zone when a faster rival attacks
-            if (!primary_ahead && !side_by_side && attacker_behind && approaching_corner && m_profile.defense_strength > 0.1f && m_defend_cooldown <= 0.0f)
+            // Defensive driving: cover the inside line once before a braking zone when a faster rival attacks
+            if (!primary_ahead && !side_by_side && attacker_behind && approaching_corner && load < 0.45f
+                && m_profile.defense_strength > 0.1f && m_defend_cooldown <= 0.0f)
             {
                 const float inside_pos = corner_dir > 0.0f
                     ? min(corridor_max, max(corridor_min, corridor_max - 1.2f))
@@ -1150,7 +1248,7 @@ namespace spartan
                 best_offset      = cand;
                 best_is_defend   = is_defend;
                 best_is_slip     = is_slip;
-                best_is_divebomb = is_divebomb;
+                best_inside_pass = inside_pass;
             }
         }
 
@@ -1170,7 +1268,7 @@ namespace spartan
             m_pass_target = best_offset;
         }
         m_pass_target = clamp(m_pass_target, side_min, side_max);
-        if (best_is_divebomb)
+        if (best_inside_pass)
         {
             m_attack_bonus = m_profile.late_brake_bonus;
         }
@@ -1180,11 +1278,20 @@ namespace spartan
 
         // Corridor safety speed if track narrows while we're boxed out by a rival
         m_corridor_speed = m_settings.max_speed;
-        const float edge_out_left  = -here.room_left + edge_clearance - here.offset;
-        const float edge_out_right = here.room_right - edge_clearance - here.offset;
-        if (m_pass_offset < edge_out_left - 0.1f || m_pass_offset > edge_out_right + 0.1f)
-        {
+        if (m_pass_offset < local_min - 0.1f || m_pass_offset > local_max + 0.1f)
             m_corridor_speed = max(speed * 0.85f, 10.0f);
+
+        // If the line crosses the road faster than we can get back to it,
+        // free up enough lateral acceleration to move in before the kerb.
+        for (int i = 0; i < steps; ++i)
+        {
+            const float outside = max(left_limit[i] - selected_path[i + 1], selected_path[i + 1] - right_limit[i]);
+            if (outside > 0.2f && fabsf(m_pass_offset) > 0.5f)
+            {
+                const float time = max(interval * (i + 1) - response, 0.5f);
+                const float reserve = clamp(2.0f * outside / (time * time * available), 0.0f, 0.28f);
+                m_corridor_speed = min(m_corridor_speed, max(plan_speed * sqrtf(1.0f - reserve), 10.0f));
+            }
         }
 
         // Moving outwards in a turn costs additional inward acceleration
@@ -1225,11 +1332,17 @@ namespace spartan
             }
         }
 
-        m_obstacle_gap = 1000.0f; // Closed circuits rely on validated spline track bounds + dynamic car tracking
+        // A point-to-point race can have roadside objects inside the road mesh.
+        if (!m_line->IsClosed() && (m_obstacle_time -= delta_time) <= 0.0f)
+        {
+            m_obstacle_time = 0.1f;
+            m_obstacle_gap = ObstacleGap(m_pass_offset, speed);
+        }
         m_blocker      = Blocker();
         if (blocker)
         {
-            m_blocker = { true, blocker_gap, blocker->speed, true, best_is_slip };
+            m_blocker = { true, blocker_gap, blocker->speed, true };
+            m_blocker.decel = LeadDeceleration(blocker->car, speed);
         }
 
         m_stats.passing       = fabsf(m_pass_target) > 0.75f && !best_is_defend && !best_is_slip;
@@ -1243,6 +1356,20 @@ namespace spartan
         const Vector3 position      = m_car->GetRootEntity()->GetPosition();
         const float length          = m_line->GetLength();
         const float edge_clearance  = max(1.5f, m_model.width * 0.5f + 0.4f);
+        const float sight           = min(500.0f, m_line->IsClosed() ? length * 0.5f : length);
+        const auto& here            = m_line->GetPoint(m_index);
+        vector<const Traffic*> sources;
+        for (uint64_t id : m_traffic_sources)
+            if (Entity* entity = World::GetEntityById(id))
+                if (Traffic* traffic = entity->GetComponent<Traffic>())
+                    sources.push_back(traffic);
+        auto distance_ahead = [&](float distance)
+        {
+            float along = distance - m_distance;
+            if (m_line->IsClosed() && fabsf(along) > length * 0.5f)
+                along -= copysignf(length, along);
+            return along;
+        };
 
         struct Nearby
         {
@@ -1250,18 +1377,36 @@ namespace spartan
             float lateral          = 0.0f;
             float speed            = 0.0f;
             float intended_lateral = 0.0f;
-            size_t index           = 0;
             float lateral_speed    = 0.0f;
             const Car* car         = nullptr;
+            bool oncoming          = false;
+            bool crossing          = false;
         };
+        // Around a junction, two cars following the same road can trace
+        // quite different arcs. Keep the leader in view until both have
+        // straightened out instead of accelerating alongside it mid-turn.
+        const float approach_speed = max(speed, 0.0f);
+        const float stop_distance = approach_speed * approach_speed / max(m_model.BrakingLimit(speed) * 1.4f, 2.0f);
+        const float turn_preview = clamp(stop_distance + approach_speed * 0.4f + 10.0f, 35.0f, 160.0f);
+        bool tight_turn = false;
+        for (float d = 0.0f; d <= turn_preview; d += 5.0f)
+        {
+            if (fabsf(m_line->CurvatureAt(m_distance + d)) > 0.025f)
+            {
+                tight_turn = true;
+                break;
+            }
+        }
         vector<Nearby> nearby;
         m_obstacle_time -= delta_time;
         const bool scan_obstacles = m_obstacle_time <= 0.0f;
         if (scan_obstacles)
         {
             m_obstacle_time         = 0.1f;
-            const float current_gap = ObstacleGap(m_line_error, speed);
-            const float target_gap  = ObstacleGap(m_pass_target, speed);
+            // Even when following slow traffic, look far enough ahead to
+            // plan a way around a blocked lane before closing the gap.
+            const float current_gap = ObstacleGap(m_line_error, speed, 50.0f);
+            const float target_gap  = ObstacleGap(m_pass_target, speed, 50.0f);
             if (current_gap > target_gap + 5.0f && target_gap < max(30.0f, speed * 4.0f))
             {
                 m_pass_target = m_line_error;
@@ -1276,9 +1421,7 @@ namespace spartan
         }
         if (m_obstacle_gap < 180.0f)
         {
-            float fraction     = 0.0f;
-            const size_t index = m_line->IndexAt(m_distance + m_obstacle_gap + open_car_length, fraction);
-            nearby.push_back({ m_obstacle_gap + open_car_length, m_line_error, 0.0f, m_line_error, index });
+            nearby.push_back({ m_obstacle_gap + open_car_length, m_line_error, 0.0f, m_line_error });
         }
 
         unordered_map<const Car*, TrafficCar> seen;
@@ -1290,55 +1433,151 @@ namespace spartan
                 continue;
             }
             const Vector3 at = root->GetPosition();
-            if (Vector3::DistanceSquared(at, position) > traffic_range * traffic_range)
+            if (Vector3::DistanceSquared(at, position) > sight * sight)
             {
                 continue;
             }
             TrafficCar track = { at, Vector3::Zero };
             const auto known = m_traffic.find(other);
-            if (known != m_traffic.end())
+            // Distant traffic runs on splines. A pooled car can reappear on a
+            // different road in one tick, invalidating both velocity and hint.
+            const bool tracked = known != m_traffic.end() && Vector3::DistanceSquared(at, known->second.position) < 225.0f;
+            if (tracked)
             {
                 const Vector3 measured = (at - known->second.position) / max(delta_time, 1e-4f);
-                track.velocity         = measured.Length() < 90.0f ? known->second.velocity + (measured - known->second.velocity) * min(1.0f, delta_time / 0.4f) : known->second.velocity;
+                track.velocity         = known->second.velocity + (measured - known->second.velocity) * min(1.0f, delta_time / 0.12f);
             }
-            seen[other] = track;
-
-            RacingLine::Projection projection = m_line->Project(at, known != m_traffic.end() ? known->second.index : m_index, known == m_traffic.end());
-            seen[other].index = projection.index;
+            const auto projection = m_line->Project(at, tracked ? known->second.index : m_index, !tracked);
+            track.index = projection.index;
             if (Physics* body = root->GetComponent<Physics>(); body && CarPhysics::Get(*body).IsVehicleSimulationActive())
             {
-                track.velocity = body->GetLinearVelocity();
+                const Vector3 velocity = body->GetLinearVelocity();
+                if (velocity.IsFinite())
+                    track.velocity = velocity;
             }
-            seen[other].velocity = track.velocity;
-            float along = projection.distance - m_distance;
+            else if (!tracked && root->GetForward().Dot(m_line->DirectionAt(track.index)) < -0.5f)
+            {
+                track.velocity = root->GetForward() * traffic_pace;
+            }
+            auto& entry = seen[other];
+            entry = track;
+            const float along = distance_ahead(projection.distance);
             const RacingLine::Point& point = m_line->GetPoint(projection.index);
-            const bool on_line = projection.center_offset > -point.room_left - 1.5f && projection.center_offset < point.room_right + 1.5f && fabsf(at.y - point.position.y) < 4.0f;
-            if (on_line && along > -80.0f && along < 230.0f)
+            const float margin = tight_turn && along < 30.0f ? 3.5f : 1.5f;
+            const bool on_line = projection.center_offset > -point.room_left - margin && projection.center_offset < point.room_right + margin
+                && fabsf(at.y - point.position.y) < 4.0f && fabsf((at - point.position).Dot(point.direction)) < point.step + 4.0f;
+            if (on_line && along > -80.0f && along < sight)
             {
                 float intended = projection.line_error;
-                if (const AiDriver* driver = other->GetAiDriver(); driver && driver->m_line->GetTrackEntityId() == m_line->GetTrackEntityId())
+                if (const AiDriver* driver = other->GetAiDriver(); driver && driver->m_line == m_line)
                 {
-                    intended += driver->m_pass_target - driver->m_line_error;
+                    intended = driver->m_pass_target;
                 }
-                nearby.push_back({ along, projection.line_error, track.velocity.Dot(m_line->DirectionAt(projection.index)), intended, projection.index, track.velocity.Dot(point.line_right), other });
-                continue;
+                const float longitudinal = track.velocity.Dot(point.direction);
+                const float alignment = root->GetForward().Dot(point.direction);
+                const bool oncoming = longitudinal < -1.0f || alignment < -0.5f;
+                // A single move in a passing lane can clear more than one car.
+                // Count each bumper we actually cleared, even before merging.
+                if (alignment > 0.5f && !oncoming)
+                {
+                    entry.was_ahead = tracked && known->second.was_ahead;
+                    if (along > open_car_length)
+                        entry.was_ahead = true;
+                    else if (along < -open_car_length && entry.was_ahead && speed > 3.0f)
+                    {
+                        ++m_stats.overtakes;
+                        entry.was_ahead = false;
+                    }
+                }
+                // Two lanes can converge into one tight junction. Protect
+                // the passing line as well as the home line while closing
+                // on a driver who has to swing across to make the turn.
+                if (tight_turn && !oncoming && alignment > 0.5f && longitudinal > 0.5f
+                    && along > 0.0f && along < turn_preview && fabsf(projection.line_error) < 5.5f)
+                    intended = m_pass_target;
+                nearby.push_back({ along, projection.line_error, longitudinal, intended, track.velocity.Dot(point.right), other, oncoming, fabsf(alignment) < 0.5f });
+                // In stop-and-go traffic a turning car can slow almost to
+                // rest before reaching our lane. Keep its crossing clear
+                // even if extrapolating its speed no longer reaches us.
+                const float across = root->GetForward().Dot(point.right);
+                if (oncoming && along > 0.0f && along < 35.0f && fabsf(across) > 0.35f)
+                {
+                    const float lane = clamp(projection.line_error, min(m_line_error, m_pass_target), max(m_line_error, m_pass_target));
+                    const float travel = (lane - projection.line_error) / across;
+                    const float conflict = along + alignment * travel;
+                    if (travel >= 0.0f && travel < 12.0f && conflict > 0.0f)
+                        nearby.push_back({ conflict, projection.line_error, 0.0f, lane, 0.0f, other, false, true });
+                }
+                if (along < 0.0f || (alignment > 0.85f && fabsf(projection.line_error) < open_corridor))
+                    continue;
             }
 
-            if (planar(track.velocity).LengthSquared() < 1.0f)
+            // A car approaching in the other lane may be turning across us.
+            // Follow the committed turn through the junction, even before its
+            // heading has changed. For free-driving cars use measured velocity.
+            const float other_speed = planar(track.velocity).Length();
+            const float reach = max(65.0f, speed * 4.5f) + other_speed * 4.5f;
+            if (other_speed < 1.0f || Vector3::DistanceSquared(at, position) > reach * reach
+                || (along <= 0.0f && track.velocity.Dot(point.direction) > 0.9f * other_speed))
             {
                 continue;
             }
-            for (float t : { 0.75f, 1.5f, 2.25f })
+            float progress = 0.0f;
+            const road_traffic::Path* path = nullptr;
+            for (const Traffic* traffic : sources)
             {
-                const Vector3 future                  = at + planar(track.velocity) * t;
-                const RacingLine::Projection crossing = m_line->Project(future, m_index, false);
+                path = traffic->GetRoadPath(other, progress);
+                if (path)
+                    break;
+            }
+            // A fast crossing car can travel more than three lanes in
+            // 0.75 seconds. Limit the gap between probes to one lane.
+            const float horizon = path ? 4.5f : 2.25f;
+            const float step = horizon / ceilf(horizon * clamp(other_speed / 3.5f, 2.0f, 25.0f));
+            const float left = min(m_line_error, m_pass_target);
+            const float right = max(m_line_error, m_pass_target);
+            for (float t = step; t < horizon + 0.5f * step; t += step)
+            {
+                const auto pose = path ? path->Sample(progress + other_speed * t) : road_traffic::Pose{ at + planar(track.velocity) * t, planar(track.velocity) / other_speed };
+                const Vector3 future = pose.position;
+                float fraction = 0.0f;
+                const size_t hint = m_line->IndexAt(projection.distance - other_speed * t, fraction);
+                const RacingLine::Projection crossing = m_line->Project(future, hint, false);
                 const RacingLine::Point& future_point = m_line->GetPoint(crossing.index);
-                const bool crosses = crossing.center_offset > -future_point.room_left - 0.5f && crossing.center_offset < future_point.room_right + 0.5f && fabsf(future.y - future_point.position.y) < 4.0f;
-                const float future_along = crossing.distance - m_distance;
+                // Follow the turn all the way into the lane we actually
+                // occupy. Its first intersection with the home lane may
+                // still be clear of a driver partway through a pass.
+                const float lane = clamp(crossing.line_error, left, right);
+                if (fabsf(future.y - future_point.position.y) >= 4.0f
+                    || fabsf(crossing.line_error - lane) >= open_corridor + 0.5f
+                    || fabsf((future - future_point.position).Dot(future_point.direction)) >= future_point.step + 4.0f)
+                    continue;
+                const float alignment    = pose.tangent.Dot(future_point.direction);
+                const float future_along = distance_ahead(crossing.distance);
                 const float arrival      = future_along / max(speed, 3.0f);
-                if (crosses && future_along > 0.0f && future_along < 120.0f && fabsf(arrival - t) < 1.5f)
+                // A merging car may already be parallel when it reaches
+                // us. Make room for it as a moving leader before the two
+                // lanes meet, even when it is still outside the road edge.
+                if (alignment >= 0.75f && t <= 2.5f && along > 0.0f && future_along > along
+                    && fabsf(crossing.line_error - lane) < open_corridor
+                    && fabsf(projection.line_error - lane) > fabsf(crossing.line_error - lane) + 0.75f)
                 {
-                    nearby.push_back({ future_along, crossing.line_error, track.velocity.Dot(m_line->DirectionAt(crossing.index)), crossing.line_error, crossing.index });
+                    const float pace = min(other_speed * alignment, (future_along - along) / t);
+                    nearby.push_back({ along, projection.line_error, pace, lane, 0.0f, other, false, true });
+                    break;
+                }
+                // Cutting across opposing traffic at a shallow fork still
+                // requires a stop. Exclude only nearly parallel oncoming
+                // cars, which are handled by the lane and closing checks.
+                if (alignment > -0.97f && alignment < 0.85f && future_along > 0.0f && fabsf(arrival - t) < 1.8f)
+                {
+                    // Stop short of the intersection itself. At a shallow
+                    // angle the turning car still travels towards us after
+                    // its front corner first reaches our lane.
+                    const float across = pose.tangent.Dot(future_point.right);
+                    const float travel = fabsf(across) > 0.1f ? clamp((lane - crossing.line_error) / across, 0.0f, 8.0f) : 0.0f;
+                    const float conflict = future_along + min(0.0f, alignment) * travel;
+                    nearby.push_back({ max(0.1f, conflict), crossing.line_error, 0.0f, lane, 0.0f, other, false, true });
                     break;
                 }
             }
@@ -1346,47 +1585,77 @@ namespace spartan
         m_traffic     = move(seen);
         m_pass_commit = max(m_pass_commit - delta_time, 0.0f);
 
+        // The reference path on a live route runs down the rightmost lane.
+        // Derive the road divider from the two edges. On a four-lane road
+        // there is an entire passing lane before reaching opposing traffic.
+        auto divider = [](const RacingLine::Point& point)
+        {
+            return (point.room_right - point.room_left) * 0.5f;
+        };
+        auto left_limit = [&](const RacingLine::Point& point)
+        {
+            const float middle = divider(point);
+            const float edge = -middle >= open_corridor + edge_clearance ? middle : -point.room_left;
+            return edge + edge_clearance - point.offset;
+        };
+        auto borrows_lane = [&](const RacingLine::Point& point, float offset)
+        {
+            return divider(point) < -0.5f && point.offset + offset - edge_clearance < divider(point);
+        };
+
         float minimum_offset = -numeric_limits<float>::max();
         float maximum_offset = numeric_limits<float>::max();
-        for (float seconds = 0.0f; seconds <= 5.0f; seconds += 0.15f)
+        for (float seconds = 0.0f; seconds <= 2.5f; seconds += 0.15f)
         {
             float fraction    = 0.0f;
-            const auto& point = m_line->GetPoint(m_line->IndexAt(min(m_distance + max(speed, 5.0f) * seconds, length), fraction));
-            minimum_offset    = max(minimum_offset, -point.room_left + edge_clearance - point.offset);
+            const auto& point = m_line->GetPoint(m_line->IndexAt(m_distance + max(speed, 5.0f) * seconds, fraction));
+            minimum_offset    = max(minimum_offset, left_limit(point));
             maximum_offset    = min(maximum_offset, point.room_right - edge_clearance - point.offset);
         }
         if (minimum_offset > maximum_offset)
         {
-            const auto& point = m_line->GetPoint(m_index);
-            minimum_offset    = -point.room_left + edge_clearance - point.offset;
-            maximum_offset    = max(minimum_offset, point.room_right - edge_clearance - point.offset);
+            minimum_offset = left_limit(here);
+            maximum_offset = max(minimum_offset, here.room_right - edge_clearance - here.offset);
         }
 
-        auto fits = [&](float offset, size_t index)
+        // A wet lane change needs time to unwind steering before the car
+        // reaches the new line, especially on the return towards the verge.
+        const float low_grip = m_model.LowGripFactor();
+        const float wet_speed = low_grip * clamp((speed - 20.0f) / 22.0f, 0.0f, 1.0f);
+        const float response = 1.0f - 0.40f * low_grip - 0.25f * wet_speed;
+        const float rate = clamp(speed * 0.13f, 1.8f, clamp(m_profile.lane_change_rate, 2.5f, 3.8f)) * response;
+        const float lateral_budget = max(0.8f, m_model.CorneringLimit(speed) * (0.70f - 0.4f * wet_speed) - speed * speed * fabsf(here.curvature));
+        auto shift_time = [&](float shift)
         {
-            if (offset < minimum_offset || offset > maximum_offset)
-            {
-                return false;
-            }
-            for (size_t i : { m_index, index })
-            {
-                const RacingLine::Point& point = m_line->GetPoint(i);
-                const float center             = point.offset + offset;
-                if (center < -point.room_left + edge_clearance || center > point.room_right - edge_clearance)
-                {
-                    return false;
-                }
-            }
-            return true;
+            // Allow for steering lag and both accelerating and arresting lateral motion.
+            return 0.25f + max(1.5f * fabsf(shift) / rate, 2.0f * sqrtf(fabsf(shift) / lateral_budget));
         };
 
-        auto merge_clear = [&](float target)
+        auto merge_clear = [&](float target, bool escaping = false)
         {
-            const float rate     = clamp(speed * 0.06f, 1.5f, 2.0f) * clamp(speed / 2.0f, 0.1f, 1.0f);
-            const float duration = max(1.5f, 1.5f * fabsf(target - m_line_error) / rate);
+            const float duration = shift_time(target - m_line_error);
             for (const Nearby& car : nearby)
             {
-                for (float t = 0.0f; t < max(duration, 3.0f); t += 0.15f)
+                // On the brakes we may stay alongside much longer than a
+                // constant-speed prediction suggests. Before turning back,
+                // either clear the other car or have room to slot in behind.
+                if (target == 0.0f && !car.oncoming && car.along > -open_car_length - 2.0f
+                    && (fabsf(car.lateral) < open_corridor + 0.4f || fabsf(car.intended_lateral) < open_corridor + 0.4f))
+                {
+                    const float closing = max(speed - car.speed, 0.0f);
+                    const float decel = max(2.0f, m_model.BrakingLimit(speed) * m_profile.brake_use * 0.72f);
+                    if (car.along < open_car_length + 2.0f + closing * 0.35f + closing * closing / (2.0f * decel))
+                        return false;
+                }
+                // A slower car behind us need not veto a move away from it.
+                if (car.along < -open_car_length && car.speed <= speed
+                    && (m_line_error - car.lateral) * (target - m_line_error) >= 0.0f
+                    && fabsf(target - car.lateral) > open_corridor + 0.4f && fabsf(car.lateral_speed) < 0.5f)
+                    continue;
+                // An approaching car must never veto moving away from it.
+                if (escaping && car.oncoming && car.lateral < target - open_corridor)
+                    continue;
+                for (float t = 0.0f; t < duration + 0.35f; t += 0.15f)
                 {
                     const float end = t + 0.15f;
                     const float a   = car.along + (car.speed - speed) * t;
@@ -1400,9 +1669,9 @@ namespace spartan
                         const float u = clamp(time / duration, 0.0f, 1.0f);
                         return m_line_error + (target - m_line_error) * u * u * (3.0f - 2.0f * u);
                     };
-                    const float other_a     = car.lateral + clamp(car.lateral_speed * t, -open_pass_spacing, open_pass_spacing);
-                    const float other_b     = car.lateral + clamp(car.lateral_speed * end, -open_pass_spacing, open_pass_spacing);
-                    const float uncertainty = 0.25f + 0.15f * end;
+                    const float other_a     = car.lateral + car.lateral_speed * min(t, 0.65f);
+                    const float other_b     = car.lateral + car.lateral_speed * min(end, 0.65f);
+                    const float uncertainty = min(0.15f + 0.10f * end, 0.45f);
                     const float left        = min({ other_a, other_b, car.intended_lateral }) - open_corridor - uncertainty;
                     const float right       = max({ other_a, other_b, car.intended_lateral }) + open_corridor + uncertainty;
                     if (max(offset_at(t), offset_at(end)) > left && min(offset_at(t), offset_at(end)) < right)
@@ -1414,139 +1683,292 @@ namespace spartan
             return true;
         };
 
-        const Nearby* blocker = nullptr;
+        auto overlaps = [](const Nearby& car, float offset, float margin = 0.0f)
+        {
+            const float predicted = car.lateral + car.lateral_speed * 0.65f;
+            const float clearance = open_corridor + margin;
+            return offset > min({ car.lateral, predicted, car.intended_lateral }) - clearance
+                && offset < max({ car.lateral, predicted, car.intended_lateral }) + clearance;
+        };
+        auto time_to_oncoming = [&](float offset, float pace)
+        {
+            float time = numeric_limits<float>::max();
+            for (const Nearby& car : nearby)
+            {
+                if (car.oncoming && car.along > 0.0f && overlaps(car, offset, 0.4f))
+                {
+                    // Reserve closing distance even on first sight of a spline
+                    // vehicle, before its measured velocity has settled.
+                    const float closing = max(pace, 0.0f) + max(-car.speed, traffic_pace);
+                    time = min(time, (car.along - open_car_length) / closing);
+                }
+            }
+            return time;
+        };
+
+        const Nearby* leader = nullptr;
+        const Nearby* passing = nullptr;
         for (const Nearby& car : nearby)
         {
-            const bool ahead = car.along > 0.0f;
-            const bool path  = fabsf(car.lateral - m_pass_target) < open_corridor || (fabsf(car.lateral - m_pass_offset) < open_corridor && car.along < 12.0f);
-            if (ahead && path && (!blocker || car.along < blocker->along))
-            {
-                blocker = &car;
-            }
+            if (car.car && car.car == m_pass_car)
+                passing = &car;
+            if (car.along > 0.0f && overlaps(car, 0.0f) && (!leader || car.along < leader->along))
+                leader = &car;
         }
 
-        if (scan_obstacles && blocker && m_pass_target == 0.0f && fabsf(m_pass_offset) < 0.5f && fabsf(m_line_error) < 1.0f
-            && blocker->along < min(max(25.0f, speed * (blocker->speed < 3.0f ? 5.0f : 1.5f)), 120.0f)
-            && blocker->speed < plan_speed - 3.0f && (speed > 3.0f || (blocker->speed < 1.0f && blocker->along > open_car_length + 2.0f)))
+        m_corridor_speed = m_settings.max_speed;
+        const float braking = max(2.0f, m_model.BrakingLimit(speed) * m_profile.brake_use);
+        const float return_time = shift_time(max(fabsf(m_pass_target), fabsf(m_line_error)));
+        const float approach = min(time_to_oncoming(m_pass_target, speed), time_to_oncoming(m_line_error, speed));
+        bool escaping = false;
+
+        // A guardrail end or parked vehicle can intrude into the outer
+        // part of a lane. Try a small correction on our own side first.
+        // A full-width pass may have no room to merge before a junction.
+        if (scan_obstacles && m_pass_target == 0.0f && m_obstacle_gap < 180.0f)
         {
-            const float closing   = max(speed - max(blocker->speed, 0.0f), 4.0f);
-            const float pass_time = min((blocker->along + open_car_length * 2.0f + 10.0f) / closing, 12.0f);
-            for (float side : { -1.0f, 1.0f })
+            float fraction = 0.0f;
+            const auto& road = m_line->GetPoint(m_line->IndexAt(m_distance + m_obstacle_gap, fraction));
+            for (float offset : { -0.65f, 0.65f, -1.25f, 1.25f, -1.85f, 1.85f })
             {
-                const float offset = blocker->lateral + side * open_pass_spacing;
-                bool clear         = fabsf(offset - m_pass_offset) > 1.0f && fabsf(offset) <= open_pass_spacing + 2.0f
-                    && offset > minimum_offset + 0.5f && offset < maximum_offset - 0.5f
-                    && fits(offset, blocker->index) && merge_clear(offset)
-                    && ObstacleGap(offset, speed) > min(blocker->along + 15.0f, 180.0f);
-                for (const Nearby& car : nearby)
-                {
-                    if (!clear)
-                    {
-                        break;
-                    }
-                    if (&car == blocker || fabsf(car.lateral - offset) > open_corridor + 0.5f)
-                    {
-                        continue;
-                    }
-                    if (car.speed > -1.0f)
-                    {
-                        clear = car.along < -10.0f || car.along > blocker->along + 25.0f;
-                    }
-                    else
-                    {
-                        clear = car.along < 0.0f || car.along > blocker->along + 30.0f + (speed - car.speed) * pass_time;
-                    }
-                }
-                if (clear)
+                if (offset < minimum_offset || offset > maximum_offset || borrows_lane(here, offset)
+                    || borrows_lane(road, offset) || offset < left_limit(road) || road.offset + offset > road.room_right - edge_clearance)
+                    continue;
+                const float reach = min(180.0f, m_obstacle_gap + 10.0f);
+                if (merge_clear(offset) && ObstacleGap(offset, speed, reach) > reach)
                 {
                     m_pass_target = offset;
-                    m_pass_commit = 2.5f;
-                    m_pass_car    = blocker->car;
-                    blocker       = nullptr;
+                    m_pass_car = nullptr;
+                    m_pass_commit = 1.0f;
                     break;
                 }
             }
         }
-        else if (scan_obstacles && m_pass_target != 0.0f)
+
+        if (m_pass_target != 0.0f)
         {
-            bool line_clear = true;
-            bool danger     = false;
-            for (const Nearby& car : nearby)
+            // Re-evaluate the exit every tick. A car can turn into the road or
+            // the car being passed can accelerate after the move was accepted.
+            const float remaining = passing ? max(0.0f, passing->along + open_car_length + 3.0f) : 0.0f;
+            const float clear_time = passing ? remaining / max(0.5f, speed - passing->speed) : 0.0f;
+            const bool borrowed = borrows_lane(here, m_pass_target);
+            const bool narrows = m_pass_target < minimum_offset || m_pass_target > maximum_offset;
+            const bool stalled = passing && remaining > 0.0f && m_pass_commit <= 0.0f && speed < passing->speed + 1.0f;
+            const bool abort = approach < clear_time + return_time + 0.8f || narrows || stalled
+                || (borrowed && m_pass_commit <= 0.0f && remaining > 0.0f);
+            bool rejoin = scan_obstacles && (passing ? remaining <= 0.0f : m_pass_commit <= 0.0f);
+            if (rejoin && !abort && !borrowed && m_pass_target < -open_corridor)
             {
-                if (car.car && car.car == m_pass_car && car.along > -open_car_length - 3.0f)
+                // Unwinding a lane change and turning into a bend both
+                // need lateral grip. In a second lane going our way, hold
+                // the line through hard braking and merge on the exit.
+                const float reach = max(speed, 5.0f) * (return_time + 0.6f);
+                for (float d = 0.0f; d <= reach; d += 5.0f)
                 {
-                    line_clear = false;
-                }
-                const bool close = car.along > -open_car_length - 3.0f && car.along < open_car_length + 5.0f;
-                const bool slow  = car.along > 0.0f && car.along < 70.0f && car.speed < plan_speed - 1.0f;
-                if (fabsf(car.lateral) < open_corridor + 0.3f && (close || slow))
-                {
-                    line_clear = false;
-                }
-                if (fabsf(car.lateral - m_pass_target) < open_corridor && car.speed < -1.0f && car.along > 0.0f && car.along < (speed - car.speed) * 2.5f + 20.0f)
-                {
-                    danger = true;
+                    const float pace = min(SpeedAt(m_distance + d), speed + 6.0f);
+                    if (pace * pace * fabsf(m_line->PeakCurvatureAt(m_distance + d)) > 0.5f * m_model.CorneringLimit(pace))
+                    {
+                        rejoin = false;
+                        break;
+                    }
                 }
             }
-            if (((line_clear && m_pass_commit <= 0.0f) || danger || !fits(m_pass_target, m_index)) && merge_clear(0.0f)
-                && ObstacleGap(0.0f, speed) > min(180.0f, max(40.0f, speed * 5.0f)))
+            if (abort || rejoin)
             {
-                m_pass_target = 0.0f;
-                m_pass_car    = nullptr;
+                const float distance = min(180.0f, max(m_pass_car ? 15.0f : 50.0f, speed * return_time));
+                if (merge_clear(0.0f, abort) && ObstacleGap(0.0f, speed, distance) > distance)
+                {
+                    m_pass_target = 0.0f;
+                    m_pass_car = nullptr;
+                    m_pass_commit = 0.6f;
+                    escaping = approach < return_time + 0.8f;
+                }
+                else if (abort && passing && remaining > 0.0f)
+                {
+                    // No gap in the home lane. Drop back behind the leader
+                    // unless we are already alongside and clearing its nose
+                    // is quicker than losing the overlap under full braking.
+                    const float closing = speed - passing->speed;
+                    const float back = max(0.0f, open_car_length + 3.0f - passing->along);
+                    const float fall_back = (closing + sqrtf(closing * closing + 2.0f * braking * back)) / braking;
+                    if (passing->along > open_car_length || fall_back < clear_time)
+                        m_corridor_speed = max(0.0f, passing->speed - 5.0f);
+                }
+            }
+        }
+        else if (scan_obstacles && !tight_turn && leader && !leader->oncoming && !leader->crossing && m_pass_commit <= 0.0f
+            && fabsf(m_pass_offset) < 0.5f && fabsf(m_line_error) < 1.0f && leader->speed < plan_speed - 3.0f
+            // Give a standing grid time to launch. A growing gap is not
+            // a passing opportunity even if our planned speed is higher.
+            && leader->speed <= speed + 0.5f && (m_race_clock > 1.5f || speed > leader->speed + 3.0f)
+            && (speed > 3.0f || (leader->speed < 1.0f && leader->along > open_car_length + 2.0f)))
+        {
+            // Decide before entering the slower car's braking envelope. Include
+            // modest acceleration so a driver stuck at its speed can pull out.
+            const float pace = min(plan_speed, speed + clamp(m_model.AccelLimit(speed) * 1.5f, 0.0f, 6.0f));
+            const float closing = pace - max(0.0f, leader->speed);
+            const float start_gap = clamp(max(3.0f * closing, (speed * speed - leader->speed * leader->speed) / (1.5f * braking)) + 12.0f, 28.0f, 220.0f);
+            if (closing > 2.0f && leader->along < start_gap)
+            {
+                for (float side : { -1.0f, 1.0f })
+                {
+                    const float offset = clamp(leader->lateral + side * open_pass_spacing, minimum_offset, maximum_offset);
+                    if (side * (offset - leader->lateral) < open_corridor + 0.4f || fabsf(offset) > open_pass_spacing + 2.0f
+                        || !merge_clear(offset))
+                        continue;
+
+                    const float duration = shift_time(offset);
+                    float clear_time = max(duration, (leader->along + open_car_length + 3.0f) / closing);
+                    const Nearby* last = leader;
+                    // Do not squeeze into a short gap between two cars.
+                    // In a second same-direction lane, check whether we can
+                    // safely stay out until both have been cleared instead.
+                    if (-divider(here) >= open_corridor + edge_clearance)
+                    {
+                        const Nearby* next = nullptr;
+                        for (const Nearby& car : nearby)
+                        {
+                            if (car.along > leader->along && overlaps(car, 0.0f) && (!next || car.along < next->along))
+                                next = &car;
+                        }
+                        if (next && !next->oncoming && !next->crossing
+                            && next->speed < pace - 2.0f && !overlaps(*next, offset, 0.3f)
+                            && next->along + (next->speed - pace) * (clear_time + duration + 0.8f) < 12.0f + min(next->speed, 8.0f))
+                        {
+                            last = next;
+                            clear_time = max(clear_time, (next->along + open_car_length + 3.0f) / (pace - next->speed));
+                        }
+                    }
+                    const float pass_time = clear_time + duration + 0.8f;
+                    const float travel = pass_time * pace;
+                    if (travel > sight || time_to_oncoming(offset, pace) < pass_time || (!m_line->IsClosed() && travel > length - m_distance))
+                        continue;
+
+                    // Require enough width, visibility and cornering reserve to
+                    // get all the way back, including across changes of road.
+                    bool clear = true;
+                    bool parallel_lane = offset < -open_corridor;
+                    for (float ahead = 0.0f; ahead <= travel; ahead += 5.0f)
+                    {
+                        float fraction = 0.0f;
+                        const auto& road = m_line->GetPoint(m_line->IndexAt(m_distance + ahead, fraction));
+                        const float center = road.offset + offset;
+                        // A second same-direction lane is no guarantee of a
+                        // safe exit. Traffic can turn across us at a junction.
+                        const bool borrowed = borrows_lane(road, offset);
+                        parallel_lane &= !borrowed && -divider(road) >= open_corridor + edge_clearance;
+                        const float usable = borrowed ? 0.55f : 0.72f;
+                        if (offset < left_limit(road) || center > road.room_right - edge_clearance
+                            || (borrowed && (last != leader || travel + traffic_pace * pass_time > sight))
+                            || pace * pace * fabsf(road.peak_curvature) > usable * m_model.CorneringLimit(pace)
+                            || SpeedAt(m_distance + ahead) < pace * 0.90f)
+                        {
+                            clear = false;
+                            break;
+                        }
+                    }
+                    for (const Nearby& car : nearby)
+                    {
+                        if (!clear || &car == leader || &car == last || car.oncoming)
+                            continue;
+                        const float end = car.along + (car.speed - pace) * pass_time;
+                        const float rejoin = car.along + (car.speed - pace) * clear_time;
+                        // An unbroken queue need not block a free lane going
+                        // our way. Stay out until merge_clear finds a gap.
+                        // A borrowed lane always requires an exit up front.
+                        const bool queue = parallel_lane && !car.crossing && car.along > last->along
+                            && car.speed >= -0.5f && car.speed < pace - 2.0f;
+                        const float cushion = min(max(car.speed, 0.0f), 8.0f);
+                        if ((overlaps(car, offset, 0.3f) && min(car.along, end) < 9.0f && max(car.along, end) > -9.0f)
+                            || (!queue && overlaps(car, 0.0f) && min(rejoin, end) < 12.0f + cushion && max(rejoin, end) > -9.0f))
+                            clear = false;
+                    }
+                    if (clear && ObstacleGap(offset, speed, travel) > min(travel, 180.0f))
+                    {
+                        m_pass_target = offset;
+                        m_pass_commit = clear_time + 0.75f;
+                        m_pass_car = last->car;
+                        break;
+                    }
+                }
             }
         }
 
         const float bounded_target = clamp(m_pass_target, minimum_offset, maximum_offset);
-        if (merge_clear(bounded_target))
-        {
-            m_pass_target = bounded_target;
-        }
-        m_corridor_speed = m_settings.max_speed;
         if (fabsf(bounded_target - m_pass_target) > 0.01f)
         {
-            for (float ahead = 2.0f; ahead <= max(speed, 5.0f) * 3.0f; ahead += 2.0f)
+            if (merge_clear(bounded_target))
+                m_pass_target = bounded_target;
+            else
             {
-                float fraction    = 0.0f;
-                const auto& point = m_line->GetPoint(m_line->IndexAt(min(m_distance + ahead, length), fraction));
-                const float center = point.offset + m_pass_offset;
-                if (center < -point.room_left + edge_clearance || center > point.room_right - edge_clearance)
+                for (float ahead = 2.0f; ahead <= max(speed, 5.0f) * 3.0f; ahead += 2.0f)
                 {
-                    m_corridor_speed = sqrtf(2.0f * m_model.BrakingLimit(speed) * m_profile.brake_use * max(ahead - speed * 0.3f - 3.0f, 0.0f));
-                    break;
+                    float fraction = 0.0f;
+                    const auto& point = m_line->GetPoint(m_line->IndexAt(m_distance + ahead, fraction));
+                    const float center = point.offset + m_pass_offset;
+                    if (m_pass_offset < left_limit(point) || center > point.room_right - edge_clearance)
+                    {
+                        m_corridor_speed = min(m_corridor_speed, sqrtf(2.0f * braking * max(ahead - speed * 0.3f - 3.0f, 0.0f)));
+                        break;
+                    }
                 }
             }
         }
 
-        blocker = nullptr;
+        float target = m_pass_target;
+        // Stay in the adjacent same-direction lane while the optimized
+        // line moves across the home lane. Keep the normal merge checks.
+        if (target < -open_corridor && -divider(here) >= open_corridor + edge_clearance)
+        {
+            const float lane = clamp(-open_pass_spacing - here.offset, minimum_offset, maximum_offset);
+            if (lane < target && merge_clear(lane))
+                target = lane;
+        }
+        // An approaching driver drifting across the divider can require
+        // extra room even when we are already in our own lane.
+        // Keep room for the nose to swing out in a sharp turn.
+        const float evade = maximum_offset - (tight_turn ? 0.6f : 0.0f);
+        if (target == 0.0f && evade > 0.1f && time_to_oncoming(0.0f, speed) < 2.5f
+            && merge_clear(evade, true) && ObstacleGap(evade, speed) > max(15.0f, speed * 1.5f))
+        {
+            target = evade;
+            escaping = true;
+        }
+
+        // Keep longitudinal protection until there is enough time to clear
+        // the actual swept corridor, even if the desired lane is already free.
+        const float shift = shift_time(target - m_line_error);
+        m_blocker = Blocker();
         for (const Nearby& car : nearby)
         {
-            const float predicted = car.lateral + clamp(car.lateral_speed, -open_pass_spacing, open_pass_spacing);
-            const float left      = min({ car.lateral, predicted, car.intended_lateral }) - open_corridor;
-            const float right     = max({ car.lateral, predicted, car.intended_lateral }) + open_corridor;
-            const bool path       = max(m_line_error, m_pass_target) > left && min(m_line_error, m_pass_target) < right;
-            if (car.along > 0.0f && path && (!blocker || car.along < blocker->along))
+            if (car.along <= 0.0f)
+                continue;
+            const float gap = max(0.0f, car.along - open_car_length);
+            if (!overlaps(car, target))
             {
-                blocker = &car;
+                const float nearest = clamp(car.lateral, min(m_line_error, target), max(m_line_error, target));
+                if (!overlaps(car, nearest) || gap > max(speed - car.speed, 0.0f) * shift + 2.0f)
+                    continue;
+            }
+            if (!m_blocker.found || gap < m_blocker.gap)
+            {
+                // A predicted crossing can be at our nose while the car
+                // itself is still several metres away. Waiting for that
+                // point to clear must not trigger stuck-car recovery.
+                m_blocker = { true, gap, car.speed, car.car && !car.oncoming };
+                if (m_blocker.can_queue && !car.crossing)
+                    m_blocker.decel = LeadDeceleration(car.car, speed);
             }
         }
 
-        const float rate           = clamp(speed * 0.06f, 1.5f, 2.0f) * clamp(speed / 2.0f, 0.0f, 1.0f);
-        const float desired_rate   = clamp((m_pass_target - m_pass_offset) * 1.5f, -rate, rate);
-        const float lateral_budget = max(0.3f, m_model.CorneringLimit(speed) * 0.7f - speed * speed * fabsf(m_line->CurvatureAt(m_distance)));
-        m_pass_rate               += clamp(desired_rate - m_pass_rate, -lateral_budget * delta_time, lateral_budget * delta_time);
-        const float step           = clamp(m_pass_rate * delta_time, -fabsf(m_pass_target - m_pass_offset), fabsf(m_pass_target - m_pass_offset));
-        m_pass_offset             += step;
-        m_pass_rate                = delta_time > 1e-4f ? step / delta_time : 0.0f;
-
-        m_blocker = Blocker();
-        if (blocker)
-        {
-            // A stopped oncoming car has zero longitudinal speed too. Do not
-            // suppress stuck recovery indefinitely when both drivers face off.
-            const Entity* other = blocker->car ? blocker->car->GetRootEntity() : nullptr;
-            const bool can_queue = other && other->GetForward().Dot(m_line->DirectionAt(m_index)) > -0.5f;
-            m_blocker = { true, max(blocker->along - open_car_length, 0.0f), blocker->speed, can_queue, false };
-        }
+        const float lane_rate = (escaping || approach < return_time + 0.8f ? max(rate, 4.0f) : rate) * clamp(speed / 4.0f, 0.0f, 1.0f);
+        const float desired_rate = clamp((target - m_pass_offset) * 2.4f * response, -lane_rate, lane_rate);
+        if (escaping && m_pass_rate * desired_rate < 0.0f)
+            m_pass_rate = 0.0f;
+        m_pass_rate += clamp(desired_rate - m_pass_rate, -lateral_budget * delta_time, lateral_budget * delta_time);
+        const float step = clamp(m_pass_rate * delta_time, -fabsf(target - m_pass_offset), fabsf(target - m_pass_offset));
+        m_pass_offset += step;
+        m_pass_rate = delta_time > 1e-4f ? step / delta_time : 0.0f;
         m_stats.passing       = m_pass_target != 0.0f || fabsf(m_pass_offset) > 0.2f;
         m_stats.defending     = false;
         m_stats.slipstreaming = false;
@@ -1663,7 +2085,8 @@ namespace spartan
 
         // Traffic & racecraft planner
         const float plan_lookahead_speed = SpeedAt(m_distance + max(speed, 0.0f) * 0.25f);
-        if (m_line->IsClosed())
+        const bool live_traffic = m_line->HasTraffic();
+        if (!live_traffic)
         {
             WatchTrafficRace(delta_time, speed, plan_lookahead_speed);
         }
@@ -1673,7 +2096,7 @@ namespace spartan
         }
 
         // Subtle organic humanization wave on lower tiers (zero on Senna)
-        const float wander_offset = m_profile.line_wander > 0.005f
+        const float wander_offset = !m_stats.passing && !m_stats.following && m_profile.line_wander > 0.005f
             ? m_profile.line_wander * sinf(m_distance * 0.017f + static_cast<float>(m_seed % 97u) * 0.37f)
             : 0.0f;
         const float active_offset  = m_pass_offset + wander_offset;
@@ -1681,7 +2104,20 @@ namespace spartan
         m_stats.tracking_error     = tracking_error;
         m_stats.max_tracking_error = max(m_stats.max_tracking_error, fabsf(tracking_error));
 
-        const float body_half_width = 0.5f * (m_model.width * fabsf(vehicle->GetRight().Dot(here.right)) + m_model.length * fabsf(forward.Dot(here.right)));
+        // Interpolate the road and line frames at the car. At junction
+        // speeds a two-metre sample can represent over ten degrees of turn.
+        Vector3 road_right = here.right;
+        Vector3 line_right = here.line_right;
+        Vector3 heading    = here.direction;
+        if (live_traffic)
+        {
+            const auto& next = m_line->GetPoint(m_line->Wrap(static_cast<int64_t>(m_index) + 1));
+            const float u    = clamp((m_distance - here.distance) / max(here.step, 1e-4f), 0.0f, 1.0f);
+            road_right = planar_direction(Vector3::Lerp(here.right, next.right, u));
+            line_right = planar_direction(Vector3::Lerp(here.line_right, next.line_right, u));
+            heading    = line_right.Cross(Vector3::Up);
+        }
+        const float body_half_width = 0.5f * (m_model.width * fabsf(vehicle->GetRight().Dot(road_right)) + m_model.length * fabsf(forward.Dot(road_right)));
         const float clearance_left  = m_center_offset + here.room_left - body_half_width;
         const float clearance_right = here.room_right - m_center_offset - body_half_width;
         m_stats.road_clearance      = min(clearance_left, clearance_right);
@@ -1691,7 +2127,7 @@ namespace spartan
         }
 
         // =========================================================================
-        // CLOSED-LOOP STEERING: RACK-LEAD FEEDFORWARD + PREDICTIVE STANLEY + DAMPING
+        // Steering
         // =========================================================================
         float applied_steering  = m_steering;
         float deadzone          = 0.0f;
@@ -1718,15 +2154,17 @@ namespace spartan
 
         // Target path tangent tilts smoothly during active lane changes (m_pass_rate)
         const float lane_slope    = clamp(m_pass_rate / max(speed, 4.0f), -0.28f, 0.28f);
-        const Vector3 path_dir    = planar_direction(here.direction + here.line_right * lane_slope);
+        const Vector3 path_dir    = planar_direction(heading + line_right * lane_slope);
         const Vector3 path_right  = Vector3::Up.Cross(path_dir);
 
-        // Blend velocity course with chassis heading so tire slip never causes steady-state offset
-        const Vector3 course      = speed > 6.0f ? planar_direction(planar(velocity) * 0.65f + flat_forward * (speed * 0.35f)) : flat_forward;
+        // Ease from chassis heading to velocity as the car pulls away.
+        // Switching abruptly in a low-speed turn makes the rack oscillate.
+        const float weight        = 0.65f * clamp((speed - 1.0f) / 4.0f, 0.0f, 1.0f);
+        const Vector3 course      = planar_direction(planar(velocity) * weight + flat_forward * (v_eff * (1.0f - weight)));
         const float heading_error = wrap_angle(atan2f(course.Dot(path_right), course.Dot(path_dir)));
 
-        // Predictive Stanley cross-track control: phase-lead on lateral error completely eliminates rack-lag PIO
-        const float lateral_speed_now = planar(velocity).Dot(here.line_right);
+        // Project cross-track error through the steering response time.
+        const float lateral_speed_now = planar(velocity).Dot(line_right);
         const float t_preview         = clamp(0.20f / eff_rack_rate + 0.14f, 0.20f, 0.44f);
         const float e_pred            = tracking_error + (lateral_speed_now - m_pass_rate) * t_preview;
         const float k_e               = (1.15f + 0.40f * m_profile.steer_precision) * (m_line->IsClosed() ? 1.0f : 0.80f);
@@ -1758,8 +2196,17 @@ namespace spartan
         // Clearance is measured across the road. The racing line can
         // cross it steeply enough that the two lateral speeds have opposite
         // signs. Allow for rack lag before steering away from a closing edge.
-        const float road_lateral_speed = planar(velocity).Dot(here.right);
-        const float edge_travel = road_lateral_speed * t_preview;
+        const float road_lateral_speed = planar(velocity).Dot(road_right);
+        const float relative_speed = lateral_speed_now - m_pass_rate;
+        auto predicted_center = [&](const RacingLine::Point& road, float time)
+        {
+            const float remaining = m_pass_target - m_pass_offset;
+            const float shift = clamp(m_pass_rate * time, min(remaining, 0.0f), max(remaining, 0.0f));
+            return road.offset + m_line_error + shift + relative_speed * min(time, 0.65f);
+        };
+        float blend = 0.0f;
+        const auto& upcoming = m_line->GetPoint(m_line->IndexAt(m_distance + v_eff * t_preview, blend));
+        const float edge_travel = predicted_center(upcoming, t_preview) - m_center_offset;
         float edge_guard_angle = 0.0f;
         if (road_lateral_speed < 0.3f)
         {
@@ -1772,10 +2219,9 @@ namespace spartan
             edge_guard_angle -= push * 0.07f;
         }
 
-        // A narrowing road can overtake the car sideways even when lateral
-        // speed is zero. Project in road coordinates, independently of the
-        // racing line and pass target. After rack delay, a correction needs
-        // 2 * displacement / time² in addition to the bend's acceleration.
+        // Follow the planned sweep across the road. Extrapolating road-relative
+        // velocity through a bend mistakes a normal exit for a trip into the wall.
+        // Project only motion relative to the line and the lane change.
         float edge_speed = m_settings.max_speed;
         if (speed > 6.0f && on_road)
         {
@@ -1786,7 +2232,7 @@ namespace spartan
                 const float time = rack_lead_s + sample * 0.1f;
                 float fraction = 0.0f;
                 const auto& road = m_line->GetPoint(m_line->IndexAt(m_distance + speed * time, fraction));
-                const float center = m_center_offset + road_lateral_speed * time;
+                const float center = predicted_center(road, time);
                 const float left = body_half_width + 0.35f - road.room_left - center;
                 const float right = body_half_width + 0.35f - road.room_right + center;
                 const float intrusion = max(left, right);
@@ -1830,9 +2276,17 @@ namespace spartan
         m_steering             += (steer_cmd - m_steering) * steer_blend;
 
         // =========================================================================
-        // LONGITUDINAL CONTROL: PEDAL-TO-THE-METAL, THRESHOLD & TRAIL BRAKING, DRS
+        // Longitudinal control
         // =========================================================================
-        float target_speed = SpeedAt(m_distance + max(speed, 0.0f) * 0.18f);
+        // The backward pass has already propagated every braking zone.
+        // Track its slope over a short preview, avoiding a second braking
+        // distance calculation against points inside the reaction distance.
+        const float preview = max(speed, 0.0f) * m_profile.reaction_time;
+        const float reference = SpeedAt(m_distance + preview);
+        const float span = max(4.0f, speed * 0.18f);
+        const float next_speed = SpeedAt(m_distance + preview + span);
+        const float plan_decel = (reference * reference - next_speed * next_speed) / (2.0f * span);
+        float target_speed = reference;
 
         // If executing a tight off-line maneuver or recovering tracking error, respect cornering physics
         const float effective_kappa = max(fabsf(here.peak_curvature), fabsf(kappa_ff));
@@ -1846,87 +2300,85 @@ namespace spartan
         // Available braking capacity at this instant (friction circle + aero drag + grade)
         const float lat_use_now     = clamp(m_model.lateral_use, 0.0f, 0.96f);
         const float brake_ellipse   = sqrtf(max(1.0f - lat_use_now * lat_use_now, 0.16f));
-        const float brake_capacity  = max(m_model.BrakingLimit(speed) * (m_profile.brake_use + m_attack_bonus) * brake_ellipse + m_model.AeroDragDecel(speed) + gravity * here.grade, 1.5f);
+        const float brake_use       = min(1.0f, m_profile.brake_use + m_attack_bonus);
+        const float drag            = m_model.AeroDragDecel(speed);
+        const float grade           = gravity * here.grade;
+        const float brake_capacity  = max(m_model.BrakingLimit(speed) * brake_use * brake_ellipse + drag + grade, 1.5f);
 
-        // Horizon deceleration forecast: exact continuous deceleration needed to hit every upcoming planned speed
         float needed_decel = 0.0f;
-        {
-            const float reaction = max(speed, 0.0f) * m_profile.reaction_time;
-            const float horizon  = min(speed * speed / max(brake_capacity, 1.5f) + reaction + 25.0f, 450.0f);
-            float ahead          = here.distance + here.step - m_distance;
-            size_t k             = 1;
-            const size_t reach   = m_line->IsClosed() ? count : count - 1 - m_index;
-            while (ahead < horizon && k <= reach)
-            {
-                const size_t i = m_line->Wrap(static_cast<int64_t>(m_index + k));
-                if (m_plan[i].speed < speed)
-                {
-                    const float room = max(ahead - reaction, 1.0f);
-                    needed_decel     = max(needed_decel, (speed * speed - m_plan[i].speed * m_plan[i].speed) / (2.0f * room));
-                }
-                ahead += m_line->GetPoint(i).step;
-                k++;
-            }
-        }
-
-        // Traffic / rival following speed (tight slipstream on circuits, cautious on open roads)
         float follow_speed = numeric_limits<float>::max();
         if (m_blocker.found)
         {
             const float other    = max(m_blocker.speed, 0.0f);
-            const float time_gap = m_line->IsClosed() ? (other > 8.0f ? m_profile.follow_headway_s : 0.45f) : 1.4f;
-            const float min_buf  = m_line->IsClosed() ? 1.4f : 3.0f;
-            const float headway  = max(m_blocker.gap - min_buf - max(speed, 0.0f) * time_gap, 0.0f);
-            follow_speed         = sqrtf(other * other + brake_capacity * (m_line->IsClosed() ? 0.85f : 0.55f) * 2.0f * headway);
-            if (speed > other)
-            {
-                const float gap_brake = max(m_blocker.gap - (m_line->IsClosed() ? 1.2f : 2.0f), 0.5f);
-                needed_decel          = max(needed_decel, (speed * speed - other * other) / (2.0f * gap_brake));
-            }
+            const float incoming = max(-m_blocker.speed, 0.0f);
+            const float closing  = max(speed - other, 0.0f);
+            const float time_gap = (live_traffic ? 0.85f : m_profile.follow_headway_s) + 0.25f * m_model.LowGripFactor();
+            const float buffer   = live_traffic ? 3.0f : 1.6f;
+            const float gap      = max(m_blocker.gap - buffer, 0.0f);
+            const float room     = gap - other * time_gap;
+            const float decel    = brake_capacity * (live_traffic ? 0.72f : 0.85f);
+            // Close a moving gap at a rate that can be shed before reaching
+            // the desired headway. Include the distance an opposing car
+            // covers during our stop, even when it has just been spotted.
+            const float reach    = sqrtf(incoming * incoming + 2.0f * decel * max(room - closing * 0.25f, 0.0f)) - incoming;
+            // Respond to a braking leader while there is still room to
+            // match its deceleration, before a large closing speed develops.
+            const float brake_lead = m_blocker.decel * clamp(0.85f - gap / max(speed, 1.0f), 0.0f, 0.40f);
+            // In a braking zone the lead car is shedding speed too. Even
+            // a small speed difference can consume the entire gap through
+            // a long wet stop. Limit the approach over the shared ramp.
+            const float braking = max(m_model.BrakingLimit(speed), 2.0f);
+            const float load = clamp(max(plan_decel, m_blocker.decel) / braking, 0.0f, 1.0f);
+            const float duration = clamp(0.65f * speed / braking * load, 1.1f, 6.0f);
+            const float approach = room > 0.0f ? min(reach, room / duration) : room * 0.90f;
+            follow_speed = max(0.0f, other + approach - brake_lead);
+            needed_decel = (closing * closing + 2.0f * closing * incoming) / (2.0f * max(gap - (closing + incoming) * 0.22f, 0.25f));
         }
 
-        if (!m_line->IsClosed() && m_obstacle_gap < 1000.0f)
+        if (m_obstacle_gap < 1000.0f)
         {
-            const float obstacle_buffer = m_pass_target != 0.0f ? 3.0f : 10.0f;
-            const float obstacle_speed  = sqrtf(2.0f * brake_capacity * max(m_obstacle_gap - obstacle_buffer - max(speed, 0.0f) * 0.3f, 0.0f));
-            follow_speed                = min(follow_speed, obstacle_speed);
-            needed_decel                = max(needed_decel, speed * speed / (2.0f * max(m_obstacle_gap - 3.0f, 0.5f)));
+            const float distance = max(m_obstacle_gap - 3.0f - max(speed, 0.0f) * 0.3f, 0.0f);
+            follow_speed = min(follow_speed, sqrtf(2.0f * brake_capacity * distance));
+            needed_decel = max(needed_decel, speed * speed / (2.0f * max(distance, 0.5f)));
         }
         target_speed = min(target_speed, follow_speed);
 
+        // Relieve the front tires before a widening line turns into an
+        // emergency stop. Reserve lateral grip to correct the path.
+        if (tracking_error * kappa_ff < 0.0f && fabsf(tracking_error) > 0.45f && m_model.lateral_use > 0.72f)
+        {
+            const float reserve = clamp((fabsf(tracking_error) - 0.45f) * 0.12f, 0.0f, 0.14f);
+            target_speed = min(target_speed, reference * (1.0f - reserve));
+        }
+
         // Track-edge excursion prevention: arrest outward drift before a wheel leaves asphalt
-        const float outward_speed = clearance_right < clearance_left ? max(road_lateral_speed, 0.0f) : max(-road_lateral_speed, 0.0f);
-        const bool near_edge      = m_stats.road_clearance < 0.35f || (outward_speed > 0.4f && m_stats.road_clearance < 0.35f + outward_speed * 0.45f);
+        const bool near_edge = m_stats.road_clearance < 0.35f ||
+            min(clearance_left + edge_travel, clearance_right - edge_travel) < 0.35f;
         target_speed = min(target_speed, max(6.0f, edge_speed));
         if (near_edge)
         {
-            target_speed = min(target_speed, max(6.0f, speed * 0.82f));
+            const float minimum = live_traffic && fabsf(here.curvature) > 0.025f ? 3.5f : 6.0f;
+            target_speed = min(target_speed, max(minimum, speed * 0.82f));
         }
 
-        // Continuous braking & full-throttle calculation (zero binary cliff, never miss a braking marker)
-        const float speed_error   = target_speed - speed;
-        const float brake_trigger = brake_capacity * 0.56f;
-        float brake               = 0.0f;
-        float throttle            = 0.0f;
-
-        if (needed_decel > brake_trigger)
-        {
-            // Smooth ramp from 0 -> full threshold brake across [0.56, 0.94] of brake_capacity
-            const float ratio = (needed_decel - brake_trigger) / max(brake_capacity * 0.38f, 0.5f);
-            brake             = clamp(ratio, 0.0f, 1.0f);
-        }
-        // Overspeed correction relative to immediate target speed
-        if (speed_error < -0.5f)
-        {
-            brake = max(brake, clamp((-speed_error - 0.5f) * 0.28f, 0.0f, 1.0f));
-        }
-        if (follow_speed < 1.0f)
-        {
+        // Deceleration feed-forward on the braking ramp and speed feedback
+        // near the apex. Keep full power up to the braking point when below
+        // the envelope, even if a faster car would already be on the brakes.
+        const float speed_error = target_speed - speed;
+        const float feed = target_speed < reference
+            ? clamp(plan_decel - 3.5f * (reference - target_speed), 0.0f, brake_capacity)
+            : clamp(plan_decel, -4.0f, brake_capacity);
+        float demand_decel = feed - 3.5f * speed_error;
+        if (needed_decel > brake_capacity * 0.70f)
+            demand_decel = max(demand_decel, needed_decel);
+        const float coast = drag + grade;
+        float brake = clamp((demand_decel - coast) / max(m_model.brake_decel, 2.0f), 0.0f, 1.0f);
+        float throttle = 0.0f;
+        if (follow_speed < 0.5f)
             brake = max(brake, 0.4f);
-        }
 
         // True trail braking: bleed brake smoothly as turn-in lateral load builds so fronts turn and rears stay planted
-        if (brake > 0.05f && !near_edge)
+        if (brake > 0.05f)
         {
             if (lat_use_now > 0.40f && m_model.front_use > 0.92f)
             {
@@ -1944,22 +2396,21 @@ namespace spartan
             }
         }
 
+        // Panic braking with the front tires already saturated makes
+        // understeer worse. Leave room for the turn unless a collision
+        // requires an emergency stop.
+        if (lat_use_now > 0.65f && !spinning)
+            brake = min(brake, 1.2f * brake_capacity / max(m_model.brake_decel, 2.0f));
+        if (needed_decel > brake_capacity * 0.90f)
+            brake = max(brake, clamp(needed_decel / brake_capacity, 0.0f, 1.0f));
+
         if (brake < 0.04f)
         {
             brake = 0.0f;
-            // Full pedal to the metal whenever below target speed; crisp proportional hold right at apex speed
-            if (speed_error >= 0.4f)
-            {
+            const float drive = max(m_model.AccelLimit(speed) + coast, 1.0f);
+            throttle = clamp((coast + 1.1f - feed + 6.0f * speed_error) / drive, 0.0f, 1.0f);
+            if (speed_error > 0.5f && feed <= 0.0f)
                 throttle = 1.0f;
-            }
-            else if (speed_error > -0.6f)
-            {
-                throttle = clamp(0.65f + speed_error * 0.85f, 0.0f, 1.0f);
-            }
-            else
-            {
-                throttle = 0.0f;
-            }
             // Respect cornering traction circle on power exits without starving straight-line drive
             if (lat_use_now > 0.82f)
             {
@@ -2036,7 +2487,7 @@ namespace spartan
         }
 
         // =========================================================================
-        // ONLINE VEHICLE IDENTIFICATION & PER-CORNER ADAPTIVE LEARNING
+        // Update the car model and learn from each corner
         // =========================================================================
         // Understeer gradient learning
         if (speed > 15.0f && fabsf(steer_cmd - m_steering) < 0.04f && fabsf(m_steering - applied_steering) < 0.03f && !oversteer)
@@ -2131,7 +2582,10 @@ namespace spartan
         }
 
         // Recovery safety net (stuck, flipped, backwards, or far off-road)
-        const bool queued = m_blocker.found && m_blocker.gap < 10.0f && m_blocker.can_queue;
+        // Yielding at a junction is deliberate, including when the car
+        // crossing our path is coming from the opposite direction.
+        const bool yielding = live_traffic && follow_speed < 1.5f && m_obstacle_gap > 10.0f && m_blocker.gap > 0.0f;
+        const bool queued = m_blocker.found && m_blocker.gap < 10.0f && (m_blocker.can_queue || yielding);
         m_stuck_time      = speed < 1.0f && !queued ? m_stuck_time + delta_time : 0.0f;
         m_upside_time     = vehicle->GetUp().y < 0.3f ? m_upside_time + delta_time : 0.0f;
         m_wrong_way_time  = flat_forward.Dot(m_line->DirectionAt(m_index)) < -0.2f ? m_wrong_way_time + delta_time : 0.0f;
@@ -2149,25 +2603,7 @@ namespace spartan
             for (int attempt = 0; attempt < 30 && !clear; ++attempt)
             {
                 index = m_line->Wrap(static_cast<int64_t>(m_index) - 5 - attempt * 5);
-                const Vector3 candidate = m_line->GetPoint(index).position;
-                clear = true;
-                for (Car* other : Car::GetAll())
-                {
-                    Entity* root = other != m_car ? other->GetRootEntity() : nullptr;
-                    if (!root)
-                    {
-                        continue;
-                    }
-                    const Physics* body     = root->GetComponent<Physics>();
-                    const Vector3 other_vel = body ? body->GetLinearVelocity() : Vector3::Zero;
-                    const Vector3 relative  = root->GetPosition() - candidate;
-                    const float time        = clamp(-relative.Dot(other_vel) / max(other_vel.LengthSquared(), 0.01f), 0.0f, 2.0f);
-                    if ((relative + other_vel * time).LengthSquared() < 144.0f)
-                    {
-                        clear = false;
-                        break;
-                    }
-                }
+                clear = IsRecoveryClear(m_car, m_line->GetPoint(index).position);
             }
             if (!clear)
             {

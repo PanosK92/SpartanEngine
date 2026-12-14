@@ -82,13 +82,6 @@ float reflections_ray_limit(float2 uv, float3 position, float roughness, float c
     return min(limit / max(sparse, 0.15f), FLT_MAX_16U);
 }
 
-float reflections_random(inout uint seed)
-{
-    seed = seed * 747796405u + 2891336453u;
-    uint word = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
-    return float((word >> 22u) ^ word) * 2.3283064365386963e-10f;
-}
-
 // the reflected ray crosses the same mist the camera looks through, the froxel volume holds the
 // medium and its in-scattered light at every world point it covers, so the segment is marched through
 // it, points outside the frustum take the nearest froxel and the phase stays the camera's
@@ -159,7 +152,7 @@ void reflections_stream_light(inout LightCandidate selected, inout float total, 
     if (candidate.weight <= 0.0f)
         return;
     total += candidate.weight;
-    if (reflections_random(seed) * total < candidate.weight)
+    if (pcg_random(seed) * total < candidate.weight)
     {
         selected = candidate;
     }
@@ -202,7 +195,7 @@ void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout u
         }
     }
 
-    float2 xi = float2(reflections_random(seed), reflections_random(seed));
+    float2 xi = float2(pcg_random(seed), pcg_random(seed));
     float3 t, b;
     find_best_axis_vectors(normal, t, b);
     float  radius    = sqrt(xi.x);
@@ -263,7 +256,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (!rt_gi_active && get_depth(feed_uv) > 0.0f)
         {
             float own_share = get_rt_reflection_cached(feed_uv);
-            own_cell = any(hit != 0.0f) ? reflections_random(seed) < own_share : own_share >= 1.0f;
+            own_cell = any(hit != 0.0f) ? pcg_random(seed) < own_share : own_share >= 1.0f;
         }
         if (own_cell || hit.w > 0.0f)
         {

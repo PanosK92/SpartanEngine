@@ -39,25 +39,15 @@ struct OceanShore
     float2 lace_offset;  // carries the lace with the water
 };
 
-uint ocean_shore_hash_u(uint x)
-{
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
 float ocean_shore_hash(int n)
 {
-    return (ocean_shore_hash_u(uint(n)) & 0x00ffffffu) / 16777216.0f;
+    return (hash_mix(uint(n)) & 0x00ffffffu) / 16777216.0f;
 }
 
 float ocean_shore_hash(int2 cell, int salt)
 {
     uint key = uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u ^ uint(salt) * 0xc2b2ae3du;
-    return (ocean_shore_hash_u(key) & 0x00ffffffu) / 16777216.0f;
+    return (hash_mix(key) & 0x00ffffffu) / 16777216.0f;
 }
 
 float ocean_shore_noise(float2 p, int salt)
@@ -283,7 +273,7 @@ float ocean_foam_pores(float2 p, float pixel, int salt)
     {
         int2 offset = int2(i & 1, i >> 1);
         int2 cell = base + offset;
-        uint bits = ocean_shore_hash_u(uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u ^ uint(salt));
+        uint bits = hash_mix(uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u ^ uint(salt));
         float2 jitter = (float2(bits & 1023u, (bits >> 10u) & 1023u) / 1023.0f - 0.5f) * 0.56f;
         float radius = 0.20f + 0.32f * float(bits >> 20u) / 4095.0f;
         gap = min(gap, length(f - offset - jitter) - radius);

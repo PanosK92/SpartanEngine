@@ -5,41 +5,39 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-//= INCLUDES =========
-#include "common.hlsl"
-//====================
+#include "common_resources.hlsl"
 
-// single thread bookkeeping between the early and late cull, the late cull appends to the same survivor lists
-// snapshot: record where the early survivors end, before the late cull starts appending
-// late meshlets: the meshlets the late cull appended become their own dispatch (vs triangle cull, mesh draw)
-// late triangles: the triangles the late triangle cull appended become their own draw
-
+// One thread prepares the indirect arguments between culls. The second cull appends
+// to the first list, so the previous total becomes the start of the late draw.
 uint appended(uint total, uint base)
 {
     return max(total, base) - base;
 }
 
-// mesh draws read the grids, the culls keep counting in group_count_x of slots 0 to 3
-void write_mesh_grids()
+void write_grid(uint slot, uint groups)
 {
-    for (uint slot = 0u; slot < 4u; slot++)
-    {
-        uint count = triangle_dispatch_args[slot].group_count_x;
-        triangle_dispatch_args[MESH_GRID_ARGS_SLOT + slot].group_count_x = min(count, MESH_GRID_WIDTH);
-        triangle_dispatch_args[MESH_GRID_ARGS_SLOT + slot].group_count_y = (count + MESH_GRID_WIDTH - 1u) / MESH_GRID_WIDTH;
-        triangle_dispatch_args[MESH_GRID_ARGS_SLOT + slot].group_count_z = 1u;
-        cull_phase[CULL_PHASE_MESHLET_COUNT + slot]                       = count;
-    }
+    triangle_dispatch_args[slot].group_count_x = min(groups, MESH_GRID_WIDTH);
+    triangle_dispatch_args[slot].group_count_y = (groups + MESH_GRID_WIDTH - 1u) / MESH_GRID_WIDTH;
+    triangle_dispatch_args[slot].group_count_z = 1u;
+}
 
-    // batched impostors pack IMPOSTOR_BATCH_SIZE (16) quads per 64-thread mesh shader workgroup
-    for (uint slot = 0u; slot < 2u; slot++)
+// Both meshlet categories and batched impostors follow the same append protocol.
+// The full grid is also used for G-buffer and debug draws after both culls.
+void prepare_draw(bool late, uint args, uint late_args, uint grid, uint late_grid, uint batch_size,
+                  uint base_slot, uint total_slot, uint count_slot)
+{
+    uint total = triangle_dispatch_args[args].group_count_x;
+    uint base  = late ? cull_phase[total_slot] : 0u;
+    uint count = appended(total, base);
+    cull_phase[base_slot]  = base;
+    cull_phase[total_slot] = total;
+    cull_phase[count_slot] = count;
+
+    write_grid(grid, (total + batch_size - 1u) / batch_size);
+    triangle_dispatch_args[late_args].group_count_x = late ? count : 0u;
+    if (late)
     {
-        uint count  = triangle_dispatch_args[IMPOSTOR_ARGS_SLOT + slot].group_count_x;
-        uint groups = (count + IMPOSTOR_BATCH_SIZE - 1u) / IMPOSTOR_BATCH_SIZE;
-        triangle_dispatch_args[IMPOSTOR_GRID_ARGS_SLOT + slot].group_count_x = min(groups, MESH_GRID_WIDTH);
-        triangle_dispatch_args[IMPOSTOR_GRID_ARGS_SLOT + slot].group_count_y = (groups + MESH_GRID_WIDTH - 1u) / MESH_GRID_WIDTH;
-        triangle_dispatch_args[IMPOSTOR_GRID_ARGS_SLOT + slot].group_count_z = 1u;
-        cull_phase[CULL_PHASE_IMPOSTOR_COUNT + slot]                         = count;
+        write_grid(late_grid, (count + batch_size - 1u) / batch_size);
     }
 }
 
@@ -48,26 +46,28 @@ void main_cs()
 {
     uint mode = pass_uint(pass_cull_phase::mode);
 
-    if (mode == CULL_PHASE_MODE_SNAPSHOT)
-    {
-        cull_phase[CULL_PHASE_MESHLET_BASE_OPAQUE]  = triangle_dispatch_args[0].group_count_x;
-        cull_phase[CULL_PHASE_MESHLET_BASE_ALPHA]   = triangle_dispatch_args[1].group_count_x;
-        cull_phase[CULL_PHASE_TRIANGLE_BASE_OPAQUE] = indirect_draw_args[0].index_count / 3u;
-        cull_phase[CULL_PHASE_TRIANGLE_BASE_ALPHA]  = indirect_draw_args[1].index_count / 3u;
-        cull_phase[CULL_PHASE_IMPOSTOR_BASE]        = triangle_dispatch_args[IMPOSTOR_ARGS_SLOT].group_count_x;
-        triangle_dispatch_args[IMPOSTOR_ARGS_SLOT + 1u].group_count_x = 0u;
-        write_mesh_grids();
-    }
-    else if (mode == CULL_PHASE_MODE_LATE_MESHLETS)
-    {
-        triangle_dispatch_args[2].group_count_x                       = appended(triangle_dispatch_args[0].group_count_x, cull_phase[CULL_PHASE_MESHLET_BASE_OPAQUE]);
-        triangle_dispatch_args[3].group_count_x                       = appended(triangle_dispatch_args[1].group_count_x, cull_phase[CULL_PHASE_MESHLET_BASE_ALPHA]);
-        triangle_dispatch_args[IMPOSTOR_ARGS_SLOT + 1u].group_count_x = appended(triangle_dispatch_args[IMPOSTOR_ARGS_SLOT].group_count_x, cull_phase[CULL_PHASE_IMPOSTOR_BASE]);
-        write_mesh_grids();
-    }
-    else
+    // Vertex-pulling fallback. The triangle cull runs after the meshlet cull.
+    if (mode == CULL_PHASE_MODE_LATE_TRIANGLES)
     {
         indirect_draw_args[2].index_count = appended(indirect_draw_args[0].index_count / 3u, cull_phase[CULL_PHASE_TRIANGLE_BASE_OPAQUE]) * 3u;
         indirect_draw_args[3].index_count = appended(indirect_draw_args[1].index_count / 3u, cull_phase[CULL_PHASE_TRIANGLE_BASE_ALPHA]) * 3u;
+        return;
     }
+
+    bool late = mode == CULL_PHASE_MODE_LATE_MESHLETS;
+    if (!late)
+    {
+        cull_phase[CULL_PHASE_TRIANGLE_BASE_OPAQUE] = indirect_draw_args[0].index_count / 3u;
+        cull_phase[CULL_PHASE_TRIANGLE_BASE_ALPHA]  = indirect_draw_args[1].index_count / 3u;
+    }
+
+    [unroll]
+    for (uint category = 0u; category < 2u; ++category)
+    {
+        uint grid = MESH_GRID_ARGS_SLOT + category;
+        prepare_draw(late, category, category + 2u, grid, grid + 2u, 1u,
+                     CULL_PHASE_MESHLET_BASE_OPAQUE + category, CULL_PHASE_MESHLET_COUNT + category, CULL_PHASE_MESHLET_DRAW_COUNT + category);
+    }
+    prepare_draw(late, IMPOSTOR_ARGS_SLOT, IMPOSTOR_ARGS_SLOT + 1u, IMPOSTOR_GRID_ARGS_SLOT, IMPOSTOR_GRID_ARGS_SLOT + 1u, IMPOSTOR_BATCH_SIZE,
+                 CULL_PHASE_IMPOSTOR_BASE, CULL_PHASE_IMPOSTOR_COUNT, CULL_PHASE_IMPOSTOR_DRAW_COUNT);
 }

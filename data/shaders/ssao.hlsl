@@ -55,13 +55,6 @@ float3 ssao_view_position(float2 uv, float view_z, float4 unproj)
     return float3(ray * view_z, view_z);
 }
 
-uint cortao_frame_seed()
-{
-    uint state = buffer_frame.frame * 747796405u + 2891336453u;
-    uint word  = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
 uint2 ssao_texture_size()
 {
     uint2 size;
@@ -200,7 +193,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     params.packedResolution = cortao_packed_resolution();
     params.depthScale       = 1.0f / projection[3][2];
     params.depthOffset      = -projection[2][2] / projection[3][2];
-    params.randomSeed       = cortao_frame_seed();
+    params.randomSeed       = pcg_hash(buffer_frame.frame);
     params.mipCount         = pass_uint(pass_ssao::mip_count);
     params._padding0        = 0;
     params._padding1        = 0;
@@ -947,7 +940,7 @@ CORTAOMainPassParameters cortao_main_pass_parameters()
 
     CORTAOMainPassParameters params;
     params.packedResolution                   = cortao_packed_resolution();
-    params.randomSeed                         = cortao_frame_seed();
+    params.randomSeed                         = pcg_hash(buffer_frame.frame);
     params.normalBias                         = inverse_x / resolution.x * sqrt(2.0f);
     params.radius                             = g_ao_radius;
     params.unprojectParams                    = float4(2.0f * inverse_x, -2.0f * inverse_y, (-1.0f - projection.z) * inverse_x, (1.0f - projection.w) * inverse_y);

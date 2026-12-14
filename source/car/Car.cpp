@@ -3921,7 +3921,7 @@ namespace spartan
                 load,
                 boost,
                 simulation->get_rev_limiter_active(),
-                simulation->get_current_gear(),
+                simulation->get_current_gear() - 1, // gearbox indices start at reverse, the synth uses zero for neutral
                 simulation->get_is_shifting(),
                 view,
                 gearbox_rpm,

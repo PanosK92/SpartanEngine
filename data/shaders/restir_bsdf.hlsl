@@ -120,15 +120,15 @@ bool restir_layered_clearcoat_params(PathSurface surface, float n_dot_v, float s
 
     coat_alpha = max(m.clearcoat_roughness, 0.004f);
     float nv = saturate(n_dot_v);
-    float f_coat = restir_f_schlick_scalar(0.04f, 1.0f, nv) * clearcoat;
+    float f_coat = F_Schlick(0.04f, 1.0f, nv) * clearcoat;
     float3 diffuse = surface.albedo * (1.0f - surface.metallic);
     float3 base_f0 = lerp(0.04f, surface.albedo, surface.metallic);
-    float3 base_f = restir_f_schlick(base_f0, 1.0f, nv);
+    float3 base_f = F_Schlick(base_f0, 1.0f, nv);
     float coat_w = f_coat * specular_blend;
     float base_spec_w = (1.0f - f_coat) * dot(base_f, srgb_color_space_coefficient) * specular_blend;
     float diff_w = (1.0f - f_coat) * dot(diffuse, srgb_color_space_coefficient) * (1.0f - surface.metallic);
     // Favor narrow clearcoat over a broader basecoat so mirror coat reflections converge quickly.
-    float base_a = restir_d_ggx_alpha(surface.roughness);
+    float base_a = D_GGX_Alpha(surface.roughness);
     float coat_priority = coat_alpha < base_a ? lerp(1.0f, 2.5f, saturate((base_a - coat_alpha) / max(base_a, 1e-4f))) : 1.0f;
     float coat_sample_w = coat_w * coat_priority;
     float spec_w = coat_sample_w + base_spec_w;
@@ -158,7 +158,7 @@ void restir_layered_clearcoat_pdfs(PathSurface surface, float3 view, float3 dire
     }
     h *= rsqrt(h_len_sq);
     float nh = max(dot(surface.hit_normal, h), 0.0f);
-    float base_a = restir_d_ggx_alpha(surface.roughness);
+    float base_a = D_GGX_Alpha(surface.roughness);
     float base_a2 = base_a * base_a;
     float coat_a2 = coat_alpha * coat_alpha;
     float pdf_base = restir_vndf_reflection_pdf(restir_d_ggx(nh, base_a2), nv, base_a2);
@@ -239,7 +239,7 @@ RestirSurfaceSample restir_surface_sample(PathSurface surface, float3 view, floa
                 else
                 {
                     u.x = (s - coat_share) / max(1.0f - coat_share, 1e-6f);
-                    sample_alpha = restir_d_ggx_alpha(surface.roughness);
+                    sample_alpha = D_GGX_Alpha(surface.roughness);
                 }
                 float3 v_local = world_to_local(view, surface.hit_normal);
                 v_local.z = max(v_local.z, 0.0f);

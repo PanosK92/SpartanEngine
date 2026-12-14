@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #define SPARTAN_COMMON_RAY_SURFACE
 
 //= INCLUDES =====================
+#include "common_terrain.hlsl"
 #include "common_decals.hlsl"
 #include "common_puddles.hlsl"
 #include "common_ray_hit.hlsl"

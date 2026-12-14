@@ -17,13 +17,6 @@ Commercial use requires written permission and negotiated payment terms.
 // Hash-based Owen-scrambled 2D Sobol (Burley 2020 JCGT / Laine-Karras permutation):
 // per-pixel independent seed eliminates diagonal wave scrolling ("river" drift) while
 // hitting 4/4 (2x2), 16/16 (4x4), and 64/64 (8x8) strata across consecutive frames for NRD REBLUR
-uint reflections_pcg_hash(uint v)
-{
-    uint state = v * 747796405u + 2891336453u;
-    uint word  = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
 uint reflections_laine_karras(uint x, uint seed)
 {
     x += seed;
@@ -41,9 +34,9 @@ uint reflections_owen_scramble(uint x, uint seed)
 
 float2 reflections_sobol_2d(uint2 pixel, uint sample_index)
 {
-    uint seed0 = reflections_pcg_hash(pixel.x ^ reflections_pcg_hash(pixel.y ^ 0x9e3779b9u));
-    uint seed1 = reflections_pcg_hash(seed0 ^ 0x85ebca6bu);
-    uint seed2 = reflections_pcg_hash(seed1 ^ 0xc2b2ae35u);
+    uint seed0 = pcg_hash(pixel.x ^ pcg_hash(pixel.y ^ 0x9e3779b9u));
+    uint seed1 = pcg_hash(seed0 ^ 0x85ebca6bu);
+    uint seed2 = pcg_hash(seed1 ^ 0xc2b2ae35u);
 
     uint y_bits = sample_index;
     y_bits ^= (y_bits & 0xAAAAAAAAu) >> 1u;

@@ -1617,8 +1617,8 @@
       <platform entity_id="9046000000000000362" min_x="-10482.2256" min_z="932.306335" max_x="-10466.5029" max_z="947.604431" center_x="-10474.3643" center_z="939.955383" half_x="6" half_z="5.5" yaw="-3.62155819" height="334.359985" margin="16.7503357" anchor_x="-10435.2002" anchor_y="338.600006" anchor_z="1065" anchor_qx="0" anchor_qy="0.237685978" anchor_qz="0" anchor_qw="0.971342087" />
       <platform entity_id="9046000000000000376" min_x="-10455.1357" min_z="919.997009" max_x="-10438.5254" max_z="935.756897" center_x="-10446.8301" center_z="927.876953" half_x="6.5" half_z="5.5" yaw="-3.62155819" height="334.480011" margin="16.7500305" anchor_x="-10435.2002" anchor_y="338.600006" anchor_z="1065" anchor_qx="0" anchor_qy="0.237685978" anchor_qz="0" anchor_qw="0.971342087" />
       <platform entity_id="9046000000000000391" min_x="-10428.5615" min_z="904.832275" max_x="-10413.7256" max_z="919.66864" center_x="-10421.1436" center_z="912.250488" half_x="5.5" half_z="5.5" yaw="-3.62155819" height="334.359985" margin="16.7500305" anchor_x="-10435.2002" anchor_y="338.600006" anchor_z="1065" anchor_qx="0" anchor_qy="0.237685978" anchor_qz="0" anchor_qw="0.971342087" />
-      <platform entity_id="9062000000000000003" min_x="6182.77832" min_z="-2924.12939" max_x="6220.2583" max_z="-2875.53638" center_x="6201.51807" center_z="-2899.83276" half_x="22" half_z="15.1499996" yaw="1.39626336" height="10.1999998" margin="16.1205082" anchor_x="6204.12988" anchor_y="12.3999996" anchor_z="-2900.29004" anchor_qx="0" anchor_qy="-0.642787993" anchor_qz="0" anchor_qw="0.76604414" />
-      <platform entity_id="9061000000000000003" min_x="6176.09424" min_z="-2961.69702" max_x="6209.38232" max_z="-2926.05688" center_x="6192.73828" center_z="-2943.87695" half_x="15.6000004" half_z="14.1499996" yaw="1.39626336" height="11.6000004" margin="12.2601652" anchor_x="6196.58008" anchor_y="12.3000002" anchor_z="-2943.12988" anchor_qx="0" anchor_qy="-0.642787993" anchor_qz="0" anchor_qw="0.76604414" />
+      <platform entity_id="9062000000000000003" min_x="6884.457082" min_z="791.7960722" max_x="6937.633354" max_z="839.643779" center_x="6911.045218" center_z="815.7199256" half_x="22.0" half_z="15.15" yaw="-0.5067807829" height="3.09" margin="3" anchor_x="6909.759" anchor_y="5.29" anchor_z="813.403" anchor_qx="0" anchor_qy="0.250688" anchor_qz="0" anchor_qw="0.968068" />
+      <platform entity_id="9061000000000000003" min_x="7780.819129" min_z="-1214.897221" max_x="7813.507103" max_z="-1184.947807" center_x="7797.163116" center_z="-1199.922514" half_x="15.6" half_z="14.15" yaw="3.087367019" height="2.46" margin="3" anchor_x="7795.963" anchor_y="3.16" anchor_z="-1196.202" anchor_qx="0" anchor_qy="-0.999632" anchor_qz="0" anchor_qw="0.0271095" />
       <platform entity_id="9057000000000000013" min_x="6189.63135" min_z="-2878.09497" max_x="6230.10889" max_z="-2834.61987" center_x="6209.87012" center_z="-2856.35742" half_x="18.500061" half_z="16.5002441" yaw="1.34390247" height="12.60497" margin="11.3756676" anchor_x="6213.28076" anchor_y="12.9649696" anchor_z="-2857.14502" anchor_qx="0" anchor_qy="-0.622514188" anchor_qz="0" anchor_qw="0.782608509" />
      </platforms>
     </terrain>
@@ -7460,6 +7460,7 @@
       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="island_asphalt_baked" material_path="./project/game_resources/materials/island_asphalt_baked.xml" material_default="false" flags="5" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
       <spline show_racing_line="false" closed_loop="false" resolution="16" road_width="15" curve_alpha="0.5" mesh_enabled="true" has_road_mesh="true" profile="0" height="3" thickness="0.300000012" tube_sides="12" road_width_end="15" uv_tiling_u="1" uv_tiling_v="1" sidewalk_enabled="true" sidewalk_width="2" curb_height="0.150000006" conform_to_terrain="true" terrain_offset="0.25" grade_limit_enabled="true" max_grade_degrees="8" max_cut="20" grade_smoothing="1" smoothing_length="160" embankment_enabled="true" embankment_slope_degrees="50" embankment_max_height="8" carve_terrain="true" carve_bed_drop="0.150000006" carve_fill_slope_degrees="33" carve_cut_slope_degrees="45" carve_max_shoulder="60" instance_spacing="5" align_instances="true" instance_mesh_path="" instance_template_id="0" instance_lateral_offset="0" instance_mirror="false" instance_face_inward="false" instance_random_offset="0" instance_random_scale_min="1" instance_random_scale_max="1" instance_random_yaw="0" source_spline_id="0" attach_mode="0" attach_lateral_offset="0" attach_vertical_offset="0" attach_inherit_closed_loop="true" attach_sample_count="0">
        <sidewalk_range start="0" end="0.0943131149" />
+       <sidewalk_range start="0.786" end="0.846" />
       </spline>
       <Entity name="spline_point_0" id="9004200000000034001" active="true" position="-0.017 -0.44892 -0.031" rotation="0 0 0 1" scale="1 1 1" tags="road_node_299831060" />
       <Entity name="spline_point_1" id="9004200000000034002" active="true" position="-18.4 -1.07162 -10.8" rotation="0 0 0 1" scale="1 1 1" />
@@ -22067,8 +22068,6 @@
     </Entity>
    </Entity>
    <Entity name="Tsilivi" id="9018000000000000027" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_tsilivi">
-    <Entity name="pin_wash" id="9004100000000000070" active="true" position="5223.2 14.1 2642.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_north,map_label=CAR WASH">
-    </Entity>
     <Entity name="pin_tsilivi" id="9004100000000000300" active="true" position="6438.2 0 2300.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_north,map_label=TSILIVI">
     </Entity>
     <Entity name="pin_ev_north_run" id="9004100000000000550" active="true" position="3190.7 10 3197" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_north,map_label=EVENT: NORTH COAST RUN">
@@ -24144,8 +24143,6 @@
     <Entity name="pin_port" id="9004100000000000000" active="true" position="8740.07 2.33 -738.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_used_cars,region_east,map_label=PORT / USED CARS">
     </Entity>
     <Entity name="pin_dealer_town" id="9004100000000000010" active="true" position="8397.6 2.18 -494.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_dealer,region_east,map_label=TOWN DEALER">
-    </Entity>
-    <Entity name="pin_tune_shop" id="9004100000000000030" active="true" position="7824.2 4.2 -1175.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_tune,region_south,map_label=TUNE SHOP">
     </Entity>
     <Entity name="pin_ev_harbour" id="9004100000000000490" active="true" position="8742.29 2.33 -733" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_east,map_label=EVENT: HARBOUR SPRINT">
     </Entity>
@@ -86722,7 +86719,7 @@
    </Entity>
    <Entity name="route_finish_argassi" id="14635440852963431134" active="true" position="11089 2 -2323" rotation="0 0 0 1" scale="1 1 1" />
   </Entity>
-  <Entity name="gt_auto_hub" id="9062000000000000001" active="true" position="6204.13 12.4 -2900.29" rotation="0 -0.642788 0 0.766044" scale="1 1 1" tags="location_gt_auto,landmark,gt_auto,car_wash,car_service,map_label=CAR CARE">
+  <Entity name="gt_auto_hub" id="9062000000000000001" active="true" position="6909.759 5.29 813.403" rotation="0 0.250688 0 0.968068" scale="1 1 1" tags="location_gt_auto,landmark,gt_auto,car_wash,car_service,map_pin,pin_service,region_north,map_label=CAR CARE">
    <Entity name="gt_auto_site" id="9062000000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="gta_sign_wash_ac97a066f6" id="9062000000000000003" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="gta_sign_wash_ac97a066f6" mesh_path="project/game_resources/gt_auto/meshes/gta_sign_wash_ac97a066f6.mesh" sub_mesh_index="0" material_name="gta_line_white" material_path="project/game_resources/gt_auto/materials/gta_line_white.xml" material_default="false" flags="13" max_render_distance="650" max_shadow_distance="90" />
@@ -87683,7 +87680,7 @@
     <Entity name="spline_point_4" id="9062000000000000296" active="true" position="-1.1 0 -27.8" rotation="0 0 0 1" scale="1 1 1" />
    </Entity>
   </Entity>
-  <Entity name="tune_shop_hub" id="9061000000000000001" active="true" position="6196.58 12.3 -2943.13" rotation="0 -0.642788 0 0.766044" scale="1 1 1" tags="location_tune_shop,landmark,tune_shop,car_service,map_label=TUNE SHOP">
+  <Entity name="tune_shop_hub" id="9061000000000000001" active="true" position="7795.963 3.16 -1196.202" rotation="0 -0.999632 0 0.0271095" scale="1 1 1" tags="location_tune_shop,landmark,tune_shop,car_service,map_pin,pin_tune,region_east,map_label=TUNE SHOP">
    <Entity name="Site" id="9061000000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="tune_sign_tune_shop_e3c61a2859" id="9061000000000000003" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="tune_sign_tune_shop_e3c61a2859" mesh_path="project/game_resources/tune_shop/meshes/tune_sign_tune_shop_e3c61a2859.mesh" sub_mesh_index="0" material_name="tune_line_white" material_path="project/game_resources/tune_shop/materials/tune_line_white.xml" material_default="false" flags="13" max_render_distance="650" max_shadow_distance="90" />
