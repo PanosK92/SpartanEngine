@@ -76,15 +76,12 @@ The [example worlds](worlds/README.md) include a driving playground, path-traced
 
 I’m building an **open-world racing game** with Spartan, set on the Greek island of **Zakynthos**. If you’ve used Spartan before, you might remember the island as one of the editor’s default worlds. It’s grown into a **separate, private project** that I’m developing on my own. The game and its assets are no longer included in the engine download.
 
-<p align="center">
-  <a href=".github/images/showcase_island_drive.jpg"><img src=".github/images/showcase_island_drive.jpg" width="100%" alt="In-game chase camera behind a red Ferrari on a sunlit road through the olive groves of Zakynthos"/></a>
-</p>
-
-I want the drive to the starting line to be as much fun as the race itself. You can pull out of your garage, stop at the tuning shop, then take the long way through the hills. The island spans roughly 30 km, with more than 200 roads connecting the towns, the airport and the coast.
-
-<p align="center">
-  <a href=".github/images/showcase_island_forest.jpg"><img src=".github/images/showcase_island_forest.jpg" width="100%" alt="Aerial view from the game of a winding road through forested hills above the Ionian Sea at sunset"/></a>
-</p>
+<table>
+  <tr>
+    <td width="50%"><a href=".github/images/showcase_island_drive.jpg"><img src=".github/images/showcase_island_drive.jpg" width="100%" alt="In-game chase camera behind a red Ferrari on a sunlit road through the olive groves of Zakynthos"/></a></td>
+    <td width="50%"><a href=".github/images/showcase_island_forest.jpg"><img src=".github/images/showcase_island_forest.jpg" width="100%" alt="Aerial view from the game of a winding road through forested hills above the Ionian Sea at sunset"/></a></td>
+  </tr>
+</table>
 
 Both screenshots come straight from the game running in Spartan. Follow my work on [GitHub](https://github.com/PanosK92) or [X](https://x.com/panoskarabelas), or [join the Spartan Discord](https://discord.gg/TG5r2BS) to talk about the game and the engine.
 
