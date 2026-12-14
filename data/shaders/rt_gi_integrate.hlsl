@@ -75,7 +75,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // lumen-style plane-validated spatial screen jitter: breaks up 16x16 probe tile seams on coplanar surfaces
+    // lumen-style plane-validated spatial screen jitter: breaks up probe tile seams on coplanar surfaces
     float2 bn_px     = noise_blue2(float2(thread_id.xy), false);
     float2 jitter_px = 0.0f;
     {
@@ -94,7 +94,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // 1. smooth bilinear bilateral interpolation from enclosing 2x2 uniform 16x16 probes (with lumen fallback weights)
+    // 1. smooth bilinear bilateral interpolation from enclosing 2x2 uniform probes (with lumen fallback weights)
     float2 probe_coord   = (float2(thread_id.xy) + jitter_px + 0.5f) / float(rt_gi_tile_size) - 0.5f;
     int2   base_tile     = int2(floor(probe_coord));
     float2 frac_tile     = saturate(probe_coord - float2(base_tile));
@@ -152,7 +152,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // 2. smooth bilinear bilateral blend from enclosing 2x2 adaptive 8x8 probes (corners, discontinuities, crevices)
+    // 2. smooth bilinear bilateral blend from enclosing 2x2 adaptive probes (corners, discontinuities, crevices)
     uint   uniform_count = grid_w * grid_h;
     uint   sub_w         = grid_w * 2u;
     uint   sub_h         = grid_h * 2u;
@@ -291,11 +291,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     // 4. probe-invariant short-range stratified RT contact visibility (1.6m radius):
-    //    completely independent of the 16x16 probe grid so moving cars/cameras never trigger tile-boundary popping;
-    //    skip past 35m where a 1.6m contact crease is sub-pixel and smoothly hand off to SSAO fallback
+    //    independent of the probe grid so moving cars/cameras never trigger tile-boundary popping
+    //    fade to SSAO by 30m, or reuse it at all distances with the coarser grid
     bool rt_vis_applied = false;
 #ifdef RAY_TRACING_ENABLED
-    if (debug_mode <= 1u && cam_dist < 30.0f)
+    if (debug_mode <= 1u && cam_dist < 30.0f && (rt_gi_tile_size == 16u || !is_ssao_enabled()))
     {
         float3 ref_t, ref_b;
         rt_gi_build_basis(guide_n, ref_t, ref_b);

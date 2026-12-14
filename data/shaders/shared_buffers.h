@@ -570,8 +570,8 @@ namespace pass_restir_temporal
 
 namespace pass_rt_gi
 {
-    static const SHARED_UINT grid_width           = 0; // uint, uniform probe grid width (ceil(active_w / 16))
-    static const SHARED_UINT grid_height          = 1; // uint, uniform probe grid height (ceil(active_h / 16))
+    static const SHARED_UINT grid_width           = 0; // uint, uniform probe grid width
+    static const SHARED_UINT grid_height          = 1; // uint, uniform probe grid height
     static const SHARED_UINT max_adaptive_probes  = 2; // uint, capacity of adaptive probe pool after uniform probes
     static const SHARED_UINT atlas_probes_x       = 3; // uint, number of 8x8 probe tiles per row in probe atlas
     static const SHARED_UINT light_count          = 4; // uint, shading light count
@@ -580,6 +580,7 @@ namespace pass_rt_gi
     static const SHARED_UINT debug_mode           = 7; // uint, r.ray_traced_gi_debug
     static const SHARED_UINT phase                = 8; // uint, sub-pass phase (0 = uniform place, 1 = adaptive place, etc.)
     static const SHARED_UINT history_valid        = 9; // bool, temporal history initialized
+    static const SHARED_UINT tile_size            = 10; // uint, uniform probe spacing in pixels (16 or 32)
 }
 
 namespace pass_bend_sss

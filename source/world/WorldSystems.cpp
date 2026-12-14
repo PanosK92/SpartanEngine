@@ -146,17 +146,29 @@ namespace spartan::world_systems
         });
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldTicked, [](const sp_variant&) {
             if (!World::IsLoadingFromFile()) TickCarWeather(static_cast<float>(Timer::GetDeltaTimeSec()));
+            SP_PROFILE_CPU_START("car_render_inputs");
             SubmitCarRendering();
+            SP_PROFILE_CPU_END();
             // reads the bodies the submission above just gathered
+            SP_PROFILE_CPU_START("breakable_trees_tick");
             breakable_trees::Tick(static_cast<float>(Timer::GetDeltaTimeSec()));
+            SP_PROFILE_CPU_END();
             // after the world ticked and before rendering, and also during the play boot frames, so a script that
             // takes the camera on Start owns the very first frame of play
             const float dt = static_cast<float>(Timer::GetDeltaTimeSec());
+            SP_PROFILE_CPU_START("world_companion_tick");
             companion_tick(dt);
+            SP_PROFILE_CPU_END();
+            SP_PROFILE_CPU_START("race_and_player_tick");
             road_race::Tick(dt);
             player_body::Tick(dt);
+            SP_PROFILE_CPU_END();
             if (!World::IsLoadingFromFile() && !config.map_title.empty())
+            {
+                SP_PROFILE_CPU_START("world_map_tick");
                 world_map::Tick(config.map_title);
+                SP_PROFILE_CPU_END();
+            }
         });
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldUnloading, [](const sp_variant&) {
             ClearCarWeather();

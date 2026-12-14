@@ -90,13 +90,26 @@ bool hiz_box_visible(Texture2D hiz_tex, float2 min_uv, float2 max_uv, float max_
             return false;
     }
 
-    float result = 1.0f;
+    // A single visible fine texel proves visibility. Check the corners of
+    // the same clamped 5x5 footprint first, then scan only the remaining taps.
+    float c0 = hiz_tex.Load(int3(lo, mip)).r;
+    float c1 = hiz_tex.Load(int3(hi.x, lo.y, mip)).r;
+    float c2 = hiz_tex.Load(int3(lo.x, hi.y, mip)).r;
+    float c3 = hiz_tex.Load(int3(hi, mip)).r;
+    float result = min(1.0f, min(min(c0, c1), min(c2, c3)));
+    [branch]
+    if (closest_z >= result - depth_bias)
+        return true;
+
     [unroll]
     for (uint y = 0; y < 5; y++)
     {
         [unroll]
         for (uint x = 0; x < 5; x++)
-            result = min(result, hiz_tex.Load(int3(min(lo + uint2(x, y), hi), mip)).r);
+        {
+            if ((x != 0u && x != 4u) || (y != 0u && y != 4u))
+                result = min(result, hiz_tex.Load(int3(min(lo + uint2(x, y), hi), mip)).r);
+        }
     }
     return closest_z >= result - depth_bias;
 }

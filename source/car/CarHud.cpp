@@ -782,12 +782,33 @@ namespace spartan::car_hud
 
         ImGui::SeparatorText("Cold tire pressure");
         ImGui::BeginDisabled(!options.full_simulation);
-        float psi = simulation.get_tire_pressure() * telemetry::psi_per_bar;
-        ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Default").x - 3 * ImGui::GetStyle().FramePadding.x - ImGui::GetStyle().ItemSpacing.x);
-        if (ImGui::SliderFloat("##psi", &psi, 0.05f * telemetry::psi_per_bar, 4.0f * telemetry::psi_per_bar, "%.1f PSI", ImGuiSliderFlags_AlwaysClamp))
-            simulation.set_tire_pressure(psi / telemetry::psi_per_bar);
+        const auto& spec = simulation.get_spec();
+        const auto& base = simulation.get_base_spec();
+        bool split = spec.rear_tire_pressure > 0;
+        if (ImGui::Checkbox("Separate axles", &split))
+            simulation.set_axle_tire_pressures(spec.tire_pressure, split ? spec.tire_pressure : 0.0f);
         ImGui::SameLine();
-        if (ImGui::Button("Default")) simulation.set_tire_pressure(simulation.get_base_spec().tire_pressure);
+        if (ImGui::Button("Default"))
+            simulation.set_axle_tire_pressures(base.tire_pressure, base.rear_tire_pressure);
+
+        const auto pressure_slider = [](const char* id, const char* format, float& psi)
+        {
+            ImGui::SetNextItemWidth(-1);
+            return ImGui::SliderFloat(id, &psi, 0.05f * telemetry::psi_per_bar, 4.0f * telemetry::psi_per_bar, format, ImGuiSliderFlags_AlwaysClamp);
+        };
+        float front = spec.tire_pressure * telemetry::psi_per_bar;
+        if (spec.rear_tire_pressure > 0)
+        {
+            float rear = spec.rear_tire_pressure * telemetry::psi_per_bar;
+            if (pressure_slider("##front_psi", "Front  %.1f PSI", front))
+                simulation.set_axle_tire_pressures(front / telemetry::psi_per_bar, spec.rear_tire_pressure);
+            if (pressure_slider("##rear_psi", "Rear  %.1f PSI", rear))
+                simulation.set_axle_tire_pressures(spec.tire_pressure, rear / telemetry::psi_per_bar);
+        }
+        else if (pressure_slider("##psi", "All  %.1f PSI", front))
+        {
+            simulation.set_tire_pressure(front / telemetry::psi_per_bar);
+        }
         ImGui::EndDisabled();
 
         ImGui::SeparatorText("Camera");

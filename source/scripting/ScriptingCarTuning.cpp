@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 #include "../physics/PhysicsWorld.h"
+#include "../core/ThreadPool.h"
 //==============================
 
 namespace spartan::scripting
@@ -48,6 +49,16 @@ namespace spartan::scripting
             Entity* root = car ? car->GetRootEntity() : nullptr;
             Physics* physics = root ? root->GetComponent<Physics>() : nullptr;
             return physics ? CarPhysics::Get(*physics).GetVehicleSimulation() : nullptr;
+        }
+
+        // Only the script thread touches this future. A manual save or a
+        // reload must see the preceding autosave finish before using its file.
+        std::future<void> garage_write;
+
+        void finish_garage_write()
+        {
+            if (garage_write.valid())
+                garage_write.get();
         }
 
         const std::string& garage_directory()
@@ -420,14 +431,35 @@ namespace spartan::scripting
             std::lock_guard lock(PhysicsWorld::GetMutex());
             if (auto* simulation = resolve_simulation(entity)) simulation->set_nitrous(active);
         };
-        tuning["Save"] = [](sol::optional<Entity*> entity)
+        auto snapshot = [](sol::optional<Entity*> entity) -> std::function<bool()>
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             auto* simulation = resolve_simulation(entity);
-            return simulation && simulation->save_tuning(garage_path(*simulation));
+            if (!simulation) return {};
+            return simulation->make_tuning_save(garage_path(*simulation));
+        };
+        tuning["Autosave"] = [snapshot](sol::optional<Entity*> entity)
+        {
+            if (garage_write.valid() && garage_write.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return false;
+            finish_garage_write();
+            auto save = snapshot(entity);
+            if (!save) return false;
+            garage_write = ThreadPool::AddTask([save = std::move(save)]()
+            {
+                if (!save()) SP_LOG_ERROR("Garage autosave failed");
+            });
+            return true;
+        };
+        tuning["Save"] = [snapshot](sol::optional<Entity*> entity)
+        {
+            finish_garage_write();
+            auto save = snapshot(entity);
+            return save && save();
         };
         tuning["Load"] = [](sol::optional<Entity*> entity)
         {
+            finish_garage_write();
             std::lock_guard lock(PhysicsWorld::GetMutex());
             auto* simulation = resolve_simulation(entity);
             return simulation && simulation->load_tuning(garage_path(*simulation));

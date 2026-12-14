@@ -35,6 +35,7 @@ SP_WARNINGS_OFF
 #include <physx/PxPhysicsAPI.h>
 #include "PhysicsSceneConfig.h"
 #include "PhysicsDispatcher.h"
+#include "../math/Intrinsics.h"
 #include "PhysicsSceneOrigin.h"
 SP_WARNINGS_ON
 //=====================================
@@ -673,10 +674,25 @@ namespace spartan
                     ++step_statistics.assisted_tasks;
                 }
 #else
+                // A worker finishing a contact task normally publishes another
+                // one in a few microseconds. Yielding the simulation thread at
+                // every gap can cost an entire scheduling slice under load.
+                uint32_t idle = 0;
                 while ((cvar_physics_assist.GetValue() || dispatcher->getWorkerCount() == 0) && !scene->checkResults(false))
                 {
-                    if (dispatcher->Assist()) ++step_statistics.assisted_tasks;
-                    else std::this_thread::yield();
+                    if (dispatcher->Assist())
+                    {
+                        ++step_statistics.assisted_tasks;
+                        idle = 0;
+                    }
+                    else if (++idle < 128)
+                    {
+                        _mm_pause();
+                    }
+                    else
+                    {
+                        std::this_thread::yield();
+                    }
                 }
 #endif
                 scene->fetchResults(true);
@@ -760,7 +776,9 @@ namespace spartan
         // no threads in the browser, the fetch loop runs every task on the caller through Assist
         const uint32_t physics_workers = 0;
 #else
-        const uint32_t physics_workers = clamp(std::thread::hardware_concurrency() / 2u, 1u, 8u);
+        // The dedicated simulation thread executes ready work too. A single
+        // helper avoids fanning each fixed substep out across sleeping workers.
+        const uint32_t physics_workers = 1;
 #endif
         scene_desc.cpuDispatcher           = new PhysicsDispatcher(physics_workers);
         scene_desc.filterShader            = collision_filter_shader;

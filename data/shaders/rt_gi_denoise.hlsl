@@ -15,35 +15,68 @@ Commercial use requires written permission and negotiated payment terms.
 // tex     = input irradiance (rgb = irradiance, a = temporal history age)
 // tex_uav = denoised output (rgb = irradiance, a = temporal history age)
 
+// Each 8x8 group shares its reconstructed guides, with a halo for steps 1, 2 and 4.
+// Preserve the unflipped normal: each center orients its taps with its own view vector.
+struct RtGiDenoiseGuide
+{
+    float3 position;
+    float3 normal;
+    float  depth;
+};
+
+groupshared RtGiDenoiseGuide gs_guides[16][16];
+
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThreadID)
 {
     float2 resolution;
     tex_uav.GetDimensions(resolution.x, resolution.y);
     uint2 active_res = max(uint2(floor(resolution * buffer_frame.resolution_scale)), uint2(1u, 1u));
+    int step_size = clamp(int(pass_uint(pass_rt_gi::phase)), 1, 4);
+    int2 center   = int2(local_id.xy) + step_size;
+    int2 origin   = int2(thread_id.xy) - center;
+
+    for (int y = int(local_id.y); y < 8 + 2 * step_size; y += 8)
+    {
+        for (int x = int(local_id.x); x < 8 + 2 * step_size; x += 8)
+        {
+            // The final cross filter never reads the four corners.
+            if (step_size == 4 && (x < 4 || x >= 12) && (y < 4 || y >= 12))
+                continue;
+
+            int2 p = clamp(origin + int2(x, y), int2(0, 0), int2(active_res) - 1);
+            float depth = tex_depth.Load(int3(p, 0)).r;
+            gs_guides[y][x].depth = depth;
+            if (depth > 0.0f)
+            {
+                float2 uv  = (float2(p) + 0.5f) / resolution;
+                uint2 bits = tex_normal[uint2(p)];
+                float3 geo = gbuffer_unpack_geometric_normal(bits);
+                gs_guides[y][x].position = get_position(depth, render_uv_to_screen_uv(uv));
+                gs_guides[y][x].normal   = dot(geo, geo) > 0.25f ? geo : gbuffer_unpack_normal(bits);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     if (any(thread_id.xy >= active_res))
         return;
 
-    float depth = tex_depth.Load(int3(thread_id.xy, 0)).r;
-    if (depth <= 0.0f)
+    if (gs_guides[center.y][center.x].depth <= 0.0f)
     {
         tex_uav[thread_id.xy] = 0.0f;
         return;
     }
 
     // multi-scale steps (1, 2, 4) cancel 1-px stochastic penumbra noise on pass 0 without smearing contact shadows
-    int    step_size     = max(int(pass_uint(pass_rt_gi::phase)), 1);
     float4 center_sample = tex[thread_id.xy];
     float3 center_rgb    = center_sample.rgb;
     float  center_age    = center_sample.a;
 
-    float2 uv            = (float2(thread_id.xy) + 0.5f) / resolution;
-    float3 pos           = get_position(depth, render_uv_to_screen_uv(uv));
-    float  cam_dist      = length(pos - get_camera_position());
-    uint2  normal_packed = tex_normal[thread_id.xy];
-    float3 geo_n         = gbuffer_unpack_geometric_normal(normal_packed);
-    float3 guide_n       = dot(geo_n, geo_n) > 0.25f ? geo_n : gbuffer_unpack_normal(normal_packed);
-    float3 view_dir      = normalize(get_camera_position() - pos);
+    float3 pos      = gs_guides[center.y][center.x].position;
+    float  cam_dist = length(pos - get_camera_position());
+    float3 guide_n  = gs_guides[center.y][center.x].normal;
+    float3 view_dir = normalize(get_camera_position() - pos);
     if (dot(guide_n, view_dir) < 0.0f)
     {
         guide_n = -guide_n;
@@ -75,15 +108,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     [loop]
     for (uint i = 0u; i < tap_count; i++)
     {
-        int2  offset = k_offsets_8[i];
-        int2  np     = clamp(int2(thread_id.xy) + offset * step_size, int2(0, 0), int2(active_res) - 1);
-        float nd     = tex_depth.Load(int3(np, 0)).r;
-        if (nd <= 0.0f)
+        int2 tap = center + k_offsets_8[i] * step_size;
+        if (gs_guides[tap.y][tap.x].depth <= 0.0f)
             continue;
 
-        uint2  npack = tex_normal[uint2(np)];
-        float3 ng    = gbuffer_unpack_geometric_normal(npack);
-        float3 nn    = dot(ng, ng) > 0.25f ? ng : gbuffer_unpack_normal(npack);
+        float3 nn = gs_guides[tap.y][tap.x].normal;
         if (dot(nn, view_dir) < 0.0f)
         {
             nn = -nn;
@@ -92,14 +121,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (ndot <= 0.82f)
             continue;
 
-        float2 nuv       = (float2(np) + 0.5f) / resolution;
-        float3 npos      = get_position(nd, render_uv_to_screen_uv(nuv));
+        float3 npos      = gs_guides[tap.y][tap.x].position;
         float3 diff      = npos - pos;
         float  plane_err = max(abs(dot(diff, guide_n)), abs(dot(diff, nn)));
         float  w_plane   = exp2(-plane_err * inv_plane_tol);
         if (w_plane < 0.02f)
             continue;
 
+        int2   np        = clamp(origin + tap, int2(0, 0), int2(active_res) - 1);
         float3 nrgb      = tex[uint2(np)].rgb;
         float  ref_luma  = max(center_luma, luminance(nrgb));
         float  phi_color = max(ref_luma * color_scale + color_floor, color_floor);

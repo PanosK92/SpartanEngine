@@ -482,10 +482,11 @@ namespace spartan
                         const Vector3& back  = m_points[Wrap(static_cast<int64_t>(i) - reach)].position;
                         const Vector3& ahead = m_points[Wrap(static_cast<int64_t>(i) + reach)].position;
                         const Vector3 chord  = (back + ahead) * 0.5f;
-                        const float min_off  = -max(point.room_left - edge_margin, 0.0f);
-                        const float max_off  = max(point.room_right - edge_margin, 0.0f);
+                        // Keep the cruising line in its lane. The extra room across
+                        // the center line is only available to the passing planner.
+                        const float margin   = max(point.half_width - edge_margin, 0.0f);
                         const float pull     = planar(chord - point.position).Dot(point.right);
-                        point.offset         = clamp(point.offset + pull * 0.6f, min_off, max_off);
+                        point.offset         = clamp(point.offset + pull * 0.6f, -margin, margin);
                         point.position       = point.center + point.right * point.offset;
                     }
                 }

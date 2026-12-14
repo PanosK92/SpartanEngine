@@ -385,6 +385,8 @@ namespace spartan
             std::vector<D3D12_TEXTURE_BARRIER> pending_texture_sync_barriers;
             // buffers already read/written on this cmd list, so back-to-back UpdateBuffer on fresh buffers skips pre-copy barriers
             std::unordered_set<ID3D12Resource*> gpu_used_buffers;
+            ID3D12Resource* upload_page = nullptr;
+            uint64_t upload_offset = 0;
             std::vector<ID3D12Resource*> readback_scratch;
             // snapshotted from the global tracker on first use, so concurrent recording emits a correct LayoutBefore
             std::unordered_map<ID3D12Resource*, ResourceLayoutInfo> resource_layouts;
@@ -426,6 +428,8 @@ namespace spartan
             b.pending_texture_barriers.clear();
             b.pending_texture_sync_barriers.clear();
             b.gpu_used_buffers.clear();
+            b.upload_page = nullptr;
+            b.upload_offset = 0;
             for (auto& entry : b.resource_layouts)
             {
                 ResourceLayoutInfo& info = entry.second;
@@ -3699,8 +3703,16 @@ namespace spartan
             return;
         }
 
-        void* staging_ptr = RHI_Device::StagingBufferAcquire(size);
-        ID3D12Resource* staging = static_cast<ID3D12Resource*>(staging_ptr);
+        // Pack small edits into a page owned by this recording. A streamed mesh
+        // can issue hundreds of copies, each of which otherwise needs a separate
+        // committed resource and a pair of staging pool searches.
+        auto& b = cmd_state::get(this);
+        constexpr uint64_t page_size = 512ull * 1024;
+        const bool use_page = size <= page_size;
+        const bool reuse = use_page && b.upload_page && b.upload_offset + size <= page_size;
+        const uint64_t src_offset = reuse ? b.upload_offset : 0;
+        ID3D12Resource* staging = reuse ? b.upload_page :
+            static_cast<ID3D12Resource*>(RHI_Device::StagingBufferAcquire(use_page ? page_size : size));
         if (!staging)
         {
             return;
@@ -3710,14 +3722,24 @@ namespace spartan
         D3D12_RANGE rr = { 0, 0 };
         if (FAILED(staging->Map(0, &rr, &mapped)) || !mapped)
         {
-            RHI_Device::StagingBufferRelease(staging_ptr);
+            if (!reuse)
+                RHI_Device::StagingBufferRelease(staging);
             return;
         }
-        ThreadPool::ParallelCopy(mapped, data, static_cast<size_t>(size));
-        staging->Unmap(0, nullptr);
+        ThreadPool::ParallelCopy(static_cast<uint8_t*>(mapped) + src_offset, data, static_cast<size_t>(size));
+        const D3D12_RANGE written = { src_offset, src_offset + size };
+        staging->Unmap(0, &written);
+
+        // Each page is retained exactly once and retired by the command list fence.
+        if (!reuse)
+            RetainStagingBuffer(staging);
+        if (use_page)
+        {
+            b.upload_page = staging;
+            b.upload_offset = (src_offset + size + 15ull) & ~15ull;
+        }
 
         ID3D12GraphicsCommandList* cmd_list = static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource);
-        auto& b = cmd_state::get(this);
 
         // enhanced barriers require no layout transitions for buffers: only order prior gpu reads/writes on dst if it was touched earlier
         constexpr D3D12_BARRIER_SYNC buffer_gpu_sync =
@@ -3732,14 +3754,11 @@ namespace spartan
             cmd_state::flush(cmd_list, b);
         }
 
-        cmd_list->CopyBufferRegion(dst, offset, staging, 0, size);
+        cmd_list->CopyBufferRegion(dst, offset, staging, src_offset, size);
         b.gpu_used_buffers.insert(dst);
 
         // defer per-buffer copy visibility until the next draw/dispatch/barrier flush so back-to-back uploads emit zero barriers between copies
         cmd_state::push_buffer_barrier(b, dst, D3D12_BARRIER_SYNC_COPY, buffer_gpu_sync, D3D12_BARRIER_ACCESS_COPY_DEST, buffer_gpu_access);
-
-        // hold the staging buffer until this cmd list completes, Begin/destructor releases them back to the pool
-        RetainStagingBuffer(staging_ptr);
     }
 
     void RHI_CommandList::InsertBarrier(const RHI_Barrier& barrier)

@@ -14,13 +14,16 @@ Commercial use requires written permission and negotiated payment terms.
 #include "imgui/source/imgui_internal.h"
 #include "../car/Car.h"
 #include "../core/Engine.h"
+#include "../core/ThreadPool.h"
 #include "../core/Timer.h"
 #include "../core/Window.h"
 #include "../input/Input.h"
+#include "../profiling/Profiler.h"
 #include "../rhi/RHI_Texture.h"
 #include "../world/RoadTrafficWorld.h"
 #include "../world/components/Camera.h"
 #include "../world/components/Traffic.h"
+#include <array>
 #include <span>
 
 namespace spartan::world_map
@@ -129,7 +132,7 @@ namespace spartan::world_map
             return camera ? camera->GetEntity() : nullptr;
         }
 
-        void add_building(Entity* e)
+        void add_building(Entity* e, vector<Footprint>& buildings)
         {
             Render* render = e->GetComponent<Render>();
             Physics* body = e->GetComponent<Physics>();
@@ -142,10 +145,11 @@ namespace spartan::world_map
             const Vector3 size = bounds.GetSize() * e->GetScale();
             if (!size.IsFinite() || size.x < 3 || size.z < 3 || max(size.x, size.z) > 250)
                 return;
-            if ((!body || size.y < 2) && !render->GetMaterialName().ends_with("_roof") &&
+            const Material* material = render->GetMaterial();
+            if ((!body || size.y < 2) && !(material && material->GetObjectName().ends_with("_roof")) &&
                 !(body && min(size.x, size.z) >= 10 && size.y > 0.15f))
                 return;
-            atlas.buildings.push_back({xz(e->GetMatrix() * bounds.GetCenter()), xz(e->GetRight()) * (size.x * 0.5f),
+            buildings.push_back({xz(e->GetMatrix() * bounds.GetCenter()), xz(e->GetRight()) * (size.x * 0.5f),
                 xz(e->GetForward()) * (size.z * 0.5f), max(size.x, size.z)});
         }
 
@@ -158,17 +162,45 @@ namespace spartan::world_map
             if ((now < atlas.next_scan && atlas.revision == revision) || Spline::HasPendingRoadWork())
                 return;
 
+            SP_PROFILE_CPU();
             atlas.next_scan = now + 1.0;
             atlas.revision = revision;
             atlas.places.clear();
             atlas.buildings.clear();
+
+            // The island has tens of thousands of entities. Scan stable ranges in
+            // parallel, then merge in world order for road hashes and label priority.
+            struct Batch
+            {
+                vector<Entity*> features;
+                vector<Footprint> buildings;
+            };
+            const auto& entities = World::GetEntities();
+            array<Batch, 16> batches;
+            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+            {
+                Batch& batch = batches[first];
+                const size_t end = entities.size() * last / batches.size();
+                for (size_t i = entities.size() * first / batches.size(); i < end; ++i)
+                {
+                    Entity* e = entities[i];
+                    if (!e->GetActive()) continue;
+                    const bool spline = e->GetComponent<Spline>() != nullptr;
+                    if (spline || e->GetComponent<Traffic>() || !e->GetTags().empty())
+                        batch.features.push_back(e);
+                    if (!spline && !e->IsTransient()) add_building(e, batch.buildings);
+                }
+            }, static_cast<uint32_t>(batches.size()));
+
             uint64_t traffic_id = 0;
             vector<Entity*> splines;
             generated_cache::Hash key;
             key.Add(revision);
-            for (Entity* e : World::GetEntities())
+            for (const Batch& batch : batches)
+                atlas.buildings.insert(atlas.buildings.end(), batch.buildings.begin(), batch.buildings.end());
+            for (const Batch& batch : batches)
+            for (Entity* e : batch.features)
             {
-                if (!e->GetActive()) continue;
                 if (Spline* spline = e->GetComponent<Spline>())
                 {
                     // The road profile also grades broad patches of ground such as airfields.
@@ -202,7 +234,6 @@ namespace spartan::world_map
                         }
                     }
                 }
-                if (!e->IsTransient()) add_building(e);
             }
             stable_sort(atlas.places.begin(), atlas.places.end(), [](const Place& a, const Place& b) { return a.priority < b.priority; });
 

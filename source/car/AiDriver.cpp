@@ -1541,7 +1541,11 @@ namespace spartan
         m_blocker = Blocker();
         if (blocker)
         {
-            m_blocker = { true, max(blocker->along - open_car_length, 0.0f), blocker->speed, blocker->car != nullptr, false };
+            // A stopped oncoming car has zero longitudinal speed too. Do not
+            // suppress stuck recovery indefinitely when both drivers face off.
+            const Entity* other = blocker->car ? blocker->car->GetRootEntity() : nullptr;
+            const bool can_queue = other && other->GetForward().Dot(m_line->DirectionAt(m_index)) > -0.5f;
+            m_blocker = { true, max(blocker->along - open_car_length, 0.0f), blocker->speed, can_queue, false };
         }
         m_stats.passing       = m_pass_target != 0.0f || fabsf(m_pass_offset) > 0.2f;
         m_stats.defending     = false;
@@ -2127,7 +2131,7 @@ namespace spartan
         }
 
         // Recovery safety net (stuck, flipped, backwards, or far off-road)
-        const bool queued = m_blocker.found && m_blocker.gap < 10.0f && m_blocker.is_car;
+        const bool queued = m_blocker.found && m_blocker.gap < 10.0f && m_blocker.can_queue;
         m_stuck_time      = speed < 1.0f && !queued ? m_stuck_time + delta_time : 0.0f;
         m_upside_time     = vehicle->GetUp().y < 0.3f ? m_upside_time + delta_time : 0.0f;
         m_wrong_way_time  = flat_forward.Dot(m_line->DirectionAt(m_index)) < -0.2f ? m_wrong_way_time + delta_time : 0.0f;

@@ -1510,6 +1510,15 @@
   <Variable name="r.bloom" value="0.100000" />
   <Variable name="r.ray_traced_reflections" value="1.000000" />
   <Variable name="r.ray_traced_shadows" value="1.000000" />
+  <Variable name="r.gbuffer_scatter_first" value="false" />
+  <Variable name="r.rt_half_res" value="1.000000" />
+  <Variable name="r.rt_gi_half_res" value="true" />
+  <Variable name="r.ssao_half_res" value="1.000000" />
+  <Variable name="r.upscaler_max_input_height" value="768.000000" />
+  <Variable name="r.grass_lod_distance" value="10.000000" />
+  <Variable name="r.grass_thin_distance" value="12.000000" />
+  <Variable name="r.texture_streaming_budget_mb" value="1024.000000" />
+  <Variable name="r.texture_streaming_upload_mb" value="4.000000" />
   <Variable name="r.restir_pt" value="0.000000" />
   <Variable name="r.ssao" value="1.000000" />
   <Variable name="r.motion_blur" value="1.000000" />
@@ -86708,7 +86717,7 @@
   <Entity name="AI Drivers" id="2869213048767290397" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="world_layer">
    <Entity name="ai_car_yellow" id="14910994037478359681" active="true" position="6216.28 13.7 -2847.23" rotation="0 -0.6225 0 0.7826" scale="1 1 1" tags="ai_car">
     <prefab file="project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.prefab" telemetry="false" camera_follows="false" paint_color_a="1" paint_color_b="0.02" paint_color_r="0.92" paint_color_g="0.62" />
-    <route_driver start_entity_id="0" end_entity_id="14635440852963431134" skill="1" max_speed="95" edge_margin="1.70000005" start_delay="2" verbose="false" />
+    <route_driver start_entity_id="0" end_entity_id="9003000000000000401" skill="1" max_speed="95" edge_margin="1.70000005" start_delay="2" verbose="false" />
     <prefab_override path="vehicle/ferrari_laferrari/root/GLTF_SceneRootNode/Sketchfab_model_0/Laferrari fbx.fbx_1/RootNode_2/LaFerrari_3/LaFerrari_Body_0_6/Object_12" position="0.0137741 -0.000137549 0.000205528" rotation="3.87971e-07 -1.54832e-07 -3.03984e-05 1.00002" scale="1 1 1" />
    </Entity>
    <Entity name="route_finish_argassi" id="14635440852963431134" active="true" position="11089 2 -2323" rotation="0 0 0 1" scale="1 1 1" />

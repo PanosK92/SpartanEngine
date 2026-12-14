@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../profiling/Profiler.h"
 #if defined(_WIN32)
 #include <windows.h>
+#include <SDL3/SDL_init.h>
 #endif
 //================================
 
@@ -191,7 +192,26 @@ namespace spartan
         SP_PROFILE_CPU_START("render_thread_wait");
         {
             unique_lock<mutex> lock(rt_mutex);
-            rt_cv_done.wait(lock, []() { return !rt_busy.load(memory_order_acquire); });
+            auto idle = []() { return !rt_busy.load(memory_order_acquire); };
+#if defined(_WIN32)
+            // DXGI Present can send a synchronous message to the window owner.
+            // Let Windows deliver sent messages during long joins without
+            // consuming queued input or holding the render mutex in a window proc.
+            if (SDL_IsMainThread())
+            {
+                while (!rt_cv_done.wait_for(lock, chrono::milliseconds(2), idle))
+                {
+                    lock.unlock();
+                    MSG message;
+                    PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+                    lock.lock();
+                }
+            }
+            else
+#endif
+            {
+                rt_cv_done.wait(lock, idle);
+            }
         }
         SP_PROFILE_CPU_END();
         const auto wait_end = chrono::steady_clock::now();

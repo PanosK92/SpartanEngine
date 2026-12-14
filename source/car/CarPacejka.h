@@ -299,7 +299,7 @@ namespace car
 
     // tread elements enter the patch undeflected, bend as they travel and break away once local friction
     // runs out, so the curve and the friction ellipse come out of stiffness and mu, not shape factors
-    inline tire_force_result evaluate_brush_model(const car_preset& preset, const brush_tire_params& params, float slip_ratio, float slip_angle, float camber, float tire_load, float peak_force_longitudinal, float peak_force_lateral, float camber_thrust_sign, float& saturation, float rolling_direction = 1.0f, float slide_long = 0.0f, float slide_lat = 0.0f, float pressure_shift = 0.0f)
+    inline tire_force_result evaluate_brush_model(const car_preset& preset, const brush_tire_params& params, float slip_ratio, float slip_angle, float camber, float tire_load, float peak_force_longitudinal, float peak_force_lateral, float camber_thrust_sign, float& saturation, float rolling_direction = 1.0f, float slide_long = 0.0f, float slide_lat = 0.0f, float pressure_shift = 0.0f, float kinetic_scale = 1.0f)
     {
         tire_force_result result;
         saturation = 0.0f;
@@ -370,7 +370,9 @@ namespace car
         const float demand = 1.0f - sticking * sticking * sticking;
         // Weight by the squared longitudinal direction cosine in normalized slip.
         // This leaves the incremental drive stiffness intact in a pure turn.
-        const float sliding_width = 1.0f - preset.tire_cross_scrub_loss * demand * result.longitudinal_fraction;
+        // Speed measurements are longitudinal. Narrow only the sliding
+        // ellipse's longitudinal axis, retaining the lateral speed law.
+        const float sliding_width = kinetic_scale * (1.0f - preset.tire_cross_scrub_loss * demand * result.longitudinal_fraction);
         slide_long *= peak_force_longitudinal * sliding_width;
         slide_lat  *= peak_force_lateral;
         const float slide_length = sqrtf(slide_long * slide_long + slide_lat * slide_lat);

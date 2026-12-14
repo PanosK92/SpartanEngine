@@ -376,6 +376,7 @@ namespace car
             require(finite_range(preset.tire_relaxation_length, 0.01f, 5.0f), "tire_relaxation_length");
             require(finite_range(preset.tire_lateral_response_time, 0.0f, 1.0f), "tire_lateral_response_time");
             require(finite_range(preset.tire_pressure, 0.5f, 6.0f) && finite_range(preset.tire_pressure_optimal, 0.5f, 6.0f), "tire_pressure");
+            require(preset.rear_tire_pressure == 0 || finite_range(preset.rear_tire_pressure, 0.5f, 6.0f), "rear_tire_pressure");
             require(finite_range(preset.lat_B, 0.1f, 50.0f) && finite_range(preset.lat_C, 0.1f, 5.0f) && finite_range(preset.lat_D, 0.1f, 3.0f), "lateral_tire_coefficients");
             require(finite_range(preset.long_B, 0.1f, 50.0f) && finite_range(preset.long_C, 0.1f, 5.0f) && finite_range(preset.long_D, 0.1f, 3.0f), "longitudinal_tire_coefficients");
             require(finite_range(preset.combined_long_B, 0.1f, 50.0f) && finite_range(preset.combined_long_C, 0.1f, 5.0f) && finite_range(preset.combined_long_E, -2.0f, 2.0f), "combined_longitudinal_tire_coefficients");
@@ -732,6 +733,7 @@ namespace car
                 { "camber_thrust_coeff",              &car_preset::camber_thrust_coeff },
                 { "max_slip_angle",                   &car_preset::max_slip_angle },
                 { "tire_pressure",                    &car_preset::tire_pressure },
+                { "rear_tire_pressure",               &car_preset::rear_tire_pressure },
                 { "tire_pressure_optimal",            &car_preset::tire_pressure_optimal },
                 { "tire_ambient_temp",                &car_preset::tire_ambient_temp },
                 { "tire_surface_heat_capacity",       &car_preset::tire_surface_heat_capacity },

@@ -298,8 +298,8 @@ namespace spartan
                 // never persist hmd eye resolution, that poisons the next non-vr launch
                 uint32_t output_w = static_cast<uint32_t>(Renderer::GetResolutionOutput().x);
                 uint32_t output_h = static_cast<uint32_t>(Renderer::GetResolutionOutput().y);
-                uint32_t render_w = static_cast<uint32_t>(Renderer::GetResolutionRender().x);
-                uint32_t render_h = static_cast<uint32_t>(Renderer::GetResolutionRender().y);
+                uint32_t render_w = static_cast<uint32_t>(Renderer::GetResolutionRenderRequested().x);
+                uint32_t render_h = static_cast<uint32_t>(Renderer::GetResolutionRenderRequested().y);
                 float viewport_w  = 0.0f;
                 float viewport_h  = 0.0f;
                 if (!Xr::TryGetPersistedDesktopResolution(output_w, output_h, render_w, render_h, viewport_w, viewport_h))

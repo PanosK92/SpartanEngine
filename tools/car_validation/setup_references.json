@@ -1,0 +1,58 @@
+{
+  "toyota_corolla_gt_ae86": {
+    "vehicle": "1984 Toyota Corolla GT Coupé AE86 (UK, 5MT)",
+    "source": "https://topruscar.ru/sites/default/files/history/test541_003.jpg",
+    "front_kpa": 179.3,
+    "rear_kpa": 179.3,
+    "notes": "Motor 11/84, p. 14. Normal pressure of 26 psi on both axles for 185/70 HR13. The high-speed or full-load setting is 30 psi (206.8 kPa). The pressure used on the timed pass is unknown. Treat this magazine specification as a sensitivity test."
+  },
+  "fiat_panda_100hp": {
+    "vehicle": "Fiat Panda 100HP (169, 6MT)",
+    "source": "https://www.fiat-lancia.org.rs/Manuals/other/Nuova_Panda/100015518.pdf#page=17",
+    "front_kpa": 220,
+    "rear_kpa": 210,
+    "notes": "Fiat 100HP supplement, July 2007, p. 16. Medium load on standard 195/45R15 78V tires. Full load and winter tires have separate pressures."
+  },
+  "honda_nsx_na1": {
+    "vehicle": "1991 Acura NSX (US, 5MT)",
+    "source": "https://www.manualslib.com/manual/932066/Acura-1991-Nsx.html?page=222",
+    "front_kpa": 230,
+    "rear_kpa": 275,
+    "front_mass_fraction": 0.42,
+    "front_mass_source": "https://acuranews.com/en-US/releases/1991-acura-nsx-specifications",
+    "notes": "US counterpart of the Honda NSX NA1. Owner's manual, Gas Station Information. Front 205/50ZR15 and rear 225/50ZR16. Weight distribution for the 1365 kg manual."
+  },
+  "mazda_mx5_nd_2_0": {
+    "vehicle": "2019 Mazda MX-5 Club soft top (US, 6MT)",
+    "source": "https://news.mazdausa.com/download/2019-Mazda-MX-5-Press-Kit_Version-21.pdf#page=36",
+    "front_kpa": 200,
+    "rear_kpa": 200,
+    "front_mass_fraction": 0.52,
+    "notes": "US counterpart to the EU roadster. Mazda lists 29 psi at both axles on Bridgestone 205/45R17 summer tires. Curb split for the soft-top manual. RF differs."
+  },
+  "mini_cooper_s_r53": {
+    "vehicle": "2002 MINI Cooper S (US, R53)",
+    "source": "https://www.miniusa.com/content/dam/mini/PDF/archiveownermanuals/MY02-07/2002_Owners_Manual_Hardtop.pdf#page=83",
+    "front_kpa": 210,
+    "rear_kpa": 210,
+    "notes": "US counterpart to the EU preset. Owner's manual p. 81, up to two occupants, 195/55R16 summer tires. Full load, winter and 17-inch tires have separate pressures."
+  },
+  "mitsubishi_lancer_evo_ix": {
+    "vehicle": "2006 Mitsubishi Lancer Evolution IX (US, 5MT)",
+    "source": "https://octopup.org/img/car/tires/Toyo--2007--Tire-Load-and-Inflation-Tables.pdf#page=8",
+    "front_kpa": 220,
+    "rear_kpa": 200,
+    "front_mass_fraction": 0.60,
+    "front_mass_source": "https://www.theautochannel.com/news/2005/08/11/140100.html",
+    "notes": "Toyo 2007, p. 91, Example 1 reproduces the OE placard for P235/45ZR17 93W on both axles. Front 32 psi and rear 29 psi rounded to 10 kPa. No transmission split given. Excludes the 18-inch replacement example. The Auto Channel lists the same mass split for all three trims."
+  },
+  "nissan_gt_r_r35": {
+    "vehicle": "2017 Nissan GT-R (US, 6DCT)",
+    "source": "https://owners.nissanusa.com/content/techpub/ManualsAndGuides/GTR/2017/2017-GTR-owner-manual.pdf#page=360",
+    "front_kpa": 210,
+    "rear_kpa": 200,
+    "front_mass_fraction": 0.54,
+    "front_mass_source": "https://usa.nissannews.com/en-US/releases/us-2017-nissan-gt-r-press-kit",
+    "notes": "US counterpart to the EU R35. Owner's manual 9-8, summer 255/40ZRF20 (97Y) front and 285/35ZRF20 (100Y) rear. All-season tires have separate pressures."
+  }
+}

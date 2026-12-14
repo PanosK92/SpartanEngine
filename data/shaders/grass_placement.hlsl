@@ -92,7 +92,7 @@ static const float grass_cull_radius      = 1.5f;
 // squares without overflowing, a band that never ends
 static const float grass_band_unbounded = 1e18f;
 // candidates of one cell a blade ring thread walks, has to match gpu_scatter_blades_per_thread
-static const uint  grass_blades_per_thread = 4u;
+static const uint  grass_blades_per_thread = 8u;
 
 // gpu scatter placement (ghost of tsushima style), slot 0 is grass and the higher slots are micro
 // detail, pebbles and chips, the same ring machinery with a different mesh and a tighter reach
@@ -192,25 +192,34 @@ float2 terrain_normalized_to_uv(float2 normalized, float2 texture_size)
     return (normalized * (texture_size - 1.0f) + 0.5f) / texture_size;
 }
 
-// world y of the heightfield under this xz, reconstructed the way the terrain mesh triangulates
+// Keep the original world-space detail height for the normal's forward differences.
+struct GrassTerrainSample
+{
+    float local_y;
+    float detail_y;
+    bool  valid;
+    bool  has_detail;
+};
+
+// local y of the heightfield under this xz, reconstructed the way the terrain mesh triangulates
 // its cells. a bilinear tap reads the twist of the quad instead of the triangle plane, and on a
 // twenty five metre cell that misses the rendered surface by enough to leave every chip floating
-float sample_terrain_height(float2 world_xz, float2 height_size, float4 mapping, out float valid)
+GrassTerrainSample sample_terrain_height(float2 world_xz, float2 height_size, float4 mapping)
 {
+    GrassTerrainSample terrain = (GrassTerrainSample)0;
     float2 normalized = terrain_world_to_normalized(world_xz, mapping);
 
     if (any(normalized < 0.0f) || any(normalized > 1.0f))
     {
-        valid = 0.0f;
-        return 0.0f;
+        return terrain;
     }
 
-    valid = 1.0f;
-
-    float detail = 0.0f;
-    if (sample_terrain_detail(world_xz, detail))
+    terrain.valid      = true;
+    terrain.has_detail = sample_terrain_detail(world_xz, terrain.detail_y);
+    if (terrain.has_detail)
     {
-        return detail - buffer_frame.terrain_height_y;
+        terrain.local_y = terrain.detail_y - buffer_frame.terrain_height_y;
+        return terrain;
     }
 
     float2 texels = max(height_size - 1.0f, 1.0f);
@@ -226,9 +235,10 @@ float sample_terrain_height(float2 world_xz, float2 height_size, float4 mapping,
     float h10 = tex.SampleLevel(samplers[sampler_point_clamp], (base + float2(1.5f, 0.5f)) * rcp_size, 0).r;
     float h01 = tex.SampleLevel(samplers[sampler_point_clamp], (base + float2(0.5f, 1.5f)) * rcp_size, 0).r;
 
-    return lower
+    terrain.local_y = lower
         ? corner + f.x * (h10 - corner) + f.y * (h01 - corner)
         : corner + (1.0f - f.x) * (h01 - corner) + (1.0f - f.y) * (h10 - corner);
+    return terrain;
 }
 
 // two forward taps for the surface slope, reuses the centre height so a surviving blade pays three terrain
@@ -237,15 +247,17 @@ float3 sample_terrain_normal(
     float2 world_xz,
     float2 height_size,
     float4 mapping,
-    float y_c
+    GrassTerrainSample terrain
 )
 {
-    float detail_c = 0.0f;
-    float detail_r = 0.0f;
-    float detail_f = 0.0f;
-    if (sample_terrain_detail(world_xz, detail_c) && sample_terrain_detail(world_xz + float2(1.0f, 0.0f), detail_r) && sample_terrain_detail(world_xz + float2(0.0f, 1.0f), detail_f))
+    if (terrain.has_detail)
     {
-        return normalize(float3(detail_c - detail_r, 1.0f, detail_c - detail_f));
+        float detail_r, detail_f;
+        if (sample_terrain_detail(world_xz + float2(1.0f, 0.0f), detail_r) &&
+            sample_terrain_detail(world_xz + float2(0.0f, 1.0f), detail_f))
+        {
+            return normalize(float3(terrain.detail_y - detail_r, 1.0f, terrain.detail_y - detail_f));
+        }
     }
 
     float2 uv = terrain_normalized_to_uv(terrain_world_to_normalized(world_xz, mapping), height_size);
@@ -259,8 +271,8 @@ float3 sample_terrain_normal(
     float y_r = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv + float2(texel_uv.x, 0.0f), 0).r;
     float y_u = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv + float2(0.0f, texel_uv.y), 0).r;
 
-    float dy_dx = (y_r - y_c) / world_per_tap.x;
-    float dy_dz = (y_u - y_c) / world_per_tap.y;
+    float dy_dx = (y_r - terrain.local_y) / world_per_tap.x;
+    float dy_dz = (y_u - terrain.local_y) / world_per_tap.y;
 
     return normalize(float3(-dy_dx, 1.0f, -dy_dz));
 }
@@ -580,11 +592,10 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
     tex.GetDimensions(height_w, height_h);
     float2 height_size = float2(height_w, height_h);
 
-    float valid;
-    float local_y = sample_terrain_height(world_xz, height_size, params.terrain_mapping, valid);
+    GrassTerrainSample terrain = sample_terrain_height(world_xz, height_size, params.terrain_mapping);
     float seat_y  = params.seat_y;
-    float world_y = local_y + seat_y;
-    if (valid < 0.5f || world_y < height_min || world_y > height_max)
+    float world_y = terrain.local_y + seat_y;
+    if (!terrain.valid || world_y < height_min || world_y > height_max)
     {
         return false;
     }
@@ -738,7 +749,7 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
         world_xz,
         height_size,
         params.terrain_mapping,
-        local_y
+        terrain
     );
     // cos is monotonic over the band so the floor is the larger cosine, a floor of zero degrees is open
     bool below_slope_floor = min_slope_cos < 1.0f && surface_normal.y > min_slope_cos;
@@ -1043,11 +1054,11 @@ bool grass_prepare_cell(
     // tap so each thread pays only 1 heightmap + 1 Hi-Z tap on the blade itself.
     if (grass_blades_per_thread > 1u)
     {
-        float cell_valid;
         float2 cell_center_xz = cell_min + cell_size * 0.5f;
-        float cell_center_y   = sample_terrain_height(cell_center_xz, height_size, params.terrain_mapping, cell_valid) + params.seat_y;
-        if (cell_valid >= 0.5f)
+        GrassTerrainSample terrain = sample_terrain_height(cell_center_xz, height_size, params.terrain_mapping);
+        if (terrain.valid)
         {
+            float cell_center_y = terrain.local_y + params.seat_y;
             float3 cell_center_ws = float3(cell_center_xz.x, cell_center_y + cull_height, cell_center_xz.y);
             // Tight conservative bound covering cell corners and slopes up to 45 deg without poking through walls.
             float cell_sphere_r   = cell_size * 0.95f + cull_radius + cull_height + 0.35f;
@@ -1148,7 +1159,7 @@ bool grass_place_candidate_in_cell(
         return false;
     }
 
-    // Zero-fetch probability + distance-thin + fade + patch rejection before touching terrain height, biome mask, road triangles, or Hi-Z.
+    // Reject by probability, distance and ring fade before any texture fetches.
     float lod_random = hash_unit(hash_mix(h0 ^ 0xa511e9b3u));
     if (lod_random > cell.cell_keep)
     {
@@ -1190,13 +1201,7 @@ bool grass_place_candidate_in_cell(
         return false;
     }
 
-    float patch      = grass_patch_weight(world_xz, cell.patch_size, cell.patch_coverage, cell.patch_edge, cell.patch_invert);
-    float lod_weight = fade_weight * patch;
-    if (lod_random > lod_weight)
-    {
-        return false;
-    }
-
+    // Reject unsuitable ground before evaluating the warped patch noise.
     float biome_min    = cell.params.biome_min;
     float biome_ground = 1.0f;
     if (biome_min >= 0.0f || cell.params.ground_mask != 0u)
@@ -1231,10 +1236,16 @@ bool grass_place_candidate_in_cell(
         }
     }
 
-    float valid;
-    float local_y = sample_terrain_height(world_xz, cell.height_size, cell.params.terrain_mapping, valid);
-    float world_y = local_y + cell.params.seat_y;
-    if (valid < 0.5f || world_y < cell.params.height_min || world_y > cell.params.height_max)
+    float patch      = grass_patch_weight(world_xz, cell.patch_size, cell.patch_coverage, cell.patch_edge, cell.patch_invert);
+    float lod_weight = fade_weight * patch;
+    if (lod_random > lod_weight)
+    {
+        return false;
+    }
+
+    GrassTerrainSample terrain = sample_terrain_height(world_xz, cell.height_size, cell.params.terrain_mapping);
+    float world_y = terrain.local_y + cell.params.seat_y;
+    if (!terrain.valid || world_y < cell.params.height_min || world_y > cell.params.height_max)
     {
         return false;
     }
@@ -1270,7 +1281,7 @@ bool grass_place_candidate_in_cell(
         ring_grow         = smoothstep(0.0f, 0.34f, edge_margin);
     }
 
-    float3 surface_normal = sample_terrain_normal(world_xz, cell.height_size, cell.params.terrain_mapping, local_y);
+    float3 surface_normal = sample_terrain_normal(world_xz, cell.height_size, cell.params.terrain_mapping, terrain);
     bool below_slope_floor = cell.params.min_slope_cos < 1.0f && surface_normal.y > cell.params.min_slope_cos;
     if (surface_normal.y < cell.params.max_slope_cos || below_slope_floor)
     {

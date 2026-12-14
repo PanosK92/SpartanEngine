@@ -50,6 +50,7 @@ namespace
     uint64_t entity_copied_id = 0;
     ImGuiTextFilter entity_filter;
     unordered_set<uint64_t> filtered_entity_ids;
+    vector<uint64_t> playback_root_ids;
     uint32_t entity_count       = 0;
     uint32_t filter_match_count = 0;
 
@@ -159,8 +160,16 @@ namespace
         return false;
     }
 
-    void prepare_entity_filter()
+    void prepare_entity_filter(bool playback = false)
     {
+        // The hierarchy is read-only during playback. Refresh the count and root
+        // list together, keeping IDs so streamed-out entities can disappear safely.
+        static double next_refresh = 0.0;
+        const bool cache_roots = playback && !entity_filter.IsActive();
+        if (cache_roots && !ImGui::IsWindowAppearing() && ImGui::GetTime() < next_refresh)
+            return;
+        next_refresh = cache_roots ? ImGui::GetTime() + 0.25 : 0.0;
+        playback_root_ids.clear();
         filtered_entity_ids.clear();
         entity_count       = 0;
         filter_match_count = 0;
@@ -176,6 +185,8 @@ namespace
             for (Entity* entity : World::GetEntities())
             {
                 entity_count += entity->GetActive() ? 1u : 0u;
+                if (cache_roots && !entity->GetParent())
+                    playback_root_ids.push_back(entity->GetObjectId());
             }
             return;
         }
@@ -421,7 +432,7 @@ void WorldViewer::OnTickVisible()
         ImGui::Separator();
     }
 
-    prepare_entity_filter();
+    prepare_entity_filter(is_in_game_mode);
 
     ImGui::BeginDisabled(is_in_game_mode);
     {
@@ -518,7 +529,19 @@ void WorldViewer::TreeShow()
     const bool is_in_game_mode = Engine::IsFlagSet(EngineMode::Playing);
     {
         static vector<Entity*> root_entities;
-        World::GetRootEntities(root_entities);
+        if (is_in_game_mode && !entity_filter.IsActive())
+        {
+            root_entities.clear();
+            for (uint64_t id : playback_root_ids)
+            {
+                if (Entity* root = World::GetEntityById(id); root && !root->GetParent())
+                    root_entities.push_back(root);
+            }
+        }
+        else
+        {
+            World::GetRootEntities(root_entities);
+        }
 
         // iterate over root entities directly, omitting the root node
         for (Entity* entity : root_entities)

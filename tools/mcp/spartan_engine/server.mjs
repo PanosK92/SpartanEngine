@@ -6971,7 +6971,7 @@ register_tool(
 
 register_local_tool("vehicle_validate", {
   title: "Validate vehicle physics without rendering",
-  description: "Build and run all local car presets through production C++/PhysX: acceleration, braking, cornering, steering recovery and peak output. Returns measurements, road-test references and CSV paths, never an implied calibration pass. Requires Windows/MSVC; use async_task_start for this long-running tool.",
+  description: "Test acceleration, braking, cornering and steering recovery through production C++/PhysX. Single-car runs also compare neutral coastdown and engine torque curves. Returns measurements, references and CSV paths. Requires Windows/MSVC. Use async_task_start for long runs.",
   inputSchema: {
     hz: z.number().int().min(100).max(1000).optional(),
     tire_temperature_c: z.number().min(-20).max(120).optional(),
@@ -6980,6 +6980,8 @@ register_local_tool("vehicle_validate", {
     pressure_pa: z.number().min(30000).max(120000).optional(),
     wind_ms: z.array(z.number()).length(3).optional().describe("Constant world-space wind [x,y,z] in m/s, up to 100 m/s."),
     car: z.string().regex(/^[a-z0-9_]+$/).optional().describe("Optional car file stem, e.g. rubra, for a single preset with detailed telemetry and a countersteer repeat."),
+    test_payload_kg: z.number().min(0).max(500).optional().describe("Use published test-car curb mass plus this payload where available. Omit for preset mass."),
+    use_placard_pressures: z.boolean().optional().describe("Use documented front and rear cold inflation pressures where available. Defaults to the preset."),
     use_exported_chassis: z.boolean().optional().describe("Use the matching vehicle_export_hull snapshot from binaries for this single car. Re-export after changing the chassis."),
   },
   annotations: edit_tool,

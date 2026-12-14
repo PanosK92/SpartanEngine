@@ -202,7 +202,7 @@ float2 parallax_occlusion_uv(
     float grazing      = 1.0f - n_dot_v;
     float angle_weight = grazing * (0.35f + 0.65f * grazing);
     float max_steps    = lerp((float)POM_MAX_STEPS, (float)POM_MIN_STEPS, saturate(distance_lod) * 0.65f);
-    uint  num_steps    = max(POM_MIN_STEPS, (uint)round(lerp((float)POM_MIN_STEPS, max_steps, angle_weight)));
+    uint  num_steps    = clamp((uint)round(lerp((float)POM_MIN_STEPS, max_steps, angle_weight)), POM_MIN_STEPS, POM_MAX_STEPS);
 
     // concentrate all steps inside the active curved arc [0, u_max]:
     // convex rays exit back above h = 1 at u = 2 / c, concave rays hit h = 0 at u = 2 / (1 + sqrt(1 - 2c))
@@ -398,8 +398,9 @@ float2 terrain_parallax_uv(
     float cur_samp  = terrain_parallax_height(parallax, cur_uv, duvdx, duvdy);
     float prev_samp = cur_samp;
 
+    // The dithered layer starts at or below one. Allow one extra step for rounding.
     [loop]
-    while (cur_layer > cur_samp && cur_layer > 0.0f)
+    for (uint step = 0; step <= (uint)TERRAIN_POM_MAX_STEPS && cur_layer > cur_samp && cur_layer > 0.0f; ++step)
     {
         prev_uv    = cur_uv;
         prev_layer = cur_layer;

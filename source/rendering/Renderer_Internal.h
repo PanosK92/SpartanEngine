@@ -167,6 +167,12 @@ namespace spartan
             uint32_t dirt_texels_staged = 0; // patches written to this frame's buffer slice, the dispatch must not read past them
         };
 
+        // Keep the probe layout with the history swapped for each view.
+        struct RtGiHistory : TemporalPingPong
+        {
+            uint32_t tile_size = 0;
+        };
+
         struct PassState
         {
             bool brdf_lut_produced       = false;
@@ -223,7 +229,7 @@ namespace spartan
             TemporalPingPong cloud_history;
             TemporalPingPong ssao_history;
             TemporalPingPong reactivity_history;
-            TemporalPingPong rt_gi_history;
+            RtGiHistory      rt_gi_history;
             TemporalPingPong fog_history;
             Renderer_RenderTarget fog_source = Renderer_RenderTarget::fog_scatter;
             Renderer_RenderTarget fog_water_source = Renderer_RenderTarget::fog_water_source;
@@ -426,7 +432,7 @@ namespace spartan
             TemporalPingPong cloud_history;
             TemporalPingPong ssao_history;
             TemporalPingPong reactivity_history;
-            TemporalPingPong rt_gi_history;
+            RtGiHistory      rt_gi_history;
             TemporalPingPong fog_history;
             Renderer_RenderTarget fog_source       = Renderer_RenderTarget::fog_scatter;
             Renderer_RenderTarget fog_water_source = Renderer_RenderTarget::fog_water_source;

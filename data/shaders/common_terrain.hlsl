@@ -1913,7 +1913,7 @@ TerrainBlend terrain_coating_evaluate(
     float rejected = 0.0f;
     // Use the ledge slope for accumulation, but local altitude, moisture, shade and erosion for
     // biome choice. Exposed bedrock/gravel cannot become a grass substitute when cover is absent.
-    [loop] for (uint i = 0; i < ground.terrain_layer_count; ++i)
+    [loop] for (uint i = 0; i < min(ground.terrain_layer_count, terrain_layer_max_shader); ++i)
     {
         uint index = ground.terrain_layer_base + i * ground.terrain_layer_stride;
         MaterialParameters layer = material_parameters[NonUniformResourceIndex(index)];

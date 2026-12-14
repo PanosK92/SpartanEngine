@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <physx/task/PxTask.h>
 #include <physx/foundation/PxFPU.h>
 #include <physx/common/PxProfileZone.h>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -39,6 +40,7 @@ namespace spartan
                             if (tasks.empty() && stopping) return;
                             task = tasks.front();
                             tasks.pop_front();
+                            if (tasks.empty()) has_tasks.store(false, std::memory_order_relaxed);
                         }
                         Run(task);
                     }
@@ -65,18 +67,23 @@ namespace spartan
                 std::lock_guard lock(mutex);
                 if (task.isHighPriority()) tasks.push_front(&task);
                 else tasks.push_back(&task);
+                if (tasks.size() == 1) has_tasks.store(true, std::memory_order_relaxed);
             }
             available.notify_one();
         }
 
         bool Assist()
         {
+            // Avoid contending with the worker publishing the next task while
+            // polling an empty queue. The mutex still protects all queue access.
+            if (!has_tasks.load(std::memory_order_relaxed)) return false;
             physx::PxBaseTask* task;
             {
                 std::lock_guard lock(mutex);
                 if (tasks.empty()) return false;
                 task = tasks.front();
                 tasks.pop_front();
+                if (tasks.empty()) has_tasks.store(false, std::memory_order_relaxed);
             }
             Run(task);
             return true;
@@ -98,6 +105,7 @@ namespace spartan
         std::mutex mutex;
         std::condition_variable available;
         std::deque<physx::PxBaseTask*> tasks;
+        std::atomic<bool> has_tasks{false};
         std::vector<std::thread> workers;
         bool stopping = false;
     };

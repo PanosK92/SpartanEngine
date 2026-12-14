@@ -57,6 +57,7 @@ namespace spartan::breakable_trees
         Vector3 base;
         float height   = 0.0f;
         float diameter = 0.0f;
+        uint32_t next = 0; // one-based link, zero ends the cell chain
     };
 
     // one tile of one tree variant, every instance index is one tree across all of its parts
@@ -66,7 +67,7 @@ namespace spartan::breakable_trees
         uint64_t root_id = 0;
         std::vector<uint64_t> part_ids;
         std::vector<Tree> trees;
-        std::unordered_map<uint64_t, std::vector<uint32_t>> grid;
+        std::vector<uint32_t> grid;
         std::unordered_set<uint32_t> fallen;
         std::unordered_map<uint32_t, float> hit_time;
         Wood wood    = wood_pine;
@@ -118,9 +119,15 @@ namespace spartan::breakable_trees
     inline float clock                 = 0.0f;
     inline physx::PxMaterial* bark     = nullptr;
 
-    inline uint64_t cell_key(int32_t x, int32_t z)
+    inline size_t cell_bucket(const Stand& stand, int32_t x, int32_t z)
     {
-        return (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) | static_cast<uint32_t>(z);
+        const uint32_t hash = (static_cast<uint32_t>(x) * 73856093u) ^ (static_cast<uint32_t>(z) * 19349663u);
+        return hash % stand.grid.size();
+    }
+
+    inline int32_t tree_cell(float position)
+    {
+        return static_cast<int32_t>(std::floor(position / index_cell));
     }
 
     inline float series(float a, float b)
@@ -418,9 +425,7 @@ namespace spartan::breakable_trees
             tree.diameter = tree.height / 70.0f;
         tree.diameter = std::clamp(tree.diameter, 0.02f, 2.0f);
 
-        const int32_t x = static_cast<int32_t>(std::floor(tree.base.x / index_cell));
-        const int32_t z = static_cast<int32_t>(std::floor(tree.base.z / index_cell));
-        stand.grid[cell_key(x, z)].push_back(0);
+        stand.grid.assign(1, 1);
         stand.trees   = { tree };
         stand.indexed = true;
         if (!has_collision)
@@ -469,13 +474,16 @@ namespace spartan::breakable_trees
         Physics* collider = trunk ? trunk->GetEntity()->GetComponent<Physics>() : nullptr;
         const float mesh_radius = collider && collider->GetInstanceCapsuleRadius() > 0
             ? collider->GetInstanceCapsuleRadius() : (trunk ? measure_trunk_radius(trunk) : 0.0f);
-        for (uint32_t i = 0; i < count; ++i)
+        // First contact with a large forest tile must not allocate a vector
+        // per cell. Prepend in reverse so hits still visit ascending indices.
+        stand.grid.assign(count, 0);
+        for (uint32_t i = count; i-- > 0;)
         {
             Tree& tree = trees[i];
             if (mesh_radius > 0.0f)
             {
-                const Vector3 scale = trunk->GetInstanceData(i).GetMatrix().GetScale();
-                tree.diameter = 2.0f * mesh_radius * 0.5f * (std::abs(scale.x) + std::abs(scale.z));
+                const Instance& instance = trunk->GetInstanceData(i);
+                tree.diameter = mesh_radius * (std::abs(instance.scale_x) + std::abs(instance.scale_z));
             }
             else
             {
@@ -484,9 +492,9 @@ namespace spartan::breakable_trees
             }
             tree.diameter = std::clamp(tree.diameter, 0.02f, 2.0f);
 
-            const int32_t x = static_cast<int32_t>(std::floor(tree.base.x / index_cell));
-            const int32_t z = static_cast<int32_t>(std::floor(tree.base.z / index_cell));
-            stand.grid[cell_key(x, z)].push_back(i);
+            uint32_t& head = stand.grid[cell_bucket(stand, tree_cell(tree.base.x), tree_cell(tree.base.z))];
+            tree.next = head;
+            head = i + 1;
         }
         stand.trees   = std::move(trees);
         stand.indexed = true;
@@ -811,18 +819,17 @@ namespace spartan::breakable_trees
             for (int32_t x = x0; x <= x1; ++x)
             for (int32_t z = z0; z <= z1; ++z)
             {
-                auto cell = stand.grid.find(cell_key(x, z));
-                if (cell == stand.grid.end())
-                    continue;
-                for (uint32_t i : cell->second)
+                for (uint32_t link = stand.grid[cell_bucket(stand, x, z)]; link; link = stand.trees[link - 1].next)
                 {
-                    if (stand.fallen.count(i))
+                    const uint32_t i = link - 1;
+                    const Tree& tree = stand.trees[i];
+                    // Different signed cell coordinates can share a bucket.
+                    if (tree_cell(tree.base.x) != x || tree_cell(tree.base.z) != z || stand.fallen.count(i))
                         continue;
                     // one contact per approach, the body is stopped or through after it
                     auto last = stand.hit_time.find(i);
                     if (last != stand.hit_time.end() && clock - last->second < 0.5f)
                         continue;
-                    const Tree& tree = stand.trees[i];
                     if (tree.height < 1.0f || bottom > tree.base.y + std::min(tree.height, 2.0f) || top < tree.base.y - 0.5f)
                         continue;
 

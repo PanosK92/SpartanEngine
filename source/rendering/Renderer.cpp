@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <unordered_set>
 #include <unordered_map>
 #include <future>
+#include <optional>
 #include <cmath>
 #include "../math/Intrinsics.h"
 #include "Renderer_Internal.h"
@@ -966,6 +967,15 @@ namespace spartan
             const Entity* ocean_entity = Renderer::m_pass_state.ocean ? Renderer::m_pass_state.ocean->GetEntity() : nullptr;
             Camera* camera = Renderer::GetViewCamera();
             const Vector3 camera_position = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
+
+            // A single membership change invalidates the incremental TLAS update.
+            // Keep the query center stable over short camera movements and expand
+            // by the same distance so the original 25 m off-screen margin is covered.
+            constexpr float cull_slack = 12.0f;
+            static Vector3 cull_center = camera_position;
+            if (Vector3::DistanceSquared(camera_position, cull_center) > cull_slack * cull_slack)
+                cull_center = camera_position;
+
             const auto& entries = render_scene_data();
             struct Candidates { vector<Render*> renders; vector<Render*> builds; vector<Render*> instanced; bool missing = false; };
             static array<Candidates, 32> batches;
@@ -1010,8 +1020,8 @@ namespace spartan
                         if (distance >= 0.0f && distance < numeric_limits<float>::max() * 0.5f)
                         {
                             const BoundingBox& bounds = data.bounding_box;
-                            const float radius = distance + 25.0f;
-                            if (Vector3::DistanceSquared(camera_position, bounds.GetClosestPoint(camera_position)) > radius * radius)
+                            const float radius = distance + 25.0f + cull_slack;
+                            if (Vector3::DistanceSquared(cull_center, bounds.GetClosestPoint(cull_center)) > radius * radius)
                                 continue;
                         }
                     }
@@ -1360,27 +1370,31 @@ namespace spartan
             out.decal_count = cached->second.second;
         }
 
+        TConsoleVar<float> cvar_upscaler_max_input_height("r.upscaler_max_input_height", 0.0f,
+            "Target input height for desktop upscaling, rounded up for alignment and at least half output. 0 keeps the selected resolution.");
+        optional<Vector2> uncapped_render_resolution;
+
         void sanitize_vendor_upscaler_resolution()
         {
+            // Stereo falls back to TAAU, and XR owns the eye resolution.
+            if (Renderer::IsStereoView())
+                return;
+
             const Renderer_AntiAliasing_Upsampling mode =
                 cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>();
             if (mode != Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss &&
                 mode != Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess &&
                 mode != Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr)
             {
-                return;
-            }
-
-            // stereo falls back to taau, the eye resolution is owned by Xr
-            if (Renderer::IsStereoView())
-            {
+                if (uncapped_render_resolution)
+                    Renderer::SetResolutionRender(static_cast<uint32_t>(uncapped_render_resolution->x), static_cast<uint32_t>(uncapped_render_resolution->y));
                 return;
             }
 
             const uint32_t out_w = static_cast<uint32_t>(Renderer::GetResolutionOutput().x);
             const uint32_t out_h = static_cast<uint32_t>(Renderer::GetResolutionOutput().y);
-            const uint32_t in_w  = static_cast<uint32_t>(Renderer::GetResolutionRender().x);
-            const uint32_t in_h  = static_cast<uint32_t>(Renderer::GetResolutionRender().y);
+            const uint32_t in_w  = static_cast<uint32_t>(Renderer::GetResolutionRenderRequested().x);
+            const uint32_t in_h  = static_cast<uint32_t>(Renderer::GetResolutionRenderRequested().y);
             if (out_w < 8 || out_h < 8 || in_w < 8 || in_h < 8)
             {
                 return;
@@ -1423,21 +1437,32 @@ namespace spartan
                 RHI_VendorTechnology::DLSS_SanitizeRenderResolution(new_w, new_h, out_w, out_h);
             }
 
-            if (new_w == in_w && new_h == in_h)
+            // A world may lower the input workload without overwriting the user's
+            // selected size. Re-evaluate from that size on resize or world change.
+            const Vector2 selected(static_cast<float>(new_w), static_cast<float>(new_h));
+            const float limit = cvar_upscaler_max_input_height.GetValue();
+            if (limit > 0.0f && limit < new_h)
             {
-                return;
+                const auto align_up = [](float pixels) { return (static_cast<uint32_t>(ceilf(pixels)) + 7u) & ~7u; };
+                const float target = max(limit, out_h * 0.5f);
+                const uint32_t w = align_up(target * out_aspect);
+                const uint32_t h = align_up(target);
+                if (w < new_w && h < new_h && abs(static_cast<float>(w) / h / out_aspect - 1.0f) <= aspect_epsilon)
+                {
+                    new_w = w;
+                    new_h = h;
+                    if (mode == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss)
+                        RHI_VendorTechnology::DLSS_SanitizeRenderResolution(new_w, new_h, out_w, out_h);
+                }
             }
 
-            SP_LOG_INFO(
-                "vendor upscaler: render %ux%u is invalid for output %ux%u, using %ux%u",
-                in_w,
-                in_h,
-                out_w,
-                out_h,
-                new_w,
-                new_h
-            );
-            Renderer::SetResolutionRender(new_w, new_h);
+            const Vector2& active = Renderer::GetResolutionRender();
+            if (active.x != new_w || active.y != new_h)
+                Renderer::SetResolutionRender(new_w, new_h);
+            if (new_h < selected.y)
+                uncapped_render_resolution = selected;
+            else
+                uncapped_render_resolution.reset();
         }
 
         void tick_dynamic_resolution_scale()
@@ -1787,7 +1812,7 @@ namespace spartan
         }
         RHI_Device::Tick(m_frame_num);
         SP_PROFILE_CPU_START("texture_streaming");
-        if (RHI_TextureStreaming::Tick(m_frame_num))
+        if (RHI_TextureStreaming::Tick(m_frame_num, render_world && Engine::IsPlayingUnpaused()))
         {
             bindless_textures_dirty = true;
         }
@@ -2587,7 +2612,10 @@ namespace spartan
         {
             m_pass_state.bindless_materials_dirty = false;
             uploaded_secondary_signature = secondary_signature;
-            if (scene_materials_changed)
+            // The incremental TLAS scan checks material revisions, flags and
+            // masks. Animating a brake light keeps its slot and needs no
+            // structural rebuild or full geometry table upload.
+            if (scene_materials_changed && !values_only)
             {
                 materials_uploaded_this_frame = true;
             }
@@ -3091,6 +3119,11 @@ namespace spartan
         return m_resolution_render;
     }
 
+    const Vector2& Renderer::GetResolutionRenderRequested()
+    {
+        return uncapped_render_resolution ? *uncapped_render_resolution : m_resolution_render;
+    }
+
     bool Renderer::SetResolution(math::Vector2& current, uint32_t width, uint32_t height, bool recreate_resources,
                                  bool create_render, bool create_output, const char* label)
     {
@@ -3151,6 +3184,7 @@ namespace spartan
 
     void Renderer::SetResolutionRender(uint32_t width, uint32_t height, bool recreate_resources /*= true*/)
     {
+        uncapped_render_resolution.reset();
         SetResolution(m_resolution_render, width, height, recreate_resources, true, false, "Render");
     }
 
@@ -3182,6 +3216,13 @@ namespace spartan
         if (IsStereoView())
         {
             return 1.0f;
+        }
+
+        // Simulation may change the scale while this frame is being recorded.
+        // Use the same subrect as its frame constants and upscaler dispatch.
+        if (RenderThread::IsRenderThread())
+        {
+            return Renderer::view().frame.resolution_scale;
         }
 
         // dlss and xess reject a render subrect below their minimum input and leave the output untouched,
@@ -6385,15 +6426,19 @@ namespace spartan
                 if (static_cast<RHI_CullMode>(render->GetMaterial()->GetProperty(MaterialProperty::CullMode)) != RHI_CullMode::Back) draw.flags |= 8u;
                 if (dc.is_alpha_tested) draw.flags |= 16u;
                 if (dc.time_since_last_transform <= 0.1f) draw.flags |= 32u;
-                draw.geometry_first_index = render->GetIndexOffset();
+                // Planning already verified a resident root. Reuse it for all
+                // offsets and bounds, including the current skinned vertex base.
+                const auto& sub_mesh = mesh->GetSubMesh(render->GetSubMeshIndex());
+                const auto& root = sub_mesh.root;
+                draw.geometry_first_index = mesh->GetGlobalIndexOffset() + root.index_offset;
                 draw.instance_offset = render->GetGlobalInstanceOffset();
                 draw.instance_index = 0;
-                draw.geometry_vertex_offset = render->GetVertexOffset();
-                draw.geometry_meshlet_offset = render->GetGlobalMeshletOffset() + render->GetMeshletOffset();
+                draw.geometry_vertex_offset = mesh->GetRenderVertexOffset() + root.vertex_offset;
+                draw.geometry_meshlet_offset = mesh->GetGlobalMeshletOffset() + root.meshlet_offset;
                 draw.geometry_meshlet_count = plan.meshlets_worst;
                 draw.meshlet_vertex_base = mesh->GetGlobalMeshletVertexOffset();
                 draw.meshlet_micro_base = mesh->GetGlobalMeshletMicroOffset();
-                const auto& bounds = render->GetGeometryBounds();
+                const auto& bounds = root.aabb;
                 draw.geometry_bounds_min = bounds.GetMin();
                 draw.geometry_bounds_extent = bounds.GetSize();
                 draw.geometry_bounds_diag = draw.geometry_bounds_extent.Length();
@@ -6401,7 +6446,6 @@ namespace spartan
                 draw.cluster_radius = draw.geometry_bounds_diag * 0.5f;
                 const float distance = render->GetMaxRenderDistance();
                 draw.max_render_distance_squared = distance > 0.0f && distance < numeric_limits<float>::max() * 0.5f ? distance * distance : 0.0f;
-                const auto& sub_mesh = mesh->GetSubMesh(render->GetSubMeshIndex());
                 const bool has_cluster_lod = sub_mesh.parent_page != nullptr || !sub_mesh.clusters.empty();
                 if (!has_cluster_lod || SelectObjectParent(render, draw, camera, view_position, view_forward, focal_pixels))
                 {
@@ -6489,33 +6533,20 @@ namespace spartan
             }
             const float diameter_pixels = GetTreeProxyCanopyPixels();
             const uint32_t active_count = static_cast<uint32_t>(active_expand_plans.size());
-            if (active_count >= 2)
+            if (active_count > 0)
             {
-                // Dynamic work-stealing across only plans with clusters or proxies so plain meshes pay zero overhead.
-                atomic<uint32_t> next_active{ 0 };
-                const uint32_t workers = min(active_count, max(ThreadPool::GetThreadCount(), 1u));
-                ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
+                // Reservations above fix draw order. Claim contiguous ranges in the
+                // pool, avoiding a second atomic queue for individual expand jobs.
+                ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
                 {
-                    while (true)
+                    for (uint32_t idx = first; idx < last; ++idx)
                     {
-                        const uint32_t idx = next_active.fetch_add(1, memory_order_relaxed);
-                        if (idx >= active_count)
-                        {
-                            break;
-                        }
                         const uint32_t p         = active_expand_plans[idx];
                         const IndirectPlan& plan = plans[p];
                         CommitPlanWithProxyAt(plan.dc->render, p, plan.task_base, plan.dc->instance_count,
                             expanded_plans[p], commit_slots[p], diameter_pixels);
                     }
-                }, workers);
-            }
-            else if (active_count == 1)
-            {
-                const uint32_t p         = active_expand_plans[0];
-                const IndirectPlan& plan = plans[p];
-                CommitPlanWithProxyAt(plan.dc->render, p, plan.task_base, plan.dc->instance_count,
-                    expanded_plans[p], commit_slots[p], diameter_pixels);
+                }, active_count);
             }
         }
         SP_PROFILE_CPU_END();
@@ -6786,23 +6817,25 @@ namespace spartan
         const float drift_sq = Vector3::DistanceSquared(cache.cull_center, camera_position);
         if (structural_stale)
             return TlasRefresh::Required;
-        if (drift_sq >= (hysteresis * 1.5f) * (hysteresis * 1.5f))
-        {
-            // Thousands of distant renders can expire on the same frame. Each
-            // worker owns its cache, so confirm empty sets here with the same
-            // padded group test used by the serial collection below.
-            if (!cache.instances.empty())
-                return TlasRefresh::Required;
-            const float reach = radius + hysteresis;
-            for (const auto& group : render->GetInstanceBoundsGroups())
-            {
-                if (Vector3::DistanceSquared(camera_position, group.bounds.GetClosestPoint(camera_position)) <= reach * reach)
-                    return TlasRefresh::Required;
-            }
-            cache.cull_center = camera_position;
+        if (drift_sq <= hysteresis * hysteresis)
             return TlasRefresh::Current;
+
+        const bool required = drift_sq >= (hysteresis * 1.5f) * (hysteresis * 1.5f);
+        const TlasRefresh refresh = required ? TlasRefresh::Required : TlasRefresh::Distance;
+        if (!cache.instances.empty())
+            return refresh;
+
+        // An empty set with no groups in reach stays empty. Recenter it here
+        // on its owning worker, leaving the serial refresh budget for visible
+        // batches before they all reach the hard drift limit together.
+        const float reach = radius + hysteresis;
+        for (const auto& group : render->GetInstanceBoundsGroups())
+        {
+            if (Vector3::DistanceSquared(camera_position, group.bounds.GetClosestPoint(camera_position)) <= reach * reach)
+                return refresh;
         }
-        return drift_sq > hysteresis * hysteresis ? TlasRefresh::Distance : TlasRefresh::Current;
+        cache.cull_center = camera_position;
+        return TlasRefresh::Current;
     }
 
     static void begin_instanced_tlas_refresh(InstancedTlasCache& cache, Render* render, Material* material, const Vector3& camera_position, float radius)
@@ -7135,7 +7168,6 @@ namespace spartan
                 tlas_instances.empty() ||
                 single_tlas_caches.size() != ray_tracing_renders.size() ||
                 tlas_output_offsets.size() != ray_tracing_renders.size();
-            const bool materials_changed_flag = materials_uploaded_this_frame;
             materials_uploaded_this_frame = false;
 
             tlas_scene_changed = tlas_non_compact_rebuild || blas_refit_done;
@@ -7212,8 +7244,9 @@ namespace spartan
                         candidate_instance_count += group.count;
                     }
 
-                    // A budgeted distance refresh that stays empty changes no TLAS slots.
-                    if (reason == TlasRefresh::Distance && empty_before && candidate_groups.empty())
+                    // The header is up to date. A refresh that stays empty
+                    // changes no TLAS slots, even after a material edit.
+                    if (empty_before && candidate_groups.empty())
                         continue;
                     structural_tlas_rebuild = true;
                     tlas_scene_changed      = true;
@@ -7501,7 +7534,6 @@ namespace spartan
                     return;
                 }
             }
-            (void)materials_changed_flag;
 
             // moving geometry must match this frame's gbuffer: tracing against last frame's
             // transforms causes alternating self-intersections in shadows and reflections.
@@ -7551,7 +7583,9 @@ namespace spartan
                     const bool transform_changed = cache.entity_id != entity->GetObjectId() ||
                         cache.transform_revision != transform_revision;
                     // Fast path for static, non-skinned renders with no decals and unchanged material/BLAS.
-                    if (was_valid && !transform_changed && !materials_uploaded_this_frame &&
+                    if (was_valid && !transform_changed && cache.material_revision == material->GetRevision() &&
+                        cache.instance.mask == tlas_instance_mask(render, material) &&
+                        cache.instance.flags == tlas_instance_flags(material) &&
                         cache.instance.device_address == device_address &&
                         cache.instance.instance_custom_index == material->GetIndex() &&
                         !render->GetMesh()->IsSkinned() &&
@@ -7865,6 +7899,8 @@ namespace spartan
                 SP_PROFILE_CPU_END();
                 SP_PROFILE_CPU_START("rt_tlas_build");
                 m_tlas->BuildTopLevel(instances);
+                SP_PROFILE_CPU_END();
+                SP_PROFILE_CPU_START("rt_geometry_upload");
                 if (tlas_scene_changed)
                 {
                     ++m_pass_state.path_tracing.scene_revision;
@@ -9496,7 +9532,13 @@ namespace spartan
                 {
                     if (RHI_Device::IsRecording(RHI_Frame_List::ComputeA))
                     {
-                        RHI_Device::Submit(RHI_Frame_List::ComputeA, nullptr, false);
+                        // PrepareFrame may already have recorded BLAS/TLAS work. It
+                        // needs the upload fence even when shader compilation skips the scene.
+                        const RHI_Work compute = RHI_Device::Submit(RHI_Frame_List::ComputeA, nullptr, false, nullptr,
+                            m_frame_packet.tlas_prepared_on_main ? m_frame_packet.uploads_timeline : nullptr, m_frame_packet.uploads_value);
+                        m_cross_queue_sync.pending_compute_timeline       = compute.timeline.get();
+                        m_cross_queue_sync.pending_compute_timeline_value = compute.value;
+                        RHI_Device::SetFrameWait(compute.timeline.get(), compute.value);
                     }
                     if (RHI_Device::IsRecording(RHI_Frame_List::ComputeB))
                     {
@@ -9779,6 +9821,17 @@ namespace spartan
             if (IsRestirActive() && m_transparents_present)
                 Pass_GBuffer(true);
 
+            // Both graphics and ComputeB read these surfaces after phase 1.
+            // Transition on the producer so neither reader relies on the other
+            // queue having executed its first SRV bind.
+            const bool concurrent_d3d12 = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
+            if (concurrent_d3d12)
+            {
+                for (Renderer_RenderTarget target : { Renderer_RenderTarget::gbuffer_color, Renderer_RenderTarget::gbuffer_normal,
+                    Renderer_RenderTarget::gbuffer_material, Renderer_RenderTarget::gbuffer_velocity, Renderer_RenderTarget::gbuffer_emissive })
+                    RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(target));
+            }
+
             RHI_Work phase1 = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false,
                 nullptr, scatter_work.timeline.get(), scatter_work.value);
 
@@ -9806,6 +9859,8 @@ namespace spartan
             m_ocean_async_in_flight = ocean_overlap_graphics;
             RHI_Device::Bind(RHI_Frame_List::ComputeB);
             const bool denoise_shadows = Pass_ComputeBatchB(!restir_async);
+            if (concurrent_d3d12 && cvar_ssao.GetValueAs<bool>() && !IsRestirActive() && !IsStereoView())
+                RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(Renderer_RenderTarget::ssao));
             RHI_Work batch_b = RHI_Device::Submit(
                 RHI_Frame_List::ComputeB,
                 nullptr,
@@ -9869,7 +9924,7 @@ namespace spartan
             // The sky submission follows batch A on compute. Clouds read its
             // sky-view LUT even when no grass submission links the queues.
             const RHI_Work* cloud_dependency = &batch_a;
-            if (early_work_recorded)
+            if (early_work_recorded && !gi_after_reflections)
             {
                 m_pcb_pass_cpu.eye_index = 0;
                 clouds_prepared_early    = Pass_Clouds_Prepare(rhi_all_mips);
@@ -9899,7 +9954,7 @@ namespace spartan
                 Pass_Ocean();
             }
 
-            if (shadow_maps_required || early_work_recorded || ocean_overlap_graphics)
+            if (!gi_after_reflections && (shadow_maps_required || early_work_recorded || ocean_overlap_graphics))
             {
                 RHI_Device::Submit(
                     RHI_Frame_List::Graphics,
@@ -9921,6 +9976,8 @@ namespace spartan
             }
 
             // Graphics waits for the sky before sampling it in fog or reflections.
+            if (gi_after_reflections)
+                m_pcb_pass_cpu.eye_index = 0;
             bool reflections_shaded_early = false;
             bool overlap_post_sky         = false;
             if (fog_prepared_async && !fog_with_sky)
@@ -9941,10 +9998,18 @@ namespace spartan
             RHI_Work post_sky_work;
             if (overlap_post_sky || sky_work.timeline)
             {
-                post_sky_work = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, sky_work.timeline.get(), sky_work.value);
+                const RHI_Work& dependency = gi_after_reflections && !sky_work.timeline ? batch_a : sky_work;
+                post_sky_work = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false, nullptr, dependency.timeline.get(), dependency.value);
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
                 if (gi_after_reflections)
+                {
+                    // Only reflection shading needs to finish writing the cache before GI.
+                    // Clouds and particles can overlap GI and still precede direct lighting.
                     submit_gi(post_sky_work);
+                    clouds_prepared_early = Pass_Clouds_Prepare(rhi_all_mips);
+                    if (!secondary_render_root_active)
+                        Pass_Particles_Simulate();
+                }
             }
 
             if (restir_async)

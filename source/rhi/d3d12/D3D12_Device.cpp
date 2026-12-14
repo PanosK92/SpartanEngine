@@ -1992,7 +1992,7 @@ namespace spartan
 
     void* RHI_Device::StagingBufferAcquire(uint64_t size)
     {
-        lock_guard<mutex> lock(staging::mutex_pool);
+        unique_lock<mutex> lock(staging::mutex_pool);
 
         // find the smallest free entry that fits without wasting a huge buffer on a tiny upload
         const uint64_t max_fit = max<uint64_t>(size * 2, 64ull * 1024ull);
@@ -2015,7 +2015,16 @@ namespace spartan
             return entry.buffer;
         }
 
-        // create a new upload buffer via ID3D12Device10::CreateCommittedResource3 (layoutless enhanced-barrier buffer)
+        // Leave headroom for the next full TLAS geometry table. Exact-sized
+        // resources would fall out of the pool on every small increase in
+        // instance count. Only the requested bytes are mapped and copied.
+        constexpr uint64_t bin = 512ull * 1024;
+        if (size > bin && size <= staging::max_pooled_buffer_size)
+            size = (size + bin - 1) & ~(bin - 1);
+
+        // A texture worker can spend milliseconds creating a large upload heap.
+        // Let geometry uploads reuse the pool while this resource is still private.
+        lock.unlock();
         D3D12_HEAP_PROPERTIES props = {};
         props.Type = D3D12_HEAP_TYPE_UPLOAD;
 
@@ -2035,10 +2044,11 @@ namespace spartan
             return nullptr;
         }
 
-        staging::pool.push_back({ upload_buffer, size, true });
         d3d12_state::SetIsBuffer(upload_buffer, true);
         d3d12_state::SetSubresourceCount(upload_buffer, 1);
         d3d12_gpu_memory::register_resource(upload_buffer, GpuMemoryKind::Upload, "staging");
+        lock.lock();
+        staging::pool.push_back({ upload_buffer, size, true });
         return upload_buffer;
     }
 
@@ -2049,7 +2059,7 @@ namespace spartan
             return;
         }
 
-        lock_guard<mutex> lock(staging::mutex_pool);
+        unique_lock<mutex> lock(staging::mutex_pool);
         for (size_t i = 0; i < staging::pool.size(); i++)
         {
             auto& entry = staging::pool[i];
@@ -2063,11 +2073,13 @@ namespace spartan
                 }
                 else
                 {
-                    d3d12_state::RemoveState(entry.buffer);
-                    GpuMemory::Unregister(entry.buffer);
-                    entry.buffer->Release();
+                    ID3D12Resource* retired = entry.buffer;
                     staging::pool[i] = staging::pool.back();
                     staging::pool.pop_back();
+                    lock.unlock();
+                    d3d12_state::RemoveState(retired);
+                    GpuMemory::Unregister(retired);
+                    retired->Release();
                 }
                 return;
             }

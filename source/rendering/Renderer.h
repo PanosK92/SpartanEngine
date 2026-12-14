@@ -398,6 +398,7 @@ namespace spartan
 
         // resolution render
         const math::Vector2& GetResolutionRender();
+        const math::Vector2& GetResolutionRenderRequested();
         void SetResolutionRender(uint32_t width, uint32_t height, bool recreate_resources = true);
 
         // resolution output

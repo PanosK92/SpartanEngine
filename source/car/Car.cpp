@@ -1727,7 +1727,6 @@ namespace spartan
                 audio->StopSynthesis();
             }
         }
-        m_tire_squeal_volume      = 0.0f;
         m_engine_sound_configured = false;
         m_engine_sound_cranking   = false;
     }
@@ -4022,45 +4021,28 @@ namespace spartan
             // lean toward the sliding side, exaggerated a little since the wheels sit close together
             float balance = power_squared > 1e-6f ? std::clamp(weighted_pan / power_squared * 2.0f, -1.0f, 1.0f) : 0.0f;
 
-            // Frame-rate-independent release keeps the stream alive through the DSP tail.
-            float dt = std::max(0.0f, static_cast<float>(Timer::GetDeltaTimeSec()));
-            float fade_rate = 1.0f - expf(-dt / 0.12f);
-            m_tire_squeal_volume = std::max(target_intensity, m_tire_squeal_volume * (1.0f - fade_rate));
-
-            // feed parameters into the synthesizer
+            // Keep the viewed car's stream bound across slips. Binding an SDL
+            // stream takes the device lock, and a first skid can occur mid-frame.
+            // The synth owns the release envelope and skips silent blocks.
             float speed_normalized = std::clamp(contact_speed / 55.0f, 0.0f, 1.0f);
             tire_squeal_sound::set_parameters(target_intensity, speed_normalized, balance);
-
-            if (m_tire_squeal_volume > 0.001f)
+            if (!audio_tire->IsSynthesisMode())
             {
-                if (!audio_tire->IsSynthesisMode())
+                audio_tire->SetSynthesisMode(true, [](float* buffer, int num_samples)
                 {
-                    audio_tire->SetSynthesisMode(true, [](float* buffer, int num_samples)
-                    {
-                        tire_squeal_sound::generate(buffer, num_samples, true);
-                    });
-                }
-
-                if (!audio_tire->IsPlaying())
-                {
-                    tire_squeal_sound::reset();
-                    audio_tire->SetVolume(0.18f);
-                    audio_tire->StartSynthesis();
-                }
+                    tire_squeal_sound::generate(buffer, num_samples, true);
+                });
             }
-            else
+            if (!audio_tire->IsPlaying())
             {
-                m_tire_squeal_volume = 0.0f;
-                if (audio_tire->IsPlaying())
-                {
-                    audio_tire->StopSynthesis();
-                }
+                tire_squeal_sound::reset();
+                audio_tire->SetVolume(0.18f);
+                audio_tire->StartSynthesis();
             }
         }
         else if (audio_tire && audio_tire->IsPlaying())
         {
             audio_tire->StopSynthesis();
-            m_tire_squeal_volume = 0.0f;
         }
     }
 

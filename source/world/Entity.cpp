@@ -304,6 +304,7 @@ namespace spartan
             (uint64_t(1) << static_cast<uint32_t>(ComponentType::Ragdoll)) |
             (uint64_t(1) << static_cast<uint32_t>(ComponentType::RouteDriver)) |
             (uint64_t(1) << static_cast<uint32_t>(ComponentType::Script)) |
+            (uint64_t(1) << static_cast<uint32_t>(ComponentType::SkidMarks)) |
             (uint64_t(1) << static_cast<uint32_t>(ComponentType::SplineFollower)) |
             (uint64_t(1) << static_cast<uint32_t>(ComponentType::Traffic));
         return (m_component_mask & startable_mask) != 0;

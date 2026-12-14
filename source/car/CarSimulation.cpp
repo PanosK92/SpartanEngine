@@ -13,7 +13,11 @@ Commercial use requires written permission and negotiated payment terms.
 #include <physx/cooking/PxCooking.h>
 #include "../io/pugixml.hpp"
 #include <filesystem>
+#include <memory>
 #include <cmath>
+#ifdef SPARTAN_VALIDATION_CONTACT
+#include "TireComparison.h"
+#endif
 #ifdef _WIN32
 #include <Windows.h>
 #endif
@@ -127,6 +131,7 @@ namespace car
             {
                 return;
             }
+            previous_axle_dt = 0;
             auto set_body_queries_enabled = [this](bool query_enabled)
             {
                 if (!body)
@@ -168,6 +173,7 @@ namespace car
 
     void Simulation::set_mechanism_simulation_enabled(bool enabled)
     {
+            if (mechanism_simulation_enabled != enabled) previous_axle_dt = 0;
             mechanism_simulation_enabled = enabled;
             // Cheap traffic has no suspension constraints. Keeping 64/4 on its
             // chassis makes its contact island pay the full closed-loop budget.
@@ -231,6 +237,8 @@ namespace car
             {
                 return;
             }
+            // The wheel speed discontinuity on teleport is not an external torque.
+            previous_axle_dt = 0;
             const PxTransform delta = pose * current.getInverse();
             for (int i = 0; i < multibody.actor_count; i++)
             {
@@ -714,6 +722,21 @@ namespace car
         return spec.tc_use_tire_peak ? peak : configured_limit;
     }
 
+    // Both the controllers and the contact solver must use the same force law.
+    static inline tire_force_result evaluate_brush_contact(const car_preset& preset, const brush_tire_params& brush,
+        float slip, float angle, float camber, float load, float peak_long, float peak_lat, float camber_sign,
+        float& saturation, float direction, float slide_long, float slide_lat, float shift,
+        float kinetic_scale, float longitudinal_speed)
+    {
+#ifdef SPARTAN_VALIDATION_CONTACT
+        return comparison_contact(preset, brush, slip, angle, camber, load, peak_long, peak_lat,
+            camber_sign, saturation, direction, slide_long, slide_lat, shift, longitudinal_speed);
+#else
+        return evaluate_brush_model(preset, brush, slip, angle, camber, load, peak_long, peak_lat,
+            camber_sign, saturation, direction, slide_long, slide_lat, shift, kinetic_scale);
+#endif
+    }
+
     float Simulation::get_peak_slip_ratio(int i, bool braking, float max_slip, float* force_limit)
     {
         const wheel& w = wheels[i];
@@ -729,6 +752,7 @@ namespace car
         const float peak_lat = peak * fabsf(spec.lat_D) * get_camber_grip_factor(w.dynamic_camber) * speed_scale;
         const auto brush = evaluate_brush_params(spec, cfg.wheel_radius_for(i), cfg.wheel_width_for(i), w.tire_load, w.condition_stiffness, w.pressure_bar);
         const float angle = PxClamp(w.slip_angle, -spec.max_slip_angle, spec.max_slip_angle);
+        const float longitudinal_speed = road_speed * cosf(angle);
         // Search the production force law, not a second fitted tire model. The
         // first maximum retains adhesion instead of selecting the sliding plateau.
         float best_force = -1, best_slip = 0.01f;
@@ -737,10 +761,12 @@ namespace car
             // The stored denominator is max(road speed, tread speed). Equal
             // magnitudes under braking and drive do not give equal brush deflection.
             const float slip = (braking ? -1.0f : 1.0f) * PxMin(max_slip, 0.01f * n);
+            const float slip_speed = longitudinal_speed * slip / PxMax(1.0f - PxMax(slip, 0.0f), 1e-5f);
             float saturation = 0;
             const auto force = spec.tire_model_type == static_cast<int>(tire_model::brush)
-                ? evaluate_brush_model(spec, brush, slip, angle, w.dynamic_camber, w.tire_load, peak_long, peak_lat,
-                    (i == front_left || i == rear_left) ? -1.0f : 1.0f, saturation)
+                ? evaluate_brush_contact(spec, brush, slip, angle, w.dynamic_camber, w.tire_load, peak_long, peak_lat,
+                    (i == front_left || i == rear_left) ? -1.0f : 1.0f, saturation, 1, 0, 0, 0,
+                    longitudinal_slide_factor(slip_speed, w.contact_surface, w.water_depth), longitudinal_speed)
                 : evaluate_magic_formula(spec, slip, angle, w.dynamic_camber, w.tire_load, peak_long, peak_lat,
                     w.condition_stiffness, (i == front_left || i == rear_left) ? -1.0f : 1.0f, 1.0f, speed_scale);
             const float magnitude = fabsf(force.longitudinal);
@@ -1745,7 +1771,7 @@ namespace car
     {
             auto height = [&](int i)
             {
-                return design_ride_height(i, hot_tire_pressure(spec, wheels[i].thermal.core, wheels[i].damage, ambient_pressure / 100000.0f));
+                return design_ride_height(i, hot_tire_pressure(spec, i, wheels[i].thermal.core, wheels[i].damage, ambient_pressure / 100000.0f));
             };
             const float front = height(front_left);
             const float rear = height(rear_left);
@@ -3005,6 +3031,7 @@ namespace car
             destroy_multibody();
             multibody = replacement;
             restore_multibody_motion(motion);
+            previous_axle_dt = 0;
             if (was_sleeping && simulation_enabled && mechanism_simulation_enabled)
             {
                 sleep_vehicle_assembly();
@@ -3132,6 +3159,7 @@ namespace car
 
     void Simulation::sleep_vehicle_assembly()
     {
+            previous_axle_dt = 0;
             // hard zero first, puttosleep alone leaves residual crawl from contacts
             if (body)
             {
@@ -3646,7 +3674,7 @@ namespace car
 
                 // each row carries its share of the carcass rate, so an asymmetric patch produces a real
                 // moment on the upright instead of one force through the wheel centre line
-                w.pressure_bar = hot_tire_pressure(spec, w.thermal.core, w.damage, ambient_pressure / 100000.0f);
+                w.pressure_bar = hot_tire_pressure(spec, i, w.thermal.core, w.damage, ambient_pressure / 100000.0f);
                 const float radial_stiffness = loaded_tire_stiffness(spec, w.pressure_bar);
 
                 const float loss_time = tire_vertical_loss_time(w.angular_velocity * wheel_radius, w.slip_angle);
@@ -4085,6 +4113,8 @@ namespace car
             // The disconnected gearbox rotor keeps its angular momentum.
             // Synchronization is resolved by the shaft/clutch model on engagement.
             gearbox_loss_j += 0.5f * spec.driveshaft_stiffness * driveshaft_twist * driveshaft_twist;
+            previous_axle_dt = 0;
+            previous_axle_speed = 0;
             driveshaft_twist = 0.0f;
             driveshaft_torque = 0.0f;
             current_gear = gear;
@@ -4457,27 +4487,35 @@ namespace car
 
 
     shaft_step solve_shaft(float initial_engine, float free_engine, float input, float wheel, float twist,
-        float ie, float ig, float ratio, float efficiency, float stiffness, float damping, float capacity, float h)
+        float ie, float ig, float ratio, float efficiency, float stiffness, float damping, float capacity, float h,
+        float inverse_output_inertia)
     {
+        // The axle endpoint is its free speed plus h * torque / inertia.
+        // Eliminate that impulse from the spring and damper together. A
+        // prescribed speed (dyno) has zero inverse output inertia.
+        const float feedback = 1.0f + h * inverse_output_inertia * (damping + h * stiffness);
+        const float k = stiffness / feedback;
+        const float c = damping / feedback;
         // Eliminate the end-of-step twist from the gearbox momentum equation.
         // The clutch impulse J then gives Ieff * input_next = momentum + J.
         // Solve the common speed first. Only slip if the plates cannot carry J.
-        const float a = damping + h * stiffness;
+        const float a = c + h * k;
         const float limit = capacity * h;
         auto solve = [&](float loss_factor)
         {
             const float reflected_step = h * loss_factor / ratio;
             const float effective = ig + reflected_step * a / ratio;
-            const float momentum = ig * input + reflected_step * (a * wheel - stiffness * twist);
+            const float momentum = ig * input + reflected_step * (a * wheel - k * twist);
             const float locked = (ie * free_engine + momentum) / (ie + effective);
             const float required = ie * (free_engine - locked);
             const float impulse = PxClamp(required, -limit, limit);
             const bool sliding = fabsf(required) > limit;
             const float engine = sliding ? free_engine - impulse / ie : locked;
             const float gearbox = sliding ? (momentum + impulse) / effective : locked;
-            const float relative = gearbox / ratio - wheel;
+            const float free_relative = gearbox / ratio - wheel;
+            const float torque = k * (twist + h * free_relative) + c * free_relative;
+            const float relative = gearbox / ratio - (wheel + h * inverse_output_inertia * torque);
             const float angle = twist + h * relative;
-            const float torque = stiffness * angle + damping * relative;
             const float power = torque * gearbox / ratio;
             // Friction acts on actual plate slip, not the free acceleration
             // that a locked clutch prevented. Integrate over the two endpoints.
@@ -4488,7 +4526,7 @@ namespace car
 
         // Damping can reverse torque before the spring unwinds. Check power
         // at the solved port so a back-driven gear also dissipates energy.
-        const bool driving = (stiffness * twist + damping * (input / ratio - wheel)) * (input / ratio) >= 0;
+        const bool driving = (k * twist + c * (input / ratio - wheel)) * (input / ratio) >= 0;
         auto result = solve(driving ? 1.0f / efficiency : efficiency);
         if ((result.torque * (result.input_speed / ratio) >= 0) != driving)
         {
@@ -4541,6 +4579,32 @@ namespace car
     {
         const float ratio = is_in_neutral() ? 0.0f : spec.overall_ratio(current_gear);
         const float wheel_speed = get_average_driven_angular_velocity(false);
+        // Project wheel inertia through the same differential weights used
+        // for shaft speed and axle torque, including a non-centred AWD split.
+        const float front = spec.drivetrain_type == 2 ? spec.torque_split_front : (spec.drivetrain_type == 1 ? 1.0f : 0.0f);
+        float inverse = 0;
+        for (int i = 0; i < wheel_count; ++i)
+        {
+            const float share = 0.5f * (is_front(i) ? front : 1.0f - front);
+            inverse += share * share / PxMax(wheel_moi[i], 0.1f);
+        }
+
+        // The tire and brake reactions arrive once per PhysX step. Infer
+        // their combined acceleration, including any electric assist, by
+        // removing the last shaft impulse from the observed speed change.
+        // Only the shaft reaction is implicit. PhysX advances the actual wheels.
+        bool predict = !dyno.mounted && previous_axle_dt > 0;
+#ifdef SPARTAN_VALIDATION_FIXED_SHAFT_SPEED
+        predict = false;
+#endif
+        const float mobility = predict ? inverse : 0.0f;
+        const float external = predict ? (wheel_speed - previous_axle_speed) / previous_axle_dt - mobility * driveshaft_torque : 0;
+        previous_axle_speed = wheel_speed;
+        previous_axle_dt = dyno.mounted ? 0 : dt;
+        float axle_speed = wheel_speed;
+#ifdef SPARTAN_VALIDATION_SHAFT_WORK
+        shaft_output_work = shaft_output_impulse = 0;
+#endif
         const float ie = PxMax(spec.engine_inertia, 0.01f), ig = PxMax(spec.driveline_inertia, 0.001f);
         const float efficiency = PxClamp(spec.drivetrain_efficiency, 0.1f, 1.0f);
         const float idle = spec.engine_idle_rpm * PxTwoPi / 60.0f;
@@ -4568,6 +4632,7 @@ namespace car
         else if (!launching || demand < 0.5f)
             staged_speed = 0;
         const float bite = launching ? lerp(stall, idle, demand * demand) : stall;
+        const float launch_target = PxMax(idle, PxMin(spec.engine_peak_torque_rpm, 0.5f * spec.engine_redline_rpm) * PxTwoPi / 60);
         // While slipping, meter the automatic clutch to the torque the
         // driven contacts can support. Feed forward the available traction
         // before the slower engine torque controller has to cut combustion.
@@ -4713,9 +4778,8 @@ namespace car
                 // the governor there repeatedly opened the throttle as the
                 // shaft caught up, keeping the plates sliding until upshift.
                 // Pressure and available grip both limit transmitted torque.
-                const float target = PxMax(idle, PxMin(spec.engine_peak_torque_rpm, 0.5f * spec.engine_redline_rpm) * PxTwoPi / 60);
                 const float load = PxMin(clutch * spec.clutch_max_torque, launch_capacity);
-                const float budget = load + drag + pumping + (target - engine_speed) * ie * spec.engine_rpm_smoothing;
+                const float budget = load + drag + pumping + (launch_target - engine_speed) * ie * spec.engine_rpm_smoothing;
                 const float gross = full_load * charge * assisted_actuators.engine_torque_scale;
                 step_demand = PxMin(step_demand, PxMax(budget, 0.0f) / PxMax(gross + pumping, 1.0f));
             }
@@ -4811,15 +4875,22 @@ namespace car
                 // Plate pressure is already in capacity. Keep the independent
                 // traction ceiling until lock, even as the speed gap closes.
                 capacity = PxMin(capacity, launch_capacity);
-                const float sync = PxClamp((engine_speed - gearbox_input_angular_velocity) / idle, 0.0f, 1.0f);
-                // Allow the flywheel to give up speed at takeoff. Protect
-                // against bogging through the lower half of its usable range
-                // by easing the plates toward sustainable crank torque.
-                if (staged_speed > idle && spec.tc_enabled && spec.assists.traction_control_level > 0)
+                // The automated driver can ease the clutch even on a car
+                // without traction control. Let the flywheel give up speed,
+                // then unload the plates as revs fall below the release rpm.
+                // Fade this correction out again as the shafts synchronize.
+                if (staged_speed > idle)
                 {
+#ifdef SPARTAN_VALIDATION_LEGACY_LAUNCH_CLUTCH
+                    const float relief = spec.tc_enabled ? spec.assists.traction_control_level : 0.0f;
                     const float floor_speed = 0.5f * (staged_speed + idle);
+#else
+                    const float relief = burnout_active ? 0.0f : PxClamp((staged_speed - engine_speed) / idle, 0.0f, 1.0f);
+                    const float floor_speed = PxMin(staged_speed, launch_target);
+#endif
+                    const float sync = PxClamp((engine_speed - gearbox_input_angular_velocity) / idle, 0.0f, 1.0f);
                     const float sustainable = PxMax(0.0f, combustion - losses + ie * spec.engine_rpm_smoothing * (engine_speed - floor_speed));
-                    capacity = lerp(capacity, PxMin(capacity, sustainable), sync * spec.assists.traction_control_level);
+                    capacity = lerp(capacity, PxMin(capacity, sustainable), sync * relief);
                 }
             }
             float shaft_torque = 0;
@@ -4830,8 +4901,17 @@ namespace car
                 // reaches the wheels until the input speed matches.
                 const float stiffness = matching_downshift ? 0.0f : PxMax(spec.driveshaft_stiffness, 1.0f);
                 const float damping = matching_downshift ? 0.0f : PxMax(spec.driveshaft_damping, 0.0f);
+                const float free_axle_speed = axle_speed + h * external;
                 const auto solved = solve_shaft(initial_speed, engine_speed, gearbox_input_angular_velocity,
-                    wheel_speed, driveshaft_twist, ie, ig, ratio, efficiency, stiffness, damping, capacity, h);
+                    free_axle_speed, driveshaft_twist, ie, ig, ratio, efficiency, stiffness, damping, capacity, h, mobility);
+                axle_speed = free_axle_speed + h * mobility * solved.torque;
+#ifdef SPARTAN_VALIDATION_SHAFT_WORK
+                // Integrate only work delivered through the elastic shaft.
+                // The synchronizer and electric motor use separate ports.
+                const double impulse = static_cast<double>(h) * solved.torque;
+                shaft_output_impulse += impulse;
+                shaft_output_work += impulse * axle_speed;
+#endif
                 engine_speed = solved.engine_speed;
                 gearbox_input_angular_velocity = solved.input_speed;
                 driveshaft_twist = matching_downshift ? 0.0f : solved.twist;
@@ -4857,15 +4937,6 @@ namespace car
         }
         if (is_shifting && !power_shift && fabsf(ratio) > 0.001f)
         {
-            // Project the same differential weights used for input speed
-            // and axle torque onto the free wheel inertia.
-            const float front = spec.drivetrain_type == 2 ? spec.torque_split_front : (spec.drivetrain_type == 1 ? 1.0f : 0.0f);
-            float inverse = 0;
-            for (int i = 0; i < wheel_count; ++i)
-            {
-                const float share = 0.5f * (is_front(i) ? front : 1.0f - front);
-                inverse += share * share / PxMax(wheel_moi[i], 0.1f);
-            }
             const float capacity = synchronizer_capacity(spec);
             const auto sync = solve_synchronizer(gearbox_input_angular_velocity, wheel_speed, ig, ratio,
                 efficiency, capacity, shift_timer, dt, inverse);
@@ -5165,7 +5236,7 @@ namespace car
             for (int i = 0; i < wheel_count; i++)
             {
                 wheel& w = wheels[i];
-                w.pressure_bar = hot_tire_pressure(spec, w.thermal.core, w.damage, ambient_pressure / 100000.0f);
+                w.pressure_bar = hot_tire_pressure(spec, i, w.thermal.core, w.damage, ambient_pressure / 100000.0f);
                 const auto condition = get_tire_condition_modifiers(w.thermal.contact_average(w.tread_phase), w.thermal.core, w.wear_at(w.tread_phase), w.tire_load, w.pressure_bar);
                 w.condition_grip = condition.peak_grip * (1.0f - 0.8f * w.damage);
                 w.condition_stiffness = condition.stiffness;
@@ -5446,10 +5517,6 @@ namespace car
                 // JTEKT running moment M = mu P d / 2 plus seal drag.
                 // Approximate equivalent radial load by the normal reaction.
                 t.bearing_moment = spec.hub_seal_torque + 0.5f * spec.hub_bearing_mu * spec.hub_bearing_bore * w.tire_load;
-                // Tire hysteresis shifts normal pressure forward. Soil
-                // bulldozing and extra terrain drag do not move the tread.
-                t.pressure_shift = spec.rolling_resistance * t.wr_eff * PxMax(1.0f + (1.0f - pressure_ratio) * 0.3f, 0.0f);
-                t.rolling_moment = t.pressure_shift * w.tire_load * w.surface_rolling + PxMax(w.soil_resistance, 0.0f) * t.wr_eff;
                 // Normal reactions already act at each row in PhysX. Include their
                 // axle moment in the spin prediction only, even on frictionless rows.
                 for (int r = 0; r < w.row_count; ++r)
@@ -5469,6 +5536,15 @@ namespace car
                     }
                 }
                 t.rolling_ground_spin /= PxMax(t.rolling_load, 1e-6f);
+                // Hysteresis follows tread rotation relative to the road.
+                // Soil bulldozing does not shift the normal pressure centre.
+#ifdef SPARTAN_VALIDATION_CONSTANT_ROLLING
+                t.pressure_shift = spec.rolling_resistance * t.wr_eff * PxMax(1.0f + (1.0f - pressure_ratio) * 0.3f, 0.0f);
+#else
+                const float rolling_speed = (t.omega - t.rolling_ground_spin) * t.wr_eff;
+                t.pressure_shift = rolling_coefficient(spec.rolling_resistance, rolling_speed, pressure_ratio) * t.wr_eff;
+#endif
+                t.rolling_moment = t.pressure_shift * w.tire_load * w.surface_rolling + PxMax(w.soil_resistance, 0.0f) * t.wr_eff;
                 t.brush = use_brush
                     ? evaluate_brush_params(spec, cfg.wheel_radius_for(i), tread_width, w.tire_load, w.condition_stiffness, w.pressure_bar)
                     : brush_tire_params{};
@@ -5578,9 +5654,10 @@ namespace car
                         float slide_long, slide_lat;
                         brush_slide_velocity(t.vx, t.vy, wheel_speed, slip_denominator, w.slip_ratio,
                             w.slip_angle, angle_limit, slide_long, slide_lat);
-                        dynamic_force = evaluate_brush_model(spec, t.brush, w.slip_ratio, curve_slip_angle, t.dyn_camb, w.tire_load,
+                        dynamic_force = evaluate_brush_contact(spec, t.brush, w.slip_ratio, curve_slip_angle, t.dyn_camb, w.tire_load,
                             t.peak_force_long, t.peak_force_lat, t.camber_thrust_sign, saturation, t.rolling_direction, slide_long, slide_lat,
-                            t.pressure_shift * rolling * t.rolling_direction);
+                            t.pressure_shift * rolling * t.rolling_direction,
+                            longitudinal_slide_factor(wheel_speed - t.vx, w.contact_surface, w.water_depth), fabsf(t.vx));
                         w.longitudinal_fraction = dynamic_force.longitudinal_fraction;
                     }
                     else
@@ -5992,7 +6069,7 @@ namespace car
             // Anchor it to the body at design load and nominal inflation so
             // tire wear, cornering and jumps move the point with the car.
             aero_road_y = -0.5f * (design_ride_height(front_left, spec.tire_pressure) +
-                                  design_ride_height(rear_left, spec.tire_pressure));
+                                  design_ride_height(rear_left, reference_tire_pressure(spec, rear_left)));
 
             // finite wheel inertia is required before torque integration
             float wheel_mass_safe = (std::isfinite(cfg.wheel_mass) && cfg.wheel_mass > 0.0f) ? cfg.wheel_mass : 20.0f;
@@ -6255,6 +6332,11 @@ namespace car
     void Simulation::reset_drivetrain_transients()
     {
             record_reset();
+#ifdef SPARTAN_VALIDATION_SHAFT_WORK
+            shaft_output_work = shaft_output_impulse = 0;
+#endif
+            previous_axle_dt = 0;
+            previous_axle_speed = 0;
             braking_to_stop = false;
             staged_speed = 0;
             launch_control_active = false;
@@ -6690,9 +6772,15 @@ namespace car
 
     bool Simulation::save_tuning(const std::string& path) const
     {
-        if (path.empty()) return false;
-        pugi::xml_document doc;
-        auto root = doc.append_child("garage");
+        auto save = make_tuning_save(path);
+        return save && save();
+    }
+
+    std::function<bool()> Simulation::make_tuning_save(const std::string& path) const
+    {
+        if (path.empty()) return {};
+        auto doc = std::make_shared<pugi::xml_document>();
+        auto root = doc->append_child("garage");
         root.append_attribute("version") = 1;
         root.append_attribute("car") = base_spec.name ? base_spec.name : "";
         for (const auto& part : upgrade_parts)
@@ -6715,23 +6803,26 @@ namespace car
         state.append_attribute("km") = condition.distance_km;
         state.append_attribute("oil_km") = condition.oil_distance_km;
         state.append_attribute("nitrous") = condition.nitrous_kg;
-        const std::string temporary = path + ".tmp";
-        if (!doc.save_file(temporary.c_str())) return false;
-        // Replace atomically so a crash cannot truncate the last good garage.
-#ifdef _WIN32
-        const bool renamed = MoveFileExA(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-        std::error_code rename_error;
-        std::filesystem::rename(temporary, path, rename_error);
-        const bool renamed = !rename_error;
-#endif
-        if (!renamed)
+        return [doc, path]()
         {
-            std::error_code error;
-            std::filesystem::remove(temporary, error);
-            return false;
-        }
-        return true;
+            const std::string temporary = path + ".tmp";
+            if (!doc->save_file(temporary.c_str())) return false;
+            // Replace atomically so a crash cannot truncate the last good garage.
+#ifdef _WIN32
+            const bool renamed = MoveFileExA(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+            std::error_code rename_error;
+            std::filesystem::rename(temporary, path, rename_error);
+            const bool renamed = !rename_error;
+#endif
+            if (!renamed)
+            {
+                std::error_code error;
+                std::filesystem::remove(temporary, error);
+                return false;
+            }
+            return true;
+        };
     }
 
     bool Simulation::load_tuning(const std::string& path)
@@ -7504,6 +7595,10 @@ namespace car
 
     void Simulation::tick(float dt)
     {
+#ifdef SPARTAN_VALIDATION_SHAFT_WORK
+            // Sleeping and disabled vehicles can skip the drivetrain entirely.
+            shaft_output_work = shaft_output_impulse = 0;
+#endif
             for (auto& corner : multibody.corners) corner.forces = {};
             for (auto& wheel : wheels) wheel.force_debug = {};
             if (!body || !std::isfinite(dt) || dt <= 0.0f)
@@ -7859,6 +7954,7 @@ namespace car
             if (is_valid_wheel(i))
             {
                 float angular_velocity = std::isfinite(v) ? v : 0.0f;
+                previous_axle_dt = 0;
                 wheels[i].angular_velocity = angular_velocity;
                 if (PxRigidDynamic* wheel_actor = multibody.corners[i].wheel_body)
                 {
@@ -7980,12 +8076,21 @@ namespace car
 
     void Simulation::set_tire_pressure(float pressure_bar)
     {
-        if (!std::isfinite(pressure_bar))
+        if (std::isfinite(pressure_bar))
+            set_axle_tire_pressures(PxClamp(pressure_bar, 0.05f, 4.0f), 0.0f);
+    }
+
+
+    void Simulation::set_axle_tire_pressures(float front_bar, float rear_bar)
+    {
+        if (!std::isfinite(front_bar) || !std::isfinite(rear_bar))
             return;
 
-        spec.tire_pressure = PxClamp(pressure_bar, 0.05f, 4.0f);
-        for (auto& wheel : wheels)
-            wheel.pressure_bar = hot_tire_pressure(spec, wheel.thermal.core, wheel.damage, ambient_pressure / 100000.0f);
+        // Allow the full preset range when restoring factory pressures.
+        spec.tire_pressure = PxClamp(front_bar, 0.05f, 6.0f);
+        spec.rear_tire_pressure = rear_bar == 0 ? 0.0f : PxClamp(rear_bar, 0.05f, 6.0f);
+        for (int i = 0; i < wheel_count; ++i)
+            wheels[i].pressure_bar = hot_tire_pressure(spec, i, wheels[i].thermal.core, wheels[i].damage, ambient_pressure / 100000.0f);
         // Let a parked car settle onto the newly softened or stiffened tires.
         wake_vehicle_assembly();
     }

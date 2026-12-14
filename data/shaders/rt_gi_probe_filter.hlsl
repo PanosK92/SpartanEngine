@@ -19,6 +19,20 @@ Commercial use requires written permission and negotiated payment terms.
 //     texel (0, 0)           = exact unbiased E / PI for probe.normal
 //     interior [1..6]x[1..6] = sh3-convolved tangent-space upper-hemisphere irradiance for normal-mapped surfaces
 
+// The 64 directions of one probe share the same spatial neighbors. There
+// are at most eight uniform taps and eight adaptive taps.
+struct RtGiFilterTap
+{
+    float3 position;
+    float  weight;
+    float3 normal;
+    float  alignment;
+    float3 tangent;
+    float3 bitangent;
+    uint2  origin;
+};
+
+groupshared RtGiFilterTap gs_filter_taps[16];
 groupshared float4 gs_rad[64];
 groupshared float  gs_luma[64];
 groupshared float  gs_weighted_basis[64][9];
@@ -131,9 +145,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float3 max1_rad  = center_rad;
         float  max1_w    = 1.0f;
 
-        [loop]
-        for (uint ti = 0u; ti < total_taps; ti++)
+        // One lane per candidate. Rejected taps have zero weight.
+        for (uint ti = lane; ti < total_taps; ti += 64u)
         {
+            gs_filter_taps[ti].weight = 0.0f;
             uint n_idx = rt_gi_probe_invalid;
             uint dir_i = ti < tap_count ? ti : (ti - tap_count);
             if (ti < tap_count)
@@ -178,31 +193,46 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             if (w_geom < 0.02f)
                 continue;
 
-            uint2  n_origin = rt_gi_probe_atlas_origin(n_idx, atlas_probes_x);
+            RtGiFilterTap tap;
+            tap.position  = np.position;
+            tap.weight    = w_geom;
+            tap.normal    = np.normal;
+            tap.alignment = n_dot;
+            tap.origin    = rt_gi_probe_atlas_origin(n_idx, atlas_probes_x);
+            rt_gi_build_basis(np.normal, tap.tangent, tap.bitangent);
+            gs_filter_taps[ti] = tap;
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        // Preserve the accumulation order and per-direction parallax correction.
+        [loop]
+        for (uint ti = 0u; ti < total_taps; ti++)
+        {
+            if (gs_filter_taps[ti].weight == 0.0f)
+                continue;
+            RtGiFilterTap tap = gs_filter_taps[ti];
             float4 n_sample;
 
             // zero-blur direct texel load for coplanar far rays, parallax tangent-frame lookup for curved/near geometry
-            if (n_dot >= 0.995f && center_dist > 6.0f)
+            if (tap.alignment >= 0.995f && center_dist > 6.0f)
             {
-                n_sample = tex[n_origin + local_id.xy];
+                n_sample = tex[tap.origin + local_id.xy];
             }
             else
             {
-                float3 n_to_hit = hit_pos - np.position;
+                float3 n_to_hit = hit_pos - tap.position;
                 float  n_len    = length(n_to_hit);
                 float3 n_dir    = (center_dist < rt_gi_max_trace_dist * 0.95f && n_len > 0.05f) ? (n_to_hit / n_len) : dir;
-                if (dot(n_dir, np.normal) <= 0.02f)
+                if (dot(n_dir, tap.normal) <= 0.02f)
                     continue;
 
-                float3 nt_vec, nb_vec;
-                rt_gi_build_basis(np.normal, nt_vec, nb_vec);
-                float3 local_ndir = float3(dot(n_dir, nt_vec), dot(n_dir, nb_vec), max(dot(n_dir, np.normal), 0.0f));
+                float3 local_ndir = float3(dot(n_dir, tap.tangent), dot(n_dir, tap.bitangent), max(dot(n_dir, tap.normal), 0.0f));
                 float  len_l      = length(local_ndir);
                 local_ndir        = len_l > 1e-4f ? (local_ndir / len_l) : float3(0.0f, 0.0f, 1.0f);
 
                 float2 n_uv01     = rt_gi_hemi_encode_local(local_ndir);
                 float2 n_local_px = clamp(n_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
-                n_sample          = tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), (float2(n_origin) + n_local_px) * inv_atlas_res, 0.0f);
+                n_sample          = tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), (float2(tap.origin) + n_local_px) * inv_atlas_res, 0.0f);
             }
 
             float n_dist = abs(n_sample.a);
@@ -212,7 +242,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // lumen hit-distance-clamped parallax angle weight + occlusion-boundary distance ratio test:
             // prevents unshadowed rays from bleeding across shadow casters into shadowed neighbor probes
             float  clamped_n_dist = min(n_dist, center_dist);
-            float3 n_hit_pos      = np.position + dir * clamped_n_dist;
+            float3 n_hit_pos      = tap.position + dir * clamped_n_dist;
             float3 to_n_hit       = n_hit_pos - probe.position;
             float  to_n_len       = length(to_n_hit);
             float  cos_angle      = to_n_len > 1e-4f ? clamp(dot(to_n_hit, dir) / to_n_len, -1.0f, 1.0f) : 1.0f;
@@ -224,7 +254,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  near_occ       = 1.0f - saturate((min(center_dist, n_dist) - 8.0f) / 8.0f);
             float  w_occ          = lerp(1.0f, smoothstep(0.25f, 0.65f, dist_ratio), near_occ);
 
-            float w = w_geom * w_angle * w_occ;
+            float w = tap.weight * w_angle * w_occ;
             if (w < 0.01f)
                 continue;
 

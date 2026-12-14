@@ -1,42 +1,168 @@
 {
+  "mitsubishi_lancer_evo_ix": {
+    "road_load": {
+      "vehicle": "2006 Lancer Evolution AWD 286 hp 5MT, 4.53 axle",
+      "source": "https://www.epa.gov/sites/default/files/2016-07/06tstcar.csv",
+      "test_vehicle": "EB6-J356", "test_number": "1062546", "row": 1888,
+      "etw_lb": 3625, "a_lbf": 49.716, "b_lbf_mph": 0.73524, "c_lbf_mph2": 0.015221
+    },
+    "vehicle": "2006 Mitsubishi Lancer Evolution IX GSR 5MT",
+    "holdout": true,
+    "source": "https://www.motortrend.com/reviews/mitsubishi-lancer-evolution-comparison",
+    "curb_mass_lb": 3254,
+    "motor_trend": {
+      "vehicle": "2006 Mitsubishi Lancer Evolution IX GSR 5MT",
+      "source": "https://www.motortrend.com/reviews/mitsubishi-lancer-evolution-comparison",
+      "curb_mass_lb": 3254,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.6, "40": 2.4, "50": 3.5, "70": 6.3, "80": 8.0, "90": 10.3 },
+      "zero_to_60mph_s": 4.7, "zero_to_100mph_s": 12.8,
+      "quarter_mile_s": 13.4, "quarter_mile_mph": 102.2, "brake_60mph_ft": 113,
+      "lateral_g": 0.95, "figure_eight_s": 25.5,
+      "notes": "Evo IX GSR column, 235/45R17. One-foot rollout and braking procedure inferred from later MotorTrend test descriptions. Lateral and figure-eight figures are context only."
+    }
+  },
   "rubra": {
+    "full_load": {
+      "source": "https://www.auto-brochures.com/makes/Ferrari/Ferrari_int%20Testarossa_1984.pdf#page=18",
+      "notes": "1984 European Testarossa brochure, p. 18. Read the Nm axis, which differs slightly from the kgm scale. US-market tune may differ.",
+      "peak_nm": 490.3, "reading_uncertainty_nm": 8,
+      "nm_by_rpm": { "1500": 381, "1750": 391, "2000": 401, "2250": 412, "2500": 422, "2750": 434, "3000": 445, "3250": 456, "3500": 467, "4000": 482, "4500": 486, "5000": 480 }
+    },
     "vehicle": "1985 Ferrari Testarossa",
     "source": "https://www.caranddriver.com/reviews/a15142218/1985-ferrari-testarossa-archived-road-test-review/",
+    "curb_mass_lb": 3766,
     "passing_30_to_50mph_s": 7.6,
     "passing_50_to_70mph_s": 7.8,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 5,
+    "zero_to_100mph_s": 12.0,
+    "quarter_mile_s": 13.3,
     "brake_70mph_ft": 210,
     "braking_curve": {
       "source": "https://www.quattroruote.it/prove/premium/2021/la_prova_della_ferrari_testarossa.preview.html",
       "vehicle": "1986 Ferrari Testarossa",
-      "distance_m_by_kmh": { "80": 31, "100": 48, "120": 69, "140": 94, "160": 123, "180": 156, "200": 192 }
+      "distance_m_by_kmh": { "80": 31, "100": 48, "120": 69, "140": 94, "160": 123, "180": 156, "200": 192, "220": 232 },
+      "notes": "All distances follow one rounded constant-deceleration curve. Treat as one vehicle, with no confirmed wheel-lock protocol."
+    },
+    "standing": {
+      "source": "https://www.quattroruote.it/prove/premium/2021/la_prova_della_ferrari_testarossa.preview.html",
+      "vehicle": "1986 Ferrari Testarossa",
+      "elapsed_s_by_kmh": { "80": 4.1, "100": 5.7, "120": 7.4, "140": 9.7, "160": 12.2, "180": 15.7, "200": 19.7, "220": 25.0, "230": 28.5 },
+      "400m_s": 13.6, "400m_kmh": 168.7,
+      "1000m_s": 24.5, "1000m_kmh": 218.31
     },
     "skidpad_300ft_g": 0.87,
     "notes": "Proxy only. US test car with Michelin TRX and 3766 lb curb mass. Rubra uses European dry mass and 16-inch tires."
   },
   "mini_cooper_s_r53": {
+    "full_load": {
+      "source": "https://xr793.com/wp-content/uploads/2022/12/2003-MINI-Cooper-S-JCW-Tuning-Kit-UK.pdf#page=5",
+      "notes": "Dashed 163 PS production curve from UK tuning-kit booklet, excluding the JCW tune.",
+      "peak_nm": 210, "reading_uncertainty_nm": 2,
+      "nm_by_rpm": { "1500": 153, "1750": 161, "2000": 170, "2250": 177, "2500": 183, "2750": 189, "3000": 195, "3250": 199, "3500": 204, "3750": 207, "4000": 210, "4250": 209, "4500": 208, "4750": 206, "5000": 204 }
+    },
+    "road_load": {
+      "vehicle": "2003 MINI Cooper S 161 hp 6MT",
+      "source": "https://www.epa.gov/sites/default/files/2016-07/03tstcar.csv",
+      "test_vehicle": "T D50 012", "test_number": "9002706", "row": 845,
+      "etw_lb": 3000, "a_lbf": 33, "b_lbf_mph": 0.114, "c_lbf_mph2": 0.0179,
+      "proxy": "Adjacent year to 2002 road test."
+    },
     "vehicle": "2002 MINI Cooper S",
     "gearing_source": "https://www.mini.jp/content/dam/MINI/marketJP/mini_jp/home/news_events/press_release/archive/2002/20020301.pdf.asset.1469756322694.pdf#page=5",
     "overall_gears": [11.425914, 7.181298, 5.395984, 4.408272, 3.655086, 2.986038],
     "source": "https://www.caranddriver.com/reviews/a60802509/2002-mini-cooper-s-archive-test/",
+    "curb_mass_lb": 2767,
     "rolling_5_to_60mph_s": 8.3,
     "passing_30_to_50mph_s": 13.0,
     "passing_50_to_70mph_s": 12.3,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 7,
+    "zero_to_100mph_s": 19.8,
+    "quarter_mile_s": 15.5,
+    "manufacturer": {
+      "vehicle": "2002 MINI Cooper S 163 PS",
+      "source": "https://www.press.bmwgroup.com/austria/article/detail/T0034078DE/pressemappe-mini-in-genf-2002?language=de",
+      "zero_to_100_kmh_s": 7.4
+    },
     "brake_70mph_ft": 169,
     "skidpad_300ft_g": 0.85,
     "notes": "US Cooper S with 205/45R17 run-flats and 2767 lb curb mass. The preset uses 195 mm tires."
   },
   "honda_nsx_na1": {
-    "vehicle": "1991 Honda NSX",
+    "full_load": {
+      "source": "https://www.honda.co.jp/factbook/auto/NSX/19900913/image3/039-001.jpg",
+      "notes": "Honda Japan 1990 C30A 5MT, kgf m converted to Nm. Compare the normalized curve with the US-output preset.",
+      "peak_nm": 294.2, "reading_uncertainty_nm": 3,
+      "nm_by_rpm": { "1000": 219, "1500": 233, "1750": 239, "2000": 244, "2250": 247, "2500": 250, "2750": 253, "3000": 257, "3250": 263, "3500": 269, "4000": 271, "5000": 281 }
+    },
+    "gearing_source": "https://acuranews.com/en-US/releases/1991-acura-nsx-specifications",
+    "overall_gears": [12.474402, 7.015074, 4.99626, 3.927954, 3.131802],
+    "vehicle": "1991 Acura NSX 5-speed",
+    "holdout": true,
+    "source": "https://www.caranddriver.com/reviews/comparison-test/a28930414/2019-honda-civic-type-r-vs-1991-acura-nsx/",
+    "curb_mass_lb": 3020,
+    "passing_30_to_50mph_s": 8.3,
+    "passing_50_to_70mph_s": 8.0,
+    "rollout_assumed": "3mph",
+    "zero_to_60mph_s": 5.2,
+    "zero_to_100mph_s": 13.3,
+    "quarter_mile_s": 13.8,
+    "brake_70mph_ft": 157,
+    "skidpad_300ft_g": 0.86,
+    "notes": "US Acura proxy for the 3.0-litre Honda NA1. The article reprints September 1990 results on 205/50R15 and 225/50R16 Yokohama A-022 tires.",
     "steering_lock": {
       "source": "https://share.qclt.com/%E6%B1%BD%E8%BD%A6%E8%AE%BA%E5%9D%9B%E5%85%8D%E8%B4%B9%E8%B5%84%E6%96%99%E7%AC%AC%E5%9B%9B%E6%9C%9F/Honda-Nsx-91-Service-Manual.pdf#page=34",
       "inner_deg": 33.1, "outer_deg": 26.566667, "inner_tolerance_deg": 2
     }
   },
   "mazda_mx5_nd_2_0": {
+    "motor_trend": {
+      "vehicle": "2019 Mazda MX-5 Club 2.0 6MT",
+      "source": "https://www.motortrend.com/news/mazda-mx-5-miata-2018-best-drivers-car-contender",
+      "curb_mass_lb": 2318,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.9, "40": 3.0, "50": 4.3, "70": 7.8, "80": 9.8, "90": 12.7 },
+      "zero_to_60mph_s": 5.7, "zero_to_100mph_s": 15.8,
+      "quarter_mile_s": 14.4, "quarter_mile_mph": 95.5, "brake_60mph_ft": 112,
+      "notes": "US 181 hp roadster on 205/45R17 Bridgestone Potenza S001. The preset represents the European 184 PS version."
+    },
+    "full_load": {
+      "source": "https://0-100.ro/home/wp-content/uploads/2018/10/Mazda-MX-5-2019.pdf#page=27",
+      "notes": "2019 European 184 PS soft top, press kit p. 49. Use the white 2.0 torque trace.",
+      "peak_nm": 205, "reading_uncertainty_nm": 2,
+      "nm_by_rpm": { "1000": 143, "1500": 176, "2000": 185, "2500": 187, "3000": 194, "3500": 197, "4000": 204, "4500": 203, "5000": 203 }
+    },
+    "standing": {
+      "source": "https://www.quattroruote.it/prove/2019/spider_e_cabrio_bmw_serie_8_ford_mustang_mazda_mx_5_e_porsche_911/_jcr_content/summaryParsys/article_attachment/file.res/Centro-prove-cabrio.pdf#page=1",
+      "vehicle": "2019 MX-5 2.0 30th Anniversary soft top, 1125 kg, 55% front, forged wheels and Brembo front calipers",
+      "elapsed_s_by_kmh": { "60": 3.1, "100": 6.8, "130": 10.8 },
+      "400m_s": 14.8, "400m_kmh": 149.1,
+      "1000m_s": 27.5, "1000m_kmh": 184.7
+    },
+    "fixed_gear": {
+      "source": "https://www.quattroruote.it/prove/2019/spider_e_cabrio_bmw_serie_8_ford_mustang_mazda_mx_5_e_porsche_911/_jcr_content/summaryParsys/article_attachment/file.res/Centro-prove-cabrio.pdf#page=1",
+      "third_30_to_60kmh_s": 4.2,
+      "sixth_70_to_90kmh_s": 6.4, "sixth_70_to_120kmh_s": 16.0, "sixth_70_to_140kmh_s": 23.3
+    },
+    "braking_curve": {
+      "source": "https://www.quattroruote.it/prove/2019/spider_e_cabrio_bmw_serie_8_ford_mustang_mazda_mx_5_e_porsche_911/_jcr_content/summaryParsys/article_attachment/file.res/Centro-prove-cabrio.pdf#page=1",
+      "vehicle": "2019 MX-5 30th Anniversary, minimum load stops on dry asphalt",
+      "distance_m_by_kmh": { "100": 39.0, "160": 98.7 }
+    },
+    "road_load": {
+      "vehicle": "2019 MX-5 2.0 181 hp 6MT",
+      "source": "https://www.epa.gov/sites/default/files/2020-10/19tstcar-2020-10-02.xlsx",
+      "test_vehicle": "9EBPEPU31-018", "test_number": "KTKX10052142", "row": 2902,
+      "etw_lb": 2750, "a_lbf": 31.795, "b_lbf_mph": 0.23925, "c_lbf_mph2": 0.017549
+    },
+    "handwheel_dwell": {
+      "source": "https://mx-5nb.com/wp-content/uploads/2020/03/euroncap2015_mx-5.pdf#page=11",
+      "vehicle": "2015 Mazda MX-5 ND 1.5 SE-L RHD with DSC",
+      "residual_1s": 0.015, "residual_1_75s": 0.013, "lateral_1_07s_m": 3.2,
+      "notes": "Euro NCAP p. 11, 1030 kg kerb mass. The Spartan 2.0 is a different trim. Test amplitude and exact DSC calibration are unknown."
+    },
     "steering_lock": {
       "source": "https://www.hexorcism.com/16ND/sm352850/",
       "vehicle": "2016 MX-5 ND, unloaded",
@@ -44,72 +170,163 @@
     },
     "vehicle": "2019 Mazda MX-5 Club manual",
     "source": "https://www.caranddriver.com/reviews/a22678665/2019-mazda-mx-5-miata-engine-more-power/",
+    "upshifts_to_60mph": 1,
+    "curb_mass_lb": 2345,
     "rolling_5_to_60mph_s": 6.4,
     "passing_30_to_50mph_s": 10.2,
     "passing_50_to_70mph_s": 9.9,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 5.7,
+    "zero_to_100mph_s": 16.1,
+    "quarter_mile_s": 14.5,
+    "manufacturer": {
+      "vehicle": "2019 Mazda MX-5 roadster 2.0 184 PS",
+      "source": "https://de.mazda-press.com/api/assets/download/40055e62-bc38-4041-8cc9-c03eea0b0e2b_Default?isDownload=false#page=1",
+      "zero_to_100_kmh_s": 6.5
+    },
     "brake_70mph_ft": 170,
     "skidpad_300ft_g": 0.9,
     "notes": "US Club roadster on 205/45R17 Potenza S001. Preset represents the European 184 PS version."
   },
   "porsche_911_gt3": {
+    "motor_trend": {
+      "vehicle": "2022 Porsche 911 GT3 PDK",
+      "source": "https://www.motortrend.com/news/just-how-fast-is-the-2022-porsche-911-gt3-fast-but-theres-more-to-it-than-speed",
+      "curb_mass_lb": 3213,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.0, "40": 1.5, "50": 2.1, "70": 3.5, "80": 4.4, "90": 5.4 },
+      "zero_to_60mph_s": 2.7, "zero_to_100mph_s": 6.6,
+      "quarter_mile_s": 10.8, "quarter_mile_mph": 127.9, "brake_60mph_ft": 93,
+      "notes": "First column of the historical table. The 502 hp car used the seven-speed dual-clutch transmission."
+    },
+    "road_load": {
+      "vehicle": "2022 911 GT3",
+      "source": "https://www.epa.gov/system/files/documents/2023-06/22-testcar-2023-06-13.xlsx",
+      "test_vehicle": "ECFE-992GT3-22", "test_number": "NPRX10069226", "row": 3250,
+      "etw_lb": 3625, "a_lbf": 45.209, "b_lbf_mph": 0.54776, "c_lbf_mph2": 0.017147,
+      "proxy": "EPA lists eight gears, unlike the PDK's seven."
+    },
     "vehicle": "2022 Porsche 911 GT3 PDK",
     "source": "https://www.caranddriver.com/reviews/a36164987/2022-porsche-911-gt3-drive/",
+    "curb_mass_lb": 3222,
     "rolling_5_to_60mph_s": 3.6,
     "passing_30_to_50mph_s": 2.1,
     "passing_50_to_70mph_s": 2.1,
     "rollout_assumed": "1ft",
     "zero_to_60mph_s": 2.7,
+    "zero_to_100mph_s": 6.5,
+    "quarter_mile_s": 10.9,
+    "manufacturer": {
+      "vehicle": "2021 Porsche 911 GT3 992.1 PDK",
+      "source": "https://newsroom.porsche.com/dam/jcr%3Af9dec244-17ac-4565-a3e6-b8ad319f3f9f/210217_911_GT3_type992_World_Premiere_PR.pdf#page=1",
+      "zero_to_100_kmh_s": 3.4
+    },
     "brake_70mph_ft": 133,
+    "brake_100mph_ft": 262,
     "skidpad_300ft_g": 1.11,
     "notes": "Michelin Cup 2 R. Acceleration omits 0.2 s rollout. EU preset has standard brakes."
   },
   "nissan_gt_r_r35": {
+    "motor_trend": {
+      "vehicle": "2017 Nissan GT-R 565 hp 6DCT",
+      "source": "https://www.motortrend.com/reviews/2017-acura-nsx-vs-nissan-gt-r",
+      "curb_mass_lb": 3936,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.1, "40": 1.6, "50": 2.2, "70": 3.7, "80": 4.8, "90": 5.9 },
+      "zero_to_60mph_s": 2.9, "zero_to_100mph_s": 7.2,
+      "quarter_mile_s": 11.2, "quarter_mile_mph": 123.4, "brake_60mph_ft": 103,
+      "notes": "US test with launch control and Dunlop SP Sport Maxx GT600 tires. The separate 2018 Car and Driver car is a Track Edition."
+    },
     "vehicle": "2018 Nissan GT-R Track Edition",
     "source": "https://www.caranddriver.com/reviews/a23405694/2018-nissan-gt-r-by-the-numbers/",
+    "curb_mass_lb": 3916,
     "rolling_5_to_60mph_s": 3.8,
     "passing_30_to_50mph_s": 3.7,
     "passing_50_to_70mph_s": 3.0,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 2.9,
+    "zero_to_100mph_s": 6.9,
+    "quarter_mile_s": 11.1,
     "brake_70mph_ft": 148,
     "skidpad_300ft_g": 1.04,
     "notes": "Proxy for the 2017 EU preset. Track Edition suspension and launch control."
   },
   "ferrari_laferrari": {
+    "road_load": {
+      "vehicle": "2014 LaFerrari",
+      "source": "https://www.epa.gov/sites/default/files/2016-07/14tstcar.csv",
+      "test_vehicle": "188139", "test_number": "EFEX10028397", "row": 1442,
+      "etw_lb": 3750, "a_lbf": 47.21, "b_lbf_mph": 0.127, "c_lbf_mph2": 0.02
+    },
     "vehicle": "2014 Ferrari LaFerrari",
     "source": "https://www.caranddriver.com/reviews/a15107243/ferrari-laferrari-hypercar-tested-review/",
+    "curb_mass_lb": 3489,
     "rolling_5_to_60mph_s": 3.0,
     "passing_30_to_50mph_s": 1.5,
     "passing_50_to_70mph_s": 1.6,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 2.5,
+    "zero_to_100mph_s": 4.8,
+    "quarter_mile_s": 9.8,
     "brake_70mph_ft": 136,
     "skidpad_300ft_g": null,
     "notes": "No skidpad measurement reported. Hybrid charge and launch procedure affect acceleration."
   },
   "bugatti_veyron_16_4": {
+    "motor_trend": {
+      "vehicle": "2006 Bugatti Veyron 16.4 7DCT",
+      "source": "https://www.motortrend.com/reviews/2006-bugatti-veyron-review-drive-test-numbers",
+      "curb_mass_lb": 4530,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.2, "40": 1.7, "50": 2.2, "70": 3.4, "80": 4.0, "90": 4.8 },
+      "zero_to_60mph_s": 2.7, "zero_to_100mph_s": 5.7,
+      "quarter_mile_s": 10.4, "quarter_mile_mph": 139.9, "brake_60mph_ft": 104,
+      "notes": "Original 16.4 with launch control at 3000 rpm. The rollout and stop procedures are inferred from later MotorTrend descriptions."
+    },
+    "road_load": {
+      "vehicle": "2008 Veyron",
+      "source": "https://www.epa.gov/sites/default/files/2016-07/08tstcar.csv",
+      "test_vehicle": "BAX-US100/08", "test_number": "1075484", "row": 2754,
+      "etw_lb": 4750, "a_lbf": 60, "b_lbf_mph": 0.59, "c_lbf_mph2": 0.0185,
+      "proxy": "Transmission coded L6 in the file."
+    },
     "vehicle": "2008 Bugatti Veyron 16.4",
     "source": "https://www.caranddriver.com/reviews/a15152105/bugatti-veyron-164-road-test/",
+    "curb_mass_lb": 4486,
     "rolling_5_to_60mph_s": 3.2,
     "passing_30_to_50mph_s": 1.8,
     "passing_50_to_70mph_s": 2.3,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 2.5,
+    "zero_to_100mph_s": 5.3,
+    "quarter_mile_s": 10.1,
+    "manufacturer": {
+      "vehicle": "2005 Bugatti Veyron 16.4",
+      "source": "https://newsroom.bugatti.com/press-releases/407-kmh-a-milestone-in-automotive-history",
+      "zero_to_100_kmh_s": 2.5
+    },
     "brake_70mph_ft": 158,
     "skidpad_300ft_g": 1,
     "notes": "Michelin Pilot Sport PS2 PAX tires. Test curb mass 4486 lb."
   },
   "ferrari_f40": {
+    "full_load": {
+      "source": "https://www.bapro.it/sites/default/files/pdftest/Ferrari-F40.pdf#page=1",
+      "notes": "Independent BAPRO chassis dyno, inferred crank result. Turbo transient and unknown vehicle condition make this contextual only. No data below 2743 rpm.",
+      "peak_nm": 545, "reading_uncertainty_nm": null, "context_only": true,
+      "nm_by_rpm": { "2750": 178, "3000": 213, "3500": 259, "3750": 303, "4000": 387, "4250": 495, "4500": 541, "5000": 518 }
+    },
     "vehicle": "1991 Ferrari F40",
     "gearing_source": "https://s3.amazonaws.com/amv-prod-cad-assets/files/ferrari-f40-archived-test-review-car-and-driverferrari-f40-full-story.pdf#page=7",
     "overall_gears": [10.68389, 6.59547, 4.74411, 3.70272, 2.96989],
     "source": "https://www.caranddriver.com/reviews/a32983963/tested-1991-ferrari-f40/",
+    "curb_mass_lb": 3018,
     "passing_30_to_50mph_s": 12.1,
     "passing_50_to_70mph_s": 12.2,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 4.2,
+    "zero_to_100mph_s": 8.3,
+    "quarter_mile_s": 12.1,
     "brake_70mph_ft": 218,
     "brake_70mph_suspected_fault": true,
     "braking_curve": {
@@ -118,39 +335,150 @@
       "zero_to_200_s": 11.3,
       "distance_m_by_kmh": { "140": 73, "200": 149 }
     },
+    "standing": {
+      "source": "https://www.quattroruote.it/prove/premium/2026/Quattroruote70-FerrariF40.html",
+      "vehicle": "1989 Ferrari F40",
+      "elapsed_s_by_kmh": { "60": 2.55, "80": 3.27, "100": 4.56, "120": 5.51, "140": 6.56, "160": 8.03, "180": 9.47, "200": 11.30, "220": 13.84, "240": 16.39, "260": 20.23 },
+      "400m_s": 11.92, "400m_kmh": 201.8,
+      "1000m_s": 20.98, "1000m_kmh": 263.6
+    },
     "skidpad_300ft_g": 1.01,
     "notes": "US car with Pirelli P Zero tires. The road test reports early rear lockup. Treat the stopping distance as a fault case, not a nominal brake target."
   },
   "porsche_718_cayman_gt4": {
+    "motor_trend": {
+      "vehicle": "2021 Porsche 718 Cayman GT4 6MT",
+      "source": "https://www.motortrend.com/reviews/2020-bmw-m2-cs-vs-2021-porsche-718-cayman-gt4-comparison-review",
+      "curb_mass_lb": 3127,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.8, "40": 2.4, "50": 3.3, "70": 5.0, "80": 6.1, "90": 7.5 },
+      "zero_to_60mph_s": 4.1, "zero_to_100mph_s": 9.0,
+      "quarter_mile_s": 12.3, "quarter_mile_mph": 117.9, "brake_60mph_ft": 106,
+      "notes": "Second table, manual 414 hp coupe on Michelin Pilot Sport Cup 2 N1 with carbon-ceramic brakes. The EU preset is the 2019 manual."
+    },
+    "full_load": {
+      "source": "https://newsroom.porsche.com/dam/jcr%3A2ce145ce-3b81-4e71-be41-2b617187ba6d/S19_2630.pdf#page=1",
+      "notes": "2019 GT4 factory infographic. Black torque trace. Published peak is 420 Nm.",
+      "peak_nm": 420, "reading_uncertainty_nm": 5,
+      "nm_by_rpm": { "1750": 342, "2000": 345, "2250": 346, "2500": 347, "2750": 347, "3000": 359, "3500": 369, "4000": 380, "4500": 395 }
+    },
+    "road_load": {
+      "vehicle": "2020 718 Cayman GT4 414 hp 6MT",
+      "source": "https://www.epa.gov/sites/default/files/2021-03/20tstcar-2021-03-02.xlsx",
+      "test_vehicle": "ECFE-982GT4-MT-19", "test_number": "LPRX10063034", "row": 3276,
+      "etw_lb": 3625, "a_lbf": 43.388, "b_lbf_mph": 0.41245, "c_lbf_mph2": 0.017642
+    },
     "vehicle": "2020 Porsche 718 Cayman GT4",
     "source": "https://www.caranddriver.com/reviews/a32417763/2020-porsche-718-cayman-gt4-by-the-numbers/",
+    "upshifts_to_60mph": 1,
+    "curb_mass_lb": 3149,
     "rolling_5_to_60mph_s": 4.3,
     "passing_30_to_50mph_s": 6.6,
     "passing_50_to_70mph_s": 6.4,
     "rollout_assumed": "1ft",
     "zero_to_60mph_s": 3.7,
+    "zero_to_100mph_s": 8.3,
+    "quarter_mile_s": 11.9,
+    "manufacturer": {
+      "vehicle": "2019 Porsche 718 Cayman GT4 manual",
+      "source": "https://newsroom.porsche.com/dam/jcr%3A3105a60a-96fd-4c8c-b968-d53728e06e04/18.06.2019_PORSCHE_Infografik_718_Cayman_GT4_v5_EN.pdf#page=1",
+      "zero_to_100_kmh_s": 4.4
+    },
     "brake_70mph_ft": 148,
+    "brake_100mph_ft": 281,
     "skidpad_300ft_g": 1.1,
     "notes": "US test on Michelin Pilot Sport Cup 2 tires. EU preset is the 2019 manual."
   },
   "lamborghini_huracan_lp610_4": {
+    "standing": {
+      "source": "https://www.quattroruote.it/prove/2014/lamborghini_hurac_n_la_prova_della_lamborghini_hurac_n.html",
+      "vehicle": "2014 Lamborghini Huracán 5.2 V10 LP 610-4 Coupé",
+      "elapsed_s_by_kmh": { "100": 2.9 },
+      "400m_s": 10.6, "1000m_s": 19.5,
+      "notes": "Quattroruote at Vairano on Pirelli P Zero tires. Italian launch car, test mass and rollout unspecified. This additional test was sourced after choosing the launch clutch controller."
+    },
+    "braking_curve": {
+      "source": "https://www.quattroruote.it/prove/2014/lamborghini_hurac_n_la_prova_della_lamborghini_hurac_n.html",
+      "vehicle": "2014 Lamborghini Huracán 5.2 V10 LP 610-4 Coupé",
+      "distance_m_by_kmh": { "100": 35.8 },
+      "notes": "Quattroruote minimum-load stop. The number of attempts and initial brake temperature are unspecified."
+    },
+    "motor_trend": {
+      "vehicle": "2014 Lamborghini Huracán LP 610-4 coupe",
+      "source": "https://www.motortrend.com/features/fastest-lamborghini",
+      "brake_source": "https://www.motortrend.com/reviews/lamborghini-huracan-lp-610-4-first-test",
+      "curb_mass_lb": 3419,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.2, "40": 1.8, "50": 2.2, "70": 3.4, "80": 4.2, "90": 5.0 },
+      "zero_to_60mph_s": 2.8, "zero_to_100mph_s": 6.1,
+      "quarter_mile_s": 10.6, "quarter_mile_mph": 132.8, "brake_60mph_ft": 104,
+      "notes": "European car tested on February 25, 2015. The original road test reports Pirelli P Zero tires and occasional wheel lock under hard braking."
+    },
+    "road_load": {
+      "vehicle": "2015 Huracan AWD",
+      "source": "https://www.epa.gov/sites/default/files/2016-07/15tstcar.csv",
+      "test_vehicle": "FNLE-LBQ", "test_number": "FVGA10030075", "row": 4633,
+      "etw_lb": 3750, "a_lbf": 44.063, "b_lbf_mph": 0.32193, "c_lbf_mph2": 0.016413
+    },
     "vehicle": "2015 Lamborghini Huracán LP610-4",
     "source": "https://www.caranddriver.com/reviews/a15108747/2015-lamborghini-huracan-lp610-4-tested-review/",
+    "curb_mass_lb": 3423,
     "rolling_5_to_60mph_s": 3.2,
+    "passing_30_to_50mph_s": 1.9,
+    "passing_50_to_70mph_s": 2.0,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 2.5,
+    "zero_to_100mph_s": 5.7,
+    "quarter_mile_s": 10.4,
+    "manufacturer": {
+      "vehicle": "2014 Lamborghini Huracán LP 610-4 coupe",
+      "source": "https://preowned.lamborghini.com/models/huracan-coupe",
+      "zero_to_100_kmh_s": 3.2
+    },
     "brake_70mph_ft": 144,
     "skidpad_300ft_g": 1.01,
     "notes": "US test car at 3423 lb. EU preset represents the 2014 coupe."
   },
   "toyota_gr_supra_3_0": {
+    "motor_trend": {
+      "vehicle": "2020 Toyota GR Supra 3.0 Launch Edition 8AT",
+      "source": "https://www.motortrend.com/reviews/2020-bmw-z4-m40i-vs-2020-toyota-supra-car-comparison-test",
+      "curb_mass_lb": 3367,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.5, "40": 2.2, "50": 3.0, "70": 5.1, "80": 6.5, "90": 8.0 },
+      "zero_to_60mph_s": 3.9, "zero_to_100mph_s": 9.9,
+      "quarter_mile_s": 12.5, "quarter_mile_mph": 111.2, "brake_60mph_ft": 106,
+      "notes": "US 335 hp car on Michelin Pilot Super Sport tires. The preset represents the European 340 PS version."
+    },
+    "road_load": {
+      "vehicle": "2020 GR Supra 3.0 335 hp 8AT",
+      "source": "https://www.epa.gov/sites/default/files/2021-03/20tstcar-2021-03-02.xlsx",
+      "test_vehicle": "W000026", "test_number": "LBMX10056868", "row": 309,
+      "etw_lb": 3750, "a_lbf": 54.9, "b_lbf_mph": -0.299, "c_lbf_mph2": 0.02304
+    },
     "vehicle": "2020 Toyota GR Supra 3.0",
+    "km77": {
+      "source": "https://www.km77.com/coches/toyota/supra/2019/mediciones-propias",
+      "vehicle": "2019–2022 Supra Performance 3.0 340 PS automatic, Michelin Pilot Super Sport",
+      "pull_40_80_s": 2.0,
+      "pull_80_120_s": 2.9,
+      "brake_60_m": 12.7,
+      "brake_120_m": 49.8
+    },
     "source": "https://www.caranddriver.com/reviews/a27440454/2020-toyota-supra-by-the-numbers/",
+    "curb_mass_lb": 3372,
     "rolling_5_to_60mph_s": 4.6,
     "passing_30_to_50mph_s": 2.5,
     "passing_50_to_70mph_s": 2.8,
     "rollout_assumed": "3mph",
     "zero_to_60mph_s": 3.8,
+    "zero_to_100mph_s": 9.5,
+    "quarter_mile_s": 12.3,
+    "manufacturer": {
+      "vehicle": "Toyota GR Supra 3.0 A90 340 PS automatic",
+      "source": "https://newsroom.toyota.eu/download/708620/2019-gr-supra-dpl-en-972889.pdf#page=32",
+      "zero_to_100_kmh_s": 4.3
+    },
     "brake_70mph_ft": 148,
     "skidpad_300ft_g": 1.07,
     "braking_curve": {
@@ -161,5 +489,256 @@
       "frontal_area_m2": 2.041
     },
     "notes": "US test car on Michelin Pilot Super Sport tires. EU preset has the eight-speed automatic."
+  },
+  "bmw_m3_competition_g80": {
+    "motor_trend": {
+      "vehicle": "2021 BMW M3 Competition RWD 8AT",
+      "source": "https://www.motortrend.com/reviews/2021-bmw-m3-competition-vs-alfa-romeo-giulia-quadrifoglio-comparison-test-review",
+      "curb_mass_lb": 3745,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.6, "40": 2.2, "50": 2.8, "70": 4.4, "80": 5.3, "90": 6.4 },
+      "zero_to_60mph_s": 3.5, "zero_to_100mph_s": 7.5,
+      "quarter_mile_s": 11.6, "quarter_mile_mph": 125.6, "brake_60mph_ft": 102,
+      "notes": "US 503 hp sedan on Michelin Pilot Sport 4S tires with carbon-ceramic brakes."
+    },
+    "vehicle": "2021 BMW M3 Competition RWD",
+    "holdout": true,
+    "source": "https://www.caranddriver.com/reviews/a37286079/2021-bmw-m3-competition-by-the-numbers/",
+    "curb_mass_lb": 3820,
+    "rolling_5_to_60mph_s": 4.5,
+    "passing_30_to_50mph_s": 2.4,
+    "passing_50_to_70mph_s": 2.7,
+    "rollout_assumed": "1ft",
+    "zero_to_60mph_s": 3.5,
+    "zero_to_100mph_s": 7.6,
+    "quarter_mile_s": 11.6,
+    "manufacturer": {
+      "vehicle": "2021 BMW M3 Competition Sedan RWD 510 PS",
+      "source": "https://www.press.bmwgroup.com/italy/article/attachment/T0317567IT/461216#page=4",
+      "zero_to_100_kmh_s": 3.9
+    },
+    "brake_70mph_ft": 150,
+    "brake_100mph_ft": 297,
+    "skidpad_300ft_g": 1.03,
+    "notes": "US car with optional carbon-ceramic brakes and Michelin Pilot Sport 4S tires. Acceleration omits 0.2 s of rollout."
+  },
+  "mclaren_720s": {
+    "motor_trend": {
+      "vehicle": "2018 McLaren 720S coupe 7DCT",
+      "source": "https://www.motortrend.com/news/mclaren-720s-2018-best-drivers-car-contender",
+      "curb_mass_lb": 3167,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.1, "40": 1.6, "50": 2.1, "70": 3.1, "80": 3.7, "90": 4.5 },
+      "zero_to_60mph_s": 2.5, "zero_to_100mph_s": 5.3,
+      "quarter_mile_s": 10.1, "quarter_mile_mph": 141.5, "brake_60mph_ft": 93,
+      "notes": "710 hp coupe on Pirelli P Zero Corsa MC tires."
+    },
+    "road_load": {
+      "vehicle": "2019 720S Coupe",
+      "source": "https://www.epa.gov/sites/default/files/2020-10/19tstcar-2020-10-02.xlsx",
+      "test_vehicle": "SBM14AAA8HW990014", "test_number": "JMLN10046947", "row": 2908,
+      "etw_lb": 3625, "a_lbf": 41.87, "b_lbf_mph": 1.0172, "c_lbf_mph2": 0.0121,
+      "proxy": "Adjacent year to 2018 road test."
+    },
+    "vehicle": "2018 McLaren 720S coupe",
+    "holdout": true,
+    "source": "https://www.caranddriver.com/reviews/a19862504/2018-mclaren-720s-instrumented-test-review/",
+    "curb_mass_lb": 3161,
+    "rolling_5_to_60mph_s": 3.3,
+    "passing_30_to_50mph_s": 2.3,
+    "passing_50_to_70mph_s": 2.7,
+    "rollout_assumed": "3mph",
+    "zero_to_60mph_s": 2.7,
+    "zero_to_100mph_s": 5.3,
+    "quarter_mile_s": 10.2,
+    "manufacturer": {
+      "vehicle": "McLaren 720S coupe",
+      "source": "https://cars.mclaren.com/en/super-series/720s",
+      "zero_to_100_kmh_s": 2.9
+    },
+    "brake_70mph_ft": 149,
+    "skidpad_300ft_g": 1.10,
+    "notes": "US test on Pirelli P Zero Corsa tires. The factory target uses McLaren's specification table (2.9 s). Its introductory text says 2.8 s."
+  },
+  "ford_mustang_gt_s550": {
+    "motor_trend": {
+      "vehicle": "2018 Ford Mustang GT Premium Performance Package 6MT",
+      "source": "https://www.motortrend.com/reviews/2018-chevrolet-camaro-ss-1le-vs-2018-ford-mustang-gt-performance-pack-comparison",
+      "curb_mass_lb": 3863,
+      "rollout_assumed": "1ft",
+      "elapsed_s_by_mph": { "30": 1.9, "40": 2.6, "50": 3.5, "70": 5.4, "80": 6.7, "90": 8.1 },
+      "zero_to_60mph_s": 4.4, "zero_to_100mph_s": 9.7,
+      "quarter_mile_s": 12.6, "quarter_mile_mph": 115.1, "brake_60mph_ft": 104,
+      "notes": "US 460 hp fastback with a 3.73 axle and Michelin Pilot Sport 4S tires. Output and gearing can differ from the EU 450 PS preset."
+    },
+    "road_load": {
+      "vehicle": "2018 Mustang GT 460 hp 6MT, 3.55 axle",
+      "source": "https://www.epa.gov/sites/default/files/2018-10/18tstcar-2018-10-24.xlsx",
+      "test_vehicle": "J5100035", "test_number": "JFMX10050455", "row": 1277,
+      "etw_lb": 4000, "a_lbf": 43.91, "b_lbf_mph": 0.2693, "c_lbf_mph2": 0.01846,
+      "proxy": "US car. EU output and final drive can differ."
+    },
+    "vehicle": "2018 Ford Mustang GT manual Performance Package",
+    "km77": {
+      "source": "https://www.km77.com/coches/ford/mustang/2018/fastback/gt/mediciones-propias",
+      "vehicle": "2018 EU Mustang Fastback GT 5.0 450 PS manual, Michelin Pilot Sport 4S",
+      "pull_40_80_s": 2.8,
+      "pull_80_120_s": 3.1,
+      "brake_60_m": 12.9,
+      "brake_120_m": 53.0,
+      "notes": "Use the measurement table throughout. The road test narrative differs on the 120 km/h stop."
+    },
+    "holdout": true,
+    "source": "https://www.caranddriver.com/reviews/a14500071/2018-ford-mustang-gt-manual-test-review/",
+    "curb_mass_lb": 3878,
+    "rolling_5_to_60mph_s": 5.1,
+    "passing_30_to_50mph_s": 10.7,
+    "passing_50_to_70mph_s": 9.6,
+    "rollout_assumed": "3mph",
+    "zero_to_60mph_s": 4.3,
+    "zero_to_100mph_s": 9.7,
+    "quarter_mile_s": 12.6,
+    "manufacturer": {
+      "vehicle": "2018 Ford Mustang GT fastback EU 450 PS manual",
+      "source": "https://media.ford.com/content/dam/fordmedia/Europe/documents/productReleases/Mustang/2018Ford_Mustang_Tech_Spec_EU.pdf#page=1",
+      "zero_to_100_kmh_s": 4.6
+    },
+    "brake_70mph_ft": 164,
+    "skidpad_300ft_g": 0.96,
+    "notes": "US 460 hp proxy with MagneRide and matching 255/40R19 and 275/40R19 tire sizes. Power and final drive can differ from the EU manual. Ford marks the EU acceleration figure as anticipated."
+  },
+  "toyota_corolla_gt_ae86": {
+    "vehicle": "1984 Toyota Corolla GT Coupé AE86 (UK)",
+    "holdout": true,
+    "standing": {
+      "source": "https://topruscar.ru/sites/default/files/history/test541_003.jpg",
+      "vehicle": "1984 Toyota Corolla GT Coupé 1.6 5MT, 4.30 final drive",
+      "elapsed_s_by_kmh": { "40": 2.2, "60": 4.0, "80": 6.2, "100": 9.2, "120": 12.8, "140": 18.5, "160": 25.9 },
+      "1000m_s": 30.5,
+      "60mph_s": 8.7, "quarter_mile_s": 16.4,
+      "archive": "https://www.curbsideclassic.com/vintage-reviews/1980s-vintage-reviews/asian-brands-1980s-vintage-reviews/vintage-review-1984-toyota-corolla-gt-ae86-uk/",
+      "notes": "Motor test 11/84, 10 March 1984, p. 14. Dry, 6 °C, 982 mbar and 17–20 mph wind. Assume timing from rest. The printed weights are questionable, so retain preset mass. The 1985 EU preset can differ in output and tires. Autocar independently recorded 8.6 and 16.4 s in April 1984. Score Motor once. Data added after selecting the launch controller."
+    }
+  },
+  "suzuki_jimny_jb74": {
+    "vehicle": "2018 Suzuki Jimny 1.5",
+    "holdout": true,
+    "standing": {
+      "source": "https://www.quattroruote.it/prove/2018/suzuki_la_prova_su_strada_della_jimny_1_5.html",
+      "vehicle": "2018 Suzuki Jimny 1.5 5MT Top 102 PS",
+      "elapsed_s_by_kmh": { "60": 5.2, "80": 8.0, "100": 12.2, "120": 18.7, "130": 23.9 },
+      "400m_s": 18.3, "400m_kmh": 119.1,
+      "1000m_s": 34.7, "1000m_kmh": 139.8,
+      "notes": "Quattroruote, October 2018, no. 758. All-season tires and selectable 4WD. Test mass and drive mode are unspecified. The preset uses 50/50 AWD. The 1 km exit speed follows the km/h row label despite an erroneous seconds suffix."
+    },
+    "braking_curve": {
+      "source": "https://www.quattroruote.it/prove/2018/suzuki_la_prova_su_strada_della_jimny_1_5.html",
+      "vehicle": "2018 Suzuki Jimny 1.5 5MT Top 102 PS",
+      "distance_m_by_kmh": { "100": 51.6 },
+      "notes": "Minimum load on all-season tires. The two split-surface stops are excluded."
+    },
+    "km77": {
+      "source": "https://www.km77.com/coches/suzuki/jimny/2019/mediciones-propias",
+      "vehicle": "2018–2020 Jimny 1.5 Mode 3 manual, Bridgestone Dueler H/T 684 II",
+      "pull_40_80_s": 5.7,
+      "pull_80_120_s": 13.9,
+      "brake_60_m": 17.2,
+      "brake_120_m": 70.8
+    }
+  },
+  "lancia_delta_hf_integrale_evo": {
+    "vehicle": "1991 Lancia Delta HF Integrale Evoluzione",
+    "holdout": true,
+    "standing": {
+      "source": "https://www.quattroruote.it/prove/premium/2022/lancia_delta_hf_integrale_16_valvole_rally_campione_del_mondo_prova_quattroruote.html",
+      "vehicle": "1991 Lancia Delta HF Integrale Evoluzione 205 PS 5MT",
+      "test_mass_kg": 1442,
+      "elapsed_s_by_kmh": { "40": 1.58, "60": 2.7, "80": 4.4, "100": 6.1, "120": 8.9, "140": 11.8, "160": 16.8, "180": 22.3 },
+      "400m_s": 14.4, "400m_kmh": 152.3,
+      "1000m_s": 26.8, "1000m_kmh": 190.4,
+      "notes": "Quattroruote, December 1991, reprinted in 2022. The narrative gives 0–40 km/h and 6500 rpm shifts. Permanent AWD with 47% front torque. Driver and instruments only, approximately two-thirds fuel, 13.5 °C, 1024 mbar and 0–1.4 m/s wind. The preset specifies 1340 kg."
+    },
+    "brake_context": {
+      "source": "https://www.quattroruote.it/prove/premium/2022/lancia_delta_hf_integrale_16_valvole_rally_campione_del_mondo_prova_quattroruote.html",
+      "vehicle": "1991 Lancia Delta HF Integrale Evoluzione with optional ABS",
+      "distance_m_by_kmh": { "60": 13.9, "100": 38.7, "120": 55.8, "140": 75.9 },
+      "notes": "Quattroruote measured these stops with ABS. Excluded from braking scores because the preset has ABS disabled."
+    }
+  },
+  "bmw_m3_e30": {
+    "vehicle": "1986 BMW M3 E30",
+    "holdout": true,
+    "standing": {
+      "source": "https://www.quattroruote.it/news/qstories/2022/05/20/bmw_m_timeline.html",
+      "vehicle": "1987 BMW M3 E30 2.3 200 PS",
+      "elapsed_s_by_kmh": { "100": 6.8 },
+      "notes": "Quattroruote reports its February 1987 comparison with the Mercedes 190 2.3-16 in the section 'Provata nel 1987'. The retrospective gives no test mass, launch details or intermediate times."
+    },
+    "manufacturer": {
+      "vehicle": "1986 BMW M3 E30 200 PS without catalyst",
+      "source": "https://www.bmw-m.com/en/topics/magazine-article-pool/bmw-m3-e30-portraet.html",
+      "zero_to_100_kmh_s": 6.7
+    }
+  },
+  "fiat_panda_100hp": {
+    "vehicle": "2006 Fiat Panda 100HP",
+    "holdout": true,
+    "standing": {
+      "source": "https://www.quattroruote.it/prove/2007/cittadine_poco_urbane_fiat_panda_1_4_100_hp_e_citro%C3%ABn_c2_1_6_vts.html",
+      "vehicle": "2007 Fiat Panda 1.4 16V 100 HP",
+      "elapsed_s_by_kmh": { "100": 10.2 },
+      "400m_s": 17.2, "1000m_s": 32.3,
+      "notes": "Quattroruote, 2007 comparison with the Citroën C2 VTS. Fiat column, 15-inch wheels. Test mass and launch procedure are unspecified. The table lists 0.0 m for both cars' stops, so braking is omitted."
+    },
+    "manufacturer": {
+      "vehicle": "2006 Fiat Panda 100HP 6-speed",
+      "source": "https://www.media.stellantis.com/de-de/fiat/press/fiat-auf-dem-pariser-automobilsalon-2006-aktuelle-neuheiten-stehen-im-mittelpunkt-des-auftritts-an-der-seine-panda-familie-erhalt-sportlichen-und-umweltfreundlichen-zuwachs",
+      "zero_to_100_kmh_s": 9.5
+    }
+  },
+  "peugeot_205_gti_1_9": {
+    "vehicle": "1987 Peugeot 205 GTI 1.9",
+    "holdout": true,
+    "braking_curve": {
+      "source": "https://www.motor16.com/files/600/604_XBtLeq8xYW7aFPz69.pdf#page=26",
+      "vehicle": "1987 Peugeot 205 GTI 1.9 130 CV",
+      "distance_m_by_kmh": { "60": 13.5, "100": 40.0, "120": 59.7 },
+      "notes": "Motor 16 no. 178, pp. 54–56. 185/55 VR15. Report describes lockup. Dry surface, pedal input and test mass are uncertain."
+    },
+    "standing": {
+      "source": "https://www.motor16.com/files/600/604_XBtLeq8xYW7aFPz69.pdf#page=26",
+      "vehicle": "1987 Peugeot 205 GTI 1.9 130 CV",
+      "elapsed_s_by_kmh": { "100": 8.2 },
+      "400m_s": 16.5, "1000m_s": 30.2
+    },
+    "manufacturer": {
+      "vehicle": "Peugeot 205 GTI 1.9 130 PS",
+      "source": "https://www.media.stellantis.com/it-it/peugeot/press/40-anni-di-peugeot-205-gti",
+      "zero_to_100_kmh_s": 7.8
+    }
+  },
+  "porsche_911_carrera_rs_2_7": {
+    "vehicle": "1973 Porsche 911 Carrera RS 2.7 Touring",
+    "holdout": true,
+    "manufacturer": {
+      "vehicle": "1973 Porsche 911 Carrera RS 2.7 Touring",
+      "source": "https://newsroom.porsche.com/fr_CH/2022/history/porsche-50-years-911-carrera-rs-2-7-germanys-fastest-sports-car-28509.html",
+      "zero_to_100_kmh_s": 6.3
+    }
+  },
+  "volkswagen_golf_gti_mk2_16v": {
+    "vehicle": "1987 Volkswagen Golf II GTI 16V",
+    "holdout": true,
+    "standing": {
+      "source": "https://www.motor16.com/files/100/119_U631HxRq9tNLF8Uoc.pdf#page=7",
+      "vehicle": "1986 Volkswagen Golf II GTI 16V 139 PS",
+      "elapsed_s_by_kmh": { "100": 8.9 },
+      "400m_s": 16.4, "1000m_s": 30.1
+    },
+    "manufacturer": {
+      "vehicle": "Volkswagen Golf II GTI 16V 139 PS",
+      "source": "https://www.volkswagen-newsroom.com/en/golf-2-gti-19841991-19502",
+      "zero_to_100_kmh_s": 8.5
+    }
   }
 }

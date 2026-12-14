@@ -8,11 +8,11 @@ Commercial use requires written permission and negotiated payment terms.
 #ifndef SPARTAN_RT_GI_COMMON
 #define SPARTAN_RT_GI_COMMON
 
-// screen probe layout: 16x16 uniform tiles + 8x8 adaptive subdivision pool
+// screen probe layout: uniform tiles with 2x2 adaptive subdivision
 // each probe owns one 8x8 tangent-space cosine-weighted hemisphere tile in rt_gi_probe_radiance
 // and one 8x8 irradiance tile in rt_gi_probe_irradiance
-static const uint  rt_gi_tile_size      = 16u;
-static const uint  rt_gi_adaptive_size  = 8u;
+static const uint  rt_gi_tile_size      = pass_uint(pass_rt_gi::tile_size) == 32u ? 32u : 16u;
+static const uint  rt_gi_adaptive_size  = rt_gi_tile_size / 2u;
 static const uint  rt_gi_oct_res        = 8u;
 static const uint  rt_gi_irrad_inner    = 6u;
 static const uint  rt_gi_probe_invalid  = 0xFFFFFFFFu;

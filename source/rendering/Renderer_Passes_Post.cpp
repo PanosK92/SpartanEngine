@@ -1025,7 +1025,10 @@ namespace spartan
                     state.valid     = false;
                     state.cell_size = 0.0f;
                     state.source_positions.clear();
-                    return false;
+                    // Allocate the fluid grid when a vehicle comes into focus,
+                    // before the first skid needs all nine textures at once.
+                    if (!ready || !scene.valid || state.velocity[0])
+                        return false;
                 }
 
                 const uint32_t flags = RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit;
@@ -1055,8 +1058,8 @@ namespace spartan
                     state.scene = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(Sb_ParticleFluidRecord), particle_fluid_record_count, nullptr, false, "particle_fluid_scene");
                 }
 
-                // the air holds still and stays readable
-                if (frozen)
+                // Keep an unused grid idle and paused air readable.
+                if (!wanted || frozen)
                 {
                     return state.valid;
                 }

@@ -1,4 +1,10 @@
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [ValidateSet("Production", "ConstantSlide", "TMsimple")][string]$ContactLaw = "Production",
+    [switch]$ConstantRolling,
+    [switch]$FixedShaftSpeed,
+    [switch]$LegacyLaunchClutch
+)
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $build = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
@@ -9,7 +15,13 @@ if (!(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 Push-Location $build
 try {
-    & cl.exe /nologo /EHsc /std:c++20 /O2 /arch:AVX2 /Gy /MT /MP /DNOMINMAX /DWIN32_LEAN_AND_MEAN /utf-8 /bigobj `
+    $options = @("/DSPARTAN_VALIDATION_SHAFT_WORK")
+    if ($FixedShaftSpeed) { $options += "/DSPARTAN_VALIDATION_FIXED_SHAFT_SPEED" }
+    if ($LegacyLaunchClutch) { $options += "/DSPARTAN_VALIDATION_LEGACY_LAUNCH_CLUTCH" }
+    if ($ConstantRolling) { $options += "/DSPARTAN_VALIDATION_CONSTANT_ROLLING" }
+    if ($ContactLaw -eq "ConstantSlide") { $options += "/DSPARTAN_VALIDATION_CONTACT=1" }
+    if ($ContactLaw -eq "TMsimple") { $options += "/DSPARTAN_VALIDATION_CONTACT=2" }
+    & cl.exe /nologo /EHsc /std:c++20 /O2 /arch:AVX2 /Gy /MT /MP /DNOMINMAX /DWIN32_LEAN_AND_MEAN /utf-8 /bigobj @options `
         "/I$PSScriptRoot" "/I$root\source" "/I$root\third_party\physx" "/I$root\third_party\physx\physx" `
         "$PSScriptRoot\car_validation.cpp" "$root\source\car\CarSimulation.cpp" `
         "$root\source\car\CarSimulation_Telemetry.cpp" "$root\source\car\CarPresets.cpp" `

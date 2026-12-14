@@ -526,13 +526,24 @@ namespace spartan
 
         if (scene && probe_sims.size() > 1)
         {
-            ThreadPool::ParallelLoop([scene, dt](uint32_t start, uint32_t end)
+            // Sleeping vehicles only invalidate cached probes here. Their
+            // periodic support checks still run in TickVehicleSubstep.
+            erase_if(probe_sims, [](car::Simulation* sim)
             {
-                for (uint32_t i = start; i < end; ++i)
+                if (!sim->is_sleeping()) return false;
+                sim->invalidate_precomputed_probes();
+                return true;
+            });
+            if (!probe_sims.empty())
+            {
+                ThreadPool::ParallelLoop([scene, dt](uint32_t start, uint32_t end)
                 {
-                    probe_sims[i]->precompute_suspension_probes(scene, dt);
-                }
-            }, static_cast<uint32_t>(probe_sims.size()));
+                    for (uint32_t i = start; i < end; ++i)
+                    {
+                        probe_sims[i]->precompute_suspension_probes(scene, dt);
+                    }
+                }, static_cast<uint32_t>(probe_sims.size()));
+            }
         }
 
         for (CarPhysics* car : vehicles)
@@ -654,7 +665,7 @@ namespace spartan
             stamp.width             = cfg.wheel_width_for(i);
             stamp.radius            = w.effective_radius > 0.05f ? w.effective_radius : cfg.wheel_radius_for(i);
             stamp.load              = w.tire_load;
-            stamp.pressure          = w.pressure_bar > 0.0f ? w.pressure_bar : spec.tire_pressure;
+            stamp.pressure          = w.pressure_bar > 0.0f ? w.pressure_bar : car::reference_tire_pressure(spec, i);
             stamp.tread_speed       = w.angular_velocity * stamp.radius;
             stamp.dt                = dt;
             w.soil_resistance       = TerrainDeformation::Stamp(stamp);

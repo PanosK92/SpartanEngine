@@ -594,7 +594,11 @@ namespace
 
             if (row_begin("Render resolution", "Size of the frame the renderer draws before upscaling. Changing it reallocates render targets, use render scale for quick changes."))
             {
-                resolution_combo(render, Renderer::SetResolutionRender, "Match output", output);
+                resolution_combo(render, [](uint32_t width, uint32_t height, bool recreate)
+                {
+                    cvar_write("r.upscaler_max_input_height", 0.0f);
+                    Renderer::SetResolutionRender(width, height, recreate);
+                }, "Match output", output);
                 row_end();
             }
 

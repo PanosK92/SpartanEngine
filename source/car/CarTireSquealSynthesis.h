@@ -232,6 +232,13 @@ namespace tire_squeal_sound
                 apply_reset();
             }
             const float target_intensity = m_target_intensity.load(std::memory_order_relaxed);
+            if (target_intensity == 0.0f && m_intensity_smooth.z1 < 1e-5f)
+            {
+                std::fill(output_buffer, output_buffer + num_samples * (stereo ? 2 : 1), 0.0f);
+                std::unique_lock<std::mutex> lock(m_debug_mutex, std::try_to_lock);
+                if (lock.owns_lock()) m_debug_published = {};
+                return;
+            }
             const float target_speed = m_target_speed.load(std::memory_order_relaxed);
             const float target_balance = m_target_balance.load(std::memory_order_relaxed);
             float tone_sum = 0, scrub_sum = 0, body_sum = 0, output_sum = 0, peak = 0;

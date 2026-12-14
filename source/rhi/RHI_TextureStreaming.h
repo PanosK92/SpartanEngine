@@ -43,7 +43,7 @@ namespace spartan
         static void Request(RHI_Texture* texture, float pixels, uint64_t frame);
         // Before BeginFrame: publishes completed uploads, then schedules at most one
         // batch. Returns true when bindless descriptors need refreshing.
-        static bool Tick(uint64_t frame);
+        static bool Tick(uint64_t frame, bool latency_sensitive);
         // Textures whose GPU image was swapped since the last call, kept alive until taken.
         static std::vector<std::shared_ptr<RHI_Texture>> TakePublished();
         static void Shutdown();

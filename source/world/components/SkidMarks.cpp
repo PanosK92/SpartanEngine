@@ -177,8 +177,20 @@ namespace spartan
     void SkidMarks::Initialize()
     {
         // Bake/upload the shared rubber mask while the car loads, not on its
-        // first hard brake. Trail geometry remains lazy and per vehicle.
+        // first hard brake.
         CreateMaterial();
+    }
+
+    void SkidMarks::Start()
+    {
+        // Allocate the four trail meshes with the rest of the vehicle. Creating
+        // their entities on the first slip also forces a world resolve mid-drive.
+        Physics* physics = GetEntity()->GetComponent<Physics>();
+        if (!m_initialized && physics && physics->GetBodyType() == BodyType::Custom)
+        {
+            ValidateSettings();
+            EnsureInitialized();
+        }
     }
 
     void SkidMarks::Tick()

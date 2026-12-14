@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "CarCalibration.h"
 #include "CarMultibody.h"
 #include "CarDyno.h"
+#include <functional>
 //=====================
 
 namespace car
@@ -37,7 +38,8 @@ namespace car
         float clutch_heat, gearbox_loss;
     };
     shaft_step solve_shaft(float initial_engine, float free_engine, float input, float wheel, float twist,
-        float ie, float ig, float ratio, float efficiency, float stiffness, float damping, float capacity, float h);
+        float ie, float ig, float ratio, float efficiency, float stiffness, float damping, float capacity, float h,
+        float inverse_output_inertia = 0.0f);
 
     struct synchronizer_step
     {
@@ -167,6 +169,12 @@ namespace car
         float           regen_axle_torque = 0;
         double          clutch_heat_j = 0;
         double          gearbox_loss_j = 0;
+        float           previous_axle_speed = 0;
+        float           previous_axle_dt = 0;
+#ifdef SPARTAN_VALIDATION_SHAFT_WORK
+        double          shaft_output_work = 0;
+        double          shaft_output_impulse = 0;
+#endif
         float           center_slip_rad_s = 0;
         float           center_transfer_nm = 0;
         double          distance_m = 0;
@@ -511,6 +519,8 @@ namespace car
         float get_nitrous_delivery() const { return nitrous_delivery; }
         void update_vehicle_condition(float dt);
         float engine_oil_loss(float speed, const car_preset& engine) const;
+        // The returned writer owns the complete snapshot and needs no live vehicle.
+        std::function<bool()> make_tuning_save(const std::string& path) const;
         bool save_tuning(const std::string& path) const;
         bool load_tuning(const std::string& path);
         void reset_upgrades();
@@ -532,6 +542,7 @@ namespace car
         void set_handbrake(float v);
         void set_parked(bool enabled);
         bool is_parked() const { return parked; }
+        bool is_sleeping() const { return vehicle_sleeping; }
         void update_parking_hold();
         void update_input(float dt);
         void precompute_suspension_probes(PxScene* scene, float dt);
@@ -581,6 +592,7 @@ namespace car
         float get_wheel_lateral_force(int i);
         float get_wheel_longitudinal_force(int i);
         float get_wheel_angular_velocity(int i);
+        float get_wheel_inertia(int i) { return is_valid_wheel(i) ? wheel_moi[i] : 0.0f; }
         float get_wheel_rotation(int i);
         float get_wheel_effective_radius(int i);
         float get_wheel_dynamic_camber(int i);
@@ -595,6 +607,7 @@ namespace car
         float get_wheel_core_temp(int i);
         float get_tire_pressure();
         void set_tire_pressure(float pressure_bar);
+        void set_axle_tire_pressures(float front_bar, float rear_bar); // zero rear links both axles
         float get_tire_pressure_optimal();
         float get_chassis_visual_offset_y();
         void set_abs_enabled(bool enabled);
@@ -626,6 +639,10 @@ namespace car
         float get_longitudinal_accel();
         float get_lateral_accel();
         float get_gearbox_input_angular_velocity();
+#ifdef SPARTAN_VALIDATION_SHAFT_WORK
+        double get_shaft_output_work() const { return shaft_output_work; }
+        double get_shaft_output_impulse() const { return shaft_output_impulse; }
+#endif
         double get_clutch_heat_j() const { return clutch_heat_j; }
         float get_motor_power_kw();
         const hybrid_state& get_hybrid_state() const { return battery; }

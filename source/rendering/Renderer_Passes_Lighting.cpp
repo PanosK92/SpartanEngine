@@ -44,6 +44,9 @@ namespace spartan
         TConsoleVar<bool> cvar_ray_traced_reflections_checkerboard("r.ray_traced_reflections_checkerboard", true,
             "Trace and shade half the reflection pixels in a checkerboard, nrd reconstructs the rest");
 
+        TConsoleVar<bool> cvar_rt_gi_half_res("r.rt_gi_half_res", false,
+            "Halve the GI probe grid on each axis and reuse SSAO for contacts, with full-resolution integration");
+
         atomic<bool> force_full_rate_reflections{false};
 
         const Renderer_BindingsUav restir_reservoir_uav[] =
@@ -808,6 +811,15 @@ namespace spartan
         if (!tex_rad_0 || !tex_rad_1 || !tex_rad_filtered || !tex_irradiance || !tex_raw || !tex_hist_0 || !tex_hist_1 || !tex_skysphere)
             return;
 
+        // Sequencer playback and captures use the full probe grid. Both the probe
+        // atlas and the screen-space history must restart when their sampling changes.
+        const uint32_t tile_size = cvar_rt_gi_half_res.GetValue() && !force_full_rate_reflections.load(memory_order_relaxed) ? 32u : 16u;
+        if (m_pass_state.rt_gi_history.tile_size != tile_size)
+        {
+            m_pass_state.rt_gi_history.Reset();
+            m_pass_state.rt_gi_history.tile_size = tile_size;
+        }
+
         // ping-pong probe metadata and probe radiance atlas in lockstep with rt_gi_history for lumen-style probe-space temporal filtering
         const bool          write_slot_0      = m_pass_state.rt_gi_history.Write() == 0;
         RHI_Texture*        tex_radiance      = write_slot_0 ? tex_rad_0 : tex_rad_1;
@@ -832,8 +844,8 @@ namespace spartan
 
         const uint32_t active_w        = GetScaledDimension(tex_raw->GetWidth());
         const uint32_t active_h        = GetScaledDimension(tex_raw->GetHeight());
-        const uint32_t grid_w          = max((active_w + 15u) / 16u, 1u);
-        const uint32_t grid_h          = max((active_h + 15u) / 16u, 1u);
+        const uint32_t grid_w          = max((active_w + tile_size - 1u) / tile_size, 1u);
+        const uint32_t grid_h          = max((active_h + tile_size - 1u) / tile_size, 1u);
         const uint32_t uniform_probes  = grid_w * grid_h;
         const uint32_t max_adaptive    = max(uniform_probes / 4u, 64u);
         const uint32_t atlas_probes_x  = max(tex_radiance->GetWidth() / 8u, 1u);
@@ -845,12 +857,13 @@ namespace spartan
 
         RHI_CommandList::BeginMarker("ray_traced_gi");
 
-        // 1a. uniform 16x16 screen probe placement + adaptive grid reset
+        // 1a. uniform screen probe placement + adaptive grid reset
         {
             RenderPass pass("rt_gi_probe_place_uniform", shader_place);
             pass.CommonTextures();
             pass.Bind("rt_gi_probes", buf_probes_curr);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
+            pass.Set(pass_rt_gi::tile_size, tile_size);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
             pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
@@ -858,12 +871,13 @@ namespace spartan
             pass.Dispatch((grid_w + 7u) / 8u, (grid_h + 7u) / 8u, 1u);
         }
 
-        // 1b. adaptive 8x8 subdivision probes on depth/normal discontinuities
+        // 1b. adaptive subdivision probes on depth/normal discontinuities
         {
             RenderPass pass("rt_gi_probe_place_adaptive", shader_place);
             pass.CommonTextures();
             pass.Bind("rt_gi_probes", buf_probes_curr);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
+            pass.Set(pass_rt_gi::tile_size, tile_size);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
             pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
@@ -885,6 +899,7 @@ namespace spartan
             pass.Bind(Renderer_BindingsSrv::tex2, tex_radiance_prev);
             pass.Bind(Renderer_BindingsSrv::tex6, Renderer_RenderTarget::cloud_shadow);
             pass.Bind(Renderer_BindingsUav::tex, tex_radiance);
+            pass.Set(pass_rt_gi::tile_size, tile_size);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
             pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
@@ -911,6 +926,7 @@ namespace spartan
                 pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
                 pass.Bind(Renderer_BindingsSrv::tex, filter_inputs[phase]);
                 pass.Bind(Renderer_BindingsUav::tex, filter_outputs[phase]);
+                pass.Set(pass_rt_gi::tile_size, tile_size);
                 pass.Set(pass_rt_gi::grid_width, grid_w);
                 pass.Set(pass_rt_gi::grid_height, grid_h);
                 pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
@@ -933,6 +949,7 @@ namespace spartan
             pass.Bind(Renderer_BindingsSrv::tex2, tex_sky_sh ? tex_sky_sh : GetStandardTexture(Renderer_StandardTexture::Black));
             pass.Bind(Renderer_BindingsSrv::tex3, tex_rad_filtered);
             pass.Bind(Renderer_BindingsUav::tex, tex_raw);
+            pass.Set(pass_rt_gi::tile_size, tile_size);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
             pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);

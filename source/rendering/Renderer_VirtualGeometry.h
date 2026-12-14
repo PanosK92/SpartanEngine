@@ -112,8 +112,9 @@ namespace spartan::Renderer
                 depth = std::numeric_limits<float>::max();
                 for (const auto& group : groups)
                 {
-                    if (camera->IsInViewFrustum(group.bounds))
-                        depth = std::min(depth, nearest_depth(group.bounds));
+                    const float group_depth = nearest_depth(group.bounds);
+                    if (group_depth < depth && camera->IsInViewFrustum(group.bounds))
+                        depth = group_depth;
                     if (depth == camera->GetNearPlane()) break;
                 }
             }
@@ -140,14 +141,11 @@ namespace spartan::Renderer
             densities[i] = 0.0f;
             if (clusters[i].refinements.empty()) continue;
             const auto world = clusters[i].bounds * base.transform;
-            if (camera->IsInViewFrustum(world))
+            const float density = pixel_scale / nearest_depth(world);
+            if (clusters[i].error * density > 1.0f && camera->IsInViewFrustum(world))
             {
-                const float d = pixel_scale / nearest_depth(world);
-                densities[i] = d;
-                if (clusters[i].error * d > 1.0f)
-                {
-                    any_needs_refinement = true;
-                }
+                densities[i] = density;
+                any_needs_refinement = true;
             }
         }
         if (!any_needs_refinement)

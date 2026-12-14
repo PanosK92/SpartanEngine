@@ -107,14 +107,17 @@ float road_blobs(float2 p, float density, float2 radius, float2 seed)
     float2 n = floor(p);
     float2 f = frac(p);
     n -= floor(n / 289.0f) * 289.0f;
+    // Centers lie in [0.1, 0.9] and the largest radius is 0.32. The
+    // neighbor across the farther edge is at least 0.6 away on that axis.
+    float2 first = float2(f.x < 0.5f ? -1.0f : 0.0f, f.y < 0.5f ? -1.0f : 0.0f);
     float best = 0.0f;
     [unroll]
-    for (int j = -1; j <= 1; j++)
+    for (int j = 0; j <= 1; j++)
     {
         [unroll]
-        for (int i = -1; i <= 1; i++)
+        for (int i = 0; i <= 1; i++)
         {
-            float2 g = float2(i, j);
+            float2 g = first + float2(i, j);
             float2 cell = n + g + seed;
             cell -= floor(cell / 289.0f) * 289.0f;
             if (road_hash(cell + float2(5.3f, 1.7f)) > density)

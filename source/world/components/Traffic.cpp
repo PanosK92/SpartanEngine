@@ -722,10 +722,40 @@ namespace spartan
             const Vector3 separation = obstacle - contact.position;
             const float gap = d - driver.road_progress;
             if (gap > 0.5f && fabsf(separation.y) < 3.0f && planar(separation).LengthSquared() < 3.6f)
-                target_speed = std::min(target_speed, std::max(0.0f, speed + (gap - 7.0f - driver.spline_speed * 1.2f) * 0.6f));
+            {
+                // At walking speed leave bumper clearance, so a stopped queue
+                // can inch out of a junction. Keep normal spacing at road speed.
+                const float spacing = 5.5f + std::min(driver.spline_speed, 1.5f);
+                target_speed = std::min(target_speed, std::max(0.0f, speed + (gap - spacing - driver.spline_speed * 1.2f) * 0.6f));
+            }
         };
+        // At crossing turns the other car's centre enters our lane only after
+        // the two front corners have met. Yield before the junction to the
+        // nearer car, breaking equal-distance ties in stable driver order.
+        const float horizon = 12.0f;
+        const Vector3 approach = path.Sample(driver.road_progress + horizon).position - position;
+        auto cross_xz = [](const Vector3& a, const Vector3& b) { return a.x * b.z - a.z * b.x; };
         for (const Driver& other : m_drivers)
-            if (&other != &driver && other.entity) avoid(other.entity->GetPosition(), other.spline_speed);
+        {
+            if (&other == &driver || !other.entity) continue;
+            const Vector3 obstacle = other.entity->GetPosition();
+            avoid(obstacle, other.spline_speed);
+
+            const Vector3 offset = obstacle - position;
+            if (offset.LengthSquared() > 4.0f * horizon * horizon || other.road_path.points.size() < 2) continue;
+            const Vector3 crossing = other.road_path.Sample(other.road_progress + horizon).position - obstacle;
+            const float determinant = cross_xz(approach, crossing);
+            if (fabsf(determinant) < horizon * horizon * 0.35f) continue;
+            const float u = cross_xz(offset, crossing) / determinant;
+            const float v = cross_xz(offset, approach) / determinant;
+            if (u <= 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) continue;
+            if (fabsf(approach.y * u - crossing.y * v - offset.y) >= 3.0f) continue;
+            const float gap = u * horizon;
+            const float other_gap = v * horizon;
+            if (gap < other_gap - 0.5f || (fabsf(gap - other_gap) <= 0.5f && &driver < &other)) continue;
+            if (other_gap > 5.0f && other.spline_speed < 0.5f) continue;
+            target_speed = std::min(target_speed, sqrtf(6.0f * std::max(gap - 5.0f, 0.0f)));
+        }
         if (has_player) avoid(player_position, std::max(0.0f, Vector3::Dot(player_velocity, current.tangent)));
 
         if (driver.physics_active)
@@ -741,6 +771,31 @@ namespace spartan
             driver.car->SetThrottle(driver.throttle);
             driver.car->SetBrake(driver.brake);
             driver.car->SetHandbrake(0.0f);
+
+            // A chassis wedged on a road seam can report wheel speed without
+            // advancing. Measure progress on the ground and ignore normal queues.
+            if (driver.throttle < 0.3f || planar(position - driver.last_position).LengthSquared() > 0.25f * 0.25f)
+            {
+                driver.stalled_time = 0.0f;
+                driver.last_position = position;
+            }
+            else if ((driver.stalled_time += delta_time) > 3.0f)
+            {
+                // Rejoin the lane using the usual spline handoff for a short
+                // distance. Keep the same path, headway and acceleration limits.
+                const float clearance_sq = 6.0f * 6.0f;
+                const bool clear = (!has_player || (position - player_position).LengthSquared() > clearance_sq) &&
+                    std::none_of(m_drivers.begin(), m_drivers.end(), [&](const Driver& other)
+                    {
+                        return &driver != &other && other.entity && (position - other.entity->GetPosition()).LengthSquared() < clearance_sq;
+                    });
+                if (clear)
+                {
+                    SetPhysicsActive(driver, false);
+                    driver.physics_cooldown = 1.5f;
+                }
+                driver.stalled_time = 0.0f;
+            }
         }
         else
         {
@@ -865,16 +920,14 @@ namespace spartan
 
     bool Traffic::GetPlayerState(Vector3& position, Vector3& velocity) const
     {
-        const vector<Car*> cars = Car::GetAll();
-        for (Car* car : cars)
+        // The chase camera is behind a spectated vehicle. Traffic needs
+        // the vehicle's actual position and velocity to maintain headway.
+        if (Car* car = Car::GetViewed(); car && car->GetRootEntity())
         {
-            if (car && car->IsOccupied() && car->GetRootEntity())
-            {
-                position = car->GetRootEntity()->GetPosition();
-                Physics* physics = car->GetRootEntity()->GetComponent<Physics>();
-                velocity = physics ? planar(physics->GetLinearVelocity()) : Vector3::Zero;
-                return true;
-            }
+            position = car->GetRootEntity()->GetPosition();
+            Physics* physics = car->GetRootEntity()->GetComponent<Physics>();
+            velocity = physics ? planar(physics->GetLinearVelocity()) : Vector3::Zero;
+            return true;
         }
 
         if (Camera* camera=World::GetCamera())

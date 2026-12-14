@@ -364,7 +364,7 @@ namespace spartan
         // has to match GRASS_FILL_MARGIN in grass_populate.hlsl
         const float gpu_scatter_fill_margin = 0.85f;
         // has to match grass_blades_per_thread in grass_placement.hlsl
-        const uint32_t gpu_scatter_blades_per_thread = 4;
+        const uint32_t gpu_scatter_blades_per_thread = 8;
 
         // has to match grass_patch_max_boost in grass_populate.hlsl
         const float gpu_scatter_patch_max_boost = 4.0f;
@@ -3004,12 +3004,18 @@ namespace spartan
             if (state.mesh->GetSubMeshCount() > 1 && state.mesh->GetSubMesh(1).HasGeometry())
             {
                 const GeometryRange& mid = state.mesh->GetSubMesh(1).root;
-                ring_geometry_mid[0] = {
-                    state.mesh->GetGlobalIndexOffset() + mid.index_offset,
-                    mid.index_count,
-                    state.mesh->GetGlobalVertexOffset() + mid.vertex_offset,
-                    mid.vertex_count
-                };
+                // Indirect group sizes use the resident near blade. While its detail page
+                // streams in, the root can be smaller than the mid blade. Switching up
+                // would exceed the mesh shader's vertex or triangle output arrays.
+                if (mid.vertex_count <= ring_geometry[0][3] && mid.index_count <= ring_geometry[0][1])
+                {
+                    ring_geometry_mid[0] = {
+                        state.mesh->GetGlobalIndexOffset() + mid.index_offset,
+                        mid.index_count,
+                        state.mesh->GetGlobalVertexOffset() + mid.vertex_offset,
+                        mid.vertex_count
+                    };
+                }
             }
             RHI_CommandList::UpdateBuffer(buf_mesh_geometry,
                 (renderer_max_gpu_scatter_args + renderer_gpu_scatter_arg_index(slot, 0)) * sizeof(ring_geometry_mid[0]),
@@ -3218,7 +3224,7 @@ namespace spartan
 
             for (uint32_t slot = 0; slot < renderer_max_gpu_scatter_slots; slot++)
             {
-                const PassState::GpuScatterSlot& state = m_pass_state.gpu_scatter[slot];
+                PassState::GpuScatterSlot& state = m_pass_state.gpu_scatter[slot];
                 if (!gpu_scatter_ready(state))
                 {
                     continue;
@@ -3235,6 +3241,9 @@ namespace spartan
                 pass.Set(pass_grass_indirect_args::cluster_pass, 0u);
                 pass.Bind(Renderer_BindingsUav::grass_indirect_args, buf_args);
                 pass.Dispatch(1, 1, 1);
+                // Pipeline creation is asynchronous. Never consume indirect
+                // arguments from a previous frame if this dispatch was skipped.
+                state.args_baked &= pass.Ready();
                 if (cluster_buffer && (state.cluster_counts[0] || state.cluster_counts[1] || state.cluster_counts[2]))
                 {
                     for (uint32_t ring = 0; ring < renderer_max_gpu_scatter_lods; ++ring)
@@ -3245,6 +3254,7 @@ namespace spartan
                     pass.Set(pass_grass_indirect_args::cluster_pass, 1u);
                     pass.Bind(Renderer_BindingsUav::grass_indirect_args, cluster_buffer);
                     pass.Dispatch(1, 1, 1);
+                    state.args_baked &= pass.Ready();
                 }
             }
         }
@@ -3599,7 +3609,7 @@ namespace spartan
         // the bend, root pressure and interaction of every mesh shader blade, one thread per blade and frame, so the mesh
         // shader's few blade threads only unpack it, the args build packed the draw lists into the state buffer by this
         // frame's counts and gave the ones past its capacity no threads, the mesh shader computes those blades itself
-        bool blade_state_ready    = false;
+        std::array<bool, renderer_max_gpu_scatter_args> blade_state_ready{};
         RHI_Shader* blade_prepare = GetShader(Renderer_Shader::grass_blade_prepare_c);
         if (grass_mesh_ready && blade_prepare && blade_prepare->IsCompiled())
         {
@@ -3639,9 +3649,9 @@ namespace spartan
                         prepare.Set(slot_tracks, Vector4(origin.x, origin.y, 1.0f / grass_interaction_size, valid ? 1.0f : 0.0f));
                     }
                     prepare.DispatchIndirect(Renderer_Buffer::GrassPrepareArgs, ring_list * mesh_arg_stride);
+                    blade_state_ready[ring_list] = prepare.Ready();
                 }
             }
-            blade_state_ready = true;
         }
 
         RenderPass pass("g_buffer_grass");
@@ -3725,7 +3735,7 @@ namespace spartan
                 pass.Set(pass_grass_draw::uv_patch, state.params.uv_patch);
                 pass.Set(pass_grass_draw::lod_base, lod_base);
                 pass.Set(pass_grass_draw::lod_distance, max(cvar_grass_lod_distance.GetValue(), 0.0f));
-                pass.Set(pass_grass_draw::blade_state, mesh_path && blade_state_ready);
+                pass.Set(pass_grass_draw::blade_state, mesh_path && blade_state_ready[ring_list]);
                 pass.Set(pass_grass_draw::blend_reach, max(cvar_scatter_blend_distance.GetValue(), 0.0f));
                 for (uint32_t frame = 0; frame < 2; ++frame)
                 {

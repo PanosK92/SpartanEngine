@@ -204,7 +204,7 @@ namespace spartan
         texture.ComputeMemoryUsage();
     }
 
-    bool RHI_TextureStreaming::Tick(uint64_t frame)
+    bool RHI_TextureStreaming::Tick(uint64_t frame, bool latency_sensitive)
     {
         const auto tick_start = chrono::steady_clock::now();
         auto finish = [&tick_start](bool changed)
@@ -306,6 +306,7 @@ namespace spartan
 
         static vector<Candidate*> work;
         work.clear();
+        uint64_t promotion_bytes = 0;
         for (auto& candidate : candidates)
         {
             if (candidate.entry->target_mip != candidate.mip)
@@ -314,7 +315,11 @@ namespace spartan
                 candidate.entry->target_since = frame;
             }
             if (candidate.mip != candidate.resident && !candidate.entry->in_flight && frame >= candidate.entry->retry_frame)
+            {
                 work.push_back(&candidate);
+                if (candidate.mip < candidate.resident)
+                    promotion_bytes += candidate.entry->chain_bytes[candidate.mip] - candidate.entry->chain_bytes[candidate.resident];
+            }
         }
 
         // Evict first under pressure; otherwise prioritise the largest detail deficit.
@@ -328,12 +333,19 @@ namespace spartan
         });
 
         const uint64_t upload_limit = to_bytes(upload_mb.GetValue(), 16.0f);
+        // Even small D3D12 replacements create a committed resource and retire
+        // the previous one. Limit this work separately from the byte budget.
+        const size_t batch_limit = latency_sensitive && RHI_Device::GetApiType() == RHI_Api_Type::D3d12 ? 2u : max_batch_count;
         uint64_t resident_bytes = statistics.resident_bytes;
         uint64_t batch_bytes = 0;
         vector<Job> jobs;
         for (Candidate* candidate : work)
         {
             const bool shrinking = candidate->mip > candidate->resident;
+            // During play keep recently visible mips cached while all pending
+            // promotions still fit. Turning a corner shouldn't re-upload them.
+            if (streaming && latency_sensitive && shrinking && resident_bytes + promotion_bytes <= statistics.budget_bytes)
+                continue;
             if (streaming && shrinking && resident_bytes <= statistics.budget_bytes && frame < candidate->entry->target_since + 30)
                 continue; // hysteresis stops boundary jitter from repeatedly reallocating
             const uint64_t bytes = candidate->entry->chain_bytes[candidate->mip];
@@ -347,7 +359,7 @@ namespace spartan
             candidate->entry->in_flight = true;
             batch_bytes += bytes;
             resident_bytes = after;
-            if (jobs.size() == max_batch_count)
+            if (jobs.size() == batch_limit)
                 break;
         }
         candidates.clear(); // drop the strong references, jobs keep their own

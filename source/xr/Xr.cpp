@@ -91,8 +91,8 @@ namespace spartan
 
         saved_output_w = static_cast<uint32_t>(Renderer::GetResolutionOutput().x);
         saved_output_h = static_cast<uint32_t>(Renderer::GetResolutionOutput().y);
-        saved_render_w = static_cast<uint32_t>(Renderer::GetResolutionRender().x);
-        saved_render_h = static_cast<uint32_t>(Renderer::GetResolutionRender().y);
+        saved_render_w = static_cast<uint32_t>(Renderer::GetResolutionRenderRequested().x);
+        saved_render_h = static_cast<uint32_t>(Renderer::GetResolutionRenderRequested().y);
         saved_viewport_w = Renderer::GetViewport().width;
         saved_viewport_h = Renderer::GetViewport().height;
         desktop_resolution_saved = true;

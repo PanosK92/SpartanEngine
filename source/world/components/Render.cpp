@@ -484,7 +484,7 @@ namespace spartan
             return;
         }
 
-        if (!camera->IsInViewFrustum(bounding_box))
+        if (!bounding_box.IsInfinite() && !camera->GetFrustum().IsVisible(center, extents))
         {
             m_scene->is_visible = false;
             m_scene->distance_squared = center_distance_sq;

@@ -1571,6 +1571,15 @@ namespace spartan
         }
 
         const bool has_look_at = m_look_at_blend > 0.001f;
+        // Use the authored head movement for the shared crowd walk. Adding
+        // procedural resting sway here would force every walker to skin a
+        // private mesh. An explicit glance still blends back into the clip.
+        if (m_mesh && m_mesh->HasCrowdPoses() && m_loop && m_current_clip == "walk" &&
+            !m_talking_enabled && !has_look_at && m_look_at_target_weight <= 0.001f &&
+            (m_emotion_name == "neutral" || m_emotion_intensity <= 0.001f))
+        {
+            desired_yaw = desired_pitch = desired_roll = 0.0f;
+        }
         const bool has_motion  = has_look_at || fabsf(desired_yaw) > 1e-4f || fabsf(desired_pitch) > 1e-4f || fabsf(desired_roll) > 1e-4f ||
             fabsf(m_look_at_head_yaw) > 1e-4f || fabsf(m_look_at_head_pitch) > 1e-4f || fabsf(m_look_at_head_roll) > 1e-4f;
         if (!has_motion)

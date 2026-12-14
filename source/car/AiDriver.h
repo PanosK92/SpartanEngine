@@ -215,7 +215,7 @@ namespace spartan
             bool found    = false;
             float gap     = 0.0f; // bumper to bumper, meters
             float speed   = 0.0f; // along the line, m/s (negative if oncoming)
-            bool is_car   = false;
+            bool can_queue = false; // a car ahead, except one facing us on an open road
             bool drafting = false;
         };
 

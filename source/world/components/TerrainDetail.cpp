@@ -20,6 +20,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../rendering/Material.h"
 #include "../../profiling/Profiler.h"
 #include "../../physics/PhysicsWorld.h"
+#include "../../core/Engine.h"
+#include "../../core/ProgressTracker.h"
 #include "../../core/ThreadPool.h"
 #include "../../rendering/Renderer.h"
 //====================================
@@ -84,6 +86,26 @@ namespace spartan
         uint64_t detail_chunk_key(uint32_t x, uint32_t z)
         {
             return (static_cast<uint64_t>(z) << 32) | x;
+        }
+
+        bool reusable_detail(Entity* child, Mesh* mesh)
+        {
+            if (!child->IsTransient() || child->HasChildren() || !child->GetTags().empty() || !child->CanTickWithParallelRender())
+                return false;
+            Render* render = child->GetComponent<Render>();
+            if (!render || render->GetMesh() != mesh || !render->HasFlag(RenderFlags::PreserveCollisionGeometry) ||
+                render->HasInstancing() || !render->GetDecals().empty())
+                return false;
+            // A chunk at the world boundary needs the normal removal path to recompute the bounds.
+            if (mesh)
+            {
+                const Vector3 low = render->GetBoundingBox().GetMin() - World::GetBoundingBox().GetMin();
+                const Vector3 high = World::GetBoundingBox().GetMax() - render->GetBoundingBox().GetMax();
+                if (low.x <= 0 || low.y <= 0 || low.z <= 0 || high.x <= 0 || high.y <= 0 || high.z <= 0)
+                    return false;
+            }
+            Physics* physics = child->GetComponent<Physics>();
+            return !physics || (physics->StreamsCollision() && physics->GetBodyType() == BodyType::Mesh && !physics->NeedsRunningPreTick());
         }
 
         float smooth_step(float t)
@@ -1285,17 +1307,29 @@ namespace spartan
         const string name  = detail_chunk_name(chunk_x, chunk_z);
         const uint64_t key = detail_chunk_key(chunk_x, chunk_z);
         Entity* child      = m_entity_ptr->GetChildByName(name);
+        const bool streaming = Engine::IsPlayingUnpaused() && !ProgressTracker::IsLoading();
         if (vertices.empty())
         {
             if (child)
             {
-                // Collision streaming runs again before deferred deletion.
+                // Keep the render and its view entry alive across window shifts. Deleting
+                // even one chunk forces the next simulation tick to wait for rendering.
+                const auto mesh = m_detail_meshes.find(key);
+                const bool recycle = streaming && mesh != m_detail_meshes.end() && reusable_detail(child, mesh->second.get());
                 child->SetActive(false);
-                if (Render* render = child->GetComponent<Render>())
+                if (Render* render = child->GetComponent<Render>()) render->ClearMesh();
+                if (recycle)
                 {
-                    render->ClearMesh();
+                    // The next chunk can be visible for several frames before its
+                    // collision cook. Never reactivate the previous shape at its new pose.
+                    if (Physics* physics = child->GetComponent<Physics>()) physics->Remove();
+                    child->SetObjectName("terrain_detail_unused_" + to_string(child->GetObjectId()));
+                    m_detail_entity_pool.push_back(child->GetObjectId());
                 }
-                World::RemoveEntity(child);
+                else
+                {
+                    World::RemoveEntity(child);
+                }
             }
             // Keep the arena slices for incoming chunks instead of leaking them on every window shift.
             if (auto it = m_detail_meshes.find(key); it != m_detail_meshes.end())
@@ -1310,6 +1344,22 @@ namespace spartan
         }
 
         SP_PROFILE_CPU_START("detail_chunk_mesh");
+        bool recycled = false;
+        while (!child && streaming && !m_detail_entity_pool.empty())
+        {
+            const uint64_t id = m_detail_entity_pool.back();
+            m_detail_entity_pool.pop_back();
+            // Detached chunks awaiting deferred deletion no longer appear in the child list.
+            Entity* spare = m_entity_ptr->GetChildByName("terrain_detail_unused_" + to_string(id));
+            if (spare && spare->GetObjectId() == id && !spare->IsActive() && reusable_detail(spare, nullptr))
+            {
+                child = spare;
+                child->SetObjectName(name);
+                child->GetComponent<Render>()->ClearMaterialOverride();
+                child->SetActive(true);
+                recycled = true;
+            }
+        }
         if (!child)
         {
             child = World::CreateTerrainDetail(m_entity_ptr, name);
@@ -1354,6 +1404,7 @@ namespace spartan
             render = child->AddComponent<Render>();
         }
         render->SetMesh(mesh.get());
+        if (recycled) World::GetBoundingBox().Merge(render->GetBoundingBox());
         // simplified collision pulls the chunk borders in and opens cracks between neighbouring chunks
         render->SetFlag(RenderFlags::PreserveCollisionGeometry);
         if (m_material && render->GetMaterial() != m_material.get())
@@ -1397,6 +1448,7 @@ namespace spartan
             m_detail_drop.clear();
             m_detail_meshes.clear();
             m_detail_mesh_pool.clear();
+            m_detail_entity_pool.clear();
             m_detail_topology.clear();
             m_detail_collision_dirty.Clear();
             m_detail_dirty.clear();

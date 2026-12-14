@@ -72,11 +72,13 @@ namespace ImGui::RHI
             ViewportRhiResources() = default;
             ViewportRhiResources(const char* name, RHI_SwapChain* swapchain)
             {
-                // allocate buffers
+                // The main viewport also carries the in-game HUD and road map.
+                // Reserve for both up front instead of growing each in-flight slot on the road.
+                const bool main_viewport = swapchain == RHI_Device::GetSwapChain();
                 for (uint32_t i = 0; i < buffer_count; i++)
                 {
-                    vertex_buffers[i] = make_unique<RHI_Buffer>(RHI_Buffer_Type::Vertex, sizeof(ImDrawVert), 50000, nullptr, true, name);
-                    index_buffers[i]  = make_unique<RHI_Buffer>(RHI_Buffer_Type::Index, sizeof(ImDrawIdx), 100000, nullptr, true, name);
+                    vertex_buffers[i] = make_unique<RHI_Buffer>(RHI_Buffer_Type::Vertex, sizeof(ImDrawVert), main_viewport ? 131072 : 50000, nullptr, true, name);
+                    index_buffers[i]  = make_unique<RHI_Buffer>(RHI_Buffer_Type::Index, sizeof(ImDrawIdx), main_viewport ? 393216 : 100000, nullptr, true, name);
                 }
             }
         };

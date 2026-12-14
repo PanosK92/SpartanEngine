@@ -451,7 +451,8 @@ namespace car
         float slip_angle_deadband;       // legacy XML compatibility, no longer used
         float camber_thrust_coeff;             // lateral force / vertical load per degree, small angles
         float max_slip_angle;
-        float tire_pressure;             // bar, nominal hot pressure
+        float tire_pressure;             // gauge bar at tire_pressure_reference_temp
+        float rear_tire_pressure;        // zero inherits tire_pressure
         float tire_pressure_optimal;     // bar, ideal operating pressure
 
         // tire thermals

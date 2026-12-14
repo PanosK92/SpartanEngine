@@ -309,7 +309,10 @@ namespace spartan
             }
         };
 
-        const uint32_t helpers = workers - 1;
+        // Keep the chunk distribution for per-frame loops, but avoid waking
+        // every worker in the pool for visibility lists, TLAS packing and
+        // vertex skinning while simulation and rendering are already running.
+        const uint32_t helpers = work_total <= 65536u ? min(workers, 8u) - 1 : workers - 1;
         bool queued            = false;
         {
             lock_guard<mutex> lock(task_mutex);

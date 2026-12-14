@@ -26,6 +26,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../file_system/FileSystem.h"
 #include <array>
 #include <deque>
+#include <charconv>
 #include <fstream>
 #include <thread>
 #ifdef _WIN32
@@ -249,6 +250,9 @@ namespace spartan
         string capture_file_path;
         string capture_error;
         string capture_buffer;
+        string capture_writing;
+        future<void> capture_writer;
+        float writer_elapsed_ms = 0.0f;
         ofstream capture_stream;
         const size_t capture_buffer_flush_size =
             1024 * 1024;
@@ -395,7 +399,6 @@ namespace spartan
         struct PendingCapture
         {
             CaptureRow frame;
-            vector<CaptureRow> rows;
             vector<TimeBlock> blocks;
             bool resolved = false;
         };
@@ -415,42 +418,32 @@ namespace spartan
             read_pending_timelines();
         }
 
-        string csv_escape(const string& value)
+        void append_csv_field(string& destination, const string& value)
         {
-            if (
-                value.find_first_of(",\"\r\n") ==
-                string::npos
-            )
+            if (value.empty())
+                return;
+            if (value.find_first_of(",\"\r\n") == string::npos)
             {
-                return value;
+                destination += value;
+                return;
             }
 
-            string escaped = "\"";
-            for (const char character : value)
+            destination += '"';
+            for (char c : value)
             {
-                if (character == '"')
-                {
-                    escaped += "\"\"";
-                }
-                else
-                {
-                    escaped += character;
-                }
+                if (c == '"')
+                    destination += '"';
+                destination += c;
             }
-            escaped += '"';
-            return escaped;
+            destination += '"';
         }
 
-        string format_float(const double value)
+        string format_float(double value)
         {
-            char text[64];
-            snprintf(
-                text,
-                sizeof(text),
-                "%.6f",
-                value
-            );
-            return text;
+            // Fixed notation can require up to 309 integral digits for a double.
+            char text[320];
+            auto result = to_chars(text, text + sizeof(text), value, chars_format::fixed, 6);
+            return string(text, result.ptr);
         }
 
         void append_capture_row(
@@ -471,7 +464,7 @@ namespace spartan
                 {
                     destination += ',';
                 }
-                destination += csv_escape(fields[i]);
+                append_csv_field(destination, fields[i]);
             }
             destination += '\n';
         }
@@ -522,8 +515,38 @@ namespace spartan
             return duration;
         }
 
+        // Only the writer touches the stream until its future has completed.
+        // Keep at most one full batch in flight, preserving order and applying
+        // backpressure if the disk falls behind the second buffer.
+        bool finish_capture_write()
+        {
+            if (!capture_writer.valid())
+                return true;
+
+            bool written = false;
+            try
+            {
+                capture_writer.get();
+                written = capture_stream.good();
+            }
+            catch (const exception&)
+            {
+                // A cancelled pool task leaves the batch available for retry.
+            }
+            capture_write_time_ms = writer_elapsed_ms;
+            if (!written)
+            {
+                capture_buffer.insert(0, capture_writing);
+                capture_error = "failed to write profiler capture";
+            }
+            capture_writing.clear();
+            return written;
+        }
+
         bool write_capture_buffer()
         {
+            if (!finish_capture_write())
+                return false;
             if (
                 capture_buffer.empty() ||
                 !capture_stream.is_open()
@@ -563,15 +586,19 @@ namespace spartan
                 float first_gpu = numeric_limits<float>::max(), last_gpu = numeric_limits<float>::lowest();
                 vector<pair<float, float>> gpu_intervals;
                 const auto serialize_start = chrono::steady_clock::now();
-                capture.rows.reserve(capture.blocks.size());
+                // A capture can contain hundreds of scopes per frame. Reuse one
+                // row and serialize it immediately, instead of allocating a full
+                // table of mostly empty strings before the next simulation tick.
+                static string block_rows;
+                block_rows.clear();
+                CaptureRow row;
+                for (auto column : {CaptureColumn_CaptureFrame, CaptureColumn_EngineFrame, CaptureColumn_Api, CaptureColumn_Mode,
+                    CaptureColumn_GpuTimingEnabled, CaptureColumn_RhiTimestampsDropped})
+                    row[column] = capture.frame[column];
+                row[CaptureColumn_RowType] = "block";
                 for (size_t i = 0; i < capture.blocks.size(); i++)
                 {
                     const TimeBlock& block = capture.blocks[i];
-                    auto& row = capture.rows.emplace_back();
-                    for (auto column : {CaptureColumn_CaptureFrame, CaptureColumn_EngineFrame, CaptureColumn_Api, CaptureColumn_Mode,
-                        CaptureColumn_GpuTimingEnabled, CaptureColumn_RhiTimestampsDropped})
-                        row[column] = capture.frame[column];
-                    row[CaptureColumn_RowType] = "block";
                     row[CaptureColumn_BlockIndex] = to_string(i);
                     row[CaptureColumn_BlockId] = to_string(block.GetId());
                     row[CaptureColumn_ParentId] = to_string(block.GetParentId());
@@ -583,7 +610,14 @@ namespace spartan
                     row[CaptureColumn_StartMs] = format_float(block.GetStartMs());
                     row[CaptureColumn_EndMs] = format_float(block.GetEndMs());
                     row[CaptureColumn_DurationMs] = format_float(block.GetDuration());
-                    if (block.GetType() != TimeBlockType::Gpu) continue;
+                    if (block.GetType() != TimeBlockType::Gpu)
+                    {
+                        row[CaptureColumn_GpuTimingValid].clear();
+                        row[CaptureColumn_GpuCalibrated].clear();
+                        row[CaptureColumn_CalibrationDeviationMs].clear();
+                        append_capture_row(block_rows, row);
+                        continue;
+                    }
                     row[CaptureColumn_GpuTimingValid] = block.IsTimingValid() ? "1" : "0";
                     gpu_valid |= block.IsTimingValid();
                     row[CaptureColumn_GpuCalibrated] = block.IsGpuCalibrated() ? "1" : "0";
@@ -597,6 +631,7 @@ namespace spartan
                     }
                     else ++invalid_gpu;
                     if (block.IsTimingValid()) gpu_intervals.emplace_back(block.GetStartMs(), block.GetEndMs());
+                    append_capture_row(block_rows, row);
                 }
                 sort(gpu_intervals.begin(), gpu_intervals.end());
                 float gpu_end_ms = numeric_limits<float>::lowest();
@@ -614,7 +649,7 @@ namespace spartan
                 capture.frame[CaptureColumn_ProfilerSerializeMs] = format_float(
                     chrono::duration<float, milli>(chrono::steady_clock::now() - serialize_start).count());
                 append_capture_row(capture_buffer, capture.frame);
-                for (const auto& row : capture.rows) append_capture_row(capture_buffer, row);
+                capture_buffer += block_rows;
                 pending_captures.pop_front();
             }
         }
@@ -714,6 +749,14 @@ namespace spartan
                 format_float(present_ms);
             fields[CaptureColumn_ProfilerReadbackMs] =
                 format_float(profiler_readback_ms);
+            // Report a completed disk write on the first frame that can see
+            // its result without blocking, even for a short recording.
+            if (capture_writer.valid() && capture_writer.wait_for(chrono::seconds(0)) == future_status::ready &&
+                !finish_capture_write())
+            {
+                capture_requested = false;
+                capture_stop_pending = true;
+            }
             fields[
                 CaptureColumn_ProfilerWriteMsPrevious
             ] =
@@ -896,27 +939,26 @@ namespace spartan
             pending_captures.push_back(move(capture));
             capture_frame_count++;
 
-            if (
-                capture_buffer.size() >=
-                capture_buffer_flush_size
-            )
+            if (!capture_stop_pending && capture_buffer.size() >= capture_buffer_flush_size)
             {
-                const auto write_start =
-                    chrono::steady_clock::now();
-                const bool write_succeeded =
-                    write_capture_buffer();
-                capture_write_time_ms =
-                    static_cast<float>(
-                        chrono::duration<double, milli>(
-                            chrono::steady_clock::now() -
-                            write_start
-                        ).count()
-                    );
-                if (!write_succeeded)
+                // Let the next batch grow through short disk stalls without blocking a frame.
+                // Above the limit, wait for the writer instead of dropping capture rows.
+                if (capture_writer.valid() && capture_buffer.size() < 32 * capture_buffer_flush_size &&
+                    capture_writer.wait_for(chrono::seconds(0)) != future_status::ready)
+                    return;
+                if (!finish_capture_write())
                 {
                     capture_requested = false;
                     capture_stop_pending = true;
+                    return;
                 }
+                capture_buffer.swap(capture_writing);
+                capture_writer = ThreadPool::AddTask([]()
+                {
+                    const auto start = chrono::steady_clock::now();
+                    capture_stream.write(capture_writing.data(), static_cast<streamsize>(capture_writing.size()));
+                    writer_elapsed_ms = chrono::duration<float, milli>(chrono::steady_clock::now() - start).count();
+                });
             }
         }
 
@@ -1297,7 +1339,7 @@ namespace spartan
         }
         read_pending_captures();
         pending_timelines.clear();
-        if (capture_stream.is_open())
+        if (capture_writer.valid() || capture_stream.is_open())
         {
             close_capture();
         }
@@ -1306,7 +1348,7 @@ namespace spartan
     bool Profiler::StartRecording()
     {
         if (
-            capture_stream.is_open() ||
+            capture_writer.valid() || capture_stream.is_open() ||
             capture_stop_pending
         )
         {
@@ -1320,6 +1362,7 @@ namespace spartan
             capture_buffer_flush_size *
             2
         );
+        capture_writing.reserve(capture_buffer_flush_size * 2);
         capture_frame_count = 0;
         capture_start_time_ms = Timer::GetTimeMs();
         capture_write_time_ms = 0.0f;
@@ -1390,7 +1433,7 @@ namespace spartan
 
     void Profiler::StopRecording()
     {
-        if (!capture_stream.is_open())
+        if (!capture_writer.valid() && !capture_stream.is_open())
         {
             return;
         }

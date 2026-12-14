@@ -794,6 +794,7 @@ namespace spartan
         std::unordered_map<uint32_t, float> m_detail_drop;
         std::unordered_map<uint64_t, std::shared_ptr<Mesh>> m_detail_meshes;
         std::vector<std::shared_ptr<Mesh>> m_detail_mesh_pool;
+        std::vector<uint64_t> m_detail_entity_pool;
         std::unordered_map<uint64_t, std::vector<uint32_t>> m_detail_topology;
         std::vector<std::array<int32_t, 4>> m_detail_dirty;
         bool m_detail_dirty_cook = false;

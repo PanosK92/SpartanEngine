@@ -116,10 +116,15 @@ namespace car
             width * t * (1 - t) * ((1 - t) * tangent(i) - t * tangent(i + 1));
     }
 
-    inline float hot_tire_pressure(const car_preset& s, float core, float damage, float ambient_pressure_bar = 1.01325f)
+    inline float reference_tire_pressure(const car_preset& s, int wheel)
+    {
+        return wheel >= rear_left && s.rear_tire_pressure > 0 ? s.rear_tire_pressure : s.tire_pressure;
+    }
+
+    inline float hot_tire_pressure(const car_preset& s, int wheel, float core, float damage, float ambient_pressure_bar = 1.01325f)
     {
         // Gauge bar -> absolute bar -> Kelvin gas law -> gauge bar.
-        float pressure = (s.tire_pressure + 1.01325f) * (core + 273.15f) / (s.tire_pressure_reference_temp + 273.15f) - ambient_pressure_bar;
+        float pressure = (reference_tire_pressure(s, wheel) + 1.01325f) * (core + 273.15f) / (s.tire_pressure_reference_temp + 273.15f) - ambient_pressure_bar;
         return PxMax(pressure * (1.0f - PxClamp(damage, 0.0f, 1.0f) * 0.9f), 0.05f);
     }
     // Equivalent loss time d/k from Besselink et al. (2024), Table 1.
@@ -176,6 +181,31 @@ namespace car
     {
         const float offset = PxClamp(fabsf(road_speed_mps) * 3.6f - 60.0f, -30.0f, 30.0f);
         return 1.0f - 0.0013f * offset;
+    }
+
+    // Radial tire rolling resistance, speed in km/h (see the road-load
+    // tests). Keep the preset as the low-speed intercept. Do not extrapolate
+    // the empirical speed terms beyond the coastdown reference range.
+    inline float rolling_coefficient(float base, float rolling_speed_mps, float pressure_ratio)
+    {
+        if (!(base > 0.0f)) return 0.0f;
+        const float speed = physx::PxMin(fabsf(rolling_speed_mps) * 3.6f, 115.0f);
+        const float coefficient = base + speed * (5e-7f + 2e-7f * speed);
+        return coefficient * physx::PxMax(1.0f + (1.0f - pressure_ratio) * 0.3f, 0.0f);
+    }
+
+    // TRL PPR496, Figs. 6-7, dry hot rolled asphalt. At lock, sliding
+    // speed is road speed. The lock/peak ratio fell from 0.818 to 0.675
+    // between 32 and 100 km/h. Give equal weight to de Hoogh (2005),
+    // pp. 37-38, where the trailer measured nearly constant locked grip.
+    inline float longitudinal_slide_factor(float slip_speed_mps, surface_type surface, float water_depth)
+    {
+        if (surface != surface_asphalt || fabsf(slip_speed_mps) <= 32.0f / 3.6f)
+            return 1.0f;
+        const float speed_kmh = PxMin(fabsf(slip_speed_mps) * 3.6f, 100.0f);
+        const float dry = 1.0f - 0.0013f * (speed_kmh - 32.0f);
+        // Fade with the lubricated fraction used by water_grip below.
+        return water_depth > 0 ? 1.0f + (dry - 1.0f) * expf(-water_depth / 0.00025f) : dry;
     }
 
     // wet grip over dry grip at the same load, dry contact is exactly unchanged

@@ -143,8 +143,42 @@ namespace spartan
         // costs a queue submit and a wait. one skinned character per frame is fine, a crowd is not,
         // so writes are staged per range and the frame flush merges adjacent ones into a handful of copies
         // keyed by first element, rewriting the same range within a frame replaces the staged copy
+        // Keep allocation reuse separate from this frame's work. Map iterators stay
+        // valid across insertions and all writes and flushes hold buffer_mutex.
         template<typename T>
-        using StagedWrites = map<uint32_t, vector<T>>;
+        struct StagedWrites
+        {
+            using Ranges = map<uint32_t, vector<T>>;
+            Ranges ranges;
+            vector<typename Ranges::iterator> active;
+            size_t retained = 0;
+
+            vector<T>& operator[](uint32_t offset)
+            {
+                auto it = ranges.try_emplace(offset).first;
+                if (it->second.empty())
+                {
+                    active.push_back(it);
+                    retained -= it->second.capacity() * sizeof(T);
+                }
+                return it->second;
+            }
+
+            bool empty() const { return active.empty(); }
+            uint64_t capacity_bytes() const
+            {
+                uint64_t bytes = retained + active.capacity() * sizeof(typename Ranges::iterator);
+                for (auto it : active) bytes += it->second.capacity() * sizeof(T);
+                return bytes;
+            }
+
+            void clear()
+            {
+                active.clear();
+                ranges.clear();
+                retained = 0;
+            }
+        };
         StagedWrites<RHI_Vertex_PosTexNorTan> vertex_writes;
         StagedWrites<Instance> instance_writes;
         StagedWrites<uint32_t> index_writes;
@@ -236,8 +270,10 @@ namespace spartan
                 if (merged && !merged->empty())
                     upload(buffer, merged->data(), static_cast<uint64_t>(merged_offset) * sizeof(T), merged->size() * sizeof(T));
             };
-            for (auto& [offset, data] : staged)
+            sort(staged.active.begin(), staged.active.end(), [](const auto& a, const auto& b) { return a->first < b->first; });
+            for (auto it : staged.active)
             {
+                auto& [offset, data] = *it;
                 if (data.empty() || offset + data.size() > committed) continue;
                 if (merged && offset == merged_offset + merged->size())
                 {
@@ -251,22 +287,21 @@ namespace spartan
             submit();
             // Loading can stage an entire island. Bound reusable scratch memory
             // instead of retaining those one-off uploads for the rest of the session.
-            size_t retained = 0;
             constexpr size_t budget = 64ull * 1024 * 1024;
-            for (auto it = staged.begin(); it != staged.end();)
+            for (auto it : staged.active)
             {
                 const size_t bytes = it->second.capacity() * sizeof(T);
-                if (bytes > 16ull * 1024 * 1024 || retained + bytes > budget)
+                if (bytes > 16ull * 1024 * 1024 || staged.retained + bytes > budget)
                 {
-                    it = staged.erase(it);
+                    staged.ranges.erase(it);
                 }
                 else
                 {
-                    retained += bytes;
+                    staged.retained += bytes;
                     it->second.clear();
-                    ++it;
                 }
             }
+            staged.active.clear();
         }
 
         template<typename T>
@@ -611,9 +646,13 @@ namespace spartan
         vector<uint32_t> pending_read_slots;
         size_t pending_page_reads = 0;
         uint32_t resident_page_count = 0;
+        uint32_t allocated_page_count = 0;
         atomic<uint32_t> resident_requests_this_frame{0};
         bool page_pool_reserved = false;
+        bool building_blas = false;
         string capacity_resources;
+        vector<uint32_t> capacity_hint;
+        future<void> capacity_write;
         GeometryBuffer::PageStatistics page_statistics;
 
         uint64_t cached_frame = 0;
@@ -659,6 +698,55 @@ namespace spartan
                 return static_cast<uint32_t>(budget / 2);
             }
             return 0u;
+        }
+
+        // The arena also grows after load, notably when the detailed BLAS meshes arrive.
+        // Preserve the remaining pool in each replacement. Evictions reuse their slices.
+        void reserve_remaining_pages()
+        {
+            const uint32_t slots = page_pool_reserve_slots(effective_page_budget());
+            if (slots <= allocated_page_count) return;
+            const uint32_t remaining = slots - allocated_page_count;
+            const uint32_t corners = remaining * GeometryPage::max_corners;
+            vertex_reserve         = max(vertex_reserve,         vertices.size() + corners);
+            index_reserve          = max(index_reserve,          indices.size() + corners);
+            meshlet_bounds_reserve = max(meshlet_bounds_reserve, meshlet_bounds.size() + remaining * GeometryPage::max_triangles);
+            meshlet_vertex_reserve = max(meshlet_vertex_reserve, meshlet_vertices.size() + corners);
+            meshlet_micro_reserve  = max(meshlet_micro_reserve,  meshlet_micro_indices.size() + corners);
+        }
+
+        vector<uint32_t> static_geometry_counts()
+        {
+            // The next run adds its own pool budget. Only persist actual non-pool geometry.
+            const uint32_t corners = allocated_page_count * GeometryPage::max_corners;
+            return {vertices.size() - corners, indices.size() - corners,
+                meshlet_bounds.size() - allocated_page_count * GeometryPage::max_triangles,
+                meshlet_vertices.size() - corners, meshlet_micro_indices.size() - corners, instances.size()};
+        }
+
+        void save_capacity(const string& resources, const vector<uint32_t>& counts)
+        {
+            constexpr uint64_t key = 1;
+            generated_cache::Save(generated_cache::Path(resources, "geometry_capacity", key), key, counts);
+        }
+
+        // Keep late geometry learned on a previous run until this run finishes.
+        // Interrupted sessions still benefit from any higher counts we observed.
+        void record_capacity_growth()
+        {
+            if (capacity_resources.empty() ||
+                (capacity_write.valid() && capacity_write.wait_for(chrono::seconds(0)) != future_status::ready))
+                return;
+
+            auto counts = static_geometry_counts();
+            for (size_t i = 0; i < capacity_hint.size(); ++i)
+                counts[i] = max(counts[i], capacity_hint[i]);
+            if (counts == capacity_hint) return;
+            capacity_hint = counts;
+            capacity_write = ThreadPool::AddTask([resources = capacity_resources, counts = move(counts)]()
+            {
+                save_capacity(resources, counts);
+            });
         }
 
         size_t find_page_slot(const GeometryPageSource* source)
@@ -803,6 +891,17 @@ namespace spartan
         cached_budget = budget;
         cached_resident_vertices = resident_vertices.load(memory_order_acquire);
         cached_resident_indices  = resident_indices.load(memory_order_acquire);
+        // A build burst can consume pool space without overflowing the arena. Restore
+        // the floor as soon as it finishes, before driving starts requesting new pages.
+        const bool building = Renderer::GetBlasStatus().active;
+        if (building_blas && !building && page_pool_reserved)
+        {
+            lock_guard<mutex> lock(buffer_mutex);
+            reserve_remaining_pages();
+            dirty = true;
+        }
+        building_blas = building;
+
         page_statistics.requested = resident_requests_this_frame + static_cast<uint32_t>(page_requests.size());
         resident_requests_this_frame = 0;
         auto& wanted = page_requests;
@@ -857,23 +956,11 @@ namespace spartan
                 address.index_count = static_cast<uint32_t>(data->indices.size());
                 if (!slot.allocated)
                 {
-                    // Reserve full page-pool headroom once before the first page grows the global buffer,
-                    // preventing repeated multi-hundred-MB GPU buffer reallocations during motion/driving.
                     if (!page_pool_reserved)
                     {
+                        lock_guard<mutex> lock(buffer_mutex);
                         page_pool_reserved = true;
-                        const uint32_t reserve_slots = page_pool_reserve_slots(budget);
-                        if (reserve_slots > 0)
-                        {
-                            lock_guard<mutex> lock(buffer_mutex);
-                            const uint32_t pool_corners = reserve_slots * GeometryPage::max_corners;
-                            const uint32_t pool_meshlets = reserve_slots * GeometryPage::max_triangles;
-                            vertex_reserve         = max(vertex_reserve,         vertices.size() + pool_corners);
-                            index_reserve          = max(index_reserve,          indices.size() + pool_corners);
-                            meshlet_bounds_reserve = max(meshlet_bounds_reserve, meshlet_bounds.size() + pool_meshlets);
-                            meshlet_vertex_reserve = max(meshlet_vertex_reserve, meshlet_vertices.size() + pool_corners);
-                            meshlet_micro_reserve  = max(meshlet_micro_reserve,  meshlet_micro_indices.size() + pool_corners);
-                        }
+                        reserve_remaining_pages();
                     }
                     data->vertices.resize(GeometryPage::max_corners);
                     data->indices.resize(GeometryPage::max_corners);
@@ -886,6 +973,7 @@ namespace spartan
                     address.remaps = AppendMeshletVertices(data->remaps.data(), GeometryPage::max_corners);
                     address.micro = AppendMeshletMicroIndices(data->micro.data(), GeometryPage::max_corners);
                     slot.allocated = true;
+                    ++allocated_page_count;
                 }
                 else
                 {
@@ -920,6 +1008,7 @@ namespace spartan
         }
         if (!wanted.empty() && pending_page_reads < geometry_reads_in_flight)
         {
+            page_slots.reserve(budget);
             const size_t max_new_reads = geometry_reads_in_flight - pending_page_reads;
             if (wanted.size() > max_new_reads)
             {
@@ -1133,6 +1222,9 @@ namespace spartan
 
         if (needs_full_rebuild)
         {
+            if (page_pool_reserved)
+                reserve_remaining_pages();
+
             // allocate with headroom so late-arriving meshes don't trigger another rebuild
             // Keep growth slack bounded across the six streams; 64 MiB per stream adds up on 8 GiB cards.
             auto add_headroom = [](uint64_t count, uint64_t stride, uint64_t max_slack_bytes) -> uint32_t
@@ -1269,6 +1361,8 @@ namespace spartan
                 instance_capacity = new_instance_capacity;
             }
 
+            record_capacity_growth();
+
             SP_LOG_INFO("Global geometry buffer built: %u vertices (%.2f MB), %u indices (%.2f MB), %u meshlets (%.2f MB), %u meshlet verts, %u micro indices, %u instances, capacity: %u/%u/%u/%u/%u/%u",
                 vertex_count,
                 (vertex_count * sizeof(RHI_Vertex_PosTexNorTan)) / (1024.0f * 1024.0f),
@@ -1323,12 +1417,8 @@ namespace spartan
             meshlet_vertices.tail.capacity() * sizeof(uint32_t) +
             meshlet_micro_indices.tail.capacity() +
             instances.tail.capacity() * sizeof(Instance) ;
-        for (const auto& [offset, data] : vertex_writes) bytes += data.capacity() * sizeof(RHI_Vertex_PosTexNorTan);
-        for (const auto& [offset, data] : instance_writes) bytes += data.capacity() * sizeof(Instance);
-        for (const auto& [offset, data] : index_writes) bytes += data.capacity() * sizeof(uint32_t);
-        for (const auto& [offset, data] : meshlet_bounds_writes) bytes += data.capacity() * sizeof(Sb_MeshletBounds);
-        for (const auto& [offset, data] : meshlet_vertex_writes) bytes += data.capacity() * sizeof(uint32_t);
-        for (const auto& [offset, data] : meshlet_micro_writes) bytes += data.capacity();
+        bytes += vertex_writes.capacity_bytes() + instance_writes.capacity_bytes() + index_writes.capacity_bytes() +
+            meshlet_bounds_writes.capacity_bytes() + meshlet_vertex_writes.capacity_bytes() + meshlet_micro_writes.capacity_bytes();
         for (const auto& [offset, history] : vertex_history) bytes += history.pose.capacity() * sizeof(RHI_Vertex_PosTexNorTan);
         return bytes;
     }
@@ -1388,36 +1478,34 @@ namespace spartan
         // A corrupt/stale hint must not request an unbounded allocation. the floors
         // size the first gpu allocation only; appends still initialize and validate all data.
         if (bytes > 16ull * 1024 * 1024 * 1024) return;
-        page_pool_reserved = reserve_slots > 0;
         Reserve(v_cap, i_cap, mb_cap, mv_cap, mm_cap, counts[5]);
+        lock_guard<mutex> lock(buffer_mutex);
+        page_pool_reserved = reserve_slots > 0;
+        capacity_hint = move(counts);
     }
 
     void GeometryBuffer::SaveWorldLoadCapacity(const string& resources)
     {
+        lock_guard<mutex> lock(buffer_mutex);
         capacity_resources = resources;
-        vector<uint32_t> counts;
-        {
-            lock_guard<mutex> lock(buffer_mutex);
-            counts = {vertices.size(), indices.size(), meshlet_bounds.size(), meshlet_vertices.size(), meshlet_micro_indices.size(), instances.size()};
-        }
-        // The next load adds its own pool budget. Count allocated slices, including
-        // evicted slots, so repeated runs never compound the pool reservation.
-        const uint32_t slots = static_cast<uint32_t>(count_if(page_slots.begin(), page_slots.end(),
-            [](const GeometryPageSlot& slot) { return slot.allocated; }));
-        for (uint32_t i : {0u, 1u, 3u, 4u})
-            counts[i] -= slots * GeometryPage::max_corners;
-        counts[2] -= slots * GeometryPage::max_triangles;
-        constexpr uint64_t key = 1;
-        generated_cache::Save(generated_cache::Path(resources, "geometry_capacity", key), key, counts);
+        if (page_pool_reserved)
+            reserve_remaining_pages();
+        record_capacity_growth();
     }
 
     void GeometryBuffer::Shutdown()
     {
         // Include geometry created during gameplay, after world preparation.
+        if (capacity_write.valid())
+            capacity_write.wait();
+        capacity_write = {};
         if (!capacity_resources.empty() && !oom_logged)
         {
-            SaveWorldLoadCapacity(capacity_resources);
+            const auto counts = static_geometry_counts();
+            if (counts != capacity_hint)
+                save_capacity(capacity_resources, counts);
         }
+        capacity_hint.clear();
         capacity_resources.clear();
         page_requests.clear();
         page_statistics = {};
@@ -1429,8 +1517,10 @@ namespace spartan
         pending_read_slots.clear();
         pending_page_reads = 0;
         resident_page_count = 0;
+        allocated_page_count = 0;
         resident_requests_this_frame = 0;
         page_pool_reserved = false;
+        building_blas = false;
         vertex_buffer              = nullptr;
         index_buffer               = nullptr;
         meshlet_bounds_buffer      = nullptr;

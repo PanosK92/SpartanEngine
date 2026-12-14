@@ -31,6 +31,7 @@ namespace spartan
 
         // component
         void Initialize() override;
+        void Start() override;
         void Tick() override;
         void Remove() override;
         void Save(pugi::xml_node& node) override;
