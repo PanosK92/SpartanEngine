@@ -4,25 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spartan Engine (WebGPU)</title>
+<link id="favicon" rel="icon" type="image/png" href="data:image/png;base64,SPARTAN_LOGO_PNG">
 <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #101014; overflow: hidden; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #ddd; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #030811; overflow: hidden; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #ddd; }
     #canvas { display: block; width: 100vw; height: 100vh; outline: none; }
-    #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #101014; transition: opacity 0.8s ease; }
+    #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(8px, 3vmin, 20px); background: #030811; transition: opacity 0.8s ease; }
     #loading.done { opacity: 0; pointer-events: none; }
-    #loading_title { font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: #eee; }
+    #loading_logo { width: min(22vmin, 128px); height: auto; }
+    #loading_title { font-size: clamp(18px, 4.5vmin, 26px); font-weight: 700; letter-spacing: 0.23em; padding-left: 0.23em; text-align: center; text-transform: uppercase; color: #f1f6ff; }
+    #loading_title span { display: block; margin-top: 0.5em; font-size: 0.55em; font-weight: 500; letter-spacing: 0.5em; color: #c3d3e5; }
     #loading_track { width: min(420px, 70vw); height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
-    #loading_bar { width: 0%; height: 100%; background: #e8e8ec; transition: width 0.3s ease; }
+    #loading_bar { width: 0%; height: 100%; background: #48bcff; transition: width 0.3s ease; }
     #loading_step { min-height: 1.2em; font-size: 12px; color: #9a9aa4; text-align: center; max-width: 80vw; }
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
 <div id="loading">
-    <div id="loading_title">Spartan Engine</div>
+    <img id="loading_logo" alt="" width="128" height="128">
+    <div id="loading_title">Spartan <span>Engine</span></div>
     <div id="loading_track"><div id="loading_bar"></div></div>
     <div id="loading_step">Loading</div>
 </div>
 <script>
+    document.getElementById("loading_logo").src = document.getElementById("favicon").href;
     const loading_element = document.getElementById("loading");
     const bar_element     = document.getElementById("loading_bar");
     const step_element    = document.getElementById("loading_step");

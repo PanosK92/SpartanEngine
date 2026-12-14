@@ -23,6 +23,7 @@
 *.gif binary
 *.ico binary
 *.bmp binary
+*.mp4 binary
 *.wav binary
 *.exe binary
 *.dll binary

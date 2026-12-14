@@ -93,4 +93,6 @@ Every edit is a `Command` with `OnApply` and `OnRevert` pushed onto the [`Comman
 2. Writes `game.xml` with the name, version, start world, window mode and Steam settings.
 3. Copies everything to the output folder and optionally zips it.
 
+Build Game always takes the Helios icon, banners and intro from the installed engine, even when a project has an older copy of `data/`. The game executable plays the skippable intro on Windows and falls back to the static banner when video playback is unavailable. The same process displays loading progress until the first world is ready. A project can supply `data/textures/loading.bmp` as the 16:9 background for this loading step after the intro.
+
 The packaged executable sees `game.xml`, disables the editor and the MCP bridge, and plays the start world immediately. Options are kept in `settings/game_build.xml`.

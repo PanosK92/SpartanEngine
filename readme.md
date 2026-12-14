@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/PanosK92/SpartanEngine/master/data/textures/banner.bmp" alt="Spartan Engine" width="100%"/>
+  <img src="data/textures/banner.bmp" alt="Spartan Engine" width="100%"/>
 </p>
 
 <h3 align="center">AAA-scale worlds, full source access.</h3>
@@ -72,9 +72,9 @@ The [example worlds](worlds/README.md) include a driving playground, path-traced
 > [!IMPORTANT]
 > **Built for veterans.** Spartan is one engineer's engine, so there is no support queue and no one-to-one help. There is [documentation](docs/README.md), a [Lua scripting guide](docs/scripting.md) and a codebase written to be read. If you are a high-agency engineer who can take it from there, you can ship with it.
 
-## Racing on Zakynthos
+## I’m building a game with Spartan
 
-I’m building an **open-world racing game** with Spartan, set on the Greek island of **Zakynthos**. If you’ve used Spartan before, you might remember the island as one of the editor’s default worlds. It’s grown into a **separate, private project** that I’m developing on my own. The game and its assets are no longer included in the engine download.
+It’s an **open-world racing game** set on the Greek island of **Zakynthos**. If you’ve used Spartan before, you might remember the island as one of the editor’s default worlds. It’s grown into a **separate, private project** that I’m developing on my own. The game and its assets are no longer included in the engine download.
 
 <table>
   <tr>
@@ -89,7 +89,7 @@ Both screenshots come straight from the game running in Spartan. Follow my work 
 
 <table>
   <tr>
-    <td colspan="2"><a href="https://panoskarabelas.com/engine/live/"><img src=".github/images/showcase_metahuman_close.jpg" width="100%" alt="Skin close-up: Christensen-Burley subsurface scattering, dual-lobe skin specular, 4K micro-pores, 3D stubble, Marschner hair and refractive eyes. Click to run it live in your browser."/></a></td>
+    <td colspan="2"><a href="https://panoskarabelas.com/engine/live/"><img src=".github/images/showcase_metahuman_close.jpg" width="100%" alt="Front-facing portrait of a dark-haired man with short stubble, one side of his face lit and the other in shadow. Run the real-time character demo in your browser."/></a></td>
   </tr>
   <tr>
     <td colspan="2" align="center"><sub><b>SKIN</b> &nbsp;·&nbsp; Christensen-Burley subsurface scattering, dual-lobe skin specular, 4K micro-pores, 3D stubble, Marschner hair and refractive eyes</sub><br/><b><a href="https://panoskarabelas.com/engine/live/">▶ Click to run it live in your browser</a></b> <sub>(WebGPU, recent Chrome or Edge)</sub></td>

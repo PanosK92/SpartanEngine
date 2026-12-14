@@ -665,6 +665,7 @@ namespace spartan
     {
         decoded_sources.clear();
 
+        const vector<string> logo_dirs = { FileSystem::GetExecutableDirectory() + "/data/" };
         const vector<string> data_dirs =
         {
             string(ResourceCache::GetDataDirectory()) + "/",
@@ -686,7 +687,7 @@ namespace spartan
                 icon.type = table[i].first;
 
                 string file_path;
-                for (const string& data_dir : data_dirs)
+                for (const string& data_dir : icon.type == IconType::Logo ? logo_dirs : data_dirs)
                 {
                     const string candidate = data_dir + table[i].second;
                     if (FileSystem::Exists(candidate))

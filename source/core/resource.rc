@@ -5,4 +5,4 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-IDI_APP_ICON ICON "../../data/logo.ico"
+1 ICON "../../data/logo.ico"

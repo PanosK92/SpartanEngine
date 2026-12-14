@@ -11,6 +11,7 @@
 # needs emsdk (EMSDK or ~/emsdk), cmake, ninja and git
 
 import argparse
+import base64
 import http.server
 import os
 import re
@@ -477,7 +478,7 @@ def stage_data(world, shader_cache, game):
     source = ROOT / "binaries" / "data"
     if data.is_dir():
         shutil.rmtree(data)
-    ignore = shutil.ignore_patterns("*.pdb", "*.dll", "*.exe")
+    ignore = shutil.ignore_patterns("*.pdb", "*.dll", "*.exe", "intro.mp4")
     shutil.copytree(source, data, ignore=ignore)
     # the shaders resolve their cache next to the executable, which is / in the browser
     cache = BUILD_DIR / "cache"
@@ -532,6 +533,9 @@ def stage_data(world, shader_cache, game):
     # wasm can't load from file://, the package carries its own server
     write_if_changed(OUT_DIR / "serve.py", (ROOT / "tools" / "web" / "serve.py").read_text(encoding="utf-8"))
     shell = (ROOT / "tools" / "web" / "shell.html").read_text(encoding="utf-8")
+    # The loading screen appears before the browser has downloaded spartan.data.
+    logo = base64.b64encode((source / "spartan_engine_shield.png").read_bytes()).decode("ascii")
+    shell = shell.replace("SPARTAN_LOGO_PNG", logo)
     # a game loads its start world itself, passing --world as well would load it twice
     write_if_changed(BUILD_DIR / "shell.html", shell.replace("SPARTAN_DEFAULT_WORLD", "worlds/" + Path(world).name if world and not game else ""))
     staged = sorted((str(f.relative_to(BUILD_DIR)), f.stat().st_size) for folder in (data, cache, worlds, project, root) for f in folder.rglob("*") if f.is_file())

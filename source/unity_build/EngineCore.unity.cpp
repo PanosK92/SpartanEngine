@@ -6,8 +6,9 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "pch.h"
+// The Windows media headers require ::byte before other sources import std::byte.
+#include "../core/Window.cpp"
 #include "../core/Definitions.cpp"
 #include "../core/Engine.cpp"
 #include "../core/Settings.cpp"
 #include "../core/ThreadPool.cpp"
-#include "../core/Window.cpp"

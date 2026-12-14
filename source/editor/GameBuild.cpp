@@ -15,6 +15,8 @@ SP_WARNINGS_OFF
 #include <SDL3/SDL_misc.h>
 SP_WARNINGS_ON
 #include <filesystem>
+#include <algorithm>
+#include <string_view>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -37,6 +39,13 @@ namespace game_build
     namespace
     {
         const char* options_file_name = "settings/game_build.xml";
+
+        // These ship with the engine. An external project's staged data can predate the installed player.
+        constexpr string_view branding_files[] =
+        {
+            "data/logo.ico", "data/intro.mp4", "data/spartan_engine_shield.png",
+            "data/textures/banner.bmp", "data/textures/banner_full.png"
+        };
 
         // text formats that name other assets, binary formats (meshes, textures, audio) never do
         const char* scannable_extensions[] = { ".world", ".xml", ".lua", ".car", ".json", ".prefab", ".particle", ".txt" };
@@ -653,6 +662,16 @@ namespace game_build
                 }
             }
             process_scan_queue(plan);
+
+            for (const string_view file : branding_files)
+            {
+                const fs::path source = plan.engine_directory / file;
+                if (!fs::is_regular_file(source, ec))
+                {
+                    throw BuildFailed{ "Missing engine startup asset: " + source.generic_string() };
+                }
+                plan.files[string(file)] = source;
+            }
         }
 
         void apply_rewrites(string& content, const vector<pair<string, string>>& rewrites)
@@ -720,7 +739,8 @@ namespace game_build
                         copied = true;
                     }
                 }
-                else if (!is_up_to_date(source, target))
+                // A stale banner can have the same dimensions and a newer timestamp.
+                else if (find(begin(branding_files), end(branding_files), destination) != end(branding_files) || !is_up_to_date(source, target))
                 {
                     if (!fs::copy_file(source, target, fs::copy_options::overwrite_existing, ec))
                     {
