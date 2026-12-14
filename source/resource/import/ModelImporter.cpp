@@ -758,7 +758,7 @@ namespace spartan
                     }
 
                     const MaterialTextureType slot = slot_from_assimp(assimp_type, texture_path.data, typed_slots);
-                    if (material->HasTextureOfType(slot))
+                    if (material->GetTexture(slot) != nullptr)
                     {
                         continue;
                     }
