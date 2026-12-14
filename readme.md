@@ -72,11 +72,21 @@ The [example worlds](worlds/README.md) include a driving playground, path-traced
 > [!IMPORTANT]
 > **Built for veterans.** Spartan is one engineer's engine, so there is no support queue and no one-to-one help. There is [documentation](docs/README.md), a [Lua scripting guide](docs/scripting.md) and a codebase written to be read. If you are a high-agency engineer who can take it from there, you can ship with it.
 
-### Where did the island go?
+## Racing on Zakynthos
 
-I’m building an open-world driving game set on the Greek island of Zakynthos. It’s a private project I’m developing solo with Spartan. The island used to be one of the editor’s default worlds. The game, its scripts and its assets are no longer bundled with the engine.
+I’m building an **open-world racing game** with Spartan, set on the Greek island of **Zakynthos**. If you’ve used Spartan before, you might remember the island as one of the editor’s default worlds. It’s grown into a **separate, private project** that I’m developing on my own. The game and its assets are no longer included in the engine download.
 
-For screenshots and development updates, [follow me on X](https://x.com/panoskarabelas) or [join the Spartan Discord](https://discord.gg/TG5r2BS).
+<p align="center">
+  <a href=".github/images/showcase_island_drive.jpg"><img src=".github/images/showcase_island_drive.jpg" width="100%" alt="In-game chase camera behind a red Ferrari on a sunlit road through the olive groves of Zakynthos"/></a>
+</p>
+
+I want the drive to the starting line to be as much fun as the race itself. You can pull out of your garage, stop at the tuning shop, then take the long way through the hills. The island spans roughly 30 km, with more than 200 roads connecting the towns, the airport and the coast.
+
+<p align="center">
+  <a href=".github/images/showcase_island_forest.jpg"><img src=".github/images/showcase_island_forest.jpg" width="100%" alt="Aerial view from the game of a winding road through forested hills above the Ionian Sea at sunset"/></a>
+</p>
+
+Both screenshots come straight from the game running in Spartan. Follow my work on [GitHub](https://github.com/PanosK92) or [X](https://x.com/panoskarabelas), or [join the Spartan Discord](https://discord.gg/TG5r2BS) to talk about the game and the engine.
 
 ## Showcase
 
