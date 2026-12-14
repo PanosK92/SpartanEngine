@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "spherical_harmonics.hlsl"
 #include "fog_volume.hlsl"
 #include "common_rain.hlsl"
+#include "common_car_dirt.hlsl"
 #ifdef RAY_TRACING_ENABLED
 #include "common_ray_surface.hlsl"
 #endif
@@ -403,6 +404,18 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         normal                        = rain_normal * face_sign;
     }
 
+    // An exterior soap layer scatters light rather than refracting the cabin behind it.
+    // Reuse the same moving edge and coverage texture as the surrounding body panels.
+    float wash_foam = 0.0f;
+    [branch]
+    if (rain_vehicle && car_dirt_active() && buffer_frame.rain_car_micro.w > 0.0f)
+    {
+        float3 exterior = normal * face_sign;
+        wash_foam = car_dirt_apply(position_world, exterior_normal, max(length(dpdx_world), length(dpdy_world)),
+            albedo.rgb, exterior, roughness, metalness, occlusion, emission, true);
+        normal = exterior * face_sign;
+    }
+
     // geometric specular antialiasing on curved, textured, or rain-beaded glass
     {
         const float SPECULAR_AA_SIGMA2 = 0.25f;
@@ -427,8 +440,9 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         normal = normalize(normal - view_dir * (dot(normal, view_dir) - 0.001f));
     }
 
-    const float alpha         = saturate(albedo.a);
-    const bool  alpha_blended = material.alpha_blend > 0.0f;
+    const bool  soaped        = wash_foam > 0.005f;
+    const float alpha         = soaped ? wash_foam : saturate(albedo.a);
+    const bool  alpha_blended = material.alpha_blend > 0.0f || soaped;
     const bool  is_glass      = !alpha_blended;
 
     float ior_material  = max(material.ior, 1.0001f);

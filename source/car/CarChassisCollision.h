@@ -23,7 +23,8 @@ namespace car::chassis_collision
     using namespace physx;
     using triangle = std::array<PxVec3, 3>;
     constexpr size_t max_hulls = 6;
-    constexpr PxU16 max_vertices = 24;
+    constexpr PxU16 max_vertices = 48;
+    constexpr PxU32 max_planes = 48; // SurfaceBody packs this many planes per hull for vegetation
 
     struct mesh_release
     {
@@ -31,7 +32,7 @@ namespace car::chassis_collision
     };
     using mesh_ptr = std::unique_ptr<PxConvexMesh, mesh_release>;
 
-    inline mesh_ptr cook(const std::vector<PxVec3>& points, const PxCookingParams& params, PxInsertionCallback& insertion)
+    inline mesh_ptr cook(const std::vector<PxVec3>& points, const PxCookingParams& params, PxInsertionCallback& insertion, PxU16 limit = max_vertices)
     {
         if (points.size() < 4) return {};
         PxCookingParams precise_params = params;
@@ -43,7 +44,7 @@ namespace car::chassis_collision
             desc.points.stride = sizeof(PxVec3);
             desc.points.data = input.data();
             desc.flags = PxConvexFlag::eCOMPUTE_CONVEX | PxConvexFlag::eSHIFT_VERTICES;
-            desc.vertexLimit = max_vertices;
+            desc.vertexLimit = limit;
             PxConvexMeshCookingResult::Enum status;
             mesh_ptr result(PxCreateConvexMesh(precise_params, desc, insertion, &status));
             if (status != PxConvexMeshCookingResult::eSUCCESS) return mesh_ptr{};
@@ -51,7 +52,7 @@ namespace car::chassis_collision
         };
 
         // Cached hulls already meet the budget: preserve their planes exactly.
-        if (points.size() <= max_vertices)
+        if (points.size() <= limit)
         {
             auto result = cook_points(points);
             if (result) return result;
@@ -99,15 +100,7 @@ namespace car::chassis_collision
             }
             if (covered) return result;
         }
-        // Numerical/pathological input must not leave an uncovered part of the
-        // chassis. A conservative box is also eligible for subsequent splitting.
-        PxVec3 lo(PX_MAX_F32), hi(-PX_MAX_F32);
-        for (const PxVec3& p : points) { lo = lo.minimum(p); hi = hi.maximum(p); }
-        if ((hi - lo).minElement() < 0.0001f) return {};
-        input.clear();
-        for (int i = 0; i < 8; ++i)
-            input.emplace_back(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z);
-        return cook_points(input);
+        return {};
     }
 
     inline float volume(const PxConvexMesh& mesh)
@@ -163,83 +156,208 @@ namespace car::chassis_collision
         }
     }
 
-    struct piece
-    {
-        std::vector<triangle> triangles;
-        mesh_ptr mesh;
-        std::array<std::vector<triangle>, 2> split_triangles;
-        std::array<mesh_ptr, 2> split_meshes;
-        float saving = 0;
-        bool evaluated = false;
-    };
+    // Evaluate cuts along the car's length. A convex piece bridges any dip in
+    // its profile, for example between a wing and the roof, or beside a mirror.
+    // Measure that gap before cooking, in the top, side and diagonal views.
+    constexpr int slice_count = 128;
+    using profile = std::array<float, 8>;
+    using profiles = std::array<profile, slice_count>;
 
-    inline void find_split(piece& parent, const PxCookingParams& params, PxInsertionCallback& insertion)
+    inline profiles measure_profiles(const std::vector<triangle>& surface, float start, float step)
     {
-        parent.evaluated = true;
-        PxVec3 lo(PX_MAX_F32), hi(-PX_MAX_F32);
-        for (const triangle& t : parent.triangles)
-            for (const PxVec3& p : t) { lo = lo.minimum(p); hi = hi.maximum(p); }
-        const float parent_volume = volume(*parent.mesh);
-        for (int axis = 0; axis < 3; ++axis)
+        profiles sections;
+        for (auto& s : sections) s.fill(-PX_MAX_F32);
+        auto index = [&](float z) { return std::clamp(int((z - start) / step), 0, slice_count - 1); };
+        auto sample = [&](int i, const PxVec3& p)
         {
-            // Avoid paper-thin slivers that cost another broadphase shape.
-            if (hi[axis] - lo[axis] < 0.3f) continue;
-            for (float fraction : {0.25f, 0.5f, 0.75f})
+            const float diagonal = (p.x + p.y) * 0.70710678f;
+            const float opposite = (p.x - p.y) * 0.70710678f;
+            const profile distances = {p.y, -p.y, p.x, -p.x, diagonal, -diagonal, opposite, -opposite};
+            for (size_t d = 0; d < distances.size(); ++d)
+                sections[i][d] = PxMax(sections[i][d], distances[d]);
+        };
+
+        for (const auto& t : surface)
+        {
+            PxVec3 a = t.back();
+            for (const auto& b : t)
             {
-                const float plane = lo[axis] + (hi[axis] - lo[axis]) * fraction;
-                std::array<std::vector<triangle>, 2> children;
-                for (const triangle& t : parent.triangles)
+                const int first = index(a.z), last = index(b.z);
+                sample(last, b);
+                // Include both rims of a slice even when a single panel spans it.
+                for (int i = std::min(first, last) + 1; i <= std::max(first, last); ++i)
                 {
-                    clip(t, axis, plane, true, children[0]);
-                    clip(t, axis, plane, false, children[1]);
+                    const float fraction = (start + step * i - a.z) / (b.z - a.z);
+                    const PxVec3 p = a + (b - a) * PxClamp(fraction, 0.0f, 1.0f);
+                    sample(i - 1, p);
+                    sample(i, p);
                 }
-                std::array<mesh_ptr, 2> meshes;
-                for (size_t side = 0; side < 2; ++side)
-                    meshes[side] = cook(points_of(children[side]), params, insertion);
-                if (!meshes[0] || !meshes[1]) continue; // retain parent if either side fails
-                const float saving = parent_volume - volume(*meshes[0]) - volume(*meshes[1]);
-                if (saving > parent.saving)
+                a = b;
+            }
+        }
+        return sections;
+    }
+
+    // Cost of covering [start, end) with one convex. Grow the upper convex
+    // chain of each projected profile. Replacing two edges by a chord adds
+    // exactly the area of the triangle over the valley that would get filled.
+    inline std::vector<int> choose_cuts(const profiles& sections)
+    {
+        // Give the hood/roof line priority over the clearance-clamped underside.
+        constexpr profile weights = {3.0f, 0.25f, 1, 1, 1, 1, 1, 1};
+        std::vector<std::array<float, slice_count + 1>> cost(slice_count);
+        for (int start = 0; start < slice_count; ++start)
+        {
+            for (size_t d = 0; d < weights.size(); ++d)
+            {
+                int chain[slice_count];
+                int count = 0;
+                float excess = 0, area = 0;
+                auto trapezoid = [&](int i, int j) { return 0.5f * (j - i) * (sections[i][d] + sections[j][d]); };
+                for (int end = start; end < slice_count; ++end)
                 {
-                    parent.saving = saving;
-                    parent.split_triangles = std::move(children);
-                    parent.split_meshes = std::move(meshes);
+                    if (sections[end][d] != -PX_MAX_F32)
+                    {
+                        if (count) area += trapezoid(chain[count - 1], end);
+                        while (count >= 2)
+                        {
+                            const int a = chain[count - 2], b = chain[count - 1];
+                            const float gap = (sections[end][d] - sections[b][d]) * (b - a)
+                                            - (sections[b][d] - sections[a][d]) * (end - b);
+                            if (gap < 0) break;
+                            excess += 0.5f * gap;
+                            --count;
+                        }
+                        chain[count++] = end;
+                    }
+                    // Strong convex curves also benefit from more vertices. A
+                    // straight panel has zero cost regardless of its length.
+                    const float curvature = count > 1 ? area + excess - trapezoid(chain[0], chain[count - 1]) : 0;
+                    cost[start][end + 1] += weights[d] * (excess + 0.035f * curvature) / weights.size();
                 }
             }
         }
+
+        // Minimize total error across all pieces together. This can put two
+        // cuts around a short protrusion even if neither cut helps on its own.
+        constexpr int min_span = 4;
+        constexpr float shape_cost = 0.05f; // metres summed over samples, about 0.4 mm mean error
+        float error[max_hulls + 1][slice_count + 1];
+        int previous[max_hulls + 1][slice_count + 1]{};
+        for (auto& row : error) std::fill_n(row, slice_count + 1, PX_MAX_F32);
+        error[0][0] = 0;
+        size_t best = 1;
+        for (size_t k = 1; k <= max_hulls; ++k)
+        {
+            for (int end = min_span; end <= slice_count; ++end)
+            {
+                for (int start = 0; start <= end - min_span; ++start)
+                {
+                    const float value = error[k - 1][start] + cost[start][end] + shape_cost;
+                    if (value < error[k][end])
+                    {
+                        error[k][end] = value;
+                        previous[k][end] = start;
+                    }
+                }
+            }
+            if (error[k][slice_count] < error[best][slice_count]) best = k;
+        }
+        std::vector<int> cuts;
+        int end = slice_count;
+        for (size_t k = best; k > 1; --k)
+        {
+            end = previous[k][end];
+            cuts.push_back(end);
+        }
+        return cuts;
+    }
+
+    inline mesh_ptr fit_piece(const std::vector<triangle>& triangles, const PxCookingParams& params, PxInsertionCallback& insertion)
+    {
+        const auto points = points_of(triangles);
+        if (points.size() < 4) return {};
+        // Keep the cheaper hull when the additional vertices buy less than
+        // one percent of its volume. Check the same vertex-only recook used by
+        // traffic and the disk cache, including the grass renderer's face limit.
+        auto fit = [&](PxU16 limit) -> mesh_ptr
+        {
+            auto mesh = cook(points, params, insertion, limit);
+            if (!mesh || mesh->getNbPolygons() > max_planes) return {};
+            const auto* vertices = mesh->getVertices();
+            auto cached = cook({vertices, vertices + mesh->getNbVertices()}, params, insertion);
+            if (!cached || cached->getNbPolygons() > max_planes || cached->getNbVertices() != mesh->getNbVertices()) return {};
+            return mesh;
+        };
+        auto light = fit(32);
+        auto detailed = fit(max_vertices);
+        if (light && (!detailed || volume(*light) * 0.99f <= volume(*detailed))) return light;
+        if (detailed) return detailed;
+        if (auto fallback = fit(24)) return fallback;
+
+        // Numerical/pathological input must not leave an uncovered part of the
+        // chassis. Fall back to the bounds of this section only.
+        PxVec3 lo(PX_MAX_F32), hi(-PX_MAX_F32);
+        for (const PxVec3& p : points) { lo = lo.minimum(p); hi = hi.maximum(p); }
+        if ((hi - lo).minElement() < 0.0001f) return {};
+        std::vector<PxVec3> input;
+        for (int i = 0; i < 8; ++i)
+            input.emplace_back(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z);
+        return cook(input, params, insertion);
     }
 
     inline std::vector<mesh_ptr> build(const std::vector<triangle>& surface, const PxCookingParams& params, PxInsertionCallback& insertion)
     {
-        piece root;
-        root.triangles.reserve(surface.size());
-        for (const triangle& t : surface)
-            if (t[0].isFinite() && t[1].isFinite() && t[2].isFinite()) root.triangles.push_back(t);
-        root.mesh = cook(points_of(root.triangles), params, insertion);
-        if (!root.mesh) return {};
-        // Spend the next shape only on a meaningful reduction in excess volume.
-        const float minimum_saving = volume(*root.mesh) * 0.01f;
-        std::vector<piece> pieces;
-        pieces.push_back(std::move(root));
-        while (pieces.size() < max_hulls)
+        std::vector<triangle> remaining;
+        remaining.reserve(surface.size());
+        float lo = PX_MAX_F32, hi = -PX_MAX_F32;
+        for (const auto& t : surface)
         {
-            size_t best = pieces.size();
-            float saving = minimum_saving;
-            for (size_t i = 0; i < pieces.size(); ++i)
-            {
-                if (!pieces[i].evaluated) find_split(pieces[i], params, insertion);
-                if (pieces[i].saving > saving) { saving = pieces[i].saving; best = i; }
-            }
-            if (best == pieces.size()) break;
-            piece left, right;
-            left.triangles = std::move(pieces[best].split_triangles[0]);
-            right.triangles = std::move(pieces[best].split_triangles[1]);
-            left.mesh = std::move(pieces[best].split_meshes[0]);
-            right.mesh = std::move(pieces[best].split_meshes[1]);
-            pieces[best] = std::move(left);
-            pieces.push_back(std::move(right));
+            if (!t[0].isFinite() || !t[1].isFinite() || !t[2].isFinite()) continue;
+            for (const auto& p : t) { lo = PxMin(lo, p.z); hi = PxMax(hi, p.z); }
+            remaining.push_back(t);
         }
+        if (remaining.empty() || hi - lo < 0.0001f) return {};
+        const float step = (hi - lo) / slice_count;
+        const auto cuts = choose_cuts(measure_profiles(remaining, lo, step));
+        std::vector<std::vector<triangle>> pieces;
+        for (int cut : cuts)
+        {
+            const float plane = lo + step * cut;
+            std::vector<triangle> left, right;
+            for (const auto& t : remaining)
+            {
+                if (t[0].z >= plane && t[1].z >= plane && t[2].z >= plane) right.push_back(t);
+                else if (t[0].z <= plane && t[1].z <= plane && t[2].z <= plane) left.push_back(t);
+                else
+                {
+                    clip(t, 2, plane, true, left);
+                    clip(t, 2, plane, false, right);
+                }
+            }
+            pieces.push_back(std::move(right));
+            remaining = std::move(left);
+        }
+        pieces.push_back(std::move(remaining));
+
+        // Merge a flat or otherwise uncookable section into a neighbour. If
+        // the last piece fails, retry the preceding piece with both surfaces.
         std::vector<mesh_ptr> result;
-        for (piece& p : pieces) result.push_back(std::move(p.mesh));
+        while (result.size() < pieces.size())
+        {
+            const size_t i = result.size();
+            if (auto mesh = fit_piece(pieces[i], params, insertion))
+            {
+                result.push_back(std::move(mesh));
+                continue;
+            }
+            if (pieces.size() == 1) return {};
+            if (i + 1 == pieces.size()) result.pop_back();
+            const size_t merge = result.size();
+            auto& next = pieces[merge + 1];
+            next.insert(next.end(), pieces[merge].begin(), pieces[merge].end());
+            pieces.erase(pieces.begin() + merge);
+        }
         return result;
     }
 
@@ -268,7 +386,7 @@ namespace car::chassis_collision
                         hash = (hash ^ bits) * 1099511628211ull;
                     }
             spartan::generated_cache::Hash key;
-            key.Add(uint32_t(1)); key.Add(uint32_t(PX_PHYSICS_VERSION)); key.Add(hash);
+            key.Add(uint32_t(2)); key.Add(uint32_t(PX_PHYSICS_VERSION)); key.Add(hash);
             key.Add(max_hulls); key.Add(max_vertices); key.Add(params.scale.length); key.Add(params.scale.speed);
             key.Add(params.gaussMapLimit); key.Add(params.convexMeshCookingType);
             hash = key.value;
@@ -286,7 +404,7 @@ namespace car::chassis_collision
                     bool valid = true;
                     for (uint32_t count : counts)
                     {
-                        if (count < 4 || count > 255 || count > points.size() - cursor) { valid = false; break; }
+                        if (count < 4 || count > max_vertices || count > points.size() - cursor) { valid = false; break; }
                         auto& hull = e.hulls.emplace_back();
                         for (size_t i = cursor; i < cursor + count; ++i)
                         {

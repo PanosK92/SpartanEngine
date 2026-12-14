@@ -3486,7 +3486,9 @@ namespace spartan
                 static_cast<float>((m_frame_resource_index % renderer_draw_data_buffer_count) * SurfaceWater::drops_max),
                 car_water ? 1.0f : 0.0f
             );
-            Renderer::view().frame.rain_car_micro = Vector4(Renderer::GetSurfaceWater().micro_life, Renderer::GetSurfaceWater().residue_mass, 0.0f, 0.0f);
+            // Pack the temporary wash film into the spare channels of the car's water and dirt.
+            const Vector4& wash = Renderer::GetSurfaceWater().wash_film;
+            Renderer::view().frame.rain_car_micro = Vector4(Renderer::GetSurfaceWater().micro_life, Renderer::GetSurfaceWater().residue_mass, wash.z, wash.w);
             for (uint32_t face = 0; face < 6; face++)
             {
                 Renderer::view().frame.rain_car_faces[face] = Renderer::GetSurfaceWater().faces[face];
@@ -3498,7 +3500,7 @@ namespace spartan
                 RHI_Texture* texture = GetRenderTarget(target);
                 car_dirt             = car_dirt && texture && texture->GetWidth() == Renderer::GetSurfaceWater().width && texture->GetHeight() == Renderer::GetSurfaceWater().height;
             }
-            Renderer::view().frame.car_dirt = Vector4(Renderer::GetSurfaceWater().dirt_clock, car_dirt ? 1.0f : 0.0f, 0.0f, 0.0f);
+            Renderer::view().frame.car_dirt = Vector4(Renderer::GetSurfaceWater().dirt_clock, car_dirt ? 1.0f : 0.0f, wash.x, wash.y);
 
             const LensWater& lens   = Renderer::GetLensWater();
             const bool lens_visible = cvar_lens_rain.GetValue() > 0.0f && !secondary_render_root_active && !IsStereoView();

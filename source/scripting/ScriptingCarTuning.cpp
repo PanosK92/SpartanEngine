@@ -12,9 +12,11 @@ Commercial use requires written permission and negotiated payment terms.
 #include "visual/VisualApiReflection.h"
 #include "../car/Car.h"
 #include "../car/CarDirt.h"
+#include "../car/CarWeather.h"
 #include "../car/CarPhysics.h"
 #include "../car/CarPresets.h"
 #include "../car/CarSimulation.h"
+#include <physx/PxPhysicsAPI.h>
 #include "../world/Entity.h"
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
@@ -49,6 +51,138 @@ namespace spartan::scripting
             Entity* root = car ? car->GetRootEntity() : nullptr;
             Physics* physics = root ? root->GetComponent<Physics>() : nullptr;
             return physics ? CarPhysics::Get(*physics).GetVehicleSimulation() : nullptr;
+        }
+
+        // Snapshot just the chassis, without wheels, scenery or other vehicles. Keep the
+        // ride pitch and roll, but remove world translation and heading for the wash bay.
+        using chassis_face = std::vector<physx::PxVec3>;
+        std::vector<chassis_face> chassis_faces(sol::optional<Entity*> entity)
+        {
+            using namespace physx;
+            std::lock_guard lock(PhysicsWorld::GetMutex());
+            auto* simulation = resolve_simulation(entity);
+            auto* body = simulation ? simulation->get_body() : nullptr;
+            if (!body || !body->getNbShapes())
+                return {};
+
+            const PxQuat rotation = body->getGlobalPose().q;
+            const PxVec3 forward = rotation.rotate(PxVec3(0, 0, 1));
+            const PxTransform frame(PxQuat(-atan2f(forward.x, forward.z), PxVec3(0, 1, 0)) * rotation);
+            std::vector<PxShape*> shapes(body->getNbShapes());
+            body->getShapes(shapes.data(), static_cast<PxU32>(shapes.size()));
+            std::vector<chassis_face> faces;
+            for (const PxShape* shape : shapes)
+            {
+                const PxTransform pose = frame * shape->getLocalPose();
+                const PxGeometry& geometry = shape->getGeometry();
+                if (geometry.getType() == PxGeometryType::eCONVEXMESH)
+                {
+                    const auto& hull = static_cast<const PxConvexMeshGeometry&>(geometry);
+                    const PxVec3* vertices = hull.convexMesh->getVertices();
+                    const PxU8* indices = hull.convexMesh->getIndexBuffer();
+                    for (PxU32 i = 0; i < hull.convexMesh->getNbPolygons(); ++i)
+                    {
+                        PxHullPolygon polygon;
+                        if (!hull.convexMesh->getPolygonData(i, polygon))
+                            continue;
+
+                        auto& face = faces.emplace_back();
+                        face.reserve(polygon.mNbVerts);
+                        for (PxU32 j = 0; j < polygon.mNbVerts; ++j)
+                        {
+                            const PxVec3& vertex = vertices[indices[polygon.mIndexBase + j]];
+                            face.push_back(pose.transform(hull.scale.transform(vertex)));
+                        }
+                    }
+                }
+                else if (geometry.getType() == PxGeometryType::eBOX)
+                {
+                    // Preset chassis used until a model-specific hull is available.
+                    const PxVec3 h = static_cast<const PxBoxGeometry&>(geometry).halfExtents;
+                    const int quads[6][4] = { {0,1,3,2}, {4,5,7,6}, {0,1,5,4}, {2,3,7,6}, {0,2,6,4}, {1,3,7,5} };
+                    for (const auto& quad : quads)
+                    {
+                        auto& face = faces.emplace_back();
+                        for (int i : quad)
+                            face.push_back(pose.transform(PxVec3(i & 1 ? h.x : -h.x, i & 2 ? h.y : -h.y, i & 4 ? h.z : -h.z)));
+                    }
+                }
+            }
+            return faces;
+        }
+
+        // A transverse cut through each convex face is a segment. Its endpoints give
+        // exact extrema, including roof ridges and shoulders that sparse rays can miss.
+        sol::table body_profile(sol::state_view lua, sol::optional<Entity*> entity)
+        {
+            using namespace physx;
+            const auto faces = chassis_faces(entity);
+            PxBounds3 bounds = PxBounds3::empty();
+            for (const auto& face : faces)
+                for (const PxVec3& p : face)
+                    bounds.include(p);
+            if (bounds.isEmpty())
+                return lua.create_table();
+
+            const float length = bounds.getDimensions().z;
+            const int slices = static_cast<int>(PxClamp(ceilf(length / 0.05f), 1.0f, 256.0f));
+            sol::table result = lua.create_table(slices, 0);
+            std::vector<std::pair<PxVec3, PxVec3>> segments;
+            int index = 1;
+            for (int i = 0; i < slices; ++i)
+            {
+                const float z = bounds.minimum.z + (i + 0.5f) * length / slices;
+                PxBounds3 section = PxBounds3::empty();
+                segments.clear();
+                for (const auto& face : faces)
+                {
+                    PxVec3 first;
+                    bool found = false;
+                    PxVec3 a = face.back();
+                    for (const PxVec3& b : face)
+                    {
+                        if ((a.z < z) != (b.z < z))
+                        {
+                            const PxVec3 point = a + (b - a) * ((z - a.z) / (b.z - a.z));
+                            section.include(point);
+                            if (found)
+                            {
+                                segments.emplace_back(first, point);
+                                break;
+                            }
+                            first = point;
+                            found = true;
+                        }
+                        a = b;
+                    }
+                }
+                if (section.isEmpty())
+                    continue;
+
+                const float height = section.getDimensions().y;
+                const int rows = static_cast<int>(PxClamp(ceilf(height / 0.1f), 1.0f, 64.0f));
+                sol::table sides = lua.create_table(rows, 0);
+                int row = 1;
+                for (int j = 0; j < rows; ++j)
+                {
+                    const float y = section.minimum.y + (j + 0.5f) * height / rows;
+                    float left = PX_MAX_F32, right = -PX_MAX_F32;
+                    for (const auto& [a, b] : segments)
+                    {
+                        if ((a.y < y) != (b.y < y))
+                        {
+                            const float x = a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y));
+                            left = PxMin(left, x);
+                            right = PxMax(right, x);
+                        }
+                    }
+                    if (left < right)
+                        sides[row++] = lua.create_table_with("y", y, "left", left, "right", right);
+                }
+                result[index++] = lua.create_table_with("z", z, "left", section.minimum.x, "right", section.maximum.x,
+                    "top", section.maximum.y, "sides", sides);
+            }
+            return result;
         }
 
         // Only the script thread touches this future. A manual save or a
@@ -170,6 +304,19 @@ namespace spartan::scripting
         {
             Car* car = resolve_car(entity);
             return car ? car->GetBodyEntity() : nullptr;
+        };
+
+        // Tail to nose, in metres relative to the car root (+X right, +Y up, +Z forward).
+        tuning["GetBodyProfile"] = [](sol::this_state s, sol::optional<Entity*> entity)
+        {
+            return body_profile(sol::state_view(s), entity);
+        };
+
+        // A held car cannot receive the normal door/lid key during a service.
+        tuning["CloseOpenings"] = [](sol::optional<Entity*> entity)
+        {
+            if (Car* car = resolve_car(entity))
+                car->SetOpeningTarget("all", 0.0f);
         };
 
         // where the car wants a part of its driver: seat, wheel, hand_left, hand_right, foot_left, foot_right, ... declared in the
@@ -383,6 +530,7 @@ namespace spartan::scripting
         {
             return CarDirt::IsActive() ? CarDirt::GetCoverage() : 0.0f;
         };
+        tuning["SetWashFilm"] = &SetCarWashFilm;
         tuning["Wash"] = []()
         {
             if (!CarDirt::IsActive())

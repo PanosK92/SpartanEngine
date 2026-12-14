@@ -34,6 +34,8 @@ namespace spartan
         Vector3 drop_velocity_last = Vector3::Zero; // world, m/s
         Vector3 drop_acceleration  = Vector3::Zero; // world, m/s^2
         constexpr float acceleration_smoothing = 0.03f;
+        uint64_t wash_owner = 0;
+        Vector4 wash_film;
 
         TConsoleVar<float> cvar_headwind("car.dirt_airspeed", 0.0f, "m/s of headwind on the car, to watch the air scour the dirt and push the rain over the paint without driving");
 
@@ -371,6 +373,22 @@ namespace spartan
         CarDirt::Tick(delta_time, conditions);
     }
 
+    // Submitted afresh by the wash animation each frame. Never write soap or
+    // water into the car's accumulated dirt, damage or rain droplets.
+    void SetCarWashFilm(float foam, float wet, float edge, int mode)
+    {
+        wash_owner = 0;
+        if (mode < 1 || mode > 5 || !std::isfinite(foam) || !std::isfinite(wet) || !std::isfinite(edge))
+            return;
+
+        Car* car = Car::GetPlayerCar();
+        if (Entity* root = car ? car->GetRootEntity() : nullptr)
+        {
+            wash_owner = root->GetObjectId();
+            wash_film = Vector4(clamp(foam, 0.0f, 1.0f), clamp(wet, 0.0f, 1.0f), edge, static_cast<float>(mode));
+        }
+    }
+
     void ResetCarRain()
     {
         drop_wetness = 0.0f;
@@ -382,6 +400,7 @@ namespace spartan
 
     void ClearCarWeather()
     {
+        wash_owner = 0;
         replay.clear();
         replay_lens = false;
         drop_vehicle = nullptr;
@@ -402,7 +421,10 @@ namespace spartan
             water.entity_id = drop_vehicle->GetObjectId();
             water.origin = drop_vehicle->GetPosition();
             water.wetness = drop_wetness;
+            if (wash_owner && wash_owner == water.entity_id)
+                water.wash_film = wash_film;
         }
+        wash_owner = 0;
         for (uint32_t i = 0; i < 3; ++i)
             water.axes[i] = drop_rotation * (i == 0 ? Vector3::Right : (i == 1 ? Vector3::Up : Vector3::Forward));
     }

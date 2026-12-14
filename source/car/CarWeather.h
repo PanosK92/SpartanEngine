@@ -14,6 +14,7 @@ namespace spartan
     void SubmitReplayCarWeather(Car* car, const math::Vector3& velocity, float delta_time);
     void ResetReplayLens();
     void TickCarWeather(float delta_time);
+    void SetCarWashFilm(float foam, float wet, float edge, int mode);
     void ResetCarRain();
     void ClearCarWeather();
     void FillCarWeather(SurfaceWater& water);

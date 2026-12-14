@@ -67,6 +67,7 @@ namespace spartan
         float dirt_clock = 0;
         std::span<const uint32_t> dirt_color, dirt_state, dirt_wear;
         std::span<const SurfaceDirtTexel> dirt_texels;
+        math::Vector4 wash_film; // this frame only, foam, water, car-local Z of the gantry, wash stage
     };
 
     // what the glass of the camera lens feels this step (CarLens.h), the drops on it live on the gpu (lens_drops.hlsl)

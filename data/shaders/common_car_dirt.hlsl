@@ -92,32 +92,11 @@ float car_wear_strands(float2 q, float2 dir, float strands, out float slope)
     return groove * scale;
 }
 
-// returns how much of the pixel the dirt and the damage strip of its coat, false-y (0) when the pixel is not paint the atlas knows
-float car_dirt_apply(float3 position, float3 geometric_normal, float footprint, inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float occlusion, inout float3 emission)
+float car_dirt_layers(float2 atlas, float2 q, float3 n, uint axis, float3x3 r, float footprint, float rinsed,
+    inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float occlusion, inout float3 emission)
 {
-    // the same mapping as rain_car(), car local, the face the normal looks along
-    float3x3 r = float3x3(buffer_frame.rain_vehicle_axis[0].xyz, buffer_frame.rain_vehicle_axis[1].xyz, buffer_frame.rain_vehicle_axis[2].xyz);
-    float3 p   = mul(r, position - buffer_frame.rain_car_origin.xyz);
-    float3 n   = mul(r, geometric_normal);
-    float3 a   = abs(n);
-    uint axis  = a.x > a.y ? (a.x > a.z ? 0u : 2u) : (a.y > a.z ? 1u : 2u);
-    float nd   = axis == 0u ? n.x : (axis == 1u ? n.y : n.z);
-    float pd   = axis == 0u ? p.x : (axis == 1u ? p.y : p.z);
-    uint face  = axis * 2u + (nd < 0.0f ? 1u : 0u);
-
-    float s     = buffer_frame.rain_car_box.w;
-    float4 rect = buffer_frame.rain_car_faces[face];
-    float2 q    = rain_plane(p, axis);
-    float2 uv   = (q - rain_plane(buffer_frame.rain_car_box.xyz, axis)) / s + 1.0f;
-    if (any(uv < 1.0f) || any(uv >= rect.zw - 1.0f))
-        return 0.0f;
-
-    float2 atlas = rect.xy + uv;
-    int2 texel   = int2(floor(atlas));
-    if (abs(pd - tex_car_rain_surface.Load(int3(texel, 0))) > 0.015f)
-        return 0.0f;
-
     // the deposit and the damage, bilinear so the fields follow the spray and the strokes instead of the texel grid
+    int2 texel = int2(floor(atlas));
     float2 f   = atlas - 0.5f;
     int2 t0    = int2(floor(f));
     float2 w   = f - floor(f);
@@ -210,6 +189,9 @@ float car_dirt_apply(float3 position, float3 geometric_normal, float footprint, 
     coverage       *= lerp(0.78f, 1.0f, saturate(coarse * 2.0f + mass));
     // mud settles into the grooves first, a scratch reads as a dark line through a light film
     coverage        = max(coverage, lines * saturate(mass * 3.0f) * saturate(cut * 2.0f));
+    // The script commits the wash after the last panel is rinsed. Reveal each
+    // cleaned panel as the jets pass it, leaving the underlying scratches intact.
+    coverage       *= 1.0f - rinsed;
 
     // dry crumbs stand proud of the paint, wet slurry levels into a smooth skin
     float resolved_big = saturate(cell_big / max(footprint, 1e-6f) * 0.8f - 0.3f);
@@ -228,5 +210,105 @@ float car_dirt_apply(float3 position, float3 geometric_normal, float footprint, 
     occlusion *= 1.0f - 0.2f * coverage * coarse * (1.0f - wet);
     emission  *= 1.0f - coverage;
     return max(coverage, stripped);
+}
+
+float2 car_wash_noise(float2 p)
+{
+    int2 c   = int2(floor(p));
+    float2 f = smoothstep(0.0f, 1.0f, frac(p));
+    return lerp(lerp(rain_hash2(c, 71u), rain_hash2(c + int2(1, 0), 71u), f.x),
+                lerp(rain_hash2(c + int2(0, 1), 71u), rain_hash2(c + int2(1, 1), 71u), f.x), f.y);
+}
+
+// A passing gantry leaves a clear film or a layer of soap. Only soap masks the clearcoat
+// and blocks light through glass. Neither changes the stored rain, dirt or paint damage.
+float car_wash_apply(float front, float2 bed, float2 q, float3 n, uint axis, float3x3 r, float footprint,
+    inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float3 emission)
+{
+    uint mode  = uint(buffer_frame.rain_car_micro.w);
+    float2 uv  = axis == 0u ? q.yx : q;
+    // Prewash and dryer leave water on the tail side. The foamer and rinse leave
+    // soap on the nose side. Between them the brushes work a fully soaped body.
+    float water = buffer_frame.car_dirt.w * ((mode == 1u || mode == 5u) ? 1.0f - front : 1.0f);
+    float soap  = buffer_frame.car_dirt.z * (mode == 3u ? 1.0f : ((mode == 2u || mode == 4u) ? front : 0.0f));
+    if (max(water, soap) <= 0.0f)
+        return 0.0f;
+
+    // The film pools on horizontal panels and drains in long irregular runs down the sides.
+    float side = 1.0f - smoothstep(0.4f, 0.95f, abs(n.y));
+    float2 flow = uv;
+    flow.x += (bed.y - 0.5f) * 0.016f;
+    flow.y += axis == 1u ? 0.0f : buffer_frame.car_dirt.x * 0.024f;
+    float2 runs = car_wash_noise(flow * float2(37.0f, lerp(37.0f, 4.5f, side)));
+    float2 fine = car_wash_noise(flow * float2(104.0f, lerp(104.0f, 12.0f, side)));
+    float depth = 0.35f * bed.x + 0.45f * runs.x + 0.20f * fine.x;
+    float foam  = soap * smoothstep(0.085f + 0.09f * side, 0.46f, depth);
+
+    // Resolve individual little caps up close, averaging their highlights into
+    // the milky surface when the projected pixel grows larger than a bubble.
+    float resolved = saturate(0.008f / max(footprint, 1e-5f) - 0.45f);
+    float2 caps = 0.0f;
+    float bubbles = car_dirt_grains(q, 0.008f, 0.52f, 41u, caps);
+    float2 ripple = (runs - 0.5f) * float2(0.065f, 0.025f);
+    float2 slope = (axis == 0u ? ripple.yx : ripple) + caps * (0.17f * resolved);
+    normal = normalize(normal - mul(rain_lift(slope, axis, n), r) * max(water, foam));
+    albedo *= 1.0f - 0.12f * water;
+    roughness = lerp(roughness, min(roughness, 0.045f), water);
+    float light = 0.82f + 0.25f * depth + (bubbles - 0.5f) * 0.10f * resolved;
+    albedo = lerp(albedo, float3(0.77f, 0.85f, 0.89f) * light, foam);
+    roughness = lerp(roughness, 0.32f + 0.24f * fine.y, foam);
+    metalness *= 1.0f - foam;
+    emission  *= 1.0f - foam;
+    return foam;
+}
+
+// Returns the share of the clearcoat hidden by deposits or damage, zero off the car's exterior.
+float car_dirt_apply(float3 position, float3 geometric_normal, float footprint, inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float occlusion, inout float3 emission, bool film_only = false)
+{
+    // the same mapping as rain_car(), car local, the face the normal looks along
+    float3x3 r = float3x3(buffer_frame.rain_vehicle_axis[0].xyz, buffer_frame.rain_vehicle_axis[1].xyz, buffer_frame.rain_vehicle_axis[2].xyz);
+    float3 p   = mul(r, position - buffer_frame.rain_car_origin.xyz);
+    float3 n   = mul(r, geometric_normal);
+    float3 a   = abs(n);
+    uint axis  = a.x > a.y ? (a.x > a.z ? 0u : 2u) : (a.y > a.z ? 1u : 2u);
+    float nd   = axis == 0u ? n.x : (axis == 1u ? n.y : n.z);
+    float pd   = axis == 0u ? p.x : (axis == 1u ? p.y : p.z);
+    uint face  = axis * 2u + (nd < 0.0f ? 1u : 0u);
+
+    float s     = buffer_frame.rain_car_box.w;
+    float4 rect = buffer_frame.rain_car_faces[face];
+    float2 q    = rain_plane(p, axis);
+    float2 uv   = (q - rain_plane(buffer_frame.rain_car_box.xyz, axis)) / s + 1.0f;
+    if (any(uv < 1.0f) || any(uv >= rect.zw - 1.0f))
+        return 0.0f;
+
+    float2 atlas = rect.xy + uv;
+    int2 texel   = int2(floor(atlas));
+    if (abs(pd - tex_car_rain_surface.Load(int3(texel, 0))) > 0.015f)
+        return 0.0f;
+
+    uint mode = uint(buffer_frame.rain_car_micro.w);
+    float2 bed = 0.0f;
+    float front = 0.0f;
+    [branch]
+    if (mode != 0u)
+    {
+        // Same horizontal heading as the body profile, even when the suspension pitches the car.
+        float z = dot((position - buffer_frame.rain_car_origin.xyz).xz, r[2].xz) / max(length(r[2].xz), 0.001f);
+        bed = car_wash_noise((axis == 0u ? q.yx : q) * 8.5f);
+        front = smoothstep(-0.08f, 0.08f, z - buffer_frame.rain_car_micro.z + (bed.x - 0.5f) * 0.16f);
+    }
+    float rinsed = mode == 4u ? 1.0f - front : 0.0f;
+    // Forward glass shares the exterior atlas but does not bind the paint or scuff textures.
+    float dirt = 0.0f;
+    if (!film_only)
+        dirt = car_dirt_layers(atlas, q, n, axis, r, footprint, rinsed, albedo, normal, roughness, metalness, occlusion, emission);
+    [branch]
+    if (mode != 0u)
+    {
+        float foam = car_wash_apply(front, bed, q, n, axis, r, footprint, albedo, normal, roughness, metalness, emission);
+        dirt = lerp(dirt, 1.0f, foam);
+    }
+    return dirt;
 }
 #endif
