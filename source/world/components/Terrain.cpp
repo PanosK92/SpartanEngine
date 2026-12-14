@@ -5540,6 +5540,7 @@ namespace spartan
         }
 
         {
+            ++m_surface_revision;
             vector<RHI_Texture_Slice> slices = to_single_mip_slice(m_height_gpu_bytes);
             m_height_map_gpu_retired = m_height_map_gpu;
             m_height_map_gpu = make_shared<RHI_Texture>(
@@ -5613,6 +5614,7 @@ namespace spartan
             }
         }
 
+        ++m_surface_revision;
         Renderer::QueueTextureRegionUpload(m_height_map_gpu, static_cast<uint32_t>(x0), static_cast<uint32_t>(z0), width, height, heights.data());
 
         // the imgui preview follows with the range of the last full bake, anything outside it saturates
@@ -5840,6 +5842,7 @@ namespace spartan
             return;
         }
 
+        ++m_surface_revision;
         m_map_a_retired = m_map_a;
         m_map_b_retired = m_map_b;
         m_prop_mask_retired = m_prop_mask;

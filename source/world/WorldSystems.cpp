@@ -27,6 +27,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../car/CarParticleFluid.h"
 #include "../physics/PhysicsCollisionPolicy.h"
 #include "../scripting/Scripting.h"
+#include "../ui/WorldMap.h"
 #include "BreakableTrees.h"
 #include "../car/CarPhysicsTypes.h"
 #include "components/SplineRoadSurface.h"
@@ -139,6 +140,10 @@ namespace spartan::world_systems
         InitializePhysicsCollisionPolicy();
         CarPhysics::Initialize();
         CameraController::Initialize();
+        SP_SUBSCRIBE_TO_EVENT(EventType::InputTicked, [](const sp_variant&) {
+            if (!World::IsLoadingFromFile() && !config.map_title.empty())
+                world_map::HandleInput();
+        });
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldTicked, [](const sp_variant&) {
             if (!World::IsLoadingFromFile()) TickCarWeather(static_cast<float>(Timer::GetDeltaTimeSec()));
             SubmitCarRendering();
@@ -150,6 +155,8 @@ namespace spartan::world_systems
             companion_tick(dt);
             road_race::Tick(dt);
             player_body::Tick(dt);
+            if (!World::IsLoadingFromFile() && !config.map_title.empty())
+                world_map::Tick(config.map_title);
         });
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldUnloading, [](const sp_variant&) {
             ClearCarWeather();
@@ -165,7 +172,7 @@ namespace spartan::world_systems
             progress.SetDetail("Roadside details and guardrails");
             return road_details::PrepareWorld();
         };
-        callbacks.before_entities_destroyed = [] { road_race::Clear(); companion_clear(); player_body::Clear(); Car::ShutdownAll(); };
+        callbacks.before_entities_destroyed = [] { world_map::Clear(); road_race::Clear(); companion_clear(); player_body::Clear(); Car::ShutdownAll(); };
         callbacks.after_entities_destroyed = [] {
             vehicle_particle_wake::Clear();
             vehicle_particle_fluid::Clear();
@@ -179,6 +186,7 @@ namespace spartan::world_systems
             landscape_prepared = false;
         };
         callbacks.stop_play = [] {
+            world_map::Clear();
             road_race::Clear();
             player_body::Stop();
             scripting::companion_stop();
@@ -219,7 +227,14 @@ namespace spartan::world_systems
             Car::TickShowroomPanel();
         };
         callbacks.controls = [] { CameraController::Tick(); };
-        callbacks.load = [](pugi::xml_node& node) { queue_companion_script(node); };
+        callbacks.load = [](pugi::xml_node& node) {
+            config.map_title = node.attribute("map_title").as_string();
+            queue_companion_script(node);
+        };
+        callbacks.save = [](pugi::xml_node& node) {
+            if (!config.map_title.empty())
+                node.append_attribute("map_title") = config.map_title.c_str();
+        };
         World::SetCallbacks(callbacks);
     }
 }

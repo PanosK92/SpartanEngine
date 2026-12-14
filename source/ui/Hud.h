@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 // primitives only land while imgui is between new frame and render, outside it they are dropped
 namespace spartan::hud
 {
+    math::Vector2 get_origin();
     // zero when there is no game view
     math::Vector2 get_size();
     // relative to the game view, -1 when there is no game view

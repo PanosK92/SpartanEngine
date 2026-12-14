@@ -102,6 +102,32 @@ Old `r.fog` settings load as mist density with their original values. The legacy
 per-light Volumetric flag is ignored; shadows control occlusion, not scattering.
 
 
+## Zakynthos map
+
+In free roam, press **M** or **Start** to pause and open the island map. The
+north-up minimap follows the current car or the player on foot. The blue arrow
+shows heading. One gold waypoint stays active across car changes until you
+replace it, clear it or stop play.
+
+| Action | Mouse and keyboard | Gamepad |
+| --- | --- | --- |
+| Set or replace a waypoint | Click a location name or a point on the map, or press Enter at the centre | A at the centre |
+| Pan | Drag or use the arrow keys | Left stick |
+| Zoom | Scroll at the pointer | LB / RB |
+| Locate the player | Home | Y |
+| Clear the waypoint | Right-click or Backspace | X |
+| Close and resume | M or Esc | Start or B |
+
+Solid gold follows the connected traffic lanes. Dots show the gap to a road
+or a direct bearing when no route is available. The distance readout indicates
+which mode is active.
+
+The world's `map_title` attribute enables the HUD. The satellite view is
+generated in memory from the terrain heightfield, sea level and vegetation
+coverage. Roads come from the generated spline frames in world space. Add a
+`map_label=NAME` tag to a landmark to show its name at its current position.
+Zoom in to separate nearby names. No map export or floating text is required.
+
 ## Plan garage and maintenance
 
 Open the tune shop from the main menu's developer quick jump (Tab, Enter).

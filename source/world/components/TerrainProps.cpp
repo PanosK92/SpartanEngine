@@ -332,6 +332,8 @@ namespace spartan
             m_prop_mask->GetWidth() == m_map_width &&
             m_prop_mask->GetHeight() == m_map_height &&
             m_prop_mask->GetRhiResource() != nullptr;
+        if (!texture_fits || !m_prop_mask_dirty.IsEmpty())
+            ++m_surface_revision;
         if (texture_fits)
         {
             if (m_prop_mask_dirty.IsEmpty())

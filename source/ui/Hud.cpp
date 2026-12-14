@@ -114,6 +114,12 @@ namespace spartan::hud
         }
     }
 
+    Vector2 get_origin()
+    {
+        ImVec2 position, size;
+        return region(position, size) ? Vector2(position.x, position.y) : Vector2::Zero;
+    }
+
     Vector2 get_size()
     {
         ImVec2 position, size;

@@ -22,6 +22,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "CarTireSquealSynthesis.h"
 #include "CarSurfaceEffects.h"
 #include "../input/Input.h"
+#include "../ui/WorldMap.h"
 #include "../core/Window.h"
 #include "../file_system/FileSystem.h"
 #include "../rendering/Material.h"
@@ -3425,6 +3426,7 @@ namespace spartan
         TickVisualization();
         TickBodyParts();
 
+        if (world_map::IsOpen()) return; // keep map clicks out of the telemetry and car picker windows
         if (IsViewed() && !m_cinematic)
         {
             Physics* hud_physics = m_vehicle_entity ? m_vehicle_entity->GetComponent<Physics>() : nullptr;

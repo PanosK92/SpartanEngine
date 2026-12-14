@@ -8,3 +8,5 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../ui/ImGuiLayer.cpp"
 #include "../ui/Hud.cpp"
+#include "../ui/MapTerrain.cpp"
+#include "../ui/WorldMap.cpp"

@@ -11,13 +11,14 @@ namespace spartan::math { class Vector3; }
 namespace spartan { class Entity; }
 namespace spartan::world_systems
 {
-    // Optional world systems, all off until a world script turns them on (WorldSystems table in lua).
+    // Optional world systems, enabled by the world or its companion script.
     // Reset before every load so one world's setup never leaks into the next.
     struct Config
     {
         bool ambient_wildlife   = false;
         bool ambient_atmosphere = false;
         bool road_details       = false;
+        std::string map_title; // nonempty enables the terrain map and navigation HUD
         std::string player_model; // optional compatible player rig, selected before play
         std::string layered_roads_parent;       // splines under this entity get the layered asphalt/paint/shoulder finish
         std::string layered_roads_material_dir; // holds asphalt_track_* and gravel_road_* textures

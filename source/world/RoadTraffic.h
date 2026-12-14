@@ -133,7 +133,7 @@ namespace spartan::road_traffic
             const float t = (distance - distances[b - 1]) / (distances[b] - distances[b - 1]);
             return {points[b - 1] + (points[b] - points[b - 1]) * t, (points[b] - points[b - 1]).Normalized()};
         }
-        float Project(const Vector3& p, float begin, float end) const
+        float Project(const Vector3& p, float begin, float end, bool planar = false) const
         {
             float best = std::clamp(begin, 0.0f, Length());
             float error = std::numeric_limits<float>::max();
@@ -141,13 +141,17 @@ namespace spartan::road_traffic
             size_t i = std::max(size_t(1), static_cast<size_t>(first - distances.begin()));
             for (; i < points.size() && distances[i - 1] <= end; ++i)
             {
-                const Vector3 delta = points[i] - points[i - 1];
-                const float t = std::clamp(Vector3::Dot(p - points[i - 1], delta) / delta.LengthSquared(), 0.0f, 1.0f);
+                Vector3 start = points[i - 1];
+                Vector3 delta = points[i] - start;
+                // A map click has no elevation. Keep the distance along the 3D lane for Sample().
+                if (planar) { start.y = p.y; delta.y = 0.0f; }
+                const float length_sq = delta.LengthSquared();
+                const float t = length_sq > 0.0f ? std::clamp(Vector3::Dot(p - start, delta) / length_sq, 0.0f, 1.0f) : 0.0f;
                 const float d = std::clamp(distances[i - 1] + t * (distances[i] - distances[i - 1]), begin, std::min(end, Length()));
                 // This segment is already known; Sample would binary-search the
                 // whole path and normalize a tangent that projection never uses.
                 const float fraction = (d - distances[i - 1]) / (distances[i] - distances[i - 1]);
-                const float e = (points[i - 1] + delta * fraction - p).LengthSquared();
+                const float e = (start + delta * fraction - p).LengthSquared();
                 if (e < error) { error = e; best = d; }
             }
             return best;
@@ -313,4 +317,7 @@ namespace spartan::road_traffic
             }
         }
     };
+
+    // Map guidance, from the origin's projection on a lane to the destination's, empty if disconnected.
+    std::vector<Vector3> FindRoute(const Network& network, const Vector3& origin, const Vector3& destination);
 }

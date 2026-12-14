@@ -40,6 +40,9 @@ namespace spartan
         void Save(pugi::xml_node& node) override;
         void Load(pugi::xml_node& node) override;
 
+        const road_traffic::Network& GetRoadNetwork() const { return m_road_network; }
+        uint64_t GetRoadNetworkRevision() const { return m_road_network_revision; }
+
     private:
         enum class RecoveryState
         {

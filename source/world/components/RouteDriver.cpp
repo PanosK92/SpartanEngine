@@ -122,23 +122,40 @@ namespace spartan
             float distance = 0.0f; // along the lane
         };
 
+        struct LaneQuery
+        {
+            bool planar     = false;
+            float max_gap   = numeric_limits<float>::infinity();
+            float max_width = numeric_limits<float>::infinity();
+        };
+
         // the closest point on any car lane, height counts for less so a bridge above does not win over the road below
-        LanePoint nearest_lane(const Network& network, const Vector3& position)
+        LanePoint nearest_lane(const Network& network, const Vector3& position, const LaneQuery& query = {})
         {
             LanePoint best;
             float best_gap = numeric_limits<float>::max();
             for (size_t i = 0; i < network.edges.size(); i++)
             {
                 const Edge& edge = network.edges[i];
-                if (edge.sidewalk || edge.lane.points.size() < 2)
+                if (edge.sidewalk || edge.width > query.max_width || edge.lane.points.size() < 2)
                 {
                     continue;
                 }
-                const float distance = edge.lane.Project(position, 0.0f, edge.lane.Length());
+
+                // Any point within reach of this lane can get to both ends via its projection.
+                // Reject distant lanes before walking their samples, even when the lane bends.
+                Vector3 a = edge.lane.points.front() - position;
+                Vector3 b = edge.lane.points.back() - position;
+                a.y = b.y = 0.0f;
+                const float reach = min(query.max_gap, sqrtf(best_gap));
+                if (a.Length() + b.Length() > edge.lane.Length() + 2.0f * reach + 1.0f)
+                    continue;
+
+                const float distance = edge.lane.Project(position, 0.0f, edge.lane.Length(), query.planar);
                 Vector3 offset       = edge.lane.Sample(distance).position - position;
-                offset.y            *= 0.25f;
+                offset.y            *= query.planar ? 0.0f : 0.25f;
                 const float gap      = offset.LengthSquared();
-                if (gap < best_gap)
+                if (gap < best_gap && gap <= query.max_gap * query.max_gap)
                 {
                     best_gap = gap;
                     best     = { i, distance };
@@ -148,7 +165,7 @@ namespace spartan
         }
 
         // a point on a road can be driven either way, both lanes are candidates
-        vector<LanePoint> both_directions(const Network& network, const LanePoint& point, const Vector3& position)
+        vector<LanePoint> both_directions(const Network& network, const LanePoint& point, const Vector3& position, const LaneQuery& query = {})
         {
             vector<LanePoint> points;
             if (point.edge == invalid)
@@ -160,14 +177,15 @@ namespace spartan
             if (reverse < network.edges.size())
             {
                 const Edge& edge = network.edges[reverse];
-                points.push_back({ reverse, edge.lane.Project(position, 0.0f, edge.lane.Length()) });
+                points.push_back({ reverse, edge.lane.Project(position, 0.0f, edge.lane.Length(), query.planar) });
             }
             return points;
         }
 
         // shortest chain of lanes from a point on one lane to the closest of the finish points, junction curves included
         // u-turns only happen at dead ends, the same rule traffic follows
-        float shortest_chain(const Network& network, const LanePoint& from, const vector<LanePoint>& finishes, vector<size_t>& chain, size_t& finish)
+        float shortest_chain(const Network& network, const LanePoint& from, const vector<LanePoint>& finishes,
+            vector<size_t>& chain, size_t& finish, const LaneQuery& query = {})
         {
             float best = numeric_limits<float>::max();
             for (size_t k = 0; k < finishes.size(); k++)
@@ -207,12 +225,12 @@ namespace spartan
                 bool dead_end    = true;
                 for (size_t next : network.nodes[edge.to].exits)
                 {
-                    dead_end = dead_end && next == edge.reverse;
+                    dead_end = dead_end && (next == edge.reverse || network.edges[next].width > query.max_width);
                 }
                 for (size_t next : network.nodes[edge.to].exits)
                 {
                     const Edge& lane = network.edges[next];
-                    if ((next == edge.reverse && !dead_end) || lane.sidewalk || lane.lane.points.empty())
+                    if ((next == edge.reverse && !dead_end) || lane.sidewalk || lane.width > query.max_width || lane.lane.points.empty())
                     {
                         continue;
                     }
@@ -253,6 +271,50 @@ namespace spartan
             }
             return best;
         }
+    }
+
+    vector<Vector3> road_traffic::FindRoute(const Network& network, const Vector3& origin, const Vector3& destination)
+    {
+        // Snap in XZ within a kilometre, excluding wide grading strips such as the airfield.
+        constexpr LaneQuery query{true, 1000.0f, 80.0f};
+        const auto starts = both_directions(network, nearest_lane(network, origin, query), origin, query);
+        const auto ends   = both_directions(network, nearest_lane(network, destination, query), destination, query);
+        if (starts.empty() || ends.empty())
+            return {};
+
+        vector<size_t> route;
+        float shortest = numeric_limits<float>::max();
+        float first = 0.0f, last = 0.0f;
+        for (const LanePoint& start : starts)
+        {
+            vector<size_t> chain;
+            size_t finish = 0;
+            const float length = shortest_chain(network, start, ends, chain, finish, query);
+            if (length < shortest)
+            {
+                shortest = length;
+                route    = move(chain);
+                first    = start.distance;
+                last     = ends[finish].distance;
+            }
+        }
+
+        // Keep the traffic network's original samples between the two projected points.
+        vector<Vector3> points;
+        for (size_t i = 0; i < route.size(); ++i)
+        {
+            const Path& lane = network.edges[route[i]].lane;
+            const float from = i == 0 ? first : 0.0f;
+            const float to   = i + 1 == route.size() ? last : lane.Length();
+            points.push_back(lane.Sample(from).position);
+            const auto begin = upper_bound(lane.distances.begin(), lane.distances.end(), from);
+            const auto end   = lower_bound(begin, lane.distances.end(), to);
+            points.insert(points.end(), lane.points.begin() + (begin - lane.distances.begin()),
+                lane.points.begin() + (end - lane.distances.begin()));
+            if (to > from)
+                points.push_back(lane.Sample(to).position);
+        }
+        return points;
     }
 
     shared_ptr<RacingLine> road_race::BuildCourse(const Network& network, const vector<Vector3>& markers, bool circuit, bool traffic)

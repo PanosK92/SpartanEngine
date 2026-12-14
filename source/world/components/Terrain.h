@@ -239,6 +239,9 @@ namespace spartan
         bool IsOnRoad(float world_x, float world_z) const;
         RHI_Buffer* GetRoadExclusionBuffer();
         RHI_Texture* GetPropMask() const        { return m_prop_mask.get(); }
+        // Includes in-place height and biome patches, which keep the same texture handles.
+        uint64_t GetSurfaceRevision() const { return m_surface_revision; }
+        const std::vector<uint8_t>& GetPropMaskPixels() const { return m_prop_mask_pixels; }
         void RebuildPropMask();
         void ClearPropSeeds();
         void RecordPropInstanceSeed(uint64_t entity_id, const std::vector<Instance>& seed);
@@ -649,6 +652,7 @@ namespace spartan
         std::shared_ptr<RHI_Texture> m_height_map_gpu_retired;
 
         // baked heightfield analysis, see the tex_terrain_map_a/b comment in common_resources.hlsl
+        uint64_t m_surface_revision = 0;
         std::shared_ptr<RHI_Texture> m_map_a;
         std::shared_ptr<RHI_Texture> m_map_b;
         std::shared_ptr<RHI_Texture> m_prop_mask;

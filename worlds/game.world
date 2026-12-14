@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<World name="game" description="The island of Zakynthos: open roads, traffic, races and your own garage">
+<World name="game" map_title="ZAKYNTHOS" description="The island of Zakynthos: open roads, traffic, races and your own garage">
  <OwnedResources>
   <Resource file="materials/car_playground_black_plastic.xml" />
   <Resource file="materials/car_playground_chrome.xml" />
@@ -15942,17 +15942,7 @@
   </Entity>
   <Entity name="Places" id="9027000000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="world_layer">
    <Entity name="Agalas" id="9018000000000000000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_agalas">
-    <Entity name="pin_agalas" id="9004100000000000470" active="true" position="-1968.7 283.7 -7346.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west">
-     <Entity name="map_label" id="9004100000000000471" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000472" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AGALAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000473" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AGALAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_agalas" id="9004100000000000470" active="true" position="-1968.7 283.7 -7346.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west,map_label=AGALAS">
     </Entity>
     <Entity name="landmark_agalas" id="9017000000000001443" active="true" position="-1946.8 290.673 -7484.88" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_agalas">
      <Entity name="stone_terrace" id="9017000000000001444" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -16067,29 +16057,9 @@
     </Entity>
    </Entity>
    <Entity name="Agios Leon" id="9018000000000000001" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_agios_leon">
-    <Entity name="pin_gas_west" id="9004100000000000100" active="true" position="-7079.3 364.8 -1918" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_west">
-     <Entity name="map_label" id="9004100000000000101" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000102" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS WEST" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000103" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS WEST" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_gas_west" id="9004100000000000100" active="true" position="-7079.3 364.8 -1918" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_west,map_label=GAS WEST">
     </Entity>
-    <Entity name="pin_agios_leon" id="9004100000000000450" active="true" position="-7256.7 364.2 -1832.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west">
-     <Entity name="map_label" id="9004100000000000451" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000452" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AGIOS LEON" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000453" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AGIOS LEON" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_agios_leon" id="9004100000000000450" active="true" position="-7256.7 364.2 -1832.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west,map_label=AGIOS LEON">
     </Entity>
     <Entity name="landmark_agios_leon" id="9017000000000001337" active="true" position="-7342.96 368.008 -1663.61" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_agios_leon">
      <Entity name="stone_terrace" id="9017000000000001338" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -16251,55 +16221,15 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_porto_limnionas" id="3937214153797061608" active="true" position="-8271 26.9 -5191" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_west">
-     <Entity name="map_label" id="3937600597800838032" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="3937529465093998916" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORTO LIMNIONAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="3937757433776809535" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORTO LIMNIONAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_porto_limnionas" id="3937214153797061608" active="true" position="-8271 26.9 -5191" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_west,map_label=PORTO LIMNIONAS">
     </Entity>
-    <Entity name="pin_porto_roxa" id="3460255024063321027" active="true" position="-8593 158.9 -3530" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_west">
-     <Entity name="map_label" id="3460299231189411350" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="3460590696930472218" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORTO ROXA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="3460383546266366289" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORTO ROXA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_porto_roxa" id="3460255024063321027" active="true" position="-8593 158.9 -3530" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_west,map_label=PORTO ROXA">
     </Entity>
    </Entity>
    <Entity name="Agios Nikolaos" id="9018000000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_agios_nikolaos">
-    <Entity name="pin_gas_ferry" id="9004100000000000120" active="true" position="-8434 0.7 10396.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_north">
-     <Entity name="map_label" id="9004100000000000121" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000122" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS FERRY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000123" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS FERRY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_gas_ferry" id="9004100000000000120" active="true" position="-8434 0.7 10396.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_north,map_label=GAS FERRY">
     </Entity>
-    <Entity name="pin_agios_nikolaos" id="9004100000000000360" active="true" position="-8486 0.6 10468.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_ferry,region_north">
-     <Entity name="map_label" id="9004100000000000361" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000362" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="NORTH FERRY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000363" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="NORTH FERRY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_agios_nikolaos" id="9004100000000000360" active="true" position="-8486 0.6 10468.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_ferry,region_north,map_label=NORTH FERRY">
     </Entity>
     <Entity name="landmark_agios_nikolaos" id="9017000000000000985" active="true" position="-8696.34 44.8973 10621.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_agios_nikolaos">
      <Entity name="stone_terrace" id="9017000000000000986" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -16414,17 +16344,7 @@
     </Entity>
    </Entity>
    <Entity name="Agios Sostis" id="9018000000000000003" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_agios_sostis">
-    <Entity name="pin_agios_sostis" id="9004100000000000230" active="true" position="5028.8 24.7 -6067.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_south">
-     <Entity name="map_label" id="9004100000000000231" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000232" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AGIOS SOSTIS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000233" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AGIOS SOSTIS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_agios_sostis" id="9004100000000000230" active="true" position="5028.8 24.7 -6067.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_south,map_label=AGIOS SOSTIS">
     </Entity>
     <Entity name="landmark_agios_sostis" id="9017000000000000434" active="true" position="5009 24.18 -6045" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_agios_sostis">
      <Entity name="stone_terrace" id="9017000000000000435" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -16539,41 +16459,11 @@
     </Entity>
    </Entity>
    <Entity name="Airport" id="9018000000000000004" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_airport">
-    <Entity name="pin_dealer_exotic" id="9004100000000000020" active="true" position="7295.6 9.1 -3272" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_dealer,region_south">
-     <Entity name="map_label" id="9004100000000000021" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000022" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EXOTIC DEALER" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000023" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EXOTIC DEALER" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_dealer_exotic" id="9004100000000000020" active="true" position="7295.6 9.1 -3272" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_dealer,region_south,map_label=EXOTIC DEALER">
     </Entity>
-    <Entity name="pin_license_school" id="9004100000000000040" active="true" position="7089.5 7.3 -3684.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_license,region_south">
-     <Entity name="map_label" id="9004100000000000041" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000042" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LICENSE SCHOOL" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000043" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LICENSE SCHOOL" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_license_school" id="9004100000000000040" active="true" position="7089.5 7.3 -3684.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_license,region_south,map_label=LICENSE SCHOOL">
     </Entity>
-    <Entity name="pin_ev_airport_loop" id="9004100000000000510" active="true" position="8389.6 22.9 -4330.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_south">
-     <Entity name="map_label" id="9004100000000000511" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000512" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: AIRPORT LOOP" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000513" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: AIRPORT LOOP" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_airport_loop" id="9004100000000000510" active="true" position="8389.6 22.9 -4330.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_south,map_label=EVENT: AIRPORT LOOP">
     </Entity>
     <Entity name="airport" id="160720935131694406" active="true" position="6933 0 -4888" rotation="0 -0.258819 0 0.965926" scale="1 1 1" tags="landmark,airport" />
     <Entity name="zth_airfield_grade" id="5016784336977089202" active="true" position="5884.91 12 -5302.61" rotation="0 0 0 1" scale="1 1 1">
@@ -16617,31 +16507,11 @@
       <Entity name="Anchor 9" id="9044800000000000019" active="true" position="1188.93 1.04 -312.864" rotation="0 0 0 1" scale="1 1 1" tags="race_point" />
      </Entity>
     </Entity>
-    <Entity name="pin_airport" id="9028446195038241558" active="true" position="6933 15.5 -4800" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_airport,region_south">
-     <Entity name="map_label" id="9028204630519997279" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9028207154070125669" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ZAKYNTHOS AIRPORT" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9027190214901923559" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ZAKYNTHOS AIRPORT" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_airport" id="9028446195038241558" active="true" position="6933 15.5 -4800" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_airport,region_south,map_label=ZAKYNTHOS AIRPORT">
     </Entity>
    </Entity>
    <Entity name="Alykes" id="9018000000000000005" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_alykes">
-    <Entity name="pin_alykes" id="9004100000000000320" active="true" position="-2864.2 3.9 4645.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_north">
-     <Entity name="map_label" id="9004100000000000321" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000322" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ALYKES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000323" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ALYKES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_alykes" id="9004100000000000320" active="true" position="-2864.2 3.9 4645.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_north,map_label=ALYKES">
     </Entity>
     <Entity name="landmark_alykes" id="9017000000000000833" active="true" position="-2864.2 3.91035 4645.89" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_alykes">
      <Entity name="stone_terrace" id="9017000000000000834" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -16778,55 +16648,15 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_alykanas" id="16078607334747385731" active="true" position="-1354 2.3 4426" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_north">
-     <Entity name="map_label" id="16078873947100358534" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="16078788109563992665" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ALYKANAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="16078958706314296466" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ALYKANAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_alykanas" id="16078607334747385731" active="true" position="-1354 2.3 4426" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_north,map_label=ALYKANAS">
     </Entity>
-    <Entity name="pin_amoudi" id="12529430420199160985" active="true" position="523 28.4 3916" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_north">
-     <Entity name="map_label" id="12529351835362685395" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="12529297678071046554" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AMOUDI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="12529554525329713803" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AMOUDI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_amoudi" id="12529430420199160985" active="true" position="523 28.4 3916" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_north,map_label=AMOUDI">
     </Entity>
    </Entity>
    <Entity name="Anafonitria" id="9018000000000000006" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_anafonitria">
-    <Entity name="pin_anafonitria" id="9004100000000000390" active="true" position="-13354.7 322.7 5129.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west">
-     <Entity name="map_label" id="9004100000000000391" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000392" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ANAFONITRIA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000393" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ANAFONITRIA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_anafonitria" id="9004100000000000390" active="true" position="-13354.7 322.7 5129.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west,map_label=ANAFONITRIA">
     </Entity>
-    <Entity name="pin_navagio_view" id="9004100000000000400" active="true" position="-15525.9 158.2 6643.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_west">
-     <Entity name="map_label" id="9004100000000000401" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000402" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="NAVAGIO VIEW" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000403" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="NAVAGIO VIEW" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_navagio_view" id="9004100000000000400" active="true" position="-15525.9 158.2 6643.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_west,map_label=NAVAGIO VIEW">
     </Entity>
     <Entity name="landmark_anafonitria" id="9017000000000001097" active="true" position="-13328.2 328.241 5166.31" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_anafonitria">
      <Entity name="stone_terrace" id="9017000000000001098" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -17095,41 +16925,11 @@
     </Entity>
    </Entity>
    <Entity name="Argassi" id="9018000000000000007" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_argassi">
-    <Entity name="pin_paint" id="9004100000000000060" active="true" position="10747.8 -0.2 -2145.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_tune,region_east">
-     <Entity name="map_label" id="9004100000000000061" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000062" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PAINT &amp; BODY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000063" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PAINT &amp; BODY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_paint" id="9004100000000000060" active="true" position="10747.8 -0.2 -2145.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_tune,region_east,map_label=PAINT &amp; BODY">
     </Entity>
-    <Entity name="pin_argassi" id="9004100000000000140" active="true" position="11089.1 0 -2323" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_east">
-     <Entity name="map_label" id="9004100000000000141" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000142" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ARGASSI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000143" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ARGASSI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_argassi" id="9004100000000000140" active="true" position="11089.1 0 -2323" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_east,map_label=ARGASSI">
     </Entity>
-    <Entity name="pin_ev_skopos_climb" id="9004100000000000520" active="true" position="11754.6 4.6 -2550.8" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_east">
-     <Entity name="map_label" id="9004100000000000521" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000522" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: SKOPOS HILL CLIMB" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000523" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: SKOPOS HILL CLIMB" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_skopos_climb" id="9004100000000000520" active="true" position="11754.6 4.6 -2550.8" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_east,map_label=EVENT: SKOPOS HILL CLIMB">
     </Entity>
     <Entity name="landmark_argassi" id="9017000000000000085" active="true" position="11022.5 6.63026 -2344.63" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_argassi">
      <Entity name="stone_terrace" id="9017000000000000086" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -17268,17 +17068,7 @@
     </Entity>
    </Entity>
    <Entity name="Bochali" id="9018000000000000008" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_bochali">
-    <Entity name="pin_bochali" id="9004100000000000130" active="true" position="8399.4 106.6 75" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_east">
-     <Entity name="map_label" id="9004100000000000131" active="false" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000132" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="BOCHALI VIEW" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000133" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="BOCHALI VIEW" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_bochali" id="9004100000000000130" active="true" position="8399.4 106.6 75" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_east,map_label=BOCHALI VIEW">
     </Entity>
     <Entity name="landmark_bochali" id="9017000000000000055" active="true" position="8385.49 103.012 117.798" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_bochali">
      <Entity name="stone_terrace" id="9017000000000000056" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -17374,17 +17164,7 @@
     </Entity>
    </Entity>
    <Entity name="Exo Chora" id="9018000000000000009" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_exo_chora">
-    <Entity name="pin_exo_chora" id="9004100000000000430" active="true" position="-10316.4 323.4 1027.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west">
-     <Entity name="map_label" id="9004100000000000431" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000432" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EXO CHORA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000433" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EXO CHORA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_exo_chora" id="9004100000000000430" active="true" position="-10316.4 323.4 1027.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west,map_label=EXO CHORA">
     </Entity>
     <Entity name="Exo Chora - Olive Square" id="9046000000000000001" active="true" position="-10435.2 338.6 1065" rotation="0 0.237686 0 0.971342" scale="1 1 1" tags="authored_village,location_exo_chora">
      <Entity name="public_ground" id="9046000000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
@@ -20043,17 +19823,7 @@
     </Entity>
    </Entity>
    <Entity name="Gyri" id="9018000000000000010" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_gyri">
-    <Entity name="pin_gyri" id="9004100000000000480" active="true" position="-5726.4 539.4 842" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_mountain,region_west">
-     <Entity name="map_label" id="9004100000000000481" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000482" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GYRI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000483" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GYRI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_gyri" id="9004100000000000480" active="true" position="-5726.4 539.4 842" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_mountain,region_west,map_label=GYRI">
     </Entity>
     <Entity name="landmark_gyri" id="9017000000000001480" active="true" position="-5748.3 553.371 980.276" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_gyri">
      <Entity name="stone_terrace" id="9017000000000001481" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -20166,31 +19936,11 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_loucha" id="17811220548646410119" active="true" position="-5993 472.9 -46" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west">
-     <Entity name="map_label" id="17811244885274079029" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="17811258573201064788" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LOUCHA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="17811355163813787489" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LOUCHA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_loucha" id="17811220548646410119" active="true" position="-5993 472.9 -46" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west,map_label=LOUCHA">
     </Entity>
    </Entity>
    <Entity name="Kalamaki" id="9018000000000000011" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_kalamaki">
-    <Entity name="pin_kalamaki" id="9004100000000000210" active="true" position="9659.2 7 -4380.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_south">
-     <Entity name="map_label" id="9004100000000000211" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000212" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KALAMAKI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000213" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KALAMAKI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_kalamaki" id="9004100000000000210" active="true" position="9659.2 7 -4380.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_south,map_label=KALAMAKI">
     </Entity>
     <Entity name="landmark_kalamaki" id="9017000000000000354" active="true" position="9659.2 11.0236 -4450.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_kalamaki">
      <Entity name="stone_terrace" id="9017000000000000355" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -20299,29 +20049,9 @@
     </Entity>
    </Entity>
    <Entity name="Kampi" id="9018000000000000012" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_kampi">
-    <Entity name="pin_kampi" id="9004100000000000440" active="true" position="-10318.2 165 -906.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_west">
-     <Entity name="map_label" id="9004100000000000441" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000442" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KAMPI CLIFFS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000443" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KAMPI CLIFFS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_kampi" id="9004100000000000440" active="true" position="-10318.2 165 -906.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_west,map_label=KAMPI CLIFFS">
     </Entity>
-    <Entity name="pin_ev_kampi_sunset" id="9004100000000000560" active="true" position="-7850.1 374.8 -1042.8" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_west">
-     <Entity name="map_label" id="9004100000000000561" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000562" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: KAMPI SUNSET RUN" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000563" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: KAMPI SUNSET RUN" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_kampi_sunset" id="9004100000000000560" active="true" position="-7850.1 374.8 -1042.8" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_west,map_label=EVENT: KAMPI SUNSET RUN">
     </Entity>
     <Entity name="landmark_kampi" id="9017000000000001300" active="true" position="-10429.9 172.441 -752.587" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_kampi">
      <Entity name="stone_terrace" id="9017000000000001301" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -20436,29 +20166,9 @@
     </Entity>
    </Entity>
    <Entity name="Katastari" id="9018000000000000013" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_katastari">
-    <Entity name="pin_gas_north" id="9004100000000000080" active="true" position="-3527.7 3.3 3770.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_north">
-     <Entity name="map_label" id="9004100000000000081" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000082" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS NORTH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000083" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS NORTH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_gas_north" id="9004100000000000080" active="true" position="-3527.7 3.3 3770.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_north,map_label=GAS NORTH">
     </Entity>
-    <Entity name="pin_katastari" id="9004100000000000330" active="true" position="-3797.4 17.5 3582.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north">
-     <Entity name="map_label" id="9004100000000000331" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000332" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KATASTARI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000333" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KATASTARI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_katastari" id="9004100000000000330" active="true" position="-3797.4 17.5 3582.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north,map_label=KATASTARI">
     </Entity>
     <Entity name="landmark_katastari" id="9017000000000000878" active="true" position="-3738.69 34.8614 3401.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_katastari">
      <Entity name="stone_terrace" id="9017000000000000879" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -20571,79 +20281,19 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_skoulikado" id="9642187712146505837" active="true" position="-2080 32.3 1196" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north">
-     <Entity name="map_label" id="9642150702093241532" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9642143933447922220" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="SKOULIKADO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9642402636661688990" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="SKOULIKADO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_skoulikado" id="9642187712146505837" active="true" position="-2080 32.3 1196" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north,map_label=SKOULIKADO">
     </Entity>
-    <Entity name="pin_kalipado" id="243985066388169187" active="true" position="1060 29.5 1441" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north">
-     <Entity name="map_label" id="244283625943323781" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="244288992559988267" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KALIPADO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="244259178580221789" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KALIPADO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_kalipado" id="243985066388169187" active="true" position="1060 29.5 1441" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north,map_label=KALIPADO">
     </Entity>
    </Entity>
    <Entity name="Keri" id="9018000000000000014" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_keri">
-    <Entity name="pin_keri_lake" id="9004100000000000250" active="true" position="2856.5 40.2 -9785.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_south">
-     <Entity name="map_label" id="9004100000000000251" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000252" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LIMNI KERIOU" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000253" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LIMNI KERIOU" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_keri_lake" id="9004100000000000250" active="true" position="2856.5 40.2 -9785.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_south,map_label=LIMNI KERIOU">
     </Entity>
-    <Entity name="pin_keri" id="9004100000000000260" active="true" position="1451.2 188 -11549.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south">
-     <Entity name="map_label" id="9004100000000000261" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000262" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KERI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000263" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KERI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_keri" id="9004100000000000260" active="true" position="1451.2 188 -11549.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south,map_label=KERI">
     </Entity>
-    <Entity name="pin_keri_light" id="9004100000000000270" active="true" position="768.5 139.8 -12113" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_south">
-     <Entity name="map_label" id="9004100000000000271" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000272" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KERI LIGHT" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000273" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KERI LIGHT" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_keri_light" id="9004100000000000270" active="true" position="768.5 139.8 -12113" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_south,map_label=KERI LIGHT">
     </Entity>
-    <Entity name="pin_ev_keri_attack" id="9004100000000000530" active="true" position="3168.5 46.7 -7482.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_south">
-     <Entity name="map_label" id="9004100000000000531" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000532" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: KERI TIME ATTACK" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000533" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: KERI TIME ATTACK" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_keri_attack" id="9004100000000000530" active="true" position="3168.5 46.7 -7482.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_south,map_label=EVENT: KERI TIME ATTACK">
     </Entity>
     <Entity name="landmark_keri_lake" id="9017000000000000508" active="true" position="2856.49 40.1833 -9785.5" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_keri_lake">
      <Entity name="stone_terrace" id="9017000000000000509" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -21058,43 +20708,13 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_marathonisi" id="5050806978865768288" active="true" position="6450 96.4 -9488" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_south">
-     <Entity name="map_label" id="5051128173344503352" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="5049931163069216105" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MARATHONISI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="5050184249199170726" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MARATHONISI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_marathonisi" id="5050806978865768288" active="true" position="6450 96.4 -9488" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_south,map_label=MARATHONISI">
     </Entity>
    </Entity>
    <Entity name="Kiliomeno" id="9018000000000000015" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_kiliomeno">
-    <Entity name="pin_kiliomeno" id="9004100000000000460" active="true" position="-2360.2 475 -3814.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west">
-     <Entity name="map_label" id="9004100000000000461" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000462" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KILIOMENO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000463" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KILIOMENO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_kiliomeno" id="9004100000000000460" active="true" position="-2360.2 475 -3814.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west,map_label=KILIOMENO">
     </Entity>
-    <Entity name="pin_ev_kiliomeno_rally" id="9004100000000000580" active="true" position="-1154.8 382.5 -4066.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_west">
-     <Entity name="map_label" id="9004100000000000581" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000582" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: KILIOMENO RALLY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000583" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: KILIOMENO RALLY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_kiliomeno_rally" id="9004100000000000580" active="true" position="-1154.8 382.5 -4066.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_west,map_label=EVENT: KILIOMENO RALLY">
     </Entity>
     <Entity name="landmark_kiliomeno" id="9017000000000001390" active="true" position="-2430.91 484.134 -3884.91" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_kiliomeno">
      <Entity name="stone_terrace" id="9017000000000001391" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -21258,41 +20878,11 @@
     </Entity>
    </Entity>
    <Entity name="Laganas" id="9018000000000000016" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_laganas">
-    <Entity name="pin_tires" id="9004100000000000050" active="true" position="5604.9 0.5 -5092.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_tune,region_south">
-     <Entity name="map_label" id="9004100000000000051" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000052" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TIRE &amp; WHEEL" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000053" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TIRE &amp; WHEEL" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_tires" id="9004100000000000050" active="true" position="5604.9 0.5 -5092.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_tune,region_south,map_label=TIRE &amp; WHEEL">
     </Entity>
-    <Entity name="pin_laganas" id="9004100000000000220" active="true" position="5901.5 3.9 -5642.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_night,region_south">
-     <Entity name="map_label" id="9004100000000000221" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000222" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LAGANAS NIGHT" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000223" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LAGANAS NIGHT" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_laganas" id="9004100000000000220" active="true" position="5901.5 3.9 -5642.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_night,region_south,map_label=LAGANAS NIGHT">
     </Entity>
-    <Entity name="pin_ev_laganas_drag" id="9004100000000000500" active="true" position="5594.8 5.3 -4929.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_south">
-     <Entity name="map_label" id="9004100000000000501" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000502" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: LAGANAS STRIP DRAG" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000503" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: LAGANAS STRIP DRAG" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_laganas_drag" id="9004100000000000500" active="true" position="5594.8 5.3 -4929.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_south,map_label=EVENT: LAGANAS STRIP DRAG">
     </Entity>
     <Entity name="landmark_laganas" id="9017000000000000389" active="true" position="5839.13 18.8813 -5673.98" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_laganas">
      <Entity name="stone_terrace" id="9017000000000000390" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -21429,43 +21019,13 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_pantokratoras" id="9938839763827741728" active="true" position="4073 25.1 -5436" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south">
-     <Entity name="map_label" id="9937671602760266809" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9937678863508825314" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PANTOKRATORAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9937901387983700611" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PANTOKRATORAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_pantokratoras" id="9938839763827741728" active="true" position="4073 25.1 -5436" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south,map_label=PANTOKRATORAS">
     </Entity>
    </Entity>
    <Entity name="Lithakia" id="9018000000000000017" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_lithakia">
-    <Entity name="pin_gas_south" id="9004100000000000090" active="true" position="3108.7 58.2 -6279.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_south">
-     <Entity name="map_label" id="9004100000000000091" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000092" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS SOUTH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000093" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS SOUTH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_gas_south" id="9004100000000000090" active="true" position="3108.7 58.2 -6279.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_south,map_label=GAS SOUTH">
     </Entity>
-    <Entity name="pin_lithakia" id="9004100000000000240" active="true" position="2774.5 83 -6290.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south">
-     <Entity name="map_label" id="9004100000000000241" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000242" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LITHAKIA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000243" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="LITHAKIA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_lithakia" id="9004100000000000240" active="true" position="2774.5 83 -6290.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south,map_label=LITHAKIA">
     </Entity>
     <Entity name="landmark_lithakia" id="9017000000000000471" active="true" position="2955.2 68.5846 -6348.81" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_lithakia">
      <Entity name="stone_terrace" id="9017000000000000472" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -21580,17 +21140,7 @@
     </Entity>
    </Entity>
    <Entity name="Machairado" id="9018000000000000018" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_machairado">
-    <Entity name="pin_machairado" id="9004100000000000280" active="true" position="913.6 53.1 -2824" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south">
-     <Entity name="map_label" id="9004100000000000281" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000282" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MACHAIRADO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000283" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MACHAIRADO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_machairado" id="9004100000000000280" active="true" position="913.6 53.1 -2824" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south,map_label=MACHAIRADO">
     </Entity>
     <Entity name="landmark_machairado" id="9017000000000000645" active="true" position="1012.37 68.4058 -2839.64" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_machairado">
      <Entity name="stone_terrace" id="9017000000000000646" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -21752,43 +21302,13 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_sarakinado" id="14522615474372323735" active="true" position="3232 14.9 -111" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_east">
-     <Entity name="map_label" id="14522588268709535491" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="14522562931212237189" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="SARAKINADO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="14522981669529406913" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="SARAKINADO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_sarakinado" id="14522615474372323735" active="true" position="3232 14.9 -111" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_east,map_label=SARAKINADO">
     </Entity>
-    <Entity name="pin_romiri" id="12531301330238798781" active="true" position="2758 24.2 -3497" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south">
-     <Entity name="map_label" id="12531485598496681564" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="12531487141958603380" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ROMIRI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="12530412518212104160" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ROMIRI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_romiri" id="12531301330238798781" active="true" position="2758 24.2 -3497" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south,map_label=ROMIRI">
     </Entity>
    </Entity>
    <Entity name="Makris Gialos" id="9018000000000000019" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_makris_gialos">
-    <Entity name="pin_makris_gialos" id="9004100000000000350" active="true" position="-6638.5 10.1 7913.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_north">
-     <Entity name="map_label" id="9004100000000000351" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000352" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MAKRIS GIALOS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000353" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MAKRIS GIALOS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_makris_gialos" id="9004100000000000350" active="true" position="-6638.5 10.1 7913.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_north,map_label=MAKRIS GIALOS">
     </Entity>
     <Entity name="landmark_makris_gialos" id="9017000000000000950" active="true" position="-6819.2 30.7782 7854.49" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_makris_gialos">
      <Entity name="stone_terrace" id="9017000000000000951" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -21897,17 +21417,7 @@
     </Entity>
    </Entity>
    <Entity name="Maries" id="9018000000000000020" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_maries">
-    <Entity name="pin_maries" id="9004100000000000420" active="true" position="-10997.4 388.8 2466.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west">
-     <Entity name="map_label" id="9004100000000000421" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000422" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MARIES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000423" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MARIES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_maries" id="9004100000000000420" active="true" position="-10997.4 388.8 2466.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west,map_label=MARIES">
     </Entity>
     <Entity name="landmark_maries" id="9017000000000001222" active="true" position="-11229.1 370.036 2348.66" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_maries">
      <Entity name="stone_terrace" id="9017000000000001223" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -22071,17 +21581,7 @@
     </Entity>
    </Entity>
    <Entity name="Mouzaki" id="9018000000000000021" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_mouzaki">
-    <Entity name="pin_mouzaki" id="9004100000000000290" active="true" position="1987.9 82.3 -4879.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south">
-     <Entity name="map_label" id="9004100000000000291" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000292" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MOUZAKI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000293" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="MOUZAKI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_mouzaki" id="9004100000000000290" active="true" position="1987.9 82.3 -4879.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_south,map_label=MOUZAKI">
     </Entity>
     <Entity name="landmark_mouzaki" id="9017000000000000698" active="true" position="2003.54 112.55 -4978.37" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_mouzaki">
      <Entity name="stone_terrace" id="9017000000000000699" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -22196,17 +21696,7 @@
     </Entity>
    </Entity>
    <Entity name="Porto Vromi" id="9018000000000000024" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_porto_vromi">
-    <Entity name="pin_porto_vromi" id="9004100000000000410" active="true" position="-14822.3 28.9 2911.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_west">
-     <Entity name="map_label" id="9004100000000000411" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000412" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORTO VROMI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000413" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORTO VROMI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_porto_vromi" id="9004100000000000410" active="true" position="-14822.3 28.9 2911.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_west,map_label=PORTO VROMI">
     </Entity>
     <Entity name="landmark_porto_vromi" id="9017000000000001185" active="true" position="-14489.4 159.003 2802.94" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_porto_vromi">
      <Entity name="stone_terrace" id="9017000000000001186" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -22321,29 +21811,9 @@
     </Entity>
    </Entity>
    <Entity name="Skinari" id="9018000000000000025" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_skinari">
-    <Entity name="pin_skinari" id="9004100000000000370" active="true" position="-8773.6 50.3 12643.8" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_north">
-     <Entity name="map_label" id="9004100000000000371" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000372" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="SKINARI / BLUE CAVES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000373" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="SKINARI / BLUE CAVES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_skinari" id="9004100000000000370" active="true" position="-8773.6 50.3 12643.8" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_north,map_label=SKINARI / BLUE CAVES">
     </Entity>
-    <Entity name="pin_ev_skinari_run" id="9004100000000000570" active="true" position="-8783.7 128.5 11269.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_north">
-     <Entity name="map_label" id="9004100000000000571" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000572" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: SKINARI CAPE RUN" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000573" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: SKINARI CAPE RUN" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_skinari_run" id="9004100000000000570" active="true" position="-8783.7 128.5 11269.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_north,map_label=EVENT: SKINARI CAPE RUN">
     </Entity>
     <Entity name="landmark_skinari" id="9017000000000001022" active="true" position="-8830.23 52.2297 12602.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_skinari">
      <Entity name="stone_terrace" id="9017000000000001023" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -22418,31 +21888,11 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_korythi" id="634716190279526677" active="true" position="-8908 154.1 11134" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north">
-     <Entity name="map_label" id="633623774123538168" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="633553524363184625" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KORYTHI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="633480145095231301" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KORYTHI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_korythi" id="634716190279526677" active="true" position="-8908 154.1 11134" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north,map_label=KORYTHI">
     </Entity>
    </Entity>
    <Entity name="Tragaki" id="9018000000000000026" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_tragaki">
-    <Entity name="pin_tragaki" id="9004100000000000310" active="true" position="2887.4 134.9 2060.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north">
-     <Entity name="map_label" id="9004100000000000311" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000312" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TRAGAKI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000313" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TRAGAKI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_tragaki" id="9004100000000000310" active="true" position="2887.4 134.9 2060.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north,map_label=TRAGAKI">
     </Entity>
     <Entity name="landmark_tragaki" id="9017000000000000780" active="true" position="2816.69 136.315 1989.99" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_tragaki">
      <Entity name="stone_terrace" id="9017000000000000781" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -22604,55 +22054,15 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_kato_gerakari" id="11789674935037639992" active="true" position="435 110.3 3019" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north">
-     <Entity name="map_label" id="11789597625532603742" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="11789604063111458585" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KATO GERAKARI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="11789585501564734201" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="KATO GERAKARI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_kato_gerakari" id="11789674935037639992" active="true" position="435 110.3 3019" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_north,map_label=KATO GERAKARI">
     </Entity>
    </Entity>
    <Entity name="Tsilivi" id="9018000000000000027" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_tsilivi">
-    <Entity name="pin_wash" id="9004100000000000070" active="true" position="5223.2 14.1 2642.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_north">
-     <Entity name="map_label" id="9004100000000000071" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000072" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="CAR WASH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000073" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="CAR WASH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_wash" id="9004100000000000070" active="true" position="5223.2 14.1 2642.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_north,map_label=CAR WASH">
     </Entity>
-    <Entity name="pin_tsilivi" id="9004100000000000300" active="true" position="6438.2 0 2300.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_north">
-     <Entity name="map_label" id="9004100000000000301" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000302" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TSILIVI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000303" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TSILIVI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_tsilivi" id="9004100000000000300" active="true" position="6438.2 0 2300.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_town,region_north,map_label=TSILIVI">
     </Entity>
-    <Entity name="pin_ev_north_run" id="9004100000000000550" active="true" position="3190.7 10 3197" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_north">
-     <Entity name="map_label" id="9004100000000000551" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000552" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: NORTH COAST RUN" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000553" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: NORTH COAST RUN" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_north_run" id="9004100000000000550" active="true" position="3190.7 10 3197" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_north,map_label=EVENT: NORTH COAST RUN">
     </Entity>
     <Entity name="landmark_tsilivi" id="9017000000000000735" active="true" position="6393.75 1.6681 2307.94" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_tsilivi">
      <Entity name="stone_terrace" id="9017000000000000736" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -22789,67 +22199,17 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_vanato" id="15574323267391280932" active="true" position="4841 8.6 258" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_east">
-     <Entity name="map_label" id="15574346636903976314" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="15574356422931774262" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="VANATO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="15574385250306138909" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="VANATO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_vanato" id="15574323267391280932" active="true" position="4841 8.6 258" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_east,map_label=VANATO">
     </Entity>
    </Entity>
    <Entity name="Vasilikos" id="9018000000000000028" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_vasilikos">
-    <Entity name="pin_banana" id="9004100000000000170" active="true" position="15800 3.4 -5107.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east">
-     <Entity name="map_label" id="9004100000000000171" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000172" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="BANANA BEACH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000173" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="BANANA BEACH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_banana" id="9004100000000000170" active="true" position="15800 3.4 -5107.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east,map_label=BANANA BEACH">
     </Entity>
-    <Entity name="pin_vasilikos" id="9004100000000000180" active="true" position="16360.1 41.2 -6693.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east">
-     <Entity name="map_label" id="9004100000000000181" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000182" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="VASILIKOS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000183" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="VASILIKOS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_vasilikos" id="9004100000000000180" active="true" position="16360.1 41.2 -6693.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east,map_label=VASILIKOS">
     </Entity>
-    <Entity name="pin_porto_roma" id="9004100000000000190" active="true" position="17107.3 3.6 -6618.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east">
-     <Entity name="map_label" id="9004100000000000191" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000192" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORTO ROMA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000193" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORTO ROMA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_porto_roma" id="9004100000000000190" active="true" position="17107.3 3.6 -6618.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east,map_label=PORTO ROMA">
     </Entity>
-    <Entity name="pin_gerakas" id="9004100000000000200" active="true" position="16705 11.9 -7222.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_east">
-     <Entity name="map_label" id="9004100000000000201" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000202" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GERAKAS TURTLES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000203" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GERAKAS TURTLES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_gerakas" id="9004100000000000200" active="true" position="16705 11.9 -7222.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_east,map_label=GERAKAS TURTLES">
     </Entity>
     <Entity name="landmark_banana" id="9017000000000000202" active="true" position="15800 3.34895 -5107.43" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_banana">
      <Entity name="stone_terrace" id="9017000000000000203" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -23307,67 +22667,17 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_dafni_beach" id="9509399419195215752" active="true" position="13771 24.2 -6133" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east">
-     <Entity name="map_label" id="9509354103424041702" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9509364901011478041" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="DAFNI BEACH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9509898031414762059" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="DAFNI BEACH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_dafni_beach" id="9509399419195215752" active="true" position="13771 24.2 -6133" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east,map_label=DAFNI BEACH">
     </Entity>
-    <Entity name="pin_st_nicholas" id="6429279766305140310" active="true" position="16650 5.5 -5550" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east">
-     <Entity name="map_label" id="6429264699784588397" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="6429257921770409900" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ST. NICHOLAS BEACH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="6429365817260844327" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ST. NICHOLAS BEACH" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_st_nicholas" id="6429279766305140310" active="true" position="16650 5.5 -5550" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_east,map_label=ST. NICHOLAS BEACH">
     </Entity>
    </Entity>
    <Entity name="Volimes" id="9018000000000000029" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_volimes">
-    <Entity name="pin_gas_volimes" id="9004100000000000110" active="true" position="-11010.8 359.4 5227.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_west">
-     <Entity name="map_label" id="9004100000000000111" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000112" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS VOLIMES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000113" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS VOLIMES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_gas_volimes" id="9004100000000000110" active="true" position="-11010.8 359.4 5227.6" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_service,region_west,map_label=GAS VOLIMES">
     </Entity>
-    <Entity name="pin_volimes" id="9004100000000000380" active="true" position="-12724.8 417.5 7629.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_mountain,region_west">
-     <Entity name="map_label" id="9004100000000000381" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000382" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="VOLIMES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000383" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="VOLIMES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_volimes" id="9004100000000000380" active="true" position="-12724.8 417.5 7629.2" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_mountain,region_west,map_label=VOLIMES">
     </Entity>
-    <Entity name="pin_ev_volimes_pass" id="9004100000000000540" active="true" position="-12783.9 322.7 4926.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_west">
-     <Entity name="map_label" id="9004100000000000541" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000542" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: VOLIMES PASS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000543" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: VOLIMES PASS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_volimes_pass" id="9004100000000000540" active="true" position="-12783.9 322.7 4926.3" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_west,map_label=EVENT: VOLIMES PASS">
     </Entity>
     <Entity name="landmark_volimes" id="9017000000000001046" active="true" position="-12813.9 417.852 7583.8" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_volimes">
      <Entity name="stone_terrace" id="9017000000000001047" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -23522,31 +22832,11 @@
       <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="zante_blue" material_path="./project/game_resources/materials/zante_blue.xml" material_default="false" flags="1" max_render_distance="1600" max_shadow_distance="250" />
      </Entity>
     </Entity>
-    <Entity name="pin_orthonies" id="1306720026327109951" active="true" position="-8090 386.2 4508" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west">
-     <Entity name="map_label" id="1307051718096716591" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="1306984536953829538" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ORTHONIES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="1306939882145620522" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ORTHONIES" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_orthonies" id="1306720026327109951" active="true" position="-8090 386.2 4508" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_west,map_label=ORTHONIES">
     </Entity>
    </Entity>
    <Entity name="Xigia" id="9018000000000000030" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_xigia">
-    <Entity name="pin_xigia" id="9004100000000000340" active="true" position="-5822.3 20.9 6988.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_north">
-     <Entity name="map_label" id="9004100000000000341" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000342" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="XIGIA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000343" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="XIGIA" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_xigia" id="9004100000000000340" active="true" position="-5822.3 20.9 6988.4" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_beach,region_north,map_label=XIGIA">
     </Entity>
     <Entity name="landmark_xigia" id="9017000000000000915" active="true" position="-6392.93 90.6531 7173.81" rotation="0 0 0 1" scale="1 1 1" tags="landmark_blockout,location_xigia">
      <Entity name="stone_terrace" id="9017000000000000916" active="true" position="0 -0.35 2" rotation="0 0 0 1" scale="38 0.7 42">
@@ -23655,29 +22945,9 @@
     </Entity>
    </Entity>
    <Entity name="Xirokastello" id="9018000000000000031" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_xirokastello">
-    <Entity name="pin_xirokastello" id="9004100000000000150" active="true" position="13190.2 110 -4249.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_east">
-     <Entity name="map_label" id="9004100000000000151" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000152" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="XIROKASTELLO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000153" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="XIROKASTELLO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_xirokastello" id="9004100000000000150" active="true" position="13190.2 110 -4249.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_east,map_label=XIROKASTELLO">
     </Entity>
-    <Entity name="pin_agnadi" id="9004100000000000160" active="true" position="13169.6 96.8 -3997.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_east">
-     <Entity name="map_label" id="9004100000000000161" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000162" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AGNADI VIEW" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000163" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="AGNADI VIEW" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_agnadi" id="9004100000000000160" active="true" position="13169.6 96.8 -3997.9" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_scenic,region_east,map_label=AGNADI VIEW">
     </Entity>
     <Entity name="monolith" id="4873736991705420598" active="true" position="11804.3 448.8 -4359.8" rotation="0 0.258819 0 0.965926" scale="1 5.6 2">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -23901,17 +23171,7 @@
     </Entity>
    </Entity>
    <Entity name="Zakynthos Town" id="9018000000000000023" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="location_root,location_port">
-    <Entity name="gas_station_showcase__sr_8aa1454b_8da79a95cd" id="9975885574175935593" active="true" position="7363.2 6 -1901" rotation="0 -0.707108 0 0.707106" scale="1 1 1" tags="scene_recipe=gas_station_showcase,semantic_id=gs.root,focal_point,gas_station,landmark">
-     <Entity name="map_label" id="9003000000000000201" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9003000000000000202" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9003000000000000203" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="gas_station_showcase__sr_8aa1454b_8da79a95cd" id="9975885574175935593" active="true" position="7363.2 6 -1901" rotation="0 -0.707108 0 0.707106" scale="1 1 1" tags="scene_recipe=gas_station_showcase,semantic_id=gs.root,focal_point,gas_station,landmark,map_label=GAS">
      <Entity name="parking_spaces__sr_8aa1454b_d7b1c90525" id="10596162387345431417" active="true" position="12 0 -6" rotation="0 0 0 1" scale="1 1 1" tags="scene_recipe=gas_station_showcase,semantic_id=gs.parking,vehicle_route">
       <Entity name="parking_space_1" id="3349209433326265278" active="true" position="-8.1 0.04 0" rotation="0 0 0 1" scale="0.12 0.05 5.4">
        <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -24872,65 +24132,16 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_port" id="9004100000000000000" active="true" position="8740.07 2.33 -738.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_used_cars,region_east">
-     <Entity name="map_label" id="9004100000000000001" active="false" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORT / USED CARS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000003" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="PORT / USED CARS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_port" id="9004100000000000000" active="true" position="8740.07 2.33 -738.7" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_used_cars,region_east,map_label=PORT / USED CARS">
     </Entity>
-    <Entity name="pin_dealer_town" id="9004100000000000010" active="true" position="8397.6 2.18 -494.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_dealer,region_east">
-     <Entity name="map_label" id="9004100000000000011" active="false" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000012" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TOWN DEALER" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000013" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TOWN DEALER" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_dealer_town" id="9004100000000000010" active="true" position="8397.6 2.18 -494.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_dealer,region_east,map_label=TOWN DEALER">
     </Entity>
-    <Entity name="pin_tune_shop" id="9004100000000000030" active="true" position="7824.2 4.2 -1175.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_tune,region_south">
-     <Entity name="map_label" id="9004100000000000031" active="false" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000032" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TUNE SHOP" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000033" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="TUNE SHOP" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_tune_shop" id="9004100000000000030" active="true" position="7824.2 4.2 -1175.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_tune,region_south,map_label=TUNE SHOP">
     </Entity>
-    <Entity name="pin_ev_harbour" id="9004100000000000490" active="true" position="8742.29 2.33 -733" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_east">
-     <Entity name="map_label" id="9004100000000000491" active="false" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9004100000000000492" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: HARBOUR SPRINT" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9004100000000000493" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="EVENT: HARBOUR SPRINT" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="60" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_ev_harbour" id="9004100000000000490" active="true" position="8742.29 2.33 -733" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_event,region_east,map_label=EVENT: HARBOUR SPRINT">
     </Entity>
     <Entity name="Zakynthos Town - city" id="9068000000000000001" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="authored_city,location_port,landmark">
-     <Entity name="map_label" id="9003000000000000401" active="false" position="8239.7 256 -236.1" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9003000000000000402" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ZANTE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="120" depth="2" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9003000000000000403" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="ZANTE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="120" depth="2" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+     <Entity name="ZANTE" id="9003000000000000401" active="true" position="8239.7 0 -236.1" rotation="0 0 0 1" scale="1 1 1" tags="landmark,pin_city,map_label=ZANTE" />
      <Entity name="Town frontage 001" id="9068000000000000002" active="true" position="7790.4 2.28 189.539" rotation="0 -0.996914 0 0.078504" scale="1 1 1">
       <Entity name="stone" id="9068000000000000003" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
        <physics mass="0.00100000005" friction="0.800000012" friction_rolling="0.00200000009" restitution="0" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -79350,17 +78561,7 @@
       </Entity>
      </Entity>
     </Entity>
-    <Entity name="pin_gaitani" id="12122463044409722389" active="true" position="6808 13.8 -621" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_east">
-     <Entity name="map_label" id="12122721027423180812" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="12122766094486672007" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAITANI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="12122770751865519729" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GAITANI" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="pin_gaitani" id="12122463044409722389" active="true" position="6808 13.8 -621" rotation="0 0 0 1" scale="1 1 1" tags="landmark,map_pin,pin_village,region_east,map_label=GAITANI">
     </Entity>
    </Entity>
   </Entity>
@@ -79374,17 +78575,7 @@
   </Entity>
   <Entity name="Player" id="9027000000000000004" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="world_layer">
    <Entity name="Player Home" id="9018000000000000022" active="true" position="12901 -3.93503 -1354.99" rotation="0 0.948324 0 0.317305" scale="1 1 1" tags="location_root,location_player_home">
-    <Entity name="player_garage_hub" id="12848334842964081404" active="true" position="6245.06 16.9 -2825.09" rotation="0 0.939693 0 0.34202" scale="1 1 1" tags="location_player_home,landmark,home_garage">
-     <Entity name="map_label" id="9003000000000000301" active="true" position="0 220 0" rotation="0 0 0 1" scale="1 1 1">
-      <Entity name="map_label_a" id="9003000000000000302" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="0" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GARAGE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="100" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-      <Entity name="map_label_b" id="9003000000000000303" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-       <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="0" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-       <text_3d text="GARAGE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="100" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-      </Entity>
-     </Entity>
+    <Entity name="player_garage_hub" id="12848334842964081404" active="true" position="6245.06 16.9 -2825.09" rotation="0 0.939693 0 0.34202" scale="1 1 1" tags="location_player_home,landmark,home_garage,map_label=GARAGE">
      <Entity name="Foundation" id="9057000000000000012" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
       <Entity name="home_foundation_stone_034ec82963" id="9057000000000000013" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" tags="terrain_no_scatter">
        <physics mass="0.00100000005" friction="0.850000024" friction_rolling="0.00200000009" restitution="0" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -87522,7 +86713,7 @@
    </Entity>
    <Entity name="route_finish_argassi" id="14635440852963431134" active="true" position="11089 2 -2323" rotation="0 0 0 1" scale="1 1 1" />
   </Entity>
-  <Entity name="gt_auto_hub" id="9062000000000000001" active="true" position="6204.13 12.4 -2900.29" rotation="0 -0.642788 0 0.766044" scale="1 1 1" tags="location_gt_auto,landmark,gt_auto,car_wash,car_service">
+  <Entity name="gt_auto_hub" id="9062000000000000001" active="true" position="6204.13 12.4 -2900.29" rotation="0 -0.642788 0 0.766044" scale="1 1 1" tags="location_gt_auto,landmark,gt_auto,car_wash,car_service,map_label=CAR CARE">
    <Entity name="gt_auto_site" id="9062000000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="gta_sign_wash_ac97a066f6" id="9062000000000000003" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="gta_sign_wash_ac97a066f6" mesh_path="project/game_resources/gt_auto/meshes/gta_sign_wash_ac97a066f6.mesh" sub_mesh_index="0" material_name="gta_line_white" material_path="project/game_resources/gt_auto/materials/gta_line_white.xml" material_default="false" flags="13" max_render_distance="650" max_shadow_distance="90" />
@@ -88474,16 +87665,6 @@
      <render mesh_name="olive_01" mesh_path="project/game_resources/exo_chora/meshes/olive_01.mesh" sub_mesh_index="1" material_name="olive_01_olive_bark_3" material_path="./project/game_resources/materials/olive_01_olive_bark_3.xml" material_default="false" flags="1" max_render_distance="450" max_shadow_distance="100" />
     </Entity>
    </Entity>
-   <Entity name="map_label" id="9062000000000000288" active="true" position="0 220 0" rotation="0 0.642788 0 0.766044" scale="1 1 1">
-    <Entity name="map_label_a" id="9062000000000000289" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="0" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="CAR CARE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-    </Entity>
-    <Entity name="map_label_b" id="9062000000000000290" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="0" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="CAR CARE" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-    </Entity>
-   </Entity>
    <Entity name="gt_auto_drive_in_path" id="9062000000000000291" active="true" position="-4.6 0 16.6" rotation="0 0 0 1" scale="1 1 1">
     <spline show_racing_line="false" closed_loop="false" resolution="20" road_width="2.5" curve_alpha="0.5" mesh_enabled="false" has_road_mesh="false" profile="0" height="3" thickness="0.300000012" tube_sides="12" road_width_end="2.5" uv_tiling_u="1" uv_tiling_v="1" sidewalk_enabled="false" sidewalk_width="2" curb_height="0.150000006" conform_to_terrain="false" terrain_offset="0.25" grade_limit_enabled="false" max_grade_degrees="8" max_cut="20" grade_smoothing="1" smoothing_length="160" embankment_enabled="false" embankment_slope_degrees="50" embankment_max_height="8" carve_terrain="false" carve_bed_drop="0.150000006" carve_fill_slope_degrees="33" carve_cut_slope_degrees="45" carve_max_shoulder="60" instance_spacing="5" align_instances="true" instance_mesh_path="" instance_template_id="0" instance_lateral_offset="0" instance_mirror="false" instance_face_inward="false" instance_random_offset="0" instance_random_scale_min="1" instance_random_scale_max="1" instance_random_yaw="0" source_spline_id="0" attach_mode="0" attach_lateral_offset="0" attach_vertical_offset="0" attach_inherit_closed_loop="true" attach_sample_count="0" />
     <Entity name="spline_point_0" id="9062000000000000292" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1" />
@@ -88493,7 +87674,7 @@
     <Entity name="spline_point_4" id="9062000000000000296" active="true" position="-1.1 0 -27.8" rotation="0 0 0 1" scale="1 1 1" />
    </Entity>
   </Entity>
-  <Entity name="tune_shop_hub" id="9061000000000000001" active="true" position="6196.58 12.3 -2943.13" rotation="0 -0.642788 0 0.766044" scale="1 1 1" tags="location_tune_shop,landmark,tune_shop,car_service">
+  <Entity name="tune_shop_hub" id="9061000000000000001" active="true" position="6196.58 12.3 -2943.13" rotation="0 -0.642788 0 0.766044" scale="1 1 1" tags="location_tune_shop,landmark,tune_shop,car_service,map_label=TUNE SHOP">
    <Entity name="Site" id="9061000000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="tune_sign_tune_shop_e3c61a2859" id="9061000000000000003" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="tune_sign_tune_shop_e3c61a2859" mesh_path="project/game_resources/tune_shop/meshes/tune_sign_tune_shop_e3c61a2859.mesh" sub_mesh_index="0" material_name="tune_line_white" material_path="project/game_resources/tune_shop/materials/tune_line_white.xml" material_default="false" flags="13" max_render_distance="650" max_shadow_distance="90" />
@@ -89294,16 +88475,6 @@
     </Entity>
     <Entity name="bark" id="9061000000000000232" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="olive_01" mesh_path="project/game_resources/exo_chora/meshes/olive_01.mesh" sub_mesh_index="1" material_name="olive_01_olive_bark_3" material_path="./project/game_resources/materials/olive_01_olive_bark_3.xml" material_default="false" flags="1" max_render_distance="450" max_shadow_distance="100" />
-    </Entity>
-   </Entity>
-   <Entity name="map_label" id="9061000000000000233" active="true" position="0 220 0" rotation="0 0.642788 0 0.766044" scale="1 1 1">
-    <Entity name="map_label_a" id="9061000000000000234" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="0" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="TUNE SHOP" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
-    </Entity>
-    <Entity name="map_label_b" id="9061000000000000235" active="true" position="0 0 0" rotation="0 0.707107 0 0.707107" scale="1 1 1">
-     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="zante_white" material_path="./project/game_resources/materials/zante_white.xml" material_default="false" flags="0" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="TUNE SHOP" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="80" depth="5" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
    </Entity>
    <Entity name="tune_shop_drive_in_path" id="9061000000000000236" active="true" position="1.6 0 15.6" rotation="0 0 0 1" scale="1 1 1">
