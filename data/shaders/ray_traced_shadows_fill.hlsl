@@ -75,7 +75,7 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
 
     const uint sun_samples = 2u;
     float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir);
-    float  sample_off      = max(base_offset, rt_lod_shadow_offset(camera_distance));
+    float  sample_off      = max(base_offset, rt_lod_offset(camera_distance));
 
     float3 transmission = 0.0f;
     float  blocker      = fill_shadow_ray_max;
@@ -156,7 +156,7 @@ float4 fill_trace_local_edge(LightParameters light, float2 uv, float3 pos_ws, fl
     }
 
     float3 light_dir   = to_light / dist_to_light;
-    float local_offset = max(0.001f + min(camera_distance * 0.00001f, 0.002f), rt_lod_shadow_offset(camera_distance));
+    float local_offset = max(0.001f + min(camera_distance * 0.00001f, 0.002f), rt_lod_offset(camera_distance));
     float normal_sign  = thin_foliage && dot(offset_normal, light_dir) < 0.0f ? -1.0f : 1.0f;
     float3 origin      = pos_ws + offset_normal * (local_offset * normal_sign);
 

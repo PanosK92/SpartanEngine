@@ -150,7 +150,7 @@ void ray_gen()
     {
         offset_normal = -offset_normal;
     }
-    float normal_offset = max(base_offset * 2.5f, rt_lod_shadow_offset(camera_distance) * 1.25f);
+    float normal_offset = max(base_offset * 2.5f, rt_lod_offset(camera_distance) * 1.25f);
     float3 ray_origin   = pos_ws + offset_normal * normal_offset + R * base_offset * grazing_factor * 2.0f;
 
     RayDesc ray;

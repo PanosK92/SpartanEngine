@@ -304,7 +304,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float2 r2_seq       = rt_gi_r2(buffer_frame.frame & 3u);
         float2 base_u       = frac(bn_px + r2_seq);
         float3 to_cam       = normalize(get_camera_position() - pos);
-        float  origin_bias  = max(0.012f, max(cam_dist * 0.003f, rt_lod_shadow_offset(cam_dist) * 1.25f));
+        float  origin_bias  = max(0.012f, max(cam_dist * 0.003f, rt_lod_offset(cam_dist) * 1.25f));
         float3 ray_origin   = pos + guide_n * origin_bias + to_cam * (origin_bias * 0.5f);
 
         static const float k_contact_radius = 1.6f;

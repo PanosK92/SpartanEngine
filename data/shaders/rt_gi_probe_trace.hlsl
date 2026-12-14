@@ -415,7 +415,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     uint phase8     = (buffer_frame.frame + tile_phase + cell_phase) & 7u;
 
     float3 to_cam      = normalize(get_camera_position() - probe.position);
-    float  origin_bias = max(0.015f, max(cam_dist * 0.004f, rt_lod_shadow_offset(cam_dist) * 1.5f));
+    float  origin_bias = max(0.015f, max(cam_dist * 0.004f, rt_lod_offset(cam_dist) * 1.5f));
     float3 ray_origin  = probe.position + probe.normal * origin_bias + to_cam * (origin_bias * 0.5f);
 
     // One ray per directional cell. A fixed 512-direction pattern can miss a

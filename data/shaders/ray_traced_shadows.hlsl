@@ -274,7 +274,7 @@ void ray_gen()
             {
                 float3 sample_dir  = normalize(light_dir + (i == 0u ? disk_offset : -disk_offset));
                 float normal_sign  = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
-                float sample_offset = max(base_offset, rt_lod_shadow_offset(camera_distance));
+                float sample_offset = max(base_offset, rt_lod_offset(camera_distance));
                 float3 origin      = shadow_ray_origin(pos_relative, offset_normal, sample_offset * normal_sign);
                 float2 vis         = camera_distance > 35.0f
                     ? trace_fast_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE)
@@ -330,7 +330,7 @@ void ray_gen()
         if (!reach.can_contribute())
             continue;
         float3 to_light    = normalize(light.position - pos_ws);
-        float local_offset = max(0.001f + min(camera_distance * 0.00001f, 0.002f), rt_lod_shadow_offset(camera_distance));
+        float local_offset = max(0.001f + min(camera_distance * 0.00001f, 0.002f), rt_lod_offset(camera_distance));
         float normal_sign  = thin_foliage && dot(offset_normal, to_light) < 0.0f ? -1.0f : 1.0f;
         float3 origin      = shadow_ray_origin(pos_relative, offset_normal, local_offset * normal_sign);
         trace_local_light_shadow(pixel, slot, light, origin, camera_distance, checkerboard);

@@ -1164,10 +1164,11 @@ float compute_ray_offset(float3 pos_ws)
 // The same origin must define tracing, connection PDFs and shifts.
 float3 restir_ray_origin(float3 position, float3 geometric_normal, bool transmission = false)
 {
-    geometric_normal = transmission ? -geometric_normal : geometric_normal;
-    float magnitude  = max(abs(position.x), max(abs(position.y), abs(position.z)));
-    float offset     = max(3.0f / 65536.0f, magnitude * (3.0f * 256.0f / 8388608.0f));
-    return position + geometric_normal * offset;
+    geometric_normal       = transmission ? -geometric_normal : geometric_normal;
+    float magnitude        = max(abs(position.x), max(abs(position.y), abs(position.z)));
+    float offset_precision = max(3.0f / 65536.0f, magnitude * (3.0f * 256.0f / 8388608.0f));
+    float offset_lod       = rt_lod_offset(length(position - get_camera_position())) * 1.25f;
+    return position + geometric_normal * max(offset_precision, offset_lod);
 }
 
 float3 restir_reconnection_ray_origin(PathSample sample, float3 position, float3 geometric_normal)

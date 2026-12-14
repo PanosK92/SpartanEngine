@@ -107,7 +107,7 @@ float trace_forward_light_visibility(Surface surface, Light light, bool is_glass
     if (light.is_directional())
     {
         float3 direction = normalize(-light.forward);
-        float offset     = max(0.01f + surface.camera_to_pixel_length * 0.0001f, rt_lod_shadow_offset(surface.camera_to_pixel_length));
+        float offset     = max(0.01f + surface.camera_to_pixel_length * 0.0001f, rt_lod_offset(surface.camera_to_pixel_length));
         if (is_glass)
         {
             // Hardware-only opaque shadow query keeps specular highlights crisp on car/building glass without software leaf loops.
@@ -134,7 +134,7 @@ float trace_forward_light_visibility(Surface surface, Light light, bool is_glass
     }
 
     float3 direction = to_light / distance;
-    float offset     = max(0.001f + min(surface.camera_to_pixel_length * 0.00001f, 0.002f), rt_lod_shadow_offset(surface.camera_to_pixel_length));
+    float offset     = max(0.001f + min(surface.camera_to_pixel_length * 0.00001f, 0.002f), rt_lod_offset(surface.camera_to_pixel_length));
     return rt_trace_visibility(surface.position + surface.normal * offset, direction, distance - emitter_safety);
 }
 #endif
@@ -567,7 +567,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         float pixel_angle   = 2.0f * tan(buffer_frame.camera_fov * 0.5f) / max(render_res.x, 1.0f);
         float2 cone         = float2(distance * pixel_angle, pixel_angle + surface.roughness_alpha);
         // the blas holds the full detail mesh while this pane may be drawn at a lod, step out past the lod error
-        float normal_offset = max(base_offset, rt_lod_shadow_offset(distance));
+        float normal_offset = max(base_offset, rt_lod_offset(distance));
 
         RayDesc refl_ray;
         refl_ray.Origin    = position_world + face_normal * normal_offset + mirror_dir * base_offset * grazing * 2.0f;
