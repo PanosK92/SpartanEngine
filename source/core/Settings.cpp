@@ -72,6 +72,12 @@ namespace spartan
 
         void resolve_file_path()
         {
+            if (Engine::IsProjectMode())
+            {
+                file_path = FileSystem::GetWorkingDirectory() + "/settings/spartan.xml";
+                return;
+            }
+
             // already resolved to an absolute path from a previous call
             if (file_path.size() > 2 &&
                 (file_path[1] == ':' || file_path[0] == '/' || file_path[0] == '\\'))

@@ -145,7 +145,7 @@
    </Entity>
   </Entity>
   <Entity name="player_car" id="2411005043703651744" active="true" position="0 0.8 0" rotation="0 0 0 1" scale="1 1 1" tags="focal_point,player_car,current_car">
-   <prefab file="project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.prefab" telemetry="true" camera_follows="false" paint_picker="true" />
+   <prefab file="project/models/cars/ferrari_laferrari/ferrari_laferrari.prefab" telemetry="true" camera_follows="false" paint_picker="true" />
    <car_reset spawn_point_entity_id="2411005043703651745" />
    <Entity name="player_car_spawn" id="2411005043703651745" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
     <spawn_point />

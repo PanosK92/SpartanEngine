@@ -474,7 +474,7 @@ namespace spartan
     void RaceDriver::BeginPreload()
     {
         // a car template decides the car file, so the race car is the same car as the template
-        string car_file   = m_car_file;
+        string car_file = m_car_file.empty() ? Car::GetDefaultFile() : m_car_file;
         m_car_prefab_path.clear();
         if (!m_car_prefab.empty())
         {
@@ -489,7 +489,7 @@ namespace spartan
             }
             else
             {
-                SP_LOG_ERROR("race_driver: %s has no car prefab, spawning the bare car file %s", m_car_prefab.c_str(), m_car_file.c_str());
+                SP_LOG_ERROR("race_driver: %s has no car prefab, spawning the bare car file %s", m_car_prefab.c_str(), car_file.c_str());
             }
         }
         m_car_path = resolve_world_path(car_file);

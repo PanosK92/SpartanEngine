@@ -73,7 +73,7 @@ namespace spartan
 
         // settings
         uint64_t m_track_entity_id = 0; // spline road to race on, 0 uses this entity
-        std::string m_car_file     = "project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.car";
+        std::string m_car_file;             // empty selects the current world's default car
         std::string m_car_prefab;           // optional .prefab holding a car prefab, the race car is built from it (lights, body and wheel fit, effects) instead of the bare car file
         uint32_t m_difficulty      = static_cast<uint32_t>(AiDifficulty::Pro);
         float m_skill              = 0.78f;  // 0 to 1, fine-tunes pace and precision

@@ -4,13 +4,12 @@ Spartan followed the measured yaw rate more closely than the two other simulator
 
 ## Reproduce the test
 
-From the repository root, use a new output directory and the local production catalogue. The first run uses the unmodified 2.0 MX-5. The other two runs match the comparison cars' masses and physics rates.
+From the repository root, use a new output directory. Set `$cars` to a catalogue containing the additional `mazda_mx5_nd_2_0` preset. The first run uses the unmodified 2.0 MX-5. The other two runs match the comparison cars' masses and physics rates.
 
 ```powershell
 $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/build"
 $exe = "$run/build/car_validation.exe"
-$cars = 'binaries/project/game_resources/cars'
 $car = 'mazda_mx5_nd_2_0'
 $trace = 'tools/car_validation/mazda_turn.csv'
 & $exe $cars "$run/stock" 200 20 $car --turn $trace 54 3

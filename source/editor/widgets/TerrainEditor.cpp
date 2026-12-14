@@ -669,7 +669,7 @@ void TerrainEditor::DrawShape(Terrain* terrain)
             &max_y,
             -1000.0f,
             1000.0f,
-            "world y for the darkest and the brightest pixel, drag either handle. zakynthos peaks at about 755 m",
+            "world height in meters for the darkest and brightest pixels. drag either handle to adjust the range",
             "%.0f m"
         ))
         {
@@ -714,7 +714,7 @@ void TerrainEditor::DrawShape(Terrain* terrain)
             terrain->SetDensity(max(density, 1u));
             m_shape_dirty = true;
         }
-        if (property_uint("Scale", &scale, 1.0f, 1, 1000, "meters between height map samples, 25 fits zakynthos into roughly 36 km"))
+        if (property_uint("Scale", &scale, 1.0f, 1, 1000, "meters between height map samples. larger values cover more ground"))
         {
             terrain->SetScale(max(scale, 1u));
             m_shape_dirty = true;

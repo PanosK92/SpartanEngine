@@ -11,6 +11,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { z } from "zod";
 import { register_temporal_capture } from "./temporal_capture.mjs";
+import { engine_binaries, project_arguments, project_selected, startup_world, start_world, world_path } from "./project_paths.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -422,9 +423,8 @@ export function register_agent_toolkit(context)
     read_only,
     edit_tool,
     read_only_mode,
-    project_root,
     binaries_directory,
-    engine,
+    current_engine,
     engine_host,
     find_engine_executable,
     wait_for_bridge,
@@ -439,7 +439,11 @@ export function register_agent_toolkit(context)
 
   const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "x";
 
-  const normalize_world = (file_path) => String(file_path ?? "").replaceAll("\\", "/").toLowerCase();
+  const normalize_world = (file_path) => {
+    if (!file_path) return "";
+    const resolved = project_selected || start_world ? world_path(file_path) : file_path;
+    return String(resolved).replaceAll("\\", "/").toLowerCase();
+  };
 
   function images_of(result)
   {
@@ -530,6 +534,7 @@ export function register_agent_toolkit(context)
     while (Date.now() < deadline)
     {
       last_status = await send_engine_command("engine_status");
+      if (last_status.code === "project_mismatch") return last_status;
       if (last_status.ok)
       {
         first_frame ??= last_status.frame_number;
@@ -722,7 +727,10 @@ export function register_agent_toolkit(context)
     }
 
     let launched = false;
+    let launch_world = null;
     let status = await send_engine_command("engine_status");
+    const engine = current_engine();
+    if (status.code === "project_mismatch") return tool_result(status);
     if (!status.ok)
     {
       if (headless_running())
@@ -743,7 +751,8 @@ export function register_agent_toolkit(context)
       let resolved;
       try
       {
-        resolved = await find_engine_executable(binaries_directory, executable);
+        launch_world = startup_world(world);
+        resolved = await find_engine_executable(engine_binaries, executable);
       }
       catch (error)
       {
@@ -751,7 +760,7 @@ export function register_agent_toolkit(context)
       }
 
       // detached so the editor outlives this server when the mcp client restarts it
-      const child = spawn(resolved, ["--mcp-control", `--mcp-port=${engine.port}`, "--no-steam"], {
+      const child = spawn(resolved, ["--mcp-control", `--mcp-port=${engine.port}`, "--no-steam", ...project_arguments(launch_world)], {
         cwd: binaries_directory,
         stdio: "ignore",
         detached: true,
@@ -779,7 +788,15 @@ export function register_agent_toolkit(context)
 
     let world_summary = await send_engine_command("world_summary");
     let load = null;
-    if (world)
+    if (launch_world)
+    {
+      // Startup has already queued this world. A second world_load would race the editor.
+      const loaded = await wait_until("world", { world: launch_world, timeout_ms });
+      if (!loaded.ok) return tool_result({ ...loaded, launched });
+      world_summary = loaded.world;
+      load = { skipped: false, waited_ms: loaded.waited_ms };
+    }
+    else if (world)
     {
       const loaded_path = world_summary.ok ? normalize_world(world_summary.file_path) : "";
       if (loaded_path === normalize_world(world))

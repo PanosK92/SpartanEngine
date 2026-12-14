@@ -8,11 +8,12 @@ Commercial use requires written permission and negotiated payment terms.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { binaries_directory, project_selected } from "./project_paths.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const debug_log_path = path.join(__dirname, "MCP_DEBUG.jsonl");
+export const debug_log_path = path.join(project_selected ? path.join(binaries_directory, "logs") : __dirname, "MCP_DEBUG.jsonl");
 const max_log_bytes = 4 * 1024 * 1024;
 const max_string_length = 1200;
 
@@ -81,6 +82,7 @@ export async function append_debug_log(event) {
     ...sanitize_value(event),
   };
   try {
+    if (project_selected) await fs.mkdir(path.dirname(debug_log_path), { recursive: true });
     await rotate_if_needed();
     await fs.appendFile(debug_log_path, `${JSON.stringify(entry)}\n`, "utf8");
   } catch {

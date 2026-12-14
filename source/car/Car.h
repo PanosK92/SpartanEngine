@@ -86,6 +86,8 @@ namespace spartan
             VehicleSimMode      vehicle_sim_mode = VehicleSimMode::Full;
         };
 
+        static std::string GetDefaultFile();
+
         // factory method - creates a car and adds it to the registry
         static Car* Create(const Config& config);
 

@@ -4584,7 +4584,7 @@ namespace spartan
                 material->SetObjectName("spline_concrete_pavers");
                 material->SetProperty(MaterialProperty::Roughness, 0.92f);
                 material->SetProperty(MaterialProperty::Metalness, 0.0f);
-                material->SetTexture(MaterialTextureType::Color, "project/game_resources/textures/sidewalk/concrete_pavers.png");
+                material->SetTexture(MaterialTextureType::Color, World::ResolveResourcePath("textures/sidewalk/concrete_pavers.png", "materials/sidewalk/concrete_pavers.png"));
             }
             Render* paving = sidewalk->AddComponent<Render>();
             paving->SetOwnedMesh(mesh);

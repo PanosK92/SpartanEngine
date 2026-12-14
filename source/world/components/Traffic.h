@@ -214,6 +214,7 @@ namespace spartan
         uint32_t m_random_state = 0x6d2b79f5;
         uint32_t m_next_spawn_index = 0;
         std::string m_car_path;
+        std::string m_fleet_directory;
         std::shared_ptr<PreloadState> m_preload_state;
     };
 }

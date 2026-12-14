@@ -39,7 +39,6 @@ Spartan was documented by its code for twelve years. These pages are the map: th
 - [`source/network/README.md`](../source/network/README.md): UDP sessions, messages and transform replication.
 - [`source/rendering/Decals.md`](../source/rendering/Decals.md): surface decals, vehicle dirt and paint scratches.
 - [`tools/mcp/spartan_engine/README.md`](../tools/mcp/spartan_engine/README.md): the Node MCP server in full detail.
-- [`plan.md`](../plan.md): the game being built on the engine.
 
 ## Reading the source
 

@@ -4,6 +4,7 @@
 // Commercial use requires written permission and negotiated payment terms.
 #pragma once
 #include "WorldSystems.h"
+#include "World.h"
 #include "resource/ResourceCache.h"
 #include "rendering/Material.h"
 #include "rhi/RHI_Texture.h"
@@ -39,7 +40,7 @@ namespace spartan::layered_road_surface
         {
             directory /= "baked";
             if (!std::filesystem::is_regular_file(directory / "asphalt_diff.jpg"))
-                directory="project/game_resources/textures/island_roads";
+                directory = World::GetResourceDirectory() + "textures/island_roads";
             prefix=layer==0 ? "asphalt_" : "paint_";
             suffix=".jpg";
         }

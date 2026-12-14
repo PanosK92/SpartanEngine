@@ -30,7 +30,7 @@ void Renderer::Pass_Example(RHI_CommandList* cmd_list)
 | Locals, parameters, free functions | snake_case | `world_file_path`, `parse_request` |
 | Helper namespaces | snake_case | `world_systems`, `editor_history` |
 | Console variables | `cvar_` prefix; registered names are dotted lowercase | `cvar_bloom`, `"r.bloom"` |
-| Lua and world scripts | snake_case file names, `<world>_<part>.lua` | `plan_tune_shop.lua` |
+| Lua and world scripts | snake_case file names, `<world>_<part>.lua` | `liminal_space_stalker.lua` |
 
 New code uses snake_case for anything that is not part of an existing PascalCase API.
 

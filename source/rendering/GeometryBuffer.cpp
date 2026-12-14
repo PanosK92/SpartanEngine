@@ -670,8 +670,7 @@ namespace spartan
             const uint64_t total_vram_mb = cached_vram_mb;
             const float max_budget = (total_vram_mb > 0 && total_vram_mb < 10000) ? 4096.0f : ((total_vram_mb >= 14000) ? 12288.0f : 8192.0f);
             float requested = page_budget.GetValue();
-            // Upgrade legacy 4096/6144 persisted defaults on high-VRAM GPUs so dense open-world views
-            // and driving around Zakynthos do not thrash evictions every frame.
+            // Upgrade legacy 4096/6144 defaults on high-VRAM GPUs to reduce evictions in dense worlds.
             if (requested == 4096.0f || requested == 6144.0f)
             {
                 if (total_vram_mb >= 14000)

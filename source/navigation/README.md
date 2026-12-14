@@ -1,18 +1,16 @@
-# Island navigation
+# Pedestrian navigation
 
-`game.world` contains a **Navigation** entity with a `Navigation` component. The pedestrian
-manager enables `use_navigation="true"` and references that entity through
-`navigation_entity_id`. Press Play to
+Add a `Navigation` component to an entity. In the pedestrian manager, enable
+`use_navigation="true"` and reference that entity through `navigation_entity_id`. Press Play to
 build nearby navigation tiles and spawn walkers on them. Existing road population sampling
 still chooses spawn locations; DetourCrowd then chooses reachable wandering destinations,
 follows polygon corridors, and provides acceleration, separation and local agent avoidance.
 Both animation LODs use navigation. Ragdolls leave the crowd; recycled walkers get new agents.
 
-The entire island is addressable as 64 m tiles, including negative coordinates. The 11 by 11
+The world is addressable as 64 m tiles, including negative coordinates. The 11 by 11
 tile window follows the camera, and old tiles are removed outside a 15 by 15 window. Tiles
-are built closest first, with one worker job in flight. This is runtime streaming, **not a
-full offline island bake**; long-distance paths through unloaded tiles are not available.
-Walkers wait for valid tiles rather than falling back to spline movement.
+are built closest first, with one worker job in flight. Navigation streams at runtime.
+Walkers wait for valid tiles and cannot cross unloaded areas.
 
 Recast uses a 0.4 m horizontal voxel, 0.2 m vertical voxel, 0.4 m agent radius, 1.8 m height,
 0.4 m step and 45 degree maximum slope. Border overlap connects adjacent tiles. Terrain is

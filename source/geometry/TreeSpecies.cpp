@@ -9,7 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "TreeSpecies.h"
 #include "../mcp/McpJson.h"
-#include "../resource/ResourceCache.h"
+#include "../world/World.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -236,7 +236,7 @@ namespace spartan::trees
 
     string species_directory()
     {
-        return string(ResourceCache::GetProjectDirectory()) + "game_resources/trees/species";
+        return World::ResolveResourcePath("trees/species", "models/trees/species");
     }
 
     vector<string> region_order()

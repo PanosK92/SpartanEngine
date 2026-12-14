@@ -44,15 +44,9 @@ namespace spartan
         constexpr float steering_samples[] = { -1.0f, -0.72f, -0.48f, -0.3f, -0.18f, -0.08f, 0.0f, 0.08f, 0.18f, 0.3f, 0.48f, 0.72f, 1.0f };
 
         enum class Model { Sedan, Hatchback, Van, Taxi };
-        constexpr const char* fleet[] =
-        {
-            "project/game_resources/cars/traffic/sedan.car",
-            "project/game_resources/cars/traffic/hatchback.car",
-            "project/game_resources/cars/traffic/van.car",
-            "project/game_resources/cars/traffic/taxi.car"
-        };
+        constexpr const char* fleet[] = { "sedan.car", "hatchback.car", "van.car", "taxi.car" };
 
-        void select_traffic_car(Car::Config& config, uint32_t index)
+        void select_traffic_car(Car::Config& config, uint32_t index, const string& directory)
         {
             // Stable across recycling, independent of the random stream used for routing.
             constexpr Model mix[] = { Model::Taxi, Model::Sedan, Model::Van, Model::Hatchback,
@@ -69,7 +63,7 @@ namespace spartan
                 { 0.019f, 0.022f, 0.026f, 1.0f } // black
             };
             const Model model = mix[index % size(mix)];
-            config.car_file = fleet[static_cast<size_t>(model)];
+            config.car_file = directory + fleet[static_cast<size_t>(model)];
             if (model == Model::Taxi)
             {
                 config.paint_color = Color(1.0f, 0.58f, 0.008f, 1.0f);
@@ -454,7 +448,8 @@ namespace spartan
         m_preload_state = std::make_shared<PreloadState>();
         const std::shared_ptr<PreloadState> state = m_preload_state;
         const string car_path = m_car_path;
-        ThreadPool::AddTask([state, car_path]()
+        m_fleet_directory = World::ResolveResourcePath("cars/traffic", "models/cars/traffic") + "/";
+        ThreadPool::AddTask([state, car_path, directory = m_fleet_directory]()
         {
             World::EntityBatch entity_batch;
             auto preload = [&](const string& path)
@@ -476,7 +471,7 @@ namespace spartan
             if (car_path.empty())
             {
                 for (const char* path : fleet)
-                    succeeded &= preload(path);
+                    succeeded &= preload(directory + path);
             }
             else
             {
@@ -535,7 +530,7 @@ namespace spartan
         config.paint_color = Color(0.42f, 0.012f, 0.008f, 1.0f);
 
         if (m_car_path.empty())
-            select_traffic_car(config, index);
+            select_traffic_car(config, index, m_fleet_directory);
 
         Car* car = Car::Create(config);
         if (!car)

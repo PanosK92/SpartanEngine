@@ -80,7 +80,8 @@ namespace spartan
     void Engine::Initialize(const vector<string>& args)
     {
         arguments = args;
-        GameManifest::Load();
+        if (!IsProjectMode())
+            GameManifest::Load();
 
 #ifdef SP_RUNTIME
         SetFlag(EngineMode::EditorVisible, false);
@@ -358,6 +359,11 @@ namespace spartan
         }
 
         return false;
+    }
+
+    bool Engine::IsProjectMode()
+    {
+        return any_of(arguments.begin(), arguments.end(), [](const string& arg) { return arg.starts_with("--project-root="); });
     }
 
     bool Engine::IsHeadless()

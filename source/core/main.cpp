@@ -33,6 +33,63 @@ static void set_working_directory_to_executable()
     }
 }
 
+// Resolve a project root against the caller's directory before changing it. World and
+// asset paths then have their usual layout relative to the project's binaries folder.
+static std::string select_working_directory(const std::vector<std::string>& args)
+{
+    namespace fs = std::filesystem;
+    constexpr std::string_view prefix = "--project-root=";
+    fs::path root;
+    for (const std::string& arg : args)
+    {
+        if (arg == "--project-root" || arg == prefix)
+            return "Expected --project-root=<directory>.";
+        if (arg.starts_with(prefix))
+        {
+            if (!root.empty())
+                return "Specify --project-root only once.";
+            const std::string value = arg.substr(prefix.size());
+            root = std::u8string(value.begin(), value.end());
+        }
+    }
+
+    if (root.empty())
+    {
+        set_working_directory_to_executable();
+        return {};
+    }
+
+    std::error_code ec;
+    root = fs::canonical(root, ec);
+    const auto inside_project = [&](const fs::path& path)
+    {
+        const fs::path relative = fs::canonical(path, ec).lexically_relative(root);
+        return !ec && !relative.empty() && *relative.begin() != "..";
+    };
+    if (ec || !inside_project(root / "binaries/project") || !fs::is_directory(root / "binaries/project", ec) ||
+        !inside_project(root / "worlds") || !fs::is_directory(root / "worlds", ec))
+        return "Invalid --project-root. Expected binaries/project and worlds directories inside the project.";
+    const fs::path binaries = root / "binaries";
+    if (!fs::is_directory(binaries / "data/shaders", ec))
+        return "Missing project runtime data. Stage the engine data in <project-root>/binaries/data.";
+
+    for (size_t i = 0; i < args.size(); ++i)
+    {
+        if (args[i] != "--world")
+            continue;
+        if (++i == args.size())
+            return "Expected a file after --world.";
+        const fs::path world = binaries / std::u8string(args[i].begin(), args[i].end());
+        if (!inside_project(world) || !fs::is_regular_file(world, ec))
+            return "The --world file must exist inside the selected project: " + args[i];
+    }
+
+    fs::current_path(binaries, ec);
+    if (ec)
+        return "Could not open the selected project's binaries directory.";
+    return {};
+}
+
 // Keep writable state separate from shipped files. Never overwrite newer settings during migration.
 static bool initialize_runtime_directories()
 {
@@ -112,13 +169,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return reporter_result;
     spartan::CrashHandler::Initialize();
     attach_windowless_console();
-    set_working_directory_to_executable();
-    if (!initialize_runtime_directories())
-    {
-        std::fprintf(stderr, "Unable to initialize Spartan runtime directories.\n");
-        return 1;
-    }
-
     // convert command line to argv-like format
     int argc;
     LPWSTR* argv_w = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -126,34 +176,47 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     args.reserve(argc);
     for (int i = 0; i < argc; ++i)
     {
-        // convert wide characters to normal string
-        char arg[1024];
-        WideCharToMultiByte(CP_UTF8, 0, argv_w[i], -1, arg, sizeof(arg), nullptr, nullptr);
-        args.push_back(std::string(arg));
+        const int size = WideCharToMultiByte(CP_UTF8, 0, argv_w[i], -1, nullptr, 0, nullptr, nullptr);
+        if (size <= 0)
+        {
+            LocalFree(argv_w);
+            return 1;
+        }
+        std::string arg(size, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, argv_w[i], -1, arg.data(), size, nullptr, nullptr);
+        arg.pop_back();
+        args.push_back(std::move(arg));
     }
     LocalFree(argv_w);
 #else // linux
 int main(int argc, char** argv)
 {
     spartan::CrashHandler::Initialize();
-    set_working_directory_to_executable();
-    if (!initialize_runtime_directories())
-    {
-        std::fprintf(stderr, "Unable to initialize Spartan runtime directories.\n");
-        return 1;
-    }
-
     std::vector<std::string> args(argv, argv + argc);
 #endif
     const auto has_argument = [&](const char* argument) { return std::find(args.begin(), args.end(), argument) != args.end(); };
+    const bool interactive = !(has_argument("--headless") || has_argument("-headless") || has_argument("--ci-smoke-test") ||
+        has_argument("--bake-shaders") || (has_argument("--mcp-control") && has_argument("--mcp-hidden")));
+    spartan::CrashHandler::SetInteractive(interactive);
+    std::string error_message = select_working_directory(args);
+    if (error_message.empty() && !initialize_runtime_directories())
+        error_message = "Unable to initialize Spartan runtime directories.";
+    if (!error_message.empty())
+    {
+        std::fprintf(stderr, "%s\n", error_message.c_str());
+#ifdef _WIN32
+        if (interactive)
+            MessageBoxA(nullptr, error_message.c_str(), "Spartan", MB_ICONERROR | MB_OK);
+#endif
+        return 1;
+    }
+
     auto upgrade = std::find(args.begin(), args.end(), "--upgrade-geometry");
     if (upgrade != args.end())
     {
         spartan::CrashHandler::SetInteractive(false);
         return ++upgrade != args.end() ? spartan::Mesh::UpgradeGeometryDirectory(*upgrade) : 1;
     }
-    spartan::CrashHandler::SetInteractive(!(has_argument("--headless") || has_argument("-headless") || has_argument("--ci-smoke-test") || has_argument("--bake-shaders") ||
-        (has_argument("--mcp-control") && has_argument("--mcp-hidden"))));
 #ifdef SP_RUNTIME
     return spartan::RunRuntime(args);
 #else

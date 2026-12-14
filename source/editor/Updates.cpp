@@ -1055,7 +1055,8 @@ namespace
 
     void start_check(bool manual)
     {
-        if (check_running.exchange(true))
+        // An external editor project manages its own engine version, worlds and assets.
+        if (spartan::Engine::IsProjectMode() || check_running.exchange(true))
         {
             return;
         }
@@ -1107,7 +1108,7 @@ namespace
 
     void start_install(bool is_update, const ContentUpdate& content, bool install_project, bool install_worlds)
     {
-        if (installing)
+        if (spartan::Engine::IsProjectMode() || installing)
         {
             return;
         }

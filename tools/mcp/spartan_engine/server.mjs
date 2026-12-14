@@ -18,7 +18,11 @@ import { EngineClient } from "./engine_client.mjs";
 import { run_vehicle_validation } from "./vehicle_validation.mjs";
 import { adopt_engine_process, find_engine_executable, find_free_port, read_log_lines, spawn_engine, wait_for_bridge, wait_for_exit } from "./headless.mjs";
 import { append_debug_log, debug_log_path, read_debug_log } from "./debug_log.mjs";
-import { get_project_root, get_shared_codebase } from "./shared_codebase.mjs";
+import { get_shared_codebase } from "./shared_codebase.mjs";
+import {
+  binaries_directory, engine_binaries, engine_root, project_arguments, project_root,
+  project_selected, startup_world, start_world, world_path as absolute_world,
+} from "./project_paths.mjs";
 import { component_schema_markdown, construction_grammar_guide, edit_rules, engine_overview, parametric_modeling_guide, scene_planning_guide, search_capability_catalog } from "./knowledge.mjs";
 import { is_zod_schema, json_schema_from_raw_shape, normalize_result, output_schemas, parse_raw_shape, structured_error } from "./schemas.mjs";
 import { advice_note_max_chars, advice_path, append_advice, ensure_advice, read_advice, resolve_advice } from "./advice_to_maintainers.mjs";
@@ -65,7 +69,17 @@ import {
   world_material_publish,
 } from "./world_asset_catalog.mjs";
 
-const project_root = get_project_root();
+// The client may start us in a different checkout. Relative captures and world
+// summaries use the same working directory as the selected editor.
+if (project_selected)
+{
+  process.chdir(binaries_directory);
+}
+else
+{
+  try { process.cwd(); }
+  catch { process.chdir(engine_root); }
+}
 
 const defaults = {
   host: process.env.SPARTAN_ENGINE_HOST ?? "127.0.0.1",
@@ -179,7 +193,7 @@ async function current_scene_plan_namespace() {
   return make_scene_plan_namespace({
     project_root,
     engine_host,
-    engine_port,
+    engine_port: current_engine().port,
     world,
   });
 }
@@ -1587,13 +1601,15 @@ register_local_tool("spartan_status", {
     http_enabled ? "http" :
     "stdio";
   return tool_result({
-    ok: true,
+    ok: engine_status.code !== "project_mismatch",
     server: "spartan-engine",
     transport,
     http_endpoint: http_enabled ? `http://127.0.0.1:${http_port}/mcp` : null,
+    engine_root,
     project_root,
+    start_world,
     engine_host,
-    engine_port: engine.port,
+    engine_port: current_engine().port,
     default_engine_port: engine_port,
     headless: headless_summary(),
     read_only_mode,
@@ -1796,7 +1812,6 @@ register_local_tool("engine_command", {
 });
 
 // a headless engine owned by this server, while it runs every engine tool talks to it instead of --port
-const binaries_directory = path.join(project_root, "binaries");
 // the instance outlives a server restart, the next server process with the same --port adopts it from this file
 const headless_state_path = path.join(binaries_directory, "logs", `mcp_headless_${engine_port}.json`);
 let headless = null;
@@ -1822,6 +1837,7 @@ async function write_headless_state()
     port: headless.port,
     executable: headless.executable,
     started_at: headless.started_at,
+    project_root,
     retarget: headless.retarget,
   }, null, 2)}\n`, "utf8");
 }
@@ -1851,6 +1867,10 @@ async function adopt_headless()
   {
     return;
   }
+  if (project_selected && (!state.project_root || path.relative(project_root, state.project_root) !== ""))
+  {
+    return;
+  }
   const child = adopt_engine_process(state.pid);
   if (child.exitCode !== null)
   {
@@ -1861,6 +1881,10 @@ async function adopt_headless()
   if (child.exitCode !== null)
   {
     await fs.rm(headless_state_path, { force: true });
+    return;
+  }
+  if (project_selected && !status.ok)
+  {
     return;
   }
   headless = { child, port: state.port, executable: state.executable, started_at: state.started_at, retarget: state.retarget !== false, adopted: true };
@@ -1894,15 +1918,16 @@ function headless_summary()
 
 async function wait_for_world(world_path, timeout_ms)
 {
-  const wanted = world_path.replaceAll("\\", "/").toLowerCase();
+  const wanted = absolute_world(world_path);
   const deadline = Date.now() + timeout_ms;
   while (Date.now() < deadline)
   {
     const status = await send_engine_command("engine_status");
+    if (status.code === "project_mismatch") return status;
     if (status.ok && (status.ready ?? !status.loading))
     {
       const world = await send_engine_command("world_summary");
-      if (world.ok && String(world.file_path ?? "").replaceAll("\\", "/").toLowerCase() === wanted)
+      if (world.ok && world.file_path && path.relative(wanted, absolute_world(world.file_path)) === "")
       {
         return world;
       }
@@ -1924,6 +1949,7 @@ async function stop_headless(timeout_ms = 20000)
   if (child.exitCode === null)
   {
     const quit = await run_on_target(port, () => send_engine_command("engine_quit"));
+    if (quit.code === "project_mismatch") return quit;
     graceful = quit.ok && await wait_for_exit(child, timeout_ms);
     if (!graceful && child.exitCode === null)
     {
@@ -1966,9 +1992,11 @@ register_local_tool("headless_start", {
   const timeout_ms = (timeout_s ?? 180) * 1000;
   let resolved_executable;
   let resolved_port;
+  let launch_world;
   try
   {
-    resolved_executable = await find_engine_executable(binaries_directory, executable);
+    launch_world = startup_world(world);
+    resolved_executable = await find_engine_executable(engine_binaries, executable);
     resolved_port = port ?? await find_free_port(engine_host, 47900);
   }
   catch (error)
@@ -1976,7 +2004,7 @@ register_local_tool("headless_start", {
     return tool_result(structured_error(error.message, { code: "headless_start_failed" }));
   }
 
-  const args = ["--headless", "--mcp-control", `--mcp-port=${resolved_port}`, "--no-steam"];
+  const args = ["--headless", "--mcp-control", `--mcp-port=${resolved_port}`, "--no-steam", ...project_arguments(launch_world)];
   const child = spawn_engine(resolved_executable, binaries_directory, args, { detached: true });
   headless = { child, port: resolved_port, executable: resolved_executable, started_at: new Date().toISOString(), retarget };
   const status = await wait_for_bridge(engine_host, resolved_port, child, timeout_ms);
@@ -1996,7 +2024,11 @@ register_local_tool("headless_start", {
     set_engine_target(resolved_port);
   }
   let world_result = null;
-  if (world)
+  if (launch_world)
+  {
+    world_result = await run_on_target(resolved_port, () => wait_for_world(launch_world, timeout_ms));
+  }
+  else if (world)
   {
     world_result = await run_on_target(resolved_port, async () =>
     {
@@ -2048,7 +2080,7 @@ register_local_tool("headless_smoke_test", {
   let resolved_executable;
   try
   {
-    resolved_executable = await find_engine_executable(binaries_directory, executable);
+    resolved_executable = await find_engine_executable(engine_binaries, executable);
   }
   catch (error)
   {
@@ -2058,7 +2090,7 @@ register_local_tool("headless_smoke_test", {
   const result_path = path.join(binaries_directory, "logs/ci_test.txt");
   await fs.rm(result_path, { force: true });
   const started = Date.now();
-  const child = spawn_engine(resolved_executable, binaries_directory, ["--headless", "-ci_test", "--ci-exit", "--no-steam"]);
+  const child = spawn_engine(resolved_executable, binaries_directory, ["--headless", "-ci_test", "--ci-exit", "--no-steam", ...project_arguments()]);
   const exited = await wait_for_exit(child, (timeout_s ?? 300) * 1000);
   if (!exited)
   {
@@ -5842,7 +5874,7 @@ register_tool(
 register_tool(
   server,
   "tree_species_list",
-  "List the Tree Creator species presets grouped by region, with their defaults. Pass reload to re-read project/game_resources/trees/species/**.json from disk.",
+  "List the Tree Creator species presets grouped by region, with their defaults. Pass reload to re-read project/models/trees/species/**.json from disk.",
   {
     region: z.string().optional().describe("filter by region name, e.g. Greece"),
     reload: z.boolean().optional(),
@@ -5935,7 +5967,7 @@ register_tool(
 register_tool(
   server,
   "tree_species_save",
-  "Write a species preset JSON (same schema as project/game_resources/trees/species/<region>/<id>.json) and reload the species list, so an agent can author new regional presets.",
+  "Write a species preset JSON (same schema as project/models/trees/species/<region>/<id>.json) and reload the species list, so an agent can author new regional presets.",
   {
     json: z.string().describe("the full species JSON document"),
   },
@@ -6985,7 +7017,7 @@ register_local_tool("vehicle_validate", {
     use_exported_chassis: z.boolean().optional().describe("Use the matching vehicle_export_hull snapshot from binaries for this single car. Re-export after changing the chassis."),
   },
   annotations: edit_tool,
-}, async (args) => tool_result(await run_vehicle_validation(project_root, args)));
+}, async (args) => tool_result(await run_vehicle_validation(project_root, args, engine_root, start_world)));
 
 register_tool(
   server,
@@ -7271,9 +7303,8 @@ const agent_toolkit = register_agent_toolkit({
   read_only,
   edit_tool,
   read_only_mode,
-  project_root,
   binaries_directory,
-  engine,
+  current_engine,
   engine_host,
   find_engine_executable,
   wait_for_bridge,

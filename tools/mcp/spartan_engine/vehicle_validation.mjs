@@ -453,11 +453,37 @@ export async function test_setup(project_root, { car, test_payload_kg, use_placa
   return rows.join("\n") + "\n";
 }
 
+// Validation is offline, so use the configured startup world. Without one,
+// a project may have a shared fleet or a single world-specific catalogue.
+export async function vehicle_catalogue(project_root, engine_root, start_world = null) {
+  const assets = path.join(project_root, "binaries", "project");
+  const shared = path.join(assets, "models", "cars");
+  if (!path.relative(engine_root, project_root)) return shared;
+
+  const directory = async candidate => (await fs.stat(candidate)
+    .catch(error => { if (error.code !== "ENOENT") throw error; }))?.isDirectory();
+  if (start_world) {
+    const local = path.join(assets, path.parse(start_world).name + "_resources", "cars");
+    if (await directory(local)) return local;
+  }
+  if (await directory(shared)) return shared;
+  const catalogues = [];
+  for (const entry of await fs.readdir(assets, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.endsWith("_resources")) continue;
+    const candidate = path.join(assets, entry.name, "cars");
+    if (await directory(candidate)) catalogues.push(candidate);
+  }
+  if (catalogues.length === 1) return catalogues[0];
+  throw new Error(catalogues.length
+    ? "Set SPARTAN_START_WORLD to select a world with a car catalogue."
+    : "No car catalogue found under project/models/cars or project/<world>_resources/cars.");
+}
+
 // Runs the actual C++ vehicle model. The renderer and live engine are not involved.
 export async function run_vehicle_validation(project_root, {
   hz = 200, tire_temperature_c = 20, car, use_exported_chassis = false, air_c = 20, road_c = 20, pressure_pa = 101325, wind_ms = [0, 0, 0],
   test_payload_kg, use_placard_pressures = false
-} = {}) {
+} = {}, engine_root = project_root, start_world = null) {
   if (running) throw new Error("A vehicle validation run is already active.");
   if (process.platform !== "win32") throw new Error("The supplied PhysX/MSVC libraries require Windows.");
   if (!Number.isInteger(hz) || hz < 100 || hz > 1000 || !Number.isFinite(tire_temperature_c) || tire_temperature_c < -20 || tire_temperature_c > 120)
@@ -472,13 +498,14 @@ export async function run_vehicle_validation(project_root, {
   running = true;
   let build, output, completed = false;
   try {
+    const cars = await vehicle_catalogue(project_root, engine_root, start_world);
     build = await fs.mkdtemp(path.join(os.tmpdir(), "spartan-vehicle-build-"));
     output = await fs.mkdtemp(path.join(os.tmpdir(), "spartan-vehicle-results-"));
     const chassisArgs = [];
     const setupArgs = [];
     if (test_payload_kg !== undefined || use_placard_pressures) {
       const filename = path.join(output, "setup.txt");
-      await fs.writeFile(filename, await test_setup(project_root, { car, test_payload_kg, use_placard_pressures }));
+      await fs.writeFile(filename, await test_setup(engine_root, { car, test_payload_kg, use_placard_pressures }));
       setupArgs.push("--setup", filename);
     }
     if (use_exported_chassis) {
@@ -492,15 +519,15 @@ export async function run_vehicle_validation(project_root, {
     }
     // PowerShell caches executable extensions at startup. MCP's standard stdio
     // environment can omit PATHEXT even on Windows, preventing native tools running.
-    const options = { cwd: project_root, windowsHide: true, timeout: 300000, maxBuffer: 4 * 1024 * 1024,
+    const options = { cwd: engine_root, windowsHide: true, timeout: 300000, maxBuffer: 4 * 1024 * 1024,
       env: { ...process.env, PATHEXT: process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD" } };
-    await execute("pwsh.exe", ["-NoProfile", "-File", path.join(project_root, "tools/car_validation/build.ps1"), "-OutputDirectory", build], options);
-    const { stderr } = await execute(path.join(build, "car_validation.exe"), [path.join(project_root, "binaries/project/game_resources/cars"), output, String(hz), String(tire_temperature_c),
+    await execute("pwsh.exe", ["-NoProfile", "-File", path.join(engine_root, "tools/car_validation/build.ps1"), "-OutputDirectory", build], options);
+    const { stderr } = await execute(path.join(build, "car_validation.exe"), [cars, output, String(hz), String(tire_temperature_c),
       car ?? "-", String(air_c), String(road_c), String(pressure_pa), ...wind_ms.map(String), ...setupArgs, ...chassisArgs],
       // The serial fleet includes up to nine independent stops per vehicle.
       { ...options, timeout: (car ? 1800000 : 7200000) * Math.max(1, hz / 200) });
     const csv = await fs.readFile(path.join(output, "summary.csv"), "utf8");
-    const results = await score_summary(csv, project_root);
+    const results = await score_summary(csv, engine_root);
     const reference = car ? results[0].reference : null;
     const curves = async table => {
       const rows = parse_csv(await fs.readFile(path.join(output, table + ".csv"), "utf8"), table === "full_load");

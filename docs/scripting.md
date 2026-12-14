@@ -82,7 +82,7 @@ Every callback runs in protected mode. A Lua error is logged to the console with
 
 ## World companion scripts
 
-The companion script is the one named after the world inside its resource folder: `project/game_resources/scripts/game.lua` runs whenever `worlds/game.world` loads, before the entity scripts and before roads are generated. Top-level code runs at load; if the file returns a table, its callbacks run during play:
+The engine looks for `project/<world>_resources/scripts/<world>.lua` when a world loads. For example, `physics_example.world` uses `project/physics_example_resources/scripts/physics_example.lua`. Top-level code runs before entity scripts and road generation. If the script returns a table, its callbacks run during play.
 
 | Callback | When |
 | -------- | ---- |
@@ -91,26 +91,24 @@ The companion script is the one named after the world inside its resource folder
 | `Stop()` | When play stops |
 
 ```lua
-local plan = {}
+local scene = {}
 
-WorldSystems.SetAmbientWildlife(true)
-WorldSystems.SetAmbientAtmosphere(true)
-WorldSystems.SetRoadDetails(true)
-WorldSystems.SetLayeredRoads("roads", "project/materials/island_roads/", "island")
-
-function plan:Start()
-    main_menu = dofile("project/game_resources/scripts/plan_main_menu.lua")
-    main_menu.Start()
+function scene:Start()
+    self.elapsed = 0
 end
 
-function plan:Tick(dt)
-    main_menu.Tick(dt)
+function scene:Tick(dt)
+    self.elapsed = self.elapsed + dt
 end
 
-return plan
+function scene:Stop()
+    print("Play time in seconds", self.elapsed)
+end
+
+return scene
 ```
 
-Split large worlds into `<world>_<part>.lua` files loaded with `dofile`, as `game.lua` does with `plan_ui.lua`, `plan_main_menu.lua` and the shop scripts. If an entity in the world already uses the companion file as a Script component, it is not loaded a second time.
+Split large worlds into `<world>_<part>.lua` files loaded with `dofile`. If an entity in the world already uses the companion file as a Script component, it is not loaded a second time.
 
 `project/physics_example_resources/scripts/physics_example.lua` is a small, self-contained companion script to read first. It moves kinematic bodies with `SetPosition` and `SetRotation`, fires a ball with `Physics:SetBodyTransform` and `SetLinearVelocity`, spawns animated ragdoll dummies, and records the dynamic bodies in `Start` so it can put them back later. It also shows how to make something clickable: `World.Pick` finds the podium button under the cursor, `World.SetHighlight` outlines it, and a left click resets and replays that experiment. The world is described in [Physics and vehicles](physics_and_vehicles.md#example-world).
 
@@ -210,11 +208,11 @@ The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table`
 | `Text(text, x, y, size, color, font, align, spacing)` | Returns the drawn width |
 | `TextWidth(text, size, font, spacing)` | Measures text |
 
-`project/game_resources/scripts/plan_ui.lua` is a full example.
+See `project/ui_example_resources/scripts/ui_example.lua` for an example.
 
 ### CarTuning
 
-Operates on the player car, or on the entity passed as the first argument: `GetPlayerCar`, `GetName`, `IsOccupied`, `SetHeld`, `PlaceAt`, `GetStage`/`SetStage`/`GetStageMax` per part, `GetSetting`/`SetSetting`/`GetSettings`, `Service`, `GetDirt`, `Wash`, `GetTireWear`, `ReplaceTires`, `SetNitrous`, `GetStats`, `PreviewStats`, `Save`, `Load`, `ResetAll`. See `project/game_resources/scripts/plan_tune_shop.lua`.
+Operates on the player car, or on the entity passed as the first argument: `GetPlayerCar`, `GetName`, `IsOccupied`, `SetHeld`, `PlaceAt`, `GetStage`/`SetStage`/`GetStageMax` per part, `GetSetting`/`SetSetting`/`GetSettings`, `Service`, `GetDirt`, `Wash`, `GetTireWear`, `ReplaceTires`, `SetNitrous`, `GetStats`, `PreviewStats`, `Save`, `Load`, `ResetAll`.
 
 ## Example: a spinning, bobbing pickup
 

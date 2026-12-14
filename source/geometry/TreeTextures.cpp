@@ -394,7 +394,7 @@ namespace spartan::trees
                             }
                             case bark_style::twisted:
                             {
-                                // Photorealistic ancient Zakynthos olive bark (Olea europaea):
+                                // Ancient olive bark (Olea europaea):
                                 // gnarled swirling rope-like sinews in weathered silver-ash grey with deep ragged twisted grooves & fibrous wood splinters
                                 const float spiral = (fbm(u, v, 3, 2, 4, seed + 7u) - 0.5f) * 0.22f + (fbm(u, v, 12, 5, 3, seed + 17u) - 0.5f) * 0.045f;
                                 const float warp_v = (fbm(u, v, 4, 4, 3, seed + 29u) - 0.5f) * 0.045f;
@@ -1214,7 +1214,7 @@ namespace spartan::trees
                 return;
             }
 
-            // Broadleaves (Zakynthos olive, carob, etc.): organic forking shoots + 3-layer depth leaf painting
+            // Broadleaves (olive, carob, etc.): organic forking shoots + 3-layer depth leaf painting
             struct shoot
             {
                 Vector2 from;
@@ -1288,7 +1288,7 @@ namespace spartan::trees
                 return;
             }
 
-            // Special botanical painter for Zakynthos Olive (4-layer lush silvery-emerald Ionian olive sprays with crisp per-leaf 3D normal tilt & waxy sheen)
+            // Olive sprays with four foliage layers, individual normal tilt and a waxy sheen
             if (s.leaf == leaf_shape::lanceolate && !blossoms)
             {
                 auto paint_olive_pass = [&](const float bright, const float ao, const float density_mult, const bool young_tips)

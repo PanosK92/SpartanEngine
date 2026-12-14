@@ -1762,7 +1762,7 @@ namespace
         {
             check_label = "Check failed###check_updates";
         }
-        ImGui::BeginDisabled(checking);
+        ImGui::BeginDisabled(checking || spartan::Engine::IsProjectMode());
         if (launcher_button(check_label, ImVec2(check_button_w, 0.0f)))
         {
             Updates::CheckNow();
@@ -1771,7 +1771,10 @@ namespace
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         {
             const char* tooltip = Updates::IsWorldsDirectoryAClone() ? "Check GitHub for a newer engine build and project package. The worlds are a git clone, use git pull for them." : "Check GitHub for a newer engine build, project package and worlds.";
-            ImGui::SetTooltip("%s", status == Updates::CheckStatus::Failed ? "GitHub could not be reached or answered unexpectedly, see the log for details." : tooltip);
+            if (spartan::Engine::IsProjectMode())
+                ImGui::SetTooltip("This project manages its own engine and content updates.");
+            else
+                ImGui::SetTooltip("%s", status == Updates::CheckStatus::Failed ? "GitHub could not be reached or answered unexpectedly, see the log for details." : tooltip);
         }
 
         ImGui::SameLine(0.0f, scaled(8.0f));
@@ -2100,7 +2103,7 @@ void WorldSelector::SetVisible(bool visibility)
     downloaded_and_extracted   = Updates::IsProjectInstalled();
     const bool worlds_missing  = !worlds_prompt_declined && !has_worlds_on_disk();
     prompt_missing_worlds_only = downloaded_and_extracted && worlds_missing;
-    if (!installing && (!downloaded_and_extracted || worlds_missing))
+    if (!spartan::Engine::IsProjectMode() && !installing && (!downloaded_and_extracted || worlds_missing))
     {
         visible_download_prompt = true;
         return;
@@ -2121,8 +2124,7 @@ void WorldSelector::SetVisible(bool visibility)
 
 void WorldSelector::ShowDownloadPromptIfNeeded()
 {
-    const bool installing = Updates::IsBusy();
-    if (installing)
+    if (spartan::Engine::IsProjectMode() || Updates::IsBusy())
     {
         return;
     }

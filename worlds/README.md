@@ -4,14 +4,14 @@ This directory holds one thing: the `<world>.world` XML files (and this README).
 version controlled and flat; the Git ignore rules allow only `*.world` and `README.md`.
 
 Everything else a world needs lives in `binaries/project/<world>_resources/`, the folder
-named after the world file plus `_resources` (`game.world` -> `game_resources/`):
+named after the world file plus `_resources` (`physics_example.world` -> `physics_example_resources/`):
 its Lua scripts in `scripts/`, engine baked `meshes/`, `materials/` and `textures/`,
 audio, authored areas with their own pipelines, the offline generators under `sources/`
 and the disposable `generated_cache/`. `binaries/` is excluded from Git and distributed
 through the Dropbox `project.7z` download.
 
 `binaries/project/README.md` is the layout contract: where every kind of file goes, how
-cars are organised (`game_resources/cars/<car>/` holds the car's preset, model and
+cars are organised (`models/cars/<car>/` holds the car's preset, model and
 prefab), which folders are shared, how to move or delete assets safely and how to
 publish the package. Read it before touching assets.
 
@@ -19,8 +19,6 @@ publish the package. Read it before touching assets.
 
 | World | What it shows |
 | ----- | ------------- |
-| `game.world` | Plan, the game: the Zakynthos island with roads, traffic, races, the home garage and tune shop |
-| `arrival.world` | Arrival, a 34.73-second airport and AI race film on a staged subset of Zakynthos. Sequencer Play starts simulation at the playhead. World Play starts the film after three seconds. Include `sequencer_arrival.xml` and `arrival_resources/` from `binaries/project/` in the asset package. |
 | `empty_example.world` | The smallest complete world, a character camera, a sun and a floor; the template for new worlds |
 | `sponza_example.world` | The Sponza atrium, a rendering reference |
 | `lighting_example.world` | ReSTIR path-traced exhibits on penumbra, Cornell-box colour bleed and metal roughness. E switches the shadow source size |
@@ -96,15 +94,14 @@ The Atmosphere controls add mist to the baseline air: `r.atmosphere.mist_density
 is the amount, `mist_height` is its altitude scale, `ground_mist` sets its relative
 concentration near terrain, and `mist_variation` controls its wind-driven breakup.
 Zero mist density means clear air, with distant atmospheric haze still present.
-The island uses zero extra mist; the showroom uses one. These values belong to
-each world and are saved with it, rather than inherited from the previous world.
+The showroom sets mist density to one. Each world saves its own values.
 Old `r.fog` settings load as mist density with their original values. The legacy
 per-light Volumetric flag is ignored; shadows control occlusion, not scattering.
 
 
-## Zakynthos map
+## World map
 
-In free roam, press **M** or **Start** to pause and open the island map. The
+In a world with a map title, press **M** or **Start** to open the map. The
 north-up minimap follows the current car or the player on foot. The blue arrow
 shows heading. One gold waypoint stays active across car changes until you
 replace it, clear it or stop play.
@@ -128,33 +125,10 @@ coverage. Roads come from the generated spline frames in world space. Add a
 `map_label=NAME` tag to a landmark to show its name at its current position.
 Zoom in to separate nearby names. No map export or floating text is required.
 
-## Plan garage and maintenance
+## Vehicle prefabs
 
-Open the tune shop from the main menu's developer quick jump (Tab, Enter).
-Q/E selects a department, up/down selects a part, left/right selects a stage,
-and Enter fits it. Long tire lists scroll with the selected stage. Z/C selects
-a tuning control; Shift+left/right adjusts it. Parts unlock controls at the
-stages shown in the work order, and changes require a stationary car.
-
-Suspension controls change the physical coilovers, alignment and anti-roll
-forces. Transmission ratios also update the automatic shift-speed thresholds.
-Adjustable LSD settings control power/coast locking and preload; the AWD
-controller changes the actual axle torque split. Road, sport, racing, dirt and
-snow tires differ in surface grip, working temperature and wear.
-
-Hold N while driving to inject nitrous above 2,500 RPM at full throttle in a
-forward gear. The metered flow adds crankshaft power and consumes the bottle;
-installing the kit does not include gas. SERVICE refills it, changes oil or
-restores chassis rigidity. Oil ages with distance, running time and heat,
-increasing engine losses. Chassis fatigue reduces effective suspension and
-anti-roll stiffness. These are bounded gameplay models, not measured oil or
-chassis-life calibrations.
-
-Plan saves installed parts, setup, oil/chassis condition, mileage and remaining
-nitrous automatically, plus credits and owned parts. Saves are kept outside
-the project assets in SDL's per-user Spartan/Plan directory (on Windows,
-%APPDATA%/Spartan/Plan). The shop saves after successful changes, and Plan
-autosaves every 30 simulation seconds and when play stops. Do not package
-these personal saves with the project.
-
-A car's prefab lives in its own folder next to its preset and model, `project/game_resources/cars/<car>/<car>.prefab`. Every car placed in a world today is `project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.prefab`: the player cars, the AI racers (`race_driver car_prefab`), the route drivers, the showcase and dyno cars, and the traffic (which skips the lights and effects). The prefab owns the drivable car definition, the metallic paint defaults, the body fit, the headlights, brake lights, exhaust and tire effects. Scene instances only override camera/HUD/dyno behavior and optional paint colors through prefab attributes, and add scene specific parts such as the playground's `car_reset` and spawn point.
+Example cars keep the preset, model and prefab together under
+`project/models/cars/<car>/`. The prefab defines body fit, paint, lights,
+exhaust and tire effects. An instance can override camera and display options
+and add components such as the playground's `car_reset`.
+See [Defining a car](../docs/physics_and_vehicles.md#defining-a-car).

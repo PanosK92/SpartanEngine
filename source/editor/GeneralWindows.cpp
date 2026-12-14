@@ -833,7 +833,7 @@ void GeneralWindows::Initialize(Editor* editor_in)
     welcome::visible = !spartan::FileSystem::Exists(ImGui::GetIO().IniFilename);
 
     // a world given on the command line opens straight into it, the launcher and welcome would load it a second time
-    startup_world_requested = spartan::Engine::HasArgument("--world");
+    startup_world_requested = spartan::Engine::IsProjectMode() || spartan::Engine::HasArgument("--world");
     if (startup_world_requested)
     {
         welcome::visible = false;

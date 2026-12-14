@@ -11,11 +11,15 @@ import path from "node:path";
 import { advice_kinds, append_advice } from "./advice_to_maintainers.mjs";
 import { append_debug_log } from "./debug_log.mjs";
 import { EngineClient } from "./engine_client.mjs";
+import { binaries_directory, project_selected } from "./project_paths.mjs";
 import { run_cursor_fallback, list_models, dispose_cached_agent } from "./cursor_agent.mjs";
 import { run_fast_path } from "./fast_paths.mjs";
 import { focused_asset_subject, route_intent } from "./intent_router.mjs";
 import { beautify_prompt } from "./prompt_beautifier.mjs";
 import { make_run_id, parse_key_payload, parse_line, parse_prompt_payload, send_event, send_line } from "./protocol.mjs";
+
+// Resolve relative world paths and captures from the editor's working directory.
+if (project_selected) process.chdir(binaries_directory);
 
 function read_arg(name, fallback) {
   const prefix = `--${name}=`;

@@ -133,14 +133,14 @@
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
     <render mesh_name="rock_2" mesh_path="project/models/rock_2/model.obj" sub_mesh_index="0" material_name="rock_2_0" material_path="project/models/rock_2/rock_2_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="plan_aleppo_1147" id="7805643317414785266" active="true" position="-15 2.79 12" rotation="0 0 0 1" scale=".68 .68 .68">
-    <prefab file="project/game_resources/trees/plan_aleppo_1147/plan_aleppo_1147.prefab" />
+   <Entity name="stone_pine_v3_1147" id="7805643317414785266" active="true" position="-15 2.79 12" rotation="0 0 0 1" scale=".68 .68 .68">
+    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
-   <Entity name="plan_olive_3511" id="7805186466560554846" active="true" position="-19 2.79 3" rotation="0 0 0 1" scale=".8 .8 .8">
-    <prefab file="project/game_resources/trees/plan_olive_3511/plan_olive_3511.prefab" />
+   <Entity name="ac_olive_old_3511" id="7805186466560554846" active="true" position="-19 2.79 3" rotation="0 0 0 1" scale=".8 .8 .8">
+    <prefab file="project/models/trees/ac_olive_old/ac_olive_old.prefab" />
    </Entity>
-   <Entity name="plan_aleppo_1149" id="7805244876248255590" active="true" position="15 2.79 13" rotation="0 0 0 1" scale=".7 .7 .7">
-    <prefab file="project/game_resources/trees/plan_aleppo_1149/plan_aleppo_1149.prefab" />
+   <Entity name="stone_pine_v3_1149" id="7805244876248255590" active="true" position="15 2.79 13" rotation="0 0 0 1" scale=".7 .7 .7">
+    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="lamp_light" id="3666716566556158138" active="true" position="2.6 6.3 -12" rotation="0 0 0 1" scale="1 1 1">
     <light flags="1" light_type="1" color_r="1" color_g="0.819999993" color_b="0.600000024" temperature="3200" intensity="8" intensity_photometric="650" range="16" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="60" distance_shadows="45" distance_volumetric="32" />

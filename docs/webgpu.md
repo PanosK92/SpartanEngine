@@ -127,5 +127,5 @@ The release waits on this job like it does on the other platforms.
 - No tessellation stage: materials with tessellation draw through the regular path, without displacement.
 - No vendor upscalers: a saved XeSS or DLSS choice falls back to the engine's TAAU for the session, and `spartan.xml` keeps the saved choice for the other backends.
 - The browser build is single-threaded, so CPU-heavy worlds run slower than natively.
-- wasm32 caps the heap at 4 GB; large worlds such as `game.world` don't fit. Loading a second world in one page has run out of memory.
+- The 4 GB wasm32 heap can limit the size of a world. Loading a second world in one page has run out of memory.
 - Pointer warping isn't available in a browser, so camera controls that recentre the mouse log `SetMousePosition` errors.

@@ -13,7 +13,7 @@
 
 namespace spartan::wildlife
 {
-    // game_resources/wildlife/sources/wildlife.py exports one indexed mesh per joint, relative to its pivot.
+    // A wildlife model contains one indexed mesh per joint, relative to its pivot.
     struct Model
     {
         struct Part

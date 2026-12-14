@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES =======================
 #include "pch.h"
 #include "McpAssistant.h"
+#include "core/Engine.h"
 #include "mcp/McpServer.h"
 #include "input/Input.h"
 #include "file_system/FileSystem.h"
@@ -1023,6 +1024,14 @@ namespace
 
     bool find_assistant_script(std::filesystem::path& script_path)
     {
+        if (spartan::Engine::IsProjectMode())
+        {
+            // The helper ships with the editor, while the working directory belongs to the project.
+            const auto engine_root = std::filesystem::path(spartan::FileSystem::GetExecutableDirectory()).parent_path();
+            script_path = engine_root / "tools/mcp/spartan_engine/assistant.mjs";
+            return std::filesystem::is_regular_file(script_path);
+        }
+
         const std::filesystem::path candidates[] =
         {
             "tools/mcp/spartan_engine/assistant.mjs",
@@ -1215,9 +1224,13 @@ namespace
         }
 
         set_busy(true, "starting assistant");
-        const std::string command =
+        std::string command =
             "node \"" + script_path.string() + "\" --port=" + std::to_string(assistant_port) +
             " --engine-port=" + std::to_string(spartan::McpServer::GetPort());
+        if (spartan::Engine::IsProjectMode())
+        {
+            command += " \"--project-root=" + std::filesystem::current_path().parent_path().generic_string() + "\"";
+        }
 
     #ifdef _WIN32
         STARTUPINFOA startup_info = {};

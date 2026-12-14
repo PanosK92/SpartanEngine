@@ -3,7 +3,7 @@ Objective look at the procedural engine sound: renders scripted scenarios for ev
 the live synthesizer and turns them into spectrograms, engine order maps, cycle waveforms and a
 metrics file, so a change can be judged by numbers and pictures and not only by ear.
 
-    python tools/engine_sound/analyze.py render  [--out DIR] [--cars a,b] [--scenarios a,b] [--view chase]
+    python tools/engine_sound/analyze.py render  [--out DIR] [--cars-dir DIR] [--cars a,b] [--scenarios a,b] [--view chase]
                                                  [--sample_rate 44100] [--scenarios hold --rpm 6000 --throttle 0]
     python tools/engine_sound/analyze.py analyze DIR
     python tools/engine_sound/analyze.py compare DIR_BEFORE DIR_AFTER [--out DIR]
@@ -25,7 +25,7 @@ from scipy.signal import butter, sosfiltfilt, stft
 
 root = Path(__file__).resolve().parent
 repo = root.parent.parent
-cars_dir = repo / "binaries" / "project" / "game_resources" / "cars"
+cars_dir = repo / "binaries" / "project" / "models" / "cars"
 all_scenarios = ["idle", "start", "wot_sweep", "part_sweep", "overrun", "limiter", "blips", "pulls"]
 # passed straight through to the renderer when given, hold is the scenario that reads rpm and throttle
 render_options = ("engine_stage", "exhaust_stage", "intake_stage", "turbo_stage", "muffler", "sample_rate", "rpm", "throttle")
@@ -281,7 +281,7 @@ def command_render(args):
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     # every car owns a folder: cars/<name>/<name>.car
-    cars = sorted(cars_dir.glob("*/*.car"))
+    cars = sorted(args.cars_dir.glob("*/*.car"))
     if args.cars:
         wanted = args.cars.split(",")
         cars = [c for c in cars if c.stem in wanted]
@@ -345,6 +345,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     render = sub.add_parser("render")
     render.add_argument("--out", default=str(root / "out" / "latest"))
+    render.add_argument("--cars-dir", type=Path, default=cars_dir, help="Directory containing the car preset folders")
     render.add_argument("--cars", default="")
     render.add_argument("--scenarios", default="")
     render.add_argument("--view", default="chase", choices=["chase", "hood", "cabin"])

@@ -15,7 +15,6 @@
 <p align="center">
   <a href="https://github.com/PanosK92/SpartanEngine/releases"><img src="https://img.shields.io/badge/Download-2f81f7?style=for-the-badge&logo=github&logoColor=white" height="34" alt="Download"></a>&nbsp;
   <a href="docs/README.md"><img src="https://img.shields.io/badge/Documentation-21262d?style=for-the-badge" height="34" alt="Documentation"></a>&nbsp;
-  <a href="https://github.com/PanosK92/SpartanEngine/blob/master/plan.md"><img src="https://img.shields.io/badge/The_Plan-21262d?style=for-the-badge" height="34" alt="The Plan"></a>&nbsp;
   <a href="https://github.com/PanosK92/SpartanEngine/wiki"><img src="https://img.shields.io/badge/Wiki-21262d?style=for-the-badge" height="34" alt="Wiki"></a>&nbsp;
   <a href="https://discord.gg/TG5r2BS"><img src="https://img.shields.io/badge/Discord-21262d?style=for-the-badge&logo=discord&logoColor=white" height="34" alt="Discord"></a>&nbsp;
   <a href="https://x.com/panoskarabelas"><img src="https://img.shields.io/badge/X-21262d?style=for-the-badge&logo=x&logoColor=white" height="34" alt="X"></a>&nbsp;
@@ -54,9 +53,9 @@
 
 ## Overview
 
-Most open-source engines stall the moment you leave a small demo room. **Spartan is built for a different league.** It streams a seamless **33 × 25 km island** carpeted in **11+ million instanced trees, undergrowth and rocks** at **200+ km/h with zero traversal stutters at 60+ FPS** — while running real-time ray-traced lighting, volumetric atmosphere, an FFT ocean, live traffic and a **200 Hz racing-sim vehicle model** on top of a virtualized, GPU-driven C++ renderer.
+Spartan combines a GPU-driven C++ renderer with a 200 Hz vehicle simulation. Stream terrain and vegetation as you drive, build roads with splines and light the scene with real-time ray tracing.
 
-And it is no longer just a renderer — it ships everything a finished game needs:
+The editor includes tools for building and shipping games.
 
 <table>
   <tr>
@@ -68,10 +67,16 @@ And it is no longer just a renderer — it ships everything a finished game need
   </tr>
 </table>
 
-The bundled worlds show the range, from **Game**, a playable racing game across the island of Zakynthos, to path-traced interiors, a car showroom and a real-time studio human showcase. Its rendering technology ships in **Godot Engine** and **S.T.A.L.K.E.R. Anomaly**, it features in a **published programming book**, and more than **600 engineers** follow its development on Discord.
+The [example worlds](worlds/README.md) include a driving playground, path-traced interiors, a car showroom and a real-time character study. Spartan’s rendering technology ships in **Godot Engine** and **S.T.A.L.K.E.R. Anomaly**, it features in a **published programming book**, and more than **600 engineers** follow its development on Discord.
 
 > [!IMPORTANT]
 > **Built for veterans.** Spartan is one engineer's engine, so there is no support queue and no one-to-one help. There is [documentation](docs/README.md), a [Lua scripting guide](docs/scripting.md) and a codebase written to be read. If you are a high-agency engineer who can take it from there, you can ship with it.
+
+### Where did the island go?
+
+I’m building an open-world driving game set on the Greek island of Zakynthos. It’s a private project I’m developing solo with Spartan. The island used to be one of the editor’s default worlds. The game, its scripts and its assets are no longer bundled with the engine.
+
+For screenshots and development updates, [follow me on X](https://x.com/panoskarabelas) or [join the Spartan Discord](https://discord.gg/TG5r2BS).
 
 ## Showcase
 
@@ -81,12 +86,6 @@ The bundled worlds show the range, from **Game**, a playable racing game across 
   </tr>
   <tr>
     <td colspan="2" align="center"><sub><b>SKIN</b> &nbsp;·&nbsp; Christensen-Burley subsurface scattering, dual-lobe skin specular, 4K micro-pores, 3D stubble, Marschner hair and refractive eyes</sub><br/><b><a href="https://panoskarabelas.com/engine/live/">▶ Click to run it live in your browser</a></b> <sub>(WebGPU, recent Chrome or Edge)</sub></td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src=".github/images/showcase_island_forest.jpg" width="100%" alt="Aerial golden-hour view over Zakynthos: 11+ million instanced trees, undergrowth and rocks carpeting mountain ridges down to the Ionian Sea, streamed seamlessly in Spartan Engine"/></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub><b>ZAKYNTHOS</b> &nbsp;·&nbsp; a seamless 33 × 25 km island with 7.5M+ full-3D trees (11M+ total scattered instances), 200+ spline roads, towns, live traffic, volumetric clouds and an FFT ocean — streamed at 200+ km/h at 60+ FPS with zero traversal stutters</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src=".github/images/showcase_metahuman.jpg" alt="Human: a real-time character in a dark studio with subsurface skin, Marschner hair, procedural eye saccades/blinking and real-time XPBD cloth"/></td>
@@ -112,7 +111,7 @@ The bundled worlds show the range, from **Game**, a playable racing game across 
 
 <table>
   <tr>
-    <td width="33%" valign="top" align="center"><h3>Open-world streaming</h3><sub>33 × 25 km worlds and 11M+ foliage instances streamed at 200+ km/h with zero hitching at 60+ FPS.</sub></td>
+    <td width="33%" valign="top" align="center"><h3>Open-world streaming</h3><sub>Stream terrain tiles, vegetation and road geometry as the camera moves.</sub></td>
     <td width="33%" valign="top" align="center"><h3>No bake, one draw</h3><sub>Aether global illumination, ReSTIR path tracing, hardware RT reflections & shadows, and GPU-driven virtualized geometry in a single indirect draw per pass.</sub></td>
     <td width="33%" valign="top" align="center"><h3>200 Hz simulation</h3><sub>Racing-sim vehicle dynamics, Pacejka tires, thermal brakes and aero inside a general-purpose engine.</sub></td>
   </tr>
@@ -308,7 +307,7 @@ tools/premake5.exe --file=tools/premake.lua --skip-setup vs2026 d3d12
 tools/premake5 --file=tools/premake.lua --skip-setup xcode4 metal
 ```
 
-**Engine and world boundary.** There is no game layer in C++. `source/world/WorldSystems.cpp` installs the world lifecycle hooks: camera controls, vehicle render submissions, breakable trees and the optional world systems (ambient wildlife, ambient atmosphere, road details, layered road surfaces). Vehicle physics and state live under `source/car`, vehicle MCP commands in `source/mcp/McpCommandsCar.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are regular components in `source/world/components`. The optional world systems are off by default; a world turns them on through the `WorldSystems` Lua table from its companion script, the `.lua` with the same name in the world's resource folder (`project/game_resources/scripts/game.lua` for `game.world`), which runs on every load before the roads are built. Worker model imports publish their entity hierarchy through `World::EntityBatch::Commit()` after construction succeeds.
+**Engine and world boundary.** There is no game layer in C++. `source/world/WorldSystems.cpp` installs the world lifecycle hooks: camera controls, vehicle render submissions, breakable trees and the optional world systems (ambient wildlife, ambient atmosphere, road details, layered road surfaces). Vehicle physics and state live under `source/car`, vehicle MCP commands in `source/mcp/McpCommandsCar.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are regular components in `source/world/components`. The optional world systems are off by default; a world turns them on through the `WorldSystems` Lua table from its companion script, the `.lua` with the same name in the world's resource folder (`project/physics_example_resources/scripts/physics_example.lua` for `physics_example.world`), which runs on every load before the roads are built. Worker model imports publish their entity hierarchy through `World::EntityBatch::Commit()` after construction succeeds.
 
 **Physics.** Scene stepping and contact observation use game-independent callbacks; the game installs vehicle contact handling. Vehicle state is opaque to engine consumers, while the existing `Physics` authoring and Lua API remains compatible.
 

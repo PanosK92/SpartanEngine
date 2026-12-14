@@ -2188,7 +2188,7 @@ namespace spartan
         if (abs(m_max_y - m_min_y) < epsilon)
         {
             SP_LOG_WARNING(
-                "terrain min height (%.1f) equals max height, using 0 to 755 for zakynthos-scale relief",
+                "terrain min height (%.1f) equals max height, using the default height range of 0 to 755 meters",
                 m_min_y
             );
             m_min_y = 0.0f;

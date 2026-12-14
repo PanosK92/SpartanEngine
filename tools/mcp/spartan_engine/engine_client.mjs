@@ -6,6 +6,8 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 import net from "node:net";
+import path from "node:path";
+import { checked_world, project_root, project_selected } from "./project_paths.mjs";
 import { append_debug_log } from "./debug_log.mjs";
 
 function protocol_value(value) {
@@ -63,6 +65,7 @@ export class EngineClient {
     this.connect_timeout_ms = connect_timeout_ms;
     this.source = source;
     this.socket = null;
+    this.verified_socket = null;
     this.buffer = "";
     this.pending = [];
     this.pending_by_request_id = new Map();
@@ -76,7 +79,25 @@ export class EngineClient {
     this.cancel_idle_close();
     const started_at = Date.now();
     const request_id = `${this.source}-${Date.now().toString(36)}-${this.next_request_id++}`;
+    let socket;
     const finish = (result, phase = "response") => {
+      if (project_selected && command === "engine_status" && result?.ok)
+      {
+        const root = result.project_root;
+        if (typeof root !== "string" || !path.isAbsolute(root) || path.relative(project_root, root) !== "")
+        {
+          this.verified_socket = null;
+          result = {
+            ...result, ok: false, code: "project_mismatch", retryable: false,
+            error: 'expected project ' + project_root + ', bridge reported ' + (root || 'no project root'),
+            suggested_action: "use a matching editor with --project-root on the selected port",
+          };
+        }
+        else
+        {
+          this.verified_socket = socket;
+        }
+      }
       void append_debug_log({
         type: "engine_command",
         source: this.source,
@@ -114,6 +135,47 @@ export class EngineClient {
       if (!reconnected || !this.socket || this.socket.destroyed)
       {
         return finish({ ok: false, error: "engine connection is not available" }, "connect");
+      }
+    }
+
+    // A reused port may belong to a different editor. Verify each connection before using it.
+    socket = this.socket;
+    if (project_selected && command !== "engine_status")
+    {
+      if (command === "world_load" || command === "world_save")
+      {
+        try
+        {
+          if (args.path) args = { ...args, path: checked_world(args.path, command === "world_load") };
+        }
+        catch (error)
+        {
+          this.schedule_idle_close();
+          return finish({ ok: false, code: "invalid_world_path", error: error.message });
+        }
+      }
+      const saving_current = (command === "world_save" && !args.path) || command === "world_resources_clean";
+      if (this.verified_socket !== socket || saving_current)
+      {
+        const status = await this.command("engine_status", {}, timeout_ms);
+        if (!status.ok) return status;
+        this.cancel_idle_close();
+        if (socket !== this.socket || socket.destroyed || this.verified_socket !== socket)
+        {
+          return finish({ ok: false, code: "engine_unavailable", error: "connection changed during project verification" });
+        }
+        if (saving_current)
+        {
+          try
+          {
+            checked_world(status.world_path || "", false);
+          }
+          catch (error)
+          {
+            this.schedule_idle_close();
+            return finish({ ok: false, code: "invalid_world_path", error: error.message });
+          }
+        }
       }
     }
 
@@ -169,6 +231,7 @@ export class EngineClient {
     this.connecting = new Promise((resolve) => {
       const socket = net.createConnection({ host: this.host, port: this.port });
       this.socket = socket;
+      this.verified_socket = null;
       this.buffer = "";
       let settled = false;
 

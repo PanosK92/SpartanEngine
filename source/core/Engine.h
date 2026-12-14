@@ -31,6 +31,9 @@ namespace spartan
         static bool IsPlayingUnpaused();
         static bool HasArgument(const std::string& argument);
 
+        // --project-root=<directory> keeps the editor and its writable state in a separate project.
+        static bool IsProjectMode();
+
         // --headless (or -headless, or --mcp-control --mcp-hidden): hidden window, no editor ui, no steam,
         // os mouse and gamepads ignored so only mcp injected input drives it, user settings are never written
         static bool IsHeadless();

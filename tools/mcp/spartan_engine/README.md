@@ -49,15 +49,22 @@ Example Cursor MCP entry:
       "type": "stdio",
       "command": "node",
       "args": [
-        "C:/Users/panos/Desktop/spartan_engine/tools/mcp/spartan_engine/server.mjs"
-      ],
-      "cwd": "C:/Users/panos/Desktop/spartan_engine/tools/mcp/spartan_engine"
+        "C:/workspace/spartan/tools/mcp/spartan_engine/server.mjs"
+      ]
     }
   }
 }
 ```
 
 Use `--host=127.0.0.1`, `--port=47777`, or `--timeout-ms=30000` when overriding defaults.
+
+## Separate game checkout
+
+By default the server uses the engine checkout for both source and content. Set `SPARTAN_PROJECT_ROOT` to the absolute game checkout or pass `--project-root=C:/workspace/game` to `server.mjs`. The command line takes precedence. The checkout needs `worlds/` and `binaries/project/`. Before launching an editor, stage the engine runtime data under `binaries/data/`.
+
+Set `SPARTAN_START_WORLD=worlds/example.world` to open a project world when `engine_ensure` or `headless_start` launches an editor. An explicit `world` option overrides this default. The server accepts an absolute start path inside the checkout or a path relative to the checkout or its `binaries/` directory.
+
+The editor executable, builds and source index stay in the engine checkout. Assets, captures, logs and headless session state use the selected game. When attaching to an existing editor, launch it with the same `--project-root=` and match `--mcp-port=` to the server's `--port=`. Check `spartan_status` for both roots, the start world and the connected editor's world. A bridge reporting a different or missing project root is refused.
 
 ## Read-Only Mode
 
@@ -70,10 +77,9 @@ Use read-only mode when an agent should inspect the engine and source without mu
       "type": "stdio",
       "command": "node",
       "args": [
-        "C:/Users/panos/Desktop/spartan_engine/tools/mcp/spartan_engine/server.mjs",
+        "C:/workspace/spartan/tools/mcp/spartan_engine/server.mjs",
         "--read-only"
-      ],
-      "cwd": "C:/Users/panos/Desktop/spartan_engine/tools/mcp/spartan_engine"
+      ]
     }
   }
 }

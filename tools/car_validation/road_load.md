@@ -6,7 +6,7 @@ Use separate temporary build directories for the current model and the previous 
 
 ```powershell
 $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
-$cars = 'binaries/project/game_resources/cars'
+$cars = 'binaries/project/models/cars'
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/current"
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/constant" -ConstantRolling
 foreach ($mode in 'current','constant') {
@@ -101,8 +101,8 @@ Build both variants and run one preset per process. Replace the single preset wi
 
 ```powershell
 $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
-$cars = 'binaries/project/game_resources/cars'
-$car = 'lancia_delta_hf_integrale_evo'
+$cars = 'binaries/project/models/cars'
+$car = 'porsche_911_gt3'
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/current"
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/previous" -LegacyLaunchClutch
 foreach ($mode in 'current','previous') {
@@ -220,7 +220,7 @@ Whole-catalogue and isolated runs agreed within 0.006 s on the launch grid. Four
 
 ## Reproduce the MX-5 comparison with SVJSim
 
-Use separate checkouts outside Spartan of [SVJSim 0.5.0](https://github.com/RFloEng/SVJSim/tree/8b81a5f07a08388816ed6920b63f6754302f6b84) and [SVJ 0.2.0](https://github.com/RFloEng/SVJ-standard-vehicle-json/tree/3ef8d7bef241ba6d94ec6f548f3155d371763e73). Set `$sim` and `$standard` to those checkout directories. Use Python with NumPy and the current build above. The comparator verifies the pinned fixture and edits only a temporary copy.
+Set `$cars` to a catalogue containing `mazda_mx5_nd_2_0` for this comparison. Use separate checkouts outside Spartan of [SVJSim 0.5.0](https://github.com/RFloEng/SVJSim/tree/8b81a5f07a08388816ed6920b63f6754302f6b84) and [SVJ 0.2.0](https://github.com/RFloEng/SVJ-standard-vehicle-json/tree/3ef8d7bef241ba6d94ec6f548f3155d371763e73). Set `$sim` and `$standard` to those checkout directories. Use Python with NumPy and the current build above. The comparator verifies the pinned fixture and edits only a temporary copy.
 
 ```powershell
 $env:PYTHONPATH = "$sim;$standard/svj-py"

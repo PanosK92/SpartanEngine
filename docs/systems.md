@@ -45,7 +45,7 @@ There is no lobby, NAT traversal, encryption, prediction or physics replication.
 
 - [`GeometryGeneration.h`](../source/geometry/GeometryGeneration.h): cubes, quads, grids, spheres, cylinders, cones, tori, capsules, extruded, revolved and swept profiles, pipes along paths, the ocean clipmap and foliage geometry.
 - [`MeshFracture.h`](../source/geometry/MeshFracture.h): real-time 3D Voronoi half-space mesh fracture (`Uniform`, `RadialGlass`, `SplinterWood`, `LayeredStone`), watertight interior plane capping with triplanar UVs, and ground-connectivity analysis (`FindUnsupportedCells`) backing the [`Destructible`](physics_and_vehicles.md#destruction) component.
-- **Trees**: `TreeGenerator` and `TreeSpecies` produce trees from species definitions in `project/game_resources/trees/species/`; the editor's **Tree Creator** edits them.
+- **Trees**: `TreeGenerator` and `TreeSpecies` produce trees from species definitions in `project/models/trees/species/`; the editor's **Tree Creator** edits them.
 - **Meshes** are processed with meshoptimizer: meshlets, LODs and vertex cache optimization. Foliage gets impostors as its last LOD.
 - **Generated cache**: expensive generated data (road meshes, terrain products) is cached per world in `generated_cache/`, LZ4-compressed and checksummed, with a 2 GiB LRU budget ([`GeneratedCache.h`](../source/geometry/GeneratedCache.h)).
 
@@ -82,7 +82,7 @@ The editor's **Sequencer** ([`source/editor/widgets/Sequencer.h`](../source/edit
 - **Channels** animate time scale, mixer gains, time of day, rain, clouds, wind, puddles, fades and letterboxing.
 - **Capture** renders frame sequences offline at a fixed timestep.
 
-Sequences are saved as `project/sequencer_<name>.xml` and played from Lua with `Sequencer.Play(name, entity)`; Plan uses this for shop entrances. The sequencer lives in the editor, so `Sequencer.IsAvailable()` is false in builds without it.
+Sequences are saved as `project/sequencer_<name>.xml` and played from Lua with `Sequencer.Play(name, entity)`. See the five-shot sequence in [cinematic_example.world](../worlds/cinematic_example.world). The sequencer lives in the editor, so `Sequencer.IsAvailable()` is false in builds without it.
 
 [`worlds/cinematic_example.world`](../worlds/cinematic_example.world) is a five-shot cutscene around a dusk monument: a crane in, an orbit, a chase behind a glider on a `SplineFollower`, a shallow depth of field tilt up and a crane out. Its companion script plays `sequencer_cinematic_example.xml` shortly after play starts.
 

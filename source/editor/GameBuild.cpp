@@ -56,12 +56,12 @@ namespace game_build
                 { "<terrain",       { "project/materials", "project/models/forest", "project/models/rock_2", "project/models/island_biomes" } },
                 { "<pedestrians",   { "project/models/mannequiny" } },
                 { "body_type=\"6\"", { "project/models/human_male" } },
-                { "<spline",        { "project/game_resources/textures/island_roads", "project/game_resources/textures/sidewalk" } },
-                { "<traffic",       { "project/game_resources/cars/traffic", "project/game_resources/cars/shared/sounds" } },
-                { "project/game_resources/cars/", { "project/game_resources/cars/packaging.xml" } },
-                { "<race_driver",  { "project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.car", "project/game_resources/cars/shared/sounds" } },
-                { "<route_driver", { "project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.car", "project/game_resources/cars/shared/sounds" } },
-                { "<prefab",       { "project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.car", "project/game_resources/cars/shared/sounds" } }
+                { "<spline",        { "project/materials/sidewalk" } },
+                { "<traffic",       { "project/models/cars/traffic", "project/models/cars/shared/sounds", "project/models/cars/packaging.xml" } },
+                { "project/models/cars/", { "project/models/cars/packaging.xml", "project/models/cars/shared/sounds" } },
+                { "<race_driver",  { "project/models/cars/ferrari_laferrari/ferrari_laferrari.car", "project/models/cars/shared/sounds" } },
+                { "<route_driver", { "project/models/cars/ferrari_laferrari/ferrari_laferrari.car", "project/models/cars/shared/sounds" } },
+                { "<prefab type=\"car\"", { "project/models/cars/ferrari_laferrari/ferrari_laferrari.car", "project/models/cars/shared/sounds" } }
             };
             return rules;
         }
@@ -84,7 +84,8 @@ namespace game_build
         struct Plan
         {
             fs::path engine_directory;
-            fs::path root_directory; // the repository, worlds live next to the engine binaries
+            fs::path project_directory; // the project's binaries, also the editor's working directory
+            fs::path root_directory;    // the project repository, including worlds/
             fs::path output_directory;
             map<string, fs::path> files;                        // destination inside the package -> source
             map<string, vector<pair<string, string>>> rewrites; // destination -> text replacements
@@ -156,6 +157,11 @@ namespace game_build
             return canonical_path(fs::path(spartan::FileSystem::GetExecutableDirectory()));
         }
 
+        fs::path project_directory()
+        {
+            return spartan::Engine::IsProjectMode() ? canonical_path(fs::current_path()) : engine_directory();
+        }
+
         // equal paths count as within, both sides are expected to be canonical
         bool is_within(const fs::path& path, const fs::path& directory)
         {
@@ -185,9 +191,9 @@ namespace game_build
         // files outside the engine folder keep their place relative to the repository, so ../worlds/x becomes worlds/x
         bool destination_for(const Plan& plan, const fs::path& source, string& destination)
         {
-            if (is_within(source, plan.engine_directory))
+            if (is_within(source, plan.project_directory))
             {
-                destination = source.lexically_relative(plan.engine_directory).generic_string();
+                destination = source.lexically_relative(plan.project_directory).generic_string();
                 return true;
             }
 
@@ -331,7 +337,7 @@ namespace game_build
                 return;
             }
 
-            const fs::path source = canonical_path(plan.engine_directory / path);
+            const fs::path source = canonical_path(plan.project_directory / path);
             error_code ec;
             if (!fs::exists(source, ec))
             {
@@ -399,7 +405,8 @@ namespace game_build
                 return;
             }
 
-            if (to_lower(source.extension().string()) == ".world")
+            const string extension = to_lower(source.extension().string());
+            if (extension == ".world" || extension == ".prefab")
             {
                 for (const DefaultAssetRule& rule : default_asset_rules())
                 {
@@ -471,7 +478,7 @@ namespace game_build
 
         void add_path(Plan& plan, const string& path, const bool required)
         {
-            const fs::path source = resolve(plan.engine_directory, path);
+            const fs::path source = resolve(plan.project_directory, path);
             error_code ec;
             if (!fs::exists(source, ec))
             {
@@ -545,9 +552,9 @@ namespace game_build
 
             // development builds compile shaders from the source tree, the copy in data/ can be stale and
             // no longer match the engine's constant buffers, so ship the directory the engine actually reads
-            const fs::path data_directory    = plan.engine_directory / "data";
+            const fs::path data_directory    = plan.project_directory / "data";
             const fs::path shaders_in_data   = canonical_path(data_directory / "shaders");
-            const fs::path shaders_in_use    = canonical_path(resolve(plan.engine_directory, spartan::ResourceCache::GetResourceDirectory(spartan::ResourceDirectory::Shaders)));
+            const fs::path shaders_in_use    = canonical_path(resolve(plan.project_directory, spartan::ResourceCache::GetResourceDirectory(spartan::ResourceDirectory::Shaders)));
             const bool shaders_from_source   = shaders_in_use != shaders_in_data && fs::is_directory(shaders_in_use, ec);
             for (const fs::directory_entry& entry : fs::directory_iterator(data_directory, ec))
             {
@@ -583,7 +590,7 @@ namespace game_build
             set_step("Collecting worlds", 0.03f);
             for (size_t i = 0; i < options.worlds.size(); ++i)
             {
-                const fs::path world = resolve(plan.engine_directory, options.worlds[i]);
+                const fs::path world = resolve(plan.project_directory, options.worlds[i]);
                 string destination;
                 if (!destination_for(plan, world, destination))
                 {
@@ -605,7 +612,7 @@ namespace game_build
                 }
 
                 // materials and textures here are found by the scan, but nothing names the folder's other files
-                const fs::path resources = resolve(plan.engine_directory, spartan::World::GetResourceDirectory(options.worlds[i]));
+                const fs::path resources = resolve(plan.project_directory, spartan::World::GetResourceDirectory(options.worlds[i]));
                 if (fs::is_directory(resources, ec))
                 {
                     add_directory(plan, resources, true);
@@ -614,7 +621,7 @@ namespace game_build
 
             // shared scripts are small and may dofile each other, but only the ones a world names are followed,
             // the rest belong to other worlds and would drag their assets along
-            const fs::path scripts = plan.engine_directory / "project" / "scripts";
+            const fs::path scripts = plan.project_directory / "project" / "scripts";
             if (fs::is_directory(scripts, ec))
             {
                 add_directory(plan, scripts, false);
@@ -622,7 +629,7 @@ namespace game_build
             if (options.asset_mode == AssetMode::EntireProject)
             {
                 set_step("Collecting the project folder", 0.04f);
-                add_directory(plan, plan.engine_directory / "project", true);
+                add_directory(plan, plan.project_directory / "project", true);
             }
             for (const string& folder : options.extra_folders)
             {
@@ -897,7 +904,8 @@ namespace game_build
             const auto time_start = chrono::steady_clock::now();
             Plan plan;
             plan.engine_directory = engine_directory();
-            plan.root_directory   = plan.engine_directory.parent_path();
+            plan.project_directory = project_directory();
+            plan.root_directory   = plan.project_directory.parent_path();
             plan.output_directory = canonical_path(fs::path(options.output_directory));
             plan.include_cache    = options.include_cache;
 
@@ -1021,11 +1029,12 @@ namespace game_build
             return "Pick at least one world, the first one is where the game starts.";
         }
 
-        const fs::path engine = engine_directory();
+        const fs::path engine  = engine_directory();
+        const fs::path project = project_directory();
         error_code ec;
         for (const string& world : options.worlds)
         {
-            if (!fs::is_regular_file(resolve(engine, world), ec))
+            if (!fs::is_regular_file(resolve(project, world), ec))
             {
                 return "World not found: " + world;
             }
@@ -1042,9 +1051,9 @@ namespace game_build
             return "The output folder has to be an absolute path.";
         }
 
-        if (is_within(output, engine) || is_within(engine, output))
+        if (is_within(output, engine) || is_within(engine, output) || is_within(output, project) || is_within(project, output))
         {
-            return "The output folder can't be inside the engine folder or contain it.";
+            return "Keep the output folder separate from the engine and project binaries.";
         }
 
         if (fs::exists(output, ec))
@@ -1134,11 +1143,11 @@ namespace game_build
     Options load_options()
     {
         Options options;
-        const fs::path engine = engine_directory();
-        options.output_directory = (engine.parent_path().parent_path() / "spartan_game").generic_string();
+        const fs::path project = project_directory();
+        options.output_directory = (project.parent_path().parent_path() / "spartan_game").generic_string();
 
         pugi::xml_document document;
-        if (!document.load_file((engine / options_file_name).string().c_str()))
+        if (!document.load_file((project / options_file_name).string().c_str()))
         {
             const string& world = spartan::World::GetFilePath();
             if (!world.empty())
@@ -1216,7 +1225,7 @@ namespace game_build
         {
             folders.append_child("folder").text().set(folder.c_str());
         }
-        document.save_file((engine_directory() / options_file_name).string().c_str(), "  ");
+        document.save_file((project_directory() / options_file_name).string().c_str(), "  ");
     }
 
     string normalize_world_path(const string& path)
@@ -1226,15 +1235,15 @@ namespace game_build
             return "";
         }
 
-        const fs::path engine   = engine_directory();
-        const fs::path absolute = resolve(engine, trim(path));
-        const fs::path relative = absolute.lexically_relative(engine);
+        const fs::path project   = project_directory();
+        const fs::path absolute = resolve(project, trim(path));
+        const fs::path relative = absolute.lexically_relative(project);
         return relative.empty() ? absolute.generic_string() : relative.generic_string();
     }
 
     vector<string> find_worlds()
     {
-        const fs::path engine = engine_directory();
+        const fs::path project = project_directory();
         vector<string> worlds;
         set<string> seen;
         auto add = [&](const fs::path& path)
@@ -1247,7 +1256,7 @@ namespace game_build
         };
 
         error_code ec;
-        for (const fs::path& directory : { engine.parent_path() / "worlds", engine / "project" })
+        for (const fs::path& directory : { project.parent_path() / "worlds", project / "project" })
         {
             for (const fs::directory_entry& entry : fs::directory_iterator(directory, ec))
             {
@@ -1261,7 +1270,7 @@ namespace game_build
         const string& current = spartan::World::GetFilePath();
         if (!current.empty())
         {
-            add(resolve(engine, current));
+            add(resolve(project, current));
         }
 
         sort(worlds.begin(), worlds.end());

@@ -161,16 +161,16 @@ WorldSystems.SetRoadDetails(true)
 WorldSystems.SetLayeredRoads("roads", "project/materials/island_roads/", "island")
 ```
 
-All four are off by default. See `project/game_resources/scripts/game.lua` and [Lua scripting](scripting.md#world-companion-scripts).
+All four are off by default. See [Lua scripting](scripting.md#world-companion-scripts).
 
 ## Prefabs
 
 [`source/world/Prefab.h`](../source/world/Prefab.h) supports two kinds:
 
-- **File prefabs** (`.prefab`): an entity subtree saved with `Prefab::SaveToFile` and instanced with `<prefab file="project/game_resources/cars/ferrari_laferrari/ferrari_laferrari.prefab" .../>`. Attributes on the instance node become overrides, and components or children added to an instance are saved as `prefab_override` entries. Ids are regenerated on load.
+- **File prefabs** (`.prefab`): an entity subtree saved with `Prefab::SaveToFile` and instanced with `<prefab file="project/models/cars/ferrari_laferrari/ferrari_laferrari.prefab" .../>`. Attributes on the instance node become overrides, and components or children added to an instance are saved as `prefab_override` entries. Ids are regenerated on load.
 - **Code prefabs**: a type name registered with `Prefab::Register(name, create_fn)` and instanced with `<prefab type="car" .../>`.
 
-A car's prefab lives in its own folder next to its physics preset and model, `project/game_resources/cars/<car>/<car>.prefab`. Every car in the bundled worlds is the `ferrari_laferrari.prefab`, with per-scene overrides.
+A car's prefab lives in its own folder next to its physics preset and model, `project/models/cars/<car>/<car>.prefab`. The showroom uses `ferrari_laferrari.prefab` with per-scene overrides.
 
 ## Resources
 

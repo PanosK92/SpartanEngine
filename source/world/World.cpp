@@ -1991,6 +1991,14 @@ namespace spartan
         );
     }
 
+    string World::ResolveResourcePath(const string& world_path, const string& shared_path)
+    {
+        const string directory = GetResourceDirectory();
+        if (!directory.empty() && FileSystem::Exists(directory + world_path))
+            return filesystem::path(directory + world_path).lexically_normal().generic_string();
+        return string(ResourceCache::GetProjectDirectory()) + shared_path;
+    }
+
     void World::SetGeneratedResourceDirectory(
         const string& directory
     )

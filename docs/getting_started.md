@@ -175,7 +175,7 @@ World definitions (`.world` files) are versioned in `worlds/`. Their binary asse
 
 ## Run
 
-The engine always switches its working directory to the executable's folder (`binaries/`, see [`source/core/main.cpp`](../source/core/main.cpp)), so resource paths are relative to `binaries/` (`project/...`, `data/...`, `../worlds/...`).
+By default, the engine switches its working directory to the executable's folder (`binaries/`, see [`source/core/main.cpp`](../source/core/main.cpp)), so resource paths are relative to `binaries/` (`project/...`, `data/...`, `../worlds/...`).
 
 - Launch the executable and choose a world in the **World Launcher**, or press **Ctrl+O**.
 - Press **F5** to play, **F6** to pause, and **Ctrl+P** to search every shortcut.
@@ -184,6 +184,8 @@ The engine always switches its working directory to the executable's folder (`bi
 
 | Argument | Effect |
 | -------- | ------ |
+| `--world <file>` | Opens a world at startup. Relative paths start in the selected project's `binaries` directory. |
+| `--project-root=<directory>` | Uses an external project containing `worlds`, `binaries/project` and staged engine data in `binaries/data`. |
 | `-game` | Starts with editor panels hidden (editor code stays in the binary) |
 | `--headless`, `-headless` | Hidden window, no editor UI, no Steam, does not overwrite `spartan.xml`, logs to `binaries/logs/log_headless.txt` |
 | `--mcp-control` | Starts the [MCP bridge](mcp.md) on `127.0.0.1` |
@@ -203,7 +205,7 @@ cd binaries
 .\spartan_d3d12_development.exe --mcp-control --mcp-port=47777 --no-steam
 ```
 
-The editor does not take a world path on the command line; load a world through the UI, the MCP `world_load` tool, or a packaged game's `game.xml`.
+To open the bundled physics scene at startup, append `--world ../worlds/physics_example.world`. You can also load worlds through the UI or the MCP `world_load` tool.
 
 ### Shipping a game
 

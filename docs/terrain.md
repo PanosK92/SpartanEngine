@@ -69,7 +69,7 @@ Each painted layer has a 512 × 512 grayscale mask spanning the terrain. World s
 
 Each scatter layer places one asset (with optional variants) by rule. The kinds are **Mesh** (real entities that can collide), **GPU Grass** and **GPU Detail** (free per instance, no entities). The Where card gates a layer by slope, altitude above sea level, biome and ground type. The other cards group instances into patches, size them from slope and altitude, seat them on the ground and limit render and shadow distance. The Result card shows how many instances the last scatter placed and how much of the ground the gates accepted, 0 means the gates are too tight.
 
-The default layers are the Zakynthos island set (pines, olives, scrub, limestone, grass, flowers and pebbles). Switch off the mesh layers a world does not use, their models load with the first surface.
+The default layers include pines, olives, scrub, limestone, grass, flowers and pebbles. Disable unused mesh layers before loading the first surface to skip their models.
 
 ### Analysis
 

@@ -67,7 +67,7 @@
     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="audio_stone" material_path="project/audio_example_resources/materials/audio_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="fountain_water" id="7869355939482807734" active="true" position="-12 0.88 4" rotation="0 0 0 1" scale="2 0.05 2">
-    <audio_source path="project/game_resources/home_garage/audio/fountain.wav" is_3d="true" mute="false" loop="true" play_on_start="true" volume="0.600000024" pitch="1" reverb_enabled="false" reverb_room_size="0.5" reverb_decay="0.5" reverb_wet="0.300000012" ambient="false" ambient_profile="0" group="0" />
+    <audio_source path="project/audio/ambient/fountain.wav" is_3d="true" mute="false" loop="true" play_on_start="true" volume="0.600000024" pitch="1" reverb_enabled="false" reverb_room_size="0.5" reverb_decay="0.5" reverb_wet="0.300000012" ambient="false" ambient_profile="0" group="0" />
     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="audio_water" material_path="project/audio_example_resources/materials/audio_water.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="fountain_column" id="7869651769856547610" active="true" position="-12 1.5 4" rotation="0 0 0 1" scale="0.25 1.6 0.25">
@@ -114,7 +114,7 @@
     </volume>
    </Entity>
    <Entity name="birdsong" id="5242405896585067226" active="true" position="0 2 0" rotation="0 0 0 1" scale="1 1 1">
-    <audio_source path="project/game_resources/soundscapes/birds.wav" is_3d="false" mute="false" loop="true" play_on_start="true" volume="0.200000003" pitch="1" reverb_enabled="false" reverb_room_size="0.5" reverb_decay="0.5" reverb_wet="0.300000012" ambient="false" ambient_profile="0" group="0" />
+    <audio_source path="project/audio/ambient/birds.wav" is_3d="false" mute="false" loop="true" play_on_start="true" volume="0.200000003" pitch="1" reverb_enabled="false" reverb_room_size="0.5" reverb_decay="0.5" reverb_wet="0.300000012" ambient="false" ambient_profile="0" group="0" />
    </Entity>
    <Entity name="hall_light" id="5797170793966546205" active="true" position="0 5.2 22" rotation="0 0 0 1" scale="1 1 1">
     <light flags="1" light_type="1" color_r="1" color_g="0.899999976" color_b="0.779999971" temperature="3200" intensity="8" intensity_photometric="8500" range="14" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="60" distance_shadows="45" distance_volumetric="32" />
@@ -128,21 +128,21 @@
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="audio_plaster" material_path="project/audio_example_resources/materials/audio_plaster.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="olive_-1_0" id="6202200000000000002" active="true" position="-15.5 0.49 -7" rotation="0 -0.258819 0 0.965926" scale="0.64 0.64 0.64">
-    <prefab file="project/game_resources/trees/plan_olive_3511/plan_olive_3511.prefab" />
+    <prefab file="project/models/trees/ac_olive_old/ac_olive_old.prefab" />
    </Entity>
    <Entity name="garden_bed_-1_1" id="6202200000000000003" active="true" position="-15.5 0.3 2" rotation="0 0 0 1" scale="4 0.38 6">
     <physics is_static="true" body_type="0" />
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="audio_plaster" material_path="project/audio_example_resources/materials/audio_plaster.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="olive_-1_1" id="6202200000000000004" active="true" position="-15.5 0.49 2" rotation="0 0.317305 0 0.948324" scale="0.64 0.64 0.64">
-    <prefab file="project/game_resources/trees/plan_olive_3512/plan_olive_3512.prefab" />
+    <prefab file="project/models/trees/olive_v3/olive_v3.prefab" />
    </Entity>
    <Entity name="garden_bed_-1_2" id="6202200000000000005" active="true" position="-15.5 0.3 11" rotation="0 0 0 1" scale="4 0.38 6">
     <physics is_static="true" body_type="0" />
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="audio_plaster" material_path="project/audio_example_resources/materials/audio_plaster.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="olive_-1_2" id="6202200000000000006" active="true" position="-15.5 0.49 11" rotation="0 0.788011 0 0.615661" scale="0.64 0.64 0.64">
-    <prefab file="project/game_resources/trees/plan_olive_3513/plan_olive_3513.prefab" />
+    <prefab file="project/models/trees/ac_olive_old/ac_olive_old.prefab" />
    </Entity>
    <Entity name="facade_baffle_-1_0" id="6202200000000000007" active="true" position="-2.5 2.65 15.66" rotation="0 0 0 1" scale="0.16 5.1 0.48">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="audio_brass" material_path="project/audio_example_resources/materials/audio_brass.xml" material_default="false" flags="1" />
@@ -195,21 +195,21 @@
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="audio_plaster" material_path="project/audio_example_resources/materials/audio_plaster.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="olive_1_0" id="6202200000000000022" active="true" position="15.5 0.49 -7" rotation="0 0.258819 0 0.965926" scale="0.64 0.64 0.64">
-    <prefab file="project/game_resources/trees/plan_olive_3511/plan_olive_3511.prefab" />
+    <prefab file="project/models/trees/ac_olive_old/ac_olive_old.prefab" />
    </Entity>
    <Entity name="garden_bed_1_1" id="6202200000000000023" active="true" position="15.5 0.3 2" rotation="0 0 0 1" scale="4 0.38 6">
     <physics is_static="true" body_type="0" />
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="audio_plaster" material_path="project/audio_example_resources/materials/audio_plaster.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="olive_1_1" id="6202200000000000024" active="true" position="15.5 0.49 2" rotation="0 0.748956 0 0.66262" scale="0.64 0.64 0.64">
-    <prefab file="project/game_resources/trees/plan_olive_3512/plan_olive_3512.prefab" />
+    <prefab file="project/models/trees/olive_v3/olive_v3.prefab" />
    </Entity>
    <Entity name="garden_bed_1_2" id="6202200000000000025" active="true" position="15.5 0.3 11" rotation="0 0 0 1" scale="4 0.38 6">
     <physics is_static="true" body_type="0" />
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="audio_plaster" material_path="project/audio_example_resources/materials/audio_plaster.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="olive_1_2" id="6202200000000000026" active="true" position="15.5 0.49 11" rotation="0 0.990268 0 0.139173" scale="0.64 0.64 0.64">
-    <prefab file="project/game_resources/trees/plan_olive_3513/plan_olive_3513.prefab" />
+    <prefab file="project/models/trees/ac_olive_old/ac_olive_old.prefab" />
    </Entity>
    <Entity name="facade_baffle_1_0" id="6202200000000000027" active="true" position="2.5 2.65 15.66" rotation="0 0 0 1" scale="0.16 5.1 0.48">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="audio_brass" material_path="project/audio_example_resources/materials/audio_brass.xml" material_default="false" flags="1" />

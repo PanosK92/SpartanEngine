@@ -54,6 +54,7 @@ import {
   get_shared_codebase,
   resolve_readable_path,
 } from "./shared_codebase.mjs";
+import { project_selected } from "./project_paths.mjs";
 import {
   constrain_generated_resources,
   generated_resource_command,
@@ -4479,7 +4480,7 @@ async function get_agent({ api_key, model_id, engine_host, engine_port, run }) {
     model: { id: model_id },
     mode: "agent",
     local: {
-      cwd: __dirname,
+      cwd: project_selected ? get_project_root() : __dirname,
       settingSources: [],
       customTools: {
         spartan_engine_command:

@@ -493,7 +493,8 @@ namespace spartan
 
         void pack_textures(Material* material, const uint8_t slot)
         {
-            // get textures
+            // GPU preparation also runs on a cold load. Bind the derived textures
+            // without saving the authored material, just as on a packed cache hit.
             RHI_Texture* texture_color      = material->GetTexture(MaterialTextureType::Color, slot);
             RHI_Texture* texture_normal     = material->GetTexture(MaterialTextureType::Normal, slot);
             RHI_Texture* texture_alpha_mask = material->GetTexture(MaterialTextureType::AlphaMask, slot);
@@ -527,7 +528,7 @@ namespace spartan
                 raw_color->SetFlags(RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream);
                 if (raw_color->LoadFromFile(texture_color->GetResourceFilePath()))
                 {
-                    material->SetTexture(MaterialTextureType::Color, raw_color, slot);
+                    material->SetTexture(MaterialTextureType::Color, raw_color.get(), slot, false);
                     texture_color = raw_color.get();
                 }
             }
@@ -579,7 +580,8 @@ namespace spartan
                 }
 
                 // set the new normal texture
-                material->SetTexture(MaterialTextureType::Normal, texture_normal_new, slot);
+                material->SetTexture(MaterialTextureType::Normal, texture_normal_new.get(), slot, false);
+                material->SetPropertyRuntime(MaterialProperty::Normal, 1.0f);
                 texture_normal = texture_normal_new.get();
             }
 
@@ -627,7 +629,7 @@ namespace spartan
                 {
                     if (!texture_color)
                     {
-                        material->SetTexture(MaterialTextureType::Color, texture_alpha_mask);
+                        material->SetTexture(MaterialTextureType::Color, texture_alpha_mask, 0, false);
                     }
                     else
                     {
@@ -695,7 +697,7 @@ namespace spartan
                     // texture creation and a gpu compression round trip for each of them
                     if (!texture_occlusion && !texture_roughness && !texture_metalness && !texture_height)
                     {
-                        material->SetTexture(MaterialTextureType::Packed, static_cast<RHI_Texture*>(nullptr), slot);
+                        material->SetTexture(MaterialTextureType::Packed, nullptr, slot, false);
                     }
                     else
                     {
@@ -776,7 +778,7 @@ namespace spartan
 
                         // Material::PrepareForGpu uploads after releasing m_mutex
                         texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
-                        material->SetTexture(MaterialTextureType::Packed, texture_packed, slot);
+                        material->SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
                     }
                 }
             }

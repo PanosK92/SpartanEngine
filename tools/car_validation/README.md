@@ -2,12 +2,14 @@
 
 Run `vehicle_validate` through the engine bridge on Windows with MSVC, the x64 PhysX libraries and the local car catalogue. It builds a standalone executable in a temporary directory, runs the registered driveable presets and returns a path to `summary.csv` and `report.json`. Traffic-only models are excluded. Default settings are 200 Hz and 20 °C initial tire temperature.
 
+The engine examples use `binaries/project/models/cars`. With an external project, the bridge looks first for `<world>_resources/cars` matching `SPARTAN_START_WORLD`, then the project's shared `models/cars`. Without either it can use a single world catalogue. For standalone tests, pass the directory that contains the preset folders. Some comparisons below use additional presets outside the example fleet.
+
 For full telemetry on one car, pass the optional `car` file stem to `vehicle_validate` or run these commands from the repository root. The optional fifth argument is the car file stem. Use `-` for the whole fleet. Use a fresh output directory per run.
 
 ```powershell
 $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/build"
-& "$run/build/car_validation.exe" binaries/project/game_resources/cars "$run/results" 200 20 rubra
+& "$run/build/car_validation.exe" binaries/project/models/cars "$run/results" 200 20 rubra
 ```
 
 ### Compare the same fleet across builds
@@ -39,7 +41,7 @@ $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 foreach ($law in "Production", "ConstantSlide", "TMsimple") {
     pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/$law/build" -ContactLaw $law
     if ($LASTEXITCODE) { throw "Build failed for $law" }
-    & "$run/$law/build/car_validation.exe" binaries/project/game_resources/cars "$run/$law/results" 200 20 rubra
+    & "$run/$law/build/car_validation.exe" binaries/project/models/cars "$run/$law/results" 200 20 rubra
     if ($LASTEXITCODE) { throw "Test failed for $law" }
 }
 node tools/car_validation/compare.mjs "$run/Production/results/summary.csv" "$run/ConstantSlide/results/summary.csv"
@@ -57,11 +59,11 @@ By default, `vehicle_validate` uses the local .car as supplied. Two optional inp
 
 For example, across 15 [Car and Driver passing tests](https://www.caranddriver.com/features/a32018270/how-we-test-cars/) at 200 Hz with the production contact model and standard rig conditions, mean absolute 50–70 mph error was 1.15 s on preset masses, 0.97 s at reported curb mass and 0.81 s with another 75 kg. Thirteen cars still accelerated too quickly in the last run. Error averaged 1.21 s for seven manuals held in top gear and 0.45 s for eight automatics allowed to downshift. Check low-rpm torque and road loads separately from kickdown timing. These are three setups of the same cars.
 
-Missing inputs keep their preset values. The bridge saves the applied rows to `setup.txt`. Pass `--setup FILE` before any `--hulls` argument to reproduce the inputs in the standalone fixture. Rows contain a file stem, total kg, front kPa and rear kPa separated by whitespace. Use 0 for unchanged mass or a pair of zeros for unchanged pressures. For example, this runs the two pressures from [Toyo's reproduction of the Evo IX placard](https://octopup.org/img/car/tires/Toyo--2007--Tire-Load-and-Inflation-Tables.pdf#page=8) while retaining the original mass.
+Missing inputs keep their preset values. The bridge saves the applied rows to `setup.txt`. Pass `--setup FILE` before any `--hulls` argument to reproduce the inputs in the standalone fixture. Rows contain a file stem, total kg, front kPa and rear kPa separated by whitespace. Use 0 for unchanged mass or a pair of zeros for unchanged pressures. Set `$cars` to the path of a catalogue containing `mitsubishi_lancer_evo_ix`. These commands apply both pressures from [Toyo's reproduction of the Evo IX placard](https://octopup.org/img/car/tires/Toyo--2007--Tire-Load-and-Inflation-Tables.pdf#page=8) while retaining the original mass.
 
 ```powershell
 'mitsubishi_lancer_evo_ix 0 220 200' | Set-Content -Encoding ascii "$run/setup.txt"
-& "$run/build/car_validation.exe" binaries/project/game_resources/cars "$run/evo" 200 20 mitsubishi_lancer_evo_ix --setup "$run/setup.txt"
+& "$run/build/car_validation.exe" $cars "$run/evo" 200 20 mitsubishi_lancer_evo_ix --setup "$run/setup.txt"
 ```
 
 ### Match the in-game chassis
@@ -71,7 +73,7 @@ Cars with a borrowed visual model use the preset dimensions in both the engine a
 Append `--hulls` and the path to that export as the last two CLI arguments for a single-car run or a replay. For example, after exporting the Rubra, use
 
 ```powershell
-& "$run/build/car_validation.exe" binaries/project/game_resources/cars "$run/rubra" 200 20 rubra --hulls binaries/car_validation_hulls.csv
+& "$run/build/car_validation.exe" binaries/project/models/cars "$run/rubra" 200 20 rubra --hulls binaries/car_validation_hulls.csv
 ```
 
 For a single car, `inertia.csv` compares design targets with the assembled PhysX tensor before settling. All moments are in kg m². X is pitch, Y yaw and Z roll. A `sprung` target applies only to the body, so its assembled values include additional component inertia. For `assembled` and `estimated` targets the fixture checks all six independent entries after adding the wheels, links and driveline back in. A shape fallback on an infeasible tensor can fail this check.
@@ -89,7 +91,7 @@ For frequency checks, compare the same car, inputs and temperatures at 100, 150 
 To approximate the environment in a recorded run, copy the starting tire temperature and average air, road, pressure and world-space wind over the maneuver. The CLI accepts six extra numbers after the car selector, in the same order as the following example from the GT3 playground. The road stays dry. Conditions stay constant, so gusts, gradual warming, contact geometry and other traffic can still cause differences.
 
 ```powershell
-& "$run/build/car_validation.exe" binaries/project/game_resources/cars "$run/warm" 200 28 porsche_911_gt3 28.0393 34.7661 101325 0.9606 0.017 0.4161
+& "$run/build/car_validation.exe" binaries/project/models/cars "$run/warm" 200 28 porsche_911_gt3 28.0393 34.7661 101325 0.9606 0.017 0.4161
 ```
 
 The bridge accepts `air_c`, `road_c`, `pressure_pa` and `wind_ms` (a three-element array). Defaults are 20 °C air and road, 101325 Pa and zero wind. Density follows the engine's dry-air equation, pressure / (287.05 × absolute air temperature). This gives 1.204 kg/m³ at the defaults. Earlier runs used a fixed 1.225 kg/m³.
@@ -99,7 +101,7 @@ The bridge accepts `air_c`, `road_c`, `pressure_pa` and `wind_ms` (a three-eleme
 For a dry, flat run starting from rest, the standalone executable can instead consume a fresh, single-car playground CSV from frame zero. Use the recorded physics rate, initial tire temperature and car stem. For example, after the build above run
 
 ```powershell
-& "$run/build/car_validation.exe" binaries/project/game_resources/cars "$run/replay" 200 28 porsche_911_gt3 --replay "$run/playground.csv"
+& "$run/build/car_validation.exe" binaries/project/models/cars "$run/replay" 200 28 porsche_911_gt3 --replay "$run/playground.csv"
 ```
 
 The output is `replay.csv` in the chosen directory. The simulation receives the target controls and weather on each tick. It does not copy the recorded velocities, tire loads, steering correction or gear changes. An airborne spawn uses the first recorded height above the flat ground. Grounded cars start settled. Use a forward-facing car with automatic shifts on a level, unobstructed surface. The flat scene has no track objects or traffic. Exclude any samples after a collision in the source. A different hull, initial state or surface can change the outcome. Use the current telemetry format with weather columns and disable skeleton logging to keep the recording small.

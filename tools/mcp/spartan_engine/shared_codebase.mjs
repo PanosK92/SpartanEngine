@@ -7,12 +7,8 @@ Commercial use requires written permission and negotiated payment terms.
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { CodebaseIndex } from "./codebase_index.mjs";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const project_root = path.resolve(__dirname, "../../..");
+import { engine_root, project_root, project_selected, binaries_directory } from "./project_paths.mjs";
 
 let shared_codebase = null;
 
@@ -29,6 +25,7 @@ export async function resolve_readable_path(file_path)
   }
   const candidates = path.isAbsolute(raw)
     ? [raw]
+    : project_selected ? [path.resolve(binaries_directory, raw), path.resolve(project_root, raw)]
     : [
         path.resolve(raw),
         path.resolve(project_root, raw),
@@ -57,7 +54,7 @@ export function get_shared_codebase({ eager = false } = {})
 {
   if (!shared_codebase)
   {
-    shared_codebase = new CodebaseIndex(project_root);
+    shared_codebase = new CodebaseIndex(engine_root);
   }
 
   if (eager && !shared_codebase.ready && !shared_codebase.indexing)

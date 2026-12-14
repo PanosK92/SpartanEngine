@@ -1,5 +1,5 @@
---- a/binaries/project/game_resources/cars/rubra/rubra.lua
-+++ b/binaries/project/game_resources/cars/rubra/rubra.lua
+--- a/binaries/project/models/cars/rubra/rubra.lua
++++ b/binaries/project/models/cars/rubra/rubra.lua
 @@ -83,7 +83,7 @@
      door = { position = Vector3(1.30, 0.0, 0.18), look = Vector3(-0.80, -0.45, -0.25), up = Vector3(0.0, 1.0, 0.0) },
      -- head down and in under the roof, leaning towards the cabin

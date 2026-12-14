@@ -173,7 +173,7 @@ export async function wait_for_bridge(host, port, child, timeout_ms)
       }
 
       const result = await probe.command("engine_status", {}, 2000);
-      if (result.ok)
+      if (result.ok || result.code === "project_mismatch")
       {
         return result;
       }
