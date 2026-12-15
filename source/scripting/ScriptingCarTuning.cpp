@@ -16,9 +16,13 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../car/CarPhysics.h"
 #include "../car/CarPresets.h"
 #include "../car/CarSimulation.h"
+#include "../file_system/FileSystem.h"
+#include "../io/pugixml.hpp"
+#include <sstream>
 #include <physx/PxPhysicsAPI.h>
 #include "../world/Entity.h"
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_stdinc.h>
 #include "../physics/PhysicsWorld.h"
 #include "../core/ThreadPool.h"
@@ -195,16 +199,25 @@ namespace spartan::scripting
                 garage_write.get();
         }
 
-        const std::string& garage_directory()
+        std::string pref_directory(const char* app)
         {
-            static const std::string directory = []
-            {
-                char* path = SDL_GetPrefPath("Spartan", "Plan");
-                std::string result = path ? path : "";
-                SDL_free(path);
-                return result;
-            }();
+            char* path = SDL_GetPrefPath("Spartan", app);
+            std::string result = path ? path : "";
+            SDL_free(path);
+            return result;
+        }
+
+        std::string& garage_directory()
+        {
+            static std::string directory = pref_directory("Garage");
             return directory;
+        }
+
+        std::string slot_path(const std::string& slot)
+        {
+            if (garage_directory().empty() || slot.empty() || slot.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos)
+                return {};
+            return garage_directory() + slot + ".sav";
         }
 
         std::string garage_path(const ::car::Simulation& simulation)
@@ -267,6 +280,92 @@ namespace spartan::scripting
         visual::table tuning(state, "CarTuning");
 
         tuning["GetSaveDirectory"] = []() { return garage_directory(); };
+
+        visual::table saves(state, "SaveData");
+        saves["SetFolder"] = [](const std::string& name)
+        {
+            if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) return false;
+            finish_garage_write();
+            garage_directory() = pref_directory(name.c_str());
+            return !garage_directory().empty();
+        };
+        saves["Read"] = [](const std::string& slot) -> std::optional<std::string>
+        {
+            const auto path = slot_path(slot);
+            if (path.empty() || !SDL_GetPathInfo(path.c_str(), nullptr)) return std::nullopt;
+            size_t size = 0;
+            auto* data = static_cast<char*>(SDL_LoadFile(path.c_str(), &size));
+            // Distinguish an unreadable slot from an unused one.
+            std::string contents = data ? std::string(data, size) : "";
+            SDL_free(data);
+            return contents;
+        };
+        // Scripts own the file format. A single rename replaces the entire slot.
+        saves["Write"] = [](const std::string& slot, const std::string& data)
+        {
+            const auto path = slot_path(slot);
+            if (path.empty()) return false;
+            const auto temp = path + ".tmp";
+            if (SDL_SaveFile(temp.c_str(), data.data(), data.size()) && SDL_RenamePath(temp.c_str(), path.c_str()))
+                return true;
+            SDL_RemovePath(temp.c_str());
+            return false;
+        };
+
+        tuning["GetModel"] = [](sol::optional<Entity*> entity) -> std::string
+        {
+            Car* car = resolve_car(entity);
+            return car && car->GetDefinition() ? FileSystem::GetFileNameWithoutExtensionFromFilePath(car->GetDefinition()->file_path) : "";
+        };
+        tuning["SetModelPickerEnabled"] = [](sol::optional<Entity*> entity, bool enabled)
+        {
+            if (Car* car = resolve_car(entity)) car->SetModelPickerEnabled(enabled);
+        };
+        tuning["Snapshot"] = [](sol::optional<Entity*> entity)
+        {
+            pugi::xml_document doc;
+            {
+                std::lock_guard lock(PhysicsWorld::GetMutex());
+                auto* simulation = resolve_simulation(entity);
+                if (!simulation) return std::string();
+                simulation->write_tuning(doc);
+            }
+            std::ostringstream contents;
+            doc.save(contents, "", pugi::format_raw | pugi::format_no_declaration);
+            return contents.str();
+        };
+        // Swap the body on the existing player root, preserving the occupant,
+        // camera, parking spot and reset point. An empty snapshot means stock.
+        tuning["SelectModel"] = [](sol::optional<Entity*> entity, const std::string& model, const std::string& snapshot)
+        {
+            Car* car = resolve_car(entity);
+            if (!car || !car->GetRootEntity() || !car->GetDefinition()) return false;
+            const ::car::car_definition* definition = nullptr;
+            for (const auto& entry : ::car::preset_registry)
+            {
+                if (entry.definition && FileSystem::GetFileNameWithoutExtensionFromFilePath(entry.definition->file_path) == model)
+                {
+                    definition = entry.definition;
+                    break;
+                }
+            }
+            if (!definition) return false;
+            pugi::xml_document doc;
+            if (!snapshot.empty() && !doc.load_buffer(snapshot.data(), snapshot.size())) return false;
+            Entity* root = car->GetRootEntity();
+            const auto rotation = root->GetRotation();
+            const auto ground = root->GetPosition() - math::Vector3::Up * car->GetRootHeight();
+            const bool same = definition == car->GetDefinition();
+            car->LoadDefinition(definition);
+            if (car->GetDefinition() != definition || !car->GetBodyEntity()) return false;
+            car->PlaceAt(ground, math::Quaternion::FromEulerAngles(0, rotation.Yaw(), 0));
+            std::lock_guard lock(PhysicsWorld::GetMutex());
+            auto* simulation = resolve_simulation(entity);
+            if (!simulation) return false;
+            if (!snapshot.empty()) return simulation->read_tuning(doc);
+            if (same) simulation->load_car(definition->performance);
+            return true;
+        };
 
         tuning["GetPlayerCar"] = []() -> Entity*
         {

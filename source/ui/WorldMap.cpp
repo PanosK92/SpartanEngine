@@ -24,6 +24,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/Camera.h"
 #include "../world/components/Traffic.h"
 #include <array>
+#include <charconv>
 #include <span>
 
 namespace spartan::world_map
@@ -58,15 +59,65 @@ namespace spartan::world_map
             }
         };
 
+        enum PlaceType { Garage, CarCare, TuneShop, RaceMeet, Landmark, Planned, PlaceTypeCount };
+
+        struct TagStyle
+        {
+            string tag;
+            PlaceType type;
+            int priority;
+        };
+        vector<TagStyle> place_styles;
+
+        struct Overlay
+        {
+            float section_metres = 0;
+            unordered_map<uint64_t, set<size_t>> highlights;
+            unordered_map<string, bool> visibility;
+        } overlay;
+
         struct Road
         {
+            uint64_t id;
             vector<Vector2> points;
+            vector<float> heights;
+            vector<size_t> section_ends;
+            float length = 0;
             Vector2 min, max;
             float width;
             bool main;
-        };
 
-        enum PlaceType { Garage, CarCare, TuneShop, RaceMeet, Landmark, Planned, PlaceTypeCount };
+            Vector3 Point(size_t i) const { return {points[i].x, heights[i], points[i].y}; }
+
+            void AddPoint(const Vector3& point)
+            {
+                if (overlay.section_metres > 0 && !points.empty())
+                {
+                    // Share boundary samples between adjacent highlights, even on
+                    // straight roads with long gaps between spline frames.
+                    const Vector3 a = Point(points.size() - 1);
+                    const float distance = Vector3::Distance(a, point);
+                    const float end = length + distance;
+                    for (float d = float(section_ends.size() + 1) * overlay.section_metres; d < end; d += overlay.section_metres)
+                    {
+                        if (d > length)
+                        {
+                            const Vector3 p = a.Lerp(point, (d - length) / distance);
+                            points.push_back(xz(p));
+                            heights.push_back(p.y);
+                        }
+                        section_ends.push_back(points.size() - 1);
+                    }
+                    length = end;
+                }
+                points.push_back(xz(point));
+                heights.push_back(point.y);
+                min.x = std::min(min.x, point.x);
+                min.y = std::min(min.y, point.z);
+                max.x = std::max(max.x, point.x);
+                max.y = std::max(max.y, point.z);
+            }
+        };
 
         struct MapLayer
         {
@@ -82,6 +133,8 @@ namespace spartan::world_map
             string name;
             int priority;
             PlaceType type;
+
+            bool Primary() const { return priority < 0 || type < Landmark; }
         };
 
         struct Footprint
@@ -196,16 +249,20 @@ namespace spartan::world_map
                 }
             }
             if (name.empty()) return;
-            if (e->HasTag("home_garage")) type = Garage;
-            else if (e->HasTag("tune_shop")) type = TuneShop;
-            else if (e->HasTag("car_service")) type = CarCare;
-            else if (type != RaceMeet && (e->HasTag("pin_event") || e->HasTag("pin_dealer") ||
-                e->HasTag("pin_used_cars") || e->HasTag("pin_license") || e->HasTag("pin_tune") || e->HasTag("pin_service")))
-                type = Planned;
-
-            const int priority = type < Landmark ? -1 : e->HasTag("pin_city") ? 0 :
-                e->HasTag("pin_town") || e->HasTag("pin_airport") ? 1 :
-                e->HasTag("pin_village") || e->HasTag("pin_mountain") ? 2 : 3;
+            int priority = type == RaceMeet ? -1 : 3;
+            for (const auto& style : place_styles)
+            {
+                if (!e->HasTag(style.tag)) continue;
+                type = style.type;
+                priority = style.priority;
+                break;
+            }
+            if (const auto it = overlay.visibility.find(e->GetObjectName()); it != overlay.visibility.end())
+            {
+                if (!it->second) return;
+                if (type == Planned || type == PlaceTypeCount) type = Landmark;
+            }
+            if (type == PlaceTypeCount) return;
             atlas.places.push_back({e->GetObjectId(), xz(e->GetPosition()), name, priority, type});
             const Place& place = atlas.places.back();
             if (target.place_id == place.id)
@@ -297,19 +354,15 @@ namespace spartan::world_map
                 Spline* spline = e->GetComponent<Spline>();
                 const auto& frames = spline->GetRoadFrames();
                 Road& road = atlas.roads.emplace_back();
+                road.id = e->GetObjectId();
                 road.width = spline->GetRoadWidth() * fabsf(e->GetScale().x);
                 road.main = e->HasTag("main");
                 road.points.reserve(frames.size());
+                road.heights.reserve(frames.size());
                 road.min = road.max = xz(e->GetMatrix() * frames.front().position);
                 for (const auto& frame : frames)
-                {
-                    const Vector2 p = xz(e->GetMatrix() * frame.position);
-                    road.points.push_back(p);
-                    road.min.x = min(road.min.x, p.x);
-                    road.min.y = min(road.min.y, p.y);
-                    road.max.x = max(road.max.x, p.x);
-                    road.max.y = max(road.max.y, p.y);
-                }
+                    road.AddPoint(e->GetMatrix() * frame.position);
+                road.section_ends.push_back(road.points.size() - 1);
             }
         }
 
@@ -523,11 +576,11 @@ namespace spartan::world_map
             dl->AddText(font, size, pixel(point), color, text.c_str());
         }
 
-        void marker(ImDrawList* dl, Vector2 center, PlaceType type, float s)
+        void marker(ImDrawList* dl, Vector2 center, PlaceType type, float s, bool primary = false)
         {
             const ImU32 color = atlas.layers[type].color;
             auto p = [&](int x, int y) { return pixel(center + Vector2(x, y) * s); };
-            if (type == Landmark || type == Planned)
+            if ((type == Landmark || type == Planned) && !primary)
             {
                 dl->AddCircleFilled(pixel(center), (type == Landmark ? 4.1f : 6.5f) * s, ink);
                 if (type == Landmark) dl->AddCircleFilled(pixel(center), 2.5f * s, color);
@@ -536,7 +589,12 @@ namespace spartan::world_map
             }
             dl->AddCircleFilled(pixel(center), 12 * s, ink);
             dl->AddCircle(pixel(center), 10 * s, color, 0, 1.5f * s);
-            if (type == Garage)
+            if (type == Landmark || type == Planned)
+            {
+                dl->AddQuadFilled(p(0,-6), p(6,0), p(0,6), p(-6,0), color);
+                dl->AddCircleFilled(pixel(center), 2 * s, ink);
+            }
+            else if (type == Garage)
             {
                 dl->AddTriangleFilled(p(-7,0), p(0,-6), p(7,0), color);
                 dl->AddRectFilled(p(-5,0), p(5,5), color);
@@ -656,7 +714,25 @@ namespace spartan::world_map
                 const float w = max(road.width * view.scale, (road.main ? 1.85f : 1.05f) * s);
                 if (tl.x > view.max.x + w || tl.y > view.max.y + w || br.x < view.min.x - w || br.y < view.min.y - w)
                     continue;
-                path(dl, view, road.points, w, road.main ? IM_COL32(255, 248, 222, 248) : IM_COL32(220, 227, 222, 222));
+                if (overlay.section_metres <= 0)
+                {
+                    path(dl, view, road.points, w, road.main ? IM_COL32(255, 248, 222, 248) : IM_COL32(220, 227, 222, 222));
+                    continue;
+                }
+                path(dl, view, road.points, w, IM_COL32(153, 165, 176, 200));
+                const auto found = overlay.highlights.find(road.id);
+                if (found == overlay.highlights.end()) continue;
+                // One polyline per continuous run rather than outlining every section.
+                const auto& sections = found->second;
+                for (auto it = sections.begin(); it != sections.end() && *it < road.section_ends.size();)
+                {
+                    const size_t first = *it ? road.section_ends[*it - 1] : 0;
+                    size_t end = *it++;
+                    while (it != sections.end() && *it == end + 1 && *it < road.section_ends.size()) end = *it++;
+                    const size_t last = road.section_ends[end];
+                    path(dl, view, span<const Vector2>(road.points).subspan(first, last - first + 1),
+                        max(w, 2.55f * s), IM_COL32(86, 232, 255, 255));
+                }
             }
         }
 
@@ -686,13 +762,14 @@ namespace spartan::world_map
                 if (!atlas.layers[place.type].visible || target.place_id == place.id) continue;
                 const Vector2 anchor = view.Screen(place.point);
                 if (!view.Inside(anchor, 6 * s) || anchor.y < top || anchor.y > bottom) continue;
-                if (place.type >= Landmark)
+                if (!place.Primary())
                 {
                     pins.push_back({&place, anchor});
                     continue;
                 }
                 // Keep destinations beneath the player arrow selectable at island scale.
-                for (Vector2 offset : {Vector2::Zero, Vector2(-34, 0), Vector2(34, 0), Vector2(0, -34), Vector2(0, 34)})
+                for (Vector2 offset : {Vector2::Zero, Vector2(-34, 0), Vector2(34, 0), Vector2(0, -34), Vector2(0, 34),
+                    Vector2(-34, -34), Vector2(34, -34), Vector2(-34, 34), Vector2(34, 34)})
                 {
                     if (!map.open && offset != Vector2::Zero) break;
                     const Vector2 p = anchor + offset * s;
@@ -705,7 +782,7 @@ namespace spartan::world_map
             for (const Pin& pin : pins)
             {
                 const Place& place = *pin.place;
-                const bool primary = place.type < Landmark;
+                const bool primary = place.Primary();
                 const Vector2 p = pin.point;
                 const float radius = primary ? badge : 6.5f * s;
                 if (!primary && !fits({pixel(p - Vector2(radius)), pixel(p + Vector2(radius))})) continue;
@@ -736,7 +813,7 @@ namespace spartan::world_map
                 if (!primary) reserve(p, radius);
                 const Vector2 anchor = view.Screen(place.point);
                 if (p != anchor) dl->AddLine(pixel(anchor), pixel(p), white, 1.5f * s);
-                marker(dl, p, place.type, primary ? radius / 12 : s);
+                marker(dl, p, place.type, primary ? radius / 12 : s, primary);
                 if (hover) dl->AddCircle(pixel(p), radius + 2 * s, gold, 0, 2 * s);
             }
 
@@ -901,6 +978,118 @@ namespace spartan::world_map
         }
     }
 
+    void SetRoadOverlay(bool enabled, float section_metres)
+    {
+        overlay = {};
+        overlay.section_metres = enabled ? max(1.0f, section_metres) : 0.0f;
+        atlas.next_scan = 0;
+        atlas.roads_key = 0;
+        target = {};
+    }
+
+    void SetRoadHighlight(const string& road_id, int section, bool highlighted)
+    {
+        if (section < 0 || overlay.section_metres <= 0) return;
+        uint64_t id = 0;
+        const char* end = road_id.data() + road_id.size();
+        const auto parsed = from_chars(road_id.data(), end, id);
+        if (parsed.ec != errc{} || parsed.ptr != end) return;
+        if (highlighted) overlay.highlights[id].insert(section);
+        else if (const auto it = overlay.highlights.find(id); it != overlay.highlights.end()) it->second.erase(section);
+    }
+
+    tuple<string, float, float, float> GetNearestRoad(const Vector3& position)
+    {
+        refresh_features();
+        const Road* nearest = nullptr;
+        float arc = 0;
+        float best = FLT_MAX;
+        for (const Road& road : atlas.roads)
+        {
+            const Vector2 bound(clamp(position.x, road.min.x, road.max.x), clamp(position.z, road.min.y, road.max.y));
+            if (Vector2::DistanceSquared(bound, xz(position)) >= best) continue;
+            for (size_t i = 0; i < road.section_ends.size(); ++i)
+            {
+                const size_t first = i ? road.section_ends[i - 1] : 0;
+                Vector3 a = road.Point(first);
+                if (overlay.section_metres > 0 && Vector3::Distance(position, a) > sqrtf(best) + overlay.section_metres)
+                    continue;
+                float distance = float(i) * overlay.section_metres;
+                for (size_t j = first + 1; j <= road.section_ends[i]; ++j)
+                {
+                    const Vector3 b = road.Point(j);
+                    const Vector3 ab = b - a;
+                    const float length = ab.Length();
+                    const float t = clamp(ab.Dot(position - a) / max(0.0001f, ab.LengthSquared()), 0.0f, 1.0f);
+                    const float d = Vector3::DistanceSquared(position, a.Lerp(b, t));
+                    if (d < best)
+                    {
+                        nearest = &road;
+                        arc = distance + t * length;
+                        best = d;
+                    }
+                    distance += length;
+                    a = b;
+                }
+            }
+        }
+        if (!nearest) return {};
+        return {to_string(nearest->id), arc, sqrtf(best), nearest->width};
+    }
+
+    void SetPlaceTagStyle(const string& tag, const string& style, int priority)
+    {
+        PlaceType type;
+        if (style == "hide") type = PlaceTypeCount;
+        else if (style == "garage") type = Garage;
+        else if (style == "service") type = CarCare;
+        else if (style == "tune") type = TuneShop;
+        else if (style == "landmark") type = Landmark;
+        else if (style == "planned") type = Planned;
+        else return;
+        atlas.next_scan = 0;
+        for (auto& entry : place_styles)
+        {
+            if (entry.tag != tag) continue;
+            entry = {tag, type, priority};
+            return;
+        }
+        place_styles.push_back({tag, type, priority});
+    }
+
+    void SetPlaceVisible(const string& entity_name, bool visible)
+    {
+        overlay.visibility[entity_name] = visible;
+        atlas.next_scan = 0;
+        if (!visible && target.place_id)
+        {
+            Entity* e = World::GetEntityById(target.place_id);
+            if (e && e->GetObjectName() == entity_name) target = {};
+        }
+    }
+
+    bool SetWaypoint(const string& entity_name)
+    {
+        if (entity_name.empty())
+        {
+            target = {};
+            return true;
+        }
+        refresh_features();
+        for (const Place& place : atlas.places)
+        {
+            Entity* e = World::GetEntityById(place.id);
+            if (!e || e->GetObjectName() != entity_name) continue;
+            target = {};
+            target.set = true;
+            target.place_id = place.id;
+            target.point = place.point;
+            target.name = place.name;
+            return true;
+        }
+        return false;
+    }
+
     bool IsOpen() { return map.open; }
 
     void HandleInput()
@@ -971,6 +1160,8 @@ namespace spartan::world_map
     {
         close_map();
         atlas = {};
+        place_styles.clear();
+        overlay = {};
         target = {};
         map_terrain::Clear();
     }

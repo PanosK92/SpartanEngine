@@ -199,6 +199,8 @@ namespace spartan
         void SetVehicleSimMode(VehicleSimMode mode);
         VehicleSimMode GetVehicleSimMode() const;
         void LoadDefinition(const car::car_definition* definition);
+        void SetModelPickerEnabled(bool enabled) { m_model_picker_enabled = enabled; }
+        bool GetModelPickerEnabled() const { return m_model_picker_enabled; }
 
         void SetCameraWindShake(bool enabled) { m_camera_wind_shake = enabled; }
         bool GetCameraWindShake() const { return m_camera_wind_shake; }
@@ -344,6 +346,7 @@ namespace spartan
         std::unique_ptr<AiDriver> m_ai_driver;
         bool              m_cinematic       = false;
         CarView           m_current_view    = CarView::Chase;
+        bool m_model_picker_enabled = true;
         CarVisualizationPreset m_visualization_preset = CarVisualizationPreset::Full;
         bool              m_skeleton_show_collision = false;
         std::shared_ptr<CarPhysicsMeshView> m_physics_mesh_view;

@@ -757,6 +757,7 @@ namespace spartan::car_hud
         ImGui::SeparatorText("Vehicle");
         ImGui::SetNextItemWidth(-1);
         const char* name = options.selected >= 0 ? options.names[options.selected].c_str() : "Current model";
+        ImGui::BeginDisabled(!car_instance->GetModelPickerEnabled());
         if (ImGui::BeginCombo("##model", name))
         {
             for (int i = 0; i < static_cast<int>(options.names.size()); ++i)
@@ -767,6 +768,7 @@ namespace spartan::car_hud
             }
             ImGui::EndCombo();
         }
+        ImGui::EndDisabled();
         int mode = options.full_simulation ? 0 : 1;
         ImGui::SetNextItemWidth(-1);
         if (ImGui::Combo("##simulation", &mode, "Full physics\0Traffic physics\0"))

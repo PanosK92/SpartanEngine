@@ -939,6 +939,9 @@ namespace spartan
 
         if (m_body_entity)
         {
+            // The replacement owns the entire visual tree. PlaySession must
+            // not deserialize a second copy of the retired model on Stop.
+            mark_entity_tree_transient(m_body_entity);
             m_body_entity->SetActive(false);
             World::RemoveEntity(m_body_entity);
         }
@@ -987,6 +990,7 @@ namespace spartan
                 const auto index = static_cast<WheelIndex>(i);
                 if (auto* wheel = CarPhysics::Get(*physics).GetWheelEntity(index))
                 {
+                    mark_entity_tree_transient(wheel);
                     wheel->SetActive(false);
                     World::RemoveEntity(wheel);
                 }

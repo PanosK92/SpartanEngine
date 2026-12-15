@@ -19,6 +19,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include <functional>
 //=====================
 
+namespace pugi { class xml_document; }
+
 namespace car
 {
     // Full-load map value, net of losses and including stock boost for net maps.
@@ -523,6 +525,9 @@ namespace car
         std::function<bool()> make_tuning_save(const std::string& path) const;
         bool save_tuning(const std::string& path) const;
         bool load_tuning(const std::string& path);
+        // A profile may embed multiple cars in the same transaction as its wallet.
+        void write_tuning(pugi::xml_document& doc) const;
+        bool read_tuning(const pugi::xml_document& doc);
         void reset_upgrades();
 
         // tune shop access by part name (engine, clutch, lsd...), an unknown name reads -1 and a part the car cannot take has max 0

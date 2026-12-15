@@ -6776,11 +6776,9 @@ namespace car
         return save && save();
     }
 
-    std::function<bool()> Simulation::make_tuning_save(const std::string& path) const
+    void Simulation::write_tuning(pugi::xml_document& doc) const
     {
-        if (path.empty()) return {};
-        auto doc = std::make_shared<pugi::xml_document>();
-        auto root = doc->append_child("garage");
+        auto root = doc.append_child("garage");
         root.append_attribute("version") = 1;
         root.append_attribute("car") = base_spec.name ? base_spec.name : "";
         for (const auto& part : upgrade_parts)
@@ -6803,6 +6801,13 @@ namespace car
         state.append_attribute("km") = condition.distance_km;
         state.append_attribute("oil_km") = condition.oil_distance_km;
         state.append_attribute("nitrous") = condition.nitrous_kg;
+    }
+
+    std::function<bool()> Simulation::make_tuning_save(const std::string& path) const
+    {
+        if (path.empty()) return {};
+        auto doc = std::make_shared<pugi::xml_document>();
+        write_tuning(*doc);
         return [doc, path]()
         {
             const std::string temporary = path + ".tmp";
@@ -6827,9 +6832,13 @@ namespace car
 
     bool Simulation::load_tuning(const std::string& path)
     {
-        if (body && body->getLinearVelocity().magnitude() > 0.5f) return false;
         pugi::xml_document doc;
-        if (!doc.load_file(path.c_str())) return false;
+        return doc.load_file(path.c_str()) && read_tuning(doc);
+    }
+
+    bool Simulation::read_tuning(const pugi::xml_document& doc)
+    {
+        if (body && body->getLinearVelocity().magnitude() > 0.5f) return false;
         auto root = doc.child("garage");
         if (root.attribute("version").as_int() != 1 ||
             std::string(root.attribute("car").as_string()) != (base_spec.name ? base_spec.name : "")) return false;

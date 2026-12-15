@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "RoadRace.h"
+#include <optional>
 #include <unordered_map>
 #include "World.h"
 #include "Entity.h"
@@ -64,7 +65,9 @@ namespace spartan::road_race
             float previous_puddles = 0.0f;
             Vector3 home;
             Quaternion orientation;
+            string id;
             string name;
+            string result_info;
             float clock = 0;
             float finish = 0;
             int laps = 1;
@@ -75,6 +78,9 @@ namespace spartan::road_race
             bool senna = false;
         };
         Session race;
+        // The script ticks before the race. Keep a finish available across restore().
+        optional<Result> pending_result;
+        unordered_map<string, string> event_info;
         vector<uint64_t> meets;
         vector<uint64_t> beacons;
         bool found_meets = false;
@@ -316,6 +322,7 @@ namespace spartan::road_race
             }
             race.senna = course->HasTag("race_senna");
             race.line = line;
+            race.id = to_string(course->GetObjectId());
             race.name = course->GetObjectName();
             race.home = car->GetRootEntity()->GetPosition();
             race.orientation = car->GetRootEntity()->GetRotation();
@@ -400,23 +407,40 @@ namespace spartan::road_race
                 Weather::SetWetness(1.0f, max(race.previous_puddles, 0.22f));
             }
             dress();
+            pending_result.reset();
             SP_LOG_INFO("Road race grid: %s, %.0f m, %zu gates, %zu drivers, %s", race.name.c_str(), race.finish - start, race.gates.size(), race.field.size(), AiDifficultyDisplayName(grid_settings(0).difficulty));
             return true;
         }
 
         const Vector4 ink(.035f,.056f,.077f,.94f), lime(.80f,1.f,.27f,1.f), white(1,1,1,1);
 
-        void card(const string& heading, const string& primary, const string& hint, bool lower = false)
+        void card(const string& heading, const string& primary, const string& hint, bool lower = false, const string& detail = {})
         {
             const Vector2 screen = hud::get_size();
             const float s = clamp(screen.x / 1600.f, .65f, 1.5f);
             const float x = screen.x * .5f;
-            const float y = lower ? screen.y * .73f : screen.y * .065f;
-            hud::rect(x-240*s,y,480*s,109*s,ink,7*s);
-            hud::rect(x-240*s,y,4*s,109*s,lime,2*s);
+            const size_t split = detail.find('\n');
+            const float extra = detail.empty() ? 0 : (split == string::npos ? 28.f : 50.f) * s;
+            const float y = lower ? screen.y * .73f - extra : screen.y * .065f;
+            hud::rect(x-240*s,y,480*s,109*s+extra,ink,7*s);
+            hud::rect(x-240*s,y,4*s,109*s+extra,lime,2*s);
             hud::text(heading,x,y+11*s,14*s,lime,"bold",.5f,1.2f*s);
             hud::text(primary,x,y+33*s,29*s,white,"bold",.5f,0);
-            hud::text(hint,x,y+78*s,15*s,white,"regular",.5f,.25f*s);
+            if (!detail.empty())
+            {
+                auto row = [&](const string& text, float top, float size, const Vector4& color, const string& font)
+                {
+                    const float width = hud::text_width(text, size*s, font, 0);
+                    if (width > 440*s)
+                        size *= 440*s / width;
+                    hud::text(text, x, y+top*s, size*s, color, font, .5f, 0);
+                };
+                row(detail.substr(0, split), 71, 18, lime, "bold");
+                if (split != string::npos)
+                    row(detail.substr(split + 1), 94, 15, white, "regular");
+                hud::line(x-216*s,y+67*s+extra,x+216*s,y+67*s+extra,{1,1,1,.16f},s);
+            }
+            hud::text(hint,x,y+78*s+extra,15*s,white,"regular",.5f,.25f*s);
         }
 
         bool pressed(KeyCode key, KeyCode pad)
@@ -464,10 +488,12 @@ namespace spartan::road_race
                 const string type = course->HasTag("race_sprint") ? "SPRINT" :
                     (course->HasTag("race_two_laps") ? "CIRCUIT  /  2 LAPS" : "CIRCUIT  /  1 LAP");
                 error_time -= dt;
+                const auto info = event_info.find(to_string(course->GetObjectId()));
                 card(type + (course->HasTag("race_live") ? "   /   LIVE TRAFFIC" : "   /   CLOSED ROADS"),
                      course->GetObjectName(), error_time > 0 ? "Course unavailable. Check the route markers." :
                      !offered ? "Slow down and approach the starting arch" :
-                     courses.size() > 1 ? "LEFT / RIGHT    Choose event        X    Race" : "X    Race", true);
+                     courses.size() > 1 ? "LEFT / RIGHT    Choose event        X    Race" : "X    Race", true,
+                     info == event_info.end() ? "" : info->second);
                 if (offered && pressed(KeyCode::X, KeyCode::Button_West) && !begin(course, car))
                     error_time = 4;
                 return;
@@ -580,7 +606,8 @@ namespace spartan::road_race
             auto& me = race.field.front();
             if (race.phase == Phase::Results)
             {
-                card("FINISH    /    " + race.name, to_string(race.place) + " / 4      " + clock_text(me.time), "X    Return to meet        ENTER / A    Continue");
+                card("FINISH    /    " + race.name, to_string(race.place) + " / 4      " + clock_text(me.time),
+                     "X    Return to meet        ENTER / A    Continue", false, race.result_info);
                 if (pressed(KeyCode::Enter, KeyCode::Button_South))
                     restore(false);
                 else if (pressed(KeyCode::X, KeyCode::Button_West))
@@ -607,6 +634,7 @@ namespace spartan::road_race
             if (me.time >= 0)
             {
                 race.phase = Phase::Results;
+                pending_result = Result{race.id, race.place, me.time};
                 SP_LOG_INFO("Road race finished: %s, place %d, %.2f s", race.name.c_str(), race.place, me.time);
                 return;
             }
@@ -675,6 +703,29 @@ namespace spartan::road_race
 
     bool HasFinished() { return race.phase == Phase::Results; }
 
+    bool ConsumeResult(Result& out)
+    {
+        if (!pending_result)
+            return false;
+        out = *pending_result;
+        pending_result.reset();
+        return true;
+    }
+
+    void SetEventInfo(const string& id, const string& detail)
+    {
+        if (detail.empty())
+            event_info.erase(id);
+        else
+            event_info[id] = detail;
+    }
+
+    void SetResultInfo(const string& detail)
+    {
+        if (HasFinished())
+            race.result_info = detail;
+    }
+
     bool SetPlayerAutopilot(bool enabled)
     {
         if (race.field.empty() || (enabled && race.phase == Phase::Results))
@@ -717,6 +768,8 @@ namespace spartan::road_race
     void Clear()
     {
         restore(false);
+        pending_result.reset();
+        event_info.clear();
         remove(beacons);
         meets.clear();
         found_meets = consumed = offered = false;

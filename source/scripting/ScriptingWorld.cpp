@@ -15,6 +15,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/Entity.h"
 #include "../world/Weather.h"
 #include "../world/WorldSystems.h"
+#include "../world/RoadRace.h"
+#include "../ui/WorldMap.h"
 #include "../world/components/Camera.h"
 #include "../world/components/Light.h"
 #include "../physics/PhysicsWorld.h"
@@ -301,6 +303,26 @@ namespace spartan::scripting
 
     void register_world_systems(sol::state_view lua)
     {
+        visual::table map(lua, "WorldMap");
+        map["IsOpen"]           = &world_map::IsOpen;
+        map["SetRoadOverlay"]   = &world_map::SetRoadOverlay;
+        map["SetRoadHighlight"] = &world_map::SetRoadHighlight;
+        map["GetNearestRoad"]   = &world_map::GetNearestRoad;
+        map["SetPlaceVisible"]  = &world_map::SetPlaceVisible;
+        map["SetPlaceTagStyle"] = &world_map::SetPlaceTagStyle;
+        map["SetWaypoint"]      = &world_map::SetWaypoint;
+
+        visual::table race(lua, "RoadRace");
+        race["IsActive"] = &road_race::ConsumesCarInput;
+        race["SetEventInfo"] = &road_race::SetEventInfo;
+        race["SetResultInfo"] = &road_race::SetResultInfo;
+        race["ConsumeResult"] = [](sol::this_state state) -> sol::object
+        {
+            road_race::Result result;
+            if (!road_race::ConsumeResult(result)) return sol::lua_nil;
+            return sol::state_view(state).create_table_with("id", result.id, "place", result.place, "time", result.time);
+        };
+
         visual::table table(lua, "WorldSystems");
         table["SetAmbientWildlife"]   = [](bool enabled) { world_systems::GetMutableConfig().ambient_wildlife = enabled; };
         table["ControlWildlife"]      = &world_systems::ControlWildlife;
