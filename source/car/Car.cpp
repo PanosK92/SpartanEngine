@@ -2354,10 +2354,12 @@ namespace spartan
             m_openings.push_back(state);
         }
 
+        Entity* steering_root = nullptr;
         if (!m_definition->steering_wheel_part.empty())
         {
             if (Entity* wheel = find_part(m_definition->steering_wheel_part))
             {
+                steering_root         = wheel;
                 m_steering_wheel_id   = wheel->GetObjectId();
                 m_steering_wheel_rest = wheel->GetRotationLocal();
             }
@@ -2390,11 +2392,31 @@ namespace spartan
             entity->SetRotationLocal(math::Quaternion::FromLookRotation(to_vector(anchor.forward), to_vector(anchor.up)));
             if (parent != m_body_entity)
             {
+                // Scripted steering uses the driver anchor without a native steering actuator.
+                if (anchor.name == "wheel")
+                    steering_root = parent;
+
                 const math::Vector3 position    = entity->GetPosition();
                 const math::Quaternion rotation = entity->GetRotation();
                 entity->SetParent(parent);
                 entity->SetPosition(position);
                 entity->SetRotation(rotation);
+            }
+        }
+
+        // The rim, spokes and buttons share the column pivot even when the importer
+        // splits them into separate meshes with origins far from the wheel.
+        if (steering_root)
+        {
+            const float scale = m_body_entity->GetScale().x;
+            const float radius = (m_definition->rim_radius + m_definition->rim_tube) * scale;
+            const float half_width = m_definition->rim_tube * scale;
+            std::vector<Entity*> parts = { steering_root };
+            steering_root->GetDescendants(&parts);
+            for (Entity* part : parts)
+            {
+                if (Render* render = part->GetComponent<Render>())
+                    render->SetMotionBlurDisc(steering_root->GetObjectId(), radius, half_width);
             }
         }
 

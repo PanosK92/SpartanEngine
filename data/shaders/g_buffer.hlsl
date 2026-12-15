@@ -2430,9 +2430,11 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // A smooth, featureless mirror/clearcoat surface spinning purely in its own tangent plane around a
     // stationary origin (e.g. a showroom turntable disc) leaves its silhouette and reflection plane invariant;
     // writing tangential spin velocity makes DLSS/TAAU and motion blur drag and jitter stationary reflections.
+    // Keep the actual motion of grouped parts, including glossy spokes and buttons.
+    bool grouped_motion  = (vertex.motion_blur_id & 0x80000000u) != 0;
     float refl_coat      = get_rt_reflection_coat(material.clearcoat * (1.0f - decal_coverage), metalness);
     float refl_roughness = lerp(roughness, material.clearcoat_roughness, refl_coat);
-    if (vertex.view_id == 0u && !material.has_texture_normal() && refl_roughness < 0.20f && (!material.has_texture_albedo() || luminance(albedo.rgb) < 0.08f) && previous_depth > 0.0f && previous_depth < FLT_MAX_16U && abs(dot(normal, face_normal)) > 0.995f)
+    if (!grouped_motion && vertex.view_id == 0u && !material.has_texture_normal() && refl_roughness < 0.20f && (!material.has_texture_albedo() || luminance(albedo.rgb) < 0.08f) && previous_depth > 0.0f && previous_depth < FLT_MAX_16U && abs(dot(normal, face_normal)) > 0.995f)
     {
         float4 prev_clip_static = mul(float4(position_world, 1.0f), get_view_projection_previous_unjittered());
         if (prev_clip_static.w > 1e-4f)
@@ -2471,7 +2473,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     if (material.is_alpha_tested() || surface.is_foliage() || surface.is_hair())
         previous_depth = -previous_depth;
     uint motion_id = vertex.motion_blur_id & 0x7fffffffu;
-    bool radial_mask = material.is_motion_blur_radial() || (vertex.motion_blur_id & 0x80000000u) != 0;
+    bool radial_mask = material.is_motion_blur_radial() || grouped_motion;
     float motion_mask = motion_id != 0 ? pack_material_index(motion_id) : 0.0f;
     g_buffer.velocity = float4(velocity, radial_mask ? motion_mask : -motion_mask, previous_depth);
     g_buffer.emissive = material.emissive_from_albedo()

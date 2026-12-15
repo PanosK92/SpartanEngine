@@ -319,6 +319,14 @@ namespace spartan
 
         // Runtime motion metadata, not serialized. Physics can supply unwrapped world angular velocity.
         void SetMotionBlurAngularVelocity(const math::Vector3& velocity, const math::Vector3& pivot_local, uint64_t group = 0) { m_motion_blur_angular_velocity = velocity; m_motion_blur_pivot_local = pivot_local; m_motion_blur_group = group; m_motion_blur_has_angular_velocity = true; }
+        // A hinged disc turns about its root. Its dimensions are in world units.
+        void SetMotionBlurDisc(uint64_t root, float radius, float half_width)
+        {
+            m_motion_blur_group = root;
+            m_motion_blur_disc = math::Vector2(radius, half_width);
+            m_motion_blur_has_angular_velocity = false;
+        }
+        const math::Vector2& GetMotionBlurDisc() const { return m_motion_blur_disc; }
         const math::Vector3& GetMotionBlurPivotLocal() const { return m_motion_blur_pivot_local; }
         bool HasMotionBlurAngularVelocity() const { return m_motion_blur_has_angular_velocity; }
         const math::Vector3& GetMotionBlurAngularVelocity() const { return m_motion_blur_angular_velocity; }
@@ -375,6 +383,7 @@ namespace spartan
 
         math::Vector3 m_motion_blur_angular_velocity = math::Vector3::Zero;
         math::Vector3 m_motion_blur_pivot_local = math::Vector3::Zero;
+        math::Vector2 m_motion_blur_disc = math::Vector2::Zero;
         bool m_motion_blur_has_angular_velocity = false;
         uint32_t m_motion_blur_id = 0;
         uint64_t m_motion_blur_group = 0; // wheel root entity, pivot is local to this root

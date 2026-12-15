@@ -3887,9 +3887,9 @@ namespace spartan
         constexpr uint32_t spin_quiet_frames = 4;      // this many nearly still frames and the carried revolutions are dropped
 
         // the shortest rotation from previous to current, as an angle about a unit axis
-        bool rotation_between(const Matrix& previous, const Matrix& current, Vector3& axis, float& angle)
+        bool rotation_between(const Quaternion& previous, const Quaternion& current, Vector3& axis, float& angle)
         {
-            const Quaternion delta = current.GetRotation() * previous.GetRotation().Inverse();
+            const Quaternion delta = current * previous.Inverse();
             if (!delta.IsFinite())
                 return false;
 
@@ -3906,8 +3906,7 @@ namespace spartan
 
     void Renderer::UpdateFrameCb_RadialBlurHubs()
     {
-        // Nothing is tagged: every visible object whose pose turned between the last two frames is a candidate,
-        // its motion split into a spin about a pivot and the travel of that pivot.
+        // Split motion into the spin about a pivot and the travel of that pivot.
         struct SpinRecord
         {
             Vector3 pivot;
@@ -3961,6 +3960,16 @@ namespace spartan
         };
         auto grow_cylinder = [&](Render* render, SpinRecord& record)
         {
+            // A bound disc has a known sweep. Mesh bounds can include the column
+            // or other geometry behind the rim that should not widen its face.
+            const Vector2& disc = render->GetMotionBlurDisc();
+            if (!record.tire && disc.x > 0.0f)
+            {
+                record.radius = disc.x;
+                record.half_width = disc.y;
+                return;
+            }
+
             const BoundingBox& box = render->GetBoundingBoxMesh();
             if (box.IsInfinite())
                 return;
@@ -3999,7 +4008,7 @@ namespace spartan
             }
             spin.frame = frame;
 
-            if (!rotation_between(previous, current, axis, angle))
+            if (!rotation_between(previous.GetRotation(), current.GetRotation(), axis, angle))
             {
                 axis  = spin.axis;
                 angle = 0.0f;
@@ -4074,6 +4083,21 @@ namespace spartan
                 record.axis = angular_velocity / speed;
                 record.tire = true;
                 pivot_local = render->GetMotionBlurPivotLocal();
+            }
+            else if (group)
+            {
+                // Measure the hinge turn in the current parent frame. Chassis
+                // yaw and pitch already contribute to the motion of the pivot.
+                Quaternion prior = previous.GetRotation();
+                if (Entity* parent = body->GetParent())
+                    prior = parent->GetRotation() * parent->GetMatrixPrevious().GetRotation().Inverse() * prior;
+
+                // A close steering rim moves many pixels even at small angles.
+                // Its travel is bounded, so there are no whole turns to infer.
+                if (!rotation_between(prior, current.GetRotation(), record.axis, record.angle) || record.angle < 0.0001f)
+                    continue;
+
+                pivot_local = Vector3::Zero;
             }
             else
             {
