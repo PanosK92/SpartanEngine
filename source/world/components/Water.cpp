@@ -167,7 +167,7 @@ namespace spartan
             * water.attribute("displacement_scale").as_float(1.0f);
         float legacy_clarity = 1.0f - water.attribute("turbidity").as_float(1.0f) / 4.0f;
         SetBiome(water.attribute("biome").as_uint(None));
-        SetSpeciesMask(water.attribute("species_mask").as_uint(all_species));
+        SetSpeciesMask(water.attribute("species_mask").as_uint(default_species));
         SetPopulation(water.attribute("population").as_float(0.65f));
         SetWaveSize(water.attribute("wave_size").as_float(legacy_size));
         SetSurfSize(water.attribute("surf_size").as_float(m_surf_size));

@@ -7,15 +7,25 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 #include <string>
+#include <unordered_map>
+#include <vector>
 namespace spartan::math { class Vector3; }
 namespace spartan { class Entity; }
 namespace spartan::world_systems
 {
+    struct WildlifePopulation
+    {
+        int count = 0;
+        float radius = 0;
+        std::vector<std::string> habitat_tags;
+    };
+
     // Optional world systems, enabled by the world or its companion script.
     // Reset before every load so one world's setup never leaks into the next.
     struct Config
     {
         bool ambient_wildlife   = false;
+        std::unordered_map<std::string, WildlifePopulation> wildlife;
         bool ambient_atmosphere = false;
         bool road_details       = false;
         std::string map_title; // nonempty enables the terrain map and navigation HUD

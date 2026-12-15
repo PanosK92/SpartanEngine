@@ -325,6 +325,17 @@ namespace spartan::scripting
 
         visual::table table(lua, "WorldSystems");
         table["SetAmbientWildlife"]   = [](bool enabled) { world_systems::GetMutableConfig().ambient_wildlife = enabled; };
+        table["SetWildlifePopulation"] = [](const std::string& species, int count, sol::optional<float> radius, sol::optional<sol::table> tags)
+        {
+            auto& population = world_systems::GetMutableConfig().wildlife[species];
+            population.count = std::clamp(count, 0, 12);
+            population.radius = std::max(0.0f, radius.value_or(0.0f));
+            population.habitat_tags.clear();
+            if (tags)
+                for (const auto& [key, value] : *tags)
+                    if (value.is<std::string>())
+                        population.habitat_tags.push_back(value.as<std::string>());
+        };
         table["ControlWildlife"]      = &world_systems::ControlWildlife;
         table["SetAmbientAtmosphere"] = [](bool enabled) { world_systems::GetMutableConfig().ambient_atmosphere = enabled; };
         table["SetRoadDetails"]       = [](bool enabled) { world_systems::GetMutableConfig().road_details = enabled; };

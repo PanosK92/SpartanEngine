@@ -3552,7 +3552,7 @@ void Properties::ShowWater(spartan::Water* water) const
             float population = water->GetPopulation() * 100.0f;
             if (property_slider("Population", &population, 0.0f, 100.0f, "%.0f%%", "Local abundance around the camera."))
                 water->SetPopulation(population / 100.0f);
-            static const char* species[Water::SpeciesCount] = { "Schooling fish", "Sharks", "Jellyfish", "Whales", "Crabs" };
+            static const char* species[Water::SpeciesCount] = { "Schooling fish", "Sharks", "Jellyfish", "Whales", "Crabs", "Loggerhead turtles" };
             for (uint32_t i = 0; i < Water::SpeciesCount; ++i)
             {
                 const uint32_t bit = 1u << i;

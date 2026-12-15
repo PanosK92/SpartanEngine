@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Camera.h"
 #include "components/Render.h"
 #include "WildlifeModel.h"
+#include "../file_system/FileSystem.h"
 #include "../rendering/Renderer.h"
 #include "OceanWake.h"
 #include <array>
@@ -36,19 +37,22 @@ namespace spartan::marine_life
         { "Shark",          "shark", 1, 3, 1, 3.2f, 13, 2.5f, 2.2f, .8f, 4.5f },
         { "Jellyfish",      "jellyfish", 4, 2, 2, .75f, 1.8f, .18f, 1.6f, .7f, 2.8f },
         { "Whale",          "whale", 1, 2, 1, 11, 24, 2.8f, 4, 2.8f, 1.7f },
-        { "Crab",           "crab", 5, 2, 1, .45f, 1.4f, .22f, 0, .08f, 9 }
+        { "Crab",           "crab", 5, 2, 1, .45f, 1.4f, .22f, 0, .08f, 9 },
+        { "Loggerhead",     "loggerhead", 4, 1, 1, 1.1f, 7, .82f, 1.65f, .45f, 3.4f }
     };
 
     struct Group
     {
         Vector3 center;
-        float phase = 0, retry = 0, cycle = 0;
+        float phase = 0, retry = 0, cycle = 0, dive_phase = 0;
         bool placed = false;
         std::array<uint64_t, 7> members{};
     };
 
     inline std::array<wildlife::Model, Water::SpeciesCount> models;
     inline std::array<std::vector<Group>, Water::SpeciesCount> groups;
+    inline std::vector<Vector3> loggerhead_habitats;
+    inline bool has_loggerhead = false;
     inline uint64_t root_id = 0, ocean_id = 0;
     inline std::mt19937 generator(3541);
 
@@ -71,6 +75,8 @@ namespace spartan::marine_life
             if (Entity* root = World::GetEntityById(root_id)) World::RemoveEntity(root);
         groups = {};
         models = {};
+        loggerhead_habitats.clear();
+        has_loggerhead = false;
         root_id = ocean_id = 0;
         generator.seed(3541);
     }
@@ -96,6 +102,12 @@ namespace spartan::marine_life
             root->SetObjectName("Marine life");
             root_id = root->GetObjectId();
             ocean_id = owner;
+            // Optional coastal markers concentrate turtles around the authored nesting areas.
+            has_loggerhead = FileSystem::Exists(World::GetResourceDirectory() + "wildlife/loggerhead.fauna");
+            if (has_loggerhead)
+                for (Entity* marker : World::GetEntities())
+                    if (marker->GetActive() && marker->HasTag("loggerhead_habitat"))
+                        loggerhead_habitats.push_back(marker->GetPosition());
         }
         const Vector3 viewer = camera->GetEntity()->GetPosition();
         Terrain* terrain = Terrain::FindActive();
@@ -122,13 +134,33 @@ namespace spartan::marine_life
             const Habitat& habitat = habitats[index];
             const bool coastal = water->GetBiome() == Water::Coastal;
             const float abundance = water->GetPopulation();
-            const int capacity = coastal ? habitat.coastal_groups : habitat.ocean_groups;
+            const bool turtle = species == Water::Loggerhead;
+            int capacity = coastal ? habitat.coastal_groups : habitat.ocean_groups;
+            if (turtle)
+            {
+                if (!has_loggerhead || layer < -35.0f)
+                    capacity = 0;
+                else if (coastal && !loggerhead_habitats.empty())
+                {
+                    const bool near_beach = std::any_of(loggerhead_habitats.begin(), loggerhead_habitats.end(), [&](const Vector3& marker)
+                    {
+                        Vector3 delta = marker - viewer;
+                        delta.y = 0;
+                        return delta.LengthSquared() < 2200.0f * 2200.0f;
+                    });
+                    if (!near_beach) capacity = habitat.ocean_groups;
+                }
+            }
             const size_t count = water->GetSpeciesMask() & (1u << index) ? static_cast<size_t>(ceilf(capacity * abundance)) : 0;
             auto& population = groups[index];
             while (population.size() > count)
             {
                 for (uint64_t id : population.back().members)
-                    if (id) if (Entity* entity = World::GetEntityById(id)) World::RemoveEntity(entity);
+                {
+                    if (!id) continue;
+                    OceanWake::Displace(id, nullptr, 0);
+                    if (Entity* entity = World::GetEntityById(id)) World::RemoveEntity(entity);
+                }
                 population.pop_back();
             }
             population.resize(count);
@@ -147,7 +179,21 @@ namespace spartan::marine_life
                     const float angle = random(0, 2*pi);
                     const float range = random(5, species == Water::Whale ? 80.0f : 48.0f);
                     group.center = viewer + Vector3(cosf(angle)*range, 0, sinf(angle)*range);
-                    group.center.y = layer;
+                    group.center.y = turtle ? 0.0f : layer;
+                    if (turtle)
+                    {
+                        // Check the entire swimming loop before spawning near a beach.
+                        bool clear = true;
+                        for (int k = 0; k < 8 && clear; ++k)
+                        {
+                            const float bearing = k*pi*.25f;
+                            const Vector3 spot = group.center + Vector3(sinf(bearing), 0, cosf(bearing))*habitat.orbit;
+                            float floor = 0;
+                            clear = !sample_bed(spot, floor) || sea - floor > habitat.depth + habitat.clearance + .2f;
+                        }
+                        if (!clear) continue;
+                        group.dive_phase = &group == &population.front() ? 0.0f : random(0, 2*pi);
+                    }
                     group.phase = random(0, 2*pi);
                     group.cycle = group.phase;
                     group.placed = true;
@@ -155,6 +201,7 @@ namespace spartan::marine_life
                 const bool spawning = group.retry > 0;
                 group.cycle = fmodf(group.cycle + dt*habitat.beat_rate, 2*pi);
                 group.phase += dt * habitat.speed / habitat.orbit;
+                if (turtle) group.dive_phase = fmodf(group.dive_phase + dt*2*habitat.speed/habitat.orbit, 2*pi);
                 bool occupied = false;
                 for (int i = 0; i < habitat.members; ++i)
                 {
@@ -166,6 +213,17 @@ namespace spartan::marine_life
                     const float vertical_travel = species == Water::Whale || species == Water::Shark ? .89f : .48f;
                     const float depth = habitat.depth * (1 + vertical_travel*sinf(angle*2)) + .15f*(i%3);
                     pos.y = sea + group.center.y - depth;
+                    float surface = sea, pitch = 0, breath = 0, dive_speed = 0;
+                    if (turtle)
+                    {
+                        // A shallow arc near the top of each dive leaves time to raise the snout and breathe.
+                        const float dive = .5f - .5f*cosf(group.dive_phase);
+                        breath = 1.0f - std::min(1.0f, 4.0f*dive);
+                        dive_speed = habitat.depth*dive*sinf(group.dive_phase)*2*habitat.speed/habitat.orbit;
+                        pitch = atan2f(dive_speed, habitat.speed)*rad_to_deg;
+                        Renderer::GetOceanHeight(pos.x, pos.z, surface);
+                        pos.y = sea + (surface - sea)*(1.0f - dive) - .095f - habitat.depth*dive*dive;
+                    }
                     if (species == Water::Crab) pos.y = bed + habitat.clearance;
                     Entity* entity = group.members[i] ? World::GetEntityById(group.members[i]) : nullptr;
                     if ((species == Water::Crab && (!grounded || sea-bed > 25 || sea-bed < .25f)) ||
@@ -186,9 +244,25 @@ namespace spartan::marine_life
                     entity->SetActive(true);
                     entity->SetPositionLocal(pos);
                     const float yaw = angle*rad_to_deg + (species == Water::Crab ? 0 : 90);
-                    entity->SetRotationLocal(Quaternion::FromEulerAngles(0,yaw,0));
+                    entity->SetRotationLocal(Quaternion::FromEulerAngles(pitch,yaw,0));
                     const float beat = sinf(group.cycle + i);
-                    if (species == Water::Crab)
+                    if (turtle)
+                    {
+                        // Both foreflippers drive the stroke together, feathering on the return.
+                        const float sweep = cosf(group.cycle);
+                        for (Entity* part : entity->GetChildren())
+                        {
+                            const auto& name = part->GetObjectName();
+                            const float side = part->GetPositionLocal().x > 0 ? 1.0f : -1.0f;
+                            if (name == "head")
+                                part->SetRotationLocal(Quaternion::FromEulerAngles(-23*breath - 2*beat, 5*sweep, 0));
+                            else if (name == "front_l" || name == "front_r")
+                                part->SetRotationLocal(Quaternion::FromEulerAngles(-18*sweep, side*(6 - 14*sweep), side*(27*beat - 6)));
+                            else
+                                part->SetRotationLocal(Quaternion::FromEulerAngles(6*sweep, side*6*beat, side*4*sweep));
+                        }
+                    }
+                    else if (species == Water::Crab)
                     {
                         for (Entity* part : entity->GetChildren())
                         {
@@ -215,11 +289,11 @@ namespace spartan::marine_life
                             joint->SetRotationLocal(species == Water::Whale ? Quaternion::FromEulerAngles(18*beat,0,0) : Quaternion::FromEulerAngles(0,24*beat,0));
                     }
 
-                    // surfacing whales and sharks gently disturb the ocean surface through the same unified wake solver
-                    if (species == Water::Whale || species == Water::Shark)
+                    // Surfacing swimmers gently disturb the water through the ocean wake solver.
+                    if (species == Water::Whale || species == Water::Shark || turtle)
                     {
                         const float dorsal_y    = pos.y + size * 0.14f;
-                        const float water_above = sea - dorsal_y;
+                        const float water_above = surface - dorsal_y;
                         const float footprint   = size * 0.48f;
                         const float influence   = OceanWake::SurfaceInfluence(std::max(water_above, 0.0f), footprint);
                         if (influence > 0.06f && offset.LengthSquared() < 60.0f * 60.0f)
@@ -227,7 +301,7 @@ namespace spartan::marine_life
                             const float ang_speed   = habitat.speed / std::max(habitat.orbit, 0.5f);
                             const float vx          = cosf(angle) * radius * ang_speed;
                             const float vz          = -sinf(angle) * radius * ang_speed;
-                            const float vy          = -habitat.depth * vertical_travel * 2.0f * ang_speed * cosf(angle * 2.0f);
+                            const float vy          = turtle ? -dive_speed : -habitat.depth * vertical_travel * 2.0f * ang_speed * cosf(angle * 2.0f);
                             const float body_radius = std::clamp(size * 0.15f, 0.45f, 1.8f);
                             const float body_vol    = std::min(0.022f * size * size, 0.85f) * influence;
                             const float breach_aer  = water_above < 0.08f ? std::clamp((0.08f - water_above) * 0.45f, 0.0f, 0.22f) : 0.0f;

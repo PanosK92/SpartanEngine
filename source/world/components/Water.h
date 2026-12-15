@@ -57,8 +57,10 @@ namespace spartan
         }
 
         enum Biome : uint32_t { None, Coastal, OpenOcean };
-        enum Species : uint32_t { Fish, Shark, Jellyfish, Whale, Crab, SpeciesCount };
+        enum Species : uint32_t { Fish, Shark, Jellyfish, Whale, Crab, Loggerhead, SpeciesCount };
         static constexpr uint32_t all_species = (1u << SpeciesCount) - 1;
+        // Keep the original five for worlds with no explicit mask. Additional fauna are opt-in.
+        static constexpr uint32_t default_species = (1u << Loggerhead) - 1;
 
         uint32_t GetBiome() const { return m_biome; }
         void SetBiome(uint32_t biome) { m_biome = biome <= OpenOcean ? biome : None; }
@@ -189,7 +191,7 @@ namespace spartan
         float m_surf_size           = 0.9f;
 
         uint32_t m_biome        = None;
-        uint32_t m_species_mask = all_species;
+        uint32_t m_species_mask = default_species;
         float m_population      = 0.65f;
 
         // water body optics, read by the renderer each frame, they do not touch the spectrum
