@@ -128,7 +128,7 @@ namespace
         {
             material->SetProperty(MaterialProperty::Gltf, 1.0f); // GL tangent Y, grayscale roughness
             material->SetTexture(MaterialTextureType::Height, height);
-            material->SetProperty(MaterialProperty::Height, 0.11f);
+            material->SetProperty(MaterialProperty::Height, recipe.bark_parallax);
         }
         return material;
     }
@@ -412,8 +412,9 @@ void TreeCreator::ApplyJob(job& finished)
     m_mesh = trees::build_mesh(finished.tree, finished.recipe.id + "_tree_creator", false);
     const float mesh_ms = chrono::duration<float, milli>(chrono::steady_clock::now() - start).count();
 
-    // the textures only change with the species and the season
-    const string key = finished.recipe.id + "_" + trees::to_string(finished.controls.time) + "_" + finished.textures.leaf_albedo;
+    // Reload the preview material when only the scan's relief changes.
+    const string key = finished.recipe.id + "_" + trees::to_string(finished.controls.time) + "_" + finished.textures.leaf_albedo
+                       + "_" + std::to_string(finished.recipe.bark_parallax);
     if (key != m_tree_key || !m_bark_material || !m_foliage_material)
     {
         if (finished.textures_ok)

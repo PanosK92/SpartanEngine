@@ -128,6 +128,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             return;
         }
         indirect_diffuse_irradiance = rt_gi_irradiance;
+        // Probe radiance has no material micro-occlusion. Apply it after
+        // denoising so the filter cannot spread a crevice over open soil.
+        // Terrain also receives short contacts from depth-only scatter.
+        bool ground_detail = surface.is_terrain() || surface.is_grass_blade() || surface.is_flower();
+        bool relief = surface.has_texture_height() && !surface.is_foliage() && surface.subsurface_scattering <= 0.0f;
+        if ((ground_detail || relief) && surface.camera_to_pixel_length < 30.0f)
+        {
+            float weight = 1.0f - smoothstep(12.0f, 30.0f, surface.camera_to_pixel_length);
+            float visibility = ground_detail ? ibl_visibility : max(get_material(surface.uv).a, ibl_visibility_floor);
+            indirect_diffuse_irradiance *= lerp(1.0f, gtao_multi_bounce(visibility, surface.albedo.rgb), weight);
+        }
     }
 
     if (surface.is_foliage() && surface.is_opaque() && surface.subsurface_scattering > 0.0f)

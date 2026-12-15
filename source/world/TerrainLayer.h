@@ -108,7 +108,7 @@ namespace spartan
     // an analysis influence mean exactly what they mean for a surface layer above
     // Separate canopy, regeneration and understory rules can share mesh palettes.
     // This CPU rule count is independent of the eight terrain surface materials.
-    const uint32_t terrain_scatter_max = 12;
+    const uint32_t terrain_scatter_max = 13;
 
     enum class TerrainScatterKind : uint32_t
     {

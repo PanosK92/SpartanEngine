@@ -296,6 +296,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float tight = (1.0f - smoothstep(0.24f, 0.91f, ao)) * (1.0f - smoothstep(18.0f, 30.0f, cam_dist));
     float ao_strength = lerp(0.10f, 0.28f, up) + tight * lerp(0.12f, 0.38f, up);
     float ao_factor = lerp(1.0f, ao, ao_strength);
+    // Terrain receives the matching short-range depth visibility after
+    // denoising. Do not also bake it into the coarse probe fallback.
+    if ((normal_packed.y & (gbuffer_terrain << 24u)) != 0u)
+        ao_factor = lerp(1.0f, ao_factor, smoothstep(12.0f, 30.0f, cam_dist));
     bool rt_vis_applied = false;
 #ifdef RAY_TRACING_ENABLED
     if (debug_mode <= 1u && cam_dist < 30.0f && ((!leaf && rt_gi_tile_size == 16u) || !is_ssao_enabled()))

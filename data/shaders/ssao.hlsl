@@ -650,6 +650,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
 #elif defined(SSAO_DENOISE)
 
+// The bilateral filter rejects stems and stones as depth discontinuities.
+// Their height above the soil still matters for the receiver's visibility.
+// Reuse the filter taps, rejecting silhouettes beyond a few centimetres.
+float soil_contact(float3 delta, float height, float bias)
+{
+    float d2 = dot(delta, delta);
+    float elevation = saturate((height - bias) * rsqrt(max(d2, 1e-8f)));
+    return elevation * saturate(1.0f - d2 / (0.045f * 0.045f));
+}
+
 // variance-guided, tangent-plane edge-stopping a-trous wavelet denoiser:
 //   pass 0 (step = 1): full 3x3 cached in 10x10 LDS (1.56 loads/thread) -> cancels 1px blue noise
 //   pass 1 (step = 2): 5-tap axial cross (+/-2, 0), (0, +/-2)           -> 7x7 coverage in 4 taps
@@ -703,7 +713,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
     const uint2 gb_c = ssao_to_gbuffer_fast(uint2(c_clamped), gb_map);
     const float4 ao_c = tex.Load(int3(c_clamped, 0));
-    const float3 n_geo_c = ssao_guide_normal(gb_c);
+    const uint2 packed_c = tex_normal[gb_c];
+    const float3 n_geo_c = ssao_unpack_guide_normal(packed_c);
     // pass 0 (step == 1) caches the 10x10 neighborhood in LDS (1.56 loads/thread vs 9 loads/thread)
     if (step == 1)
     {
@@ -768,6 +779,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         : lerp(2.5f, 1.2f, saturate(noisy + sigma_v * 2.0f));
     float4      sum             = ao_c * center_w;
     float       wsum            = center_w;
+    const bool soil = (packed_c.y & (gbuffer_terrain << 24u)) != 0u && z_c < 7.0f;
+    const float contact_bias = max(0.001f, pixel_world * 0.65f);
+    float contact = 0.0f;
 
     if (step == 1)
     {
@@ -800,7 +814,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
             const int2   q       = clamp(c + off, int2(0, 0), max_coord);
             const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
             const float3 pos_v_q = ssao_view_position(uv_q, n_z.w, unproj);
-            const float  plane_d = abs(dot(pos_v_q - pos_v_c, nv_c));
+            const float  height  = dot(pos_v_q - pos_v_c, nv_c);
+            const float  plane_d = abs(height);
+            if (soil)
+                contact += soil_contact(pos_v_q - pos_v_c, height, contact_bias) * (1.0f / 8.0f);
 
             const float  e_z     = plane_d * inv_sigma_plane;
             const float  e_n     = sigma_n * (1.0f - saturate(dot(n_z.xyz, n_geo_c)));
@@ -834,7 +851,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
             const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
             const float3 pos_v_q = ssao_view_position(uv_q, z_q, unproj);
-            const float  plane_d = abs(dot(pos_v_q - pos_v_c, nv_c));
+            const float  height  = dot(pos_v_q - pos_v_c, nv_c);
+            const float  plane_d = abs(height);
+            if (soil)
+                contact += soil_contact(pos_v_q - pos_v_c, height, contact_bias) * (1.0f / 4.0f);
 
             const float  e_z     = plane_d * inv_sigma_plane;
             const float  e_n     = sigma_n * (1.0f - saturate(dot(n_geo_q, n_geo_c)));
@@ -845,7 +865,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         }
     }
 
-    const float4 filtered = sum / max(wsum, 1e-4f);
+    // The finest taps get smoothed by the two wider passes. Keep the last
+    // diagonal contribution small to avoid a cross around a single stem.
+    float contact_weight = step == 1 ? 0.70f : (step == 2 ? 0.44f : 0.20f);
+    float contact_visibility = 1.0f - contact_weight * contact * (1.0f - smoothstep(3.0f, 7.0f, z_c));
+    const float4 filtered = sum * (contact_visibility / max(wsum, 1e-4f));
     if (is_final)
     {
         // reconstruct bent normal against the shading normal (matching cortao_writeResult's offset basis)
@@ -974,7 +998,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    cortao_mainPass(pos, cortao_main_pass_parameters(), linear_depth);
+    CORTAOMainPassParameters params = cortao_main_pass_parameters();
+    // GI rays handle large occluders. Concentrate the same depth samples
+    // around the small stems and stones that the rays cannot see.
+    if (is_ray_traced_gi_enabled() && linear_depth < 9.0f)
+    {
+        uint guide = tex_normal[ssao_to_gbuffer_pixel(pos)].y;
+        if ((guide & (gbuffer_terrain << 24u)) != 0u)
+            params.radius = lerp(0.18f, params.radius, smoothstep(2.5f, 9.0f, linear_depth));
+    }
+    cortao_mainPass(pos, params, linear_depth);
 }
 
 #endif

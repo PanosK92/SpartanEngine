@@ -51,8 +51,9 @@ static const uint  POM_SHADOW_STEPS    = 4;
 static const float POM_SHADOW_HARDNESS = 3.2f;
 static const float POM_RELIEF_SHADOW   = 0.70f;
 
-// terrain relief, the depth is authored per layer in metres so a handful of steps resolves it
-static const float TERRAIN_POM_MAX_STEPS       = 10.0f;
+// Spend the extra intersections only when the ray spans many screen pixels.
+static const uint  TERRAIN_POM_MAX_STEPS       = 18;
+static const float TERRAIN_POM_GRAZING_STEPS   = 10.0f;
 static const float TERRAIN_POM_MIN_STEPS       = 3.0f;
 static const uint  TERRAIN_POM_REFINE_STEPS    = 2;
 static const float TERRAIN_POM_MIN_COSINE      = 0.14f; // bound ray travel at the horizon
@@ -364,12 +365,22 @@ float terrain_parallax_travel(
     shadow = 0.0f;
     terrain_limit_aniso(duvdx, duvdy);
 
-    float n_dot_v  = saturate(v_tangent.z);
-    uint num_steps = (uint)lerp(TERRAIN_POM_MAX_STEPS, TERRAIN_POM_MIN_STEPS, n_dot_v);
-
-    float2 delta_uv  = v_tangent.xy / max(v_tangent.z, TERRAIN_POM_MIN_COSINE) * depth_uv / num_steps;
+    float n_dot_v = saturate(v_tangent.z);
+    float2 ray_uv = v_tangent.xy / max(n_dot_v, TERRAIN_POM_MIN_COSINE) * depth_uv;
+    // Solve the UV Jacobian for the screen length of this ray. A fixed
+    // angle budget missed thin ridges in the first few metres on foot.
+    float det = duvdx.x * duvdy.y - duvdx.y * duvdy.x;
+    float2 ray_pixels = float2(ray_uv.x * duvdy.y - ray_uv.y * duvdy.x,
+                               ray_uv.y * duvdx.x - ray_uv.x * duvdx.y) / max(abs(det), 1e-12f);
+    float base_steps = lerp(TERRAIN_POM_GRAZING_STEPS, TERRAIN_POM_MIN_STEPS, n_dot_v);
+    float extra = smoothstep(5.0f, 36.0f, length(ray_pixels));
+    uint num_steps = (uint)round(lerp(base_steps, (float)TERRAIN_POM_MAX_STEPS, extra));
+    // March local offsets. At island coordinates an entire refinement
+    // step can otherwise round away when added to a world-space UV.
+    float4 origin    = frac(float4(uv * parallax.tiling[0], uv * parallax.tiling[1]));
+    float2 delta_uv  = ray_uv / num_steps;
     float  layer_h   = 1.0f / num_steps;
-    float2 cur_uv    = uv;
+    float2 cur_uv    = 0.0f;
     float  cur_layer = 1.0f;
 
     // the bracket opens at the undisplaced surface, so a texel that is already a peak resolves between
@@ -380,11 +391,11 @@ float terrain_parallax_travel(
     // shift the layer grid by a fraction of a step, taa averages the moving slices away
     if (is_taa_enabled())
     {
-        float dither = noise_blue(position_screen, false);
+        float dither = lerp(noise_blue(position_screen, false), 0.5f, extra);
         cur_uv      -= delta_uv * dither;
         cur_layer   -= layer_h * dither;
     }
-    float cur_samp  = terrain_parallax_height(parallax, cur_uv, duvdx, duvdy);
+    float cur_samp  = terrain_parallax_height(parallax, origin, cur_uv, duvdx, duvdy);
     float prev_samp = cur_samp;
 
     // The dithered layer starts at or below one. Allow one extra step for rounding.
@@ -397,7 +408,7 @@ float terrain_parallax_travel(
 
         cur_uv    -= delta_uv;
         cur_layer -= layer_h;
-        cur_samp   = terrain_parallax_height(parallax, cur_uv, duvdx, duvdy);
+        cur_samp   = terrain_parallax_height(parallax, origin, cur_uv, duvdx, duvdy);
     }
 
     // contact refinement, the coarse march only says which slice the ray enters the relief in, walking that
@@ -412,7 +423,7 @@ float terrain_parallax_travel(
         {
             float2 step_uv    = prev_uv + fine_uv;
             float  step_layer = prev_layer + fine_layer;
-            float  step_samp  = terrain_parallax_height(parallax, step_uv, duvdx, duvdy);
+            float  step_samp  = terrain_parallax_height(parallax, origin, step_uv, duvdx, duvdy);
             if (step_layer <= step_samp)
             {
                 cur_uv    = step_uv;
@@ -439,13 +450,13 @@ float terrain_parallax_travel(
     if (l_tangent.z > 0.02f)
     {
         float2 light_uv = l_tangent.xy / max(l_tangent.z, TERRAIN_POM_MIN_COSINE) * depth_uv * (1.0f - hit_height);
-        float  dither   = is_taa_enabled() ? noise_blue(position_screen, true) : 0.5f;
+        float  dither   = is_taa_enabled() ? lerp(noise_blue(position_screen, true), 0.5f, extra) : 0.5f;
         [unroll(TERRAIN_POM_SHADOW_STEPS)]
         for (uint i = 0; i < TERRAIN_POM_SHADOW_STEPS; i++)
         {
             float s      = ((float)i + 0.25f + 0.75f * dither) / (float)TERRAIN_POM_SHADOW_STEPS;
             float ray    = lerp(hit_height, 1.0f, s);
-            float height = terrain_parallax_height(parallax, hit_uv + light_uv * s, duvdx, duvdy);
+            float height = terrain_parallax_height(parallax, origin, hit_uv + light_uv * s, duvdx, duvdy);
             shadow       = max(shadow, (height - ray) / s);
         }
         shadow = saturate(shadow * TERRAIN_POM_SHADOW_HARDNESS) * saturate(l_tangent.z * 8.0f);
@@ -1382,6 +1393,10 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float3 grass_view_dir = -camera_to_pixel / max(distance, 1e-4f);
         float  grass_ring     = 0.0f;
         float  grass_cover    = grass_far_cover(vertex.normal, grass_view_dir, distance, grass_ground.density, grass_ring);
+        // The distant carpet takes over as blades thin. Under the near
+        // canopy keep the scanned soil but account for the obscured sky.
+        float root_cover      = saturate(grass_ground.density) * (1.0f - rut_bare) * (1.0f - grass_ring);
+        occlusion            *= 1.0f - 0.30f * root_cover;
         grass_cover          *= (1.0f - rut_bare) * (0.70f * grass_ring);
         if (grass_cover > 0.0f)
         {
@@ -1781,6 +1796,33 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
                 vertex.uv_misc.xy * 64.0f, fabric_dx * 64.0f, fabric_dy * 64.0f).xy * 2.0f - 1.0f;
             weave.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, fabric_dx, fabric_dy);
             tangent_normal.xy += 0.18f * weave;
+        }
+        // Scanned stone uses a finer mineral grain in the second spare colour
+        // and normal slots. Follow the parallax hit, including on overhangs.
+        if (distance < 8.0f && material.subsurface_scattering <= 0.0f && !is_road_material && !is_impostor &&
+            surface.has_texture_height() && get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u &&
+            get_material_texture_index(pass_get_material_index(), material_texture_index_albedo + 2) != 0u)
+        {
+#ifdef VISIBILITY_RESOLVE
+            float2 grain_dx = vis_duv_dx * 7.0f;
+            float2 grain_dy = vis_duv_dy * 7.0f;
+#else
+            float2 grain_dx = ddx(vertex.uv_misc.xy) * 7.0f;
+            float2 grain_dy = ddy(vertex.uv_misc.xy) * 7.0f;
+#endif
+            float2 grain_uv = vertex.uv_misc.xy * 7.0f;
+            float fade = 1.0f - smoothstep(3.0f, 8.0f, distance);
+            // Remove the second scan's local tint and large features so each
+            // rock keeps its own weathering, lichen and mineral colours.
+            float3 grain = GET_TEXTURE(material_texture_index_albedo + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                grain_uv, grain_dx, grain_dy).rgb;
+            float3 mean_grain = GET_TEXTURE(material_texture_index_albedo + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                grain_uv, grain_dx * 12.0f, grain_dy * 12.0f).rgb;
+            albedo.rgb *= 1.0f + fade * clamp(1.45f * (luminance(grain) - luminance(mean_grain)), -0.34f, 0.34f);
+            float2 slope = GET_TEXTURE(material_texture_index_normal + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                grain_uv, grain_dx, grain_dy).xy * 2.0f - 1.0f;
+            slope.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, grain_dx, grain_dy);
+            tangent_normal.xy += slope * (0.46f * fade * saturate(1.0f - dot(tangent_normal.xy, tangent_normal.xy)));
         }
         // reconstruct z for bc5 two-channel normal maps
         tangent_normal.z = fast_sqrt(max(0.0f, 1.0f - dot(tangent_normal.xy, tangent_normal.xy)));
@@ -2378,6 +2420,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         normal = normalize(normal + view_dir * max(0.0f, 0.025f - dot(normal, view_dir)));
     }
     uint guide_flags = leaf_card ? 1u : (smooth_skin ? gbuffer_smooth_skin : 0u);
+    guide_flags |= surface.is_terrain() ? gbuffer_terrain : 0u;
     g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, guide_flags));
     g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
     // previous surface depth lets temporal reconstruction validate object motion along the view axis.

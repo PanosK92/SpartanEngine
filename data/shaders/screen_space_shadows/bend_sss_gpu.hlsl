@@ -433,6 +433,7 @@ void WriteScreenSpaceShadow(struct DispatchParameters inParameters, int3 inGroup
 
 			// We want to find the distance of the sample that is closest to the reference depth
 			hard_shadow = min(hard_shadow, depth_delta);
+			shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta);
 		}
 
 		// Brute force go!
@@ -468,8 +469,13 @@ void WriteScreenSpaceShadow(struct DispatchParameters inParameters, int3 inGroup
 		// Take the average of 4 samples, this is useful to reduces aliasing noise in the source depth, especially with long shadows.
 		result = dot(shadow_value, 0.25);
 
-		// If the first samples are always producing a hard shadow, then compute this value separately.
-		result = min(hard_shadow, result);
+		// Keep all casters in the average. At the depth precision floor,
+		// a single hard tap can draw stripes across distant grazing surfaces.
+		#if HARD_SHADOW_SAMPLES > 0
+			float depth_floor = max(inParameters.InvDepthTextureSize.x, inParameters.InvDepthTextureSize.y) * 0.5;
+			float resolved = smoothstep(depth_floor, 4.0 * depth_floor, abs(sampling_depth[0] - inParameters.FarDepthValue));
+			result = lerp(result, min(hard_shadow, result), resolved);
+		#endif
 
 		//write the result
 		{

@@ -179,6 +179,7 @@ namespace spartan::trees
         math::Vector3 bark_color_dark = math::Vector3(0.12f, 0.09f, 0.07f);
         float bark_scale             = 1.0f; // metres one bark tile covers around a 1 m girth
         float bark_roughness         = 0.9f;
+        float bark_parallax          = 0.11f; // material height multiplier for a scanned bark tile
         // Optional tileable scan. All three inputs are relative to the project.
         std::string bark_albedo_map;
         std::string bark_normal_map;

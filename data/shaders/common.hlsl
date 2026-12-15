@@ -1085,6 +1085,7 @@ float3 gbuffer_unpack_geometric_normal(uint2 packed)
 // Reserve the polygon normal for ray offsets. On rounded skin, a separate
 // bit selects the continuous shading normal for spatial and temporal filters.
 static const uint gbuffer_smooth_skin = 2u;
+static const uint gbuffer_terrain     = 4u;
 
 float3 gbuffer_filter_normal(uint2 packed)
 {

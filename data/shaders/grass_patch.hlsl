@@ -54,8 +54,8 @@ static const float grass_biome_gain = 0.16f;
 float grass_understory(float2 xz, float tree_habitat)
 {
     float shelter = smoothstep(0.54f, 0.96f, tree_habitat);
-    float gaps = grass_value_noise(xz * 0.24f, 2749u) + 0.32f * grass_value_noise(xz * 1.21f, 728u);
-    return 1.0f - shelter * lerp(0.68f, 0.08f, smoothstep(-0.48f, 0.56f, gaps));
+    float gaps = grass_value_noise(xz * 0.37f, 2749u) + 0.52f * grass_value_noise(xz * 1.73f, 728u);
+    return 1.0f - shelter * lerp(0.48f, 0.04f, smoothstep(-0.48f, 0.56f, gaps));
 }
 
 // A wide, symmetric fringe keeps a meadow's target area while giving short
@@ -136,6 +136,15 @@ float grass_patch_threshold(float u, float coverage, float edge, bool invert, bo
         w = 1.0f - w;
     }
 
+    // In a dense meadow, short shoots colonise the litter between tall
+    // clumps. Redistribute a share of the blades from the cores into the
+    // gaps. Mixing with the authored mean preserves the ring's budget.
+    // Sparse patches and hard boundaries keep their original footprint.
+    if (blades)
+    {
+        float regrowth = 0.18f * edge * smoothstep(0.45f, 0.75f, coverage);
+        w = lerp(w, coverage, regrowth);
+    }
     return w;
 }
 

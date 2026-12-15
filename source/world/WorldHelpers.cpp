@@ -1212,9 +1212,12 @@ namespace spartan
             // sample their own unwrapped albedo, normal and relief together.
             const bool chip = layer.mesh_path == "builtin/pebble";
             params.uv_patch     = (chip && textured && !foliage) ? 0.22f : 0.0f;
-            params.tilt_deg     = layer.kind == TerrainScatterKind::Detail ? (chip ? 18.0f : 6.0f) : 0.0f;
+            // Fallen leaves need the same stable contact as stones. Even
+            // a few degrees of extra tilt can lift a whole edge off the soil.
+            const bool follow_surface = (layer.flags & TerrainScatterFlags_FollowSurface) != 0;
+            params.tilt_deg     = layer.kind == TerrainScatterKind::Detail && !follow_surface ? (chip ? 18.0f : 6.0f) : 0.0f;
             params.surface_offset = layer.surface_offset;
-            params.solid        = layer.kind == TerrainScatterKind::Detail && !foliage;
+            params.solid        = layer.kind == TerrainScatterKind::Detail && (!foliage || follow_surface);
             params.sink         = layer.sink;
             params.habitat      = layer.habitat;
             params.sea_level    = terrain->ResolveSeaLevelWorld();

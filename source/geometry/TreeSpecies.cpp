@@ -474,6 +474,7 @@ namespace spartan::trees
             s.bark_color_dark = read_color(*bark, "color_dark", s.bark_color_dark);
             s.bark_scale      = max(0.1f, read(*bark, "scale", s.bark_scale));
             s.bark_roughness  = read(*bark, "roughness", s.bark_roughness);
+            s.bark_parallax   = max(0.0f, read(*bark, "parallax", s.bark_parallax));
             s.bark_albedo_map = bark->member_string("albedo_map", s.bark_albedo_map);
             s.bark_normal_map = bark->member_string("normal_map", s.bark_normal_map);
             s.bark_arm_map    = bark->member_string("arm_map", s.bark_arm_map);
@@ -631,7 +632,7 @@ namespace spartan::trees
               << "\", \"arm_map\": \"" << json_escape(s.bark_arm_map) << "\"";
         }
         if (!s.bark_height_map.empty())
-            o << ", \"height_map\": \"" << json_escape(s.bark_height_map) << "\"";
+            o << ", \"height_map\": \"" << json_escape(s.bark_height_map) << "\", \"parallax\": " << s.bark_parallax;
         o << " }\n";
         o << "}\n";
         return o.str();

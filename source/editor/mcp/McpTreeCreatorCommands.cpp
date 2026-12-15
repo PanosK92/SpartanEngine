@@ -243,6 +243,7 @@ namespace editor_mcp
                         ",\"budget\":" + to_string(recipe.budget) +
                         ",\"summer_scanned_shoots\":" + boolean(trees::uses_shoot_atlas(recipe, trees::season::summer)) +
                         ",\"bark_height_map\":" + quote(recipe.bark_height_map) +
+                        ",\"bark_parallax\":" + number(recipe.bark_parallax) +
                         ",\"file\":" + quote(recipe.file_path) +
                         ",\"description\":" + quote(recipe.description) +
                         "}";

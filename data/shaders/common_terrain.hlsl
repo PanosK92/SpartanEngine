@@ -512,6 +512,10 @@ TerrainLayerPick terrain_pick_layers(
 
     uint  keep   = clamp(surface.terrain_layer_quality(), 1u, terrain_layer_pick_max);
     float jitter = terrain_jitter(position_world, 0.0f);
+    // Separate the patches visible at boot scale before choosing the
+    // parallax pair. The same patches then drive relief, colour and normals.
+    float2 eye_offset = position_world.xz - buffer_frame.camera_position.xz;
+    float patch_weight = 1.0f - smoothstep(8.0f * 8.0f, 24.0f * 24.0f, dot(eye_offset, eye_offset));
 
     // snow lies over a clearing like it lies over everything else
     if (clearing > 0.0f)
@@ -559,6 +563,13 @@ TerrainLayerPick terrain_pick_layers(
         {
             float breakup = terrain_jitter(position_world, 3.1f + (float)i * 2.3f);
             score *= lerp(0.55f, 1.45f, saturate(breakup * 0.5f + 0.5f));
+            if (patch_weight > 0.0f && layer.has_texture_height() && !layer.terrain_layer_snow() && !layer.terrain_layer_sand())
+            {
+                float2 offset = float2(1.37f, 3.81f) * float(i);
+                float patches = noise_perlin(position_world.xz * 0.43f + offset);
+                float edge = noise_perlin(position_world.zx * 1.91f - offset);
+                score *= exp2((1.65f * patches + 0.82f * edge) * patch_weight * layer.terrain_blend_contrast);
+            }
         }
         if ((layer.terrain_flags & (1u << 18)) != 0)
         {
@@ -987,18 +998,18 @@ TerrainParallax terrain_parallax_setup(TerrainLayerPick pick, float3 normal_worl
 }
 
 // normalized height of the blended field at a terrain uv, the second layer is only fetched while it has a say
-float terrain_parallax_height(TerrainParallax parallax, float2 uv, float2 duvdx, float2 duvdy)
+float terrain_parallax_height(TerrainParallax parallax, float4 origin, float2 offset, float2 duvdx, float2 duvdy)
 {
     float height = 0.0f;
     if (parallax.share[0] > terrain_parallax_share_min)
     {
         height += parallax.share[0] * material_textures[NonUniformResourceIndex(parallax.texture_index[0])]
-            .SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv * parallax.tiling[0], duvdx * parallax.tiling[0], duvdy * parallax.tiling[0]).a;
+            .SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), origin.xy + offset * parallax.tiling[0], duvdx * parallax.tiling[0], duvdy * parallax.tiling[0]).a;
     }
     if (parallax.share[1] > terrain_parallax_share_min)
     {
         height += parallax.share[1] * material_textures[NonUniformResourceIndex(parallax.texture_index[1])]
-            .SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv * parallax.tiling[1], duvdx * parallax.tiling[1], duvdy * parallax.tiling[1]).a;
+            .SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), origin.zw + offset * parallax.tiling[1], duvdx * parallax.tiling[1], duvdy * parallax.tiling[1]).a;
     }
     return height;
 }
@@ -1239,6 +1250,46 @@ TerrainLayerSample terrain_sample_layer(
     return result;
 }
 
+// Resolve the finest grain of a scan once more below walking distance.
+// Subtract a coarser mip so that roots, large stones and cast shadows
+// don't appear a second time at miniature scale. The integer rotation
+// and stretch allow us to wrap first, retaining precision far from zero.
+void terrain_scan_grain(uint index, MaterialParameters layer, float2 uv, float2 dx, float2 dy,
+                        float amount, inout TerrainLayerSample sample)
+{
+    const float2x2 transform = float2x2(3.0f, -2.0f, 2.0f, 3.0f);
+    float2 layer_uv = frac(uv * layer.terrain_tiling_scale);
+    float2 p = mul(transform, layer_uv) + float2(0.29f, 0.76f);
+    dx = mul(transform, dx * layer.terrain_tiling_scale);
+    dy = mul(transform, dy * layer.terrain_tiling_scale);
+    terrain_limit_aniso(dx, dy);
+
+    uint color_index = get_material_texture_index(index, material_texture_index_albedo);
+    float3 fine = material_textures[NonUniformResourceIndex(color_index)].SampleGrad(
+        GET_SAMPLER(sampler_anisotropic_wrap), p, dx, dy).rgb;
+    float3 local = material_textures[NonUniformResourceIndex(color_index)].SampleGrad(
+        GET_SAMPLER(sampler_anisotropic_wrap), p, dx * 6.0f, dy * 6.0f).rgb;
+    float grain = (luminance(fine) - luminance(local)) / max(0.18f, luminance(local));
+    grain = clamp(grain, -0.48f, 0.48f) * amount;
+    sample.albedo.rgb *= 1.0f + grain * (layer.is_albedo_srgb() ? 0.92f : 0.48f);
+
+    float3 n = material_textures[NonUniformResourceIndex(get_material_texture_index(index, material_texture_index_normal))]
+        .SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), p, dx, dy).xyz;
+    // Pull the measured slopes back through the rotation, without
+    // multiplying their amplitude by the extra repeats.
+    float2 slope = mul(clamp(terrain_normal_to_gradient(n), -1.0f, 1.0f), transform) * rsqrt(13.0f);
+    sample.gradient += terrain_gradient_planar(slope) * (0.38f * layer.normal * amount);
+
+    // Compare the hit with the surrounding 16 mm of the same height field.
+    // Only recesses lose sky visibility, including on fully overcast days.
+    float width_uv = 0.016f * buffer_frame.terrain_blend_tiling * layer.terrain_tiling_scale;
+    uint packed_index = get_material_texture_index(index, material_texture_index_packed);
+    float neighbourhood = material_textures[NonUniformResourceIndex(packed_index)].SampleGrad(
+        GET_SAMPLER(sampler_bilinear_wrap), layer_uv, float2(width_uv, 0.0f), float2(0.0f, width_uv)).a;
+    float recess = saturate((neighbourhood - sample.height) * layer.height / 0.005f);
+    sample.orm.r *= 1.0f - 0.32f * recess * amount;
+}
+
 // three octaves of perlin multiplied together, multiplying is what produces patchiness, adding
 // just produces a soft grey wash that reads as fog
 float terrain_macro_variation(float3 position_world)
@@ -1323,6 +1374,12 @@ TerrainSurface terrain_evaluate(
     float  macro    = 0.0f;
     float  sand     = 0.0f;
 
+    // Screen footprint also rejects grazing views and broad ray cones.
+    float footprint = max(length(dpdx), length(dpdy));
+    float close_weight = (1.0f - smoothstep(2.5f, 7.0f, distance_to_camera))
+                       * (1.0f - smoothstep(0.0025f, 0.010f, footprint));
+    float grain_weight = close_weight * smoothstep(0.55f, 0.78f, abs(geometric_normal.y));
+
     [loop]
     for (uint r = 0; r < count; r++)
     {
@@ -1330,6 +1387,12 @@ TerrainSurface terrain_evaluate(
             pick.index[r], uv, duvdx, duvdy, position_world, dpdx, dpdy, geometric_normal, detail_weight, hex_weight
         );
         MaterialParameters layer = material_parameters[NonUniformResourceIndex(pick.index[r])];
+        // Weight by support, never by rank. Two layers trading first
+        // place should keep their grain continuous through the crossing.
+        float amount = grain_weight * smoothstep(0.16f, 0.62f, pick.weight[r]);
+        if (amount > 0.0f && layer.has_texture_height() && layer.has_texture_albedo() &&
+            layer.has_texture_normal() && !layer.terrain_layer_sand())
+            terrain_scan_grain(pick.index[r], layer, uv, duvdx, duvdy, amount, sample);
         float bias = layer.terrain_deposition_influence > 0.0f ? deposition_bias : 0.0f;
         float contrast = layer.terrain_blend_contrast * detail_weight;
         float height_mod = exp2((sample.height - 0.5f) * contrast * terrain_height_blend_gain);

@@ -582,8 +582,9 @@ void evaluate_light(
         }
         if (surface.is_grass_blade())
         {
-            // thin blades create 1-pixel depth spikes in screen-space shadows; keep only subtle contact shading and rely on analytical thatch ao
-            L_shadow_contact = lerp(1.0f, L_shadow_contact, 0.15f);
+            // Thin blades transmit some sunlight, but still receive the
+            // contact from a neighbouring stem at any viewing distance.
+            L_shadow_contact = lerp(1.0f, L_shadow_contact, 0.65f);
         }
         if (light.is_directional() && surface.is_foliage() && surface.foliage_sun_shadow > 0.0f)
         {

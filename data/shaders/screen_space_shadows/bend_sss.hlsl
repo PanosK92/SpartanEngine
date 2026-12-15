@@ -11,7 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #define WAVE_SIZE           64
 #define SAMPLE_COUNT        60 // shadow samples per-pixel, determines overall cost, default: 60
-#define HARD_SHADOW_SAMPLES 0  // initial shadow samples that will produce a hard shadow, and not perform sample-averaging, default: 4
+#define HARD_SHADOW_SAMPLES 2  // Keep the first two contacts sharp at the base of small casters.
 #define FADE_OUT_SAMPLES    12 // samples that will fade out at the end of the shadow (must be <= SAMPLE_COUNT), default: 8
 
 #include "bend_sss_gpu.hlsl"
@@ -29,7 +29,9 @@ void main_cs
     in_parameters.SetDefaults();
     in_parameters.BilinearThreshold          = 0.04f;                                // recommended starting value: 0.02 (2%)
     in_parameters.BilinearSamplingOffsetMode = true;
-    in_parameters.IgnoreEdgePixels           = true;
+    // A thin blade may be entirely depth edges. Use its actual point
+    // depth there instead of dropping the caster or interpolating air.
+    in_parameters.IgnoreEdgePixels           = false;
     in_parameters.SurfaceThickness           = 0.005f;                               // recommended starting value: 0.005
     in_parameters.ShadowContrast             = 4;                                    // recommended starting value: 2 or 4
     in_parameters.LightCoordinate            = pass_float4(pass_bend_sss::light_coordinate);       // values stored in DispatchList::LightCoordinate_Shader by BuildDispatchList()

@@ -116,12 +116,12 @@ bool grass_shape_growth(uint slot, uint seed, float sc, float field, float tuft,
     }
 
     float support = patch * cover;
-    float clump = smoothstep(0.16f, 0.77f, micro);
-    // Coverage already thins the fringe during candidate selection. Keep
-    // shorter shoots among the litter instead of cutting density twice.
-    float keep = lerp(0.68f, 1.0f, clump);
-    float maturity = lerp(0.44f, 1.0f, support) * lerp(0.62f, 1.0f, clump);
-    stature = saturate(lerp(growth, sc, 0.33f) + 0.26f * emergent) * maturity;
+    float clump = smoothstep(0.24f, 0.73f, micro);
+    // Keep a short basal layer through the open patches. Use the local
+    // growth field to break that layer into small groups of fresh shoots.
+    float keep = lerp(lerp(0.42f, 0.86f, smoothstep(0.08f, 0.65f, support)), 1.0f, clump);
+    float maturity = lerp(0.58f, 1.0f, sqrt(support)) * lerp(0.74f, 1.0f, clump);
+    stature = saturate(lerp(growth, sc, 0.40f) + 0.26f * emergent) * maturity;
     // Bury the cut end below the triangle plane, including on slopes. The
     // smallest shoots retain enough height to emerge between stones.
     world_y -= lerp(0.008f, 0.022f, stature);
@@ -645,7 +645,7 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
         // The chase camera varies FOV with speed; it must not move existing roots.
         float maximum_boost = min(patch_boost / 0.18f, grass_max_boost);
         uint capacity = max(1u, (uint)ceil(float(max_instances_per_lod) * GRASS_FILL_MARGIN * maximum_boost / max(cells_in_ring, 1.0f)));
-        cell_position = grass_stratified_position(blade_index, capacity, cell_position, seed, cell_size);
+        cell_position = grass_stratified_position(blade_index, capacity, cell_position, seed, cell_size, sc);
     }
     float2 cell_origin_xz = cell_min;
     float2 world_xz       = cell_origin_xz + cell_position * cell_size;
@@ -1207,7 +1207,7 @@ bool grass_place_candidate_in_cell(
     float2 cell_position = float2(jx, jz);
     if (cell.slot_index == 0u)
     {
-        cell_position = grass_stratified_position(blade_index, cell.slot0_capacity, cell_position, cell.slot0_seed, cell.params.cell_size);
+        cell_position = grass_stratified_position(blade_index, cell.slot0_capacity, cell_position, cell.slot0_seed, cell.params.cell_size, sc);
     }
     float2 world_xz  = cell.cell_min + cell_position * cell.params.cell_size;
     float2 to_camera = world_xz - cell.camera_xz_anchor;
