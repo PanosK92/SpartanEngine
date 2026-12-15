@@ -318,9 +318,8 @@ namespace spartan
         // with r.screenshot_ui set, the editor records its final ui frame into this target, null when no such capture is pending
         RHI_Texture* GetUiScreenshotTarget(uint32_t width, uint32_t height);
         void SetUiScreenshotRecorded();
-        // a viewport screenshot rendered this frame, the editor replays its ui into this target so anything drawn over the
-        // viewport is captured, null when the plain render capture has to stand (clean capture, xr, preview captures)
-        RHI_Texture* GetViewportUiScreenshotTarget(uint32_t width, uint32_t height);
+        // replay the same viewport and ui into the sdr base and, for an ultra hdr jpeg, its matching hdr image
+        RHI_Texture* GetViewportUiScreenshotTarget(uint32_t width, uint32_t height, RHI_Texture*& hdr_target);
         // rect is the viewport area of the target in pixels, the saved image is cropped to it
         void SetViewportUiScreenshotRecorded(const math::Rectangle& rect);
         // the sdr tonemap of the frame a pending screenshot captured, srgb encoded, the editor shows it in place of an hdr frame

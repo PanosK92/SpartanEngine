@@ -773,6 +773,7 @@ namespace spartan
         // written never refuses a viewport screenshot and a viewport screenshot never strands a preview
         screenshot_request secondary_capture;
         shared_ptr<RHI_Texture> screenshot_ui_target;
+        shared_ptr<RHI_Texture> screenshot_ui_hdr_target;
         uint32_t screenshot_index = 0;
         atomic<uint32_t> screenshot_saves_in_flight = 0;
         atomic<uint32_t> screenshot_save_failures   = 0;
@@ -1134,6 +1135,21 @@ namespace spartan
             }
         }
 
+        // pack the viewport in place, each destination row sits at or before its source
+        void crop_screenshot(const screenshot_request& request, void* data, uint32_t width, size_t pixel_size)
+        {
+            if (request.crop_width == width && request.crop_y == 0)
+                return;
+
+            uint8_t* pixels = static_cast<uint8_t*>(data);
+            for (uint32_t y = 0; y < request.crop_height; y++)
+            {
+                const size_t src = (static_cast<size_t>(request.crop_y + y) * width + request.crop_x) * pixel_size;
+                const size_t dst = static_cast<size_t>(y) * request.crop_width * pixel_size;
+                memmove(pixels + dst, pixels + src, request.crop_width * pixel_size);
+            }
+        }
+
         void save_sdr_screenshot_async(
             const screenshot_request& request,
             shared_ptr<RHI_Buffer> sdr_staging,
@@ -1166,17 +1182,9 @@ namespace spartan
                     }
                 }
 
-                // rows are packed in place towards the start of the buffer, each destination row sits at or before its source
-                if (request.viewport_ui && request.crop_width > 0 && request.crop_height > 0)
+                if (request.viewport_ui)
                 {
-                    const size_t pixel_size = static_cast<size_t>(channel_count) * (bits_per_channel / 8);
-                    uint8_t* pixels         = static_cast<uint8_t*>(sdr_data);
-                    for (uint32_t y = 0; y < request.crop_height; y++)
-                    {
-                        const size_t src = (static_cast<size_t>(request.crop_y + y) * width + request.crop_x) * pixel_size;
-                        const size_t dst = static_cast<size_t>(y) * request.crop_width * pixel_size;
-                        memmove(pixels + dst, pixels + src, request.crop_width * pixel_size);
-                    }
+                    crop_screenshot(request, sdr_data, width, channel_count * (bits_per_channel / 8));
                     width  = request.crop_width;
                     height = request.crop_height;
                 }
@@ -1219,13 +1227,13 @@ namespace spartan
             return request.save_hdr && request.hdr_white_nits > 0.0f && request.sdr_frame_rendered && !request.ui && !request.secondary_view && !request.restir_radiance && !Xr::IsSessionRunning();
         }
 
-        screenshot_hdr_pair stage_hdr_pair()
+        screenshot_hdr_pair stage_hdr_pair(const screenshot_request& request)
         {
             screenshot_hdr_pair pair;
 
             // the jpeg lays one over the other pixel for pixel
-            RHI_Texture* tex_frame = Renderer::GetRenderTarget(Renderer_RenderTarget::frame_output);
-            RHI_Texture* tex_sdr   = Renderer::GetRenderTarget(Renderer_RenderTarget::screenshot_sdr);
+            RHI_Texture* tex_frame = request.viewport_ui ? screenshot_ui_hdr_target.get() : Renderer::GetRenderTarget(Renderer_RenderTarget::frame_output);
+            RHI_Texture* tex_sdr   = request.viewport_ui ? screenshot_ui_target.get() : Renderer::GetRenderTarget(Renderer_RenderTarget::screenshot_sdr);
             if (!tex_frame || !tex_sdr || tex_frame->GetWidth() != tex_sdr->GetWidth() || tex_frame->GetHeight() != tex_sdr->GetHeight())
             {
                 return pair;
@@ -1241,6 +1249,14 @@ namespace spartan
             pair.width            = tex_frame->GetWidth();
             pair.height           = tex_frame->GetHeight();
             pair.bits_per_channel = tex_frame->GetBitsPerChannel();
+
+            // the ui replay already drew the frame at the viewport's aspect ratio
+            if (request.viewport_ui)
+            {
+                pair.save_width  = request.crop_width;
+                pair.save_height = request.crop_height;
+                return pair;
+            }
 
             // the camera projects for the viewport's shape and the frame fills the output resolution whatever that shape is,
             // one axis keeps its pixels and the other shrinks until the shape is that of the viewport
@@ -1268,15 +1284,25 @@ namespace spartan
             }
 
             screenshot_saves_in_flight++;
-            ThreadPool::AddTask([path = request.hdr_path, color_space = request.frame_color_space, white_nits = request.hdr_white_nits, pair]()
+            ThreadPool::AddTask([request, pair]()
             {
                 struct in_flight_guard
                 {
                     ~in_flight_guard() { screenshot_saves_in_flight--; }
                 } guard;
 
+                uint32_t width = pair.width, height = pair.height;
+                if (request.viewport_ui)
+                {
+                    crop_screenshot(request, pair.sdr->GetMappedData(), width, 4 * sizeof(uint16_t));
+                    crop_screenshot(request, pair.frame->GetMappedData(), width, 4 * (pair.bits_per_channel / 8));
+                    width  = request.crop_width;
+                    height = request.crop_height;
+                }
+
+                const string& path = request.hdr_path;
                 SP_LOG_INFO("Saving HDR screenshot to '%s'...", path.c_str());
-                if (!ImageImporter::SaveHdrJpeg(path, pair.width, pair.height, pair.save_width, pair.save_height, pair.sdr->GetMappedData(), pair.frame->GetMappedData(), pair.bits_per_channel, color_space, white_nits))
+                if (!ImageImporter::SaveHdrJpeg(path, width, height, pair.save_width, pair.save_height, pair.sdr->GetMappedData(), pair.frame->GetMappedData(), pair.bits_per_channel, request.frame_color_space, request.hdr_white_nits))
                 {
                     screenshot_save_failures++;
                     return;
@@ -1662,6 +1688,7 @@ namespace spartan
             active_view = &primary_view;
             secondary_root_id = 0;
             screenshot_ui_target.reset();
+            screenshot_ui_hdr_target.reset();
             secondary_camera_request = nullptr;
             secondary_render_root_request = nullptr;
             secondary_render_root_active = nullptr;
@@ -8189,6 +8216,18 @@ namespace spartan
         return true;
     }
 
+    static bool ensure_ui_target(shared_ptr<RHI_Texture>& target, uint32_t width, uint32_t height, RHI_Format format, const char* name)
+    {
+        if (!target || target->GetWidth() != width || target->GetHeight() != height || target->GetFormat() != format)
+        {
+            target = make_shared<RHI_Texture>(
+                RHI_Texture_Type::Type2D, width, height, 1, 1,
+                format, RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, name
+            );
+        }
+        return target->GetRhiResource() != nullptr;
+    }
+
     RHI_Texture* Renderer::GetUiScreenshotTarget(uint32_t width, uint32_t height)
     {
         lock_guard<mutex> lock(screenshot_mutex);
@@ -8197,15 +8236,7 @@ namespace spartan
             return nullptr;
         }
 
-        if (!screenshot_ui_target || screenshot_ui_target->GetWidth() != width || screenshot_ui_target->GetHeight() != height)
-        {
-            screenshot_ui_target = make_shared<RHI_Texture>(
-                RHI_Texture_Type::Type2D, width, height, 1, 1,
-                RHI_Format::R8G8B8A8_Unorm, RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "screenshot_ui"
-            );
-        }
-
-        if (!screenshot_ui_target->GetRhiResource())
+        if (!ensure_ui_target(screenshot_ui_target, width, height, RHI_Format::R8G8B8A8_Unorm, "screenshot_ui"))
         {
             return nullptr;
         }
@@ -8233,13 +8264,13 @@ namespace spartan
         }
     }
 
-    RHI_Texture* Renderer::GetViewportUiScreenshotTarget(uint32_t width, uint32_t height)
+    RHI_Texture* Renderer::GetViewportUiScreenshotTarget(uint32_t width, uint32_t height, RHI_Texture*& hdr_target)
     {
         lock_guard<mutex> lock(screenshot_mutex);
+        hdr_target = nullptr;
         if (
             !screenshot.ready ||
             screenshot.ui ||
-            wants_hdr_pair(screenshot) ||
             screenshot.viewport_ui ||
             screenshot.secondary_view ||
             screenshot.restir_radiance ||
@@ -8252,15 +8283,11 @@ namespace spartan
             return nullptr;
         }
 
-        if (!screenshot_ui_target || screenshot_ui_target->GetWidth() != width || screenshot_ui_target->GetHeight() != height)
-        {
-            screenshot_ui_target = make_shared<RHI_Texture>(
-                RHI_Texture_Type::Type2D, width, height, 1, 1,
-                RHI_Format::R8G8B8A8_Unorm, RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "screenshot_ui"
-            );
-        }
-
-        if (!screenshot_ui_target->GetRhiResource())
+        // the gain map encoder reads both the base and the display image as floating point rgba
+        const bool hdr = wants_hdr_pair(screenshot);
+        const RHI_Format format = hdr ? RHI_Format::R16G16B16A16_Float : RHI_Format::R8G8B8A8_Unorm;
+        if (!ensure_ui_target(screenshot_ui_target, width, height, format, "screenshot_ui") ||
+            (hdr && !ensure_ui_target(screenshot_ui_hdr_target, width, height, format, "screenshot_ui_hdr")))
         {
             return nullptr;
         }
@@ -8271,6 +8298,7 @@ namespace spartan
             return nullptr;
         }
 
+        hdr_target = hdr ? screenshot_ui_hdr_target.get() : nullptr;
         screenshot.viewport_ui_owed = true;
         return screenshot_ui_target.get();
     }
@@ -8492,6 +8520,13 @@ namespace spartan
                 // the editor took the ui target but its replay was incomplete (its pipeline is still compiling) and the
                 // target is black, the capture waits for the next frame's replay instead of saving that
                 screenshot.viewport_ui_owed = false;
+                if (wants_hdr_pair(screenshot))
+                {
+                    // regenerate the sdr base with the next frame so the two replays stay in sync
+                    screenshot.pending            = true;
+                    screenshot.ready              = false;
+                    screenshot.sdr_frame_rendered = false;
+                }
             }
             else if (screenshot.ready)
             {
@@ -8566,7 +8601,10 @@ namespace spartan
 
             if (wants_hdr_pair(request))
             {
-                save_hdr_screenshot_async(request, stage_hdr_pair());
+                save_hdr_screenshot_async(request, stage_hdr_pair(request));
+                // the two full window fp16 targets are only needed while recording the pair
+                screenshot_ui_hdr_target.reset();
+                screenshot_ui_target.reset();
                 continue;
             }
 
