@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Camera.h"
 #include "components/Physics.h"
 #include "components/Render.h"
+#include "../animation/SteeringGrip.h"
 #include "../car/Car.h"
 #include "../car/CarPresets.h"
 #include "../car/CarPhysics.h"
@@ -746,11 +747,12 @@ namespace spartan::player_body
                     opening = smoothstep(t / 0.20f) * smoothstep((1.0f - t) / 0.20f);
                     lift = std::sin(math::pi * t);
                 }
-                rotation = math::Quaternion::FromLookRotation(-column->axis, radial);
-                // Express the wrist in the same frame as the finger tangent solve.
-                const math::Vector3 wrist = column->position + radial * (column->radius + column->tube + 0.019f + lift * 0.039f)
-                                          + column->axis * (0.063f + lift * 0.075f);
-                position = wrist - column->axis * palm_along - radial * palm_depth;
+                const math::Vector3 forward = steering_grip::palm_direction(column->axis, radial, side == 0 ? 1.0f : -1.0f);
+                rotation = math::Quaternion::FromLookRotation(forward, radial);
+                const math::Vector3 contact = column->position + radial * column->radius;
+                position = contact + forward * (palm_along - steering_grip::along)
+                         + radial * (column->tube + steering_grip::depth - palm_depth)
+                         + (radial * 0.039f + column->axis * 0.075f) * lift;
             }
 
             float blend = 0.0f;
@@ -769,7 +771,8 @@ namespace spartan::player_body
             limb_target(bind, position, rotation, palm_along, palm_depth, joint, turned);
 
             const float release = std::max(opening, std::sin(math::pi * blend));
-            state.animator->SetHandGrip(limb, column ? column->tube : 0.0f, 1.0f - release, column ? weight * (1.0f - blend) : 0.0f);
+            state.animator->SetHandGrip(limb, column ? column->tube : 0.0f, 1.0f - release,
+                column ? weight * (1.0f - blend) : 0.0f, column ? column->radius : 0.0f);
             state.animator->SetLimbIk(limb, joint, turned, weight);
         }
 

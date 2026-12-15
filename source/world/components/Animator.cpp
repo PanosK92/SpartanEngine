@@ -22,6 +22,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../animation/AnimationIk.h"
 #include "../../animation/Skeleton.h"
 #include "../../animation/SkeletalMeshBinding.h"
+#include "../../animation/SteeringGrip.h"
 #include "../../core/Engine.h"
 #include "../../core/ProgressTracker.h"
 #include "../../core/Timer.h"
@@ -1182,7 +1183,7 @@ namespace spartan
         target.has_pole = true;
     }
 
-    void Animator::SetHandGrip(IkLimb limb, float tube_radius, float closure, float weight)
+    void Animator::SetHandGrip(IkLimb limb, float tube_radius, float closure, float weight, float rim_radius)
     {
         if (limb != IkLimb::HandLeft && limb != IkLimb::HandRight)
             return;
@@ -1190,11 +1191,12 @@ namespace spartan
         HandGrip& grip = m_grips[limb == IkLimb::HandLeft ? 0 : 1];
         grip.weight = clamp(weight, 0.0f, 1.0f);
         grip.closure = clamp(closure, 0.0f, 1.0f);
-        if (grip.weight > 0.0f && tube_radius != grip.radius)
+        if (grip.weight > 0.0f && (tube_radius != grip.tube_radius || rim_radius != grip.rim_radius))
         {
             if (const Skeleton* skeleton = GetSkeleton())
             {
-                grip.radius = tube_radius;
+                grip.tube_radius = tube_radius;
+                grip.rim_radius = rim_radius;
                 BuildHandGrip(*skeleton, grip, limb == IkLimb::HandLeft);
             }
         }
@@ -1221,33 +1223,23 @@ namespace spartan
             if (chain[0] < 0 || chain[1] < 0 || chain[2] < 0)
                 continue;
 
-            Vector3 p = bind[chain[0]].GetTranslation() - bind[wrist].GetTranslation();
-            float x = p.x * side - 0.063f;
-            float y = p.y + grip.radius + 0.019f + p.z * p.z / 0.33f;
+            Vector3 p = steering_grip::knuckle(bind[chain[0]].GetTranslation() - bind[wrist].GetTranslation(), side, grip.tube_radius);
             Quaternion parent = bind[wrist].GetRotation();
             Quaternion carry = Quaternion::Identity;
             for (int i = 0; i < 3; ++i)
             {
                 const Matrix& bone = bind[chain[i]];
-                const Vector3 segment = i < 2 ? bind[chain[i+1]].GetTranslation() - bone.GetTranslation() : bone.GetRotation() * Vector3::Up;
-                const float pad = thumb ? 0.010f : 0.008f - 0.001f * i;
-                const float r = grip.radius + pad;
-                const float h = sqrtf(max(0.0f, x*x + y*y - r*r));
-                Vector3 direction(side * (r*y - h*x), -r*x - h*y, 0.0f);
-                direction.Normalize();
-                if (thumb)
-                {
-                    // Oppose the fingers, keeping the thumb to the index side of the grip.
-                    direction = i == 0 ? Vector3(side * 0.40f, -0.81f, -0.43f) :
-                                i == 1 ? Vector3(side * 0.97f, -0.24f, 0.0f) : Vector3(side * 0.90f, 0.43f, 0.0f);
-                    direction.Normalize();
-                }
+                // No fingertip joint. Continue the preceding phalanx in the bind
+                // pose, since the tip's local up axis can point out of the skin.
+                const int start = min(i, 1);
+                const Vector3 segment = bind[chain[start + 1]].GetTranslation() - bind[chain[start]].GetTranslation();
+                const Vector3 tangent = steering_grip::wrap(p, grip.rim_radius, grip.tube_radius, thumb, i);
+                const Vector3 direction = steering_grip::bind_direction(tangent, side);
                 carry = Quaternion::FromRotation(carry * segment, direction) * carry;
                 const Quaternion turned = carry * bone.GetRotation();
                 grip.joints[digit * 3 + i] = { chain[i], parent.Inverse() * turned };
                 parent = turned;
-                x += direction.x * side * segment.Length();
-                y += direction.y * segment.Length();
+                p += tangent * segment.Length();
             }
         }
     }
