@@ -79,7 +79,7 @@ namespace spartan::ambient_wildlife
         bool left_foot = false;
         bool placed = false;
         bool script_controlled = false;
-        bool touching_car = false;
+        ragdoll::HitBody hit_body;
         std::unique_ptr<Impact> impact;
     };
     inline std::vector<Animal> animals;
@@ -337,7 +337,6 @@ namespace spartan::ambient_wildlife
             animal.heading = Vector3(cosf(angle),0,sinf(angle));
             animal.steering = {angle, angle, 0, false};
             animal.age = 0;
-            animal.touching_car = false;
             animal.decision = Random(1,5);
             return true;
         }
@@ -786,6 +785,7 @@ namespace spartan::ambient_wildlife
             const auto found = live.find(animal.id);
             if (found == live.end())
             {
+                animal.hit_body.reset();
                 animal.impact.reset();
                 continue;
             }
@@ -812,10 +812,11 @@ namespace spartan::ambient_wildlife
                 continue;
             }
             const float range = animal.Small() ? 48.0f : 180.0f;
-            Vector3 offset = animal.position - viewer;
+            Vector3 offset = (animal.impact ? entity->GetPosition() : animal.position) - viewer;
             offset.y = 0;
             if (!animal.placed || offset.LengthSquared() > range*range)
             {
+                animal.hit_body.reset();
                 if (animal.impact) EndImpact(animal, entity);
                 entity->SetActive(false);
                 animal.retry -= dt;
@@ -878,6 +879,7 @@ namespace spartan::ambient_wildlife
             const float distance = (position-viewer).Length();
             const float fade = std::min(std::min(animal.age,1.0f),std::clamp((range-distance)/(animal.Small() ? 9.0f : 30.0f),0.0f,1.0f));
             entity->SetScale(Vector3::One * std::max(.001f,fade));
+            if (animal.IsGrazer()) SyncHitBody(animal, entity);
             if (animal.species == Snake)
             {
                 AnimateSnake(animal,entity);

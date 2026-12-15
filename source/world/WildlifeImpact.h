@@ -8,8 +8,7 @@ namespace spartan::ambient_wildlife
 {
     struct Impact
     {
-        enum class Phase { Stumble, Tumble, Rise };
-        Phase phase = Phase::Stumble;
+        bool rising = false;
         float time = 0;
         wildlife::RagdollRig rig;
         Vector3 start_center, feet;
@@ -19,50 +18,93 @@ namespace spartan::ambient_wildlife
         std::vector<Limb> limbs;
     };
 
-    // Test the last frame's swept chassis against a standing animal. The box
-    // extends from the shoulders down to the hooves, including low bumpers.
-    struct CarContact
+    // A standing grazer occupies the space from just above the hooves to
+    // the back, so even a low bumper reaches the dynamic hit body.
+    struct StandingBox
     {
-        bool occupied = false;
-        float speed = 0;
-        Vector3 direction = Vector3::Zero;
-        Vector3 point = Vector3::Zero;
+        Vector3 center, half;
+
+        explicit StandingBox(const BoundingBox& torso)
+        {
+            half = torso.GetExtents();
+            half.y = (torso.GetMax().y - .08f) * .5f;
+            center = Vector3(0, half.y + .08f, torso.GetCenter().z);
+        }
     };
 
-    inline CarContact CheckCars(const BoundingBox& torso, const Vector3& feet, const Quaternion& facing, float dt)
+    inline void SyncHitBody(Animal& animal, Entity* body)
     {
         using namespace physx;
-        CarContact result;
-        Vector3 half = torso.GetExtents();
-        half.y = torso.GetMax().y * .5f;
-        const Vector3 center = feet + facing*Vector3(0, half.y, torso.GetCenter().z);
-        const PxBoxGeometry animal(half.x, half.y, half.z);
+        auto* render = body->GetComponent<Render>();
+        if (!render || body->GetScaleLocal().x < .99f)
+        {
+            animal.hit_body.reset();
+            return;
+        }
+
+        const auto& torso = render->GetBoundingBoxMesh();
+        const StandingBox box(torso);
+        const Quaternion rotation = body->GetRotation();
+        const Vector3 center = body->GetPosition() + rotation * box.center;
+        std::lock_guard lock(PhysicsWorld::GetMutex());
+        if (animal.hit_body)
+        {
+            ragdoll::PoseHitBody(*animal.hit_body, center, rotation);
+            return;
+        }
+
+        auto* physics = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+        if (!physics) return;
+        auto* material = physics->createMaterial(.55f, .45f, .05f);
+        if (!material) return;
+        const PxBoxGeometry shape(box.half.x, box.half.y, box.half.z);
+        animal.hit_body = ragdoll::CreateHitBody(body, center, rotation, shape, *material, wildlife::GrazerMass(torso.GetExtents()));
+        material->release();
+    }
+
+    // Only use the chassis bounds to find space to get up. Hits come from
+    // actual solver contacts with the chassis or the wheels.
+    inline bool Occupied(const BoundingBox& torso, const Vector3& feet, const Quaternion& facing)
+    {
+        using namespace physx;
+        const StandingBox box(torso);
+        const Vector3 center = feet + facing * box.center;
+        const PxBoxGeometry animal(box.half.x, box.half.y, box.half.z);
         const PxTransform pose(PxVec3(0), PxQuat(facing.x, facing.y, facing.z, facing.w));
         for (const auto& car : cars)
         {
             const Vector3 delta = car.center - center;
-            const Vector3 travel = car.velocity * std::min(dt, .1f);
-            const float reach = half.z + car.extents.z + car.extents.x + 2.0f + travel.Length();
-            if (delta.LengthSquared() > reach*reach) continue;
-
             const auto q = Quaternion::FromLookRotation(car.forward, car.up);
             const PxBoxGeometry chassis(car.extents.x + car.radius, car.extents.y, car.extents.z + car.radius);
-            PxTransform car_pose(PxVec3(delta.x,delta.y,delta.z), PxQuat(q.x,q.y,q.z,q.w));
-            if (PxGeometryQuery::overlap(chassis, car_pose, animal, pose)) result.occupied = true;
-            const float speed = car.velocity.Length();
-            if (dt <= 0 || speed <= std::max(.55f,result.speed) || (delta-travel).Dot(car.velocity) >= 0) continue;
-
-            const Vector3 direction = car.velocity / speed;
-            car_pose.p -= PxVec3(travel.x, travel.y, travel.z);
-            PxGeomSweepHit hit;
-            if (!PxGeometryQuery::sweep(PxVec3(direction.x,direction.y,direction.z), travel.Length(),
-                                        chassis, car_pose, animal, pose, hit)) continue;
-            result.speed = speed;
-            result.direction = direction;
-            result.point = hit.distance > 0 ? center + Vector3(hit.position.x,hit.position.y,hit.position.z)
-                                            : center - direction*half.x;
+            const PxTransform car_pose(PxVec3(delta.x,delta.y,delta.z), PxQuat(q.x,q.y,q.z,q.w));
+            if (PxGeometryQuery::overlap(chassis, car_pose, animal, pose)) return true;
         }
-        return result;
+        return false;
+    }
+
+    inline bool ProcessHits(Animal& animal, Entity* body)
+    {
+        if (!animal.hit_body) return false;
+        for (const auto& contact : PhysicsWorld::GetFrameContacts())
+        {
+            Entity* other = contact.entity_a == body ? contact.entity_b : contact.entity_b == body ? contact.entity_a : nullptr;
+            if (!other) continue;
+            // Wheel bodies carry the same entity as their chassis.
+            const auto vehicles = Car::GetAll();
+            if (std::none_of(vehicles.begin(), vehicles.end(), [other](Car* car) { return car && car->GetRootEntity() == other; }))
+                continue;
+
+            Vector3 launch;
+            if (!ragdoll::ResolveHit(contact, body, other, animal.hit_body, launch)) continue;
+            auto reaction = std::make_unique<Impact>();
+            if (!reaction->rig.Start(body, launch, contact.position)) return false;
+            animal.hit_body.reset();
+            reaction->away = launch.Normalized();
+            animal.impact = std::move(reaction);
+            body->AddTag("wildlife_hit");
+            return true;
+        }
+        return false;
     }
 
     inline void EndImpact(Animal& animal, Entity* body)
@@ -92,36 +134,14 @@ namespace spartan::ambient_wildlife
             return false;
         }
         const auto& torso = render->GetBoundingBoxMesh();
-        if (!animal.impact)
-        {
-            if (animal.age < 1 || body->GetScaleLocal().x < .99f) return false;
-            const auto hit = CheckCars(torso, animal.position, body->GetRotation(), dt);
-            const bool new_hit = !animal.touching_car && hit.speed > 0;
-            animal.touching_car = hit.occupied;
-            if (!new_hit) return false;
-
-            animal.impact = std::make_unique<Impact>();
-            Impact& reaction = *animal.impact;
-            reaction.feet = animal.position;
-            reaction.upright = body->GetRotation();
-            reaction.away = hit.direction;
-            // A slow nudge only unbalances the animal. Cap the transfer at
-            // road speeds so it stays near the ground and can get back up.
-            if (hit.speed >= 4.0f)
-            {
-                Vector3 velocity = hit.direction * std::min(hit.speed*.46f, 8.0f);
-                velocity.y = std::clamp(hit.speed*.15f, 1.2f, 3.2f);
-                if (reaction.rig.Start(body, velocity, hit.point)) reaction.phase = Impact::Phase::Tumble;
-            }
-            body->AddTag("wildlife_hit");
-        }
+        if (!animal.impact && !ProcessHits(animal, body)) return false;
 
         Impact& reaction = *animal.impact;
         reaction.time += dt;
-        if (reaction.phase == Impact::Phase::Tumble)
+        if (!reaction.rising)
         {
             reaction.rig.Sync(body);
-            if (reaction.time < 2.5f || (reaction.time < 4 && !reaction.rig.Settled())) return true;
+            if (reaction.time < 2.5f || !reaction.rig.Settled(reaction.time >= 4)) return true;
 
             // The root is at hoof height when standing. Recover around the
             // chest instead, since the root can be above or beside it now.
@@ -138,7 +158,7 @@ namespace spartan::ambient_wildlife
                 Vector3 up = Vector3::Up;
                 terrain->SampleNormal(landing.x, landing.z, up);
                 const auto rotation = Quaternion::FromLookRotation(heading - up*up.Dot(heading), up);
-                if (CheckCars(torso, landing, rotation, 0).occupied) return false;
+                if (Occupied(torso, landing, rotation)) return false;
                 reaction.feet = landing;
                 reaction.upright = rotation;
                 return true;
@@ -159,43 +179,31 @@ namespace spartan::ambient_wildlife
 
             reaction.rig.Clear();
             reaction.time = 0;
-            reaction.phase = Impact::Phase::Rise;
+            reaction.rising = true;
             for (Entity* part : body->GetChildren())
                 reaction.limbs.push_back({part->GetObjectName(), part->GetRotationLocal(), part->GetScaleLocal()});
         }
 
-        if (reaction.phase == Impact::Phase::Stumble)
+        // Roll upright with the legs tucked, then plant the forelegs and
+        // push up. Each leg in a fauna mesh is a single rigid piece.
+        const float t = std::min(reaction.time/1.15f, 1.0f);
+        const float roll = Ease(t/.65f);
+        const float rise = Ease((t-.32f)/.68f);
+        const Quaternion rotation = Quaternion::Lerp(reaction.start_rotation, reaction.upright, roll);
+        const Vector3 center = Vector3::Lerp(reaction.start_center, reaction.feet + reaction.upright*torso.GetCenter(), rise);
+        body->SetPositionAndRotation(center - rotation*torso.GetCenter(), rotation);
+        for (const auto& limb : reaction.limbs)
         {
-            const float t = std::min(reaction.time/.45f, 1.0f);
-            const float dip = sinf(t*pi);
-            const Vector3 lean = reaction.upright.Inverse()*reaction.away;
-            body->SetPositionAndRotation(reaction.feet - Vector3::Up*(dip*torso.GetExtents().y*.15f),
-                reaction.upright * Quaternion::FromEulerAngles(lean.z*12*dip,0,-lean.x*12*dip));
-            if (t < 1) return true;
+            Entity* part = body->GetChildByName(limb.name);
+            if (!part) continue;
+            const bool front = limb.name.starts_with("front_");
+            const bool hind = limb.name.starts_with("hind_");
+            const float extend = Ease((t - (front ? .34f : .48f)) / (front ? .54f : .52f));
+            const float fold = (front ? -57.0f : hind ? 57.0f : 0) * (1-extend);
+            part->SetRotationLocal(Quaternion::Lerp(limb.rotation, Quaternion::FromEulerAngles(fold,0,0), roll));
+            part->SetScaleLocal(Vector3::Lerp(limb.scale, Vector3::One, roll));
         }
-        else
-        {
-            // Roll upright with the legs tucked, then plant the forelegs and
-            // push up. Each leg in a fauna mesh is a single rigid piece.
-            const float t = std::min(reaction.time/1.15f, 1.0f);
-            const float roll = Ease(t/.65f);
-            const float rise = Ease((t-.32f)/.68f);
-            const Quaternion rotation = Quaternion::Lerp(reaction.start_rotation, reaction.upright, roll);
-            const Vector3 center = Vector3::Lerp(reaction.start_center, reaction.feet + reaction.upright*torso.GetCenter(), rise);
-            body->SetPositionAndRotation(center - rotation*torso.GetCenter(), rotation);
-            for (const auto& limb : reaction.limbs)
-            {
-                Entity* part = body->GetChildByName(limb.name);
-                if (!part) continue;
-                const bool front = limb.name.starts_with("front_");
-                const bool hind = limb.name.starts_with("hind_");
-                const float extend = Ease((t - (front ? .34f : .48f)) / (front ? .54f : .52f));
-                const float fold = (front ? -57.0f : hind ? 57.0f : 0) * (1-extend);
-                part->SetRotationLocal(Quaternion::Lerp(limb.rotation, Quaternion::FromEulerAngles(fold,0,0), roll));
-                part->SetScaleLocal(Vector3::Lerp(limb.scale, Vector3::One, roll));
-            }
-            if (t < 1) return true;
-        }
+        if (t < 1) return true;
 
         animal.position = reaction.feet;
         animal.heading = reaction.upright * Vector3::Forward;

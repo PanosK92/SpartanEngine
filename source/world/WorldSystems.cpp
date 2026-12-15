@@ -109,6 +109,7 @@ namespace spartan::world_systems
         for (auto& animal : ambient_wildlife::animals)
         {
             if (animal.id != entity->GetObjectId() || !animal.placed || animal.impact) continue;
+            animal.hit_body.reset();
             animal.script_controlled = respawn_delay <= 0;
             if (!animal.script_controlled)
             {

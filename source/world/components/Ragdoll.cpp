@@ -49,7 +49,6 @@ namespace spartan
         constexpr float max_launch_speed = 14.0f;
         constexpr float hit_speed = 3.5f;
         constexpr float hit_impulse = 40.0f;
-        constexpr float hit_impulse_mass = 70.0f;
         constexpr float hit_body_mass = 70.0f;
         constexpr float hit_radius = 0.28f;
         constexpr float hit_half_height = 0.55f;
@@ -541,7 +540,7 @@ namespace spartan
 
         if (m_hit_body)
         {
-            draw_debug_actor_capsules(m_hit_body, hit_color);
+            draw_debug_actor_capsules(m_hit_body.get(), hit_color);
         }
 
         for (const BoneBody& body : m_bodies)
@@ -690,30 +689,29 @@ namespace spartan
             m_material = physics->createMaterial(0.55f, 0.45f, 0.05f);
         }
 
-        Entity* entity = GetEntity();
-        PxRigidDynamic* actor = physics->createRigidDynamic(to_px(center, rotation));
-        if (!actor)
-        {
-            return;
-        }
+        if (!m_material) return;
+        m_hit_body = ragdoll::CreateHitBody(GetEntity(), center, rotation, PxCapsuleGeometry(radius, half_height), *m_material, hit_body_mass);
+        m_hit_body_pose_valid = false;
+    }
 
-        PxCapsuleGeometry geometry(radius, half_height);
-        PxShape* shape = physics->createShape(geometry, *m_material, true);
-        if (!shape)
-        {
-            actor->release();
-            return;
-        }
-
-        shape->setLocalPose(PxTransform(PxQuat(PxHalfPi, PxVec3(0, 0, 1))));
-        shape->setFlag(PxShapeFlag::eSIMULATION_SHAPE, true);
-        shape->setFlag(PxShapeFlag::eSCENE_QUERY_SHAPE, false);
-        actor->attachShape(*shape);
+    ragdoll::HitBody ragdoll::CreateHitBody(Entity* entity, const Vector3& center, const Quaternion& rotation,
+                                           const PxGeometry& geometry, PxMaterial& material, float mass)
+    {
+        lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
+        auto* physics = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+        if (!physics) return {};
+        HitBody actor(physics->createRigidDynamic(to_px(center, rotation)));
+        if (!actor) return {};
+        PxShape* shape = physics->createShape(geometry, material, true, PxShapeFlag::eSIMULATION_SHAPE);
+        if (!shape) return {};
+        if (geometry.getType() == PxGeometryType::eCAPSULE)
+            shape->setLocalPose(PxTransform(PxQuat(PxHalfPi, PxVec3(0, 0, 1))));
+        const bool attached = actor->attachShape(*shape);
         shape->release();
+        if (!attached || !PxRigidBodyExt::setMassAndUpdateInertia(*actor, mass)) return {};
 
-        // normal dynamic human mass, physx resolves car hits
-        PxRigidBodyExt::setMassAndUpdateInertia(*actor, hit_body_mass);
-        actor->setRigidBodyFlag(PxRigidBodyFlag::eKINEMATIC, false);
+        // A dynamic proxy lets the solver apply equal and opposite impulses
+        // to the approaching car and the animated body before the rig takes over.
         actor->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_CCD, true);
         actor->setActorFlag(PxActorFlag::eDISABLE_GRAVITY, true);
         actor->setLinearDamping(0.4f);
@@ -721,24 +719,23 @@ namespace spartan
         actor->setMaxLinearVelocity(max_body_speed);
         actor->setMaxAngularVelocity(20.0f);
         actor->setMaxDepenetrationVelocity(1.5f);
-        actor->userData = reinterpret_cast<void*>(entity);
-        tag_shapes(actor, physics_collision_pedestrian);
-        PhysicsWorld::AddActor(actor);
-        m_hit_body = actor;
-        m_hit_body_pose_valid = false;
+        actor->userData = entity;
+        tag_shapes(actor.get(), physics_collision_pedestrian);
+        PhysicsWorld::AddActor(actor.get());
+        return actor;
+    }
+
+    void ragdoll::ReleaseHitBody::operator()(PxRigidDynamic* actor) const
+    {
+        lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
+        if (!PhysicsWorld::GetPhysics()) return;
+        if (actor->getScene()) PhysicsWorld::RemoveActor(actor);
+        actor->release();
     }
 
     void Ragdoll::DestroyHitBody()
     {
-        if (!m_hit_body)
-        {
-            return;
-        }
-
-        lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
-        PhysicsWorld::RemoveActor(m_hit_body);
-        m_hit_body->release();
-        m_hit_body = nullptr;
+        m_hit_body.reset();
         m_hit_body_pose_valid = false;
     }
 
@@ -923,15 +920,10 @@ namespace spartan
             return;
         }
 
-        const PxTransform pose = to_px(center, rotation);
-
         lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
         if (pose_changed)
         {
-            // follow the walker between steps, leave velocity clear so the next phys step owns hits
-            m_hit_body->setGlobalPose(pose);
-            m_hit_body->setLinearVelocity(PxVec3(0.0f, 0.0f, 0.0f));
-            m_hit_body->setAngularVelocity(PxVec3(0.0f, 0.0f, 0.0f));
+            ragdoll::PoseHitBody(*m_hit_body, center, rotation);
             m_hit_body_last_pos = center;
             m_hit_body_last_rot = rotation;
         }
@@ -954,6 +946,52 @@ namespace spartan
             m_hit_body_last_half_height = half_height;
         }
         m_hit_body_pose_valid = true;
+    }
+
+    void ragdoll::PoseHitBody(PxRigidDynamic& actor, const Vector3& center, const Quaternion& rotation)
+    {
+        // Only reset after reading the last step's contact velocity.
+        actor.setGlobalPose(to_px(center, rotation));
+        actor.setLinearVelocity(PxVec3(0.0f));
+        actor.setAngularVelocity(PxVec3(0.0f));
+    }
+
+    bool ragdoll::ResolveHit(const PhysicsContact& contact, Entity* self, Entity* other,
+                             const HitBody& hit_body, Vector3& launch)
+    {
+        // PhysX reports the normal and impulse on actor A.
+        const Vector3 normal = contact.entity_a == self ? contact.normal : -contact.normal;
+        const Vector3 impulse = contact.entity_a == self ? contact.impulse : -contact.impulse;
+        launch = Vector3::Zero;
+        if (hit_body)
+        {
+            const PxVec3 v = hit_body->getLinearVelocity();
+            launch = Vector3(v.x, v.y, v.z);
+        }
+
+        // Prefer the resolved body velocity. A first, glancing contact may
+        // report only the other body's motion or the solver impulse.
+        if (launch.LengthSquared() < hit_speed * hit_speed)
+        {
+            Vector3 hitter = actor_linear_velocity(other);
+            const float speed = hitter.Length();
+            if (speed >= hit_speed)
+            {
+                Vector3 away = self->GetPosition() - other->GetPosition();
+                if (away.LengthSquared() < 0.0001f) away = normal;
+                if (away.LengthSquared() > 0.0001f && Vector3::Dot(hitter, away) < 0.0f)
+                    hitter = away.Normalized() * speed;
+                launch = hitter * 0.55f;
+            }
+        }
+        if (launch.LengthSquared() < hit_speed * hit_speed)
+        {
+            if (impulse.LengthSquared() < hit_impulse * hit_impulse) return false;
+            const float mass = hit_body ? hit_body->getMass() : hit_body_mass;
+            launch = clamp_vector_length(impulse / mass, max_launch_speed);
+        }
+        launch = shape_launch_velocity(launch);
+        return true;
     }
 
     void Ragdoll::ProcessHits()
@@ -992,83 +1030,14 @@ namespace spartan
                 continue;
             }
 
-            // physx normal points from actor1 to actor0
-            Vector3 normal = contact.normal;
-            if (contact.entity_a != self)
-            {
-                normal = -normal;
-            }
-
-            Vector3 impulse = contact.impulse;
-            if (contact.entity_a != self)
-            {
-                impulse = -impulse;
-            }
-
-            // prefer the dynamic capsule velocity after physx resolved the hit
-            Vector3 launch = Vector3::Zero;
-            if (m_hit_body)
-            {
-                const PxVec3 body_v = m_hit_body->getLinearVelocity();
-                launch = Vector3(body_v.x, body_v.y, body_v.z);
-            }
-
-            const Vector3 other_to_self = self->GetPosition() - other->GetPosition();
-            Vector3 hitter_v = actor_linear_velocity(other);
-            const float hitter_speed = hitter_v.Length();
-            if (launch.LengthSquared() < hit_speed * hit_speed && hitter_speed >= hit_speed)
-            {
-                Vector3 away = other_to_self;
-                if (away.LengthSquared() < 0.0001f && normal.LengthSquared() > 0.0001f)
-                {
-                    away = normal;
-                }
-                if (away.LengthSquared() > 0.0001f && Vector3::Dot(hitter_v, away) < 0.0f)
-                {
-                    hitter_v = away.Normalized() * hitter_speed;
-                }
-                // light body leaves near hitter speed, soft transfer so cubes are not soft
-                launch = hitter_v * 0.55f;
-            }
-
-            const float impulse_mag = impulse.Length();
-            if (launch.LengthSquared() < hit_speed * hit_speed && impulse_mag < hit_impulse)
-            {
-                continue;
-            }
-
-            if (launch.LengthSquared() < hit_speed * hit_speed)
-            {
-                if (impulse_mag >= hit_impulse)
-                {
-                    const float from_impulse = clamp(
-                        impulse_mag / hit_impulse_mass,
-                        0.0f,
-                        max_launch_speed
-                    );
-                    launch = impulse.Normalized() * from_impulse;
-                }
-                else if (normal.LengthSquared() > 0.0001f)
-                {
-                    launch = normal.Normalized() * hit_speed;
-                }
-                else if (other_to_self.LengthSquared() > 0.0001f)
-                {
-                    launch = other_to_self.Normalized() * hit_speed;
-                }
-                else
-                {
-                    continue;
-                }
-            }
-
+            Vector3 launch;
+            if (!ragdoll::ResolveHit(contact, self, other, m_hit_body, launch)) continue;
             Vector3 hit_position = contact.position;
             if (hit_position.LengthSquared() < 0.0001f)
             {
                 hit_position = self->GetPosition() + Vector3(0.0f, 1.0f, 0.0f);
             }
-
-            Activate(hit_position, shape_launch_velocity(launch));
+            Activate(hit_position, launch);
             return;
         }
     }
@@ -1256,6 +1225,17 @@ namespace spartan
         return clamp(max_radius * 1.06f, fallback_radius * 0.75f, max(fallback_radius * 3.5f, 0.28f));
     }
 
+    void ragdoll::ConfigureBone(PxRigidDynamic& actor, Entity* entity, float angular_damping, float max_angular_speed)
+    {
+        actor.setSolverIterationCounts(8, 2);
+        actor.setMaxLinearVelocity(max_body_speed);
+        actor.setMaxAngularVelocity(max_angular_speed);
+        actor.setLinearDamping(0.12f);
+        actor.setAngularDamping(angular_damping);
+        actor.userData = entity;
+        tag_shapes(&actor, physics_collision_ragdoll);
+    }
+
     int32_t Ragdoll::AddBoneBody(
         const vector<Matrix>& world_globals,
         int32_t joint_index,
@@ -1352,13 +1332,7 @@ namespace spartan
         shape->release();
 
         PxRigidBodyExt::setMassAndUpdateInertia(*actor, mass);
-        actor->setSolverIterationCounts(8, 2);
-        actor->setMaxLinearVelocity(max_body_speed);
-        actor->setMaxAngularVelocity(max_angular_speed);
-        actor->setLinearDamping(0.12f);
-        actor->setAngularDamping(angular_damping);
-        actor->userData = reinterpret_cast<void*>(GetEntity());
-        tag_shapes(actor, physics_collision_ragdoll);
+        ragdoll::ConfigureBone(*actor, GetEntity(), angular_damping, max_angular_speed);
         PhysicsWorld::AddActor(actor);
 
         BoneBody body;
@@ -1462,13 +1436,7 @@ namespace spartan
         shape->release();
 
         PxRigidBodyExt::setMassAndUpdateInertia(*actor, mass);
-        actor->setSolverIterationCounts(8, 2);
-        actor->setMaxLinearVelocity(max_body_speed);
-        actor->setMaxAngularVelocity(6.0f);
-        actor->setLinearDamping(0.12f);
-        actor->setAngularDamping(3.0f);
-        actor->userData = reinterpret_cast<void*>(GetEntity());
-        tag_shapes(actor, physics_collision_ragdoll);
+        ragdoll::ConfigureBone(*actor, GetEntity(), 3.0f, 6.0f);
         PhysicsWorld::AddActor(actor);
 
         BoneBody body;
@@ -1841,58 +1809,36 @@ namespace spartan
             AddBoneJoint(forearm_r_body, hand_r_body, 0.25f, 0.3f, 0.15f);
         }
 
-        // hit_velocity is already shaped/capped in ProcessHits, do not scale again
         const Vector3 launch = clamp_vector_length(hit_velocity, max_launch_speed);
-        const Vector3 angular(launch.z * 0.08f, 0.0f, -launch.x * 0.08f);
-        const bool have_hit = hit_position.LengthSquared() > 0.0001f;
-
         for (BoneBody& body : m_bodies)
         {
-            if (!body.actor)
-            {
-                continue;
-            }
-
-            // car may overlap capsules on the activate frame, soft depenetration
-            body.actor->setMaxDepenetrationVelocity(1.0f);
-            body.actor->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_CCD, true);
-
-            const PxTransform pose = body.actor->getGlobalPose();
-            float weight = 1.0f;
-            if (have_hit)
-            {
-                Vector3 to_body = PhysicsWorld::ToWorldPosition(Vector3(pose.p.x, pose.p.y, pose.p.z)) - hit_position;
-                const float distance = to_body.Length();
-                weight = distance < 0.01f
-                    ? 1.0f
-                    : clamp(1.0f / (1.0f + distance * 0.65f), 0.4f, 1.0f);
-            }
-
-            body.actor->setLinearVelocity(PxVec3(
-                launch.x * weight,
-                launch.y * weight,
-                launch.z * weight
-            ));
-
-            // skip tip spin, light feet amplify it into endless flop
+            if (!body.actor) continue;
             const bool is_tip =
-                body.joint_index == foot_l ||
-                body.joint_index == foot_r ||
-                body.joint_index == hand_l ||
-                body.joint_index == hand_r;
-            if (!is_tip)
-            {
-                body.actor->setAngularVelocity(PxVec3(
-                    angular.x * weight,
-                    angular.y * weight,
-                    angular.z * weight
-                ));
-            }
-
-            body.actor->wakeUp();
+                body.joint_index == foot_l || body.joint_index == foot_r ||
+                body.joint_index == hand_l || body.joint_index == hand_r;
+            ragdoll::LaunchBone(*body.actor, launch, hit_position, is_tip);
         }
 
         return true;
+    }
+
+    void ragdoll::LaunchBone(PxRigidDynamic& actor, const Vector3& launch, const Vector3& hit_position, bool tip)
+    {
+        // The car can still overlap the new rig. Let it carry or deflect the
+        // limbs while limiting the initial separation correction.
+        actor.setMaxDepenetrationVelocity(1.0f);
+        actor.setRigidBodyFlag(PxRigidBodyFlag::eENABLE_CCD, true);
+        float weight = 1.0f;
+        if (hit_position.LengthSquared() > 0.0001f)
+        {
+            const PxVec3 center = actor.getGlobalPose().transform(actor.getCMassLocalPose().p);
+            const float distance = (PhysicsWorld::ToWorldPosition({center.x, center.y, center.z}) - hit_position).Length();
+            if (distance >= 0.01f) weight = clamp(1.0f / (1.0f + distance * 0.65f), 0.4f, 1.0f);
+        }
+        actor.setLinearVelocity(PxVec3(launch.x, launch.y, launch.z) * weight);
+        if (!tip)
+            actor.setAngularVelocity(PxVec3(launch.z, 0.0f, -launch.x) * (0.08f * weight));
+        actor.wakeUp();
     }
 
     void Ragdoll::SyncPoseFromActors()

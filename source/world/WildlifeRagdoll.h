@@ -5,6 +5,7 @@
 #pragma once
 #include "Entity.h"
 #include "components/Render.h"
+#include "components/Ragdoll.h"
 #include "../physics/PhysicsWorld.h"
 #include <array>
 #include <mutex>
@@ -16,8 +17,14 @@
 
 namespace spartan::wildlife
 {
+    // Use the same total mass before and after the change to the jointed rig.
+    inline float GrazerMass(const math::Vector3& half)
+    {
+        return 3200.0f * half.x * half.y * half.z;
+    }
+
     // The grazers share a rigid torso and five articulated meshes. The tail
-    // stays attached to the torso. Only a tumbling animal owns physics actors.
+    // stays attached to the torso.
     class RagdollRig
     {
     public:
@@ -41,14 +48,16 @@ namespace spartan::wildlife
             // shapes can then follow the authored shoulder and hip pivots.
             m_aggregate = physics->createAggregate(part_count, part_count, PxGetAggregateFilterHint(PxAggregateType::eGENERIC, false));
             if (!m_aggregate) return false;
-            PxMaterial* material = physics->createMaterial(0.75f, 0.55f, 0.04f);
-            const bool built = material && Build(*physics, *material, body, velocity, hit_point);
+            PxMaterial* material = physics->createMaterial(0.55f, 0.45f, 0.05f);
+            const bool built = material && Build(*physics, *material, body);
             if (material) material->release();
             if (!built || !scene->addAggregate(*m_aggregate))
             {
                 Clear();
                 return false;
             }
+            for (auto* actor : m_actors)
+                ragdoll::LaunchBone(*actor, velocity, hit_point, false);
             m_body_id = body->GetObjectId();
             PhysicsWorld::SetCollisionInterest(this, body->GetPosition(), 4.0f);
             return true;
@@ -77,10 +86,15 @@ namespace spartan::wildlife
             }
         }
 
-        bool Settled() const
+        bool Settled(bool allow_drift) const
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             if (!m_aggregate || !PhysicsWorld::GetPhysics()) return true;
+            // Allow residual limb motion after a few seconds, but keep
+            // simulating a body still being carried or rolling at speed.
+            if (allow_drift)
+                return m_actors[0]->getLinearVelocity().magnitudeSquared() < 1.0f &&
+                       m_actors[0]->getAngularVelocity().magnitudeSquared() < 2.0f;
             for (auto* actor : m_actors)
             {
                 if (actor->getLinearVelocity().magnitudeSquared() > 0.2f * 0.2f ||
@@ -117,8 +131,7 @@ namespace spartan::wildlife
 
         static physx::PxVec3 ToPx(const math::Vector3& v) { return {v.x, v.y, v.z}; }
 
-        bool Build(physx::PxPhysics& physics, physx::PxMaterial& material, Entity* body,
-                   const math::Vector3& velocity, const math::Vector3& hit_point)
+        bool Build(physx::PxPhysics& physics, physx::PxMaterial& material, Entity* body)
         {
             using namespace physx;
             Render* torso = body->GetComponent<Render>();
@@ -132,14 +145,7 @@ namespace spartan::wildlife
             const PxTransform root(ToPx(PhysicsWorld::ToPhysicsPosition(body->GetPosition())), PxQuat(q.x, q.y, q.z, q.w));
             if (!root.isValid()) return false;
             const PxVec3 center = ToPx(box.GetCenter() * scale);
-            const PxVec3 world_center = root.transform(center);
-            const PxVec3 lever = ToPx(PhysicsWorld::ToPhysicsPosition(hit_point)) - world_center;
-            const PxVec3 launch = ToPx(velocity);
-            // An off-centre impact turns the assembly. Give each part the
-            // matching tangential velocity so the joints start without a jerk.
-            PxVec3 spin = lever.cross(launch) / (half.z * half.z);
-            if (spin.magnitudeSquared() > 36.0f) spin = spin.getNormalized() * 6.0f;
-            const float mass = 3200.0f * half.x * half.y * half.z;
+            const float mass = GrazerMass(half);
 
             for (uint32_t i = 0; i < part_count; ++i)
             {
@@ -178,21 +184,11 @@ namespace spartan::wildlife
                 PxShape* shape = physics.createShape(capsule, material, true, PxShapeFlag::eSIMULATION_SHAPE);
                 if (!shape) return false;
                 shape->setLocalPose(PxTransform(offset, PxShortestRotation(PxVec3(1, 0, 0), axis)));
-                // An impact has already transferred the vehicle's motion.
-                // Use character filtering so the car cannot pin the limbs.
-                shape->setSimulationFilterData(PxFilterData(0, 0, physics_collision_character, 0));
                 const bool attached = actor->attachShape(*shape);
                 shape->release();
                 const float fraction = i == 0 ? 0.70f : head ? 0.10f : 0.05f;
                 if (!attached || !PxRigidBodyExt::setMassAndUpdateInertia(*actor, mass * fraction)) return false;
-                actor->setSolverIterationCounts(10, 3);
-                actor->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_CCD, true);
-                actor->setMaxDepenetrationVelocity(2.0f);
-                actor->setMaxAngularVelocity(15.0f);
-                actor->setAngularDamping(1.4f);
-                actor->setLinearDamping(0.3f);
-                actor->setLinearVelocity(launch + spin.cross(pose.transform(offset) - world_center));
-                actor->setAngularVelocity(spin);
+                ragdoll::ConfigureBone(*actor, body, 0.35f, 25.0f);
                 if (!m_aggregate->addActor(*actor)) return false;
 
                 if (i == 0) continue;

@@ -13,10 +13,12 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../math/Quaternion.h"
 #include "../../math/Vector3.h"
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace physx
 {
+    class PxGeometry;
     class PxRigidDynamic;
     class PxMaterial;
     class PxJoint;
@@ -26,6 +28,22 @@ namespace spartan
 {
     class Animator;
     struct Skeleton;
+    struct PhysicsContact;
+
+    // The animated hit body and the articulated bodies use the same contact
+    // and momentum transfer rules for skinned characters and rigid mesh rigs.
+    namespace ragdoll
+    {
+        struct ReleaseHitBody { void operator()(physx::PxRigidDynamic* actor) const; };
+        using HitBody = std::unique_ptr<physx::PxRigidDynamic, ReleaseHitBody>;
+        HitBody CreateHitBody(Entity* entity, const math::Vector3& center, const math::Quaternion& rotation,
+                              const physx::PxGeometry& geometry, physx::PxMaterial& material, float mass);
+        void PoseHitBody(physx::PxRigidDynamic& actor, const math::Vector3& center, const math::Quaternion& rotation);
+        bool ResolveHit(const PhysicsContact& contact, Entity* self, Entity* other,
+                        const HitBody& hit_body, math::Vector3& launch);
+        void ConfigureBone(physx::PxRigidDynamic& actor, Entity* entity, float angular_damping, float max_angular_speed);
+        void LaunchBone(physx::PxRigidDynamic& actor, const math::Vector3& launch, const math::Vector3& hit_position, bool tip);
+    }
 
     class Ragdoll : public Component
     {
@@ -155,7 +173,7 @@ namespace spartan
         mutable int32_t m_hit_head = -1;
         mutable int32_t m_hit_foot_l = -1;
         mutable int32_t m_hit_foot_r = -1;
-        physx::PxRigidDynamic* m_hit_body = nullptr;
+        ragdoll::HitBody m_hit_body;
         mutable math::Vector3 m_hit_body_last_pos = math::Vector3::Zero;
         mutable math::Quaternion m_hit_body_last_rot = math::Quaternion::Identity;
         mutable float m_hit_body_last_radius = -1.0f;
