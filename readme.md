@@ -78,8 +78,8 @@ It’s an **open-world racing game** set on the Greek island of **Zakynthos**. I
 
 <table>
   <tr>
-    <td width="50%"><a href=".github/images/showcase_island_drive.png"><img src=".github/images/showcase_island_drive.png" width="100%" alt="Chase camera behind a red Ferrari on a sunlit coastal road in Zakynthos, with the minimap and speedometer visible"/></a></td>
-    <td width="50%"><a href=".github/images/showcase_island_forest.jpg"><img src=".github/images/showcase_island_forest.jpg" width="100%" alt="Aerial view from the game of a winding road through forested hills above the Ionian Sea at sunset"/></a></td>
+    <td width="50%"><a href=".github/images/showcase_island_drive.jpg"><img src=".github/images/showcase_island_drive.jpg" width="100%" alt="Chase view of an orange Ferrari rounding a bend in the Zakynthos countryside"/></a></td>
+    <td width="50%"><a href=".github/images/showcase_island_cockpit.jpg"><img src=".github/images/showcase_island_cockpit.jpg" width="100%" alt="View from the Ferrari’s cockpit down a sunlit street in Zakynthos"/></a></td>
   </tr>
 </table>
 
