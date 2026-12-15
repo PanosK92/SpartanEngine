@@ -51,13 +51,23 @@ namespace spartan::steering_grip
         return { side * (x * cosine + d.z * sine), d.y * roll_cos - d.x * roll_sin, x * sine - d.z * cosine };
     }
 
+    // Inset from the tangent at the palm. Rationalise r - sqrt(r^2 - z^2)
+    // so the nearly straight sides of a wheel retain small offsets.
+    inline float rim_inset(float radius, float z)
+    {
+        if (std::abs(z) >= radius)
+            return radius;
+        const float z2 = z * z;
+        return z2 / (radius + std::sqrt(std::max(0.0f, radius * radius - z2)));
+    }
+
     inline math::Vector3 wrap(const math::Vector3& p, float radius, float tube, bool thumb, int joint)
     {
         // Each digit touches a different cross-section of the wheel. Take the
         // tangent from this joint to the tube expanded by the thickness of its pad.
         constexpr float pads[]       = { 0.0115f, 0.0095f, 0.007f };
         const float x = p.x;
-        const float y = p.y + radius - std::sqrt(std::max(0.0f, radius * radius - p.z * p.z));
+        const float y = p.y + rim_inset(radius, p.z);
         const float r = tube + (thumb ? 0.014f : pads[joint]);
         const float h = std::sqrt(std::max(0.0f, x * x + y * y - r * r));
         const float turn = thumb ? -r : r;

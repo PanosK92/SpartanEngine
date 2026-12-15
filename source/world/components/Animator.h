@@ -96,6 +96,7 @@ namespace spartan
         // hands the limb back to the clip, and without a pole the elbow or knee keeps the clip's bend plane
         void SetLimbIk(IkLimb limb, const math::Vector3& position, const math::Quaternion& rotation, float weight);
         void SetLimbIkPole(IkLimb limb, const math::Vector3& pole);
+        // rim_radius is the local radius of curvature across the fingers, in metres.
         void SetHandGrip(IkLimb limb, float tube_radius, float closure, float weight, float rim_radius = 0.165f);
         void ClearLimbIk();
         float GetLimbIkWeight(IkLimb limb) const { return m_limb_ik[static_cast<size_t>(limb)].weight; }
@@ -216,6 +217,8 @@ namespace spartan
                 math::Quaternion closed = math::Quaternion::Identity;
             };
             Joint joints[15];
+            const Skeleton* skeleton = nullptr;
+            int32_t wrist = -1;
             float tube_radius = 0.0f;
             float rim_radius = 0.0f;
             float closure = 0.0f;

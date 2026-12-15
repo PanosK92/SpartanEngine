@@ -1191,53 +1191,81 @@ namespace spartan
         HandGrip& grip = m_grips[limb == IkLimb::HandLeft ? 0 : 1];
         grip.weight = clamp(weight, 0.0f, 1.0f);
         grip.closure = clamp(closure, 0.0f, 1.0f);
-        if (grip.weight > 0.0f && (tube_radius != grip.tube_radius || rim_radius != grip.rim_radius))
+        if (grip.weight <= 0.0f)
+            return;
+
+        const Skeleton* skeleton = GetSkeleton();
+        if (!skeleton || skeleton->bind_global_matrices.size() != skeleton->joint_count ||
+            skeleton->joint_names.size() != skeleton->joint_count || skeleton->joint_count == 0 ||
+            !std::isfinite(tube_radius) || !std::isfinite(rim_radius) || tube_radius <= 0.0f || rim_radius <= 0.0f)
         {
-            if (const Skeleton* skeleton = GetSkeleton())
-            {
-                grip.tube_radius = tube_radius;
-                grip.rim_radius = rim_radius;
-                BuildHandGrip(*skeleton, grip, limb == IkLimb::HandLeft);
-            }
+            grip.weight = 0.0f;
+            return;
         }
+
+        // Compare the actual displacement at the outside fingers. A large
+        // radius change on a flat section can move the pads by mere microns.
+        constexpr float half_span = 0.035f;
+        constexpr float tolerance = 0.0001f;
+        if (grip.skeleton == skeleton && std::abs(tube_radius - grip.tube_radius) < tolerance &&
+            (grip.rim_radius == rim_radius || std::abs(steering_grip::rim_inset(rim_radius, half_span) -
+                                                      steering_grip::rim_inset(grip.rim_radius, half_span)) < tolerance))
+            return;
+
+        grip.tube_radius = tube_radius;
+        grip.rim_radius = rim_radius;
+        BuildHandGrip(*skeleton, grip, limb == IkLimb::HandLeft);
     }
 
-    // Build once per rim size. In the driver's T pose X runs along the fingers, Y out of
+    // In the driver's T pose X runs along the fingers, Y out of
     // the back of the hand. Each phalanx follows a tangent to the rim plus its own pad.
     void Animator::BuildHandGrip(const Skeleton& skeleton, HandGrip& grip, bool left)
     {
-        const string suffix = left ? ".l" : ".r";
-        const int32_t wrist = FindJointIndex(skeleton, "hand" + suffix);
-        const auto& bind = skeleton.bind_global_matrices;
-        if (wrist < 0 || bind.size() != skeleton.joint_count)
+        // A non-circular rim changes curvature during a turn. Resolve the
+        // names just once, keeping partial digits entirely under clip control.
+        if (grip.skeleton != &skeleton)
+        {
+            grip.skeleton = &skeleton;
+            const string suffix = left ? ".l" : ".r";
+            grip.wrist = FindJointIndex(skeleton, "hand" + suffix);
+            const char* digits[] = { "index", "middle", "ring", "pinky", "thumb" };
+            for (int digit = 0; digit < 5; ++digit)
+            {
+                HandGrip::Joint* chain = grip.joints + digit * 3;
+                for (int i = 0; i < 3; ++i)
+                    chain[i].index = FindJointIndex(skeleton, string(digits[digit]) + "_0" + to_string(i + 1) + suffix);
+                if (grip.wrist < 0 || chain[0].index < 0 || chain[1].index < 0 || chain[2].index < 0)
+                    chain[0].index = chain[1].index = chain[2].index = -1;
+            }
+        }
+        if (grip.wrist < 0)
             return;
 
+        const auto& bind = skeleton.bind_global_matrices;
+        const Matrix& wrist = bind[grip.wrist];
         const float side = left ? 1.0f : -1.0f;
-        const char* digits[] = { "index", "middle", "ring", "pinky", "thumb" };
         for (int digit = 0; digit < 5; ++digit)
         {
             const bool thumb = digit == 4;
-            int32_t chain[3];
-            for (int i = 0; i < 3; ++i)
-                chain[i] = FindJointIndex(skeleton, string(digits[digit]) + "_0" + to_string(i + 1) + suffix);
-            if (chain[0] < 0 || chain[1] < 0 || chain[2] < 0)
+            HandGrip::Joint* chain = grip.joints + digit * 3;
+            if (chain[0].index < 0)
                 continue;
 
-            Vector3 p = steering_grip::knuckle(bind[chain[0]].GetTranslation() - bind[wrist].GetTranslation(), side, grip.tube_radius);
-            Quaternion parent = bind[wrist].GetRotation();
+            Vector3 p = steering_grip::knuckle(bind[chain[0].index].GetTranslation() - wrist.GetTranslation(), side, grip.tube_radius);
+            Quaternion parent = wrist.GetRotation();
             Quaternion carry = Quaternion::Identity;
             for (int i = 0; i < 3; ++i)
             {
-                const Matrix& bone = bind[chain[i]];
+                const Matrix& bone = bind[chain[i].index];
                 // No fingertip joint. Continue the preceding phalanx in the bind
                 // pose, since the tip's local up axis can point out of the skin.
                 const int start = min(i, 1);
-                const Vector3 segment = bind[chain[start + 1]].GetTranslation() - bind[chain[start]].GetTranslation();
+                const Vector3 segment = bind[chain[start + 1].index].GetTranslation() - bind[chain[start].index].GetTranslation();
                 const Vector3 tangent = steering_grip::wrap(p, grip.rim_radius, grip.tube_radius, thumb, i);
                 const Vector3 direction = steering_grip::bind_direction(tangent, side);
                 carry = Quaternion::FromRotation(carry * segment, direction) * carry;
                 const Quaternion turned = carry * bone.GetRotation();
-                grip.joints[digit * 3 + i] = { chain[i], parent.Inverse() * turned };
+                chain[i].closed = parent.Inverse() * turned;
                 parent = turned;
                 p += tangent * segment.Length();
             }
@@ -1374,7 +1402,7 @@ namespace spartan
 
         for (const HandGrip& grip : m_grips)
         {
-            if (grip.weight <= 0.0f)
+            if (grip.weight <= 0.0f || grip.skeleton != &skeleton)
                 continue;
             for (const HandGrip::Joint& joint : grip.joints)
             {

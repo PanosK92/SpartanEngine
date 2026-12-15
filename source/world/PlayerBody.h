@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Physics.h"
 #include "components/Render.h"
 #include "../animation/SteeringGrip.h"
+#include "../animation/SteeringRim.h"
 #include "../car/Car.h"
 #include "../car/CarPresets.h"
 #include "../car/CarPhysics.h"
@@ -219,6 +220,7 @@ namespace spartan::player_body
             math::Vector3 left     = math::Vector3::Right;
             float radius = 0.0f;
             float tube = 0.0f;
+            float rotation = 0.0f;
         };
 
         struct PreloadState
@@ -258,6 +260,8 @@ namespace spartan::player_body
             float speed                   = 0.0f;
             float reach                   = 0.0f;
             SteeringHands hands;
+            uint64_t wheel_id = 0;
+            steering_grip::SteeringRim rim;
             float brake                   = 0.0f;
             float clutch                  = 0.0f;
             int last_gear                 = -1;
@@ -746,6 +750,55 @@ namespace spartan::player_body
             out_rotation                    = turned * bind.frame.Inverse() * bind.rotation;
         }
 
+        inline void measure_wheel(Entity* wheel, Entity* column, float radius, float tube, float offset)
+        {
+            // The anchor follows the rotating part, whose children include
+            // the rim, trim and spokes. Work locally to retain millimetres
+            // of precision even when the car is kilometres from the origin.
+            Entity* part = wheel->GetParent();
+            if (!part || part == column->GetParent())
+            {
+                state.rim = {};
+                return;
+            }
+            const math::Matrix to_anchor = wheel->GetLocalMatrix().Inverted();
+            const math::Vector3 scale = wheel->GetScale();
+            std::vector<Entity*> pieces;
+            part->GetDescendants(&pieces);
+            pieces.push_back(part);
+            std::vector<math::Vector3> triangles;
+            std::vector<RHI_Vertex_PosTexNorTan> vertices;
+            std::vector<uint32_t> indices;
+            for (Entity* piece : pieces)
+            {
+                Render* render = piece->GetComponent<Render>();
+                if (!render || !render->GetMesh())
+                    continue;
+                vertices.clear();
+                indices.clear();
+                if (!render->GetMesh()->ReadGeometry(render->GetSubMeshIndex(), &indices, &vertices))
+                    continue;
+
+                math::Matrix transform;
+                for (Entity* p = piece; p != part; p = p->GetParent())
+                    transform *= p->GetLocalMatrix();
+                transform *= to_anchor;
+                for (size_t i = 0; i + 2 < indices.size(); i += 3)
+                {
+                    if (std::max({ indices[i], indices[i + 1], indices[i + 2] }) >= vertices.size())
+                        continue;
+                    for (size_t j = i; j < i + 3; ++j)
+                    {
+                        math::Vector3 point = (vertices[indices[j]].get_position() * transform) * scale;
+                        point.z -= offset;
+                        triangles.push_back(point);
+                    }
+                }
+            }
+            if (!state.rim.build(triangles, radius, tube))
+                SP_LOG_WARNING("No continuous steering rim on '%s', using the driver's circular grip", part->GetObjectName().c_str());
+        }
+
         inline bool track_wheel(Car* car, ColumnFrame& out_column, float dt)
         {
             Entity* wheel  = car->GetDriverAnchor("wheel");
@@ -765,6 +818,13 @@ namespace spartan::player_body
             out_column.left = math::Vector3::Cross(zero, axis);
             out_column.radius = definition->rim_radius;
             out_column.tube = definition->rim_tube;
+            out_column.rotation = angle * math::deg_to_rad;
+            if (state.wheel_id != wheel->GetObjectId())
+            {
+                state.wheel_id = wheel->GetObjectId();
+                state.hands = {};
+                measure_wheel(wheel, column, out_column.radius, out_column.tube, definition->rim_offset);
+            }
             state.hands.advance(angle, dt, definition->grip_angle_deg, state.shift > 0.001f);
             return true;
         }
@@ -781,11 +841,21 @@ namespace spartan::player_body
             math::Vector3 position    = anchor->GetPosition();
             math::Quaternion rotation = anchor->GetRotation();
             float opening = 0.0f;
+            float tube = 0.0f;
+            float bend_radius = 0.0f;
             if (column)
             {
                 const int side = limb == IkLimb::HandLeft ? 0 : 1;
                 const float angle = state.hands.angle[side] * math::deg_to_rad * axis_turn_sign();
                 const math::Vector3 radial = math::Quaternion::FromAxisAngle(column->axis, angle) * (side == 0 ? column->left : -column->left);
+                // The hands follow the existing reach and release timing.
+                // Sample what is physically under each hand, even when the
+                // wheel turns faster than a planted wrist can follow.
+                const float local_angle = state.hands.angle[side] * math::deg_to_rad - column->rotation + (side ? math::pi : 0.0f);
+                const auto rim = state.rim.sample(local_angle, column->radius, column->tube);
+                const math::Vector3 outward = (radial - math::Vector3::Cross(column->axis, radial) * rim.slope).Normalized();
+                tube = rim.tube;
+                bend_radius = 1.0f / std::max(0.5f, rim.curvature);
                 float lift = 0.0f;
                 if (state.hands.moving == side)
                 {
@@ -795,13 +865,13 @@ namespace spartan::player_body
                     const float arc = 4.0f * t * (1.0f - t);
                     lift = arc * arc;
                 }
-                const math::Vector3 forward = steering_grip::palm_direction(column->axis, radial, side == 0 ? 1.0f : -1.0f);
-                const math::Vector3 up = steering_grip::palm_up(column->axis, radial);
+                const math::Vector3 forward = steering_grip::palm_direction(column->axis, outward, side == 0 ? 1.0f : -1.0f);
+                const math::Vector3 up = steering_grip::palm_up(column->axis, outward);
                 rotation = math::Quaternion::FromLookRotation(forward, up);
-                const math::Vector3 contact = column->position + radial * column->radius;
+                const math::Vector3 contact = column->position + radial * rim.radius + column->axis * rim.depth;
                 position = contact + forward * (palm_along - steering_grip::along)
-                         + up * (column->tube + steering_grip::depth - palm_depth)
-                         + (radial * 0.031f + column->axis * 0.061f) * lift;
+                         + up * (tube + steering_grip::depth - palm_depth)
+                         + (outward * 0.031f + column->axis * 0.061f) * lift;
             }
 
             float blend = 0.0f;
@@ -820,8 +890,7 @@ namespace spartan::player_body
             limb_target(bind, position, rotation, palm_along, palm_depth, joint, turned);
 
             const float release = std::max(opening, std::sin(math::pi * blend));
-            state.animator->SetHandGrip(limb, column ? column->tube : 0.0f, 1.0f - release,
-                column ? weight * (1.0f - blend) : 0.0f, column ? column->radius : 0.0f);
+            state.animator->SetHandGrip(limb, tube, 1.0f - release, column ? weight * (1.0f - blend) : 0.0f, bend_radius);
             state.animator->SetLimbIk(limb, joint, turned, weight);
         }
 
