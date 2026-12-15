@@ -108,7 +108,7 @@ namespace spartan::world_systems
         if (!config.ambient_wildlife || !entity || !entity->IsActive()) return false;
         for (auto& animal : ambient_wildlife::animals)
         {
-            if (animal.id != entity->GetObjectId() || !animal.placed) continue;
+            if (animal.id != entity->GetObjectId() || !animal.placed || animal.impact) continue;
             animal.script_controlled = respawn_delay <= 0;
             if (!animal.script_controlled)
             {

@@ -5,6 +5,8 @@
 #pragma once
 #include "WorldSystems.h"
 #include "WildlifeModel.h"
+#include "WildlifeRagdoll.h"
+#include "VegetationInteraction.h"
 #include "../world/World.h"
 #include "../world/Entity.h"
 #include "../world/WildlifeMotion.h"
@@ -15,6 +17,7 @@
 #include "../rendering/Material.h"
 #include "../physics/PhysicsWorld.h"
 #include <array>
+#include <memory>
 #include <random>
 #include <unordered_map>
 
@@ -37,6 +40,7 @@ namespace spartan::ambient_wildlife
     inline std::array<Habitat, SpeciesCount> habitats;
     inline std::vector<Species> population;
     enum class Activity { Roam, Forage, Sniff, Rest, Cruise, Landing, Perched, Takeoff, Flee, Watch };
+    struct Impact;
     struct Animal
     {
         uint64_t id = 0;
@@ -75,8 +79,11 @@ namespace spartan::ambient_wildlife
         bool left_foot = false;
         bool placed = false;
         bool script_controlled = false;
+        bool touching_car = false;
+        std::unique_ptr<Impact> impact;
     };
     inline std::vector<Animal> animals;
+    inline std::vector<SurfaceInteractor> cars;
     inline uint64_t root_id = 0;
     struct Track { uint64_t id = 0; Vector3 position; float age = 0; };
     inline std::vector<Track> tracks;
@@ -134,6 +141,7 @@ namespace spartan::ambient_wildlife
         authored_clouds = -1;
         weather_light_id = 0;
         animals.clear();
+        cars.clear();
         habitats = {};
         population.clear();
         root_id = 0;
@@ -329,10 +337,31 @@ namespace spartan::ambient_wildlife
             animal.heading = Vector3(cosf(angle),0,sinf(angle));
             animal.steering = {angle, angle, 0, false};
             animal.age = 0;
+            animal.touching_car = false;
             animal.decision = Random(1,5);
             return true;
         }
         return false;
+    }
+
+    inline bool GroundPath(const Animal& animal, Terrain* terrain, const Vector3& direction, float distance, Vector3& next)
+    {
+        Vector3 previous = animal.position;
+        const int steps = std::max(1, static_cast<int>(ceilf(distance/.2f)));
+        for (int step = 1; step <= steps; ++step)
+        {
+            Vector3 point = animal.position + direction*(distance*step/steps);
+            if (!Ground(terrain, point, animal.NeedsFlatGround()) || fabsf(point.y-previous.y) > .3f) return false;
+            const Vector3 segment = point-previous;
+            const float length = segment.Length();
+            Vector3 hit;
+            // Above the small discrepancy permitted between sampled and physical ground.
+            if (length > .00001f && PhysicsWorld::RaycastStatic(
+                previous+Vector3(0,.55f,0), segment/length, length, hit)) return false;
+            previous = point;
+        }
+        next = previous;
+        return true;
     }
 
     inline bool MoveOnGround(Animal& animal, Terrain* terrain, float dt, float speed)
@@ -342,23 +371,7 @@ namespace spartan::ambient_wildlife
         Vector3 next = animal.position;
         const bool moved = AdvanceGround(animal.steering, dt, speed, [&](float yaw, float distance)
         {
-            const Vector3 direction(cosf(yaw), 0, sinf(yaw));
-            Vector3 previous = animal.position;
-            const int steps = std::max(1, static_cast<int>(ceilf(distance/.2f)));
-            for (int step = 1; step <= steps; ++step)
-            {
-                Vector3 point = animal.position + direction*(distance*step/steps);
-                if (!Ground(terrain, point, animal.NeedsFlatGround()) || fabsf(point.y-previous.y) > .3f) return false;
-                const Vector3 segment = point-previous;
-                const float length = segment.Length();
-                Vector3 hit;
-                // Above the small discrepancy permitted between sampled and physical ground.
-                if (length > .00001f && PhysicsWorld::RaycastStatic(
-                    previous+Vector3(0,.55f,0), segment/length, length, hit)) return false;
-                previous = point;
-            }
-            next = previous;
-            return true;
+            return GroundPath(animal, terrain, {cosf(yaw), 0, sinf(yaw)}, distance, next);
         });
         animal.heading = Vector3(cosf(animal.steering.yaw),0,sinf(animal.steering.yaw));
         if (moved) animal.position = next;
@@ -417,8 +430,42 @@ namespace spartan::ambient_wildlife
         }
     }
 
+    inline void GatherCars(const Vector3& viewer)
+    {
+        // The vegetation field already has chassis poses close to the player.
+        // An AI car can still reach a visible animal outside that 40 m field.
+        cars.clear();
+        const auto& bodies = vegetation_interaction::bodies;
+        for (Car* car : Car::GetAll())
+        {
+            Entity* root = car ? car->GetRootEntity() : nullptr;
+            if (!root || !root->IsActive() || Vector3::DistanceSquared(root->GetPosition(), viewer) > 190*190) continue;
+            const auto found = std::find_if(bodies.begin(), bodies.end(), [root](const auto& body)
+            {
+                return body.car && body.shape.id == root->GetObjectId();
+            });
+            if (found != bodies.end())
+                cars.push_back(found->shape);
+            else
+            {
+                SurfaceInteractor shape;
+                if (vegetation_interaction::car_body(car, shape, shape.mass)) cars.push_back(shape);
+            }
+        }
+    }
+}
+
+#include "WildlifeImpact.h"
+#include "WildlifeAvoidance.h"
+
+namespace spartan::ambient_wildlife
+{
     inline float UpdateRoutine(Animal& animal, Terrain* terrain, const Vector3& viewer, bool night, float rain, float dt)
     {
+        float escape_speed = 0;
+        if (!animal.IsGrazer() && !HasWings(animal) && EvadeCars(animal, terrain, dt, escape_speed))
+            return escape_speed;
+
         animal.activity_time -= dt;
         animal.decision -= dt;
         animal.alarm_cooldown = std::max(0.0f,animal.alarm_cooldown-dt);
@@ -702,7 +749,7 @@ namespace spartan::ambient_wildlife
                 body->SetActive(false);
             }
             animal.clock = Random(0,100);
-            animals.push_back(animal);
+            animals.push_back(std::move(animal));
         }
         const EnvironmentState sky = World::GetEnvironment();
         const bool night = sky.sun.y < 0;
@@ -733,10 +780,15 @@ namespace spartan::ambient_wildlife
                 member.alarm_delay = Random(.08f,.4f);
             }
         }
+        GatherCars(viewer);
         for (Animal& animal : animals)
         {
             const auto found = live.find(animal.id);
-            if (found == live.end()) continue;
+            if (found == live.end())
+            {
+                animal.impact.reset();
+                continue;
+            }
             Entity* entity = found->second;
             // Scripts renew control each tick. If one stops, resume from the last ground position.
             if (animal.script_controlled)
@@ -764,6 +816,7 @@ namespace spartan::ambient_wildlife
             offset.y = 0;
             if (!animal.placed || offset.LengthSquared() > range*range)
             {
+                if (animal.impact) EndImpact(animal, entity);
                 entity->SetActive(false);
                 animal.retry -= dt;
                 if (animal.retry > 0) continue;
@@ -773,8 +826,14 @@ namespace spartan::ambient_wildlife
             }
             animal.age += dt;
             entity->SetActive(true);
+            if (animal.IsGrazer() && TickImpact(animal, entity, terrain, elapsed)) continue;
             const Vector3 previous_position = animal.position;
             const float speed = UpdateRoutine(animal,terrain,viewer,night,rain,dt);
+            if (!animal.placed)
+            {
+                entity->SetActive(false);
+                continue;
+            }
             // A watch transition or an obstructed step can interrupt a bound.
             if (speed <= 0) animal.hop = 0;
             animal.stride += (animal.position-previous_position).Length();

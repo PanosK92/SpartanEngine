@@ -88,6 +88,7 @@ namespace spartan::scripting
             },
             "GetComponentCount",        &Entity::GetComponentCount,
             "GetName",                  &Entity::GetObjectName,
+            "HasTag",                   &Entity::HasTag,
             "SetName",                  &Entity::SetObjectName,
             "GetObjectSize",            &Entity::GetObjectSize,
             // return as string so lua does not lose uint64 precision
