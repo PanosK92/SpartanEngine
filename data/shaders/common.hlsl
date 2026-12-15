@@ -1082,6 +1082,16 @@ float3 gbuffer_unpack_geometric_normal(uint2 packed)
     return gbuffer_unpack_normal(packed.y);
 }
 
+// Reserve the polygon normal for ray offsets. On rounded skin, a separate
+// bit selects the continuous shading normal for spatial and temporal filters.
+static const uint gbuffer_smooth_skin = 2u;
+
+float3 gbuffer_filter_normal(uint2 packed)
+{
+    bool smooth_surface = (packed.y & (gbuffer_smooth_skin << 24u)) != 0u;
+    return gbuffer_unpack_normal(smooth_surface || (packed.y & 0xffffffu) == 0u ? packed.x : packed.y);
+}
+
 // occlusion and metalness are dithered into their narrow fields, the temporal resolve averages the steps away
 uint gbuffer_pack_material(float roughness, float metalness, float paint, float occlusion, uint material_index, float dither)
 {

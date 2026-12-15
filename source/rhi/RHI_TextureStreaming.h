@@ -40,7 +40,8 @@ namespace spartan
 
         // Pixels covered by one UV repeat. Multiple users/views merge by maximum demand.
         // Zero requests the always-resident small mip tail; infinity requests full detail.
-        static void Request(RHI_Texture* texture, float pixels, uint64_t frame);
+        // Give surfaces within reach first use of the budget under pressure.
+        static void Request(RHI_Texture* texture, float pixels, uint64_t frame, bool foreground = false);
         // Before BeginFrame: publishes completed uploads, then schedules at most one
         // batch. Returns true when bindless descriptors need refreshing.
         static bool Tick(uint64_t frame, bool latency_sensitive);

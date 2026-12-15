@@ -122,7 +122,7 @@ float3 ssao_unpack_guide_normal(uint2 packed)
 {
     // A zero octahedral payload is the only missing normal. Select the word
     // before decoding so each tap needs just one unpack and normalization.
-    return gbuffer_unpack_normal((packed.y & 0xffffffu) != 0u ? packed.y : packed.x);
+    return gbuffer_filter_normal(packed);
 }
 
 float3 ssao_guide_normal(uint2 gb_pixel)

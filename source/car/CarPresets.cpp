@@ -1127,6 +1127,7 @@ namespace car
             definition.rim_radius = driver.attribute("rim_radius").as_float();
             definition.rim_tube   = driver.attribute("rim_tube").as_float();
             definition.rim_offset = driver.attribute("rim_offset").as_float();
+            definition.grip_angle_deg = std::clamp(driver.attribute("grip_angle_deg").as_float(definition.grip_angle_deg), 0.0f, 40.0f);
             for (pugi::xml_node anchor_node : driver.children("anchor"))
             {
                 driver_anchor anchor;

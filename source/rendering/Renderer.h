@@ -212,6 +212,10 @@ namespace spartan
             float height_bake_max    = 1.0f;
             // metres added to the seating height, negative pushes the instance into the ground
             float surface_offset     = 0.0f;
+            // Stone chips keep their size and position as the camera passes. Sink is
+            // measured along the surface normal as a fraction of final mesh scale.
+            bool solid               = false;
+            float sink               = 0.0f;
             // patch clustering, real ground cover grows in pockets rather than spread evenly, and
             // emptying most of the ring is what lets the same budget run thick inside what is left.
             // a size of 0 turns the whole thing off and scatters evenly

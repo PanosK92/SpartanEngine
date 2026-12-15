@@ -2474,7 +2474,7 @@ namespace spartan
     void Renderer::TickUploadMaterials()
     {
         SP_PROFILE_CPU();
-        // Spread demand collection over eight frames; mip residency does not need
+        // Spread demand collection over 32 frames; mip residency does not need
         // a full island traversal every frame. Publish the maximum over the whole
         // sweep so shared materials do not oscillate between their near/far users.
         Camera* streaming_camera = Renderer::GetViewCamera();
@@ -2485,6 +2485,7 @@ namespace spartan
             float pixels = 0.0f;
             float full_resolution_pixels = 0.0f;
             uint32_t revision = 0;
+            bool foreground = false;
         };
         static unordered_map<uint64_t, MaterialDemand> material_pixels;
         static uint64_t demand_cycle = numeric_limits<uint64_t>::max();
@@ -2522,6 +2523,37 @@ namespace spartan
             }
             float& demand = it->second.pixels;
             const float full_resolution_pixels = it->second.full_resolution_pixels;
+            if (full_resolution_pixels == 0.0f || (demand >= full_resolution_pixels && it->second.foreground)) continue;
+
+            // An instance group's box can span a large part of the landscape.
+            // Use it to reject remote groups, then check the actual instances
+            // so a distant forest doesn't compete with the trunk at the camera.
+            auto within_reach = [&](const BoundingBox& box)
+            {
+                return (box.GetClosestPoint(streaming_position) - streaming_position).LengthSquared() < 4.0f * 4.0f;
+            };
+            if (streaming_camera && !it->second.foreground && within_reach(data.bounding_box))
+            {
+                const auto& groups = render->GetInstanceBoundsGroups();
+                if (!render->HasInstancing() || groups.empty())
+                    it->second.foreground = !data.bounding_box.IsInfinite();
+                else
+                {
+                    for (const auto& group : groups)
+                    {
+                        if (!within_reach(group.bounds)) continue;
+                        for (uint32_t j = group.offset; j < group.offset + group.count; ++j)
+                        {
+                            if (within_reach(render->GetInstanceBounds(render->GetGroupedInstanceIndex(j))))
+                            {
+                                it->second.foreground = true;
+                                break;
+                            }
+                        }
+                        if (it->second.foreground) break;
+                    }
+                }
+            }
             if (demand >= full_resolution_pixels) continue;
 
             const float repeat_x = max(abs(render->ResolveUvTilingX()), 0.001f);
@@ -2599,7 +2631,7 @@ namespace spartan
                         {
                             continue;
                         }
-                        RHI_TextureStreaming::Request(texture, demand.pixels, m_frame_num);
+                        RHI_TextureStreaming::Request(texture, demand.pixels, m_frame_num, demand.foreground);
                     }
                 }
             }
@@ -2610,7 +2642,7 @@ namespace spartan
         {
             if (!material) return;
             for (RHI_Texture* texture : material->GetTextures())
-                RHI_TextureStreaming::Request(texture, numeric_limits<float>::infinity(), m_frame_num);
+                RHI_TextureStreaming::Request(texture, numeric_limits<float>::infinity(), m_frame_num, true);
         };
         if (m_pass_state.terrain_enabled)
         {

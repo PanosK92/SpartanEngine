@@ -98,8 +98,8 @@ static const float terrain_parallax_share_min  = 0.02f;
 
 // bare ground between the grass pockets, the layer flagged for it scores this much in the heart of a clearing
 // whatever its own rule says, and the cover that would have grown there gives up this share of its score
-static const float terrain_clearing_score    = 2.5f;
-static const float terrain_clearing_takeover = 0.85f;
+static const float terrain_clearing_score    = 1.6f;
+static const float terrain_clearing_takeover = 0.64f;
 
 // how hard the height maps steer a blend, in octaves of weight across the whole height range at a contrast of
 // one, the taller texels of each layer win the interface so stones stand through soil instead of fading into it
@@ -544,13 +544,14 @@ TerrainLayerPick terrain_pick_layers(
             jitter
         );
 
-        // the soil layer takes the clearing over its own rule and the cover that would have grown there steps
-        // back, the field is the grass slot's own so the ground turns bare exactly where the blades stop
+        // Sparse grass exposes litter in woodland. The woodland score already
+        // contains the habitat mask, so let it compete with the bare soil.
         if (clearing > 0.0f && !layer.terrain_layer_snow())
         {
-            score = layer.terrain_layer_clearing()
-                ? max(score, clearing * terrain_clearing_score * layer.terrain_weight_bias)
-                : score * (1.0f - clearing * terrain_clearing_takeover);
+            if (layer.terrain_layer_clearing())
+                score = max(score, clearing * terrain_clearing_score * layer.terrain_weight_bias);
+            else if ((layer.terrain_flags & 64u) == 0u)
+                score *= 1.0f - clearing * terrain_clearing_takeover;
         }
 
         // per layer noise so the isoline grows fingers instead of tracing a slope contour

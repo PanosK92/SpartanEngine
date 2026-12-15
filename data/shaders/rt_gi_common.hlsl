@@ -27,8 +27,7 @@ bool rt_gi_leaf(uint2 packed)
 
 float3 rt_gi_guide(uint2 packed)
 {
-    return rt_gi_leaf(packed) || (packed.y & 0xFFFFFFu) == 0u
-        ? gbuffer_unpack_normal(packed) : gbuffer_unpack_geometric_normal(packed);
+    return rt_gi_leaf(packed) ? gbuffer_unpack_normal(packed) : gbuffer_filter_normal(packed);
 }
 
 // 32 bytes (8 uints/floats), matches EnsureBufferCapacity stride in Renderer_Resources.cpp

@@ -1214,6 +1214,8 @@ namespace spartan
             params.uv_patch     = (chip && textured && !foliage) ? 0.22f : 0.0f;
             params.tilt_deg     = layer.kind == TerrainScatterKind::Detail ? (chip ? 18.0f : 6.0f) : 0.0f;
             params.surface_offset = layer.surface_offset;
+            params.solid        = layer.kind == TerrainScatterKind::Detail && !foliage;
+            params.sink         = layer.sink;
             params.habitat      = layer.habitat;
             params.sea_level    = terrain->ResolveSeaLevelWorld();
             params.terrain_world_mapping = terrain->GetWorldMapping();

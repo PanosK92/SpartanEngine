@@ -427,7 +427,16 @@ namespace spartan
 
             // Triangle budget guard for non-grass detail meshes (e.g. multi-frond glTF ferns):
             // keeps g_buffer_grass bounded even when a high-poly foliage asset is placed on GPU scatter.
-            const uint32_t tri_count = state.indirect_args_static[lod].index_count / 3u;
+            uint32_t tri_count = state.indirect_args_static[lod].index_count / 3u;
+            if (state.params.solid)
+            {
+                // A finer page becoming resident must not reshuffle the rocks.
+                // Budget the largest possible draw before the first page arrives.
+                const SubMesh& sub = state.mesh->GetSubMesh(0);
+                tri_count = sub.root.index_count / 3u;
+                if (!sub.HasResidentRootOnly())
+                    tri_count = max(tri_count, static_cast<uint32_t>(sub.clusters.size()) * GeometryPage::max_triangles);
+            }
             if (slot > 0 && tri_count > 64u)
             {
                 constexpr uint32_t max_detail_tris_per_ring = 1500000u;
@@ -2781,14 +2790,14 @@ namespace spartan
         RHI_Buffer* road_exclusions = road_terrain->GetRoadExclusionBuffer();
 
         static_assert(renderer_max_gpu_scatter_args == 12 && renderer_max_gpu_scatter_slots == 4);
-        // per slot lod parameters (z = habitat id, w = sea level), the protected vehicle region, then the cell window of every ring
+        // Per-slot solid flag, sink, habitat and sea level, followed by the protected vehicle region and cell windows.
         std::array<Vector4, renderer_gpu_scatter_parameter_count> detail_parameters{};
         for (uint32_t slot = 0; slot < renderer_max_gpu_scatter_slots; slot++)
         {
             const PassState::GpuScatterSlot& state = m_pass_state.gpu_scatter[slot];
             if (gpu_scatter_ready(state))
             {
-                detail_parameters[slot] = Vector4(0.0f, 0.0f, static_cast<float>(state.params.habitat), state.params.sea_level);
+                detail_parameters[slot] = Vector4(state.params.solid ? 1.0f : 0.0f, state.params.sink, static_cast<float>(state.params.habitat), state.params.sea_level);
             }
         }
         const auto& detail = GetSurfaceInteraction();
@@ -2914,7 +2923,7 @@ namespace spartan
             {
                 for (uint32_t ring = 0; ring < renderer_max_gpu_scatter_lods; ++ring)
                 {
-                    const float inner = ring ? gpu_scatter_ring_radius(state, ring - 1) : m_frame_packet.camera_near;
+                    const float inner = ring && !state.params.solid ? gpu_scatter_ring_radius(state, ring - 1) : m_frame_packet.camera_near;
                     const float density = focal * max(state.params.size_min, state.params.size_max) /
                         (m_frame_packet.camera_is_perspective ? max(m_frame_packet.camera_near, inner) : 1.0f);
                     if (sub.clusters.size() > 1)
@@ -3065,8 +3074,8 @@ namespace spartan
             // the populate shader has no push constant floats left, so the slot, the mask channel,
             // the two ends of the size range and the lean travel in the bits of draw_index
             const uint32_t mask_channel = std::min(state.params.mask_channel, 3u);
-            const uint32_t scale_min    = pack_instance_scale(std::min(state.params.size_min, state.params.size_max));
-            const uint32_t scale_max    = pack_instance_scale(std::max(state.params.size_min, state.params.size_max));
+            const uint32_t min_scale    = pack_instance_scale(std::min(state.params.size_min, state.params.size_max));
+            const uint32_t max_scale    = pack_instance_scale(std::max(state.params.size_min, state.params.size_max));
             // four bits left, enough for the lean, one degree of resolution is beyond what a chip
             // a few centimetres across can show
             const uint32_t tilt         = static_cast<uint32_t>(
@@ -3081,10 +3090,17 @@ namespace spartan
 
             // the same argument applies to the part of the circle the camera cannot see, and the
             // two multiply, this has to track grass_max_boost in grass_populate.hlsl
-            const float total_boost = std::min(
+            const float total_boost = state.params.solid ? patch_boost : std::min(
                 patch_boost * gpu_scatter_frustum_boost(m_frame_packet.camera_fov_horizontal),
                 gpu_scatter_max_boost
             );
+
+            // Solid details use additive size bands. Each disc reaches all the way
+            // to the viewer, so a large stone never trades places with a chip.
+            uint32_t band = 0, bands = 0;
+            for (uint32_t lod = 0; lod < renderer_max_gpu_scatter_lods; lod++)
+                if (state.params.cell_size_m[lod] > 0.0f && gpu_scatter_ring_radius(state, lod) > 0.0f)
+                    ++bands;
 
             for (uint32_t lod = 0; lod < renderer_max_gpu_scatter_lods; lod++)
             {
@@ -3095,7 +3111,16 @@ namespace spartan
                     continue;
                 }
 
-                const float inner_radius = lod == 0 ?
+                uint32_t scale_min = min_scale, scale_max = max_scale;
+                if (state.params.solid)
+                {
+                    // Packed scales are logarithmic. Give the widest disc the largest sizes.
+                    scale_min = min_scale + (max_scale - min_scale) * band / bands;
+                    scale_max = min_scale + (max_scale - min_scale) * (band + 1) / bands;
+                    ++band;
+                }
+
+                const float inner_radius = lod == 0 || state.params.solid ?
                     0.0f :
                     std::min(
                         gpu_scatter_ring_radius(state, lod - 1),

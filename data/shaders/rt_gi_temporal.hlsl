@@ -176,8 +176,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             float expected_z = linearize_depth(saturate(prev_cam.z));
             float rel_err    = abs(expected_z - pz) / max(expected_z, 0.1f);
             uint2  prev_npack = tex_normal_previous[thread_id.xy];
-            float3 prev_geo   = gbuffer_unpack_geometric_normal(prev_npack);
-            float3 prev_n     = dot(prev_geo, prev_geo) > 0.25f ? prev_geo : gbuffer_unpack_normal(prev_npack);
+            float3 prev_n     = rt_gi_guide(prev_npack);
             if (dot(prev_n, view_dir) < 0.0f)
             {
                 prev_n = -prev_n;

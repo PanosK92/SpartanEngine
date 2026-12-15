@@ -38,9 +38,12 @@ namespace spartan
             void* resource = nullptr; // the image the cached sizes were validated against
             array<uint64_t, rhi_max_mip_count> chain_bytes = {}; // payload from a mip to the end of the chain
             uint64_t request_frame = 0;
+            uint64_t foreground_until = 0;
+            uint64_t peak_until = 0;
             uint64_t target_since = 0;
             uint64_t retry_frame = 0;
             uint32_t requested_mip = 0;
+            uint32_t peak_mip = 0;
             uint32_t target_mip = 0;
             uint32_t tail = 0;
             bool in_flight = false;
@@ -128,7 +131,7 @@ namespace spartan
         return true;
     }
 
-    void RHI_TextureStreaming::Request(RHI_Texture* texture, float pixels, uint64_t frame)
+    void RHI_TextureStreaming::Request(RHI_Texture* texture, float pixels, uint64_t frame, bool foreground)
     {
         if (!texture)
             return;
@@ -148,6 +151,7 @@ namespace spartan
             }
             entry.texture = owner;
             entry.resource = texture->GetRhiResource();
+            entry.foreground_until = entry.peak_until = 0;
             entry.tail = tail_mip(*texture);
             for (uint32_t mip = 0; mip < texture->GetMipCount(); ++mip)
                 entry.chain_bytes[mip] = texture->CalculateMipChainSize(mip);
@@ -166,8 +170,24 @@ namespace spartan
                 mip = min(entry.tail, static_cast<uint32_t>(floor(log2(ratio))));
         }
 
+        // Shared textures receive requests across a 32-frame sweep. Keep
+        // the best nearby projection for two sweeps. Weaker requests can
+        // renew foreground priority but must not extend an obsolete peak.
+        constexpr uint64_t hold_frames = 64;
+        const bool newly_foreground = foreground && frame >= entry.foreground_until;
+        if (foreground)
+        {
+            entry.foreground_until = frame + hold_frames;
+            if (frame >= entry.peak_until || mip <= entry.peak_mip)
+            {
+                entry.peak_mip = mip;
+                entry.peak_until = frame + hold_frames;
+            }
+        }
+        if (frame < entry.peak_until)
+            mip = min(mip, entry.peak_mip);
         const uint32_t requested = !inserted && entry.request_frame == frame ? min(entry.requested_mip, mip) : mip;
-        dirty |= inserted || requested != entry.requested_mip;
+        dirty |= inserted || requested != entry.requested_mip || newly_foreground;
         entry.requested_mip = requested;
         entry.request_frame = frame;
     }
@@ -284,27 +304,56 @@ namespace spartan
             ++it;
         }
 
-        // Apply a common pressure bias so a budget cut does not arbitrarily starve a
-        // material based on hash iteration order. The small tails are never evicted.
+        // Spend up to two mip levels of background detail before reducing the
+        // ground and nearby props. Both classes still obey the same hard cap.
+        static vector<Candidate*> work;
+        work.clear();
         if (streaming)
         {
-            for (uint32_t bias = 0; desired_bytes > statistics.budget_bytes && bias < rhi_max_mip_count; ++bias)
+            constexpr uint32_t foreground_bias = 2;
+            for (uint32_t bias = 0; desired_bytes > statistics.budget_bytes && bias < rhi_max_mip_count + foreground_bias; ++bias)
             {
+                work.clear();
                 bool reduced = false;
                 for (auto& candidate : candidates)
                 {
+                    const bool foreground = frame < candidate.entry->foreground_until;
+                    if (bias < foreground_bias && foreground)
+                        continue;
                     if (candidate.mip < candidate.entry->tail)
                     {
+                        if (foreground) work.push_back(&candidate);
                         desired_bytes -= candidate.entry->chain_bytes[candidate.mip];
                         desired_bytes += candidate.entry->chain_bytes[++candidate.mip];
                         reduced = true;
                     }
                 }
-                if (!reduced) break; // the mandatory tails can exceed a tiny configured budget
+                if (!reduced && bias >= foreground_bias) break; // the mandatory tails can exceed a tiny configured budget
             }
         }
 
-        static vector<Candidate*> work;
+        // A single bias step can free far more than needed. Restore just
+        // that last step where it fits, preferring existing sharp targets
+        // so slight demand changes don't reshuffle all nearby textures.
+        if (!work.empty() && desired_bytes < statistics.budget_bytes)
+        {
+            sort(work.begin(), work.end(), [](const Candidate* a, const Candidate* b)
+            {
+                const bool keep_a = a->entry->target_mip < a->mip;
+                const bool keep_b = b->entry->target_mip < b->mip;
+                if (keep_a != keep_b) return keep_a;
+                return a->texture->GetObjectId() < b->texture->GetObjectId();
+            });
+            for (Candidate* candidate : work)
+            {
+                const auto& bytes = candidate->entry->chain_bytes;
+                const uint64_t cost = bytes[candidate->mip - 1] - bytes[candidate->mip];
+                if (cost > statistics.budget_bytes - desired_bytes) continue;
+                desired_bytes += cost;
+                --candidate->mip;
+            }
+        }
+
         work.clear();
         uint64_t promotion_bytes = 0;
         for (auto& candidate : candidates)
@@ -323,11 +372,13 @@ namespace spartan
         }
 
         // Evict first under pressure; otherwise prioritise the largest detail deficit.
-        sort(work.begin(), work.end(), [](const Candidate* a, const Candidate* b)
+        sort(work.begin(), work.end(), [frame](const Candidate* a, const Candidate* b)
         {
             const int a_delta = static_cast<int>(a->mip) - static_cast<int>(a->resident);
             const int b_delta = static_cast<int>(b->mip) - static_cast<int>(b->resident);
             if ((a_delta > 0) != (b_delta > 0)) return a_delta > 0;
+            if (a_delta < 0 && (frame < a->entry->foreground_until) != (frame < b->entry->foreground_until))
+                return frame < a->entry->foreground_until;
             if (abs(a_delta) != abs(b_delta)) return abs(a_delta) > abs(b_delta);
             return a->texture->GetObjectId() < b->texture->GetObjectId();
         });

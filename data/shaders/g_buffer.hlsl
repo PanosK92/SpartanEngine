@@ -1129,7 +1129,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         if (surface.has_texture_normal())
         {
             float3 normal_sample  = sample_texture(vertex, material_texture_index_normal).xyz;
-            float3 tangent_normal = normalize(unpack(normal_sample));
+            float3 tangent_normal = unpack(normal_sample);
             if (material.is_normal_green_up())
             {
 #ifdef VISIBILITY_RESOLVE
@@ -1668,10 +1668,15 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     
     // normal mapping
     float distance_fade = 1.0f;
+    bool woven_detail = material.sheen > 0.15f && material.subsurface_scattering <= 0.0f &&
+        !terrain_shaded && !meadow_scan && !is_road_material && !surface.is_foliage() && !surface.is_hair() &&
+        surface.has_texture_normal() && get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 1) != 0u;
     if (!terrain_shaded && !meadow_scan && surface.has_texture_normal())
     {
         float3 normal_sample  = sample_texture(vertex, material_texture_index_normal).xyz;
-        float3 tangent_normal = normalize(unpack(normal_sample));
+        // BC5 only stores XY. Normalizing with an absent blue channel before
+        // reconstructing Z attenuates the strongest creases.
+        float3 tangent_normal = unpack(normal_sample);
 
         if (material.is_normal_green_up())
         {
@@ -1686,7 +1691,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         // tangent-space normals are DirectX encoded, independent of the base map.
         if (material.subsurface_scattering > 0.0f && material.clearcoat <= 0.05f &&
             get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 1) != 0u &&
-            get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u &&
             get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 3) != 0u)
         {
 #ifdef VISIBILITY_RESOLVE
@@ -1706,14 +1710,67 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
                     pigment.rgb = srgb_to_linear(pigment.rgb);
                 albedo.rgb = lerp(albedo.rgb, pigment.rgb * material.color.rgb, pigment.a);
             }
-            float coverage = sample_texture(vertex, material_texture_index_normal + 3).r;
+            float2 region = sample_texture(vertex, material_texture_index_normal + 3).rg;
+            bool facial = get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u;
+            float tiles = facial ? 28.0f : 32.0f;
             float2 detail = GET_TEXTURE(material_texture_index_normal + 1).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
-                skin_uv * 28.0f, pore_dx * 28.0f, pore_dy * 28.0f).xy * 2.0f - 1.0f;
-            float2 pores = GET_TEXTURE(material_texture_index_normal + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
-                skin_uv * 22.0f, pore_dx * 22.0f, pore_dy * 22.0f).xy * 2.0f - 1.0f;
-            float2 slope = detail * 0.24f + pores * (0.22f + 0.20f * smoothstep(0.80f, 1.0f, coverage));
+                skin_uv * tiles, pore_dx * tiles, pore_dy * tiles).xy * 2.0f - 1.0f;
+            float2 slope;
+            if (facial)
+            {
+                float2 pores = GET_TEXTURE(material_texture_index_normal + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                    skin_uv * 22.0f, pore_dx * 22.0f, pore_dy * 22.0f).xy * 2.0f - 1.0f;
+                slope = (detail * 0.24f + pores * (0.22f + 0.20f * smoothstep(0.80f, 1.0f, region.r))) * region.r;
+            }
+            else
+            {
+                // Body layout: palm in R, nail plate in G. The nail has no
+                // pores and reflects a narrower highlight than the surrounding skin.
+                float nail = smoothstep(0.18f, 0.82f, region.g);
+                slope = detail * lerp(0.55f, 0.36f, region.r) * (1.0f - nail);
+                // The paired cavity scan uses the same tile and gradients as
+                // the micro normal. Center on its mean so distant mips fade out.
+                float cavity = 0.0f;
+                if (get_material_texture_index(pass_get_material_index(), material_texture_index_albedo + 2) != 0u)
+                {
+                    float2 relief = GET_TEXTURE(material_texture_index_albedo + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                        skin_uv * tiles, pore_dx * tiles, pore_dy * tiles).rg;
+                    cavity = ((relief.r - 0.19f) - 0.5f * (relief.g - 0.14f)) * (1.0f - nail);
+                }
+                // Optional upper-half body atlas. R covers the nail folds,
+                // G the skin creases and B the distal nail edge.
+                float3 marks = 0.0f;
+                if (skin_uv.y < 0.5f && get_material_texture_index(pass_get_material_index(), material_texture_index_albedo + 3) != 0u)
+                {
+                    float2 scale = float2(1.0f, 2.0f);
+                    marks = GET_TEXTURE(material_texture_index_albedo + 3).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                        skin_uv * scale, pore_dx * scale, pore_dy * scale).rgb;
+                }
+                tangent_normal.xy *= lerp(1.15f, 0.60f, nail);
+                roughness = lerp(roughness * 0.78f + 0.09f * cavity + 0.08f * marks.g, 0.36f, nail);
+                float3 plate = albedo.rgb * float3(1.22f, 1.42f, 1.57f);
+                plate = lerp(plate, plate * float3(1.43f, 1.64f, 1.66f), marks.b);
+                albedo.rgb *= 1.0f - 0.15f * cavity - 0.26f * marks.g;
+                albedo.rgb = lerp(albedo.rgb, plate, nail) * (1.0f - 0.59f * marks.r);
+            }
             slope.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, pore_dx, pore_dy);
-            tangent_normal.xy += slope * coverage;
+            tangent_normal.xy += slope;
+        }
+        if (woven_detail)
+        {
+            // The second tangent-space map is a repeating DirectX weave.
+            // Keep the original folds and sample at the yarn footprint.
+#ifdef VISIBILITY_RESOLVE
+            float2 fabric_dx = vis_duv_dx;
+            float2 fabric_dy = vis_duv_dy;
+#else
+            float2 fabric_dx = ddx(vertex.uv_misc.xy);
+            float2 fabric_dy = ddy(vertex.uv_misc.xy);
+#endif
+            float2 weave = GET_TEXTURE(material_texture_index_normal + 1).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
+                vertex.uv_misc.xy * 64.0f, fabric_dx * 64.0f, fabric_dy * 64.0f).xy * 2.0f - 1.0f;
+            weave.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, fabric_dx, fabric_dy);
+            tangent_normal.xy += 0.18f * weave;
         }
         // reconstruct z for bc5 two-channel normal maps
         tangent_normal.z = fast_sqrt(max(0.0f, 1.0f - dot(tangent_normal.xy, tangent_normal.xy)));
@@ -1806,7 +1863,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
     // Procedural fine-gauge combed cotton jersey knit micro-weave for fabric materials (sheen > 0.15)
     // Adds subtle stitch normal relief, yarn-valley AO, and matte fiber roughness variation up close with zero aliasing at distance
-    if (!terrain_shaded && !is_impostor && !surface.is_hair() && !surface.is_foliage() && !surface.is_grass_blade() && !surface.is_flower() && !is_road_material && material.sheen > 0.15f)
+    if (!woven_detail && !terrain_shaded && !is_impostor && !surface.is_hair() && !surface.is_foliage() && !surface.is_grass_blade() && !surface.is_flower() && !is_road_material && material.sheen > 0.15f)
     {
         float2 knit_uv = vertex.uv_misc.xy * float2(640.0f, 840.0f);
 #ifdef VISIBILITY_RESOLVE
@@ -2293,7 +2350,16 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     if (is_eye_mat)
         paint = gbuffer_pack_tangent(normal, iris_radial);
     bool leaf_card = surface.is_foliage() && !is_impostor && !surface.is_grass_blade() && !surface.is_flower();
-    g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, leaf_card ? 1u : 0u));
+    bool smooth_skin = material.subsurface_scattering > 0.0f && !surface.is_foliage() && !surface.is_hair() && material.clearcoat <= 0.05f;
+    if (smooth_skin)
+    {
+        // A perturbed normal crossing the silhouette can point behind the
+        // camera. Preserve its tangent component instead of flipping the lobe.
+        float3 view_dir = -camera_to_pixel / max(distance, 1e-5f);
+        normal = normalize(normal + view_dir * max(0.0f, 0.025f - dot(normal, view_dir)));
+    }
+    uint guide_flags = leaf_card ? 1u : (smooth_skin ? gbuffer_smooth_skin : 0u);
+    g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, guide_flags));
     g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
     // previous surface depth lets temporal reconstruction validate object motion along the view axis.
     float previous_depth = vertex.position_previous.w > 0.0f ?

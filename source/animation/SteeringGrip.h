@@ -13,16 +13,26 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace spartan::steering_grip
 {
-    // The palm rises from the wrist towards the knuckles at 45 degrees in the
+    // The palm rises from the wrist towards the knuckles at 49 degrees in the
     // column frame. Pivot at the grip so the fingers stay on the rotating rim.
-    constexpr float diagonal = 0.70710678f;
+    constexpr float cosine   = 0.65605903f;
+    constexpr float sine     = 0.75470958f;
     constexpr float along    = 0.058f;
     constexpr float depth    = 0.022f;
+    // Roll the entire grip about the local rim tangent, including the wrist
+    // target. The pads stay on the tube as the nails turn behind it.
+    constexpr float roll_cos = 0.89100652f;
+    constexpr float roll_sin = 0.45399050f;
+
+    inline math::Vector3 palm_up(const math::Vector3& axis, const math::Vector3& radial)
+    {
+        return radial * roll_cos + axis * roll_sin;
+    }
 
     inline math::Vector3 palm_direction(const math::Vector3& axis, const math::Vector3& radial, float side)
     {
         const math::Vector3 tangent = math::Vector3::Cross(axis, radial) * side;
-        return (tangent - axis) * diagonal;
+        return tangent * sine + (radial * roll_sin - axis * roll_cos) * cosine;
     }
 
     // Rim coordinates at contact: x away from the driver, y radially out,
@@ -30,19 +40,22 @@ namespace spartan::steering_grip
     inline math::Vector3 knuckle(const math::Vector3& from_wrist, float side, float tube)
     {
         const float x = side * from_wrist.x - along;
-        return { (x + from_wrist.z) * diagonal, from_wrist.y + tube + depth, (x - from_wrist.z) * diagonal };
+        const float u = x * cosine + from_wrist.z * sine;
+        const float v = from_wrist.y + tube + depth;
+        return { u * roll_cos - v * roll_sin, u * roll_sin + v * roll_cos, x * sine - from_wrist.z * cosine };
     }
 
     inline math::Vector3 bind_direction(const math::Vector3& d, float side)
     {
-        return { side * (d.x + d.z) * diagonal, d.y, (d.x - d.z) * diagonal };
+        const float x = d.x * roll_cos + d.y * roll_sin;
+        return { side * (x * cosine + d.z * sine), d.y * roll_cos - d.x * roll_sin, x * sine - d.z * cosine };
     }
 
     inline math::Vector3 wrap(const math::Vector3& p, float radius, float tube, bool thumb, int joint)
     {
         // Each digit touches a different cross-section of the wheel. Take the
         // tangent from this joint to the tube expanded by the thickness of its pad.
-        constexpr float pads[]       = { 0.011f, 0.008f, 0.007f };
+        constexpr float pads[]       = { 0.0115f, 0.0095f, 0.007f };
         constexpr float thumb_pads[] = { 0.013f, 0.012f, 0.014f };
         const float x = p.x;
         const float y = p.y + radius - std::sqrt(std::max(0.0f, radius * radius - p.z * p.z));
@@ -58,6 +71,15 @@ namespace spartan::steering_grip
             const float z = reach[joint];
             direction *= std::sqrt(1.0f - z * z);
             direction.z = z;
+        }
+        else if (joint == 2)
+        {
+            // Flex the last phalanx 16 degrees past the free tangent.
+            // This presses the soft pads into the rim instead of leaving
+            // all four tips pointing out towards the hub.
+            constexpr float c = 0.96126170f;
+            constexpr float s = 0.27563736f;
+            direction = { c * direction.x + s * direction.y, c * direction.y - s * direction.x, 0.0f };
         }
         return direction;
     }

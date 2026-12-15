@@ -1634,6 +1634,8 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
         float tuft_height  = lerp(0.76f, 1.18f, meadow_tuft) * lerp(1.0f, 1.42f, is_tall_oat);
         float height_bias  = lerp(0.14f, -0.08f, saturate((blade_scale - 0.35f) / 1.0f)) + is_tall_oat * 0.28f;
         float variation    = saturate(meadow_macro * 0.36f + meadow_tuft * 0.34f + blade_var * 0.30f + height_bias);
+        // Keep the green and curing stems within each tuft distinct.
+        variation          = saturate(0.5f + (variation - 0.5f) * 1.38f);
         vertex.uv_misc.w   = lerp(variation, 1.0f, grass_dry_patch(meadow_macro));
 
         // Botanical blade aspect: slender photographic meadow blades, with extra-fine tall emergent dry stalks.

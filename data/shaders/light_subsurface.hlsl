@@ -60,8 +60,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     // the disk lies on the surface so a grazing view samples the same area a frontal one does
-    float3 geometric_normal = get_geometric_normal(uv);
-    float3 normal    = world_to_view(geometric_normal, false);
+    float3 guide_normal = gbuffer_filter_normal(tex_normal[gbuffer_texel(uv)]);
+    float3 normal    = world_to_view(guide_normal, false);
     float3 up        = abs(normal.y) < 0.999f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     float3 tangent   = normalize(cross(up, normal));
     float3 bitangent = cross(normal, tangent);
@@ -105,7 +105,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 delta          = subsurface_view_position(sample_uv, sample_depth) - position;
         // Reject other cards, including nearby overlapping leaves of the same species.
         if (material.is_foliage() && (abs(dot(delta, normal)) > max(material.thickness, pixel_radius)
-            || get_material_index(sample_uv) != material_index || dot(geometric_normal, get_geometric_normal(sample_uv)) < 0.75f))
+            || get_material_index(sample_uv) != material_index || dot(guide_normal, gbuffer_filter_normal(tex_normal[gbuffer_texel(sample_uv)])) < 0.75f))
         {
             continue;
         }

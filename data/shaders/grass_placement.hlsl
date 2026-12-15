@@ -19,8 +19,8 @@ Commercial use requires written permission and negotiated payment terms.
 // gpu scatter placement, every test that decides whether a (cell, blade) candidate becomes an instance,
 // kept apart from the populate compute that commits the survivors into grass_instances
 
-// Per-slot: blade height at unit scale, output-pixel budget.
-// Last element protects the live car and its recent tire-pressure field.
+// Per-slot: solid detail flag, sink per unit scale, habitat and sea level.
+// The vehicle entry and the per-ring dispatch windows follow the slots.
 StructuredBuffer<float4> grass_lod_parameters : register(t62);
 
 // Exact projected road triangles, indexed by a world-space grid. The coarse
@@ -117,9 +117,11 @@ bool grass_shape_growth(uint slot, uint seed, float sc, float field, float tuft,
 
     float support = patch * cover;
     float clump = smoothstep(0.16f, 0.77f, micro);
-    float keep = lerp(0.45f, 1.0f, clump) * lerp(0.65f, 1.0f, support);
-    float maturity = lerp(0.15f, 1.0f, support) * lerp(0.68f, 1.0f, clump);
-    stature = saturate(lerp(growth, sc, 0.38f) + 0.16f * emergent) * maturity;
+    // Coverage already thins the fringe during candidate selection. Keep
+    // shorter shoots among the litter instead of cutting density twice.
+    float keep = lerp(0.68f, 1.0f, clump);
+    float maturity = lerp(0.44f, 1.0f, support) * lerp(0.62f, 1.0f, clump);
+    stature = saturate(lerp(growth, sc, 0.33f) + 0.26f * emergent) * maturity;
     // Bury the cut end below the triangle plane, including on slopes. The
     // smallest shoots retain enough height to emerge between stones.
     world_y -= lerp(0.008f, 0.022f, stature);
@@ -348,6 +350,8 @@ struct GrassPlacementParams
     uint   packed_index; // the draw_index bits, see the layout above
     float  seat_y;
     float  biome_min;
+    bool   solid;
+    float  sink;
 };
 
 GrassPlacementParams grass_placement_params_from_pass()
@@ -373,7 +377,34 @@ GrassPlacementParams grass_placement_params_from_pass()
     params.packed_index          = buffer_pass.draw_index;
     params.seat_y                = asfloat(buffer_pass.material_index);
     params.biome_min             = asfloat(buffer_pass.is_transparent);
+    float2 seating               = grass_lod_parameters[(params.packed_index >> 4) & 0xFu].xy;
+    params.solid                 = seating.x > 0.5f;
+    params.sink                  = seating.y;
     return params;
+}
+
+// A blade can shrink as it leaves a ring. A rock must keep its silhouette
+// and contact, even while zooming or walking across a ring boundary.
+float grass_finish_scale(GrassPlacementParams params, float scale_01, float normal_y, float thin_grow, float ring_grow, inout float world_y)
+{
+    if (params.solid)
+    {
+        // Seat at the exact quantized scale the vertex shader will unpack.
+        scale_01 = round(scale_01 * 255.0f) / 255.0f;
+        float scale = exp2(lerp(-6.643856f, 6.643856f, scale_01));
+        world_y -= params.sink * scale / max(normal_y, 0.4f);
+        return scale_01;
+    }
+
+    float fade_scale = lerp(grass_thin_exit_scale, 1.0f, thin_grow) * lerp(0.12f, 1.0f, ring_grow);
+    return scale_01 + log2(fade_scale) / (2.0f * 6.643856f);
+}
+
+float grass_outer_transition(GrassPlacementParams params)
+{
+    // A ten-cell fade can span a whole chip disc. Keep the warped rejection
+    // strictly around its perimeter, well away from the viewer.
+    return params.solid ? params.ring_radius * 0.10f : max(params.cell_size * 10.0f, params.ring_radius * 0.42f);
 }
 
 // pack a position-yaw-scale-normal tuple into the 16-byte GrassInstance layout
@@ -491,7 +522,7 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
     float patch_boost = grass_patch_density_boost(patch_size, patch_coverage);
 
     // the same argument applies to the part of the circle the camera cannot see, and the two multiply
-    float total_boost = min(patch_boost * grass_frustum_density_boost(), grass_max_boost);
+    float total_boost = params.solid ? patch_boost : min(patch_boost * grass_frustum_density_boost(), grass_max_boost);
 
     // the budget divided by the cells is rarely a whole number, flooring it threw the remainder away
     // and turned the fill slider into a staircase, 1 instance per cell then 2 with nothing in between.
@@ -522,10 +553,7 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
         cell_size * 10.0f,
         inner_radius * 0.5f
     );
-    float outer_transition = max(
-        cell_size * 10.0f,
-        ring_radius * 0.42f
-    );
+    float outer_transition = grass_outer_transition(params);
     float inner_start = max(
         0.0f,
         inner_radius - inner_transition
@@ -617,7 +645,7 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
         // The chase camera varies FOV with speed; it must not move existing roots.
         float maximum_boost = min(patch_boost / 0.18f, grass_max_boost);
         uint capacity = max(1u, (uint)ceil(float(max_instances_per_lod) * GRASS_FILL_MARGIN * maximum_boost / max(cells_in_ring, 1.0f)));
-        cell_position = grass_stratified_position(blade_index, capacity, cell_position, seed);
+        cell_position = grass_stratified_position(blade_index, capacity, cell_position, seed, cell_size);
     }
     float2 cell_origin_xz = cell_min;
     float2 world_xz       = cell_origin_xz + cell_position * cell_size;
@@ -883,11 +911,7 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
         return false;
     }
     float scale_01 = lerp(scale_01_min, scale_01_max, stature);
-    // a blade about to be thinned out or crossing a ring fade band is already down to a fraction of
-    // its height, so it leaves and arrives among taller neighbours instead of popping at full size,
-    // the packed scale is logarithmic
-    float fade_scale = lerp(grass_thin_exit_scale, 1.0f, thin_grow) * lerp(0.12f, 1.0f, ring_grow);
-    scale_01        += log2(fade_scale) / (2.0f * 6.643856f);
+    scale_01 = grass_finish_scale(params, scale_01, surface_normal.y, thin_grow, ring_grow, world_y);
 
     // a stone that has come to rest is not flat on the ground. the lean goes on after the slope gate so
     // it cannot smuggle an instance onto a cliff, and the mesh sits low enough that the raised edge
@@ -988,7 +1012,7 @@ bool grass_prepare_cell(
     float ring_area      = PI * (ring_radius * ring_radius - inner_radius * inner_radius);
     float cells_in_ring  = ring_area / max(cell_size * cell_size, 1e-6f);
     float patch_boost    = grass_patch_density_boost(patch_size, patch_coverage);
-    float total_boost    = min(patch_boost * grass_frustum_density_boost(), grass_max_boost);
+    float total_boost    = params.solid ? patch_boost : min(patch_boost * grass_frustum_density_boost(), grass_max_boost);
     float per_cell       = float(params.max_instances_per_lod) * GRASS_FILL_MARGIN * total_boost / max(cells_in_ring, 1.0f);
     uint blades_per_cell = max(1u, (uint)ceil(per_cell));
     if (first_blade >= blades_per_cell)
@@ -1002,7 +1026,7 @@ bool grass_prepare_cell(
     int world_cell_z = (int)floor(camera_xz_anchor.y / cell_size) + ((int)cell_id.y - half_cells);
 
     float inner_transition = max(cell_size * 10.0f, inner_radius * 0.5f);
-    float outer_transition = max(cell_size * 10.0f, ring_radius * 0.42f);
+    float outer_transition = grass_outer_transition(params);
     float inner_start      = max(0.0f, inner_radius - inner_transition);
     float outer_start      = max(inner_radius, ring_radius - outer_transition);
     float reject_outer     = ring_radius + outer_transition * 0.15f;
@@ -1183,7 +1207,7 @@ bool grass_place_candidate_in_cell(
     float2 cell_position = float2(jx, jz);
     if (cell.slot_index == 0u)
     {
-        cell_position = grass_stratified_position(blade_index, cell.slot0_capacity, cell_position, cell.slot0_seed);
+        cell_position = grass_stratified_position(blade_index, cell.slot0_capacity, cell_position, cell.slot0_seed, cell.params.cell_size);
     }
     float2 world_xz  = cell.cell_min + cell_position * cell.params.cell_size;
     float2 to_camera = world_xz - cell.camera_xz_anchor;
@@ -1402,8 +1426,7 @@ bool grass_place_candidate_in_cell(
         return false;
     }
     float scale_01 = lerp(cell.scale_01_min, cell.scale_01_max, stature);
-    float fade_scale = lerp(grass_thin_exit_scale, 1.0f, thin_grow) * lerp(0.12f, 1.0f, ring_grow);
-    scale_01        += log2(fade_scale) / (2.0f * 6.643856f);
+    scale_01 = grass_finish_scale(cell.params, scale_01, surface_normal.y, thin_grow, ring_grow, world_y);
 
     if (cell.tilt_deg > 0.0f)
     {

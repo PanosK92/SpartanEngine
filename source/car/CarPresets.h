@@ -718,6 +718,7 @@ namespace car
         float rim_radius = 0.0f;
         float rim_tube   = 0.0f;
         float rim_offset = 0.0f;
+        float grip_angle_deg = 20.0f; // above nine and three, just clear of the spokes
         std::vector<driver_anchor> driver_anchors; // where the driver's body goes, each becomes a driver_<name> entity on the body
         std::vector<std::string>  body_scripts;    // lua that brings the body to life, each runs on its own child of the body
         std::vector<suspension_visual_binding> suspension_visuals; // body meshes driven directly by live physx multibody actors

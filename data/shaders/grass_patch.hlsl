@@ -55,7 +55,7 @@ float grass_understory(float2 xz, float tree_habitat)
 {
     float shelter = smoothstep(0.54f, 0.96f, tree_habitat);
     float gaps = grass_value_noise(xz * 0.24f, 2749u) + 0.32f * grass_value_noise(xz * 1.21f, 728u);
-    return 1.0f - shelter * lerp(0.90f, 0.14f, smoothstep(-0.48f, 0.56f, gaps));
+    return 1.0f - shelter * lerp(0.68f, 0.08f, smoothstep(-0.48f, 0.56f, gaps));
 }
 
 // A wide, symmetric fringe keeps a meadow's target area while giving short

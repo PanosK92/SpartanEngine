@@ -1071,7 +1071,7 @@ namespace spartan
 
         // maps alphaMode and the KHR_materials extensions onto the engine material, color and opacity are written back
         // so the caller still applies them, the engine glass tints by pow(albedo, absorption * path * 50)
-        void load_gltf_extensions(const shared_ptr<Material>& material, const aiMaterial* material_assimp, aiColor4D& color, float& opacity)
+        void load_gltf_extensions(const shared_ptr<Material>& material, const aiMaterial* material_assimp, aiColor4D& color, float& opacity, const bool preserve_fabric)
         {
             constexpr float glass_absorption_scale = 50.0f;
             constexpr float thin_shell             = 0.001f;
@@ -1140,7 +1140,8 @@ namespace spartan
             }
 
             aiColor3D sheen_color(0.0f, 0.0f, 0.0f);
-            if (material_assimp->Get(AI_MATKEY_SHEEN_COLOR_FACTOR, sheen_color) == AI_SUCCESS && max(max(sheen_color.r, sheen_color.g), sheen_color.b) > 0.0f)
+            if (!preserve_fabric && material_assimp->Get(AI_MATKEY_SHEEN_COLOR_FACTOR, sheen_color) == AI_SUCCESS &&
+                max(max(sheen_color.r, sheen_color.g), sheen_color.b) > 0.0f)
             {
                 float sheen_roughness = 0.0f;
                 material_assimp->Get(AI_MATKEY_SHEEN_ROUGHNESS_FACTOR, sheen_roughness);
@@ -1192,6 +1193,11 @@ namespace spartan
 
             const string extension = normalize_for_lookup(FileSystem::GetExtensionFromFilePath(ctx.file_path));
             const bool is_gltf = (extension == ".gltf") || (extension == ".glb");
+            // The second normal is a fabric weave authored in the material sidecar.
+            // Keep its dye and sheen together when reimporting the source garment.
+            const bool preserve_fabric = is_gltf && name.rfind("mh_", 0) == 0 &&
+                material->GetProperty(MaterialProperty::Sheen) > 0.0f &&
+                material->GetTexture(MaterialTextureType::Normal, 1) != nullptr;
             bind_assimp_textures(ctx.model_directory, ctx.directory_files, material, material_assimp, is_gltf);
 
             // Explicitly named leaf geometry also works when placed outside terrain scatter.
@@ -1262,7 +1268,7 @@ namespace spartan
 
             if (is_gltf)
             {
-                load_gltf_extensions(material, material_assimp, color_diffuse, opacity);
+                load_gltf_extensions(material, material_assimp, color_diffuse, opacity, preserve_fabric);
             }
 
             // Hair cards always route through the deferred G-buffer with stochastic temporal alpha-to-coverage
@@ -1278,9 +1284,12 @@ namespace spartan
             }
 
             // set color and opacity
-            material->SetProperty(MaterialProperty::ColorR, color_diffuse.r);
-            material->SetProperty(MaterialProperty::ColorG, color_diffuse.g);
-            material->SetProperty(MaterialProperty::ColorB, color_diffuse.b);
+            if (!preserve_fabric)
+            {
+                material->SetProperty(MaterialProperty::ColorR, color_diffuse.r);
+                material->SetProperty(MaterialProperty::ColorG, color_diffuse.g);
+                material->SetProperty(MaterialProperty::ColorB, color_diffuse.b);
+            }
             material->SetProperty(MaterialProperty::ColorA, opacity);
 
             float roughness_factor = 1.0f;
@@ -1403,7 +1412,7 @@ namespace spartan
                 material->SetProperty(MaterialProperty::SubsurfaceColorG, 0.30f);
                 material->SetProperty(MaterialProperty::SubsurfaceColorB, 0.24f);
             }
-            else if (name.find("mh_shirt") != string::npos)
+            else if (!preserve_fabric && name.find("mh_shirt") != string::npos)
             {
                 material->SetProperty(MaterialProperty::Ior, 1.35f);
                 material->SetProperty(MaterialProperty::Clearcoat, 0.0f);
