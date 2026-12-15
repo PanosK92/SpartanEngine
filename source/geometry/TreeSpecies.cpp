@@ -9,7 +9,12 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "TreeSpecies.h"
 #include "../mcp/McpJson.h"
+#include "../resource/ResourceCache.h"
 #include "../world/World.h"
+SP_WARNINGS_OFF
+#define FREEIMAGE_LIB
+#include <FreeImage/FreeImage.h>
+SP_WARNINGS_ON
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -116,6 +121,57 @@ namespace spartan::trees
         uint32_t read_uint(const mcp_json::value& node, const char* key, const uint32_t fallback)
         {
             return static_cast<uint32_t>(max(0.0, node.member_number(key, static_cast<double>(fallback))));
+        }
+
+        bool read_shoot_uv(const mcp_json::value& row, shoot_uv& frame)
+        {
+            // Each row holds the UV pairs at the two base corners and the left tip.
+            const auto& values = row.array_items;
+            if (!row.is_array() || values.size() != 6)
+                return false;
+            for (const auto& value : values)
+            {
+                if (value.type != mcp_json::kind::number || !(value.number_value >= 0.0 && value.number_value <= 1.0))
+                    return false;
+            }
+
+            auto point = [&](size_t i)
+            {
+                return Vector2(static_cast<float>(values[i].number_value), static_cast<float>(values[i+1].number_value));
+            };
+            frame = { point(0), point(2), point(4) };
+            const Vector2 u = frame.base_right - frame.base_left;
+            const Vector2 v = frame.tip_left - frame.base_left;
+            const Vector2 end = frame.tip_left + u;
+            return abs(u.x * v.y - u.y * v.x) > 1e-6f &&
+                end.x >= 0.0f && end.x <= 1.0f && end.y >= 0.0f && end.y <= 1.0f;
+        }
+
+        uint32_t resolve_shoot_atlas(const species& s)
+        {
+            if (s.shoot_atlas.empty() || s.fronds || s.type == tree_class::palm)
+                return 0;
+            if ((s.leaf == leaf_shape::needle || s.leaf == leaf_shape::scale) != !s.shoot_uvs.empty())
+                return 0;
+
+            // Only read PNG headers on species load. A partial set must select the
+            // fallback for both the mesh and its textures, including on cache hits.
+            uint32_t size = 0;
+            for (const char* suffix : { "_color.png", "_normal.png", "_roughness.png", "_occlusion.png", "_height.png" })
+            {
+                const string path = tree_scan_path(s.shoot_atlas + suffix);
+                FIBITMAP* image = path.empty() ? nullptr : FreeImage_Load(FIF_PNG, path.c_str(), FIF_LOAD_NOPIXELS);
+                if (!image)
+                    return 0;
+                const uint32_t w = FreeImage_GetWidth(image);
+                const uint32_t h = FreeImage_GetHeight(image);
+                const uint32_t bits = FreeImage_GetBPP(image);
+                FreeImage_Unload(image);
+                if (w == 0 || w != h || (size && w != size) || (!size && bits != 32))
+                    return 0;
+                size = w;
+            }
+            return size;
         }
 
         // colours are written as [r, g, b] in linear 0 to 1, a hex string reads too so a species can be typed from a photo picker
@@ -239,6 +295,14 @@ namespace spartan::trees
         return World::ResolveResourcePath("trees/species", "models/trees/species");
     }
 
+    string tree_scan_path(const string& relative)
+    {
+        const filesystem::path path = filesystem::path(relative).lexically_normal();
+        if (path.empty() || path.has_root_path() || *path.begin() == "..")
+            return {};
+        return (filesystem::path(ResourceCache::GetProjectDirectory()) / path).generic_string();
+    }
+
     vector<string> region_order()
     {
         return
@@ -257,7 +321,7 @@ namespace spartan::trees
         };
     }
 
-    bool parse_species(const string& json, species& output, string& error)
+    bool parse_species(const string& json, species& output, string& error, const vector<species>* presets)
     {
         mcp_json::value root;
         if (!mcp_json::parse(json, root, error))
@@ -271,6 +335,26 @@ namespace spartan::trees
         }
 
         species& s = output;
+        // Expand an editor template once. Saved species are self-contained
+        // and do not depend on load order or future changes to the original.
+        const string base = root.member_string("base_species", "");
+        if (!base.empty())
+        {
+            const species* source = nullptr;
+            if (presets)
+            {
+                for (const auto& item : *presets)
+                    if (item.id == base) { source = &item; break; }
+            }
+            if (!source || root.member_string("id", "").empty())
+            {
+                error = "base_species requires a loaded Tree Creator preset and a new id";
+                return false;
+            }
+            s = *source;
+            s.file_path.clear();
+            s.name.clear();
+        }
         s.id          = root.member_string("id", s.id);
         s.name        = root.member_string("name", s.name);
         s.scientific  = root.member_string("scientific", s.scientific);
@@ -344,6 +428,27 @@ namespace spartan::trees
             s.leaf_start      = read(*leaves, "start", s.leaf_start);
             s.leaf_tilt       = read(*leaves, "tilt", s.leaf_tilt);
             s.leaves_per_card = max(1u, read_uint(*leaves, "per_card", s.leaves_per_card));
+            s.summer_atlas    = leaves->member_string("summer_atlas", s.summer_atlas);
+            s.shoot_atlas     = leaves->member_string("shoot_atlas", s.shoot_atlas);
+            if (const auto* frames = leaves->find("shoot_uvs"))
+            {
+                s.shoot_uvs.clear();
+                if (!frames->is_array())
+                {
+                    error = "leaves.shoot_uvs must be an array of UV frames";
+                    return false;
+                }
+                for (const auto& row : frames->array_items)
+                {
+                    shoot_uv frame;
+                    if (!read_shoot_uv(row, frame))
+                    {
+                        error = "each shoot needs three non-collinear UV pairs inside the atlas";
+                        return false;
+                    }
+                    s.shoot_uvs.push_back(frame);
+                }
+            }
             s.leaf_color      = read_color(*leaves, "color", s.leaf_color);
             s.leaf_color_back = read_color(*leaves, "color_back", s.leaf_color_back);
             s.spring_color    = read_color(*leaves, "spring_color", s.spring_color);
@@ -369,8 +474,18 @@ namespace spartan::trees
             s.bark_color_dark = read_color(*bark, "color_dark", s.bark_color_dark);
             s.bark_scale      = max(0.1f, read(*bark, "scale", s.bark_scale));
             s.bark_roughness  = read(*bark, "roughness", s.bark_roughness);
+            s.bark_albedo_map = bark->member_string("albedo_map", s.bark_albedo_map);
+            s.bark_normal_map = bark->member_string("normal_map", s.bark_normal_map);
+            s.bark_arm_map    = bark->member_string("arm_map", s.bark_arm_map);
+            s.bark_height_map = bark->member_string("height_map", s.bark_height_map);
         }
 
+        s.shoot_atlas_size = resolve_shoot_atlas(s);
+        if (!base.empty() && !s.shoot_atlas.empty() && !s.shoot_atlas_size)
+        {
+            error = "scanned shoots require matching leaf geometry, UV frames and all five texture maps";
+            return false;
+        }
         if (s.levels.empty() && s.fronds == 0 && s.type != tree_class::palm)
         {
             s.levels.push_back(branch_level());
@@ -488,10 +603,36 @@ namespace spartan::trees
           << ", \"spring_color\": " << write_color(s.spring_color) << ",\n    \"autumn_color\": " << write_color(s.autumn_color)
           << ", \"autumn_color_b\": " << write_color(s.autumn_color_b) << ", \"color_var\": " << s.leaf_color_var
           << ",\n    \"flowers\": " << (s.flowers ? "true" : "false") << ", \"flower_color\": " << write_color(s.flower_color)
-          << ", \"translucency\": " << s.translucency << " },\n";
+          << ", \"translucency\": " << s.translucency;
+        if (!s.summer_atlas.empty())
+            o << ", \"summer_atlas\": \"" << json_escape(s.summer_atlas) << "\"";
+        if (!s.shoot_atlas.empty())
+            o << ", \"shoot_atlas\": \"" << json_escape(s.shoot_atlas) << "\"";
+        if (!s.shoot_uvs.empty())
+        {
+            const auto precision = o.precision(9);
+            o << ", \"shoot_uvs\": [";
+            for (size_t i = 0; i < s.shoot_uvs.size(); ++i)
+            {
+                const shoot_uv& f = s.shoot_uvs[i];
+                o << (i ? ", " : "") << "[" << f.base_left.x << ", " << f.base_left.y << ", "
+                  << f.base_right.x << ", " << f.base_right.y << ", " << f.tip_left.x << ", " << f.tip_left.y << "]";
+            }
+            o << "]";
+            o.precision(precision);
+        }
+        o << " },\n";
         o << "  \"palm\": { \"fronds\": " << s.fronds << ", \"frond_length\": " << s.frond_length << ", \"droop\": " << s.frond_droop << " },\n";
         o << "  \"bark\": { \"style\": \"" << enum_to(s.bark, bark_style_names) << "\", \"color\": " << write_color(s.bark_color)
-          << ", \"color_dark\": " << write_color(s.bark_color_dark) << ", \"scale\": " << s.bark_scale << ", \"roughness\": " << s.bark_roughness << " }\n";
+          << ", \"color_dark\": " << write_color(s.bark_color_dark) << ", \"scale\": " << s.bark_scale << ", \"roughness\": " << s.bark_roughness;
+        if (!s.bark_albedo_map.empty() || !s.bark_normal_map.empty() || !s.bark_arm_map.empty())
+        {
+            o << ", \"albedo_map\": \"" << json_escape(s.bark_albedo_map) << "\", \"normal_map\": \"" << json_escape(s.bark_normal_map)
+              << "\", \"arm_map\": \"" << json_escape(s.bark_arm_map) << "\"";
+        }
+        if (!s.bark_height_map.empty())
+            o << ", \"height_map\": \"" << json_escape(s.bark_height_map) << "\"";
+        o << " }\n";
         o << "}\n";
         return o.str();
     }

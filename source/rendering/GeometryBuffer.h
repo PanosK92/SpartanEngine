@@ -68,7 +68,8 @@ namespace spartan
         static void UpdateMeshletMicroIndices(const uint32_t* data, uint32_t offset, uint32_t count);
 
         // uploads only the new portion when it fits the existing capacity, otherwise recreates with headroom
-        static void BuildIfDirty();
+        // A positive world-load budget can yield between submissions. Retry next tick on false.
+        static bool BuildIfDirty(float upload_budget_ms = 0.0f);
         struct GeometryPageRequest
         {
             std::shared_ptr<const GeometryPageSource> source;

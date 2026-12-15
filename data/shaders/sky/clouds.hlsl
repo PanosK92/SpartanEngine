@@ -1019,6 +1019,20 @@ void clouds_evaluate_detailed(
     float aerial_t = exp(-representative_distance * cloud_aerial_falloff);
     float3 air     = sky_view_radiance(sky_view_lut, samp_lut, view_dir, sun_dir);
     in_scatter     = in_scatter * aerial_t + air * ((1.0 - aerial_t) * (1.0 - transmittance));
+
+    // A short light march misses higher-order transmission through a solid
+    // deck. Use the CIE overcast distribution for that broad component while
+    // retaining the cloud field's local variation. Its cosine integral is 7pi/3.
+    // The camera, reflections and diffuse SH projection all use this result.
+    float deck = overcast_fraction(cam_pos.y, sun_dir.y);
+    float3 horizontal = get_sun_radiance() * saturate(sun_dir.y) * overcast_diffuse_transmission;
+    // A layered deck still has a broad bright side. The cosine-weighted CIE
+    // distribution has mean direction (0,5/7,0), so normalize the forward
+    // lobe by its integral to keep horizontal illuminance independent of azimuth.
+    const float forward = 0.64;
+    float lobe = (1.0 + forward * dot(view_dir, sun_dir)) / (1.0 + forward * (5.0 / 7.0) * saturate(sun_dir.y));
+    float3 diffuse = horizontal * ((3.0 / (7.0 * PI)) * (1.0 + 2.0 * saturate(view_dir.y)) * lobe);
+    in_scatter = lerp(in_scatter, diffuse * (1.0 - transmittance), 0.68 * deck);
 }
 
 // false when the scene along the ray ends before the cloud layer begins, the ground and

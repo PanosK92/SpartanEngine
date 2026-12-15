@@ -152,7 +152,11 @@ FogSkyProbe fog_build_sky_probe()
     float3 ground_irradiance = PI * sky_cos_mean;
     if (has_sun)
     {
-        ground_irradiance += light_parameters[0].color.rgb * light_parameters[0].intensity * saturate(probe.light_dir.y);
+        // The sky probe represents the air around the camera. Clouds also
+        // attenuate the direct sunlight that the ground bounces into that air.
+        float3 camera = get_camera_position();
+        float visibility = cloud_shadow_sample(tex5, GET_SAMPLER(sampler_bilinear_clamp), camera, probe.light_dir, camera);
+        ground_irradiance += light_parameters[0].color.rgb * light_parameters[0].intensity * saturate(probe.light_dir.y) * visibility;
     }
     float3 ground = fog_ground_albedo * ground_irradiance / PI;
     probe.isotropic = 0.5f * (sky_mean + ground);
@@ -774,7 +778,13 @@ float3 atmosphere_source_precomputed(
     float2 ms_uv = float2(cos_sun * 0.5f + 0.5f,
         sqrt(saturate(h / (atmosphere_radius - earth_radius))));
     ms_uv = (ms_uv * (ms_size - 1.0f) + 0.5f) / ms_size;
-    return single_scatter + (rayleigh + mie) * multiscatter_lut.SampleLevel(samp, ms_uv, 0).rgb;
+    float3 clear_air = single_scatter + (rayleigh + mie) * multiscatter_lut.SampleLevel(samp, ms_uv, 0).rgb;
+    // Below a closed deck the same diffuse sky that lights surfaces also
+    // illuminates the air. The hemispheric mean of the overcast distribution
+    // over 4pi is 3/(7pi) times horizontal illuminance. Keep extinction intact.
+    float deck = overcast_fraction(h, cos_sun);
+    float3 diffuse_air = (rayleigh + mie) * trans_sun * (saturate(cos_sun) * overcast_diffuse_transmission * (3.0 / (7.0 * PI)));
+    return lerp(clear_air, diffuse_air, deck);
 }
 
 // Integrate finite camera rays through the same atmosphere used by the sky.

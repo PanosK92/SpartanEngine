@@ -28,7 +28,7 @@ namespace spartan::trees
     namespace
     {
         constexpr float pi = 3.14159265358979f;
-        constexpr const char* texture_version_tag = "v13";
+        constexpr const char* texture_version_tag = "v18";
 
         // integer hash noise, periodic so every map tiles
         uint32_t hash3(int32_t x, int32_t y, uint32_t seed)
@@ -198,8 +198,36 @@ namespace spartan::trees
             }, size);
         }
 
+        bool load_map(const string& relative, uint32_t size, vector<uint8_t>& pixels)
+        {
+            uint32_t w = 0, h = 0;
+            const string file = tree_scan_path(relative);
+            return !file.empty() && ImageImporter::LoadSdrRgba8(file, w, h, pixels) && w == size && h == size;
+        }
+
         void paint_bark(const species& s, const uint32_t size, vector<uint8_t>& albedo, vector<uint8_t>& normal, vector<uint8_t>& roughness, vector<uint8_t>& occlusion)
         {
+            // Keep the photographed colour, tangent normal and response in
+            // registration. A partial set falls back as one unit.
+            if (!s.bark_albedo_map.empty() || !s.bark_normal_map.empty() || !s.bark_arm_map.empty())
+            {
+                vector<uint8_t> arm;
+                if (load_map(s.bark_albedo_map, size, albedo) && load_map(s.bark_normal_map, size, normal) &&
+                    load_map(s.bark_arm_map, size, arm))
+                {
+                    occlusion.resize(arm.size());
+                    roughness.resize(arm.size());
+                    for (size_t i = 0; i < arm.size(); i += 4)
+                    {
+                        occlusion[i] = occlusion[i+1] = occlusion[i+2] = arm[i];
+                        roughness[i] = roughness[i+1] = roughness[i+2] = arm[i+1];
+                        occlusion[i+3] = roughness[i+3] = 255;
+                    }
+                    return;
+                }
+                SP_LOG_WARNING("Tree %s needs three %ux%u bark maps, using procedural bark", s.id.c_str(), size, size);
+            }
+
             const uint32_t seed = static_cast<uint32_t>(texture_hash(s, season::summer) & 0xffffffffu);
             vector<float> height(static_cast<size_t>(size) * size, 0.0f);
             albedo.resize(static_cast<size_t>(size) * size * 4);
@@ -613,6 +641,12 @@ namespace spartan::trees
             const Vector2 across(-axis.y, axis.x);
             const float pad = abs(arch) + max(r0, r1) + len * 0.05f;
             const Vector2 tip(base.x + axis.x * len, base.y + axis.y * len);
+            // Omit outlying needles in the projection. Clipping all of them on
+            // the UV boundary leaves a straight edge on the entire branch.
+            if (abs(tip.x) > frame.width_m * 0.47f || tip.y > frame.height_m * 0.97f || tip.y < frame.height_m * 0.025f)
+            {
+                return;
+            }
             const Vector2 lo(min(base.x, tip.x) - pad, min(base.y, tip.y) - pad);
             const Vector2 hi(max(base.x, tip.x) + pad, max(base.y, tip.y) + pad);
 
@@ -777,9 +811,14 @@ namespace spartan::trees
                     float w = leaf_half_width(shape, x);
                     if (w > 0.0f)
                     {
-                        // Subtle organic margin undulation so leaves never look like sterile mathematical ovals
+                        // Slightly asymmetric blades with occasional weathered edges.
                         const float margin_wave = 1.0f + 0.045f * sin(x * 16.0f + phase) + 0.025f * cos(x * 31.0f + phase2);
                         w *= margin_wave;
+                        if ((paint.seed & 7u) == 0u && ((paint.seed & 8u) != 0u) == (y > 0.0f))
+                        {
+                            const float location = 0.30f + 0.50f * phase2 / (2.0f * pi);
+                            w *= 0.70f + 0.30f * smoothstep(0.0f, 0.065f, abs(x - location));
+                        }
                     }
                     if (obovate && x > 0.88f && x < 1.0f)
                     {
@@ -810,14 +849,14 @@ namespace spartan::trees
                 const float midrib     = (1.0f - smoothstep(0.0f, 0.068f, abs(y_rel))) * (1.0f - smoothstep(0.84f, 0.99f, s_along));
                 const float vein_freq  = shape == leaf_shape::lanceolate ? 13.0f : 9.0f;
                 const float vein_curve = abs(y_rel) * abs(y_rel) * 0.65f + abs(y_rel) * 1.15f;
-                const float vein_phase = s_along * vein_freq - vein_curve;
+                const float vein_phase = s_along * vein_freq - vein_curve + 0.12f * sin(phase + 17.0f * s_along) + (y_rel > 0.0f ? 0.18f : 0.0f);
                 const float vein_line  = 1.0f - smoothstep(0.0f, 0.11f, abs(vein_phase - round(vein_phase)));
                 const float vein       = vein_line * smoothstep(0.06f, 0.20f, abs(y_rel)) * (1.0f - smoothstep(0.78f, 0.95f, abs(y_rel))) * (1.0f - smoothstep(0.88f, 1.0f, s_along));
                 const float margin     = smoothstep(0.78f, 1.0f, abs(y_rel));
                 // Organic multi-frequency chlorophyll variation (no regular checkerboard)
-                const float mottle_a   = sin(s_along * 13.0f + y_rel * 7.0f + phase) * cos(s_along * 9.0f - y_rel * 11.0f + phase2);
-                const float mottle_b   = sin(s_along * 29.0f - y_rel * 19.0f + phase2 * 1.7f) * 0.5f;
-                const float mottle     = 0.90f + 0.14f * mottle_a + 0.06f * mottle_b;
+                const float patch      = value_noise(s_along, 0.5f * y_rel, 8, 5, paint.seed);
+                const float fleck      = value_noise(s_along, 0.5f * y_rel, 33, 15, paint.seed + 1u);
+                const float mottle     = 0.90f + 0.26f * (patch - 0.5f) + 0.12f * (fleck - 0.5f);
                 // Cupped 3D blade self-shading (one half slightly brighter than the other across the midrib fold)
                 const float half_shade = 0.94f + 0.11f * (y_rel * (paint.tilt_3d.x >= 0.0f ? 1.0f : -1.0f));
                 const float base_ao    = 0.72f + 0.30f * smoothstep(0.0f, 0.45f, s_along);
@@ -843,7 +882,7 @@ namespace spartan::trees
                     clamp(across.y * tilt + axis.y * along_t + paint.tilt_3d.y, -0.78f, 0.78f)
                 );
                 // Glossy waxy upper cuticle (0.32-0.48) vs matte veins/margins vs velvety matte undersides (0.76-0.86)
-                out.roughness = clamp(paint.roughness + midrib * 0.08f + vein * 0.05f + margin * 0.06f - 0.04f * mottle_a, 0.30f, 0.94f);
+                out.roughness = clamp(paint.roughness + midrib * 0.08f + vein * 0.05f + margin * 0.06f - 0.08f * (patch - 0.5f), 0.30f, 0.94f);
                 out.occlusion = paint.occlusion * (0.80f + 0.20f * smoothstep(0.0f, 0.38f, s_along));
                 return cover;
             });
@@ -1024,8 +1063,8 @@ namespace spartan::trees
 
             if (s.leaf == leaf_shape::needle)
             {
-                // Mediterranean Aleppo pine bough plume: organically forked multi-headed woody shoots crowned with
-                // radiating 3D star-burst needle cloud rosettes (kills the rigid straight pipe-cleaner card look!)
+                // Vary the number of forks as well as the angle so successive
+                // shoots leave openings between groups of needles.
                 struct shoot
                 {
                     Vector2 from;
@@ -1035,20 +1074,19 @@ namespace spartan::trees
                     bool terminal = true;
                 };
                 vector<shoot> shoots;
-                // Shorter, organically curved & forked stem so NO rigid straight center stick shows through the pine plume
-                const float variant_lean = ((variant == 0u ? -0.14f : (variant == 1u ? 0.12f : (variant == 2u ? -0.06f : 0.18f)))) * w;
-                const Vector2 stem_base(0.0f, h * 0.02f);
+                const float variant_lean = (variant % 2 ? 1.0f : -1.0f) * (0.04f + 0.09f * rng.unit()) * w;
+                const Vector2 stem_base(0.0f, 0.0f);
                 const Vector2 stem_mid(variant_lean * 0.45f + rng.signed_unit() * w * 0.06f, h * (0.28f + 0.08f * rng.unit()));
                 const Vector2 fork_top(variant_lean + rng.signed_unit() * w * 0.08f, h * (0.50f + 0.08f * rng.unit()));
                 shoots.push_back({ stem_base, stem_mid, twig_radius * 0.78f, twig_radius * 0.56f, false });
                 shoots.push_back({ stem_mid, fork_top, twig_radius * 0.56f, twig_radius * 0.40f, false });
 
-                // Forking secondary & tertiary pine twiglets fanning asymmetrically into 4 distinct organic plume clouds
-                const uint32_t side_count = 6u + (variant % 3u);
+                const uint32_t side_count = 3u + (variant % 4u);
                 for (uint32_t i = 0; i < side_count; i++)
                 {
                     const float frac   = static_cast<float>(i) / static_cast<float>(max(1u, side_count - 1u));
-                    const Vector2 position = stem_base + (fork_top - stem_base) * (0.22f + 0.74f * frac);
+                    const float t = 0.22f + 0.74f * frac;
+                    const Vector2 position = t < 0.5f ? stem_base + (stem_mid - stem_base) * (2.0f * t) : stem_mid + (fork_top - stem_mid) * (2.0f * t - 1.0f);
                     const float side   = ((i + variant) % 2 ? 1.0f : -1.0f);
                     const float angle  = pi * 0.5f + side * (0.48f + 0.52f * rng.unit());
                     float length       = h * (0.34f - 0.08f * frac) * (0.78f + 0.40f * rng.unit());
@@ -1067,7 +1105,7 @@ namespace spartan::trees
                     const float sr = twig_radius * (0.50f - 0.16f * frac);
                     shoots.push_back({ position, mid, sr, sr * 0.72f, false });
                     shoots.push_back({ mid, tip, sr * 0.72f, sr * 0.40f, true });
-                    if (i < 4u)
+                    if (i == variant % side_count)
                     {
                         const float f_ang = angle2 + side * (0.42f + 0.32f * rng.unit());
                         const float f_len = length * (0.34f + 0.26f * rng.unit());
@@ -1090,7 +1128,7 @@ namespace spartan::trees
                 const Vector3 pine_wood  = mix(s.bark_color * 0.74f, Vector3(0.145f, 0.088f, 0.050f), 0.55f);
                 const Vector3 dry_needle = Vector3(0.24f, 0.135f, 0.042f);
                 const float pixel_m      = frame.width_m / static_cast<float>(a.tile_size);
-                const float needle_r0    = max(max(leaf_len * 0.0155f, 0.0012f), pixel_m * 1.10f);
+                const float needle_r0    = max(leaf_len * 0.011f, pixel_m * 1.10f);
                 const float needle_r1    = needle_r0 * 0.36f;
 
                 auto paint_needle_layer = [&](const float layer_bright, const float layer_ao, const float layer_rough, const float density_scale, const bool include_dry, const bool young_tips)
@@ -1104,7 +1142,7 @@ namespace spartan::trees
                             continue;
                         }
                         const float base_angle = atan2(d.y, d.x);
-                        const float step       = max(leaf_len * 0.105f / density_scale, pixel_m * 2.4f);
+                        const float step       = max(leaf_len * (sh.terminal ? 0.105f : 0.16f) / density_scale, pixel_m * 2.4f);
                         const uint32_t nodes   = clamp(static_cast<uint32_t>(shoot_len / step), 3u, 52u);
 
                         // Paired curved Aleppo pine fascicles along each shoot
@@ -1116,10 +1154,13 @@ namespace spartan::trees
                             {
                                 for (uint32_t pair = 0; pair < 2; pair++)
                                 {
-                                    const float spread = static_cast<float>(side) * (0.14f + 0.88f * rng.unit()) + (pair == 0 ? -0.10f : 0.10f);
+                                    // Pairs emerge together. Reuse the same angle bands across
+                                    // the painted layers so gaps survive minification.
+                                    const float band = (i + variant) % 2u == 0u ? 0.34f : 0.83f;
+                                    const float spread = side * (band + rng.signed_unit() * 0.10f) + (pair == 0 ? -0.05f : 0.05f);
                                     // 3D foreshortening variety: some needles project forward (shorter), some sweep wide (longer)
                                     const float foreshort = 0.58f + 0.56f * rng.unit();
-                                    const float n_len     = leaf_len * foreshort * (0.84f + 0.26f * t);
+                                    const float n_len     = leaf_len * foreshort * (sh.terminal ? 0.84f + 0.26f * t : 0.38f + 0.36f * t);
                                     const float arch      = n_len * 0.13f * static_cast<float>(side) * (0.4f + 0.9f * rng.unit());
                                     const bool is_dry     = include_dry && t < 0.55f && rng.unit() < 0.12f;
                                     Vector3 c_base        = is_dry ? dry_needle * 0.68f : leaf_color_for(s, time, rng) * layer_bright * (0.72f + 0.30f * t);
@@ -1129,15 +1170,14 @@ namespace spartan::trees
                             }
                         }
 
-                        // Lush 3D star-burst needle pom-pom rosette at every terminal shoot tip
                         if (sh.terminal)
                         {
-                            const uint32_t tuft_needles = static_cast<uint32_t>(round(24.0f * density_scale));
+                            const uint32_t tuft_needles = static_cast<uint32_t>(round((12.0f + 10.0f * rng.unit()) * density_scale));
                             for (uint32_t k = 0; k < tuft_needles; k++)
                             {
                                 const float frac   = (static_cast<float>(k) + 0.5f) / static_cast<float>(tuft_needles) * 2.0f - 1.0f;
-                                const float fan    = frac * 1.85f + 0.18f * rng.signed_unit();
-                                const float n_len  = leaf_len * (0.68f + 0.48f * rng.unit()) * (1.0f - 0.14f * abs(frac));
+                                const float fan    = round(frac * 2.0f) * 0.72f + 0.15f * rng.signed_unit();
+                                const float n_len  = leaf_len * (0.78f + 0.30f * rng.unit()) * (1.0f - 0.26f * abs(frac));
                                 const float arch   = n_len * 0.12f * (frac >= 0.0f ? 1.0f : -1.0f) * (0.35f + 0.9f * rng.unit());
                                 const Vector2 origin(sh.to.x - d.x * (0.03f + 0.14f * rng.unit()), sh.to.y - d.y * (0.03f + 0.14f * rng.unit()));
                                 Vector3 c_base     = leaf_color_for(s, time, rng) * layer_bright * 0.85f;
@@ -1148,15 +1188,13 @@ namespace spartan::trees
                     }
                 };
 
-                // 4-layer high-contrast back-to-front depth composition: deep core shadow -> woody skeleton -> mid emerald -> glossy sunlit shoots
-                paint_needle_layer(0.38f, 0.28f, 0.62f, 0.90f, true,  false);
+                paint_needle_layer(0.64f, 0.52f, 0.68f, 0.76f, true,  false);
                 for (const shoot& sh : shoots)
                 {
                     draw_stick(a, frame, sh.from, sh.to, sh.r0, sh.r1, pine_wood, 0.90f, 0.50f);
                 }
-                paint_needle_layer(0.72f, 0.58f, 0.50f, 0.92f, false, false);
-                paint_needle_layer(1.04f, 0.84f, 0.42f, 0.72f, false, false);
-                paint_needle_layer(1.26f, 1.00f, 0.36f, 0.46f, false, true);
+                paint_needle_layer(0.97f, 0.86f, 0.58f, 0.82f, false, false);
+                paint_needle_layer(1.20f, 1.00f, 0.48f, 0.52f, false, true);
 
                 // Delicate scaly reddish-brown terminal candle buds
                 for (const shoot& sh : shoots)
@@ -1194,16 +1232,15 @@ namespace spartan::trees
                     draw_scale_spray(a, frame, path.back(), pi * 0.5f + 0.12f * rng.signed_unit(), h * 0.17f * scale_mult, 1, t_dark, t_light, rough, clamp(ao + 0.06f, 0.0f, 1.0f), rng);
                 };
 
-                paint_cypress_layer(0.36f, 0.26f, 0.64f, 1.04f, 7u);
+                paint_cypress_layer(0.56f, 0.48f, 0.68f, 1.04f, 4u + variant);
                 for (uint32_t i = 0; i + 1 < path.size(); i++)
                 {
                     const float t0 = static_cast<float>(i) / static_cast<float>(path.size() - 1);
                     const float t1 = static_cast<float>(i + 1) / static_cast<float>(path.size() - 1);
                     draw_stick(a, frame, path[i], path[i + 1], twig_radius * (0.95f - 0.55f * t0), twig_radius * (0.95f - 0.55f * t1), cypress_wood, 0.90f, 0.52f);
                 }
-                paint_cypress_layer(0.70f, 0.56f, 0.54f, 0.96f, 6u);
-                paint_cypress_layer(1.04f, 0.84f, 0.46f, 0.88f, 5u);
-                paint_cypress_layer(1.24f, 1.00f, 0.40f, 0.76f, 4u);
+                paint_cypress_layer(0.97f, 0.84f, 0.58f, 0.94f, 5u);
+                paint_cypress_layer(1.20f, 1.00f, 0.48f, 0.76f, 3u);
 
                 if (variant % 2u == 0u)
                 {
@@ -1224,7 +1261,7 @@ namespace spartan::trees
             vector<shoot> shoots;
             shoots.push_back({ path.front(), path.back(), h * 0.82f });
             const bool sprays    = s.leaf != leaf_shape::blade;
-            const uint32_t sides = sprays ? 5u + (variant % 2u) : 0u;
+            const uint32_t sides = sprays ? 3u + (variant % 4u) : 0u;
             for (uint32_t i = 0; i < sides; i++)
             {
                 Vector2 position, direction;
@@ -1288,7 +1325,7 @@ namespace spartan::trees
                 return;
             }
 
-            // Olive sprays with four foliage layers, individual normal tilt and a waxy sheen
+            // Olive sprays with individual normal tilt and a waxy sheen
             if (s.leaf == leaf_shape::lanceolate && !blossoms)
             {
                 auto paint_olive_pass = [&](const float bright, const float ao, const float density_mult, const bool young_tips)
@@ -1296,7 +1333,7 @@ namespace spartan::trees
                     for (size_t si = 0; si < shoots.size(); si++)
                     {
                         const shoot& sh      = shoots[si];
-                        const uint32_t pairs = clamp(static_cast<uint32_t>(round((sh.length / max(leaf_len * 0.26f, 0.01f)) * density_mult)), 5u, 26u);
+                        const uint32_t pairs = clamp(static_cast<uint32_t>(round((sh.length / max(leaf_len * 0.30f, 0.01f)) * density_mult)), 2u, 26u);
                         for (uint32_t i = 0; i <= pairs; i++)
                         {
                             const bool tip_leaf = (i == pairs);
@@ -1351,22 +1388,20 @@ namespace spartan::trees
                                 paint.arch      = 0.12f * rng.signed_unit();
                                 paint.occlusion = ao;
                                 paint.seed      = rng.state;
-                                const Vector2 pet(position.x + cos(angle) * l_len * 0.07f, position.y + sin(angle) * l_len * 0.07f);
-                                draw_leaf(a, frame, leaf_shape::lanceolate, pet, angle, l_len, w_scale, paint);
+                                draw_leaf(a, frame, leaf_shape::lanceolate, position, angle, l_len, w_scale, paint);
                             }
                         }
                     }
                 };
 
-                paint_olive_pass(0.36f, 0.26f, 0.74f, false);
+                paint_olive_pass(0.58f, 0.50f, 0.62f, false);
                 draw_woody_skeleton();
-                paint_olive_pass(0.70f, 0.58f, 0.78f, false);
-                paint_olive_pass(1.04f, 0.84f, 0.66f, false);
-                paint_olive_pass(1.26f, 1.00f, 0.44f, true);
+                paint_olive_pass(0.96f, 0.84f, 0.79f, false);
+                paint_olive_pass(1.18f, 1.00f, 0.42f, true);
                 return;
             }
 
-            // Special botanical painter for Carob / Pinnate compound leaves (4-layer lush wide-fanning glossy dark-emerald leaflet sprays)
+            // Carob and other pinnate compound leaves
             if (s.leaf == leaf_shape::pinnate && !blossoms)
             {
                 auto paint_pinnate_pass = [&](const float bright, const float ao, const uint32_t fronds_per_shoot, const bool young_tips)
@@ -1374,7 +1409,7 @@ namespace spartan::trees
                     for (size_t si = 0; si < shoots.size(); si++)
                     {
                         const shoot& sh = shoots[si];
-                        const uint32_t count = max(3u, static_cast<uint32_t>(round(fronds_per_shoot * (si == 0 ? 1.55f : 1.05f))));
+                        const uint32_t count = max(1u, static_cast<uint32_t>(round(fronds_per_shoot * (si == 0 ? 1.55f : 1.05f))));
                         for (uint32_t i = 0; i < count; i++)
                         {
                             const bool tip_f = (i + 1 == count);
@@ -1453,11 +1488,10 @@ namespace spartan::trees
                     }
                 };
 
-                paint_pinnate_pass(0.36f, 0.26f, 5u, false);
+                paint_pinnate_pass(0.62f, 0.50f, 3u, false);
                 draw_woody_skeleton();
-                paint_pinnate_pass(0.70f, 0.58f, 4u, false);
-                paint_pinnate_pass(1.04f, 0.84f, 3u, false);
-                paint_pinnate_pass(1.26f, 1.00f, 2u, true);
+                paint_pinnate_pass(0.98f, 0.84f, 3u, false);
+                paint_pinnate_pass(1.17f, 1.00f, 2u, true);
                 return;
             }
 
@@ -1674,8 +1708,7 @@ namespace spartan::trees
             a.roughness.assign(texels, 0.84f);
             a.occlusion.assign(texels, 0.85f);
 
-            const bool needle       = s.leaf == leaf_shape::needle;
-            const float width_ratio = needle ? 0.55f : (s.leaf == leaf_shape::scale ? 0.7f : 0.85f);
+            const float width_ratio = card_aspect(s.leaf);
             const uint32_t total_tiles = atlas_tiles * atlas_tiles;
 
             // Each tile writes to a disjoint quadrant of the atlas, so all 4 variants paint in parallel
@@ -1819,12 +1852,34 @@ namespace spartan::trees
         }
     }
 
-    void generate_textures(const species& s, const season time, texture_set& output)
+    bool generate_textures(const species& s, const season time, texture_set& output)
     {
+        const bool shoots = uses_shoot_atlas(s, time);
+        const string& stem = shoots ? s.shoot_atlas : s.summer_atlas;
         output.bark_size = 2048;
-        output.leaf_size = 2048;
+        output.leaf_size = shoots ? s.shoot_atlas_size : 2048;
         paint_bark(s, output.bark_size, output.bark_albedo, output.bark_normal, output.bark_roughness, output.bark_occlusion);
+        if (time == season::summer && !stem.empty())
+        {
+            if (load_map(stem + "_color.png", output.leaf_size, output.leaf_albedo) &&
+                load_map(stem + "_normal.png", output.leaf_size, output.leaf_normal) &&
+                load_map(stem + "_roughness.png", output.leaf_size, output.leaf_roughness) &&
+                load_map(stem + "_occlusion.png", output.leaf_size, output.leaf_occlusion))
+                return true;
+
+            // The mesh has already been built against the validated layout.
+            // Never put a four-spray painting on individual leaf UVs.
+            if (shoots)
+            {
+                SP_LOG_WARNING("Could not decode the shoot atlas at %s. Reload tree species after fixing the maps.", stem.c_str());
+                return false;
+            }
+
+            SP_LOG_WARNING("Tree %s needs a complete %ux%u summer atlas at %s, painting foliage instead",
+                s.id.c_str(), output.leaf_size, output.leaf_size, stem.c_str());
+        }
         paint_atlas(s, time, output.leaf_size, output.leaf_albedo, output.leaf_normal, output.leaf_roughness, output.leaf_occlusion);
+        return true;
     }
 
     // Match the generator's entire filename, keeping other species, seasons and hand-authored maps.
@@ -1847,7 +1902,42 @@ namespace spartan::trees
     bool ensure_textures(const species& s, const season time, const string& directory, texture_paths& paths, const bool replace_preview)
     {
         char hash_text[32];
-        snprintf(hash_text, sizeof(hash_text), "%016llx", static_cast<unsigned long long>(texture_hash(s, time)));
+        // Source edits invalidate the bake without changing the seed used to grow
+        // foliage. Exported textures remain independent of the scan directory.
+        uint64_t hash = texture_hash(s, time);
+        auto hash_source = [&hash](const string& map)
+        {
+            if (map.empty())
+                return;
+            for (const unsigned char c : map)
+                hash = (hash ^ c) * 0x100000001b3ull;
+            error_code ec;
+            const auto stamp = filesystem::last_write_time(tree_scan_path(map), ec);
+            if (!ec)
+                hash = (hash ^ static_cast<uint64_t>(stamp.time_since_epoch().count())) * 0x100000001b3ull;
+        };
+        hash_source(s.bark_albedo_map);
+        hash_source(s.bark_normal_map);
+        hash_source(s.bark_arm_map);
+        hash_source(s.bark_height_map);
+        auto optional_height = [](const string& relative)
+        {
+            const string path = tree_scan_path(relative);
+            return !path.empty() && FileSystem::Exists(path) ? path : string{};
+        };
+        paths.bark_height = optional_height(s.bark_height_map);
+        paths.leaf_height.clear();
+        const bool shoots = uses_shoot_atlas(s, time);
+        const string& atlas_stem = shoots ? s.shoot_atlas : s.summer_atlas;
+        if (time == season::summer && !atlas_stem.empty())
+        {
+            paths.leaf_height = optional_height(atlas_stem + "_height.png");
+            if (shoots && paths.leaf_height.empty())
+                return false;
+            for (const char* suffix : { "_color.png", "_normal.png", "_roughness.png", "_occlusion.png", "_height.png" })
+                hash_source(atlas_stem + suffix);
+        }
+        snprintf(hash_text, sizeof(hash_text), "%016llx", static_cast<unsigned long long>(hash));
         const string prefix  = s.id + "_" + to_string(time) + "_";
         const string current = prefix + texture_version_tag + "_" + hash_text;
         const string stem    = directory + (directory.empty() || directory.back() == '/' ? "" : "/") + current;
@@ -1868,7 +1958,8 @@ namespace spartan::trees
 
         FileSystem::CreateDirectory_(directory);
         texture_set set;
-        generate_textures(s, time, set);
+        if (!generate_textures(s, time, set))
+            return false;
         const bool saved =
             ImageImporter::SaveSdrRgba8(paths.bark_albedo, set.bark_size, set.bark_size, set.bark_albedo.data()) &&
             ImageImporter::SaveSdrRgba8(paths.bark_normal, set.bark_size, set.bark_size, set.bark_normal.data()) &&

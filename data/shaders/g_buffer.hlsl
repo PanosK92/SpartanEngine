@@ -341,17 +341,15 @@ float2 parallax_occlusion_uv(
 // at a shallow angle and a fade tuned for facing surfaces would leave it flat past a few metres
 float terrain_parallax_fade(float distance, float n_dot_v)
 {
-    static const float fade_start = 8.0f;
-    static const float fade_end   = 18.0f;
-    float distance_fade = saturate((fade_end - distance) / (fade_end - fade_start));
+    float distance_fade = saturate((terrain_parallax_fade_end - distance) / (terrain_parallax_fade_end - terrain_parallax_fade_start));
     float grazing_fade  = smoothstep(0.0f, 0.06f, n_dot_v);
     return distance_fade * grazing_fade;
 }
 
-// march the blended terrain height field, depth_uv is the relief in terrain uv
-// The planar projection uses both terrain tiling axes for view and light rays.
+// Return the fraction of the relief traversed so each projection can follow
+// the same world-space hit, even on a cliff sampled from two directions.
 // shadow comes back as how much of the sun the relief around the hit hides, 0 lit to 1 buried
-float2 terrain_parallax_uv(
+float terrain_parallax_travel(
     TerrainParallax parallax,
     float2 uv,
     float2 duvdx,
@@ -453,7 +451,7 @@ float2 terrain_parallax_uv(
         shadow = saturate(shadow * TERRAIN_POM_SHADOW_HARDNESS) * saturate(l_tangent.z * 8.0f);
     }
 
-    return hit_uv;
+    return saturate(1.0f - lerp(prev_layer, cur_layer, t));
 }
 
 // compute grass blade color with variation
@@ -462,8 +460,10 @@ float3 compute_grass_color(float height_percent, float variation)
     float t = smoothstep(0.2f, 1.0f, height_percent);
     float3 leaf_tint = lerp(grass_mature, grass_fresh, smoothstep(0.0f, 0.45f, variation));
     leaf_tint = lerp(leaf_tint, grass_olive, smoothstep(0.45f, 0.82f, variation));
-    leaf_tint = lerp(leaf_tint, grass_straw, smoothstep(0.82f, 1.0f, variation) * 0.7f);
+    float straw = smoothstep(0.82f, 1.0f, variation);
+    leaf_tint = lerp(leaf_tint, grass_straw, straw * lerp(0.7f, 1.0f, buffer_frame.grass_dryness));
     float3 root_tint = grass_base * lerp(0.85f, 1.15f, variation);
+    root_tint = lerp(root_tint, grass_straw * 0.34f, straw * buffer_frame.grass_dryness);
     return lerp(root_tint, leaf_tint, t);
 }
 
@@ -471,16 +471,16 @@ float3 compute_grass_color(float height_percent, float variation)
 // dark mossy root-thatch undercoat beneath the near blades and ramps smoothly into a multi-scale
 // populated grass & low-scrub carpet as the real blades thin out, gated by the same biome, altitude,
 // ground, slope and patch rules the populate pass uses so meadows never turn bald
-static const float grass_far_near_undercoat = 0.70f; // dark mossy thatch undercoat right inside grass pockets so pale dirt doesn't glare between near blades
-static const float grass_far_mid_cover      = 0.92f; // carpet weight reached by outer_start so mid-distance thinned rings never expose a bald band
-static const float grass_far_top_cover      = 0.90f; // fraction of the ground a full meadow hides seen from straight above
+static const float grass_far_near_undercoat = 0.21f; // retain the scanned leaves and stones between close blades
+static const float grass_far_mid_cover      = 0.76f;
+static const float grass_far_top_cover      = 0.82f;
 static const float grass_far_brightness     = 1.0f;  // opaque ground has no transmission, this stands in for the light blades let through
 
 // the clearing is the heart of the bare ground between pockets, as fractions of the pocket threshold in the
 // uniform patch space, fully bare below inner and gone by outer, the ground between outer and the pocket edge
 // keeps its own layer, the layer scoring is not linear in this so the share of soil on screen has to be looked at
-static const float grass_clearing_inner = 0.06f;
-static const float grass_clearing_outer = 0.18f;
+static const float grass_clearing_inner = 0.16f;
+static const float grass_clearing_outer = 0.76f;
 
 struct GrassGround
 {
@@ -552,6 +552,8 @@ GrassGround grass_ground_evaluate(float3 position_world, float3 normal_world, fl
         uint channel  = (uint)gate.w;
         float grass_w = channel == 0u ? mask.r : (channel == 1u ? mask.g : mask.b);
         biome         = saturate((grass_w - gate.x) / grass_biome_gain);
+        if (channel == 0u)
+            biome *= grass_understory(position_world.xz, mask.g);
     }
 
     // once a pocket spans only a few pixels its outline can only alias, so it settles into the share of
@@ -618,6 +620,13 @@ float3 grass_far_color(float3 position_world, float n_dot_v, float ring_blend)
         compute_grass_color(height_sample, 0.625f) +
         compute_grass_color(height_sample, 0.875f)
     ) * 0.25f;
+
+    if (buffer_frame.grass_dryness > 0.0f)
+    {
+        float dry = grass_dry_patch(grass_meadow_field(position_world.xz));
+        // Most blades only reach straw near the end of the variation ramp.
+        leaf = lerp(leaf, compute_grass_color(height_sample, 1.0f), dry * dry);
+    }
 
     // Match the warm chlorophyll tip tint applied in GRASS_SPECIALIZED so the handoff has no colour step
     float tip_warmth = smoothstep(0.54f, 0.95f, height_sample) * 0.24f;
@@ -772,6 +781,66 @@ float3 compute_flower_color(float2 uv, float packed_variant)
     return col;
 }
 
+// The geometry supplies the outline of each blade, stem, petal and disc.
+// Reproject the scan only within its padded strip. The original UVs still
+// select the flower part, and bending, depth and coverage are unchanged.
+void shade_meadow_scan(gbuffer_vertex vertex, MaterialParameters material, bool blade,
+    float3 camera_to_pixel, float distance, inout float3 albedo, inout float3 normal,
+    inout float roughness, inout float occlusion)
+{
+    float2 native_uv = vertex.uv_misc.xy;
+    float part = blade ? 0.0f : min(floor(native_uv.y), 2.0f);
+    float2 local_uv = saturate(native_uv - float2(0.0f, part));
+    float2 size = blade ? float2(0.25f, 1.0f) : float2(0.5f, part == 0.0f ? 0.5f : 0.25f);
+    float variant = floor(frac(vertex.uv_misc.w * 13.0f + 0.17f) / size.x);
+    float2 origin = float2(variant * size.x, part == 0.0f ? 0.0f : 0.25f * (part + 1.0f));
+    float2 inset = blade ? float2(0.125f, 0.03125f) : 0.0625f;
+    float2 scale = size * (1.0f - 2.0f * inset);
+#ifdef VISIBILITY_RESOLVE
+    float2 dx = vis_duv_dx * scale;
+    float2 dy = vis_duv_dy * scale;
+#else
+    float2 dx = ddx(native_uv) * scale;
+    float2 dy = ddy(native_uv) * scale;
+#endif
+    float weight = 1.0f - smoothstep(5.0f, 15.0f, distance);
+    if (weight <= 0.0f)
+        return;
+
+    float2 uv = origin + size * inset + scale * local_uv;
+    float3 t = normalize(vertex.tangent - normal * dot(vertex.tangent, normal));
+    float3 b = cross(normal, t);
+    // A short, bounded height search only for close-ups. At most 2 px across
+    // the grass strip, or 4 px across the wider petal, well inside the gutter.
+    if (distance < 3.0f && material.height > 0.0f)
+    {
+        float3 v = -camera_to_pixel / max(distance, 1e-4f);
+        float2 slope = float2(dot(t, v), dot(b, v)) / max(abs(dot(normal, v)), 0.28f);
+        float fade = 1.0f - smoothstep(1.0f, 3.0f, distance);
+        float2 ray = clamp(slope, -3.0f, 3.0f) * (material.height * POM_HEIGHT_SCALE * fade);
+        ray *= scale * float2(1.0f, blade || part == 0.0f ? 0.07f : 0.80f);
+        // Intersect the ray with the line between the two measured heights.
+        // Continuous interpolation avoids snapping between discrete UV steps.
+        float h0 = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv + ray * 0.5f, dx, dy).a;
+        float h1 = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv - ray * 0.5f, dx, dy).a;
+        float hit = (1.0f - h0) / max(1.0f - h0 + h1, 1e-4f);
+        uv += ray * (0.5f - hit);
+    }
+
+    float3 pigment = GET_TEXTURE(material_texture_index_albedo).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv, dx, dy).rgb;
+    float2 xy = GET_TEXTURE(material_texture_index_normal).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv, dx, dy).xy * 2.0f - 1.0f;
+    float4 orm = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv, dx, dy);
+    if (material.is_albedo_srgb())
+        pigment = srgb_to_linear(pigment);
+    // The scan carries relative pigment around 1/3 linear. Preserve the
+    // per-plant dry season, species palette, root shade and petal cup.
+    albedo = saturate(albedo * lerp(1.0f, pigment * 3.0f, weight));
+    occlusion *= lerp(1.0f, orm.r, weight);
+    float dry = blade ? smoothstep(0.45f, 0.95f, vertex.uv_misc.w) : 0.0f;
+    roughness = lerp(roughness, orm.g, weight * (0.84f - 0.65f * dry));
+    normal = normalize(normal + (t * xy.x + b * xy.y) * (weight * saturate(material.normal)));
+}
+
 #ifdef VISIBILITY_RESOLVE
 gbuffer evaluate_gbuffer(gbuffer_vertex vertex, bool is_front_face, float3 dpdx_world, float3 dpdy_world, float3 face_normal_in, float3 dndx_normal, float3 dndy_normal)
 {
@@ -875,6 +944,10 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     face_normal *= dot(face_normal, camera_to_pixel) > 0.0f ? -1.0f : 1.0f;
 #endif
 
+    const bool meadow_scan = (surface.is_grass_blade() || surface.is_flower()) &&
+        surface.has_texture_albedo() && surface.has_texture_normal() && surface.has_texture_height() &&
+        get_material_texture_index(pass_get_material_index(), material_texture_index_packed) > 0u;
+
 #ifdef GRASS_SPECIALIZED
     // Dedicated slim pixel path for GPU-scattered grass blades: eliminates road POM, ocean FFT,
     // terrain, rain, decals, clearcoat, and impostor register pressure from grass_opaque_p/grass_gbuffer_p.
@@ -901,6 +974,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float3 n_unit        = normalize(vertex.normal);
         float3 t_unit        = normalize(vertex.tangent);
         normal               = normalize(n_unit * c_curve + t_unit * s_curve);
+        if (meadow_scan)
+            shade_meadow_scan(vertex, material, true, camera_to_pixel, distance, albedo.rgb, normal, roughness, occlusion);
         if (dot(normal, camera_to_pixel) > 0.0f)
         {
             normal = -normal;
@@ -1003,6 +1078,33 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         return g_buffer;
     }
 #endif
+    // Both foliage paths must use the same hit UV. Keep coverage at the
+    // original location, as in depth and shadow rendering. The image can
+    // move within a leaf, but must never sample the neighbouring cutout.
+    float original_leaf_alpha = -1.0f;
+    const bool thin_leaf = surface.is_foliage() && !is_impostor && !surface.is_grass_blade() && !surface.is_flower();
+    if (thin_leaf && distance < 8.0f && surface.has_texture_height() && surface.has_texture_albedo() && material.height > 0.0f)
+    {
+#ifdef VISIBILITY_RESOLVE
+        float2 leaf_dx = vis_duv_dx;
+        float2 leaf_dy = vis_duv_dy;
+#else
+        float2 leaf_dx = ddx(vertex.uv_misc.xy);
+        float2 leaf_dy = ddy(vertex.uv_misc.xy);
+#endif
+        float3 view_ts = mul(-camera_to_pixel / max(distance, 1e-4f), make_world_to_tangent_matrix(vertex.normal, vertex.tangent));
+        view_ts.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, leaf_dx, leaf_dy);
+        float fade = (1.0f - smoothstep(2.0f, 8.0f, distance)) * smoothstep(0.12f, 0.4f, view_ts.z);
+        float2 ray = view_ts.xy / max(view_ts.z, 0.35f) * (min(0.00065f, material.height * POM_HEIGHT_SCALE) * fade);
+        uint packed_id = get_material_texture_index(pass_get_material_index(), material_texture_index_packed);
+        float2 start_uv = vertex.uv_misc.xy;
+        float h0 = parallax_sample_height(packed_id, start_uv, leaf_dx, leaf_dy) - 0.5f;
+        float h1 = parallax_sample_height(packed_id, start_uv + ray * h0, leaf_dx, leaf_dy) - 0.5f;
+        float2 hit = start_uv + ray * (0.5f * (h0 + h1));
+        original_leaf_alpha = GET_TEXTURE(material_texture_index_albedo).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), start_uv, leaf_dx, leaf_dy).a;
+        float hit_alpha = GET_TEXTURE(material_texture_index_albedo).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), hit, leaf_dx, leaf_dy).a;
+        vertex.uv_misc.xy = lerp(start_uv, hit, smoothstep(0.5f, 0.95f, min(original_leaf_alpha, hit_alpha)));
+    }
 #ifdef ALPHA_SPECIALIZED
     {
         if (surface.has_texture_albedo())
@@ -1108,7 +1210,9 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         g_buffer.albedo      = albedo;
         uint material_index  = pass_get_material_index();
         float paint          = surface.is_foliage() ? saturate(foliage_sun_shadow) : 0.0f;
-        g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, 0u));
+        // Preserve the triangle normal. The spare high byte of the second word
+        // identifies leaf cards for both current and previous GI guides.
+        g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, surface.is_foliage() ? 1u : 0u));
         g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
         float previous_depth = vertex.position_previous.w > 0.0f ?
             min(linearize_depth(vertex.position_previous.z / vertex.position_previous.w), FLT_MAX_16U) : 0.0f;
@@ -1223,30 +1327,33 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         // world with none switched on pays nothing
         float relief_shadow      = 0.0f;
         float3 position_shaded   = position_world;
-        TerrainParallax parallax = terrain_parallax_setup(pick, vertex.normal);
-        if (parallax.depth > 0.0f)
+        if (distance < terrain_parallax_fade_end)
         {
+            TerrainParallax parallax = terrain_parallax_setup(pick, vertex.normal);
             float3 view_dir = -camera_to_pixel / max(distance, 1e-4f);
             float n_dot_v   = saturate(dot(vertex.normal, view_dir));
-            float fade    = terrain_parallax_fade(distance, n_dot_v);
-            if (fade > 0.0f)
+            float fade      = terrain_parallax_fade(distance, n_dot_v);
+            if (parallax.depth * fade > 0.0f)
             {
-                // Project lateral travel onto the same world XZ axes used to sample the layers.
-                float3 light_dir = normalize(-light_parameters[0].direction);
-                float n_dot_l    = dot(vertex.normal, light_dir);
-                float3 view_ray  = float3((view_dir - vertex.normal * n_dot_v).xz, n_dot_v);
-                float3 light_ray = float3((light_dir - vertex.normal * n_dot_l).xz, n_dot_l);
-
-                float2 uv_surface = uv;
-                uv = terrain_parallax_uv(
-                    parallax, uv, duvdx, duvdy, view_ray, light_ray, parallax.depth * fade * tiling, vertex.position.xy, relief_shadow
-                );
+                uint axis        = parallax.axis;
+                float3 lateral   = view_dir - vertex.normal * n_dot_v;
+                float3 view_ray  = float3(terrain_parallax_project(lateral, axis), n_dot_v);
+                float3 light_ray = 0.0f;
+                if (buffer_frame.cluster_light_count > 0u && (light_parameters[0].flags & 1u) != 0u && light_parameters[0].intensity > 0.0f)
+                {
+                    float3 light_dir = normalize(-light_parameters[0].direction);
+                    float n_dot_l    = dot(vertex.normal, light_dir);
+                    light_ray = float3(terrain_parallax_project(light_dir - vertex.normal * n_dot_l, axis), n_dot_l);
+                }
+                float2 plane_uv = axis == 1u ? uv : terrain_parallax_project(position_world, axis) * tiling;
+                float travel = terrain_parallax_travel(
+                    parallax, plane_uv, terrain_parallax_project(dpdx, axis) * tiling, terrain_parallax_project(dpdy, axis) * tiling,
+                    view_ray, light_ray, parallax.depth * fade * tiling, vertex.position.xy, relief_shadow);
+                float3 shift = -lateral * (travel * parallax.depth * fade / max(n_dot_v, TERRAIN_POM_MIN_COSINE));
+                position_shaded  += shift;
+                uv               += shift.xz * tiling;
                 relief_shadow    *= fade;
                 vertex.uv_misc.xy = uv;
-
-                // everything keyed off world xz, the sand ripples above all, has to slide with the texels
-                float2 inverse_tiling = sign(tiling) / max(abs(tiling), 1e-6f);
-                position_shaded.xz += (uv - uv_surface) * inverse_tiling;
             }
         }
 
@@ -1269,13 +1376,13 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float rut_offset = terrain_deformation_offset(position_world.xz);
         float rut_bare   = saturate(abs(rut_offset) / 0.01f);
 
-        // near-to-horizon populated grass, herb & scrub carpet: dark mossy root thatch under near blades,
-        // ramping seamlessly into multi-scale grass tufts, meadow hummocks, subtle wildflower drifts,
-        // and distant evergreen garrigue/understory cushions so hillsides look richly populated to the horizon
+        // Real blades already cover the close ground. Keep the scanned soil,
+        // roughness and litter visible in their gaps. Introduce the distant
+        // canopy only as blade density fades, retaining some of the scan.
         float3 grass_view_dir = -camera_to_pixel / max(distance, 1e-4f);
         float  grass_ring     = 0.0f;
         float  grass_cover    = grass_far_cover(vertex.normal, grass_view_dir, distance, grass_ground.density, grass_ring);
-        grass_cover          *= 1.0f - rut_bare;
+        grass_cover          *= (1.0f - rut_bare) * (0.70f * grass_ring);
         if (grass_cover > 0.0f)
         {
             float2 p_xz         = position_world.xz;
@@ -1348,7 +1455,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
     bool is_road_material  = (material.flags & ((1u << 22) | (1u << 23))) != 0;
     float pom_relief_shadow = 0.0f;
-    if (surface.has_texture_height() && material.height != 0.0f && !surface.is_terrain() && !surface.is_grass_blade() && !surface.is_flower() && !surface.is_water() && !is_road_material)
+    if (surface.has_texture_height() && material.height != 0.0f && !is_impostor && !thin_leaf && !surface.is_terrain() && !surface.is_grass_blade() && !surface.is_flower() && !surface.is_water() && !is_road_material)
     {
 #ifdef VISIBILITY_RESOLVE
         float2 dx = vis_duv_dx;
@@ -1416,7 +1523,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         }
         albedo *= albedo_sample;
     }
-    else if (!terrain_shaded && surface.has_texture_albedo())
+    else if (!terrain_shaded && !meadow_scan && surface.has_texture_albedo())
     {
         gbuffer_vertex color_vertex = vertex;
         if (is_eye_mat)
@@ -1458,6 +1565,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             }
         }
         albedo_sample = sample_texture(color_vertex, material_texture_index_albedo);
+        if (original_leaf_alpha >= 0.0f)
+            albedo_sample.a = original_leaf_alpha;
 #ifndef INDIRECT_DRAW
         // non-indirect opaque draws (including skinned hair and gpu-scattered foliage) own their depth write with no prepass
         if (pass_is_opaque() && material.is_alpha_tested())
@@ -1559,7 +1668,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     
     // normal mapping
     float distance_fade = 1.0f;
-    if (!terrain_shaded && surface.has_texture_normal())
+    if (!terrain_shaded && !meadow_scan && surface.has_texture_normal())
     {
         float3 normal_sample  = sample_texture(vertex, material_texture_index_normal).xyz;
         float3 tangent_normal = normalize(unpack(normal_sample));
@@ -1635,6 +1744,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float3x3 curvature_rotation = rotation_matrix(rotation_axis, curve_angle);
         normal                      = normalize(mul(curvature_rotation, normal));
         vertex.tangent              = normalize(mul(curvature_rotation, vertex.tangent));
+        if (meadow_scan)
+            shade_meadow_scan(vertex, material, true, camera_to_pixel, distance, albedo.rgb, normal, roughness, occlusion);
 
         // flip for back-faces (grass has no back-face geometry)
         float face_sign  = is_front_face * 2.0f - 1.0f;
@@ -1650,6 +1761,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     }
     else if (surface.is_flower())
     {
+        if (meadow_scan)
+            shade_meadow_scan(vertex, material, false, camera_to_pixel, distance, albedo.rgb, normal, roughness, occlusion);
         // Preserve sculpted stem/petal/disc normals; only flip back-faces for double-sided petals & stem leaves
         float face_sign  = is_front_face * 2.0f - 1.0f;
         normal          *= face_sign;
@@ -1668,6 +1781,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // packed material texture (occlusion, roughness, metalness)
     float height_map = 0.6f;
     if (
+        !meadow_scan &&
         !terrain_shaded &&
         !is_impostor &&
         (
@@ -1758,7 +1872,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             dpdx_world.xz,
             dpdy_world.xz,
             road_geom_n,
-            vertex.uv_misc.x,
+            vertex.uv_misc.xy,
             vertex.tangent.xz,
             distance,
             road_footprint,
@@ -1965,9 +2079,18 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             emission = lerp(emission, 0.0f, coating.weight);
         }
         float band = buffer_frame.terrain_blend_height * material.terrain_blend;
-
+        float surface_cover = -1.0f;
+        if ((material.flags & (1u << 29)) != 0)
+        {
+            float bank = abs(vertex.uv_misc.x) * 2.25f;
+            float wear = road_noise_soft(position_world.xz * 0.71f) - 0.5f;
+            float grit = road_noise(position_world.xz * 8.0f) - 0.5f;
+            float edge = bank + 0.76f * wear + 0.26f * grit;
+            surface_cover = smoothstep(0.61f, 1.44f, edge) * smoothstep(0.25f, 0.7f, bank);
+            albedo.rgb *= 1.0f + (0.40f * wear + 0.32f * grit) * saturate(bank * 3.0f);
+        }
         TerrainBlend blend = terrain_blend_evaluate(
-            position_world, normal, dpdx_world, dpdy_world, distance, band, material.terrain_blend_sharpness
+            position_world, normal, dpdx_world, dpdy_world, distance, band, material.terrain_blend_sharpness, surface_cover
         );
 
         // the normal rides its own wider weight, that bend is what turns the contact into a rounded
@@ -2169,7 +2292,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     float paint          = surface.is_foliage() ? saturate(foliage_sun_shadow) : (hair_tangent_code > 0.0f ? hair_tangent_code : (material_has_flakes(material) ? gbuffer_pack_paint(flake_code, decal_coverage) : decal_coverage));
     if (is_eye_mat)
         paint = gbuffer_pack_tangent(normal, iris_radial);
-    g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, 0u));
+    bool leaf_card = surface.is_foliage() && !is_impostor && !surface.is_grass_blade() && !surface.is_flower();
+    g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, leaf_card ? 1u : 0u));
     g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
     // previous surface depth lets temporal reconstruction validate object motion along the view axis.
     float previous_depth = vertex.position_previous.w > 0.0f ?

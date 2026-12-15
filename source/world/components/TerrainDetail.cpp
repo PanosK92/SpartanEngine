@@ -37,9 +37,8 @@ using namespace spartan::math;
 // to hold a level pad the size of a house or the edge of a road, so every coarse cell something
 // reshapes carries a page, a (n + 1)^2 grid of heights about a metre apart
 //
-// a page starts as the coarse surface, triangulated exactly like the coarse mesh, then the pads are
-// blended in and the roads grade it, so a cell nothing touches would come out identical to the
-// coarse triangles it replaces. a page edge that borders a coarse cell is pinned to the coarse edge,
+// large cells reconstruct the local slope from a four by four stencil before grading the pads and
+// roads. a page edge that borders a coarse cell is pinned to the coarse edge,
 // which makes the two meshes meet without a step, the coarse vertices under the pages sink just far
 // enough to stay hidden and the coarse collision gets a hole wherever a page is
 //
@@ -75,8 +74,39 @@ namespace spartan
         const float detail_cook_distance = 150.0f;
         // chunk blocks per atlas row, common.hlsl terrain_detail_blocks_per_row reads the same layout
         const uint32_t detail_atlas_blocks_per_row = 16;
-        // the vulkan minimum for maxImageDimension2D on desktop hardware
-        const uint32_t detail_atlas_max_dimension = 16384;
+
+        // The GPU needs fine heights around the camera for grounded grass and
+        // material blending. Distant house pads may have CPU pages across the
+        // entire terrain, but should not determine the size of this texture.
+        struct DetailAtlasWindow
+        {
+            int32_t center_x, center_z, radius;
+            uint32_t width, height;
+
+            DetailAtlasWindow(int32_t x, int32_t z, uint32_t subdivisions, uint32_t chunks_x, uint32_t chunks_z)
+                : center_x(x), center_z(z)
+            {
+                // Aim for 512 fine samples either side, with at least one
+                // extra chunk beyond the road window. Bound very small cells.
+                const uint32_t samples = detail_chunk_cells * subdivisions;
+                radius = clamp(static_cast<int32_t>((512u + samples - 1) / samples), detail_road_window + 1, 31);
+                const uint32_t span = static_cast<uint32_t>(2 * radius + 1);
+                width  = min(chunks_x, span);
+                height = min(chunks_z, span);
+            }
+
+            bool contains(int32_t x, int32_t z) const
+            {
+                return center_x != INT32_MIN && abs(x - center_x) <= radius && abs(z - center_z) <= radius;
+            }
+
+            // No two visible chunks share a slot. The overlapping area keeps
+            // the exact same coordinates when the window moves or wraps.
+            uint32_t slot(uint32_t x, uint32_t z) const
+            {
+                return (z % height) * width + x % width;
+            }
+        };
 
         string detail_chunk_name(uint32_t x, uint32_t z)
         {
@@ -112,6 +142,22 @@ namespace spartan
         {
             t = clamp(t, 0.0f, 1.0f);
             return t * t * (3.0f - 2.0f * t);
+        }
+
+        // A monotone Hermite segment follows the slope across cell boundaries
+        // without overshooting a crest, a valley floor or a flat road bench.
+        float terrain_curve(float a, float b, float c, float d, float t)
+        {
+            if (t <= 0.0f) return b;
+            if (t >= 1.0f) return c;
+            auto tangent = [](float l, float r)
+            {
+                return l * r > 0.0f ? (2.0f * l * r) / (l + r) : 0.0f;
+            };
+            const float rise = c - b;
+            const float m0 = tangent(b - a, rise);
+            const float m1 = tangent(rise, d - c);
+            return b + t * (m0 + t * (3.0f * rise - 2.0f * m0 - m1 + t * (m0 + m1 - 2.0f * rise)));
         }
 
         struct PadLocal
@@ -320,6 +366,21 @@ namespace spartan
             m_detail_dirty.clear();
             const bool cook = m_detail_dirty_cook;
             m_detail_dirty_cook = false;
+
+            // Distant foundations are already baked into the base mesh. Only
+            // build their fine geometry and collision when the window arrives.
+            if (m_detail_window_x != INT32_MIN && GetDetailSubdivisions() >= 4)
+            {
+                const int32_t span = static_cast<int32_t>(detail_chunk_cells);
+                for (auto& rect : rects)
+                {
+                    rect[0] = max(rect[0], (m_detail_window_x - detail_road_window) * span);
+                    rect[1] = max(rect[1], (m_detail_window_z - detail_road_window) * span);
+                    rect[2] = min(rect[2], (m_detail_window_x + detail_road_window + 1) * span - 1);
+                    rect[3] = min(rect[3], (m_detail_window_z + detail_road_window + 1) * span - 1);
+                }
+                erase_if(rects, [](const auto& r) { return r[0] > r[2] || r[1] > r[3]; });
+            }
 
             auto area = [](const array<int32_t, 4>& r) -> int64_t
             {
@@ -595,10 +656,30 @@ namespace spartan
         static thread_local array<RoadCell, span * span> scratch;
         RoadCell* const local_cells = scratch.data();
         unordered_map<size_t, RoadCell> sparse_cells;
-        auto on_road = [&](int32_t x, int32_t z)
+        auto in_window = [&](int32_t x, int32_t z)
         {
             return m_detail_road_chunks.contains(detail_chunk_key(static_cast<uint32_t>(x) / detail_chunk_cells, static_cast<uint32_t>(z) / detail_chunk_cells));
         };
+        const bool refine_slopes = n >= 4 && m_detail_window_x != INT32_MIN;
+        if (refine_slopes)
+        {
+            const float sea = GetSeaLevelLocal();
+            for (int32_t z = rz0; z <= rz1; ++z)
+            for (int32_t x = rx0; x <= rx1; ++x)
+            {
+                uint8_t& slot = want[static_cast<size_t>(z - rz0) * region_w + (x - rx0)];
+                if (!in_window(x, z))
+                {
+                    slot = 0;
+                    continue;
+                }
+                const size_t v = static_cast<size_t>(z) * width + x;
+                const float high = max(max(m_positions[v].y, m_positions[v + 1].y),
+                                       max(m_positions[v + width].y, m_positions[v + width + 1].y));
+                if (high > sea)
+                    slot = 1;
+            }
+        }
         if (small)
         {
             for (int32_t z = rz0; z <= rz1; ++z)
@@ -607,7 +688,7 @@ namespace spartan
                     RoadCell& cell = local_cells[static_cast<size_t>(z - rz0) * region_w + (x - rx0)];
                     cell.grading.clear();
                     cell.edge.clear();
-                    cell.enabled = on_road(x, z);
+                    cell.enabled = in_window(x, z);
                 }
         }
         for (const auto& [id, job] : m_road_carve_jobs)
@@ -646,7 +727,7 @@ namespace spartan
                     {
                         const size_t index = static_cast<size_t>(z - rz0) * region_w + (x - rx0);
                         uint8_t& slot = want[index];
-                        if (slot != 1 && !(small ? local_cells[index].enabled : on_road(x, z)))
+                        if (slot != 1 && !(small ? local_cells[index].enabled : in_window(x, z)))
                         {
                             continue;
                         }
@@ -781,6 +862,23 @@ namespace spartan
                     }
                 }
 
+                // Evaluate the four rows once per column. Start at the graded
+                // heights so steep road cuts cannot grow back between samples.
+                float rows[detail_max_subdivisions + 1][4];
+                if (refine_slopes)
+                {
+                    for (int32_t r = 0; r < 4; ++r)
+                    {
+                        const int32_t vz = clamp(z + r - 1, 0, cells_z);
+                        const float a = coarse(max(x - 1, 0), vz);
+                        const float b = coarse(x, vz);
+                        const float c_height = coarse(x + 1, vz);
+                        const float d = coarse(min(x + 2, cells_x), vz);
+                        for (uint32_t i = 0; i <= n; ++i)
+                            rows[i][r] = terrain_curve(a, b, c_height, d, static_cast<float>(i) / n);
+                    }
+                }
+
                 // sample positions come from global sample indices, the edge two pages share is bit identical
                 for (uint32_t j = 0; j < stride; j++)
                 {
@@ -788,7 +886,9 @@ namespace spartan
                     for (uint32_t i = 0; i < stride; i++)
                     {
                         const float lx = static_cast<float>(static_cast<uint32_t>(x) * n + i) * sub_x - mapping.offset_x;
-                        float y = TerrainSystem::SampleHeight(m_positions_seed, m_dense_width, m_dense_height, lx, lz, mapping);
+                        const float* row = rows[i];
+                        float y = refine_slopes ? terrain_curve(row[0], row[1], row[2], row[3], static_cast<float>(j) / n)
+                                                : TerrainSystem::SampleHeight(m_positions_seed, m_dense_width, m_dense_height, lx, lz, mapping);
                         for (const PadLocal* pad : page_pads)
                         {
                             const float distance = obb_outside_distance(lx, lz, pad->cx, pad->cz, pad->hx, pad->hz, pad->yaw);
@@ -906,6 +1006,44 @@ namespace spartan
             if (!i10) heights[n]              = h10;
             if (!i01) heights[n * stride]     = h01;
             if (!i11) heights[n * stride + n] = h11;
+
+            // The road bench on the coarse mesh can be many metres wider than
+            // the fine cut. Pinning just one row creates a cliff at that seam.
+            // Fade the residual relative to the actual coarse triangles over
+            // half a cell. Include isolated corners where only a diagonal
+            // neighbour is coarse so either side of a shared edge agrees.
+            if (!i00 || !i10 || !i01 || !i11)
+            {
+                const float inv_n = 1.0f / static_cast<float>(n);
+                for (uint32_t j = bottom ? 1u : 0u; j < (top ? n : stride); ++j)
+                {
+                    const float v = static_cast<float>(j) * inv_n;
+                    const float vz = 1.0f - v;
+                    for (uint32_t i = left ? 1u : 0u; i < (right ? n : stride); ++i)
+                    {
+                        if ((i == 0 || i == n) && (j == 0 || j == n))
+                            continue;
+
+                        const float u = static_cast<float>(i) * inv_n;
+                        const float ux = 1.0f - u;
+                        float d2 = 0.25f;
+                        if (left)   d2 = min(d2, u * u);
+                        if (right)  d2 = min(d2, ux * ux);
+                        if (bottom) d2 = min(d2, v * v);
+                        if (top)    d2 = min(d2, vz * vz);
+                        if (!i00)   d2 = min(d2, u * u + v * v);
+                        if (!i10)   d2 = min(d2, ux * ux + v * v);
+                        if (!i01)   d2 = min(d2, u * u + vz * vz);
+                        if (!i11)   d2 = min(d2, ux * ux + vz * vz);
+                        if (d2 < 0.25f)
+                        {
+                            const float base = terrain_placement::triangle_height(h00, h10, h01, h11, u, v);
+                            float& y = heights[j * stride + i];
+                            y = base + (y - base) * smooth_step(2.0f * sqrtf(d2));
+                        }
+                    }
+                }
+            }
             if (!i00 && !i10 && !i01 && !i11)
                 continue;
 
@@ -1128,6 +1266,17 @@ namespace spartan
         for (const uint64_t key : chunks)
         {
             RebuildDetailChunk(static_cast<uint32_t>(key & 0xffffffffu), static_cast<uint32_t>(key >> 32), cook_physics);
+        }
+
+        if (!changed_cells.empty() && m_entity_ptr && !m_prop_instance_seed.empty())
+        {
+            // Include bases straddling the edge of a changed detail page.
+            const BoundingBox area = BoundingBox(
+                Vector3(rx0 * sx - mapping.offset_x - 1.0f, 0, rz0 * sz - mapping.offset_z - 1.0f),
+                Vector3((rx1 + 1) * sx - mapping.offset_x + 1.0f, 0, (rz1 + 1) * sz - mapping.offset_z + 1.0f)
+            ) * m_entity_ptr->GetMatrix();
+            const Vector3 center = area.GetCenter(), half = area.GetExtents();
+            SnapPropsToSurface(center.x, center.z, half.x, half.z, 0.0f, 0.0f, 0.0f, true);
         }
 
         return !changed_cells.empty() || drop_x1 >= drop_x0;
@@ -1493,6 +1642,35 @@ namespace spartan
 
         const int32_t chunks_x = static_cast<int32_t>((m_dense_width - 1 + detail_chunk_cells - 1) / detail_chunk_cells);
         const int32_t chunks_z = static_cast<int32_t>((m_dense_height - 1 + detail_chunk_cells - 1) / detail_chunk_cells);
+
+        // A stationary pad can enter or leave the GPU window without a mesh
+        // edit. Retire its old table entry and upload only the new rim.
+        if (m_detail_table_gpu)
+        {
+            const uint32_t n = GetDetailSubdivisions();
+            const DetailAtlasWindow previous(m_detail_window_x, m_detail_window_z, n, chunks_x, chunks_z);
+            const DetailAtlasWindow current(window_x, window_z, n, chunks_x, chunks_z);
+            auto mark_rim = [&](const DetailAtlasWindow& from, const DetailAtlasWindow& other)
+            {
+                if (from.center_x == INT32_MIN)
+                    return;
+
+                for (int32_t z = max(0, from.center_z - from.radius); z <= min(chunks_z - 1, from.center_z + from.radius); ++z)
+                for (int32_t x = max(0, from.center_x - from.radius); x <= min(chunks_x - 1, from.center_x + from.radius); ++x)
+                {
+                    if (!other.contains(x, z))
+                        m_detail_atlas_dirty.insert(static_cast<uint32_t>(z * chunks_x + x));
+                }
+            };
+            mark_rim(previous, current);
+            mark_rim(current, previous);
+            m_detail_textures_stale |= !m_detail_atlas_dirty.empty();
+        }
+        else if (!m_detail_pages.empty())
+        {
+            m_detail_textures_stale = true;
+        }
+
         unordered_set<uint64_t> next;
         for (int32_t z = window_z - detail_road_window; z <= window_z + detail_road_window; z++)
         {
@@ -1508,7 +1686,7 @@ namespace spartan
         // the first window builds in one go, a load expects its surroundings finished, later shifts stream
         const bool first = m_detail_window_x == INT32_MIN;
         vector<uint64_t> changed;
-        if (!m_road_carve_jobs.empty())
+        if (!m_road_carve_jobs.empty() || GetDetailSubdivisions() >= 4)
         {
             for (uint64_t key : next)
             {
@@ -1583,8 +1761,6 @@ namespace spartan
         SP_PROFILE_CPU();
 
         m_detail_atlas_dirty.clear();
-        m_detail_atlas_slots.clear();
-        m_detail_atlas_free.clear();
         m_detail_table_cpu.clear();
 
         auto clear = [this]()
@@ -1595,7 +1771,7 @@ namespace spartan
             PushToRenderer();
         };
 
-        if (m_dense_width < 2 || m_dense_height < 2)
+        if (m_dense_width < 2 || m_dense_height < 2 || m_detail_window_x == INT32_MIN || m_detail_pages.empty())
         {
             clear();
             return;
@@ -1611,49 +1787,13 @@ namespace spartan
 
         shared_lock lock(m_detail_mutex);
 
-        vector<uint32_t> chunks;
-        chunks.reserve(m_detail_pages.size());
-        for (const auto& [key, heights] : m_detail_pages)
-        {
-            chunks.push_back(((key / cells_x) / detail_chunk_cells) * chunks_x + (key % cells_x) / detail_chunk_cells);
-        }
-        sort(chunks.begin(), chunks.end());
-        chunks.erase(unique(chunks.begin(), chunks.end()), chunks.end());
-
-        // spare rows so chunks the window streams in take a free slot instead of a new atlas
-        const uint32_t max_rows = detail_atlas_max_dimension / block;
-        const uint32_t used_rows = static_cast<uint32_t>((chunks.size() + detail_atlas_blocks_per_row - 1) / detail_atlas_blocks_per_row);
-        const uint32_t rows = min(max(used_rows + used_rows / 2 + 4, 1u), max(max_rows, used_rows));
-        if (chunks.empty() || used_rows * block > detail_atlas_max_dimension)
-        {
-            if (!chunks.empty())
-            {
-                SP_LOG_WARNING("%zu detail chunks do not fit one atlas, grass and blending fall back to the coarse terrain", chunks.size());
-            }
-            lock.unlock();
-            clear();
-            return;
-        }
-
+        const DetailAtlasWindow window(m_detail_window_x, m_detail_window_z, n, chunks_x, chunks_z);
+        const uint32_t rows = (window.width * window.height + detail_atlas_blocks_per_row - 1) / detail_atlas_blocks_per_row;
         vector<uint8_t> table_bytes(static_cast<size_t>(chunks_x) * chunks_z * sizeof(float), 0);
         float* table = reinterpret_cast<float*>(table_bytes.data());
-        for (size_t slot = 0; slot < chunks.size(); slot++)
-        {
-            table[chunks[slot]] = static_cast<float>(slot + 1);
-        }
 
         const uint32_t atlas_w = detail_atlas_blocks_per_row * block;
         const uint32_t atlas_h = rows * block;
-        const uint32_t capacity = rows * detail_atlas_blocks_per_row;
-        for (size_t slot = 0; slot < chunks.size(); slot++)
-        {
-            m_detail_atlas_slots[chunks[slot]] = static_cast<uint32_t>(slot);
-        }
-        for (uint32_t slot = capacity; slot > static_cast<uint32_t>(chunks.size()); slot--)
-        {
-            m_detail_atlas_free.push_back(slot - 1);
-        }
-        m_detail_table_cpu.assign(table, table + static_cast<size_t>(chunks_x) * chunks_z);
         vector<uint8_t> atlas_bytes(static_cast<size_t>(atlas_w) * atlas_h * sizeof(float));
         float* atlas = reinterpret_cast<float*>(atlas_bytes.data());
         fill(atlas, atlas + static_cast<size_t>(atlas_w) * atlas_h, -numeric_limits<float>::max());
@@ -1667,8 +1807,13 @@ namespace spartan
 
             const uint32_t cx    = key % cells_x;
             const uint32_t cz    = key / cells_x;
-            const uint32_t chunk = (cz / detail_chunk_cells) * chunks_x + cx / detail_chunk_cells;
-            const uint32_t slot  = static_cast<uint32_t>(lower_bound(chunks.begin(), chunks.end(), chunk) - chunks.begin());
+            const uint32_t chunk_x = cx / detail_chunk_cells;
+            const uint32_t chunk_z = cz / detail_chunk_cells;
+            if (!window.contains(chunk_x, chunk_z))
+                continue;
+
+            const uint32_t slot = window.slot(chunk_x, chunk_z);
+            table[chunk_z * chunks_x + chunk_x] = static_cast<float>(slot + 1);
             const uint32_t base_x = (slot % detail_atlas_blocks_per_row) * block + (cx % detail_chunk_cells) * stride;
             const uint32_t base_z = (slot / detail_atlas_blocks_per_row) * block + (cz % detail_chunk_cells) * stride;
             for (uint32_t z = 0; z < stride; z++)
@@ -1677,6 +1822,7 @@ namespace spartan
             }
         }
         lock.unlock();
+        m_detail_table_cpu.assign(table, table + static_cast<size_t>(chunks_x) * chunks_z);
 
         m_detail_table_gpu_retired = move(m_detail_table_gpu);
         m_detail_atlas_gpu_retired = move(m_detail_atlas_gpu);
@@ -1707,11 +1853,12 @@ namespace spartan
         const uint32_t n        = GetDetailSubdivisions();
         const uint32_t stride   = n + 1;
         const uint32_t block    = detail_chunk_cells * stride;
+        const DetailAtlasWindow window(m_detail_window_x, m_detail_window_z, n, chunks_x, chunks_z);
         const bool fits =
             m_detail_table_gpu && m_detail_atlas_gpu &&
             m_detail_table_gpu->GetRhiResource() && m_detail_atlas_gpu->GetRhiResource() &&
             m_detail_gpu_subdivisions == n &&
-            m_detail_table_cpu.size() == static_cast<size_t>(chunks_x) * chunks_z &&
+            m_detail_table_gpu->GetWidth() == chunks_x && m_detail_table_gpu->GetHeight() == chunks_z &&
             m_detail_atlas_gpu->GetWidth() == detail_atlas_blocks_per_row * block;
         if (!fits)
         {
@@ -1723,6 +1870,18 @@ namespace spartan
         uint32_t table_z0 = chunks_z;
         uint32_t table_x1 = 0;
         uint32_t table_z1 = 0;
+        auto set_entry = [&](uint32_t x, uint32_t z, float entry)
+        {
+            float& previous = m_detail_table_cpu[z * chunks_x + x];
+            if (previous != entry)
+            {
+                previous = entry;
+                table_x0 = min(table_x0, x);
+                table_z0 = min(table_z0, z);
+                table_x1 = max(table_x1, x);
+                table_z1 = max(table_z1, z);
+            }
+        };
         vector<float> block_heights(static_cast<size_t>(block) * block);
         {
             shared_lock lock(m_detail_mutex);
@@ -1730,6 +1889,12 @@ namespace spartan
             {
                 const uint32_t chunk_x = chunk % chunks_x;
                 const uint32_t chunk_z = chunk / chunks_x;
+                if (!window.contains(chunk_x, chunk_z))
+                {
+                    set_entry(chunk_x, chunk_z, 0.0f);
+                    continue;
+                }
+
                 fill(block_heights.begin(), block_heights.end(), -numeric_limits<float>::max());
                 bool any = false;
                 for (uint32_t cz = chunk_z * detail_chunk_cells; cz < min((chunk_z + 1) * detail_chunk_cells, cells_z); cz++)
@@ -1752,53 +1917,14 @@ namespace spartan
                     }
                 }
 
-                float entry = 0.0f;
-                const auto slot = m_detail_atlas_slots.find(chunk);
+                const uint32_t index = window.slot(chunk_x, chunk_z);
                 if (any)
                 {
-                    uint32_t index = 0;
-                    if (slot != m_detail_atlas_slots.end())
-                    {
-                        index = slot->second;
-                    }
-                    else if (!m_detail_atlas_free.empty())
-                    {
-                        index = m_detail_atlas_free.back();
-                        m_detail_atlas_free.pop_back();
-                        m_detail_atlas_slots[chunk] = index;
-                    }
-                    else
-                    {
-                        lock.unlock();
-                        UploadDetailTextures();
-                        return;
-                    }
-
                     const uint32_t x = (index % detail_atlas_blocks_per_row) * block;
                     const uint32_t y = (index / detail_atlas_blocks_per_row) * block;
-                    if (y + block > m_detail_atlas_gpu->GetHeight())
-                    {
-                        lock.unlock();
-                        UploadDetailTextures();
-                        return;
-                    }
                     Renderer::QueueTextureRegionUpload(m_detail_atlas_gpu, x, y, block, block, block_heights.data());
-                    entry = static_cast<float>(index + 1);
                 }
-                else if (slot != m_detail_atlas_slots.end())
-                {
-                    m_detail_atlas_free.push_back(slot->second);
-                    m_detail_atlas_slots.erase(slot);
-                }
-
-                if (m_detail_table_cpu[chunk] != entry)
-                {
-                    m_detail_table_cpu[chunk] = entry;
-                    table_x0 = min(table_x0, chunk_x);
-                    table_z0 = min(table_z0, chunk_z);
-                    table_x1 = max(table_x1, chunk_x);
-                    table_z1 = max(table_z1, chunk_z);
-                }
+                set_entry(chunk_x, chunk_z, any ? static_cast<float>(index + 1) : 0.0f);
             }
         }
         m_detail_atlas_dirty.clear();

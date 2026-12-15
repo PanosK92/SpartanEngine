@@ -110,6 +110,7 @@ namespace spartan::trees
             uint32_t segments  = 6;
             float curve        = 0.0f; // degrees over the length
             float curve_var    = 0.0f;
+            float tip_lift     = 0.0f;
             float gravity      = 0.0f;
             float gnarl        = 0.0f;
             bool flare         = false;
@@ -151,7 +152,10 @@ namespace spartan::trees
                     bend_axis = any_perpendicular(direction);
                 }
                 bend_axis = bend_axis.Normalized();
-                direction = rotate(direction, bend_axis, curve_step + var_step * rng.signed_unit());
+                // Older horizontal limbs sag under their own weight. Their
+                // younger ends turn back up into open light.
+                const float turn = settings.tip_lift * deg_to_rad * (2.0f * linear - 1.0f - 1.0f / segments) / segments;
+                direction = rotate(direction, bend_axis, curve_step + turn + var_step * rng.signed_unit());
 
                 if (settings.gnarl > 0.0f)
                 {
@@ -242,10 +246,9 @@ namespace spartan::trees
         {
             float sides_scale  = 1.0f;
             uint32_t max_sides = 12;
-            float min_radius   = 0.008f;
-            uint32_t max_level = 4;
+            float twig_radius  = 0.016f;
+            float min_radius   = 0.0f;
             float angle        = 5.0f * deg_to_rad; // rings are only kept where the stem turns at least this much
-            float trunk_only_radius_ratio = 0.0f;  // drops stems thinner than this share of the trunk
         };
 
         uint32_t sides_for(const float radius, const bark_detail& detail, const bool trunk)
@@ -257,6 +260,11 @@ namespace spartan::trees
             return clamp(static_cast<uint32_t>(round(base * detail.sides_scale)), minimum, cap);
         }
 
+        bool simple_twig(const stem& s, const bark_detail& detail)
+        {
+            return s.level > 0 && s.terminal && s.radii.front() < detail.twig_radius;
+        }
+
         void mesh_stem(const stem& s, const species& sp, const bark_detail& detail, geometry& output)
         {
             const size_t count = s.points.size();
@@ -266,11 +274,12 @@ namespace spartan::trees
             }
 
             // keep the rings where the stem turns, thins, flares or spans a visible trunk section
+            const bool twig = simple_twig(s, detail);
             vector<size_t> kept = { 0 };
             Vector3 last_direction = (s.points[1] - s.points[0]).Normalized();
             float last_radius      = s.radii[0];
             float span_since_kept  = 0.0f;
-            for (size_t i = 1; i + 1 < count; i++)
+            for (size_t i = 1; !twig && i + 1 < count; i++)
             {
                 span_since_kept        += (s.points[i] - s.points[i - 1]).Length();
                 const Vector3 direction = (s.points[i + 1] - s.points[i]).Normalized();
@@ -289,10 +298,10 @@ namespace spartan::trees
             kept.push_back(count - 1);
 
             const bool trunk       = s.level == 0;
-            const uint32_t sides   = sides_for(s.radii[0], detail, trunk);
+            const uint32_t sides   = twig ? 3u : sides_for(s.radii[0], detail, trunk);
             const float girth      = tau * s.radii[0];
             const float u_repeat   = max(1.0f, round(girth / max(sp.bark_scale, 0.05f)));
-            const float tile_width = girth / u_repeat;
+            const float tile_width = max(girth / u_repeat, sp.bark_scale * 0.24f);
             const float twist      = sp.trunk_twist;
             const float base_r     = s.radii[0];
 
@@ -302,7 +311,10 @@ namespace spartan::trees
             const uint32_t first_vertex = static_cast<uint32_t>(output.vertices.size());
             float v_length = 0.0f;
 
-            for (size_t k = 0; k < kept.size(); k++)
+            // A thin shoot needs just one triangular ring and its tip. Keep the entire
+            // length in the mesh so leaves still have a stem to grow from.
+            const size_t rings = twig ? 1 : kept.size();
+            for (size_t k = 0; k < rings; k++)
             {
                 const size_t i = kept[k];
                 if (k > 0)
@@ -328,10 +340,11 @@ namespace spartan::trees
                 const Vector3 binormal = Vector3::Cross(tangent, normal);
 
                 // Sink the open rim into the soil. Keep UV distance in metres even on narrow limbs.
-                const float depth = s.flare && k == 0 ? base_r * 0.72f : 0.0f;
+                const float depth = s.flare && k == 0 ? base_r * 1.10f : 0.0f;
                 const float v = (v_length - depth) / max(tile_width, 0.01f);
                 const float distance = v_length / max(base_r, 0.01f);
                 const float flare = s.flare ? min(sp.trunk_flare, 0.65f) * exp(-distance * 0.40f) : 0.0f;
+                const float foot = flare * exp(-distance * 0.90f);
                 const float collar = s.fork_collar ? 0.18f * exp(-distance * 0.45f) : 0.0f;
                 const float phase = s.points[1].x * 11.0f + s.points[1].z * 7.0f + base_r * 19.0f;
                 for (uint32_t j = 0; j <= sides; j++)
@@ -347,6 +360,10 @@ namespace spartan::trees
                         const float ridge = cos(4.0f * grain + 0.65f * sin(3.0f * angle + phase));
                         const float oval = sin(2.0f * grain + phase);
                         profile += flare * (0.52f + 0.63f * ridge + 0.24f * oval);
+                        // Widen the toes of the buttresses over the last few
+                        // centimetres of exposed bark. Vary their reach separately.
+                        const float toe = max(0.0f, 0.55f + 0.45f * ridge);
+                        profile += foot * toe * toe * (1.85f + 0.65f * sin(angle + phase));
                         profile += sp.trunk_gnarl * (0.13f * oval + 0.10f * ridge + 0.06f * sin(3.0f * grain + distance * 0.42f));
                     }
                     const Vector3 position = s.points[i] + radial * (s.radii[i] * profile) - Vector3::Up * depth;
@@ -357,7 +374,7 @@ namespace spartan::trees
 
             // Differentiate across the UV seam so both copies share the same lighting frame.
             const uint32_t ring = sides + 1;
-            if (trunk || s.fork_collar)
+            if (!twig && (trunk || s.fork_collar))
             {
                 for (size_t k = 0; k < kept.size(); k++)
                 {
@@ -379,7 +396,7 @@ namespace spartan::trees
                     }
                 }
             }
-            for (uint32_t k = 0; k + 1 < kept.size(); k++)
+            for (uint32_t k = 0; k + 1 < rings; k++)
             {
                 for (uint32_t j = 0; j < sides; j++)
                 {
@@ -395,10 +412,10 @@ namespace spartan::trees
             const size_t last          = kept.back();
             const Vector3 tip_tangent  = (s.points[last] - s.points[kept[kept.size() - 2]]).Normalized();
             const float cap_lift       = s.split_base ? 0.18f : 1.15f;
-            const float tip_v          = (v_length + s.radii[last] * cap_lift) / max(tile_width, 0.01f);
+            const float tip_v          = ((twig ? s.length : v_length) + s.radii[last] * cap_lift) / max(tile_width, 0.01f);
             const uint32_t tip         = static_cast<uint32_t>(output.vertices.size());
             output.vertices.emplace_back(s.points[last] + tip_tangent * (s.radii[last] * cap_lift), Vector2(0.5f * u_repeat, -tip_v), tip_tangent, normal);
-            const uint32_t last_ring = first_vertex + static_cast<uint32_t>(kept.size() - 1) * ring;
+            const uint32_t last_ring = first_vertex + static_cast<uint32_t>(rings - 1) * ring;
             for (uint32_t j = 0; j < sides; j++)
             {
                 output.indices.insert(output.indices.end(), { last_ring + j, last_ring + j + 1, tip });
@@ -410,15 +427,11 @@ namespace spartan::trees
             geometry output;
             for (const stem& s : tree.stems)
             {
-                if (s.pruned || s.level > detail.max_level || s.points.size() < 2)
+                if (s.pruned || s.points.size() < 2)
                 {
                     continue;
                 }
-                if (s.radii[0] < detail.min_radius && s.level > 0)
-                {
-                    continue;
-                }
-                if (s.level > 0 && s.radii[0] < tree.trunk_radius * detail.trunk_only_radius_ratio)
+                if (s.radii[0] < detail.min_radius && s.level > 1)
                 {
                     continue;
                 }
@@ -459,6 +472,115 @@ namespace spartan::trees
             return (own * 0.28f + lobe_n * 0.34f + radial * 0.38f).Normalized();
         }
 
+        // Four triangles per leaf keep the whole midrib together through
+        // the coverage-preserving foliage reduction used by virtual geometry.
+        constexpr uint32_t leaves_per_shoot = 11;
+
+        void mesh_leaf_shoots(result& tree, const species& s, tree_random& rng, float leaf_length)
+        {
+            const bool narrow = s.leaf == leaf_shape::lanceolate;
+            geometry& leaves = tree.foliage;
+            leaves.vertices.reserve(tree.cards.size() * leaves_per_shoot * 5);
+            leaves.indices.reserve(tree.cards.size() * leaves_per_shoot * 12);
+            for (const leaf_card& shoot : tree.cards)
+            {
+                const float length = shoot.direction.Length();
+                const Vector3 axis = shoot.direction.Normalized();
+                const Vector3 side = shoot.side.Normalized();
+                const float turn   = narrow ? rng.range(0.9f, 1.65f) : rng.range(-0.42f, 0.42f);
+
+                // A tapered stem connects the paired leaves to the actual bough.
+                // Keep wood out of leaf reduction so a distant leaf cannot turn into a stick.
+                const float radius = clamp(length * 0.016f, 0.0015f, 0.007f);
+                const uint32_t start = static_cast<uint32_t>(tree.bark.vertices.size());
+                for (uint32_t i = 0; i < 3; ++i)
+                {
+                    const Vector3 n = rotate(side, axis, tau * i / 3.0f);
+                    tree.bark.vertices.emplace_back(shoot.base + n * radius, Vector2(i / 3.0f, 0.0f), n, Vector3::Cross(axis, n));
+                    tree.bark.indices.insert(tree.bark.indices.end(), {start + i, start + (i + 1) % 3, start + 3});
+                }
+                tree.bark.vertices.emplace_back(shoot.base + shoot.direction, Vector2(0.5f, length / max(s.bark_scale, 0.05f)), axis, side);
+
+                for (uint32_t i = 0; i < leaves_per_shoot; ++i)
+                {
+                    const bool tip = i + 1 == leaves_per_shoot;
+                    const float t  = tip ? 1.0f : 0.12f + (i / 2) * 0.18f + rng.signed_unit() * 0.028f;
+                    const float a  = (i / 2) * turn + (i % 2) * (tau * 0.5f) + rng.signed_unit() * 0.22f;
+                    const float spread = tip ? 0.13f : rng.range(0.72f, 1.53f) - 0.26f * t;
+                    const Vector3 root = shoot.base + shoot.direction * t;
+                    const Vector3 out = rotate(side, axis, a);
+                    const Vector3 forward = (axis * cos(spread) + out * sin(spread) + Vector3::Up * rng.range(-0.32f, 0.3f)).Normalized();
+                    const Vector3 right = rotate(any_perpendicular(forward), forward, rng.signed_unit() * 0.52f);
+                    const Vector3 normal = Vector3::Cross(right, forward);
+                    const float size = leaf_length * rng.range(0.76f, 1.22f);
+                    const float half = size * (narrow ? rng.range(0.24f, 0.38f) : rng.range(0.54f, 0.75f)) * (0.46f / 0.52f);
+                    const float fold = rng.range(0.09f, 0.31f);
+                    const Vector3 ridge = root + forward * (size * 0.54f);
+                    const Vector3 wing = ridge - normal * (fold * half);
+                    const Vector3 end = root + forward * size - normal * (size * rng.range(0.03f, 0.22f));
+
+                    // The 4x4 sheet reserves the final cell for wood.
+                    const uint32_t tile = rng.next_uint() % 15u;
+                    const Vector2 cell(static_cast<float>(tile % 4), static_cast<float>(tile / 4));
+                    const uint32_t first = static_cast<uint32_t>(leaves.vertices.size());
+                    const Vector3 n = Vector3::Lerp(normal, crown_lobe_normal(ridge, normal, shoot.lobe_center, shoot.lobe_radius, tree), 0.58f).Normalized();
+                    auto vertex = [&](const Vector3& p, float u, float v, const Vector3& shade)
+                    {
+                        leaves.vertices.emplace_back(p, (cell + Vector2(u, v)) * 0.25f, shade.Normalized(), right);
+                    };
+                    vertex(root,                0.50f, 0.96f, n - forward * 0.08f);
+                    vertex(wing + right * half, 0.96f, 0.50f, n + right * fold);
+                    vertex(end,                 0.50f, 0.04f, n + forward * 0.18f);
+                    vertex(wing - right * half, 0.04f, 0.50f, n - right * fold);
+                    vertex(ridge,               0.50f, 0.50f, n);
+                    for (uint32_t j = 0; j < 4; ++j)
+                        leaves.indices.insert(leaves.indices.end(), {first + j, first + (j + 1) % 4, first + 4});
+                }
+            }
+        }
+
+        void mesh_needle_shoots(result& tree, const species& s, tree_random& rng, float coverage_scale)
+        {
+            geometry& leaves = tree.foliage;
+            leaves.vertices.reserve(tree.cards.size() * 9);
+            leaves.indices.reserve(tree.cards.size() * 24);
+            for (const leaf_card& shoot : tree.cards)
+            {
+                // The photographed shoots have different aspect ratios and rotations.
+                const shoot_uv& frame = s.shoot_uvs[rng.next_uint() % s.shoot_uvs.size()];
+                const Vector2 across = frame.base_right - frame.base_left;
+                const Vector2 along  = frame.tip_left - frame.base_left;
+                const float length = min(0.94f, shoot.direction.Length() * coverage_scale);
+                const float width = length * across.Length() / along.Length();
+                const float twist = rng.range(-0.65f, 0.65f);
+                const Vector3 axis = shoot.direction.Normalized();
+                const Vector3 side = shoot.side.Normalized();
+                const float handedness = across.x * along.y - across.y * along.x < 0.0f ? -1.0f : 1.0f;
+                const uint32_t first = static_cast<uint32_t>(leaves.vertices.size());
+                for (uint32_t row = 0; row < 3; ++row)
+                {
+                    const float t = row * 0.5f;
+                    const Vector3 spine = shoot.base + axis * (length * t) - Vector3::Up * (shoot.droop * length * t * t);
+                    const Vector3 dir = (axis - Vector3::Up * (2.0f * shoot.droop * t)).Normalized();
+                    for (uint32_t col = 0; col < 3; ++col)
+                    {
+                        const float x = col * 0.5f;
+                        const Vector3 right = rotate(side, axis, (x - 0.5f) * 2.0f * shoot.fold + twist * (t - 0.5f));
+                        const Vector3 p = spine + right * (width * (x - 0.5f));
+                        const Vector3 n = Vector3::Cross(right, dir).Normalized();
+                        const Vector3 tangent = (right * (width * along.y) - dir * (length * across.y)).Normalized() * handedness;
+                        const Vector3 shade = crown_lobe_normal(p, n, shoot.lobe_center, shoot.lobe_radius, tree);
+                        leaves.vertices.emplace_back(p, frame.base_left + across * x + along * t, Vector3::Lerp(n, shade, 0.72f).Normalized(), tangent);
+                        if (row && col)
+                        {
+                            const uint32_t v = first + row * 3 + col;
+                            leaves.indices.insert(leaves.indices.end(), {v - 4, v - 3, v - 1, v - 1, v - 3, v});
+                        }
+                    }
+                }
+            }
+        }
+
         void mesh_cards(const result& tree, geometry& output)
         {
             for (const leaf_card& card : tree.cards)
@@ -484,9 +606,9 @@ namespace spartan::trees
                 // Edges curl gently down around the arched midrib so every sprig reads as a plump 3D cushion from all angles
                 const Vector3 positions[6] =
                 {
-                    base - card.side - lift * 0.25f,
-                    base + lift * 0.75f,
-                    base + card.side - lift * 0.25f,
+                    base - card.side - lift * 0.55f,
+                    base,
+                    base + card.side - lift * 0.55f,
                     tip - card.side * 0.94f - droop_v * 1.15f,
                     tip + lift * 0.65f - droop_v * 0.35f,
                     tip + card.side * 0.94f - droop_v * 1.15f
@@ -779,7 +901,10 @@ namespace spartan::trees
 
                     for (uint32_t w = 0; w < whorl; w++)
                     {
-                        const float node_rotation = rotation + tau * static_cast<float>(w) / static_cast<float>(whorl);
+                        // Wind and asymmetric competition disturb the regular
+                        // angular spacing of the main branch whorls.
+                        const float azimuth = rotation + tau * static_cast<float>(w) / static_cast<float>(whorl);
+                        const float node_rotation = level == 0 ? azimuth + 0.26f * sin(azimuth * 3.0f + lean_azimuth + 9.0f * run) * min(wild, 1.5f) : azimuth;
                         const float down          = (spec.down_angle + (spec.down_angle_tip - spec.down_angle) * run + spec.down_angle_var * wild * rng.signed_unit()) * deg_to_rad;
                         const Vector3 direction   = child_direction(tangent, node_rotation, down, spec.planar, planar_sign);
                         planar_sign = -planar_sign;
@@ -790,6 +915,11 @@ namespace spartan::trees
                             const float h_frac = clamp(position.y / max(height, 0.01f), 0.0f, 1.0f);
                             const float ratio  = (1.0f - h_frac) / max(1.0f - s.crown_base, 0.05f);
                             length = height * spec.length * shape_ratio(s.shape, ratio);
+                            // Neighbouring boughs share an exposure. The sheltered side of
+                            // a spreading crown reaches farther, with gaps on the other side.
+                            const float exposure = Vector3::Dot(direction, lean_axis);
+                            const float shelter = sin(node_rotation * 2.0f + 5.0f * run + lean_azimuth);
+                            length *= 1.0f + min(s.crown_width, 0.5f) * (0.39f * exposure + 0.21f * shelter) * min(wild, 1.4f);
                             // the crown width is the reach the species is known for, a long branch at a flat angle overshoots it
                             const float reach = length * max(sin(down), 0.2f);
                             const float limit = s.crown_width * height * 1.25f;
@@ -811,7 +941,7 @@ namespace spartan::trees
                         // da vinci's rule keeps the cross sections adding up across a fork
                         const float expected = max(parent.length * spec.length, 0.05f);
                         float radius         = parent_radius * spec.radius_ratio * sqrt(clamp(length / expected, 0.15f, 1.0f));
-                        radius               = clamp(radius, 0.0025f, parent_radius * 0.85f);
+                        radius               = min(max(radius, 0.0025f), parent_radius * 0.85f);
 
                         grow_settings settings;
                         settings.length      = length;
@@ -821,6 +951,7 @@ namespace spartan::trees
                         settings.segments    = spec.segments;
                         settings.curve       = spec.curve * clamp(wild, 0.6f, 1.6f);
                         settings.curve_var   = spec.curve_var * wild;
+                        settings.tip_lift    = level == 0 ? 52.0f * sin(down) * (1.0f - run) * min(1.0f, size) : 0.0f;
                         settings.gravity     = spec.gravity;
                         settings.gnarl       = gnarl * 0.55f;
 
@@ -886,12 +1017,74 @@ namespace spartan::trees
             }
         }
 
-        // leaf cards along terminal twigs AND outer sections of penultimate boughs so crowns read as
-        // lush, multi-tiered 3D bough-pillow clouds (never sparse bare sticks or giant flat paper sheets)
+        // A low ring lets buttresses splay near the soil without disturbing
+        // any of the sampled branch junctions or the trunk collider.
+        for (stem& st : tree.stems)
+        {
+            if (!st.flare || s.trunk_flare <= 0.0f || st.points.size() < 2)
+                continue;
+            const float first = (st.points[1] - st.points[0]).Length();
+            const float t = min(0.55f, 0.38f * st.radii[0] / max(first, 0.01f));
+            st.points.insert(st.points.begin() + 1, Vector3::Lerp(st.points[0], st.points[1], t));
+            st.radii.insert(st.radii.begin() + 1, st.radii[0] + t * (st.radii[1] - st.radii[0]));
+        }
+
+        // Fit the woody skeleton first. Only prune shoots as a last resort, and
+        // place their foliage on the surviving parent instead of leaving it in air.
+        const uint32_t bark_cap = static_cast<uint32_t>(tree.budget * (s.fronds > 0 ? 0.45f : 0.30f));
+        bark_detail detail;
+        detail.sides_scale = c.detail == quality::hero ? 1.50f : (c.detail == quality::mobile ? 0.7f : 1.25f);
+        detail.max_sides   = c.detail == quality::hero ? 20u : (c.detail == quality::mobile ? 8u : 16u);
+        detail.twig_radius = (c.detail == quality::hero ? 0.008f : 0.016f) * (bare ? 0.6f : 1.0f);
+        tree.bark = mesh_bark(tree, s, detail);
+        for (uint32_t attempt = 0; attempt < 14 && tree.bark.triangles() > bark_cap; attempt++)
+        {
+            detail.twig_radius *= 1.16f;
+            detail.sides_scale  = max(0.45f, detail.sides_scale * 0.82f);
+            detail.angle       *= 1.15f;
+            if (attempt >= 5)
+            {
+                // Keep the primary branches even when a multi-stem trunk uses
+                // the bark allocation. Bamboo carries every leaf on this level.
+                if (levels_used <= 1)
+                {
+                    break;
+                }
+                detail.min_radius = max(0.004f, detail.min_radius * 1.55f);
+            }
+            tree.bark = mesh_bark(tree, s, detail);
+        }
+        for (stem& st : tree.stems)
+        {
+            if (st.level > 1 && st.radii.front() < detail.min_radius)
+            {
+                st.pruned = true;
+            }
+            if (simple_twig(st, detail))
+            {
+                // Sample the same straight axis used by the reduced geometry.
+                st.points = { st.points.front(), st.points.back() };
+                st.radii  = { st.radii.front(), st.radii.back() };
+            }
+            st.terminal = true;
+        }
+        for (const stem& st : tree.stems)
+        {
+            if (!st.pruned && st.parent >= 0)
+            {
+                tree.stems[st.parent].terminal = false;
+            }
+        }
+
         const bool needles     = is_needle_like(s);
-        const float card_scale = clamp(tree.height / 18.0f, 0.80f, 1.04f);
+        const float card_scale = clamp(tree.height / 18.0f, 0.84f, 1.06f);
         const float card_size  = s.card_size * card_scale;
-        const float spacing    = card_size * 0.28f / max(s.card_density * leaf_mult, 0.05f);
+        tree.scanned_shoots = s.fronds == 0 && uses_shoot_atlas(s, c.time);
+        const uint32_t triangles_per_shoot = tree.scanned_shoots ? (needles ? 8u : 3u + 4u * leaves_per_shoot) : 4u;
+        const uint32_t card_cap = (tree.budget - min(tree.budget, tree.bark.triangles())) / triangles_per_shoot;
+        // A sapling has far less branch length than an adult. Stop stacking
+        // cards on the same centimetre of wood just to fill its triangle budget.
+        const float spacing    = card_size * hypot(0.15f, 0.28f / max(s.card_density * leaf_mult, 0.05f));
         const uint32_t tile_count = atlas_tiles * atlas_tiles;
         if (s.fronds == 0)
         {
@@ -940,25 +1133,31 @@ namespace spartan::trees
                         norm = norm * -1.0f;
                     }
 
+                    // Independent width, curl and weight break up repeated
+                    // profiles without adding vertices or another atlas tile.
+                    const uint32_t variation = rng.next_uint();
+                    const float width = 0.86f + 0.28f * static_cast<float>((variation >> 8) & 255u) / 255.0f;
+                    const float curl = 0.66f + 0.68f * static_cast<float>((variation >> 16) & 255u) / 255.0f;
+                    const float weight = 0.68f + 0.64f * static_cast<float>(variation >> 24) / 255.0f;
                     leaf_card card;
-                    card.base        = base_pos - dir_unit * (length * 0.08f);
+                    card.base        = base_pos;
                     card.direction   = dir_unit * length;
-                    card.side        = side * (length * width_ratio * 0.5f);
+                    card.side        = side * (length * width_ratio * width * 0.5f);
                     card.normal      = norm;
                     card.lobe_center = lobe_center;
                     card.lobe_radius = lobe_radius;
                     card.tile        = tile_idx % tile_count;
-                    card.fold        = fold_val;
-                    card.droop       = droop_val;
-                    card.mirror_u    = (rng.next_uint() & 1u) != 0u;
+                    card.fold        = fold_val * curl;
+                    card.droop       = droop_val * weight;
+                    card.mirror_u    = (variation & 1u) != 0u;
                     tree.cards.push_back(card);
                 };
 
-                const float width_ratio = s.leaf == leaf_shape::needle ? 0.82f : (s.leaf == leaf_shape::scale ? 0.78f : 0.88f);
+                const float width_ratio = card_aspect(s.leaf);
                 const float base_fold   = needles ? 0.32f : 0.24f;
                 const float base_droop  = s.leaf == leaf_shape::needle ? 0.14f : (s.leaf == leaf_shape::scale ? 0.08f : 0.16f);
 
-                for (uint32_t i = 0; i <= count; i++)
+                for (uint32_t i = 0; i < count + (interior_bough ? 0u : 1u); i++)
                 {
                     const bool is_tip = (!interior_bough && i == count);
                     const float t     = is_tip ? 1.0f : start_t + (1.0f - start_t) * (static_cast<float>(i) + rng.unit() * 0.6f) / static_cast<float>(count);
@@ -973,8 +1172,7 @@ namespace spartan::trees
 
                     if (is_tip)
                     {
-                        // Sculptural 3-sprig domed terminal rosette pillow at each outer shoot tip
-                        const uint32_t rosette_n = s.leaf == leaf_shape::scale ? 2u : 3u;
+                        const uint32_t rosette_n = s.leaf == leaf_shape::scale ? 2u : 1u + rng.next_uint() % 3u;
                         const float az_base      = rng.unit() * tau;
                         const Vector3 perp_a     = any_perpendicular(tangent);
                         const Vector3 perp_b     = Vector3::Cross(tangent, perp_a).Normalized();
@@ -984,7 +1182,7 @@ namespace spartan::trees
                             const Vector3 splay = perp_a * cos(az) + perp_b * sin(az);
                             const float tilt    = rng.range(0.32f, 0.68f);
                             const Vector3 dir   = (tangent * 0.72f + splay * tilt + outward * 0.28f + Vector3::Up * (0.14f + s.leaf_tilt * 0.25f)).Normalized();
-                            const float r_len   = length * rng.range(0.86f, 1.08f);
+                            const float r_len   = length * rng.range(0.64f, 1.05f);
                             const float roll    = rng.signed_unit() * (needles ? 0.68f : 0.85f);
                             emit_card(position, dir, r_len, width_ratio, roll, base_fold, base_droop * rng.range(0.8f, 1.25f), rng.next_uint());
                         }
@@ -1016,7 +1214,7 @@ namespace spartan::trees
                         const float cross_roll  = main_roll + (rng.unit() < 0.5f ? 1.0f : -1.0f) * rng.range(0.92f, 1.32f);
                         const Vector3 cross_dir = (direction + rng.direction() * 0.28f + Vector3::Up * 0.12f).Normalized();
                         emit_card(
-                            position + direction * (length * 0.06f),
+                            position,
                             cross_dir,
                             length * rng.range(0.84f, 1.00f),
                             width_ratio * 0.94f,
@@ -1107,16 +1305,10 @@ namespace spartan::trees
             tree.crown_radii  = Vector3::Max(leaf_box.GetExtents(), Vector3(0.3f, 0.3f, 0.3f));
         }
 
-        // budget, the foliage gets the larger share since it carries the silhouette
-        const float foliage_share   = s.fronds > 0 ? 0.55f : (needles ? 0.76f : 0.74f);
-        const uint32_t foliage_cap  = static_cast<uint32_t>(tree.budget * foliage_share);
-        const uint32_t bark_cap     = tree.budget - foliage_cap;
-        const uint32_t card_cap     = max(16u, foliage_cap / 4);
         if (tree.cards.size() > card_cap)
         {
-            // keep an even subset without bloating surviving cards into flat sheets
+            // Keep an even subset at the species' physical leaf size.
             const float keep = static_cast<float>(card_cap) / static_cast<float>(tree.cards.size());
-            const float grow_factor = min(1.12f, 1.0f / sqrt(keep));
             vector<leaf_card> kept;
             kept.reserve(card_cap);
             float accumulator = rng.unit();
@@ -1126,31 +1318,34 @@ namespace spartan::trees
                 if (accumulator >= 1.0f)
                 {
                     accumulator -= 1.0f;
-                    leaf_card scaled = card;
-                    scaled.direction = card.direction * grow_factor;
-                    scaled.side      = card.side * grow_factor;
-                    kept.push_back(scaled);
+                    kept.push_back(card);
                 }
             }
             tree.cards = move(kept);
         }
 
-        // bark detail settles where it fits the remaining budget
-        bark_detail detail;
-        detail.sides_scale = c.detail == quality::hero ? 1.50f : (c.detail == quality::mobile ? 0.7f : 1.25f);
-        detail.max_sides   = c.detail == quality::hero ? 20u : (c.detail == quality::mobile ? 8u : 16u);
-        detail.min_radius  = (c.detail == quality::hero ? 0.0045f : (c.detail == quality::mobile ? 0.018f : 0.0065f)) * (bare ? 0.6f : 1.0f);
-        geometry bark      = mesh_bark(tree, s, detail);
-        for (uint32_t attempt = 0; attempt < 10 && bark.triangles() > bark_cap; attempt++)
+        if (tree.scanned_shoots)
         {
-            detail.min_radius  *= 1.35f;
-            detail.sides_scale  = max(0.45f, detail.sides_scale * 0.9f);
-            detail.angle       *= 1.15f;
-            bark                = mesh_bark(tree, s, detail);
+            // Compensate for fewer samples on lower qualities without scaling
+            // a sapling's leaves up to the dimensions of its entire crown.
+            const float coverage = clamp(sqrt(leaf_mult / quality_factor(c.detail)), 0.78f, 1.55f);
+            if (needles)
+                mesh_needle_shoots(tree, s, rng, coverage * 1.38f);
+            else
+            {
+                // Account for the empty area around the scanned silhouette. A
+                // fixed leaf count otherwise leaves large, small-leaved trees bare.
+                const float span = sqrt(tree.crown_radii.x * tree.crown_radii.z) * 2.0f;
+                const float width = s.leaf == leaf_shape::lanceolate ? 0.31f : 0.64f;
+                const float target = span * sqrt(3.65f * leaf_mult / max(1.0f, width * tree.cards.size() * leaves_per_shoot));
+                const float size = max(coverage * s.leaf_size, min(target, s.card_size * 0.60f));
+                mesh_leaf_shoots(tree, s, rng, max(size, 0.01f));
+            }
         }
-        tree.bark = move(bark);
-
-        mesh_cards(tree, tree.foliage);
+        else
+        {
+            mesh_cards(tree, tree.foliage);
+        }
 
         // the bounds and the collider
         tree.bounds = BoundingBox(Vector3::Zero, Vector3::Zero);
@@ -1187,6 +1382,19 @@ namespace spartan::trees
 
         const bool has_foliage = !tree.foliage.indices.empty();
         mesh->ReserveSubMeshes(has_foliage ? 2 : 1);
+
+        // The inspector's secondary view does not request streamed refinements.
+        // Show the generated tree there, without first cooking its distant proxies.
+        if (!cache_mesh)
+        {
+            mesh->AddResidentGeometry(tree.bark.vertices, tree.bark.indices, 0u);
+            if (has_foliage)
+            {
+                mesh->AddResidentGeometry(tree.foliage.vertices, tree.foliage.indices, 1u);
+            }
+            mesh->CreateGpuBuffers();
+            return mesh;
+        }
 
         mesh->AddGeometry(tree.bark.vertices, tree.bark.indices, 0u);
         if (has_foliage && !mesh->AddVirtualGeometry(tree.foliage.vertices, tree.foliage.indices, 1u, false, true))

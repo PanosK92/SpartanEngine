@@ -1388,9 +1388,27 @@ namespace spartan
         return true;
     }
 
-    // Keep a folded leaf card in a single streaming page. The tree builder emits
-    // four triangles per card, but native meshes may have reordered their indices.
-    static bool order_leaf_cards(const vector<RHI_Vertex_PosTexNorTan>& vertices, const vector<uint32_t>& indices,
+    static constexpr size_t leaf_card_corners = 4 * 3;
+    static constexpr size_t twig_grid_corners = 8 * 3;
+
+    // A scanned twig has a 3x3 grid with angled UVs. Use its nine positions
+    // once each so the pivot is independent of UV rotation and grid diagonals.
+    static bool twig_grid_center(const vector<RHI_Vertex_PosTexNorTan>& vertices, const uint32_t* corners, Vector3& center)
+    {
+        array<uint32_t, twig_grid_corners> ids;
+        copy_n(corners, ids.size(), ids.begin());
+        sort(ids.begin(), ids.end());
+        const auto last = unique(ids.begin(), ids.end());
+        if (last - ids.begin() != 9) return false;
+        center = Vector3::Zero;
+        for (auto it = ids.begin(); it != last; ++it) center += vertices[*it].get_position();
+        center = center / 9.0f;
+        return true;
+    }
+
+    // Keep whole cards in a streaming page even after native index reordering.
+    // Return their common corner count, or zero to use regular simplification.
+    static size_t order_leaf_cards(const vector<RHI_Vertex_PosTexNorTan>& vertices, const vector<uint32_t>& indices,
         vector<uint32_t>& ordered)
     {
         vector<uint32_t> parents(vertices.size());
@@ -1406,7 +1424,7 @@ namespace spartan
             parents[root(indices[i + 1])] = a;
             parents[root(indices[i + 2])] = a;
         }
-        struct Card { array<uint32_t, 12> corners; uint32_t count = 0; };
+        struct Card { array<uint32_t, twig_grid_corners> corners; uint32_t count = 0; };
         vector<Card> cards;
         vector<uint32_t> ids(vertices.size(), UINT32_MAX);
         for (uint32_t v : indices)
@@ -1414,34 +1432,77 @@ namespace spartan
             auto& id = ids[root(v)];
             if (id == UINT32_MAX) { id = static_cast<uint32_t>(cards.size()); cards.emplace_back(); }
             auto& card = cards[id];
-            if (card.count == card.corners.size()) return false;
+            if (card.count == card.corners.size()) return 0;
             card.corners[card.count++] = v;
         }
+        const size_t corners = cards.front().count;
+        if (corners != leaf_card_corners && corners != twig_grid_corners) return 0;
         vector<Vector3> centers;
+        centers.reserve(cards.size());
         for (const auto& card : cards)
         {
-            if (card.count != card.corners.size()) return false;
+            if (card.count != corners) return 0;
             Vector3 center = Vector3::Zero;
-            for (auto v : card.corners) center += vertices[v].get_position();
-            centers.push_back(center / static_cast<float>(card.count));
+            if (corners == twig_grid_corners)
+            {
+                if (!twig_grid_center(vertices, card.corners.data(), center)) return 0;
+            }
+            else
+            {
+                for (size_t j = 0; j < corners; ++j) center += vertices[card.corners[j]].get_position();
+                center = center / static_cast<float>(corners);
+            }
+            centers.push_back(center);
         }
         vector<uint32_t> remap(cards.size());
         meshopt_spatialSortRemap(remap.data(), &centers[0].x, centers.size(), sizeof(Vector3));
         for (size_t i = 0; i < cards.size(); ++i)
-            copy(cards[i].corners.begin(), cards[i].corners.end(), ordered.begin() + 12 * remap[i]);
-        return true;
+            copy_n(cards[i].corners.begin(), corners, ordered.begin() + corners * remap[i]);
+        return corners;
     }
 
-    // Aggregate neighbouring cards in the same atlas material. Enlarge the
-    // representative around the group's centre to retain projected leaf area.
-    static void reduce_leaf_cards(const GeometryPage& page, size_t stride, vector<uint32_t>& indices,
+    // Choose a representative near the group centre but keep its twig attached.
+    // Tree Creator paints each twig starting at the middle of its bottom UV row.
+    static Vector3 leaf_card_base(const GeometryPage& page, const size_t first, const size_t corners)
+    {
+        if (corners == twig_grid_corners)
+        {
+            Vector3 center = Vector3::Zero;
+            twig_grid_center(page.vertices, page.indices.data() + first, center);
+            return center;
+        }
+        Vector2 lo = page.vertices[page.indices[first]].get_uv();
+        Vector2 hi = lo;
+        for (size_t i = first + 1; i < first + corners; ++i)
+        {
+            const Vector2 uv = page.vertices[page.indices[i]].get_uv();
+            lo.x = min(lo.x, uv.x);
+            hi.x = max(hi.x, uv.x);
+            hi.y = max(hi.y, uv.y);
+        }
+        const float middle = (lo.x + hi.x) * 0.5f;
+        size_t base = first;
+        float nearest = FLT_MAX;
+        for (size_t i = first; i < first + corners; ++i)
+        {
+            const Vector2 uv = page.vertices[page.indices[i]].get_uv();
+            if (uv.y == hi.y && abs(uv.x - middle) < nearest)
+            {
+                nearest = abs(uv.x - middle);
+                base = i;
+            }
+        }
+        return page.vertices[page.indices[base]].get_position();
+    }
+
+    static void reduce_leaf_cards(const GeometryPage& page, size_t corners, size_t stride, vector<uint32_t>& indices,
         vector<RHI_Vertex_PosTexNorTan>& vertices, float& error)
     {
         vertices = page.vertices;
         indices.clear();
-        for (size_t begin = 0; begin < page.indices.size(); begin += 12 * stride)
+        for (size_t begin = 0; begin < page.indices.size(); begin += corners * stride)
         {
-            const size_t end = min(begin + 12 * stride, page.indices.size());
+            const size_t end = min(begin + corners * stride, page.indices.size());
             BoundingBox box;
             Vector3 center = Vector3::Zero;
             for (size_t i = begin; i < end; ++i)
@@ -1453,36 +1514,36 @@ namespace spartan
             center = center / static_cast<float>(end - begin);
             size_t best = begin;
             float nearest = FLT_MAX;
-            Vector3 pivot;
-            for (size_t i = begin; i < end; i += 12)
+            for (size_t i = begin; i < end; i += corners)
             {
                 Vector3 c = Vector3::Zero;
-                for (size_t j = i; j < i + 12; ++j) c += page.vertices[page.indices[j]].get_position();
-                c = c / 12.0f;
+                for (size_t j = i; j < i + corners; ++j) c += page.vertices[page.indices[j]].get_position();
+                c = c / static_cast<float>(corners);
                 const float distance = Vector3::DistanceSquared(c, center);
-                if (distance < nearest) { nearest = distance; best = i; pivot = c; }
+                if (distance < nearest) { nearest = distance; best = i; }
             }
-            // Aggregate neighbouring cards conservatively: cap enlargement at 1.65x so coarser LODs never bloat into giant melted sheets.
-            const float card_ratio = static_cast<float>(end - begin) / 12.0f;
-            const float scale = min(1.65f, 1.0f + 0.34f * (sqrt(card_ratio) - 1.0f));
-            for (size_t j = best; j < best + 12; ++j)
+            const Vector3 pivot = leaf_card_base(page, best, corners);
+            // Compensate for fewer sprays while keeping each inside its group's bounds.
+            const float card_ratio = static_cast<float>(end - begin) / static_cast<float>(corners);
+            const float scale = min(1.72f, 1.0f + 0.40f * (sqrt(card_ratio) - 1.0f));
+            for (size_t j = best; j < best + corners; ++j)
             {
                 const uint32_t v = page.indices[j];
-                auto point = center + (page.vertices[v].get_position() - pivot) * scale;
+                auto point = pivot + (page.vertices[v].get_position() - pivot) * scale;
                 point = Vector3::Min(box.GetMax(), Vector3::Max(box.GetMin(), point));
                 vertices[v].set_position(point);
                 indices.push_back(v);
             }
             // Measure how far the folded cards moved in both directions. The
             // canopy's diameter overstates the error for overlapping leaves.
-            array<float, 12> nearest_source;
+            array<float, twig_grid_corners> nearest_source;
             nearest_source.fill(FLT_MAX);
             float max_distance_sq = 0;
             for (size_t i = begin; i < end; ++i)
             {
                 const auto source = page.vertices[page.indices[i]].get_position();
                 float nearest_proxy = FLT_MAX;
-                for (size_t j = 0; j < nearest_source.size(); ++j)
+                for (size_t j = 0; j < corners; ++j)
                 {
                     const auto proxy = vertices[page.indices[best + j]].get_position();
                     const float distance = Vector3::DistanceSquared(source, proxy);
@@ -1491,7 +1552,7 @@ namespace spartan
                 }
                 max_distance_sq = max(max_distance_sq, nearest_proxy);
             }
-            error = max(error, sqrtf(max(max_distance_sq, *max_element(nearest_source.begin(), nearest_source.end()))));
+            error = max(error, sqrtf(max(max_distance_sq, *max_element(nearest_source.begin(), nearest_source.begin() + corners))));
         }
     }
 
@@ -1512,8 +1573,8 @@ namespace spartan
         }
 
         vector<uint32_t> ordered(indices.size());
-        foliage = foliage && order_leaf_cards(vertices, indices, ordered);
-        if (!foliage) meshopt_spatialSortTriangles(ordered.data(), indices.data(), indices.size(), vertices[0].pos,
+        const size_t card_corners = foliage ? order_leaf_cards(vertices, indices, ordered) : 0;
+        if (!card_corners) meshopt_spatialSortTriangles(ordered.data(), indices.data(), indices.size(), vertices[0].pos,
             vertices.size(), sizeof(vertices[0]));
         vector<uint32_t> local_index(vertices.size(), UINT32_MAX);
         vector<RHI_Vertex_PosTexNorTan> proxy_vertices;
@@ -1522,10 +1583,11 @@ namespace spartan
         vector<Sb_MeshletBounds> bounds;
         vector<uint32_t> remaps, micro;
         const BoundingBox root_bounds(vertices.data(), static_cast<uint32_t>(vertices.size()));
-        for (size_t first = 0; first < ordered.size(); first += GeometryPage::max_corners)
+        const size_t page_corners = card_corners ? GeometryPage::max_corners / card_corners * card_corners : GeometryPage::max_corners;
+        for (size_t first = 0; first < ordered.size(); first += page_corners)
         {
             GeometryPage page;
-            const size_t end = min(ordered.size(), first + GeometryPage::max_corners);
+            const size_t end = min(ordered.size(), first + page_corners);
             for (size_t j = first; j < end; ++j)
             {
                 const uint32_t v = ordered[j];
@@ -1556,17 +1618,20 @@ namespace spartan
                 vector<uint32_t> reduced;
                 vector<RHI_Vertex_PosTexNorTan> next_vertices;
                 float error = 0;
-                if (foliage)
+                if (card_corners)
                 {
-                    if (step > 8 || page.indices.size() <= 12) break;
-                    reduce_leaf_cards(page, step, reduced, next_vertices, error);
+                    if (step > 8 || page.indices.size() <= card_corners) break;
+                    reduce_leaf_cards(page, card_corners, step, reduced, next_vertices, error);
                 }
                 else
                 {
                     reduced.resize(page.indices.size());
                     // Bound distortion in the permanently resident surface, which also
                     // supplies ray tracing and remains visible under streaming pressure.
-                    const bool preserve_shape = !(m_flags & static_cast<uint32_t>(MeshFlags::PostProcessOptimize));
+                    // Bark and leaf groups simplify independently. Keep a geometric
+                    // error bound on the branches that support the remaining leaves.
+                    const bool tree_bark = (m_flags & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) && sub_mesh_index == 0;
+                    const bool preserve_shape = tree_bark || !(m_flags & static_cast<uint32_t>(MeshFlags::PostProcessOptimize));
                     const float error_limit = preserve_shape && !refine_small ? cluster.bounds.GetSize().Length() * 0.02f : FLT_MAX;
                     const size_t count = meshopt_simplifyWithAttributes(reduced.data(), page.indices.data(), page.indices.size(),
                         page.vertices[0].pos, page.vertices.size(), sizeof(page.vertices[0]),
@@ -2195,6 +2260,10 @@ namespace spartan
         uint32_t canopy_sub = UINT32_MAX;
         vector<Material*> sub_materials;
         bool tree = (m_flags & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) && m_sub_meshes.size() == 2;
+        if (tree && GetResourceFilePath().empty() && (m_flags & static_cast<uint32_t>(MeshFlags::PostProcessSkipCache)))
+        {
+            return; // Tree Creator preview
+        }
         if (tree)
         {
             canopy_sub = 1u;
@@ -3052,8 +3121,24 @@ namespace spartan
             return GeometryBuffer::IsResident(detail.range.vertex_offset + detail.range.vertex_count,
                 detail.range.index_offset + detail.range.index_count);
 
+        // Starting a read and publishing its result both return false, so neither
+        // counts towards the renderer's successful BLAS builds. Pace them here
+        // as well, or one frame can enqueue thousands of page decodes and the
+        // next can append hundreds of megabytes to the global upload tail.
+        static thread_local uint64_t budget_frame = UINT64_MAX;
+        static thread_local uint32_t reads_started = 0;
+        static thread_local uint64_t bytes_appended = 0;
+        const uint64_t frame = Renderer::GetFrameNumber();
+        if (budget_frame != frame)
+        {
+            budget_frame = frame;
+            reads_started = 0;
+            bytes_appended = 0;
+        }
         if (!detail.pending.valid())
         {
+            if (reads_started >= 32) return false;
+            ++reads_started;
             auto owner = weak_from_this();
             auto decode = make_shared<packaged_task<ReferenceGeometry::Decoded()>>([owner, index]()
             {
@@ -3067,7 +3152,8 @@ namespace spartan
             ThreadPool::AddTask([decode]() { (*decode)(); });
             return false;
         }
-        if (detail.pending.wait_for(chrono::seconds(0)) != future_status::ready) return false;
+        // Allow one oversized mesh to make progress, then yield until the next frame.
+        if (bytes_appended >= 8ull * 1024 * 1024 || detail.pending.wait_for(chrono::seconds(0)) != future_status::ready) return false;
 
         ReferenceGeometry::Decoded result;
         try
@@ -3085,6 +3171,7 @@ namespace spartan
             return false;
         }
         auto& range = detail.range;
+        bytes_appended += result.vertices.size() * sizeof(RHI_Vertex_PosTexNorTan) + result.indices.size() * sizeof(uint32_t);
         range.vertex_count = static_cast<uint32_t>(result.vertices.size());
         range.index_count = static_cast<uint32_t>(result.indices.size());
         range.vertex_offset = GeometryBuffer::AppendVertices(result.vertices.data(), range.vertex_count);

@@ -2542,12 +2542,21 @@ namespace spartan
         if (ProgressTracker::IsLoading() && !World::IsPreparing()) return;
         const Stopwatch timer;
         const float budget_ms = World::IsPreparing() ? 20.0f : 3.0f;
+        // Keep the parallel cache readers busy without joining an entire
+        // island's network on the window thread in a single frame.
+        const auto take_batch = [](set<Spline*>& pending)
+        {
+            const size_t count = min<size_t>(pending.size(), 64);
+            auto end = next(pending.begin(), count);
+            vector<Spline*> batch(pending.begin(), end);
+            pending.erase(pending.begin(), end);
+            return batch;
+        };
 
         if (World::IsPreparing() && pending_road_regeneration.size() > 1)
         {
             const Stopwatch batch_timer;
-            vector<Spline*> batch(pending_road_regeneration.begin(), pending_road_regeneration.end());
-            pending_road_regeneration.clear();
+            vector<Spline*> batch = take_batch(pending_road_regeneration);
             const string resources = World::GetResourceDirectory();
             struct FrameJob
             {
@@ -2605,8 +2614,7 @@ namespace spartan
         if (World::IsPreparing() && pending_road_uploads.size() > 1)
         {
             const Stopwatch batch_timer;
-            vector<Spline*> batch(pending_road_uploads.begin(), pending_road_uploads.end());
-            pending_road_uploads.clear();
+            vector<Spline*> batch = take_batch(pending_road_uploads);
             const string resources = World::GetResourceDirectory();
             struct UploadJob
             {
@@ -4043,7 +4051,7 @@ namespace spartan
         cache_hash.Add(sizeof(RHI_Vertex_PosTexNorTan));
         if (layered_finish)
         {
-            cache_hash.Add(uint32_t(3)); // smooth junction shading, atlas inset and tapered gravel shelf
+            cache_hash.Add(uint32_t(5)); // gravel U starts at the pavement on both sides
             cache_hash.Add(road_surface::asphalt_width);
             cache_hash.Add(road_surface::asphalt_length);
             cache_hash.Add(road_surface::paint_width_metres);
@@ -4338,12 +4346,22 @@ namespace spartan
                 // so the adjoining junction border still shares both endpoints.
                 const float t = clamp(border_distance[i] / 8.0f, 0.0f, 1.0f);
                 const float blend = t * t * (3.0f - 2.0f * t);
-                const float variation = .08f * sinf(frame.distance * .047f) + .035f * sinf(frame.distance * .119f);
-                const float verge = .85f + .5f * blend + variation;
+                const float d = frame.distance;
+                // Match the skirt built by JunctionSolve at a cut. Farther out,
+                // each side follows its own eroded margin. The paved cross
+                // section, line positions and the room under posts stay fixed.
+                const float end_width = .85f + .08f * sinf(d * .047f) + .035f * sinf(d * .119f);
                 auto shelf = [&](Vector2& toe, const Vector2& edge, float side)
                 {
+                    const float phase = side * 1.8f + frames.front().right.x * 4.3f + frames.front().right.z * 2.7f;
+                    const float hollow = sinf(d * .19f + phase);
+                    const float width = 1.35f + .13f * sinf(d * .063f + phase) + .09f * hollow + .045f * sinf(d * .63f - phase);
+                    const float verge = end_width + (width - end_width) * blend;
                     toe.x += side * verge;
-                    const Vector2 gravel(edge.x + side * verge, -min(.04f * verge, -toe.y * .5f));
+                    // A 4 to 7 percent crossfall sheds water onto the bank.
+                    // Limit the fall on shallow fills so the skirt never folds.
+                    const float drop = min((.055f + .015f * hollow) * verge, -toe.y * .5f);
+                    const Vector2 gravel(edge.x + side * verge, -drop);
                     return (edge + toe) * (.5f * (1.0f - blend)) + gravel * blend;
                 };
                 const Vector2 left = shelf(cur_profile.front(), cur_profile[1], -1.0f);
@@ -4412,9 +4430,13 @@ namespace spartan
                         const float tex_u = (close_profile && side == 1 && next == 0) ? 1.0f : section_u[k];
                         const float paving_v = f.distance * 0.5f;
                         const float paving_origin = floorf(frames[i - 1].distance * 0.5f);
-                        const float repeat=shoulder ? 2.0f : road_surface::asphalt_length;
+                        // Twelve gravel tiles per deck repeat. The same mapping
+                        // runs a short way onto the pavement in common_road.hlsl.
+                        constexpr float gravel_repeat = road_surface::asphalt_length / 12.0f;
+                        const float repeat=shoulder ? gravel_repeat : road_surface::asphalt_length;
                         const float previous_width = m_road_width + (m_road_width_end - m_road_width) * frames[i-1].t;
-                        const float u = shoulder ? section[k].x/2.0f : road_surface::DeckU(section[k].x,
+                        // Signed distance from the paved edge also drives the surface blend and scatter.
+                        const float u = shoulder ? (section[k].x - section[j < first ? first : cur_profile_count - first - 1].x) / gravel_repeat : road_surface::DeckU(section[k].x,
                             row == 0 ? previous_width : current_width, min(previous_width, current_width));
                         const Vector2 finish_uv(u,f.distance/repeat-floorf(frames[i-1].distance/repeat));
                         target_vertices.emplace_back(f.position + f.right * section[k].x + f.up * section[k].y,
@@ -4578,6 +4600,14 @@ namespace spartan
             mesh->SetObjectName("sidewalk_" + to_string(m_entity_ptr->GetObjectId()));
             mesh->CreateGpuBuffers();
             auto material = ResourceCache::GetByName<Material>("spline_concrete_pavers");
+            if (!material)
+            {
+                // The same paving runs through main roads, village streets and their junctions.
+                const string directory = World::GetResourceDirectory();
+                const string path = directory + "materials/spline_concrete_pavers.xml";
+                if (!directory.empty() && FileSystem::IsFile(path))
+                    material = ResourceCache::Load<Material>(path);
+            }
             if (!material)
             {
                 material = make_shared<Material>();

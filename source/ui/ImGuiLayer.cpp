@@ -213,7 +213,7 @@ void spartan::gui::render_prepared_sync()
     spartan::Renderer::FinalizeScreenshotReadback();
 
     // only dismiss the splash screen and show the main window once a real ui frame has actually been drawn, presented, and completed on the gpu
-    if (!spartan::Renderer::HasCompletedFirstFrame() && spartan::Renderer::GetFrameNumber() >= 1 && (ui_rendered || spartan::Engine::IsHeadless()))
+    if (spartan::Renderer::CanCompleteFirstFrame() && spartan::Renderer::GetFrameNumber() >= 1 && (ui_rendered || spartan::Engine::IsHeadless()))
     {
         if (submitted.timeline && submitted.value > 0)
         {

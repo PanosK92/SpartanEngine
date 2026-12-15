@@ -88,6 +88,58 @@ namespace spartan
         };
         mutex queued_texture_uploads_mutex;
 
+        // Diagnostic lighting for reference renders only. Keep file requests
+        // separate from the sky owned by the world and its weather system.
+        mutex reference_sky_mutex;
+        string reference_sky_path;
+        TConsoleVar<string> cvar_reference_sky("r.path_tracing_environment", "",
+            "Optional linear equirectangular .hdr panorama. Set to off to use the world sky.",
+            [](const CVarVariant& value)
+            {
+                lock_guard lock(reference_sky_mutex);
+                const auto& path = get<string>(value);
+                reference_sky_path = path == "off" ? "" : path;
+            });
+        TConsoleVar<float> cvar_reference_lux("r.path_tracing_environment_lux", 16500.0f,
+            "Horizontal illuminance in lux for the reference panorama");
+
+        shared_ptr<RHI_Texture> load_reference_sky(const string& path, float& lux)
+        {
+            auto texture = make_shared<RHI_Texture>();
+            texture->SetFlags(RHI_Texture_Srv | RHI_Texture_DeferUpload);
+            if (FileSystem::GetExtensionFromFilePath(path) != ".hdr" || !FileSystem::IsFile(path) ||
+                !texture->LoadFromFile(path) || texture->GetFormat() != RHI_Format::R32G32B32A32_Float)
+                return nullptr;
+
+            // Integrate the cosine-weighted upper hemisphere. A captured HDR
+            // panorama has relative exposure, so its mean pixel value alone
+            // cannot set the illumination on a horizontal surface.
+            const uint32_t w = texture->GetWidth();
+            const uint32_t h = texture->GetHeight();
+            const auto* mip = texture->GetMip(0, 0);
+            if (!mip || w != 2 * h || !h || mip->bytes.size() != size_t(w) * h * 16)
+                return nullptr;
+            double sum = 0.0;
+            for (uint32_t y = 0; y < h / 2; ++y)
+            {
+                const double angle = (y + 0.5) * math::pi / h;
+                double row = 0.0;
+                for (uint32_t x = 0; x < w; ++x)
+                {
+                    float rgb[3];
+                    memcpy(rgb, mip->bytes.data() + (size_t(y) * w + x) * 16, sizeof(rgb));
+                    row += 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+                }
+                sum += row * sin(angle) * cos(angle);
+            }
+            lux = static_cast<float>(sum * (2.0 * math::pi * math::pi * 683.0) / (double(w) * h));
+            if (!isfinite(lux) || lux <= 0.0f)
+                return nullptr;
+            texture->PrepareForGpu();
+            SP_LOG_INFO("Reference sky loaded: %s (%ux%u, %.2f lux at unit scale)", path.c_str(), w, h, lux);
+            return texture;
+        }
+
         namespace pso_prewarm
         {
             constexpr uint32_t recipe_magic   = 0x50534F52u; // 'PSOR'
@@ -1394,6 +1446,8 @@ namespace spartan
             out.decal_count = cached->second.second;
         }
 
+        TConsoleVar<float> cvar_grass_dryness("r.grass_dryness", 0.0f,
+            "Seasonal drying of grass blades and distant meadows, 0 keeps the green palette and 1 turns most patches to straw.");
         TConsoleVar<float> cvar_upscaler_max_input_height("r.upscaler_max_input_height", 0.0f,
             "Target input height for desktop upscaling, rounded up for alignment and at least half output. 0 keeps the selected resolution.");
         optional<Vector2> uncapped_render_resolution;
@@ -2168,7 +2222,7 @@ namespace spartan
                 m_cross_queue_sync.pending_compute_timeline       = nullptr;
                 m_cross_queue_sync.pending_compute_timeline_value = 0;
 
-                if (can_render && !m_first_frame_completed)
+                if (can_render && CanCompleteFirstFrame())
                 {
                     if (submitted.timeline && submitted.value > 0)
                     {
@@ -2237,6 +2291,24 @@ namespace spartan
     bool Renderer::HasCompletedFirstFrame()
     {
         return m_first_frame_completed;
+    }
+
+    bool Renderer::CanCompleteFirstFrame()
+    {
+        if (m_first_frame_completed)
+            return false;
+
+        // The editor has its own loading view. Let it present immediately and
+        // start the render thread before large world uploads and RT builds.
+        if (Engine::IsFlagSet(EngineMode::EditorVisible) || Engine::IsHeadless())
+            return m_frame_packet.can_render;
+
+        // A standalone game needs the camera pass, not just the UI overlay.
+        if (!m_frame_packet.render_world || World::IsPlayBooting())
+            return false;
+        if (!m_frame_packet.has_camera)
+            return true;
+        return m_frame_packet.scene_recorded && !m_pass_state.skip_rt_trace;
     }
 
     void Renderer::NotifyFirstFrameCompleted()
@@ -3633,6 +3705,7 @@ namespace spartan
             Renderer::view().frame.terrain_height_enabled > 0.5f &&
             grass_far.prop_mask &&
             grass_far.prop_mask->GetResourceState() == ResourceState::PreparedForGpu;
+        Renderer::view().frame.grass_dryness   = clamp(cvar_grass_dryness.GetValue(), 0.0f, 1.0f);
         Renderer::view().frame.grass_far_tint  = grass_far_ready ? grass_far.tint : Vector4::Zero;
         Renderer::view().frame.grass_far_fade  = grass_far.fade;
         Renderer::view().frame.grass_far_gate  = grass_far.gate;
@@ -5281,6 +5354,26 @@ namespace spartan
                     properties[count].subsurface_radius.x = radius * std::max(material->GetProperty(MaterialProperty::SubsurfaceColorR), 0.0f);
                     properties[count].subsurface_radius.y = radius * std::max(material->GetProperty(MaterialProperty::SubsurfaceColorG), 0.0f);
                     properties[count].subsurface_radius.z = radius * std::max(material->GetProperty(MaterialProperty::SubsurfaceColorB), 0.0f);
+
+                    // Older plant materials only specify scattering strength. Give their single-sided
+                    // geometry an optical thickness and RGB diffusion distances in metres at upload.
+                    // Keep authored profiles and thicknesses independent, without rewriting assets.
+                    const bool blade = material->GetProperty(MaterialProperty::IsGrassBlade) != 0.0f;
+                    const bool flower = material->GetProperty(MaterialProperty::IsFlower) != 0.0f;
+                    if (properties[count].subsurface_scattering > 0.0f &&
+                        (blade || flower || material->GetProperty(MaterialProperty::IsFoliage) != 0.0f))
+                    {
+                        if (radius == 0.0f)
+                        {
+                            properties[count].subsurface_radius = blade  ? Vector3(0.00014f, 0.00024f, 0.00009f)
+                                                                : flower ? Vector3(0.00018f, 0.00018f, 0.00018f)
+                                                                         : Vector3(0.00022f, 0.00040f, 0.00013f);
+                        }
+                        if (properties[count].thickness <= 0.0f)
+                        {
+                            properties[count].thickness = blade ? 0.00018f : (flower ? 0.00011f : 0.00032f);
+                        }
+                    }
                 }
                 properties[count].terrain_blend         = material->GetProperty(MaterialProperty::TerrainBlend);
                 properties[count].terrain_blend_sharpness =
@@ -5325,6 +5418,7 @@ namespace spartan
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsHair)                    ? (1U << 26) : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsGuardrail)               ? (1U << 27) : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsRiver)                   ? (1U << 28) : 0;
+                properties[count].flags |= material->GetProperty(MaterialProperty::IsRoadShoulder)            ? (1U << 29) : 0;
                 // keep in sync with Surface struct in common_structs.hlsl
             }
         };
@@ -6796,6 +6890,7 @@ namespace spartan
     static vector<uint32_t> tlas_output_offsets;
     static vector<uint32_t> tlas_output_counts;
     static bool tlas_layout_valid = false;
+    static bool tlas_reference_mode = false;
 
 
     // scatter beyond its shadow distance casts nothing in either path, the margin lets the
@@ -6935,7 +7030,29 @@ namespace spartan
     {
         SP_PROFILE_CPU();
 
-        bool ray_tracing_enabled = IsPathTracingActive() || cvar_ray_traced_reflections.GetValueAs<bool>() || cvar_ray_traced_shadows.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>() || cvar_restir_pt.GetValueAs<bool>();
+        static vector<InstancedTlasGroupWork> group_work;
+        const bool reference = IsPathTracingActive();
+        if (!secondary_render_root_active && reference != tlas_reference_mode)
+        {
+            // A group may have been truncated at the previous mode's limit even
+            // when its culling radius has not changed. Recollect and rebind all slots.
+            tlas_reference_mode = reference;
+            tlas_layout_valid = false;
+            ray_tracing_membership_dirty = true;
+            instanced_tlas_caches.clear();
+            RHI_Buffer* info = GetBuffer(Renderer_Buffer::GeometryInfo);
+            if (!reference && info && info->GetElementCount() > geometry_info_capacity)
+            {
+                // The TLAS retains its high-water staging and scratch allocations.
+                // Retire those too when leaving a large reference scene.
+                m_tlas.reset();
+                ResizeGeometryInfoBuffer(geometry_info_capacity);
+                vector<InstancedTlasGroupWork>().swap(group_work);
+                vector<RHI_AccelerationStructureInstance>().swap(tlas_instances);
+                vector<Sb_GeometryInfo>().swap(tlas_geometry_infos);
+            }
+        }
+        bool ray_tracing_enabled = reference || cvar_ray_traced_reflections.GetValueAs<bool>() || cvar_ray_traced_shadows.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>() || cvar_restir_pt.GetValueAs<bool>();
         if (!ray_tracing_enabled)
         {
             s_blas_status = {};
@@ -6983,9 +7100,11 @@ namespace spartan
             RHI_CommandList::BeginMarker("blas_build");
 
             const bool large_backlog                = (m_tlas == nullptr);
-            const uint32_t blas_builds_per_frame    = large_backlog ? 1024u : 4u;
-            const uint64_t blas_triangles_per_frame = large_backlog ? 4000000ull : 30000ull;
-            const double blas_cpu_budget_ms         = large_backlog ? 24.0 : 0.4;
+            // Bound both scratch memory and time spent queuing work before the editor can
+            // process input again. Compaction can retire a full batch on the next pass.
+            const uint32_t blas_builds_per_frame    = large_backlog ? 384u : 4u;
+            const uint64_t blas_triangles_per_frame = large_backlog ? 1000000ull : 30000ull;
+            const double blas_cpu_budget_ms         = large_backlog ? 6.0 : 0.4;
             const auto blas_start                 = chrono::steady_clock::now();
             uint64_t blas_triangles               = 0;
 
@@ -6994,7 +7113,6 @@ namespace spartan
             static uint32_t burst_built_total                       = 0;
             static uint32_t burst_frames                            = 0;
 
-            const bool reference = IsPathTracingActive();
             uint32_t attempts       = 0;
             uint32_t blas_built     = 0;
             uint32_t blas_remaining = 0;
@@ -7155,7 +7273,7 @@ namespace spartan
         // Wait for the initial resident set, but keep an existing scene current while
         // newly spawned geometry is budgeted in. Never retain invalidated BLAS references.
         Terrain* preparing_terrain = Terrain::FindActive();
-        const uint32_t compact_budget = (!m_tlas || frame_blas_built >= 256u || frame_blas_remaining >= 256u) ? 1024u : 256u;
+        const uint32_t compact_budget = (!m_tlas || frame_blas_built >= 256u || frame_blas_remaining >= 256u) ? 512u : 256u;
         // no tlas references the initial burst yet, compacting as builds retire keeps the whole scene from sitting uncompacted at once
         if (!m_tlas && !blas_burst_done)
         {
@@ -7177,7 +7295,10 @@ namespace spartan
         publish_blas_status();
 
         RHI_Buffer* geometry_info_buffer = GetBuffer(Renderer_Buffer::GeometryInfo);
-        const size_t geometry_capacity   = geometry_info_buffer ? (geometry_info_buffer->GetObjectSize() / sizeof(Sb_GeometryInfo)) : 0;
+        // Collect against the reference limit before sizing the GPU table. Using
+        // the old allocation here could drop whole canopies before they are counted.
+        // The reference ceiling is 38 MiB on D3D12 and 40 MiB on Vulkan.
+        const size_t geometry_capacity = geometry_info_buffer ? (reference ? 4u * geometry_info_capacity : geometry_info_capacity) : 0;
 
         // static scenes keep a valid tlas, only rebuild when transforms, materials, or blas move
         bool tlas_scene_changed      = false;
@@ -7209,7 +7330,6 @@ namespace spartan
                 structural_tlas_rebuild |= instanced_count_changed;
                 tlas_scene_changed      |= instanced_count_changed;
                 instanced_tlas_caches.resize(ray_tracing_instanced_renders.size());
-                static vector<InstancedTlasGroupWork> group_work;
                 static vector<pair<float, const Render::InstanceBoundsGroup*>> candidate_groups;
                 uint32_t group_work_count = 0;
                 uint32_t distance_refresh_budget = 3;
@@ -7219,7 +7339,7 @@ namespace spartan
                 static vector<Refresh> refresh;
                 const uint32_t count = static_cast<uint32_t>(ray_tracing_instanced_renders.size());
                 refresh.resize(count);
-                const bool full_transport = IsPathTracingActive() || IsRestirActive();
+                const bool full_transport = reference || IsRestirActive();
                 auto check = [&](uint32_t first, uint32_t last)
                 {
                     for (uint32_t i = first; i < last; ++i)
@@ -7683,7 +7803,7 @@ namespace spartan
             // primary hit history and reconnection vertices both cache tlas slots, one identity per slot lets
             // the temporal pass follow an instance to its new slot when streaming or culling compacts the list
             // moving transforms preserve identity, geometry replacement does not
-            const bool track_restir_slots = cvar_restir_pt.GetValueAs<bool>();
+            const bool track_restir_slots = !reference && cvar_restir_pt.GetValueAs<bool>();
             static vector<uint64_t> slot_keys;
             slot_keys.clear();
             auto slot_key = [](uint64_t owner, uint64_t blas_address, uint64_t geometry)
@@ -7748,6 +7868,14 @@ namespace spartan
                     }
                 }
                 output_count += take;
+            }
+            if (reference && geometry_info_buffer && output_count > geometry_info_buffer->GetElementCount())
+            {
+                uint32_t capacity = geometry_info_capacity;
+                while (capacity < output_count)
+                    capacity *= 2;
+                geometry_info_buffer = ResizeGeometryInfoBuffer(capacity);
+                SP_LOG_INFO("Path tracing: expanded geometry info for %u instances to %u slots", output_count, capacity);
             }
             instances.resize(output_count);
             geometry_infos.resize(output_count);
@@ -9241,6 +9369,22 @@ namespace spartan
     void Renderer::Pass_PathTracing(bool sky_changed)
     {
         auto& history = m_pass_state.path_tracing;
+        string requested_sky;
+        {
+            lock_guard lock(reference_sky_mutex);
+            requested_sky = reference_sky_path;
+        }
+        if (history.environment_path != requested_sky)
+        {
+            history.environment_path = requested_sky;
+            history.environment = requested_sky.empty() ? nullptr : load_reference_sky(requested_sky, history.environment_lux);
+            if (!requested_sky.empty() && !history.environment)
+                SP_LOG_WARNING("Cannot load reference sky '%s', using the world sky", requested_sky.c_str());
+            sky_changed = true;
+        }
+        const float sky_scale = history.environment ? clamp(cvar_reference_lux.GetValue(), 0.01f, 200000.0f) / history.environment_lux : 0.0f;
+        sky_changed |= history.environment_scale != sky_scale;
+        history.environment_scale = sky_scale;
         RHI_Texture* output = GetRenderTarget(Renderer_RenderTarget::frame_output);
         const bool has_scene = m_tlas && m_tlas->GetRhiResource();
         RHI_Shader* shader = GetShader(has_scene ? Renderer_Shader::path_tracing_c : Renderer_Shader::path_tracing_sky_c);
@@ -9395,7 +9539,9 @@ namespace spartan
                     GetBuffer(Renderer_Buffer::GeometryInfo)->ResetOffset();
                     pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
                 }
-                pass.Bind(Renderer_BindingsSrv::tex3, Renderer_RenderTarget::skysphere);
+                pass.Bind(Renderer_BindingsSrv::tex3, history.environment ? history.environment.get() : GetLightingEnvironment());
+                pass.Bind(Renderer_BindingsSrv::tex6, Renderer_RenderTarget::cloud_shadow);
+                pass.Set(pass_path_tracing::environment_scale, sky_scale);
                 pass.Bind(Renderer_BindingsUav::tex,  target);
                 pass.Set(pass_path_tracing::samples, history.samples);
                 pass.Set(pass_path_tracing::bounces, bounces);
@@ -9642,17 +9788,22 @@ namespace spartan
                 RHI_Device::Submit(RHI_Frame_List::ComputeB, nullptr, false);
             RHI_Device::Bind(RHI_Frame_List::Graphics);
             // Hold the converged panorama fixed while integrating this lighting solution.
-            const bool refresh_sky = m_pass_state.sky.warmup_this_frame || !m_pass_state.path_tracing.accumulation;
+            const bool refresh_sky = m_pass_state.sky.warmup_this_frame || !m_pass_state.path_tracing.accumulation ||
+                m_pass_state.cloud_environment.environment_baking;
             if (refresh_sky)
                 Pass_Skysphere();
             Pass_PathTracing(refresh_sky);
             Pass_Text(rt_output, true);
+            if (!secondary_render_root_active)
+                m_frame_packet.scene_recorded = true;
             return;
         }
         if (!secondary_render_root_active)
         {
             m_pass_state.path_tracing.denoiser = {};
             m_pass_state.path_tracing.accumulation.reset();
+            m_pass_state.path_tracing.environment.reset();
+            m_pass_state.path_tracing.environment_path.clear();
             ResetPathTracing();
         }
 
@@ -10129,6 +10280,7 @@ namespace spartan
         if (!secondary_render_root_active)
         {
             Pass_ReSTIR_SwapGBufferHistory();
+            m_frame_packet.scene_recorded = true;
         }
     }
 }

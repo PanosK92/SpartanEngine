@@ -21,7 +21,7 @@ namespace spartan
                   bool (*prepare)(const std::vector<Entity*>&, const ProgressTask&), void (*commit_removals)());
         float ElapsedMs() const { return timer.GetElapsedTimeMs(); }
     private:
-        enum class Stage { Idle, Preparing, Components, Ready };
+        enum class Stage { Idle, Preparing, Text, Bounds, Collision, Components, Ready };
         Stage stage = Stage::Idle;
         size_t cursor = 0;
         Stopwatch timer;

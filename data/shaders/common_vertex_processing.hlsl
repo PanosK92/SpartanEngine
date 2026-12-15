@@ -335,6 +335,18 @@ float foliage_value_noise(float2 p)
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
+// Sample the same 15 m patches at the blade root and on the distant terrain.
+float grass_meadow_field(float2 world_xz)
+{
+    return foliage_value_noise(world_xz * 0.065f + float2(7.1f, 19.3f));
+}
+
+float grass_dry_patch(float meadow)
+{
+    // Drier pockets turn first. Leave some variation between neighbouring stalks.
+    return 0.96f * smoothstep(0.48f, 0.92f, buffer_frame.grass_dryness + (meadow - 0.5f) * 0.94f);
+}
+
 // shaped gust pressure at a world position, 0..1, the same value drives bending and the wind sheen
 // two front trains travel with the pressure patches, the flow channel bends the front lines so they
 // curve and break up, and calm stretches between patches keep the fronts readable
@@ -1614,14 +1626,15 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
         float2 root_xz = transform[3].xz;
         float  blade_scale = max(length(transform[1].xyz), 0.1f);
         // Smooth multi-scale meadow colour & height structure: dense short base tufts + mid blades + sparse tall Mediterranean dry oat stalks
-        float meadow_macro = foliage_value_noise(root_xz * 0.065f + float2(7.1f, 19.3f));
+        float meadow_macro = grass_meadow_field(root_xz);
         float meadow_tuft  = foliage_value_noise(root_xz * 0.34f + float2(43.7f, 11.9f));
         float blade_var    = hash(root_xz + float2(31.7f, 83.1f));
         float stalk_roll   = hash(root_xz * 2.7f + float2(61.3f, 23.9f));
         float is_tall_oat  = smoothstep(0.86f, 0.96f, stalk_roll);
         float tuft_height  = lerp(0.76f, 1.18f, meadow_tuft) * lerp(1.0f, 1.42f, is_tall_oat);
         float height_bias  = lerp(0.14f, -0.08f, saturate((blade_scale - 0.35f) / 1.0f)) + is_tall_oat * 0.28f;
-        vertex.uv_misc.w   = saturate(meadow_macro * 0.36f + meadow_tuft * 0.34f + blade_var * 0.30f + height_bias);
+        float variation    = saturate(meadow_macro * 0.36f + meadow_tuft * 0.34f + blade_var * 0.30f + height_bias);
+        vertex.uv_misc.w   = lerp(variation, 1.0f, grass_dry_patch(meadow_macro));
 
         // Botanical blade aspect: slender photographic meadow blades, with extra-fine tall emergent dry stalks.
         // Smoothly widen blades with distance as rings thin AND gently broaden when viewed steeply from above.
@@ -1631,12 +1644,16 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
         float  cam_dist      = length(to_cam_v.xz);
         float3 root_up       = transform[1].xyz / blade_scale;
         float  steep_v       = smoothstep(0.42f, 0.92f, dot(root_up, to_cam_v / max(cam_dist_3d_v, 1e-4f)));
-        float  topdown_widen = lerp(1.0f, 1.85f, steep_v * (1.0f - smoothstep(3.0f, 16.0f, cam_dist_3d_v)));
+        float  topdown_widen = lerp(1.0f, 1.24f, steep_v * (1.0f - smoothstep(3.0f, 16.0f, cam_dist_3d_v)));
         float  dist_widen    = lerp(1.0f, 2.75f, smoothstep(14.0f, 145.0f, cam_dist));
         float  dist_height   = lerp(1.0f, 1.26f, smoothstep(14.0f, 115.0f, cam_dist));
         float  width_comp    = clamp(pow(blade_scale, -0.35f), 0.65f, 1.22f);
         float  width_var     = lerp(0.76f, 1.12f, hash(root_xz * 1.9f + float2(13.7f, 47.3f)));
-        local_scale.x        = width_comp * width_var * lerp(0.95f, 0.65f, is_tall_oat) * dist_widen * topdown_widen;
+        // The ribbon narrows into the sheath where it enters the soil. Use
+        // the mesh's root-to-tip parameter for the same profile at each LOD.
+        float  sheath        = lerp(0.24f, 1.0f, smoothstep(0.0f, 0.24f, input_uv.y));
+        float  near_width    = lerp(0.70f, 1.0f, smoothstep(3.0f, 14.0f, cam_dist));
+        local_scale.x        = sheath * near_width * width_comp * width_var * lerp(0.95f, 0.65f, is_tall_oat) * dist_widen * topdown_widen;
         local_scale.y        = tuft_height * dist_height;
     }
     else if (surface.is_flower())

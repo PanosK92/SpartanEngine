@@ -14,9 +14,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "TreeSpecies.h"
 //=======================
 
-// paints the bark and the twig atlas of a species on the cpu, so every preset ships without a single
-// downloaded texture. bark is a seamless tile wrapped around the stems, the atlas holds four twig variants,
-// a twig of leaves (or needles, scales, a palm frond) whose base sits at the bottom centre of its tile
+// Bakes matched bark and foliage maps. Summer shoots use the species' leaf or
+// needle atlas. The fallback painter builds four whole sprays in a 2x2 sheet.
 namespace spartan::trees
 {
     struct texture_set
@@ -39,13 +38,15 @@ namespace spartan::trees
         std::string bark_normal;
         std::string bark_roughness;
         std::string bark_occlusion;
+        std::string bark_height;
         std::string leaf_albedo;
         std::string leaf_normal;
         std::string leaf_roughness;
         std::string leaf_occlusion;
+        std::string leaf_height;
     };
 
-    void generate_textures(const species& s, season time, texture_set& output);
+    bool generate_textures(const species& s, season time, texture_set& output);
 
     // Reuse all eight maps. Only the editor's preview cache may discard superseded sets.
     bool ensure_textures(const species& s, season time, const std::string& directory, texture_paths& paths, bool replace_preview = false);

@@ -738,14 +738,14 @@ namespace spartan
             return nullptr;
         }
 
-        bool platform_occupant_alive(TerrainPlatform& pad, Entity* known_occupant = nullptr)
+        Entity* platform_occupant(TerrainPlatform& pad)
         {
             if (pad.entity_id != 0)
             {
-                Entity* entity = known_occupant ? known_occupant : World::GetEntityById(pad.entity_id);
+                Entity* entity = World::GetEntityById(pad.entity_id);
                 if (entity)
                 {
-                    return entity->GetActive();
+                    return entity->GetActive() ? entity : nullptr;
                 }
             }
 
@@ -756,10 +756,9 @@ namespace spartan
             {
                 pad.entity_id = occupant->GetObjectId();
                 pad.anchored  = false;
-                return true;
             }
 
-            return false;
+            return occupant;
         }
 
         bool aabb_xz_near(const BoundingBox& a, const BoundingBox& b, float gap)
@@ -2180,6 +2179,8 @@ namespace spartan
             return;
         }
 
+        unique_lock lock(m_platform_mutex);
+        m_platform_index_dirty = true;
         for (TerrainPlatform& existing : m_platforms)
         {
             if ((platform.entity_id != 0 && existing.entity_id == platform.entity_id) ||
@@ -2195,6 +2196,8 @@ namespace spartan
 
     void Terrain::PruneOrphanPlatforms()
     {
+        unique_lock lock(m_platform_mutex);
+        const size_t count_before = m_platforms.size();
         m_platforms.erase(
             remove_if(
                 m_platforms.begin(),
@@ -2220,6 +2223,7 @@ namespace spartan
             ),
             m_platforms.end()
         );
+        m_platform_index_dirty |= count_before != m_platforms.size();
     }
 
     void Terrain::ApplyPlatformsToProps()
@@ -2329,6 +2333,8 @@ namespace spartan
             return;
         }
 
+        unique_lock lock(m_platform_mutex);
+        const size_t count_before = m_platforms.size();
         m_platforms.erase(
             remove_if(
                 m_platforms.begin(),
@@ -2340,6 +2346,7 @@ namespace spartan
             ),
             m_platforms.end()
         );
+        m_platform_index_dirty |= count_before != m_platforms.size();
     }
 
     void Terrain::SnapshotSeed()
@@ -2698,6 +2705,46 @@ namespace spartan
         }
     }
 
+    const TerrainScatterLayer* Terrain::SurfacePropLayer(Entity* entity) const
+    {
+        while (entity && !entity->HasTag("terrain_prop"))
+            entity = entity->GetParent();
+        if (entity)
+        {
+            for (const auto& layer : m_scatter_layers)
+                if ((layer.flags & TerrainScatterFlags_FollowSurface) && !layer.mountain_rocks && layer.name == entity->GetObjectName())
+                    return &layer;
+        }
+        return nullptr;
+    }
+
+    // Scatter is cached against the coarse terrain. Road detail streams in and out
+    // later, so keep the original XZ anchors and refit the base at its final scale.
+    void Terrain::SeatSurfaceProp(Instance& local, const Vector3& tile_offset, const TerrainScatterLayer& layer) const
+    {
+        const float x = tile_offset.x + local.position_x;
+        const float z = tile_offset.z + local.position_z;
+        const float h = SampleSurfaceLocal(x, z);
+        const float r = clamp(0.25f * max(local.scale_x, local.scale_z), 0.08f, 0.75f);
+        const float left  = SampleSurfaceLocal(x - r, z);
+        const float right = SampleSurfaceLocal(x + r, z);
+        const float back  = SampleSurfaceLocal(x, z - r);
+        const float front = SampleSurfaceLocal(x, z + r);
+        const Vector3 up = Vector3(left - right, 2.0f * r, back - front).Normalized();
+        // A convex crest needs extra burial where the base hangs past its peak.
+        const float drop = clamp(h - 0.5f * min(left + right, back + front), 0.0f, r * 0.40f);
+        local.position_y = h - tile_offset.y - drop + (layer.surface_offset - layer.sink * local.scale_y) / max(up.y, 0.4f);
+        if (layer.align_to_normal > 0 && !(layer.flags & TerrainScatterFlags_Tumble))
+        {
+            const Quaternion original = local.GetRotation();
+            const Vector3 old_up = original * Vector3::Up;
+            const Quaternion tilt = Quaternion::Lerp(Quaternion::Identity, Quaternion::FromRotation(Vector3::Up, up), saturate(layer.align_to_normal));
+            const Quaternion rotation = tilt * Quaternion::FromRotation(old_up, Vector3::Up) * original;
+            local.SetMatrix(Matrix(Vector3(local.position_x, local.position_y, local.position_z), rotation,
+                Vector3(local.scale_x, local.scale_y, local.scale_z)));
+        }
+    }
+
     void Terrain::SnapPropsToSurface(
         float center_x,
         float center_z,
@@ -2705,7 +2752,8 @@ namespace spartan
         float deform_hz,
         float object_hx,
         float object_hz,
-        float yaw
+        float yaw,
+        bool detail_only
     )
     {
         if (!m_entity_ptr)
@@ -2728,6 +2776,9 @@ namespace spartan
 
         for (Entity* entity : props)
         {
+            const TerrainScatterLayer* surface = SurfacePropLayer(entity);
+            if (detail_only && !surface)
+                continue;
             Render* render = entity->GetComponent<Render>();
             if (!render)
             {
@@ -2736,6 +2787,30 @@ namespace spartan
 
             if (render->HasInstancing())
             {
+                if (surface)
+                {
+                    const Matrix& world = entity->GetMatrix();
+                    const Vector3 offset = (world * m_entity_ptr->GetMatrix().Inverted()).GetTranslation();
+                    const auto& instances = render->GetSceneData().instances;
+                    vector<Instance> adjusted;
+                    for (size_t i = 0; i < instances.size(); ++i)
+                    {
+                        Instance local = instances[i];
+                        const Vector3 p = world * Vector3(local.position_x, local.position_y, local.position_z);
+                        if (p.x < min_x || p.x > max_x || p.z < min_z || p.z > max_z)
+                            continue;
+                        if (!detail_only && (!in_obb(p.x, p.z, deform_hx, deform_hz) || in_obb(p.x, p.z, object_hx, object_hz)))
+                            continue;
+                        SeatSurfaceProp(local, offset, *surface);
+                        if (fabsf(local.position_y - instances[i].position_y) < 0.001f &&
+                            local.rotation_xy == instances[i].rotation_xy && local.rotation_zw == instances[i].rotation_zw)
+                            continue;
+                        if (adjusted.empty()) adjusted = instances;
+                        adjusted[i] = local;
+                    }
+                    if (!adjusted.empty()) render->SetInstances(adjusted);
+                    continue;
+                }
                 vector<Matrix> next;
                 const uint32_t count = render->GetInstanceCount();
                 next.reserve(count);
@@ -2894,36 +2969,10 @@ namespace spartan
         if (m_live_pad_props_dirty) RestampPropsForPad(m_live_pad_props_previous, true);
         m_live_pad_props_dirty = false;
         RestorePlatform(m_live_pad);
-        m_live_pad_active   = false;
+        SetLivePlatform(nullptr);
         m_live_pad_dirty    = false;
         m_live_track_entity = 0;
         m_live_pad          = {};
-    }
-
-    void Terrain::PruneVanishedPlatforms()
-    {
-        if (ProgressTracker::IsLoading(ProgressType::World))
-        {
-            return;
-        }
-
-        if (m_platforms.empty()) return;
-
-        // World resolves IDs through its index; there is no need to scan every entity each frame.
-        vector<TerrainPlatform> gone;
-        gone.reserve(m_platforms.size());
-        for (TerrainPlatform& pad : m_platforms)
-        {
-            if (!platform_occupant_alive(pad))
-            {
-                gone.push_back(pad);
-            }
-        }
-
-        for (const TerrainPlatform& pad : gone)
-        {
-            RestorePlatform(pad);
-        }
     }
 
     void Terrain::FollowPlatformOwners()
@@ -2935,16 +2984,19 @@ namespace spartan
 
         // any move counts, the editor drag, a parent, undo, scripts, mcp or a rewritten world file
         const double now = Timer::GetTimeMs();
+        // Resolve the owner once per pad for both removal and motion. Apply
+        // removals after traversal since restoring a pad mutates m_platforms.
+        vector<TerrainPlatform> gone;
         vector<pair<TerrainPlatform, TerrainPlatform>> moves;
         for (TerrainPlatform& pad : m_platforms)
         {
-            if (pad.entity_id == 0 || (m_live_pad_active && pad.entity_id == m_live_pad.entity_id))
+            Entity* owner = platform_occupant(pad);
+            if (!owner)
             {
+                gone.push_back(pad);
                 continue;
             }
-
-            Entity* owner = World::GetEntityById(pad.entity_id);
-            if (!owner || !owner->GetActive())
+            if (m_positions_seed.size() != m_positions.size() || (m_live_pad_active && pad.entity_id == m_live_pad.entity_id))
             {
                 continue;
             }
@@ -3012,6 +3064,9 @@ namespace spartan
 
             moves.emplace_back(pad, moved);
         }
+
+        for (const TerrainPlatform& pad : gone)
+            RestorePlatform(pad);
 
         if (moves.empty())
         {
@@ -3325,7 +3380,7 @@ namespace spartan
         }
 
         DestroyPadOverlays();
-        PruneVanishedPlatforms();
+        FollowPlatformOwners();
 
         if (m_positions_seed.size() != m_positions.size())
         {
@@ -3342,7 +3397,6 @@ namespace spartan
             return;
         }
 
-        FollowPlatformOwners();
         ConformRequestedEntities();
 
         vector<Entity*> selected;
@@ -3365,7 +3419,7 @@ namespace spartan
         {
             if (m_live_pad_active)
             {
-                if (platform_occupant_alive(m_live_pad))
+                if (platform_occupant(m_live_pad))
                 {
                     CommitLivePad(true);
                 }
@@ -3374,11 +3428,10 @@ namespace spartan
                     RestoreLivePad();
                 }
 
-                m_live_pad_active   = false;
+                SetLivePlatform(nullptr);
                 m_live_track_entity = 0;
             }
 
-            PruneVanishedPlatforms();
             return;
         }
 
@@ -3445,8 +3498,7 @@ namespace spartan
                 false
             );
             RememberPlatform(wanted);
-            m_live_pad            = wanted;
-            m_live_pad_active     = true;
+            SetLivePlatform(&wanted);
             m_live_pad_dirty      = true;
             m_live_pad_changed_ms = Timer::GetTimeMs();
             SyncLivePadVisuals(&previous, &wanted);
@@ -3458,7 +3510,7 @@ namespace spartan
         {
             CommitLivePad(true);
             DestroyPadOverlays();
-            m_live_pad_active = false;
+            SetLivePlatform(nullptr);
         }
 
         if (m_live_pad_active && !want_pad)
@@ -3468,7 +3520,7 @@ namespace spartan
             {
                 CommitLivePad(true);
                 DestroyPadOverlays();
-                m_live_pad_active   = false;
+                SetLivePlatform(nullptr);
                 m_live_track_entity = 0;
                 remember_track();
                 return;
@@ -3486,7 +3538,7 @@ namespace spartan
                 true
             );
             ForgetPlatform(previous.entity_id);
-            m_live_pad_active = false;
+            SetLivePlatform(nullptr);
             SyncLivePadVisuals(&previous, nullptr);
             FlushHeightEdits(true);
             DestroyPadOverlays();
@@ -3509,8 +3561,7 @@ namespace spartan
                 }
             }
 
-            m_live_pad            = wanted;
-            m_live_pad_active     = true;
+            SetLivePlatform(&wanted);
             m_live_pad_changed_ms = Timer::GetTimeMs();
             m_live_pad_dirty      = !already_there;
             if (already_there)
@@ -3545,6 +3596,7 @@ namespace spartan
         }
 
         // pads saved before the reach rule can hold the ground up to an object floating far above it
+        unique_lock lock(m_platform_mutex);
         const size_t count_before = m_platforms.size();
         m_platforms.erase(
             remove_if(
@@ -3569,8 +3621,10 @@ namespace spartan
         );
         if (m_platforms.size() != count_before)
         {
+            m_platform_index_dirty = true;
             SP_LOG_INFO("dropped %zu out of reach terrain pads", count_before - m_platforms.size());
         }
+        lock.unlock();
 
         for (TerrainPlatform& pad : m_platforms)
         {

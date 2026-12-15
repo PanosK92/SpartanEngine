@@ -36,6 +36,13 @@ namespace spartan
 {
     namespace
     {
+        TConsoleVar<float> grade_exposure  ("r.grade.exposure",   0.0f, "Exposure trim in stops after camera metering");
+        TConsoleVar<float> grade_warmth    ("r.grade.warmth",     0.0f, "White balance from cool to warm");
+        TConsoleVar<float> grade_tint      ("r.grade.tint",       0.0f, "White balance from green to magenta");
+        TConsoleVar<float> grade_contrast  ("r.grade.contrast",   0.0f, "Midtone contrast around 18 percent grey");
+        TConsoleVar<float> grade_highlights("r.grade.highlights", 0.0f, "Highlight brightness above middle grey. Negative values also soften the GT7 shoulder");
+        TConsoleVar<float> grade_saturation("r.grade.saturation", 1.0f, "Colour saturation, 0 for greyscale");
+
         struct cinematic_overlay
         {
             float fade     = 0.0f;
@@ -347,7 +354,7 @@ namespace spartan
                 }
             }
             Pass_Downscale(tex_exposure, Renderer_DownsampleFilter::Average, tex_exposure_mip_0);
-            Pass_AutoExposure(tex_exposure);
+            Pass_AutoExposure(tex_exposure, GetRenderTarget(Renderer_RenderTarget::gbuffer_depth), eye_layer);
             Renderer::view().exposure.history_reset = false;
         }
         Renderer::view().exposure.camera          = m_frame_packet.camera_identity;
@@ -559,6 +566,19 @@ namespace spartan
         pass.Set(pass_output::tonemapping, cvar_tonemapping.GetValueAs<uint32_t>());
         pass.Set(pass_output::force_sdr, force_sdr);
         pass.Set(pass_output::output_linear, output_linear);
+
+        // Balance in linear RGB. Normalize the gains so adjusting white balance
+        // keeps the luminance of grey fixed, independently of the camera meter.
+        const float warmth = clamp(grade_warmth.GetValue(), -1.0f, 1.0f);
+        const float tint   = clamp(grade_tint.GetValue(), -1.0f, 1.0f);
+        const Vector3 gains(exp2f(warmth), exp2f(-tint), exp2f(-warmth));
+        const float grey = 0.2126f * gains.x + 0.7152f * gains.y + 0.0722f * gains.z;
+        pass.Set(pass_output::white_balance, gains * (exp2f(clamp(grade_exposure.GetValue(), -4.0f, 4.0f)) / grey));
+        pass.Set(pass_output::grade, Vector3(
+            clamp(grade_contrast.GetValue(), -0.5f, 0.5f),
+            clamp(grade_highlights.GetValue(), -0.75f, 0.75f),
+            clamp(grade_saturation.GetValue(), 0.0f, 2.0f)
+        ));
         pass.Bind("tex_effective_exposure", Renderer_RenderTarget::auto_exposure);
         pass.Bind(Renderer_BindingsUav::tex, tex_out);
         pass.Bind(Renderer_BindingsSrv::tex, tex_in);
@@ -806,15 +826,18 @@ namespace spartan
         }
     }
 
-    void Renderer::Pass_AutoExposure(RHI_Texture* tex_in)
+    void Renderer::Pass_AutoExposure(RHI_Texture* tex_in, RHI_Texture* depth, uint32_t eye_layer)
     {
         const float adaptation_speed      = m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_adaptation : Renderer::GetViewCamera()->GetAutoExposureAdaptationSpeed();
         const float exposure_compensation = m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_compensation : Renderer::GetViewCamera()->GetAutoExposureCompensation();
         RenderPass pass("auto_exposure", Renderer_Shader::auto_exposure_c);
         pass.Set(pass_auto_exposure::adaptation_speed, adaptation_speed);
         pass.Set(pass_auto_exposure::exposure_compensation, exposure_compensation);
+        pass.Set(pass_auto_exposure::has_depth, depth != nullptr);
         pass.Bind(Renderer_BindingsSrv::tex,  tex_in);
         pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::auto_exposure_previous);
+        // Offline accumulation has no matching raster depth. Bind a valid, unused SRV in that case.
+        pass.Bind(Renderer_BindingsSrv::tex3, depth ? depth : tex_in, rhi_all_mips, 0, eye_layer);
         pass.Bind(Renderer_BindingsUav::tex,  Renderer_RenderTarget::auto_exposure);
         pass.Dispatch(1, 1, 1);
     }

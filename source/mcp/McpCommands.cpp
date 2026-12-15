@@ -1204,6 +1204,8 @@ namespace spartan
             json += ",\"frame_ms\":" + std::to_string(Profiler::GetFrameDurationMs());
             json += ",\"time_seconds\":" + std::to_string(Timer::GetTimeSec());
             json += ",\"frame_number\":" + std::to_string(Renderer::GetFrameNumber());
+            if (Renderer::IsPathTracingActive())
+                json += ",\"path_tracing_samples\":" + std::to_string(Renderer::GetPathTracingSampleCount());
             json += ",\"jobs_running\":" + json_bool(ThreadPool::AreTasksRunning());
             json += ",\"working_threads\":" + std::to_string(ThreadPool::GetWorkingThreadCount());
             uint32_t shaders_compiling = 0;

@@ -5874,7 +5874,7 @@ register_tool(
 register_tool(
   server,
   "tree_species_list",
-  "List the Tree Creator species presets grouped by region, with their defaults. Pass reload to re-read project/models/trees/species/**.json from disk.",
+  "List Tree Creator presets by region. For detailed summer trees look for summer_scanned_shoots and a bark_height_map. Pass reload to re-read project presets.",
   {
     region: z.string().optional().describe("filter by region name, e.g. Greece"),
     reload: z.boolean().optional(),
@@ -5967,9 +5967,9 @@ register_tool(
 register_tool(
   server,
   "tree_species_save",
-  "Write a species preset JSON (same schema as project/models/trees/species/<region>/<id>.json) and reload the species list, so an agent can author new regional presets.",
+  "Save a new tree recipe and reload the presets. Supply a complete species JSON or use base_species with an existing preset id, a new id and overrides. Inherited geometry settings, UV frames and scan maps are saved into the new recipe.",
   {
-    json: z.string().describe("the full species JSON document"),
+    json: z.string().describe("Species JSON, e.g. " + JSON.stringify({base_species: "olive", id: "low_olive", height: 3.6, trunk: {radius: 0.075}})),
   },
   "tree_species_save",
   { annotations: edit_tool, outputSchema: output_schemas.generic },

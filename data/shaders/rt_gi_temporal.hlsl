@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==================
 #include "common.hlsl"
+#include "rt_gi_common.hlsl"
 //=============================
 
 // tex                 = rt_gi_raw (current frame integrated indirect irradiance)
@@ -66,8 +67,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 pos           = get_position(depth, screen_uv);
     float  cam_dist      = length(pos - get_camera_position());
     uint2  normal_packed = tex_normal[thread_id.xy];
-    float3 geo_n         = gbuffer_unpack_geometric_normal(normal_packed);
-    float3 guide_n       = dot(geo_n, geo_n) > 0.25f ? geo_n : gbuffer_unpack_normal(normal_packed);
+    bool   leaf          = rt_gi_leaf(normal_packed);
+    float3 guide_n       = rt_gi_guide(normal_packed);
     float3 view_dir      = normalize(get_camera_position() - pos);
     if (dot(guide_n, view_dir) < 0.0f)
     {
@@ -83,7 +84,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 m2         = current_raw.rgb * current_raw.rgb;
     float  stat_count = 1.0f;
 
-    float plane_tol     = max(0.02f, cam_dist * 0.012f);
+    float plane_tol     = max(0.02f, cam_dist * (leaf ? 0.023f : 0.012f));
     float inv_plane_tol = rcp(plane_tol);
 
     static const int2 k_gather_8[8] =
@@ -101,14 +102,15 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             continue;
 
         uint2  npack = tex_normal[uint2(np)];
-        float3 ng    = gbuffer_unpack_geometric_normal(npack);
-        float3 nn    = dot(ng, ng) > 0.25f ? ng : gbuffer_unpack_normal(npack);
+        if (leaf != rt_gi_leaf(npack))
+            continue;
+        float3 nn = rt_gi_guide(npack);
         if (dot(nn, view_dir) < 0.0f)
         {
             nn = -nn;
         }
         float ndot = dot(guide_n, nn);
-        if (ndot <= 0.78f)
+        if (ndot <= (leaf ? 0.50f : 0.78f))
             continue;
 
         float2 nuv       = (float2(np) + 0.5f) / resolution;
@@ -117,7 +119,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  w_plane   = exp2(-plane_err * inv_plane_tol);
         float  n2        = ndot * ndot;
         float  n4        = n2 * n2;
-        float  w_normal  = n4 * n4 * n2;
+        float  w_normal  = leaf ? n2 : n4 * n4 * n2;
         float  w_spatial = (ti < 4u) ? 0.90f : 0.65f;
         float  w         = w_plane * w_normal * w_spatial;
 
@@ -143,7 +145,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float2 vel_buffer      = rt_gi_velocity_uv(thread_id.xy);
     float  vel_disagree_px = length((vel_buffer - vel_matrix) * float2(active_res));
     float  dyn_blend       = smoothstep(0.6f, 1.8f, vel_disagree_px);
-    float2 velocity        = lerp(vel_matrix, vel_buffer, dyn_blend);
+    // The velocity buffer includes wind deformation. Follow even subpixel
+    // motion on leaf cards without treating it as a lighting transition.
+    float object_prev_z = abs(tex_velocity[thread_id.xy].w);
+    bool valid_motion = object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U;
+    float2 velocity = leaf && valid_motion ? vel_buffer : lerp(vel_matrix, vel_buffer, dyn_blend);
     float2 prev_screen_uv  = screen_uv + velocity;
     float2 jitter_delta_uv = (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current) * float2(0.5f, -0.5f);
     float  vel_px          = length((velocity - jitter_delta_uv) * float2(active_res));
@@ -158,7 +164,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float2 clamped_prev_uv = saturate(prev_screen_uv);
 
     // stationary exact-pixel lock prevents sub-pixel TAA jitter bilinear swimming across frames
-    bool stationary_lock = history_valid && vel_px < 0.15f && dyn_blend < 0.05f;
+    bool stationary_lock = history_valid && !leaf && vel_px < 0.15f && dyn_blend < 0.05f &&
+        buffer_frame.resolution_scale == buffer_frame.resolution_scale_previous;
     if (stationary_lock)
     {
         float pd = tex3.Load(int3(thread_id.xy, 0)).r;
@@ -175,7 +182,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             {
                 prev_n = -prev_n;
             }
-            if (rel_err <= 0.08f && dot(guide_n, prev_n) >= 0.80f)
+            if (!rt_gi_leaf(prev_npack) && rel_err <= 0.08f && dot(guide_n, prev_n) >= 0.80f)
             {
                 hist_color = hs.rgb;
                 hist_age   = hs.a;
@@ -191,13 +198,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         int2   prev_base       = int2(floor(prev_fpx));
         float2 frac_px         = saturate(prev_fpx - float2(prev_base));
 
-        float object_prev_z = abs(tex_velocity[thread_id.xy].w);
-        float expected_z    = (dyn_blend > 0.5f && object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U)
+        float expected_z    = ((leaf || dyn_blend > 0.5f) && valid_motion)
             ? object_prev_z
             : linearize_depth(saturate(prev_cam.z));
 
         // generous grazing tolerance so flat floors at oblique angles never drop history during camera motion
-        float grazing_tol = 0.06f + (1.0f - n_dot_v) * 0.14f + saturate(vel_px / 48.0f) * 0.04f;
+        float grazing_tol = leaf ? 0.038f : 0.06f + (1.0f - n_dot_v) * 0.14f + saturate(vel_px / 48.0f) * 0.04f;
 
         [unroll]
         for (int by = 0; by <= 1; by++)
@@ -217,14 +223,15 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                     continue;
 
                 uint2  prev_npack = tex_normal_previous[uint2(tap_px)];
-                float3 prev_geo   = gbuffer_unpack_geometric_normal(prev_npack);
-                float3 prev_n     = dot(prev_geo, prev_geo) > 0.25f ? prev_geo : gbuffer_unpack_normal(prev_npack);
+                if (leaf != rt_gi_leaf(prev_npack))
+                    continue;
+                float3 prev_n = rt_gi_guide(prev_npack);
                 if (dot(prev_n, view_dir) < 0.0f)
                 {
                     prev_n = -prev_n;
                 }
                 float ndot_prev = dot(guide_n, prev_n);
-                if (ndot_prev < 0.65f)
+                if (ndot_prev < (leaf ? 0.5f : 0.65f))
                     continue;
 
                 float4 hs = tex2.Load(int3(tap_px, 0));
@@ -233,7 +240,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
                 float w_bi  = (bx == 0 ? (1.0f - frac_px.x) : frac_px.x) * (by == 0 ? (1.0f - frac_px.y) : frac_px.y);
                 float w_z   = 1.0f - smoothstep(grazing_tol * 0.35f, grazing_tol, rel_err);
-                float w_n   = smoothstep(0.65f, 0.92f, ndot_prev);
+                float w_n   = smoothstep(leaf ? 0.50f : 0.65f, 0.92f, ndot_prev);
                 float w_tap = w_bi * max(w_z * w_n, 1e-3f);
 
                 hist_color += hs.rgb * w_tap;
@@ -242,9 +249,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             }
         }
 
-        // stationary thin-geometry TAA jitter rescue: on 2-4 px spokes or silhouette edges, Halton jitter can shift
-        // a surface across adjacent integer pixels; rescue history from the immediate 3x3 previous neighborhood before resetting
-        if (hist_wsum <= 1e-4f && vel_px < 0.35f && dyn_blend < 0.10f)
+        // A jittered leaf can miss all four taps. Search around the predicted
+        // previous position, retaining the depth, class and orientation tests.
+        if (hist_wsum <= 1e-4f && (leaf || (vel_px < 0.35f && dyn_blend < 0.10f)))
         {
             [unroll]
             for (int sy = -1; sy <= 1; sy++)
@@ -254,7 +261,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 {
                     if (sx == 0 && sy == 0)
                         continue;
-                    int2  tap_px = clamp(int2(thread_id.xy) + int2(sx, sy), int2(0, 0), int2(prev_active_res) - 1);
+                    int2  tap_px = clamp(int2(round(prev_fpx)) + int2(sx, sy), int2(0, 0), int2(prev_active_res) - 1);
                     float pd     = tex3.Load(int3(tap_px, 0)).r;
                     if (pd <= 0.0f)
                         continue;
@@ -263,8 +270,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                     if (rel_err > grazing_tol)
                         continue;
                     uint2  prev_npack = tex_normal_previous[uint2(tap_px)];
-                    float3 prev_geo   = gbuffer_unpack_geometric_normal(prev_npack);
-                    float3 prev_n     = dot(prev_geo, prev_geo) > 0.25f ? prev_geo : gbuffer_unpack_normal(prev_npack);
+                    if (leaf != rt_gi_leaf(prev_npack))
+                        continue;
+                    float3 prev_n = rt_gi_guide(prev_npack);
                     if (dot(prev_n, view_dir) < 0.0f)
                     {
                         prev_n = -prev_n;
@@ -301,23 +309,41 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float cur_luma     = luminance(cur_smoothed);
         float rel_change   = abs(prev_luma - cur_luma) / max(max(prev_luma, cur_luma), paper_white * 0.08f);
         float motion_t     = saturate((vel_px - 2.0f) / 12.0f);
-        float is_static_px = (1.0f - motion_t) * (1.0f - dyn_blend);
+        // A camera pan also moves trunks and branches across the screen. A
+        // good camera reprojection is stronger evidence than pixel speed.
+        float support = saturate(hist_wsum);
+        float is_static_px = (1.0f - motion_t * (1.0f - 0.8f * support)) * (1.0f - dyn_blend);
         float react_lo     = lerp(0.14f, 0.55f, is_static_px);
         float react_hi     = lerp(0.40f, 1.05f, is_static_px);
         float shadow_react = smoothstep(react_lo, react_hi, rel_change) * saturate((stat_count - 3.0f) * 0.35f);
+        if (leaf)
+        {
+            // Thin surfaces frequently change probe support in a pan. Trust a
+            // large exposure change only when nearby current samples agree.
+            float agreement = 1.0f - smoothstep(0.18f, 0.65f, luminance(sigma) / max(cur_luma, paper_white * 0.05f));
+            shadow_react *= smoothstep(0.36f, 0.85f, rel_change) * agreement * saturate(current_raw.a);
+        }
 
         // prefilter fresh disocclusions, moving objects, fast-scrolling surfaces, and active shadow transitions
         float  prefilter_w  = max(saturate(1.0f - (prev_age - 1.0f) / 6.0f), max(max(dyn_blend * 0.80f, shadow_react * 0.85f), motion_t * 0.65f));
-        float3 cur_sample   = lerp(current_raw.rgb, cur_smoothed, prefilter_w);
+        float3 cur_sample   = leaf ? cur_smoothed : lerp(current_raw.rgb, cur_smoothed, prefilter_w);
         float3 tight_bound  = max(sigma * 1.6f, mean * 0.18f + paper_white * 0.025f);
         float3 loose_bound  = max(sigma * 2.5f, mean * 0.35f + paper_white * 0.045f);
         float3 dyn_bound    = lerp(loose_bound, tight_bound, shadow_react);
         float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
-        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, max(dyn_blend, shadow_react * (1.0f - 0.80f * is_static_px)));
+        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, leaf ? shadow_react : max(dyn_blend, shadow_react * (1.0f - 0.80f * is_static_px)));
 
-        float static_max_age = lerp(k_max_history_frames, 6.0f, motion_t);
-        float static_alpha   = lerp(0.018f, 0.28f, motion_t);
+        float static_max_age = lerp(k_max_history_frames, lerp(6.0f, 15.0f, support), motion_t);
+        float static_alpha   = lerp(0.018f, lerp(0.28f, 0.085f, support), motion_t);
         float responsive     = max(dyn_blend, shadow_react * lerp(1.0f, 0.15f, is_static_px));
+        if (leaf)
+        {
+            // Only reached for geometrically validated history. Keep wind and
+            // camera motion separate from disocclusions and real light changes.
+            static_max_age = lerp(44.0f, 18.0f, motion_t);
+            static_alpha   = lerp(0.024f, 0.075f, motion_t) * lerp(0.7f, 1.0f, saturate(current_raw.a));
+            responsive     = shadow_react;
+        }
         float max_age        = lerp(static_max_age, 2.5f, responsive);
         history_len          = min(prev_age + 1.0f, max_age);
         float alpha          = max(rcp(history_len), lerp(static_alpha, 0.65f, responsive));
@@ -343,8 +369,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             if (nd <= 0.0f)
                 continue;
             uint2  npack = tex_normal[uint2(np)];
-            float3 ng    = gbuffer_unpack_geometric_normal(npack);
-            float3 nn    = dot(ng, ng) > 0.25f ? ng : gbuffer_unpack_normal(npack);
+            if (leaf != rt_gi_leaf(npack))
+                continue;
+            float3 nn = rt_gi_guide(npack);
             if (dot(nn, view_dir) < 0.0f)
             {
                 nn = -nn;

@@ -47,11 +47,21 @@ static const float grass_patch_sigma = 0.25f;
 // narrow band here is what keeps meadow cores thick while the mask edges still fade out. grass is
 // thousands of individual blades, it only reads as a field at full density, so a wide ramp here
 // left whole meadows sitting on a mid mask value half thinned
-static const float grass_biome_gain = 0.06f;
-// width of the pocket fringe in the uniform patch space, per unit of edge. the threshold alone sets
-// the outline, this only decides how far either side of it the density ramps, and anything wide
-// turns most of a pocket into fringe so its core never reaches full thickness
-static const float grass_patch_fringe = 0.08f;
+static const float grass_biome_gain = 0.16f;
+
+// The green mask is the tree habitat baked alongside the grass mask. Filter it
+// with the same tap as the blades so litter gaps survive the switch to ground tint.
+float grass_understory(float2 xz, float tree_habitat)
+{
+    float shelter = smoothstep(0.54f, 0.96f, tree_habitat);
+    float gaps = grass_value_noise(xz * 0.24f, 2749u) + 0.32f * grass_value_noise(xz * 1.21f, 728u);
+    return 1.0f - shelter * lerp(0.90f, 0.14f, smoothstep(-0.48f, 0.56f, gaps));
+}
+
+// A wide, symmetric fringe keeps a meadow's target area while giving short
+// shoots room to trail into the clearings. Detail meshes use the tighter gate.
+static const float grass_patch_fringe = 0.35f;
+static const float detail_patch_fringe = 0.08f;
 // the slope gate fades density over this many radians below the slope ceiling instead of across the
 // whole band, a gentle hillside is still a meadow and has to be as thick as the flat ground
 static const float grass_slope_fade = 0.07f;
@@ -110,7 +120,7 @@ float grass_patch_field(float2 world_xz, float patch_size)
     );
 }
 
-float grass_patch_threshold(float u, float coverage, float edge, bool invert)
+float grass_patch_threshold(float u, float coverage, float edge, bool invert, bool blades = true)
 {
     // u is uniform, so thresholding at 1 - coverage passes exactly that fraction of the ground and
     // the feather either side costs nothing on average, it only turns the boundary into a fringe.
@@ -118,7 +128,8 @@ float grass_patch_threshold(float u, float coverage, float edge, bool invert)
     // as the slot it mirrors, so the two tile the ground with no gap and no overlap
     float share = invert ? (1.0f - coverage) : coverage;
     float t     = 1.0f - share;
-    float e     = max(edge * grass_patch_fringe, 1e-3f);
+    float span  = blades ? min(grass_patch_fringe, min(share, t)) : detail_patch_fringe;
+    float e     = max(edge * span, 1e-3f);
     float w     = smoothstep(t - e, t + e, u);
     if (invert)
     {
@@ -136,7 +147,8 @@ float grass_patch_weight(
     float  patch_size,
     float  coverage,
     float  edge,
-    bool   invert
+    bool   invert,
+    bool   blades
 )
 {
     // a slot that asked for no patches, or one asked to cover everything, spreads evenly
@@ -145,7 +157,7 @@ float grass_patch_weight(
         return 1.0f;
     }
 
-    return grass_patch_threshold(grass_patch_field(world_xz, patch_size), coverage, edge, invert);
+    return grass_patch_threshold(grass_patch_field(world_xz, patch_size), coverage, edge, invert, blades);
 }
 
 #endif

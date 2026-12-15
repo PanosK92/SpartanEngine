@@ -52,6 +52,7 @@ namespace editor_mcp
                 ",\"budget\":" + to_string(stats.budget) +
                 ",\"stems\":" + to_string(stats.stems) +
                 ",\"cards\":" + to_string(stats.cards) +
+                ",\"scanned_shoots\":" + boolean(stats.scanned_shoots) +
                 ",\"height\":" + number(stats.height) +
                 ",\"crown_width\":" + number(stats.crown_width) +
                 ",\"generate_ms\":" + number(stats.generate_ms) +
@@ -240,6 +241,8 @@ namespace editor_mcp
                         ",\"evergreen\":" + boolean(recipe.evergreen) +
                         ",\"height\":" + number(recipe.height) +
                         ",\"budget\":" + to_string(recipe.budget) +
+                        ",\"summer_scanned_shoots\":" + boolean(trees::uses_shoot_atlas(recipe, trees::season::summer)) +
+                        ",\"bark_height_map\":" + quote(recipe.bark_height_map) +
                         ",\"file\":" + quote(recipe.file_path) +
                         ",\"description\":" + quote(recipe.description) +
                         "}";

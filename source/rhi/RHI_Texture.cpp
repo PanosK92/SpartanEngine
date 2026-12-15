@@ -285,6 +285,15 @@ namespace spartan
 
             lock_guard<mutex> lock(compress_mutex);
 
+            // Start the asynchronous PSO while allocating and filling the mip
+            // buffers. Large first-use textures otherwise always miss the cache.
+            RHI_PipelineState pso;
+            pso.name = pso_name;
+            pso.shaders[static_cast<uint32_t>(RHI_Shader_Type::Compute)] = shader;
+            pso.Prepare();
+            RHI_Pipeline* pipeline = nullptr;
+            RHI_Device::GetOrCreatePipeline(pso, pipeline);
+
             char marker[128];
             snprintf(marker, sizeof(marker), "texture_compress_gpu: %s", texture->GetObjectName().c_str());
             Breadcrumbs::BeginMarker(marker);
@@ -386,6 +395,16 @@ namespace spartan
 
             Breadcrumbs::EndMarker(); // buffer_create
 
+            if (!pipeline)
+            {
+                RHI_Device::GetOrCreatePipeline(pso, pipeline);
+                if (!pipeline)
+                {
+                    Breadcrumbs::EndMarker(); // compress_gpu
+                    return false;
+                }
+            }
+
             // one cmd list for the copy, every mip dispatch and the readback, each mip writes a disjoint slice so only the boundaries need barriers
             Breadcrumbs::BeginMarker("texture_compress_gpu_dispatch");
             {
@@ -400,22 +419,6 @@ namespace spartan
                 RHI_CommandList::CopyBuffer(pool::staging.get(), pool::input.get(), staging_size);
                 RHI_CommandList::PrepareBufferForCompute(pool::input.get());
 
-                RHI_PipelineState pso;
-                pso.name = pso_name;
-                pso.shaders[static_cast<uint32_t>(RHI_Shader_Type::Compute)] = shader;
-                pso.Prepare();
-                RHI_Pipeline* pipeline = nullptr;
-                RHI_Device::GetOrCreatePipeline(pso, pipeline);
-            #if !defined(__EMSCRIPTEN__)
-            // native builds wait inline if needed
-            #endif
-                if (!pipeline)
-                {
-                    RHI_CommandList::ImmediateExecutionEnd(cmd_list);
-                    Breadcrumbs::EndMarker(); // dispatch
-                    Breadcrumbs::EndMarker(); // compress_gpu
-                    return false;
-                }
                 RHI_CommandList::SetShader(shader, pso_name);
 
                 RHI_CommandList::SetBuffer(static_cast<uint32_t>(Renderer_BindingsUav::compress_input), pool::input.get());

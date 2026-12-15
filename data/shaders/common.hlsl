@@ -1715,7 +1715,7 @@ uint2 reflections_checkerboard_pixel(uint2 packed)
 }
 
 // roughness of the traced lobe at a g-buffer pixel, a decal (material.b) strips the coat it covers
-float get_rt_reflection_roughness(float2 uv, out float coat, out float metallic, out bool is_foliage)
+float get_rt_reflection_roughness(float2 uv, out float coat, out float alpha, out float metallic, out bool is_foliage)
 {
     uint2  texel            = gbuffer_texel(uv);
     uint   material_packed  = tex_material[texel];
@@ -1725,20 +1725,18 @@ float get_rt_reflection_roughness(float2 uv, out float coat, out float metallic,
     metallic                = sample_material.g;
     is_foliage              = (mat.flags & ((1u << 11) | (1u << 12) | (1u << 21))) != 0u;
     coat                    = get_rt_reflection_coat(mat.clearcoat * (1.0f - gbuffer_decal_coverage(sample_material.b, mat)), metallic);
-    return lerp(sample_material.r, mat.clearcoat_roughness, coat);
+    // Base roughness has an engine-specific remap. Clearcoat is already a GGX
+    // slope width, so remapping it again turns a gloss finish into a mirror.
+    float coat_alpha = clamp(mat.clearcoat_roughness, 0.001f, 1.0f);
+    alpha = lerp(ggx_alpha_from_roughness(sample_material.r), coat_alpha, coat);
+    return lerp(sample_material.r, sqrt(coat_alpha), coat);
 }
 
-float get_rt_reflection_roughness(float2 uv, out float coat, out float metallic)
-{
-    bool is_foliage;
-    return get_rt_reflection_roughness(uv, coat, metallic, is_foliage);
-}
-
-float get_rt_reflection_roughness(float2 uv, out float coat)
+float get_rt_reflection_roughness(float2 uv, out float coat, out float alpha)
 {
     float metallic;
     bool  is_foliage;
-    return get_rt_reflection_roughness(uv, coat, metallic, is_foliage);
+    return get_rt_reflection_roughness(uv, coat, alpha, metallic, is_foliage);
 }
 
 // a rough dielectric lobe returns a few percent of its surroundings spread over a wide cone, by day the sky ambient every
@@ -1762,7 +1760,8 @@ float get_rt_reflection_cached(float2 uv)
     float coat;
     float metallic;
     bool  is_foliage;
-    float roughness = get_rt_reflection_roughness(uv, coat, metallic, is_foliage);
+    float alpha;
+    float roughness = get_rt_reflection_roughness(uv, coat, alpha, metallic, is_foliage);
     if (tex_albedo.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).a < 1.0f)
         return 0.0f;
 

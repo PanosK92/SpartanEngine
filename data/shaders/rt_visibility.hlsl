@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #ifndef SPARTAN_RT_VISIBILITY
 #define SPARTAN_RT_VISIBILITY
 #include "common.hlsl"
+#include "common_glass.hlsl"
 #include "subsurface_scattering.hlsl"
 
 #ifdef RAY_TRACING_ENABLED
@@ -220,14 +221,6 @@ float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max
     return float2(transmission, nearest_foliage_t);
 }
 
-// todo: the 50 is repeated in path_tracing.hlsl, restir_path.hlsl, reflections_apply.hlsl and ModelImporter.cpp, move it to one
-// shared constant, and decide on one color clamp, reflections_apply.hlsl keeps 2% where the ray traced paths allow 0
-float3 rt_glass_tint(float3 color, float absorption, float distance)
-{
-    float exponent = max(absorption, 0.0f) * max(distance, 0.0f) * 50.0f;
-    return exponent > 0.0f ? pow(saturate(color), exponent) : 1.0f;
-}
-
 // world space shading normal at a candidate hit, interpolated so a tessellated sphere doesn't print its facets into the shadow
 float3 rt_candidate_normal(GeometryInfo geo, uint primitive_index, float2 barycentrics)
 {
@@ -241,16 +234,6 @@ float3 rt_candidate_normal(GeometryInfo geo, uint primitive_index, float2 baryce
     // normals take the inverse transpose, a non uniformly scaled instance would bend them otherwise
     float3x3 world_to_object = float3x3(geo.world_to_object_0.xyz, geo.world_to_object_1.xyz, geo.world_to_object_2.xyz);
     return normalize(mul(normal, transpose(world_to_object)));
-}
-
-// schlick, the share of light an interface lets through at this angle
-float rt_fresnel_transmission(float cos_theta, float ior)
-{
-    float r0 = (ior - 1.0f) / (ior + 1.0f);
-    r0      *= r0;
-    float m  = 1.0f - saturate(cos_theta);
-    float m2 = m * m;
-    return 1.0f - (r0 + (1.0f - r0) * m2 * m2 * m);
 }
 
 struct RtTransmittance
@@ -309,17 +292,12 @@ RtTransmittance rt_trace_transmittance(float3 origin, float3 direction, float t_
             // since the unrefracted ray would fake a hard dark ring
             float ior          = material.ior > 1.0f ? material.ior : 1.5f;
             float cos_theta    = abs(dot(direction, rt_candidate_normal(geo, primitive, query.CandidateTriangleBarycentrics())));
-            float transmission = rt_fresnel_transmission(cos_theta, ior);
-            // a pane is one triangle standing in for both of its interfaces, a volume meets every interface as its own hit
-            transmittance *= material.is_thin_walled() ? transmission * transmission : transmission;
-            if (material.is_thin_walled())
-            {
-                transmittance *= rt_glass_tint(material.color.rgb * albedo.rgb, material.absorption, material.thickness);
-            }
-            else if (!query.CandidateTriangleFrontFace())
-            {
-                transmittance *= rt_glass_tint(material.color.rgb, material.absorption, material.thickness);
-            }
+            // The camera and the shadow ray see the same slab. Volumes have
+            // two separate hits, with the optical depth charged on exit only.
+            bool sheet = material.is_thin_walled();
+            float3 color = sheet ? material.color.rgb * albedo.rgb : material.color.rgb;
+            float thickness = (sheet || !query.CandidateTriangleFrontFace()) ? material.thickness : 0.0f;
+            transmittance *= glass_response(cos_theta, ior, color, material.absorption, thickness, sheet).transmission;
         }
 
         if (all(transmittance < 0.01f))

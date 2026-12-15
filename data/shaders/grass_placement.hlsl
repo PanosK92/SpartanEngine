@@ -26,8 +26,9 @@ StructuredBuffer<float4> grass_lod_parameters : register(t62);
 // Exact projected road triangles, indexed by a world-space grid. The coarse
 // biome mask stays intact outside roads, even when a road is narrower than one texel.
 StructuredBuffer<float4> terrain_road_exclusions : register(t63);
-bool on_road(float2 position)
+bool grass_excluded_by_road(float2 position, uint slot, uint seed, inout float world_y, out float road_cover)
 {
+    road_cover = 1.0f;
     const float4 mapping = terrain_road_exclusions[0];
     const uint2 size = uint2(terrain_road_exclusions[1].xy);
     if (any(size == 0u)) return false;
@@ -68,14 +69,61 @@ bool on_road(float2 position)
         for (uint i = first; i < end; ++i)
         {
             const float4 ab = terrain_road_exclusions[range.x + i * 2u];
-            const float2 c = terrain_road_exclusions[range.x + i * 2u + 1u].xy;
+            const float4 third = terrain_road_exclusions[range.x + i * 2u + 1u];
+            const float2 c = third.xy;
             const float e0 = (ab.z - ab.x) * (position.y - ab.y) - (ab.w - ab.y) * (position.x - ab.x);
             const float e1 = (c.x - ab.z) * (position.y - ab.w) - (c.y - ab.w) * (position.x - ab.z);
             const float e2 = (ab.x - c.x) * (position.y - c.y) - (ab.y - c.y) * (position.x - c.x);
-            if ((e0 >= -1e-4f && e1 >= -1e-4f && e2 >= -1e-4f) || (e0 <= 1e-4f && e1 <= 1e-4f && e2 <= 1e-4f)) return true;
+            if ((e0 >= -1e-4f && e1 >= -1e-4f && e2 >= -1e-4f) || (e0 <= 1e-4f && e1 <= 1e-4f && e2 <= 1e-4f))
+            {
+                // Paving, foundations and sidewalks always win, even where
+                // several splines overlap. Only a gravel triangle has a profile.
+                uint bits = asuint(third.w);
+                float area = e0 + e1 + e2;
+                if (bits == 0u || abs(area) < 1e-5f) return true;
+                float3 weights = saturate(float3(e1, e2, e0) / area);
+                float3 bank = float3((bits >> 20u) & 7u, (bits >> 23u) & 7u, (bits >> 26u) & 7u) * 0.25f;
+                float reach = dot(weights, bank);
+                if (reach < 0.34f) return true;
+                float wear = 0.32f * grass_value_noise(position * 0.82f, 327u)
+                           + 0.14f * grass_value_noise(position * 4.35f, 403u);
+                float keep = smoothstep(slot == 0u ? 0.69f : 0.43f, 1.52f, reach + wear);
+                if (hash_unit(hash_mix(seed ^ 0xe140fc25u)) >= keep) return true;
+                road_cover = min(road_cover, keep);
+                float2 dy = (float2(bits & 1023u, (bits >> 10u) & 1023u) - 512.0f) * 0.01f;
+                float shoulder_y = third.z + dot(weights.yz, dy);
+                if (abs(shoulder_y - world_y) > 1.5f) return true;
+                world_y = max(world_y, shoulder_y - 0.012f);
+            }
         }
     }
     return false;
+}
+
+// The same growing conditions affect both survival and stature. Near the
+// patch, woodland and gravel edges a surviving blade is usually a short shoot.
+// Reuse the existing sub-metre noise so neighbours share small tufts.
+bool grass_shape_growth(uint slot, uint seed, float sc, float field, float tuft, float micro,
+                        float patch, float cover, inout float world_y, out float stature)
+{
+    float roll = hash_unit(hash_mix(seed ^ 0x6f2a9c13u));
+    float growth = pow(field, 1.18f);
+    float emergent = pow(sc, 3.6f) * (0.25f + 0.75f * growth);
+    if (slot != 0u)
+    {
+        stature = saturate(lerp(growth, sc, 0.36f) + 0.24f * emergent) * saturate(patch * 1.4f);
+        return roll <= lerp(0.60f, 1.0f, smoothstep(0.15f, 0.72f, tuft * 0.72f + micro * 0.28f));
+    }
+
+    float support = patch * cover;
+    float clump = smoothstep(0.16f, 0.77f, micro);
+    float keep = lerp(0.45f, 1.0f, clump) * lerp(0.65f, 1.0f, support);
+    float maturity = lerp(0.15f, 1.0f, support) * lerp(0.68f, 1.0f, clump);
+    stature = saturate(lerp(growth, sc, 0.38f) + 0.16f * emergent) * maturity;
+    // Bury the cut end below the triangle plane, including on slopes. The
+    // smallest shoots retain enough height to emerge between stones.
+    world_y -= lerp(0.008f, 0.022f, stature);
+    return roll <= keep;
 }
 
 // conservative world-space bound used to cull an instance against the camera frustum and the occluder
@@ -706,6 +754,8 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
             // mask is remapped to saturate just past its own gate instead of being used as the density
             // directly. a meadow core reading 0.6 used to throw away four blades in ten for nothing
             biome_ground = saturate((grass_w - biome_min) / grass_biome_gain);
+            if (slot_index == 0u && mask_channel == 0u)
+                biome_ground *= grass_understory(world_xz, mask.g);
             float biome_roll = hash_unit(hash_mix(h0 ^ 0x27d4eb2du));
             if (biome_roll > biome_ground)
             {
@@ -713,9 +763,6 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
             }
         }
     }
-
-    // Road geometry is authoritative: reject it before patch noise and slope taps.
-    if (on_road(world_xz)) return false;
 
     // Evaluate patch noise only for candidates in the camera frustum. It is keyed
     // off world space only, never off the lod or the camera, so a pocket keeps the same outline
@@ -725,7 +772,8 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
         patch_size,
         patch_coverage,
         patch_edge,
-        patch_invert
+        patch_invert,
+        slot_index == 0u
     );
 
     float lod_weight = fade_weight * patch;
@@ -743,6 +791,9 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
         float edge_margin = (lod_weight - lod_random) / max(cell_keep * patch, 1e-4f);
         ring_grow         = smoothstep(0.0f, 0.34f, edge_margin);
     }
+
+    float road_cover;
+    if (grass_excluded_by_road(world_xz, slot_index, h0, world_y, road_cover)) return false;
 
     // slope reject, two forward taps reusing the centre height, paid only by visible blades
     float3 surface_normal = sample_terrain_normal(
@@ -825,30 +876,13 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
     float  wave_micro   = grass_value_noise(world_xz * 1.18f, growth_seed + 97u) * 0.5f + 0.5f;
     float  growth_field = smoothstep(0.14f, 0.88f, 0.40f * wave_macro + 0.42f * wave_tuft + 0.18f * wave_micro);
 
-    // break up regular cell spacing on detail foliage (flowers, ferns, herbs) into organic clumps
-    if (slot_index > 0u)
+    float stature;
+    if (!grass_shape_growth(slot_index, h0, sc, growth_field, wave_tuft, wave_micro,
+                            patch, biome_ground * road_cover, world_y, stature))
     {
-        float colony_keep = lerp(0.60f, 1.0f, smoothstep(0.15f, 0.72f, wave_tuft * 0.72f + wave_micro * 0.28f));
-        float colony_roll = hash_unit(hash_mix(h0 ^ 0x6f2a9c13u));
-        if (colony_roll > colony_keep)
-        {
-            return false;
-        }
+        return false;
     }
-
-    // blend coherent tuft height with per-instance diversity and a small share of proud emergent stems/blades,
-    // staying strictly inside the authored [scale_01_min, scale_01_max] bounds so nothing grows out of scale
-    float tuft_curve  = pow(growth_field, 1.18f);
-    float jitter_mix  = slot_index == 0u ? 0.25f : 0.36f;
-    float emergent    = pow(sc, 3.6f) * (slot_index == 0u ? 0.28f : 0.24f) * (0.25f + 0.75f * tuft_curve);
-    float sc_shaped   = saturate(lerp(tuft_curve, sc, jitter_mix) + emergent);
-    float scale_01    = lerp(scale_01_min, scale_01_max, sc_shaped);
-
-    // a pocket that keeps full height right up to its edge reads as mown, so the fringe tapers back
-    // toward the small end of the range. the packed scale is logarithmic, so this interpolates the
-    // exponent and the blades shrink geometrically, which is how a tuft actually thins out
-    scale_01 = lerp(scale_01_min, scale_01, saturate(patch * 1.4f));
-
+    float scale_01 = lerp(scale_01_min, scale_01_max, stature);
     // a blade about to be thinned out or crossing a ring fade band is already down to a fraction of
     // its height, so it leaves and arrives among taller neighbours instead of popping at full size,
     // the packed scale is logarithmic
@@ -1228,6 +1262,8 @@ bool grass_place_candidate_in_cell(
                 return false;
             }
             biome_ground = saturate((grass_w - biome_min) / grass_biome_gain);
+            if (cell.slot_index == 0u && cell.mask_channel == 0u)
+                biome_ground *= grass_understory(world_xz, mask.g);
             float biome_roll = hash_unit(hash_mix(h0 ^ 0x27d4eb2du));
             if (biome_roll > biome_ground)
             {
@@ -1236,7 +1272,7 @@ bool grass_place_candidate_in_cell(
         }
     }
 
-    float patch      = grass_patch_weight(world_xz, cell.patch_size, cell.patch_coverage, cell.patch_edge, cell.patch_invert);
+    float patch      = grass_patch_weight(world_xz, cell.patch_size, cell.patch_coverage, cell.patch_edge, cell.patch_invert, cell.slot_index == 0u);
     float lod_weight = fade_weight * patch;
     if (lod_random > lod_weight)
     {
@@ -1347,7 +1383,8 @@ bool grass_place_candidate_in_cell(
         }
     }
 
-    if (on_road(world_xz))
+    float road_cover;
+    if (grass_excluded_by_road(world_xz, cell.slot_index, h0, world_y, road_cover))
     {
         return false;
     }
@@ -1358,22 +1395,13 @@ bool grass_place_candidate_in_cell(
     float wave_micro   = grass_value_noise(world_xz * 1.18f, growth_seed + 97u) * 0.5f + 0.5f;
     float growth_field = smoothstep(0.14f, 0.88f, 0.40f * wave_macro + 0.42f * wave_tuft + 0.18f * wave_micro);
 
-    if (cell.slot_index > 0u)
+    float stature;
+    if (!grass_shape_growth(cell.slot_index, h0, sc, growth_field, wave_tuft, wave_micro,
+                            patch, biome_ground * road_cover, world_y, stature))
     {
-        float colony_keep = lerp(0.60f, 1.0f, smoothstep(0.15f, 0.72f, wave_tuft * 0.72f + wave_micro * 0.28f));
-        float colony_roll = hash_unit(hash_mix(h0 ^ 0x6f2a9c13u));
-        if (colony_roll > colony_keep)
-        {
-            return false;
-        }
+        return false;
     }
-
-    float tuft_curve = pow(growth_field, 1.18f);
-    float jitter_mix = cell.slot_index == 0u ? 0.25f : 0.36f;
-    float emergent   = pow(sc, 3.6f) * (cell.slot_index == 0u ? 0.28f : 0.24f) * (0.25f + 0.75f * tuft_curve);
-    float sc_shaped  = saturate(lerp(tuft_curve, sc, jitter_mix) + emergent);
-    float scale_01   = lerp(cell.scale_01_min, cell.scale_01_max, sc_shaped);
-    scale_01         = lerp(cell.scale_01_min, scale_01, saturate(patch * 1.4f));
+    float scale_01 = lerp(cell.scale_01_min, cell.scale_01_max, stature);
     float fade_scale = lerp(grass_thin_exit_scale, 1.0f, thin_grow) * lerp(0.12f, 1.0f, ring_grow);
     scale_01        += log2(fade_scale) / (2.0f * 6.643856f);
 

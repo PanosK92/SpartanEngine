@@ -236,7 +236,7 @@ namespace spartan
             float max_z = 0.0f;
         };
         std::vector<PlatformFootprint> GetPlatformFootprints() const;
-        bool IsOnRoad(float world_x, float world_z) const;
+        bool IsOnRoad(float world_x, float world_z, float clearance = 0.0f) const;
         RHI_Buffer* GetRoadExclusionBuffer();
         RHI_Texture* GetPropMask() const        { return m_prop_mask.get(); }
         // Includes in-place height and biome patches, which keep the same texture handles.
@@ -245,6 +245,7 @@ namespace spartan
         void RebuildPropMask();
         void ClearPropSeeds();
         void RecordPropInstanceSeed(uint64_t entity_id, const std::vector<Instance>& seed);
+        void SeatSurfaceProp(Instance& instance, const math::Vector3& tile_offset, const TerrainScatterLayer& layer) const;
         // after biome scatter, keep instance seeds then hide props on occupied pads
         void OnBiomePropsPopulated(bool seeds_and_exclusions_applied = false);
         // same bookkeeping after a partial scatter, only the tiles that were re-placed are visited
@@ -421,7 +422,9 @@ namespace spartan
         void LoadFromFile(const char* file_path);
 
     private:
-        bool SampleHeightAt(float world_x, float world_z, float& height_out, bool include_detail, const std::vector<TerrainPlatform>& platforms, bool detail_locked) const;
+        std::shared_lock<std::shared_mutex> LockPlatformIndex() const;
+        void SetLivePlatform(const TerrainPlatform* pad);
+        bool SampleHeightAt(float world_x, float world_z, float& height_out, bool include_detail, bool row_locked) const;
         bool SampleDetailLocalLocked(float local_x, float local_z, float& height_out) const;
         void Clear();
         // clear mesh refs on tile renders before deferred entity delete frees geometry
@@ -463,7 +466,8 @@ namespace spartan
         // true for any thread other than the generating worker while it is rebuilding the arrays
         bool IsHeightfieldUnsafe() const;
         // SampleSurface without the worker guard, for the scatter pool the worker itself waits on
-        bool SampleSurfaceUnguarded(float world_x, float world_z, TerrainSurfaceSample& sample_out) const;
+        struct SurfaceSampling;
+        bool SampleSurfaceUnguarded(float world_x, float world_z, TerrainSurfaceSample& sample_out, const SurfaceSampling& sampling, bool habitat) const;
         // the local mapping shifted into world xz, for every sampler that is handed world coordinates
         math::Vector4 GetMappingWorld() const;
         bool ApplyShorelineLock();
@@ -570,7 +574,6 @@ namespace spartan
         void CommitLivePad(bool punch);
         void RestoreLivePad();
         void RestorePlatform(const TerrainPlatform& pad);
-        void PruneVanishedPlatforms();
         void FollowPlatformOwners();
         void ConformRequestedEntities();
         // restore the retired pads to the seed, stamp the new ones and rebuild their refines
@@ -628,6 +631,7 @@ namespace spartan
             const std::vector<std::pair<const RoadCarveJob*, uint32_t>>* segments = nullptr) const;
         void RebuildCommittedRefines();
         void RestampPropsForPad(const TerrainPlatform& pad, bool restore, bool update_instances = true);
+        const TerrainScatterLayer* SurfacePropLayer(Entity* entity) const;
         void SnapPropsToSurface(
             float center_x,
             float center_z,
@@ -635,7 +639,8 @@ namespace spartan
             float deform_hz,
             float object_hx,
             float object_hz,
-            float yaw
+            float yaw,
+            bool detail_only = false
         );
         void SyncLivePadVisuals(const TerrainPlatform* restore, const TerrainPlatform* paint);
         bool ApplyPlatformsToHeightfield();
@@ -777,6 +782,11 @@ namespace spartan
         mutable std::shared_ptr<const TerrainSculptLayer> m_sculpt_snapshot;
         // pads under buildings, replayed after generate from the seed heightfield
         std::vector<TerrainPlatform> m_platforms;
+        // World-space buckets store indices in pad priority order. Rebuild once after a batch of edits.
+        mutable std::shared_mutex m_platform_mutex;
+        mutable bool m_platform_index_dirty = false;
+        mutable std::unordered_map<uint64_t, std::vector<uint32_t>> m_platform_cells;
+        mutable std::vector<uint32_t> m_large_platforms;
         bool m_live_pad_active           = false;
         TerrainPlatform m_live_pad;
         bool m_live_pad_dirty            = false;
@@ -813,10 +823,8 @@ namespace spartan
         // chunks whose collision waits for the camera to come near
         std::unordered_set<uint64_t> m_detail_cook_pending;
         bool m_detail_textures_stale = false;
-        // atlas slots stay put between uploads, chunk index (chunk_z * chunks_x + chunk_x) to slot
+        // The global table points into a camera-relative ring of detail blocks.
         std::vector<float> m_detail_table_cpu;
-        std::unordered_map<uint32_t, uint32_t> m_detail_atlas_slots;
-        std::vector<uint32_t> m_detail_atlas_free;
         std::unordered_set<uint32_t> m_detail_atlas_dirty;
         // dense cells edited since the last flush, and cells whose collision still needs a rebuild
         TerrainDirtyRect m_height_dirty;

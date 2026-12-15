@@ -29,8 +29,7 @@ RtGiProbe rt_gi_make_probe_at_pixel(uint2 pixel, float2 full_resolution)
         return probe;
 
     uint2  normal_packed = tex_normal[pixel];
-    float3 geo_normal    = gbuffer_unpack_geometric_normal(normal_packed);
-    float3 normal        = dot(geo_normal, geo_normal) > 0.25f ? geo_normal : gbuffer_unpack_normal(normal_packed);
+    float3 normal        = rt_gi_guide(normal_packed);
     if (dot(normal, normal) < 1e-4f)
         return probe;
 
@@ -46,8 +45,11 @@ RtGiProbe rt_gi_make_probe_at_pixel(uint2 pixel, float2 full_resolution)
     return probe;
 }
 
+groupshared uint candidate_mask[2];
+groupshared uint group_base;
+
 [numthreads(8, 8, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     uint grid_w       = pass_uint(pass_rt_gi::grid_width);
     uint grid_h       = pass_uint(pass_rt_gi::grid_height);
@@ -117,30 +119,22 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    // phase 1: adaptive 8x8 probe placement
+    // Partition the budget before allocating slots. Dense canopies can request
+    // more probes than fit, so GPU scheduling must not decide which leaves win.
     uint sub_w = grid_w * 2u;
     uint sub_h = grid_h * 2u;
-    if (thread_id.x >= sub_w || thread_id.y >= sub_h)
-        return;
-
     uint2 sub_origin = thread_id.xy * rt_gi_adaptive_size;
-    if (any(sub_origin >= active_res))
-        return;
-
     uint  sub_index = thread_id.y * sub_w + thread_id.x;
     uint  half_sub  = rt_gi_adaptive_size / 2u;
     uint2 pixel     = min(sub_origin + uint2(half_sub, half_sub), active_res - 1u);
 
     RtGiProbe candidate = rt_gi_make_probe_at_pixel(pixel, full_resolution);
-    if (!rt_gi_probe_is_valid(candidate))
-        return;
 
     // test whether the surrounding 2x2 uniform probes already explain this surface well
     float2 probe_coord = (float2(pixel) + 0.5f) / float(rt_gi_tile_size) - 0.5f;
     int2   base_tile   = int2(floor(probe_coord));
     float  cam_dist    = length(candidate.position - get_camera_position());
     float  best_weight = 0.0f;
-    float  min_weight  = 1.0f;
 
     [unroll]
     for (int dy = 0; dy <= 1; dy++)
@@ -152,22 +146,41 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             RtGiProbe p = rt_gi_probes[uint(tc.y) * grid_w + uint(tc.x)];
             float w     = rt_gi_probe_bilateral_weight(candidate.position, candidate.normal, cam_dist, p);
             best_weight = max(best_weight, w);
-            min_weight  = min(min_weight, w);
         }
     }
 
-    // spend an adaptive probe only where the 2x2 uniform probes genuinely fail to cover this surface
-    // keep the threshold tight so complex indoor scenes never overflow max_adaptive via non-deterministic warp races
-    bool need_adaptive = (best_weight < 0.05f);
-    if (need_adaptive)
+    uint groups_x = (sub_w + 7u) / 8u;
+    uint group_count = groups_x * ((sub_h + 7u) / 8u);
+    uint index = group.y * groups_x + group.x;
+    uint quota = max_adaptive / group_count + (index < max_adaptive % group_count ? 1u : 0u);
+    // A fixed permutation spreads the first choices across the tile. Every
+    // lane, including padding at the viewport boundary, reaches all barriers.
+    uint priority = ((lane * 37u) ^ pcg_hash(index)) & 63u;
+    uint word = priority >> 5u;
+    uint bit = 1u << (priority & 31u);
+    bool wanted = all(sub_origin < active_res) && rt_gi_probe_is_valid(candidate) && best_weight < 0.05f;
+    if (lane < 2u)
+        candidate_mask[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (wanted)
+        InterlockedOr(candidate_mask[word], bit);
+    GroupMemoryBarrierWithGroupSync();
+
+    // The global atomic only packs the selected probes. Their total is bounded
+    // by max_adaptive and the grid, not the slot number, identifies each one.
+    if (lane == 0u)
     {
-        uint slot;
-        InterlockedAdd(rt_gi_adaptive_grid[0], 1u, slot);
-        if (slot < max_adaptive)
-        {
-            uint uniform_count = grid_w * grid_h;
-            rt_gi_probes[uniform_count + slot]  = candidate;
-            rt_gi_adaptive_grid[1u + sub_index] = slot + 1u; // 1-based offset into adaptive pool
-        }
+        uint count = min(quota, countbits(candidate_mask[0]) + countbits(candidate_mask[1]));
+        uint base;
+        InterlockedAdd(rt_gi_adaptive_grid[0], count, base);
+        group_base = base;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint rank = countbits(candidate_mask[word] & (bit - 1u)) + (word != 0u ? countbits(candidate_mask[0]) : 0u);
+    if (wanted && rank < quota)
+    {
+        uint slot = group_base + rank;
+        rt_gi_probes[grid_w * grid_h + slot] = candidate;
+        rt_gi_adaptive_grid[1u + sub_index] = slot + 1u;
     }
 }

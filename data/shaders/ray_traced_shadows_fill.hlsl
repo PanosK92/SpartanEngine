@@ -53,7 +53,7 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
 
     MaterialParameters material = material_parameters[get_material_index(uv)];
     bool has_scattering = material.subsurface_scattering > 0.0f;
-    bool thin_foliage   = has_scattering && ((material.flags & (1u << 11)) != 0u);
+    bool thin_foliage   = has_scattering && material.is_foliage();
     float3 light_dir    = normalize(-sun.direction);
     if (dot(normal_ws, light_dir) <= 0.0f && !has_scattering)
     {
@@ -129,7 +129,7 @@ float4 fill_trace_local_edge(LightParameters light, float2 uv, float3 pos_ws, fl
 {
     MaterialParameters material = material_parameters[get_material_index(uv)];
     bool has_scattering = material.subsurface_scattering > 0.0f;
-    bool thin_foliage   = has_scattering && ((material.flags & (1u << 11)) != 0u);
+    bool thin_foliage   = has_scattering && material.is_foliage();
 
     float3 to_light      = light.position - pos_ws;
     float  dist_to_light = length(to_light);

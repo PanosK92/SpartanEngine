@@ -53,7 +53,7 @@ float ray_cone_mip(float lod, uint texture_index)
 }
 
 // cone is the width in metres and the spread in radians at the ray origin
-RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primitive_index, float3 bary, RayDesc ray, float2 cone)
+RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primitive_index, float3 bary, RayDesc ray, float2 cone, bool camera_ray = false)
 {
     RaySurface surface = (RaySurface)0;
     surface.hit        = ray_t >= 0.0f;
@@ -234,7 +234,33 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
         emission = mat.emissive_color.rgb * photometric_to_radiometric(lighting_emissive_nits_texture);
     }
 
-    float occlusion         = terrain_shaded ? terrain.occlusion : 1.0f;
+    // At a secondary hit the aggregate averages out. Match the dry deck
+    // reflectance before adding decals and the water film.
+    bool is_road  = (mat.flags & (1u << 22)) != 0;
+    bool is_paint = (mat.flags & (1u << 23)) != 0;
+    float occlusion = terrain_shaded ? terrain.occlusion : 1.0f;
+    if (camera_ray && !terrain_shaded && (is_road || is_paint))
+    {
+        // Project a circular ray cone onto the deck. Resolve aggregate across
+        // the lane even when the view stretches the footprint down the road.
+        float2 along = ray.Direction.xz;
+        along = dot(along, along) > 1e-8f ? normalize(along) : float2(0, 1);
+        float2 dx = float2(along.y, -along.x) * footprint;
+        float2 dy = along * (footprint / cosine);
+        float height = 0.5f;
+        road_apply_aaa_detail(material_index, is_paint, hit_pos.xz, dx, dy, geometric, texcoord,
+            tangent_world.xz, ray_t, footprint / cosine, 0.5f, 0.0f, albedo, normal_world, roughness, occlusion, height);
+    }
+    else if (!terrain_shaded && (is_road || is_paint))
+    {
+        float marking;
+        float3 substrate = road_substrate(albedo, marking);
+        albedo = lerp(substrate, road_marking(albedo), marking);
+        roughness = lerp(road_dry_roughness(roughness), 0.64f, marking);
+    }
+    if ((mat.flags & (1u << 27)) != 0)
+        road_weather_zinc(hit_pos, geometric, footprint, albedo, roughness, metallic);
+
     float3 decal_ortho      = tangent_world - geometric * dot(tangent_world, geometric);
     float  decal_len_sq     = dot(decal_ortho, decal_ortho);
     float3 decal_fallback   = normalize(cross(abs(geometric.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), geometric));
@@ -245,8 +271,6 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
         roughness, metallic, occlusion, emission);
 
     // standing water and rain, the relief a ray hit can resolve is the terrain height, road ruts need raster uvs
-    bool  is_road      = (mat.flags & (1u << 22)) != 0;
-    bool  is_paint     = (mat.flags & (1u << 23)) != 0;
     float relief       = terrain_shaded ? (0.5f - terrain.height) * 0.05f - 0.035f : (1.0f - occlusion) * 0.08f;
     float rain_exposed = 0.0f;
     float puddle_water = ground_water_apply(terrain_shaded, is_road, is_paint, hit_pos, geometric, relief, footprint,
@@ -285,13 +309,23 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     return surface;
 }
 
-// inline closest hit for compute passes, cutouts count as solid like every other secondary ray here
-RaySurface ray_surface_trace(RayDesc ray, float2 cone)
+// Find the closest surface, skipping holes in leaf cards on the way to the sky.
+RaySurface ray_surface_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF)
 {
-    RayQuery<RT_TRIANGLE_FLAGS | RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFF, ray);
+    RayQuery<RT_TRIANGLE_FLAGS> query;
+    // As for shadow rays, ignore the underside of the coarse terrain proxy
+    // where it bridges a road cutting. Other instances disable face culling.
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, instance_mask, ray);
     while (query.Proceed())
     {
+        if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
+            continue;
+
+        GeometryInfo geo = geometry_infos[query.CandidateInstanceIndex()];
+        MaterialParameters mat = material_parameters[geo.material_index];
+        float3 position = ray.Origin + ray.Direction * query.CandidateTriangleRayT();
+        if (!mat.is_alpha_tested() || rt_candidate_opaque_loaded(geo, mat, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), position))
+            query.CommitNonOpaqueTriangleHit();
     }
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
         return (RaySurface)0;

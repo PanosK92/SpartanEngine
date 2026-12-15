@@ -108,7 +108,7 @@ namespace
         material->SetProperty(MaterialProperty::TerrainCoating, 0.0f);
     }
 
-    shared_ptr<Material> make_bark_material(const trees::species& recipe, const string& albedo, const string& normal, const string& roughness, const string& occlusion, const string& name)
+    shared_ptr<Material> make_bark_material(const trees::species& recipe, const string& albedo, const string& normal, const string& roughness, const string& occlusion, const string& height, const string& name)
     {
         shared_ptr<Material> material = make_shared<Material>();
         material->SetObjectName(name);
@@ -124,11 +124,17 @@ namespace
         material->SetProperty(MaterialProperty::Normal, 1.0f);
         material->SetProperty(MaterialProperty::Metalness, 0.0f);
         material->SetProperty(MaterialProperty::WindAnimation, 1.0f);
+        if (!height.empty())
+        {
+            material->SetProperty(MaterialProperty::Gltf, 1.0f); // GL tangent Y, grayscale roughness
+            material->SetTexture(MaterialTextureType::Height, height);
+            material->SetProperty(MaterialProperty::Height, 0.11f);
+        }
         return material;
     }
 
     // the name carries _foliage too, a material file loaded without its flags still comes back two sided and translucent
-    shared_ptr<Material> make_foliage_material(const trees::species& recipe, const string& albedo, const string& normal, const string& roughness, const string& occlusion, const string& name)
+    shared_ptr<Material> make_foliage_material(const trees::species& recipe, const string& albedo, const string& normal, const string& roughness, const string& occlusion, const string& height, const string& name, bool scanned_shoots)
     {
         shared_ptr<Material> material = make_shared<Material>();
         material->SetObjectName(name);
@@ -151,12 +157,19 @@ namespace
         material->SetProperty(MaterialProperty::Normal, 1.0f);
         material->SetProperty(MaterialProperty::Metalness, 0.0f);
         material->SetProperty(MaterialProperty::IsFoliage, 1.0f);
-        // Keep filtered twig coverage at distance, including on non-instanced trees without a proxy.
-        material->SetProperty(MaterialProperty::AlphaCutoff, 0.47f);
+        // Match the cutout thresholds used by the island's scanned plants.
+        const bool needles = recipe.leaf == trees::leaf_shape::needle || recipe.leaf == trees::leaf_shape::scale;
+        material->SetProperty(MaterialProperty::AlphaCutoff, scanned_shoots ? (needles ? 0.60f : 0.50f) : 0.47f);
         material->SetProperty(MaterialProperty::SubsurfaceScattering, clamp(recipe.translucency, 0.25f, 0.65f));
         material->SetProperty(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
         material->SetProperty(MaterialProperty::WindAnimation, 1.0f);
         material->SetProperty(MaterialProperty::ColorVariationFromInstance, 1.0f);
+        if (!height.empty())
+        {
+            material->SetProperty(MaterialProperty::Gltf, 1.0f);
+            material->SetTexture(MaterialTextureType::Height, height);
+            material->SetProperty(MaterialProperty::Height, scanned_shoots ? 0.006f : 0.008f);
+        }
         return material;
     }
 
@@ -168,6 +181,7 @@ namespace
         output.height      = tree.height;
         output.crown_width = max(tree.bounds.GetSize().x, tree.bounds.GetSize().z);
         output.cards       = static_cast<uint32_t>(tree.cards.size() + tree.fronds.size());
+        output.scanned_shoots = tree.scanned_shoots;
         for (const trees::stem& s : tree.stems)
         {
             output.stems += s.pruned ? 0 : 1;
@@ -405,8 +419,8 @@ void TreeCreator::ApplyJob(job& finished)
         if (finished.textures_ok)
         {
             m_tree_key = key;
-            m_bark_material    = make_bark_material(finished.recipe, finished.textures.bark_albedo, finished.textures.bark_normal, finished.textures.bark_roughness, finished.textures.bark_occlusion, finished.recipe.id + "_bark");
-            m_foliage_material = make_foliage_material(finished.recipe, finished.textures.leaf_albedo, finished.textures.leaf_normal, finished.textures.leaf_roughness, finished.textures.leaf_occlusion, finished.recipe.id + "_foliage");
+            m_bark_material    = make_bark_material(finished.recipe, finished.textures.bark_albedo, finished.textures.bark_normal, finished.textures.bark_roughness, finished.textures.bark_occlusion, finished.textures.bark_height, finished.recipe.id + "_bark");
+            m_foliage_material = make_foliage_material(finished.recipe, finished.textures.leaf_albedo, finished.textures.leaf_normal, finished.textures.leaf_roughness, finished.textures.leaf_occlusion, finished.textures.leaf_height, finished.recipe.id + "_foliage", finished.tree.scanned_shoots);
         }
         else
         {
@@ -707,10 +721,14 @@ bool TreeCreator::ExportOne(const trees::species& recipe, const trees::controls&
     textures.leaf_normal    = directory + "textures/" + folder + "_leaf_normal.png";
     textures.leaf_roughness = directory + "textures/" + folder + "_leaf_roughness.png";
     textures.leaf_occlusion = directory + "textures/" + folder + "_leaf_occlusion.png";
-    if (!FileSystem::CopyFileFromTo(source.bark_albedo, textures.bark_albedo) ||
+    if (!source.leaf_height.empty()) textures.leaf_height = directory + "textures/" + folder + "_leaf_height.png";
+    if (!source.bark_height.empty()) textures.bark_height = directory + "textures/" + folder + "_bark_height.png";
+    if ((!source.bark_height.empty() && !FileSystem::CopyFileFromTo(source.bark_height, textures.bark_height)) ||
+        !FileSystem::CopyFileFromTo(source.bark_albedo, textures.bark_albedo) ||
         !FileSystem::CopyFileFromTo(source.bark_normal, textures.bark_normal) ||
         !FileSystem::CopyFileFromTo(source.bark_roughness, textures.bark_roughness) ||
         !FileSystem::CopyFileFromTo(source.bark_occlusion, textures.bark_occlusion) ||
+        (!source.leaf_height.empty() && !FileSystem::CopyFileFromTo(source.leaf_height, textures.leaf_height)) ||
         !FileSystem::CopyFileFromTo(source.leaf_albedo, textures.leaf_albedo) ||
         !FileSystem::CopyFileFromTo(source.leaf_normal, textures.leaf_normal) ||
         !FileSystem::CopyFileFromTo(source.leaf_roughness, textures.leaf_roughness) ||
@@ -723,8 +741,8 @@ bool TreeCreator::ExportOne(const trees::species& recipe, const trees::controls&
     // BuildParentPages reads the material sidecars while creating the whole-tree impostor.
     const string bark_path    = directory + folder + "_bark" + EXTENSION_MATERIAL;
     const string foliage_path = directory + folder + "_foliage" + EXTENSION_MATERIAL;
-    shared_ptr<Material> bark    = make_bark_material(recipe, textures.bark_albedo, textures.bark_normal, textures.bark_roughness, textures.bark_occlusion, folder + "_bark");
-    shared_ptr<Material> foliage = make_foliage_material(recipe, textures.leaf_albedo, textures.leaf_normal, textures.leaf_roughness, textures.leaf_occlusion, folder + "_foliage");
+    shared_ptr<Material> bark    = make_bark_material(recipe, textures.bark_albedo, textures.bark_normal, textures.bark_roughness, textures.bark_occlusion, textures.bark_height, folder + "_bark");
+    shared_ptr<Material> foliage = make_foliage_material(recipe, textures.leaf_albedo, textures.leaf_normal, textures.leaf_roughness, textures.leaf_occlusion, textures.leaf_height, folder + "_foliage", tree.scanned_shoots);
     bark->SetResourceFilePath(bark_path);
     bark->SaveToFile(bark_path);
     foliage->SetResourceFilePath(foliage_path);
@@ -833,7 +851,7 @@ bool TreeCreator::Export(const string& name, const uint32_t variations, vector<e
 bool TreeCreator::SaveSpecies(const string& json, string& path, string& error)
 {
     trees::species recipe;
-    if (!trees::parse_species(json, recipe, error))
+    if (!trees::parse_species(json, recipe, error, &m_species))
     {
         return false;
     }

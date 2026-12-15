@@ -108,7 +108,7 @@ namespace spartan
             pass.Bind(Renderer_BindingsUav::tex, tex_frame);
 
             // ray traced misses and hit shading sample the sky panorama
-            RHI_Texture* tex_skysphere = GetRenderTarget(Renderer_RenderTarget::skysphere);
+            RHI_Texture* tex_skysphere = GetLightingEnvironment();
             pass.Bind(Renderer_BindingsSrv::tex5, tex_skysphere);
             pass.Set(pass_reflections_apply::mip_count, static_cast<float>(tex_skysphere->GetMipCount()));
 
@@ -238,7 +238,7 @@ namespace spartan
         RHI_Texture* tex_reflections_position = GetRenderTarget(Renderer_RenderTarget::gbuffer_reflections_position);
         RHI_Texture* tex_reflections_normal   = GetRenderTarget(Renderer_RenderTarget::gbuffer_reflections_normal);
         RHI_Texture* tex_reflections_albedo   = GetRenderTarget(Renderer_RenderTarget::gbuffer_reflections_albedo);
-        RHI_Texture* tex_skysphere            = GetRenderTarget(Renderer_RenderTarget::skysphere);
+        RHI_Texture* tex_skysphere            = GetLightingEnvironment();
 
         if (!tex_reflections_position)
         {
@@ -804,7 +804,7 @@ namespace spartan
         RHI_Texture* tex_raw          = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
         RHI_Texture* tex_hist_0       = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_0);
         RHI_Texture* tex_hist_1       = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_1);
-        RHI_Texture* tex_skysphere    = GetRenderTarget(Renderer_RenderTarget::skysphere);
+        RHI_Texture* tex_skysphere    = GetLightingEnvironment();
         RHI_Texture* tex_sky_sh       = GetRenderTarget(Renderer_RenderTarget::sky_sh);
         RHI_Texture* tex_depth_prev   = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth_previous);
         RHI_Texture* tex_norm_prev    = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous);
@@ -973,7 +973,7 @@ namespace spartan
             }
             pass.Bind(Renderer_BindingsUav::tex, tex_hist_write);
             pass.Set(pass_rt_gi::debug_mode, debug_mode);
-            pass.Set(pass_rt_gi::history_valid, m_pass_state.rt_gi_history.valid && tex_depth_prev != nullptr && tex_norm_prev != nullptr);
+            pass.Set(pass_rt_gi::history_valid, probe_hist_valid && tex_depth_prev != nullptr && tex_norm_prev != nullptr);
             pass.Dispatch(tex_hist_write, Renderer::GetResolutionScale());
             m_pass_state.rt_gi_history.Advance();
         }
@@ -1882,7 +1882,7 @@ namespace spartan
             pass.Bind("tex_fog_extinction_uav", tex_extinction);
             pass.Bind(Renderer_BindingsUav::tex3d, tex_write);
             pass.Bind(Renderer_BindingsSrv::tex3d, tex_read);
-            pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::skysphere);
+            pass.Bind(Renderer_BindingsSrv::tex, GetLightingEnvironment());
             pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::shadow_atlas);
             pass.Bind(Renderer_BindingsSrv::tex5, Renderer_RenderTarget::cloud_shadow);
             pass.Bind(Renderer_BindingsUav::volumetric_light_indices, Renderer_Buffer::VolumetricLightIndices);
@@ -2092,7 +2092,8 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::tex, Renderer_RenderTarget::frame_render);
         pass.Bind(Renderer_BindingsUav::tex_sss, Renderer_RenderTarget::sss);
         pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::lut_brdf_specular);
-        pass.Bind(Renderer_BindingsSrv::tex3, Renderer_RenderTarget::skysphere);
+        RHI_Texture* environment = GetLightingEnvironment();
+        pass.Bind(Renderer_BindingsSrv::tex3, environment);
         // l2 sh projected from the skysphere, used for directional diffuse ibl
         RHI_Texture* tex_sky_sh = GetRenderTarget(Renderer_RenderTarget::sky_sh);
         pass.Bind(Renderer_BindingsSrv::tex5, tex_sky_sh ? tex_sky_sh : GetStandardTexture(Renderer_StandardTexture::Black));
@@ -2104,7 +2105,7 @@ namespace spartan
             tex_rt_gi = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
         }
         pass.Bind(Renderer_BindingsSrv::tex6, tex_rt_gi ? tex_rt_gi : GetStandardTexture(Renderer_StandardTexture::Black));
-        pass.Set(pass_light_image_based::environment_mip_count, static_cast<float>(GetRenderTarget(Renderer_RenderTarget::skysphere)->GetMipCount()));
+        pass.Set(pass_light_image_based::environment_mip_count, static_cast<float>(environment->GetMipCount()));
         pass.Set(pass_light_image_based::rt_gi_debug, tex_rt_gi ? static_cast<uint32_t>(max(cvar_ray_traced_gi_debug.GetValue(), 0.0f)) : 0u);
         pass.Set(pass_light_image_based::rt_gi_ready, tex_rt_gi != nullptr);
         pass.Dispatch(Renderer_RenderTarget::frame_render, Renderer::GetResolutionScale());

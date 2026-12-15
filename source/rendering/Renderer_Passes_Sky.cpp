@@ -185,7 +185,7 @@ namespace spartan
 
                 // rebuild l2 sh when the panorama mips are fresh, once a cloud environment exists
                 // the sh comes from it instead and is rebuilt at the end of each of its bakes
-                if (do_downscale && !m_pass_state.cloud_environment.environment_ready)
+                if (do_downscale && GetLightingEnvironment() == tex_skysphere)
                 {
                     Pass_Skysphere_SH_Project();
                 }
@@ -199,7 +199,7 @@ namespace spartan
     {
         // the sky lights the scene through its clouds, the cloud environment is the panorama with
         // the clouds marched into it, the bare panorama only stands in until its first bake is done
-        RHI_Texture* tex_skysphere = GetRenderTarget(m_pass_state.cloud_environment.environment_ready ? Renderer_RenderTarget::cloud_environment : Renderer_RenderTarget::skysphere);
+        RHI_Texture* tex_skysphere = GetLightingEnvironment();
         RHI_Texture* tex_sky_sh    = GetRenderTarget(Renderer_RenderTarget::sky_sh);
         RHI_Shader* shader         = GetShader(Renderer_Shader::skysphere_sh_project_c);
         if (!tex_skysphere || !tex_sky_sh || !shader || !shader->IsCompiled())
@@ -278,7 +278,8 @@ namespace spartan
     void Renderer::Pass_Clouds_Environment()
     {
         RHI_Texture* tex_environment = GetRenderTarget(Renderer_RenderTarget::cloud_environment);
-        if (!tex_environment)
+        RHI_Texture* tex_staging     = GetRenderTarget(Renderer_RenderTarget::cloud_environment_staging);
+        if (!tex_environment || !tex_staging)
         {
             return;
         }
@@ -293,6 +294,17 @@ namespace spartan
                 m_pass_state.cloud_environment.environment_strip  = 0;
             }
             m_pass_state.cloud_environment.environment_ready = false;
+            return;
+        }
+
+        if (view().frame.cloud_coverage <= 0.0f)
+        {
+            // Switching back to clouds must start a fresh panorama, even if the
+            // previous weather cleared part way through a rolling bake.
+            m_pass_state.cloud_environment.environment_ready  = false;
+            m_pass_state.cloud_environment.environment_dirty  = true;
+            m_pass_state.cloud_environment.environment_baking = false;
+            m_pass_state.cloud_environment.environment_strip  = 0;
             return;
         }
 
@@ -351,7 +363,7 @@ namespace spartan
                     pass.Bind(Renderer_BindingsSrv::tex2,  Renderer_RenderTarget::lut_atmosphere_transmittance);
                     pass.Bind(Renderer_BindingsSrv::tex3,  Renderer_RenderTarget::lut_sky_view);
                     pass.Bind(Renderer_BindingsSrv::tex3d, Renderer_RenderTarget::cloud_noise);
-                    pass.Bind(Renderer_BindingsUav::tex,   tex_environment, 0, 1);
+                    pass.Bind(Renderer_BindingsUav::tex,   tex_staging);
                     pass.Dispatch((width + 7) / 8, (rows + 7) / 8);
                 }
 
@@ -363,6 +375,9 @@ namespace spartan
             }
             else
             {
+                // Glossy reflections read mip zero. Publish all eight strips together
+                // so they never see a horizon split between two weather states.
+                RHI_CommandList::Copy(tex_staging, tex_environment, false);
                 Pass_Downscale(tex_environment, Renderer_DownsampleFilter::Average);
 
                 pass.Shader(Renderer_Shader::light_integration_environment_filter_c, "clouds_environment_filter");
@@ -378,6 +393,12 @@ namespace spartan
                     pass.Dispatch((max(1u, base_w >> mip_level) + 7) / 8, (max(1u, base_h >> mip_level) + 7) / 8);
                 }
 
+                if (m_pass_state.cloud_environment.environment_urgent)
+                {
+                    // Both GI histories accumulated the previous sky while the
+                    // new strips were being rendered. Keep them for normal drift.
+                    m_pass_state.rt_gi_history.valid = false;
+                }
                 m_pass_state.cloud_environment.environment_baking = false;
                 m_pass_state.cloud_environment.environment_strip  = 0;
                 m_pass_state.cloud_environment.environment_ready  = true;

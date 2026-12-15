@@ -755,6 +755,20 @@ namespace
         section_end();
     }
 
+    void section_grading()
+    {
+        if (section_begin("Colour grading", "World"))
+        {
+            cvar_slider("Exposure trim", "r.grade.exposure", "Brightness offset in stops after camera metering.", -4.0f, 4.0f, "%+.2f EV");
+            cvar_slider("Warmth", "r.grade.warmth", "Balance whites from cool to warm.", -1.0f, 1.0f, "%+.2f");
+            cvar_slider("Tint", "r.grade.tint", "Balance whites from green to magenta.", -1.0f, 1.0f, "%+.2f");
+            cvar_slider("Contrast", "r.grade.contrast", "Separate shadows and highlights around middle grey.", -0.5f, 0.5f, "%+.2f");
+            cvar_slider("Highlights", "r.grade.highlights", "Adjust bright surfaces before tone mapping.", -0.75f, 0.75f, "%+.2f");
+            cvar_slider("Saturation", "r.grade.saturation", "Colour intensity. 1 keeps the original colours.", 0.0f, 2.0f, "%.2f");
+        }
+        section_end();
+    }
+
     void section_display()
     {
         const bool vsync        = cvar_vsync.GetValueAs<bool>();
@@ -880,6 +894,7 @@ namespace
             cvar_slider("Height", "r.atmosphere.mist_height", "Altitude scale of the extra haze.", 1.0f, 5000.0f, "%.0f m", 1.0f, 0.0f, 1, ImGuiSliderFlags_Logarithmic);
             cvar_slider("Ground mist", "r.atmosphere.ground_mist", "Mist hugging the ground relative to the mist amount, strongest in sheltered valleys.", 0.0f, 3.0f, "%.2f", 1.0f, 10.0f, 1);
             cvar_slider("Variation", "r.atmosphere.mist_variation", "Wind driven patchiness of the mist.", 0.0f, 1.0f, "%.2f", 1.0f, 0.0f, 1);
+            cvar_slider("Grass dryness", "r.grass_dryness", "Dry patches across grass blades and distant fields.", 0.0f, 1.0f, "%.0f%%", 100.0f);
 
             bool changed = false;
             if (row_begin("Wind strength", "Drives vegetation, cloth and mist movement."))
@@ -995,6 +1010,7 @@ void RenderOptions::OnTickVisible()
         section_resolution();
         section_lighting();
         section_post_processing();
+        section_grading();
         section_display();
         section_world();
         section_editor();

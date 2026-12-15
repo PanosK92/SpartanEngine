@@ -71,7 +71,7 @@ void restir_nrd_opaque_factors(MaterialParameters mat, float3 albedo, float meta
         float max_spec = max(total_specular.r, max(total_specular.g, total_specular.b));
         total_specular = max(total_specular, max_spec * (0.5f * clearcoat));
         float coat_weight = get_rt_reflection_coat(clearcoat, metallic);
-        float coat_nrd_r = min(sqrt(coat_alpha), sqrt(ggx_alpha_from_roughness(mat.clearcoat_roughness)));
+        float coat_nrd_r = sqrt(coat_alpha);
         nrd_roughness = lerp(nrd_roughness, coat_nrd_r, broaden_clearcoat ? coat_weight * 0.5f : coat_weight);
         if (broaden_clearcoat && mat.flake_strength > 0.0f)
         {

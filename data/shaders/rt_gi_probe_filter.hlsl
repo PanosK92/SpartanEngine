@@ -214,7 +214,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float4 n_sample;
 
             // zero-blur direct texel load for coplanar far rays, parallax tangent-frame lookup for curved/near geometry
-            if (tap.alignment >= 0.995f && center_dist > 6.0f)
+            if (tap.alignment >= 0.995f && center_dist > 6.0f && rt_gi_same_basis(probe.normal, tap.normal))
             {
                 n_sample = tex[tap.origin + local_id.xy];
             }

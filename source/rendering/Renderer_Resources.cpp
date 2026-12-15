@@ -65,6 +65,7 @@ namespace spartan
                 case Renderer_RenderTarget::cloud_noise:
                 case Renderer_RenderTarget::cloud_shadow:
                 case Renderer_RenderTarget::cloud_environment:
+                case Renderer_RenderTarget::cloud_environment_staging:
                 case Renderer_RenderTarget::skysphere:
                 case Renderer_RenderTarget::sky_sh:
                 case Renderer_RenderTarget::screenshot_sdr:
@@ -236,6 +237,15 @@ namespace spartan
         BindFrameResource(m_frame_resource_index);
     }
 
+    RHI_Buffer* Renderer::ResizeGeometryInfoBuffer(const uint32_t capacity)
+    {
+        // Keep the mapped upload path used by both full and incremental updates.
+        // The RHI retires the previous allocation after its GPU users finish.
+        auto& buffer = at(buffers, Renderer_Buffer::GeometryInfo);
+        buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(Sb_GeometryInfo), capacity, nullptr, true, "geometry_info");
+        return buffer.get();
+    }
+
     void Renderer::CreateBuffers()
     {
         // per frame in flight, one frame constant slot per view plus the primary's restore after a secondary view
@@ -255,7 +265,7 @@ namespace spartan
         at(buffers, Renderer_Buffer::LightParameters)    = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage,  static_cast<uint32_t>(sizeof(Sb_Light)),    rhi_max_array_size,                     nullptr,            false, "lights");
         at(buffers, Renderer_Buffer::DummyInstance)      = make_shared<RHI_Buffer>(RHI_Buffer_Type::Instance, sizeof(Instance),                           static_cast<uint32_t>(identity.size()), &identity,          true, "dummy_instance_buffer");
         // one record per tlas instance, scattered foliage enters per instance so this outgrows the entity count
-        at(buffers, Renderer_Buffer::GeometryInfo)       = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage,  static_cast<uint32_t>(sizeof(Sb_GeometryInfo)), rhi_max_array_size * 4,                 nullptr,            true, "geometry_info");
+        ResizeGeometryInfoBuffer(geometry_info_capacity);
 
         // one buffer for every frame, each writes its own offset region so the bindless descriptors never change under in-flight commands
         at(buffers, Renderer_Buffer::Decals) = make_shared<RHI_Buffer>(
@@ -1374,6 +1384,7 @@ namespace spartan
             // float4 so the shared gaussian blur can soften it in place, mips kill distant screen-space moire
             at(render_targets, Renderer_RenderTarget::cloud_shadow)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 128, 128, 1, compute_mip_count(128, 128, 16), RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews | RHI_Texture_ConcurrentSharing, "cloud_shadow");
             at(render_targets, Renderer_RenderTarget::cloud_environment)            = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 1, compute_mip_count(renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 16), RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_environment");
+            at(render_targets, Renderer_RenderTarget::cloud_environment_staging)    = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_environment_staging");
 
             const uint32_t lowest_dimension                 = 16; // lowest mip is 16x16, preserving directional detail for diffuse IBL (1x1 loses directionality)
             // 16-bit, the night sky is a smooth gradient around 1e-4 radiometric, r11g11b10 gave its blue about 24 levels from zenith to horizon, which showed as contour bands

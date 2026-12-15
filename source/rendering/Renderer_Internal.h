@@ -50,6 +50,11 @@ namespace spartan
 
     namespace Renderer
     {
+        // One hit record per TLAS instance. Reference captures include an
+        // extended scatter range and can request more slots during a rebuild.
+        inline constexpr uint32_t geometry_info_capacity = rhi_max_array_size * 4u;
+        RHI_Buffer* ResizeGeometryInfoBuffer(uint32_t capacity);
+
         // materials whose property values alone moved in the scan HaveMaterialsChangedThisFrame last ran, they keep
         // their slot and their textures, so the upload rewrites their entries instead of repacking every material
         // empty when that scan also saw a material arrive, leave, or swap a texture
@@ -180,6 +185,10 @@ namespace spartan
             struct PathTracingState
             {
                 std::shared_ptr<RHI_Texture> accumulation;
+                std::shared_ptr<RHI_Texture> environment;
+                std::string environment_path;
+                float environment_scale = 0.0f;
+                float environment_lux = 0.0f;
                 struct Denoiser
                 {
                     std::shared_ptr<RHI_Texture> motion, normal, depth, diffuse, specular, emission, diff_factor, spec_factor, input, output, spec_input, spec_output, preview;
@@ -487,6 +496,7 @@ namespace spartan
             bool valid                          = false;
             bool can_render                     = false;
             bool render_world                   = false;
+            bool scene_recorded                 = false;
             bool xr_should_render               = false;
             bool update_skysphere               = false;
             bool has_camera                     = false;
@@ -686,6 +696,14 @@ namespace spartan
         inline auto& m_first_frame_completed = state().m_first_frame_completed;
         inline auto& m_frame_num = state().m_frame_num;
         inline auto& m_frame_packet = state().m_frame_packet;
+
+        // Sky misses and diffuse SH must agree about cloud cover. The background
+        // keeps the full resolution clear panorama, with clouds composited later.
+        inline RHI_Texture* GetLightingEnvironment()
+        {
+            const bool cloudy = m_pass_state.cloud_environment.environment_ready && view().frame.cloud_coverage > 0.0f;
+            return GetRenderTarget(cloudy ? Renderer_RenderTarget::cloud_environment : Renderer_RenderTarget::skysphere);
+        }
     }
 }
 

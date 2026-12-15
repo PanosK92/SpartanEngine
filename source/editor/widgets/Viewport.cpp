@@ -747,7 +747,7 @@ namespace
         draw->AddRectFilledMultiColor(ImVec2(rect_min.x, rect_max.y - vig_h), rect_max, vig_lo, vig_lo, vig_hi, vig_hi);
     }
 
-    void draw_empty_viewport_welcome(const ImVec2& rect_min, const ImVec2& rect_max)
+    void draw_empty_viewport_welcome(const ImVec2& rect_min, const ImVec2& rect_max, bool loading = false)
     {
         const float avail_w = rect_max.x - rect_min.x;
         const float avail_h = rect_max.y - rect_min.y;
@@ -765,12 +765,13 @@ namespace
         draw_welcome_atmosphere(draw, rect_min, rect_max, scale);
 
         const auto& worlds         = WorldSelector::GetWorlds();
-        const float title_size     = ImGui::EditorUi::scaled(36.0f);
+        const float title_size     = min(ImGui::EditorUi::scaled(36.0f), avail_w * 0.095f);
         const float tracking       = title_size * 0.55f;
         ImFont* font_bold          = Editor::font_bold ? Editor::font_bold : ImGui::GetFont();
         ImFont* font_regular       = ImGui::GetFont();
         const float title_w        = ImGui::EditorUi::calc_text_tracked("SPARTAN", tracking, font_bold, title_size);
-        const char* hint           = "no world loaded  /  open a showcase or start from scratch";
+        const char* hint           = loading ? (World::IsPreparing() ? "Preparing scene" : "Opening world")
+                                             : "no world loaded  /  open a showcase or start from scratch";
         const float hint_w         = ImGui::EditorUi::micro_label_width(hint, Editor::font_mono_medium);
 
         // responsive card strip sizing (leaves room for flanking carousel arrows)
@@ -788,7 +789,7 @@ namespace
         {
             max_cards = 3;
         }
-        const int card_count       = min(max_cards, static_cast<int>(worlds.size()));
+        const int card_count       = loading ? 0 : min(max_cards, static_cast<int>(worlds.size()));
         const float card_w         = card_count > 0 ? floor((strip_w - card_gap * (card_count - 1)) / static_cast<float>(card_count)) : 0.0f;
         const float thumb_h        = floor(card_w * 0.56f);
         const float footer_h       = ImGui::EditorUi::scaled(56.0f);
@@ -806,7 +807,7 @@ namespace
         const float actions_h      = actions_gap + btn_h;
         const float cards_block_h  = (card_count > 0) ? (section_gap + header_row_h + header_gap + card_h) : 0.0f;
 
-        const bool show_actions    = avail_w >= ImGui::EditorUi::scaled(360.0f) && avail_h >= hero_h + actions_h + ImGui::EditorUi::scaled(48.0f);
+        const bool show_actions    = !loading && avail_w >= ImGui::EditorUi::scaled(360.0f) && avail_h >= hero_h + actions_h + ImGui::EditorUi::scaled(48.0f);
         const bool show_cards      = show_actions && card_count > 0 && strip_w >= ImGui::EditorUi::scaled(360.0f) && avail_h >= hero_h + actions_h + cards_block_h + ImGui::EditorUi::scaled(64.0f);
 
         const float total_h        = hero_h + (show_actions ? actions_h : 0.0f) + (show_cards ? cards_block_h : 0.0f);
@@ -846,6 +847,14 @@ namespace
                 );
             }
             cursor_y = rule_y + hint_gap + ImGui::GetTextLineHeight();
+        }
+
+        // ProgressDialog owns the live task rows along the bottom. Never
+        // enumerate previews or present world actions during an open.
+        if (loading)
+        {
+            draw->PopClipRect();
+            return;
         }
 
         // 2. action buttons
@@ -1704,11 +1713,12 @@ Viewport::Viewport(Editor* editor) : Widget(editor)
 void Viewport::OnTickVisible()
 {
     // get viewport size
-    uint32_t width  = static_cast<uint32_t>(ImGui::GetContentRegionAvail().x);
-    uint32_t height = static_cast<uint32_t>(ImGui::GetContentRegionAvail().y);
+    const uint32_t width  = static_cast<uint32_t>(max(0.0f, ImGui::GetContentRegionAvail().x));
+    const uint32_t height = static_cast<uint32_t>(max(0.0f, ImGui::GetContentRegionAvail().y));
+    const bool loading    = World::IsLoadingFromFile();
 
     // update engine's viewport
-    if (!first_frame && RHI_Device::IsValidResolution(width, height)) // during the first frame the viewport is not yet initialized (it's size will be something weird)
+    if (!first_frame && RHI_Device::IsValidResolution(width, height))
     {
         const bool size_changed = width_previous != width || height_previous != height;
         if (size_changed)
@@ -1719,7 +1729,12 @@ void Viewport::OnTickVisible()
             resize_settle_timer = 0.0;
         }
 
-        if (cvar_resolution_output_match_viewport.GetValueAs<bool>() && !Renderer::IsStereoView())
+        // Keep the camera's aspect ratio current, but defer render target allocations during a load.
+        if (loading)
+        {
+            resize_settle_timer = 0.0;
+        }
+        else if (cvar_resolution_output_match_viewport.GetValueAs<bool>() && !Renderer::IsStereoView())
         {
             const Vector2& output       = Renderer::GetResolutionOutput();
             const bool output_out_of_sync = static_cast<uint32_t>(output.x) != width || static_cast<uint32_t>(output.y) != height;
@@ -1763,6 +1778,19 @@ void Viewport::OnTickVisible()
     // publish the viewport's screen-space rect so other systems can snap overlays to it
     m_screen_position = Vector2(screen_pos.x, screen_pos.y);
     m_screen_size     = Vector2(static_cast<float>(width), static_cast<float>(height));
+
+    // A camera can exist well before its world is ready. Use only the
+    // editor draw list here, leaving other panels and their input alone.
+    if (loading)
+    {
+        Input::SetMouseIsInViewport(false);
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+        clear_preview_state();
+        preview_drag_was_active = false;
+        ImGui::Dummy(ImVec2(m_screen_size.x, m_screen_size.y));
+        draw_empty_viewport_welcome(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), true);
+        return;
+    }
 
     // draw the image after a potential resolution change call has been made
     if (!World::GetCamera())

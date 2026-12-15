@@ -228,7 +228,7 @@ namespace spartan
             float sea_local           = 0.0f;   // sea level in tile local y
             float triangle_area       = 312.5f; // square meters, turns density per hectare into a count
             math::Vector3 tile_offset = math::Vector3::Zero;
-            function<bool(float, float, TerrainSurfaceSample&)> sample_surface;
+            function<bool(float, float, TerrainSurfaceSample&, bool)> sample_surface;
             function<bool(float, float, terrain_placement::Surface&)> sample_ground;
             const BoundingBox* mesh_bounds = nullptr;
         };
@@ -374,7 +374,7 @@ namespace spartan
                     if (!ctx.sample_surface(
                         position.x + ctx.tile_offset.x,
                         position.z + ctx.tile_offset.z,
-                        sample
+                        sample, !footprint && layer.habitat >= 1 && layer.habitat <= 3
                     ))
                         return 0.0f;
 
@@ -645,7 +645,9 @@ namespace spartan
                     float phase5 = (seed2 + seed3) * pi;
 
                     // query nearby grid cells
-                    float max_radius   = clump_radius * 1.6f;
+                    const float ragged = saturate(layer.clump_raggedness);
+                    const float max_radius = clump_radius * 1.6f;
+                    const float min_radius = clump_radius * 0.4f;
                     int32_t cell_x     = static_cast<int32_t>(floorf(cluster_xz.x / cell_size)) - grid_min_x;
                     int32_t cell_z     = static_cast<int32_t>(floorf(cluster_xz.y / cell_size)) - grid_min_z;
                     int32_t cell_range = static_cast<int32_t>(ceilf(max_radius / cell_size));
@@ -668,6 +670,17 @@ namespace spartan
                                 Vector2 tri_xz(tri.centroid.x, tri.centroid.z);
                                 Vector2 offset  = tri_xz - cluster_xz;
                                 float dist_sq   = offset.LengthSquared();
+                                // Only the annulus between the two clamped radii
+                                // depends on the angular noise. Keep the grid and
+                                // candidate order unchanged for deterministic bakes.
+                                if (dist_sq > max_radius * max_radius)
+                                    continue;
+                                if (ragged == 0.0f || dist_sq <= min_radius * min_radius)
+                                {
+                                    if (ragged != 0.0f || dist_sq <= clump_radius * clump_radius)
+                                        nearby.push_back(tri_idx);
+                                    continue;
+                                }
                                 float dist      = sqrtf(dist_sq);
                                 float angle     = atan2f(offset.y, offset.x);
                                 float norm_dist = dist / clump_radius;
@@ -682,7 +695,6 @@ namespace spartan
                                 float pos_noise  = sinf(offset.x * 0.3f + seed2 * 10.0f) * cosf(offset.y * 0.3f + seed3 * 10.0f) * 0.08f;
 
                                 // raggedness of 0 leaves a clean circle, 1 is the full organic blob
-                                const float ragged     = saturate(layer.clump_raggedness);
                                 float radius_variation = 1.0f + (noise1 + noise2 + noise3 + noise4 + noise5 + dist_noise + pos_noise) * ragged;
                                 radius_variation       = fmaxf(0.4f, fminf(1.6f, radius_variation));
 
@@ -1534,7 +1546,7 @@ namespace spartan
         // forest grass/rock/sand slope material
         ApplyDefaultMaterial();
 
-        m_platforms.clear();
+        vector<TerrainPlatform> loaded_platforms;
         if (pugi::xml_node platforms_node = node.child("platforms"))
         {
             for (pugi::xml_node pad = platforms_node.child("platform"); pad; pad = pad.next_sibling("platform"))
@@ -1585,9 +1597,15 @@ namespace spartan
 
                 if (platform.half_x > 0.05f && platform.half_z > 0.05f)
                 {
-                    m_platforms.push_back(platform);
+                    loaded_platforms.push_back(platform);
                 }
             }
+        }
+
+        {
+            unique_lock lock(m_platform_mutex);
+            m_platforms = move(loaded_platforms);
+            m_platform_index_dirty = true;
         }
 
         // regenerate terrain if we have a height map
@@ -1768,24 +1786,41 @@ namespace spartan
         return mapping;
     }
 
+    // A scatter job samples a tile thousands of times. Resolve the water entity
+    // and invert the terrain transform once for the entire job.
+    struct Terrain::SurfaceSampling
+    {
+        Vector4 mapping;
+        TerrainGridMapping grid;
+        Matrix inverse;
+        float sea;
+
+        explicit SurfaceSampling(const Terrain& terrain)
+            : mapping(terrain.GetMappingWorld()), grid(terrain.GetGridMapping()),
+              inverse(terrain.GetEntity() ? terrain.GetEntity()->GetMatrix().Inverted() : Matrix()),
+              sea(terrain.GetSeaLevelLocal())
+        {
+        }
+    };
+
     bool Terrain::SampleSurface(float world_x, float world_z, TerrainSurfaceSample& sample_out) const
     {
-        if (IsHeightfieldUnsafe())
+        if (IsHeightfieldUnsafe() || m_positions.empty() || !GetEntity())
         {
             return false;
         }
 
-        return SampleSurfaceUnguarded(world_x, world_z, sample_out);
+        return SampleSurfaceUnguarded(world_x, world_z, sample_out, SurfaceSampling(*this), true);
     }
 
-    bool Terrain::SampleSurfaceUnguarded(float world_x, float world_z, TerrainSurfaceSample& sample_out) const
+    bool Terrain::SampleSurfaceUnguarded(float world_x, float world_z, TerrainSurfaceSample& sample_out, const SurfaceSampling& sampling, bool habitat) const
     {
         if (m_positions.empty() || !GetEntity() || m_map_a_pixels.empty() || m_map_b_pixels.empty() || m_map_width == 0 || m_map_height == 0)
         {
             return false;
         }
 
-        const Vector4 mapping = GetMappingWorld();
+        const Vector4& mapping = sampling.mapping;
         float u = (world_x - mapping.x) * mapping.z;
         float v = (world_z - mapping.y) * mapping.w;
         if (!std::isfinite(u) || !std::isfinite(v) || u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f)
@@ -1807,18 +1842,20 @@ namespace spartan
         sample_out.insolation = m_map_b_pixels[offset + 1] * inv;
         sample_out.talus      = m_map_b_pixels[offset + 3] * inv;
 
-        const Vector3 local = GetEntity()->GetMatrix().Inverted() * Vector3(world_x, 0.0f, world_z);
-        const TerrainGridMapping grid = GetGridMapping();
-        const float height = TerrainSystem::SampleHeight(m_positions, m_dense_width, m_dense_height, local.x, local.z, grid);
-        const Vector3 normal = TerrainSystem::SampleNormal(m_positions, m_dense_width, m_dense_height, local.x, local.z, grid);
-        const float slope = acosf(clamp(normal.y, -1.0f, 1.0f)) * math::rad_to_deg;
-        sample_out.woodland = terrain_habitat_shared::habitat_woodland(world_x, world_z,
-            height - GetSeaLevelLocal(), slope, sample_out.insolation, sample_out.deposition);
-        sample_out.grove = terrain_habitat_shared::habitat_grove(world_x, world_z,
-            height - GetSeaLevelLocal(), slope, sample_out.woodland);
-        sample_out.scrub = (0.25f + 0.75f * (1.0f - sample_out.woodland))
-            * (1.0f - sample_out.grove * 0.65f)
-            * terrain_habitat::smooth((terrain_habitat::noise(world_x / 70.0f, world_z / 70.0f, 521u) - 0.25f) / 0.4f);
+        if (habitat)
+        {
+            const Vector3 local = sampling.inverse * Vector3(world_x, 0.0f, world_z);
+            const float height = TerrainSystem::SampleHeight(m_positions, m_dense_width, m_dense_height, local.x, local.z, sampling.grid);
+            const Vector3 normal = TerrainSystem::SampleNormal(m_positions, m_dense_width, m_dense_height, local.x, local.z, sampling.grid);
+            const float slope = acosf(clamp(normal.y, -1.0f, 1.0f)) * math::rad_to_deg;
+            sample_out.woodland = terrain_habitat_shared::habitat_woodland(world_x, world_z,
+                height - sampling.sea, slope, sample_out.insolation, sample_out.deposition);
+            sample_out.grove = terrain_habitat_shared::habitat_grove(world_x, world_z,
+                height - sampling.sea, slope, sample_out.woodland);
+            sample_out.scrub = (0.25f + 0.75f * (1.0f - sample_out.woodland))
+                * (1.0f - sample_out.grove * 0.65f)
+                * terrain_habitat::smooth((terrain_habitat::noise(world_x / 70.0f, world_z / 70.0f, 521u) - 0.25f) / 0.4f);
+        }
 
         if (m_prop_mask_pixels.size() > offset + 3)
         {
@@ -1958,15 +1995,16 @@ namespace spartan
     )
     {
         placement::ScatterContext context;
-        context.sea_local     = GetSeaLevelLocal();
+        const SurfaceSampling sampling(*this);
+        context.sea_local     = sampling.sea;
         context.triangle_area = GetTriangleArea();
         context.tile_offset   = (tile_index < m_tile_offsets.size()) ? m_tile_offsets[tile_index] : Vector3::Zero;
         context.mesh_bounds   = mesh_bounds;
-        context.sample_ground = [this](float x, float z, terrain_placement::Surface& out) -> bool
+        context.sample_ground = [this, &sampling](float x, float z, terrain_placement::Surface& out) -> bool
         {
             if (m_positions.empty())
                 return false;
-            const TerrainGridMapping mapping = GetGridMapping();
+            const TerrainGridMapping& mapping = sampling.grid;
             if (x < m_positions.front().x || z < m_positions.front().z ||
                 x > m_positions.back().x || z > m_positions.back().z)
                 return false;
@@ -1982,9 +2020,9 @@ namespace spartan
         }
         // the load worker blocks on this pool while it places, so the guard would reject every sample
         // and bake an empty scatter into the cache, like sample_ground above it reads unguarded
-        context.sample_surface = [this, translation](float x, float z, TerrainSurfaceSample& out) -> bool
+        context.sample_surface = [this, translation, &sampling](float x, float z, TerrainSurfaceSample& out, bool habitat) -> bool
         {
-            return SampleSurfaceUnguarded(x + translation.x, z + translation.z, out);
+            return SampleSurfaceUnguarded(x + translation.x, z + translation.z, out, sampling, habitat);
         };
 
         placement::find_transforms(layer, context, tile_index, transforms_out, m_triangle_data, coverage_out);
@@ -2300,7 +2338,7 @@ namespace spartan
             ApplySculptLayer();
 
             SnapshotSeed();
-            m_live_pad_active = false;
+            SetLivePlatform(nullptr);
             m_live_pad_dirty  = false;
             m_live_pad_props_dirty = false;
 
@@ -2538,7 +2576,7 @@ namespace spartan
         {
             CommitLivePad(true);
             DestroyPadOverlays();
-            m_live_pad_active   = false;
+            SetLivePlatform(nullptr);
             m_live_track_entity = 0;
         }
 
@@ -2718,17 +2756,12 @@ namespace spartan
             }
             m_props_population_step = WorldHelpers::BeginTerrainBiomeProps(this);
         }
-        // During loading there is no live scene to incrementally reveal. Keep
-        // publishing batches within a bounded slice instead of paying a whole
-        // editor frame (and another scene scan) for each four-tile batch.
-        const Stopwatch population_slice;
-        while (!m_props_population_step())
+        // Cache reads run on workers. Poll once per frame so input and the
+        // loading view keep ticking between camera-first batches.
+        if (!m_props_population_step())
         {
-            if (!World::IsPreparing() || population_slice.GetElapsedTimeMs() >= 250.0f)
-            {
-                m_props_commit_pending.store(true, memory_order_release);
-                return;
-            }
+            m_props_commit_pending.store(true, memory_order_release);
+            return;
         }
         m_props_population_step = {};
         m_progress.Finish();
@@ -2841,6 +2874,71 @@ namespace spartan
         return true;
     }
 
+    namespace
+    {
+        constexpr size_t platform_index_threshold = 32;
+
+        float platform_reach(const TerrainPlatform& pad)
+        {
+            return (fabsf(pad.half_x) + fabsf(pad.half_z)) * 1.000001f + 0.01f;
+        }
+
+        int32_t platform_cell(double position)
+        {
+            // Clamp extreme coordinates before narrowing, leaving room for inclusive iteration.
+            return static_cast<int32_t>(clamp(floor(position / 64.0), -1.0e9, 1.0e9));
+        }
+
+        uint64_t platform_key(int32_t x, int32_t z)
+        {
+            return (static_cast<uint64_t>(static_cast<uint32_t>(z)) << 32) | static_cast<uint32_t>(x);
+        }
+    }
+
+    shared_lock<shared_mutex> Terrain::LockPlatformIndex() const
+    {
+        for (;;)
+        {
+            shared_lock read(m_platform_mutex);
+            if (!m_platform_index_dirty) return read;
+            read.unlock();
+
+            unique_lock write(m_platform_mutex);
+            if (!m_platform_index_dirty) continue;
+            m_platform_cells.clear();
+            m_large_platforms.clear();
+            if (m_platforms.size() >= platform_index_threshold)
+            {
+                for (uint32_t i = 0; i < m_platforms.size(); ++i)
+                {
+                    const TerrainPlatform& pad = m_platforms[i];
+                    // Round outwards to include points accepted by the float subtraction in try_pad.
+                    const double reach = platform_reach(pad) * 1.000001;
+                    if (!std::isfinite(pad.center_x) || !std::isfinite(pad.center_z) || !(reach <= 256.0))
+                    {
+                        m_large_platforms.push_back(i);
+                        continue;
+                    }
+                    const int32_t x0 = platform_cell(pad.center_x - reach);
+                    const int32_t x1 = platform_cell(pad.center_x + reach);
+                    const int32_t z0 = platform_cell(pad.center_z - reach);
+                    const int32_t z1 = platform_cell(pad.center_z + reach);
+                    for (int32_t z = z0; z <= z1; ++z)
+                        for (int32_t x = x0; x <= x1; ++x)
+                            m_platform_cells[platform_key(x, z)].push_back(i);
+                }
+            }
+            m_platform_index_dirty = false;
+        }
+    }
+
+    void Terrain::SetLivePlatform(const TerrainPlatform* pad)
+    {
+        unique_lock lock(m_platform_mutex);
+        m_live_pad_active = pad != nullptr;
+        if (pad) m_live_pad = *pad;
+    }
+
     bool Terrain::SampleHeight(float world_x, float world_z, float& height_out, bool include_detail) const
     {
         if (!HasHeightfield())
@@ -2848,36 +2946,28 @@ namespace spartan
             return false;
         }
 
-        return SampleHeightAt(world_x, world_z, height_out, include_detail, m_platforms, false);
+        return SampleHeightAt(world_x, world_z, height_out, include_detail, false);
     }
 
-    // Keep the point sampler's pad priority, including the live pad. Reject
-    // platforms outside the row once and share the terrain read lock across it.
+    // Share both read locks across the row and use the same pad priority as a point probe.
     bool Terrain::SampleHeightRow(float first_x, float world_z, float spacing, span<float> heights) const
     {
         if (!HasHeightfield() || heights.empty()) return false;
-        const float last_x = first_x + static_cast<float>(heights.size() - 1) * spacing;
-        vector<TerrainPlatform> platforms;
-        for (const TerrainPlatform& pad : m_platforms)
-        {
-            const float reach = (fabsf(pad.half_x) + fabsf(pad.half_z)) * 1.000001f + 0.01f;
-            if (fabsf(world_z - pad.center_z) <= reach && min(first_x, last_x) - pad.center_x <= reach && pad.center_x - max(first_x, last_x) <= reach)
-                platforms.push_back(pad);
-        }
+        auto platforms = LockPlatformIndex();
         shared_lock lock(m_detail_mutex);
         for (size_t i = 0; i < heights.size(); ++i)
-            SampleHeightAt(first_x + static_cast<float>(i) * spacing, world_z, heights[i], true, platforms, true);
+            SampleHeightAt(first_x + static_cast<float>(i) * spacing, world_z, heights[i], true, true);
         return true;
     }
 
-    bool Terrain::SampleHeightAt(float world_x, float world_z, float& height_out, bool include_detail, const vector<TerrainPlatform>& platforms, bool detail_locked) const
+    bool Terrain::SampleHeightAt(float world_x, float world_z, float& height_out, bool include_detail, bool row_locked) const
     {
         auto try_pad = [&](const TerrainPlatform& pad) -> bool
         {
             // Any rotated rectangle fits inside this conservative square.
             // Most ground probes are nowhere near a building; reject those
             // before evaluating trigonometry for every platform in the world.
-            const float reach = (fabsf(pad.half_x) + fabsf(pad.half_z)) * 1.000001f + 0.01f;
+            const float reach = platform_reach(pad);
             if (fabsf(world_x - pad.center_x) > reach || fabsf(world_z - pad.center_z) > reach) return false;
             if (obb_outside_distance(
                 world_x,
@@ -2895,16 +2985,38 @@ namespace spartan
             return false;
         };
 
-        if (m_live_pad_active && try_pad(m_live_pad))
         {
-            return true;
-        }
+            shared_lock<shared_mutex> lock;
+            if (!row_locked) lock = LockPlatformIndex();
+            if (m_live_pad_active && try_pad(m_live_pad)) return true;
 
-        for (const TerrainPlatform& pad : platforms)
-        {
-            if (try_pad(pad))
+            if (m_platforms.size() < platform_index_threshold || !std::isfinite(world_x) || !std::isfinite(world_z))
             {
-                return true;
+                for (const TerrainPlatform& pad : m_platforms)
+                    if (try_pad(pad)) return true;
+            }
+            else
+            {
+                // The first bucket hit wins unless an earlier oversized pad covers the same point.
+                uint32_t hit = UINT32_MAX;
+                const auto cell = m_platform_cells.find(platform_key(platform_cell(world_x), platform_cell(world_z)));
+                if (cell != m_platform_cells.end())
+                {
+                    for (uint32_t i : cell->second)
+                    {
+                        if (try_pad(m_platforms[i]))
+                        {
+                            hit = i;
+                            break;
+                        }
+                    }
+                }
+                for (uint32_t i : m_large_platforms)
+                {
+                    if (i >= hit) break;
+                    if (try_pad(m_platforms[i])) return true;
+                }
+                if (hit != UINT32_MAX) return true;
             }
         }
 
@@ -2929,7 +3041,7 @@ namespace spartan
         }
 
         float local_height = 0.0f;
-        if (!include_detail || !(detail_locked ? SampleDetailLocalLocked(local_x, local_z, local_height) : SampleDetailLocal(local_x, local_z, local_height)))
+        if (!include_detail || !(row_locked ? SampleDetailLocalLocked(local_x, local_z, local_height) : SampleDetailLocal(local_x, local_z, local_height)))
         {
             local_height = TerrainSystem::SampleHeight(
                 m_positions,
@@ -4669,7 +4781,7 @@ namespace spartan
         if (mapping.z <= 0.0f || mapping.w <= 0.0f) return;
         const Stopwatch timer;
         generated_cache::Hash hash;
-        hash.Add(uint32_t(4)); hash.Add(grid_size); hash.Add(mapping);
+        hash.Add(uint32_t(5)); hash.Add(grid_size); hash.Add(mapping);
         vector<Entity*> roads;
         for (Entity* entity : World::GetEntities())
         {
@@ -4734,6 +4846,8 @@ namespace spartan
                 vector<uint32_t> indices;
                 if (!mesh->ReadGeometry(render->GetSubMeshIndex(), &indices, &vertices)) return;
                 const Matrix& world = entity->GetMatrix();
+                const bool shoulder = entity->GetObjectName() == "spline_road_shoulder" && entity->GetParent() &&
+                    entity->GetParent()->GetComponent<Spline>();
                 for (size_t i = 0; i + 2 < indices.size(); i += 3)
                 {
                     const Vector3 a = world * vertices[indices[i]].get_position();
@@ -4741,6 +4855,23 @@ namespace spartan
                     const Vector3 c = world * vertices[indices[i + 2]].get_position();
                     const float area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
                     if (fabsf(area) < 1e-6f) continue; // vertical curb faces have no footprint
+                    Vector4 third(c.x, c.z, 0.0f, 0.0f);
+                    if (shoulder && abs(b.y - a.y) < 5.1f && abs(c.y - a.y) < 5.1f)
+                    {
+                        // Use the two spare fields of an exclusion triangle. Keep a full precision
+                        // height origin, two 10-bit centimetre deltas and three 3-bit bank distances.
+                        // Bit 30 keeps the packed float finite and normal even on a flat shoulder.
+                        auto bank = [&](size_t k)
+                        {
+                            const float metres = abs(vertices[indices[i + k]].get_uv().x) * 2.25f;
+                            return static_cast<uint32_t>(min(7.0f, metres * 4.0f + 0.5f));
+                        };
+                        auto delta = [&](float y) { return static_cast<uint32_t>(lroundf((y - a.y) * 100.0f) + 512); };
+                        const uint32_t profile = 0x40000000u | delta(b.y) | (delta(c.y) << 10) |
+                            (bank(0) << 20) | (bank(1) << 23) | (bank(2) << 26);
+                        third.z = a.y;
+                        memcpy(&third.w, &profile, sizeof(profile));
+                    }
                     const int x0 = cell_x(min(a.x, min(b.x, c.x))), x1 = cell_x(max(a.x, max(b.x, c.x)));
                     const int z0 = cell_z(min(a.z, min(b.z, c.z))), z1 = cell_z(max(a.z, max(b.z, c.z)));
                     for (int z = z0; z <= z1; ++z)
@@ -4748,7 +4879,7 @@ namespace spartan
                     {
                         auto& cell = cells[z * grid_size + x];
                         cell.emplace_back(a.x, a.z, b.x, b.z);
-                        cell.emplace_back(c.x, c.z, 0.0f, 0.0f);
+                        cell.push_back(third);
                     }
                 }
             };
@@ -4812,9 +4943,17 @@ namespace spartan
         m_prop_instance_seed[entity_id] = seed;
     }
 
-    bool Terrain::IsOnRoad(float world_x, float world_z) const
+    bool Terrain::IsOnRoad(float world_x, float world_z, float clearance) const
     {
         if (m_road_exclusions.size() < 2) return false;
+        if (clearance > 0.0f)
+        {
+            // Footprint probes can land in neighbouring exclusion cells.
+            constexpr float d = 0.70710678f;
+            static const Vector2 ring[] = {{1,0}, {d,d}, {0,1}, {-d,d}, {-1,0}, {-d,-d}, {0,-1}, {d,-d}};
+            for (const Vector2& dir : ring)
+                if (IsOnRoad(world_x + dir.x * clearance, world_z + dir.y * clearance)) return true;
+        }
         const Vector4& mapping = m_road_exclusions[0];
         const float u = (world_x - mapping.x) * mapping.z, v = (world_z - mapping.y) * mapping.w;
         if (u < 0.0f || v < 0.0f || u > 1.0f || v > 1.0f) return false;
@@ -4948,6 +5087,7 @@ namespace spartan
             Render* render;
             Matrix world;
             const vector<Instance>* seed;
+            const TerrainScatterLayer* surface;
             vector<Instance> kept;
         };
         vector<PropFilter> filters;
@@ -4967,7 +5107,7 @@ namespace spartan
                     auto seed = m_prop_instance_seed.find(id);
                     if (seed != m_prop_instance_seed.end())
                     {
-                        filters.push_back({render, entity->GetMatrix(), &seed->second, {}});
+                        filters.push_back({render, entity->GetMatrix(), &seed->second, SurfacePropLayer(entity), {}});
                     }
                     else if (entity->GetChildrenCount() == 0)
                     {
@@ -5007,17 +5147,22 @@ namespace spartan
         // Scene lookup and publication stay on the main thread. Workers only
         // read immutable seeds, road footprints and captured transforms.
         const Stopwatch filter_timer;
+        const Matrix terrain_inverse = m_entity_ptr->GetMatrix().Inverted();
         if (!filters.empty()) ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
         {
             for (uint32_t i = begin; i < end; ++i)
             {
                 PropFilter& filter = filters[i];
+                const Vector3 offset = (filter.world * terrain_inverse).GetTranslation();
                 filter.kept.reserve(filter.seed->size());
                 for (const Instance& local : *filter.seed)
                 {
                     const Vector3 position = filter.world * Vector3(local.position_x, local.position_y, local.position_z);
-                    if (!on_road(position.x, position.z) && !on_pad(position.x, position.z))
-                        filter.kept.push_back(local);
+                    const float clearance = filter.surface ? 0.56f * max(local.scale_x, local.scale_z) : 0.0f;
+                    if (IsOnRoad(position.x, position.z, clearance) || on_pad(position.x, position.z))
+                        continue;
+                    filter.kept.push_back(local);
+                    if (filter.surface) SeatSurfaceProp(filter.kept.back(), offset, *filter.surface);
                 }
             }
         }, static_cast<uint32_t>(filters.size()));
@@ -6195,7 +6340,7 @@ namespace spartan
 
         ApplySculptLayer();
         SnapshotSeed();
-        m_live_pad_active = false;
+        SetLivePlatform(nullptr);
         m_live_pad_dirty  = false;
         m_live_pad_props_dirty = false;
         if (!ProgressTracker::IsLoading(ProgressType::World))
@@ -6325,7 +6470,7 @@ namespace spartan
         m_index_count            = 0;
         m_triangle_count         = 0;
         m_area_km2               = 0.0f;
-        m_live_pad_active    = false;
+        SetLivePlatform(nullptr);
         m_live_pad_dirty     = false;
         m_live_pad_props_dirty = false;
         m_live_pad           = {};

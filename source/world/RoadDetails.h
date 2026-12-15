@@ -99,10 +99,10 @@ namespace spartan::road_details
                 materials[finish]->SetPackedSources(0, "", assets+"reflector_roughness.png", "", "");
                 materials[finish]->SetProperty(MaterialProperty::Roughness,1.0f);
                 materials[finish]->SetProperty(MaterialProperty::Normal,1.0f);
-                materials[finish]->SetProperty(MaterialProperty::Clearcoat,1.0f);
-                materials[finish]->SetProperty(MaterialProperty::Clearcoat_Roughness,.06f);
-                materials[finish]->SetProperty(MaterialProperty::EmissiveFromAlbedo,1.0f);
-                materials[finish]->SetProperty(MaterialProperty::EmissiveIntensity,.04f);
+                // Amber inserts reflect the sky and headlamps. Albedo
+                // emission at full strength made each one a 100,000 nit lamp.
+                materials[finish]->SetProperty(MaterialProperty::Clearcoat,.70f);
+                materials[finish]->SetProperty(MaterialProperty::Clearcoat_Roughness,.18f);
             }
         }
         Entity* part = World::CreateEntity();

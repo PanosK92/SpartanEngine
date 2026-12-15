@@ -18,6 +18,16 @@ Commercial use requires written permission and negotiated payment terms.
 // altitude of the cumulus base, the plane the shadow map is indexed on
 static const float cumulus_bottom_alt = 1500.0;
 
+// In a closed deck the solar beam becomes diffuse light. Ease back to
+// the volumetric solution near the cloud base and at twilight.
+static const float overcast_diffuse_transmission = 0.22;
+float overcast_fraction(float altitude, float sun_elevation)
+{
+    float deck = smoothstep(0.86, 1.0, buffer_frame.cloud_coverage);
+    return deck * (1.0 - smoothstep(cumulus_bottom_alt - 250.0, cumulus_bottom_alt, altitude))
+                * smoothstep(0.0, 0.24, sun_elevation);
+}
+
 // cloud shadow map, cumulus transmittance toward the sun stored as a 2d map indexed by where
 // the sun ray crosses the cloud base plane, baked by the CLOUD_SHADOW kernel in clouds.hlsl
 // and sampled by the volumetric fog march so the sun shafts thread through the cloud gaps

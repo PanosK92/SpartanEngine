@@ -60,18 +60,31 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     // diffuse energy uses roughness-modified fresnel for proper energy conservation
     const float3 F              = fresnel_schlick_roughness(n_dot_v, surface.F0, surface.roughness);
-    const float3 diffuse_energy = compute_diffuse_energy(F, surface.metallic);
+    float3 diffuse_energy = compute_diffuse_energy(F, surface.metallic);
+    float reflection_roughness = surface.roughness;
+    if (surface.clearcoat > 0.0f && surface.is_opaque())
+    {
+        diffuse_energy = coat_diffuse_energy(diffuse_energy, surface.F0, surface.metallic, surface.ior, surface.clearcoat, n_dot_v);
+        if (!is_ray_traced_reflections_enabled())
+        {
+            float coat_weight = coat_environment(surface.F0, surface.metallic, surface.ior, surface.roughness,
+                n_dot_v, surface.clearcoat, surface.clearcoat_roughness, specular_energy);
+            specular_energy += coat_weight * lerp(1.0f, surface.coat_tint, saturate(surface.coat_tint_strength));
+            reflection_roughness = lerp(surface.roughness, sqrt(saturate(surface.clearcoat_roughness)),
+                get_rt_reflection_coat(surface.clearcoat, surface.metallic));
+        }
+    }
 
     // specular reflection setup
-    float3 dominant_specular_direction = get_dominant_specular_direction(surface.normal, view_dir, surface.roughness);
+    float3 dominant_specular_direction = get_dominant_specular_direction(surface.normal, view_dir, reflection_roughness);
     float mip_count_environment        = pass_float(pass_light_image_based::environment_mip_count);
-    float mip_level                    = surface.roughness * surface.roughness * (mip_count_environment - 1.0f);
+    float mip_level                    = reflection_roughness * reflection_roughness * (mip_count_environment - 1.0f);
     
     // water has analytic normals and an unoccluded sky view, the ao and bent normal terms run on placeholder data and wrongly crush its reflection, so the open ocean keeps only the horizon fade
     float specular_occlusion = 1.0f;
     if (!surface.is_water())
     {
-        specular_occlusion = specular_occlusion_bent(surface.bent_normal, surface.occlusion, dominant_specular_direction, n_dot_v, surface.roughness, surface.roughness_alpha);
+        specular_occlusion = specular_occlusion_bent(surface.bent_normal, surface.occlusion, dominant_specular_direction, n_dot_v, reflection_roughness, reflection_roughness * reflection_roughness);
     }
 
     // horizon fade, lagarde 2014, stops sampling the panorama below the surface plane
@@ -99,15 +112,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         sky_sh,
         ibl_visibility
     );
-    // Thin leaves receive luminous sky transmission through their reverse side, weighted by crown cavity visibility
-    float3 transmitted_sky = 0.0f;
-    if (surface.is_foliage() && !surface.is_transparent())
-    {
-        float transmit_vis = lerp(ibl_visibility, 1.0f, 0.22f);
-        transmitted_sky = sh_irradiance_l2(-surface.normal, sky_sh, transmit_vis) *
-                          saturate(surface.subsurface_scattering) * 0.48f *
-                          foliage_transmission_tint(surface.albedo.rgb);
-    }
     float3 multi_bounce = gtao_multi_bounce(ibl_visibility, surface.albedo.rgb);
     float3 bounce_boost = multi_bounce / ibl_visibility;
 
@@ -124,15 +128,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             return;
         }
         indirect_diffuse_irradiance = rt_gi_irradiance;
-        if (surface.is_foliage() && !surface.is_transparent())
-        {
-            transmitted_sky = rt_gi_irradiance * PI * saturate(surface.subsurface_scattering) * 0.48f * foliage_transmission_tint(surface.albedo.rgb);
-        }
     }
 
-    // SH convolution returns irradiance, so the Lambert BRDF still needs 1/pi.
-    float3 diffuse_ibl          = indirect_diffuse_irradiance * diffuse_energy * surface.albedo.rgb;
-    float3 diffuse_ibl_transmit = transmitted_sky * INV_PI * diffuse_energy * surface.albedo.rgb;
+    if (surface.is_foliage() && surface.is_opaque() && surface.subsurface_scattering > 0.0f)
+    {
+        // The mean incidence cosine of diffuse irradiance is 2/3. Probe GI only
+        // supplies one hemisphere, use it as a local estimate instead of adding sky twice.
+        float3 reverse_irradiance = use_rt_gi ? indirect_diffuse_irradiance
+            : sh_irradiance_l2(-surface.normal, sky_sh, ibl_visibility) * INV_PI;
+        float3 transmission = foliage_transmittance(surface.albedo, surface.subsurface_radius,
+            surface.thickness, surface.ior, 2.0f / 3.0f);
+        indirect_diffuse_irradiance += reverse_irradiance * transmission * saturate(surface.subsurface_scattering);
+    }
+
+    float3 diffuse_ibl = indirect_diffuse_irradiance * diffuse_energy * surface.albedo.rgb;
     float3 specular_ibl = specular_skysphere * specular_energy * specular_occlusion;
     if (surface.is_foliage())
     {
@@ -168,8 +177,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     {
         diffuse_ibl = 0.0f;
     }
-
-    diffuse_ibl += diffuse_ibl_transmit;
 
     // metallic flakes mirror the surroundings through a lobe far wider than the traced reflection, the
     // sky irradiance stands in for it, half of what they reflect is trapped by the coat's total internal reflection

@@ -2426,7 +2426,7 @@ namespace spartan
         pass.ArrayIndex(eye_layer == rhi_all_mips ? 0 : eye_layer);
         pass.Multiview(false);
 
-        RHI_Texture* tex_skysphere = GetRenderTarget(Renderer_RenderTarget::skysphere);
+        RHI_Texture* tex_skysphere = GetLightingEnvironment();
         RHI_Texture* tex_sky_sh    = GetRenderTarget(Renderer_RenderTarget::sky_sh);
         RHI_Texture* tex_black     = GetStandardTexture(Renderer_StandardTexture::Black);
 

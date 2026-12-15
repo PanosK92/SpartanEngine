@@ -229,7 +229,7 @@ struct FrameBufferData
     SHARED_FLOAT  radial_blur_hub_count;
     // UTC fraction of the calendar day; the star catalogue uses the ephemeris transform below.
     SHARED_FLOAT  time_of_day;
-    SHARED_FLOAT  padding_radial_1;
+    SHARED_FLOAT  grass_dryness; // 0..1 seasonal drying, shared by blades and terrain
     SHARED_FLOAT  padding_radial_2;
     SHARED_FLOAT4 celestial_moon; // xyz observer direction, w illuminated fraction
     SHARED_FLOAT4 celestial_sun; // xyz observer direction, w lunar angular radius
@@ -553,6 +553,7 @@ namespace pass_path_tracing
     static const SHARED_UINT phase = 3;
     static const SHARED_UINT write_guides = 4;
     static const SHARED_UINT denoiser_samples = 5;
+    static const SHARED_UINT environment_scale = 6; // positive for a captured sky
 }
 
 namespace pass_restir_temporal
@@ -730,6 +731,8 @@ namespace pass_output
     static const SHARED_UINT tonemapping   = 0; // uint
     static const SHARED_UINT force_sdr     = 1; // bool
     static const SHARED_UINT output_linear = 2; // bool, sdr without the srgb encode, for targets that encode on write
+    static const SHARED_UINT white_balance = 3; // float3, linear RGB gains including exposure trim
+    static const SHARED_UINT grade         = 6; // float3, contrast, highlights and saturation
 }
 
 namespace pass_dlss_reactivity
@@ -752,6 +755,7 @@ namespace pass_auto_exposure
 {
     static const SHARED_UINT adaptation_speed      = 0; // float
     static const SHARED_UINT exposure_compensation = 1; // float
+    static const SHARED_UINT has_depth             = 2; // bool
 }
 
 namespace pass_downsample
@@ -894,7 +898,7 @@ struct MaterialParameters
     SHARED_FLOAT pearl_strength;
     SHARED_FLOAT ior;
     SHARED_FLOAT absorption SHARED_DEFAULT(0.0f); // beer lambert dye density for glass, independent of alpha
-    SHARED_FLOAT thickness  SHARED_DEFAULT(0.0f); // shell thickness in meters for glass parallax and optical path
+    SHARED_FLOAT thickness  SHARED_DEFAULT(0.0f); // glass shell or foliage sheet thickness in meters
 
     // terrain, two disjoint roles sharing one block
     // on a terrain layer material these carry the procedural rule that decides where the layer appears
@@ -945,6 +949,7 @@ struct MaterialParameters
 
 #ifndef __cplusplus
     bool has_subsurface_profile() { return subsurface_scattering > 0.0f && max(max(subsurface_radius.x, subsurface_radius.y), subsurface_radius.z) > 0.0f; }
+    bool is_foliage()            { return (flags & ((1u << 11) | (1u << 12) | (1u << 21))) != 0u; }
     bool is_thin_walled()        { return (dielectric_flags & 1u) != 0; }
     // the left handed import mirrors the tangent frame, so the bitangent rebuilt from cross(n, t) points down the texture
     bool is_normal_green_up()    { return (dielectric_flags & 2u) != 0; }

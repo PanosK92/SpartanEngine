@@ -107,11 +107,18 @@ float particle_shadow_transmittance(float3 world_pos, float3 light_dir, float ma
 // and for every light in stereo, the denoised masks only exist for the left eye
 float trace_local_light_visibility(Surface surface, Light light)
 {
+    // Match the shadow mask pass. Backlit cards trace from the light-facing side.
+    float3 normal = surface.normal;
+    if (surface.is_foliage())
+    {
+        normal = get_geometric_normal(surface.uv);
+        normal *= dot(normal, light.to_pixel) > 0.0f ? -1.0f : 1.0f;
+    }
     if (light.is_directional())
     {
         float3 direction = normalize(-light.forward);
         float offset     = max(0.01f + surface.camera_to_pixel_length * 0.0001f, rt_lod_offset(surface.camera_to_pixel_length));
-        return rt_trace_visibility(surface.position + surface.normal * offset, direction, 1000.0f);
+        return rt_trace_visibility(surface.position + normal * offset, direction, 1000.0f);
     }
 
     float3 target = light.is_area()
@@ -130,7 +137,7 @@ float trace_local_light_visibility(Surface surface, Light light)
 
     float3 direction = to_light / distance;
     float offset     = max(0.001f + min(surface.camera_to_pixel_length * 0.00001f, 0.002f), rt_lod_offset(surface.camera_to_pixel_length));
-    float3 origin    = surface.position + surface.normal * offset;
+    float3 origin    = surface.position + normal * offset;
     return rt_trace_visibility(origin, direction, distance - emitter_safety);
 }
 #endif
@@ -313,14 +320,14 @@ float3 sample_nrd_area_shadow(float2 uv, uint slot)
 }
 
 // Demodulated diffuse: composition applies the actual leaf/blade albedo once.
-float3 subsurface_scattering(Surface surface, Light light)
+float3 subsurface_scattering(Surface surface, Light light, float3 base_albedo)
 {
     float3 L = -light.to_pixel;
-    float3 V = -surface.camera_to_pixel;
     if (surface.is_foliage())
     {
-        float response = foliage_transmission_response(dot(surface.normal, L), dot(V, -L));
-        return light.radiance * response * foliage_transmission_tint(surface.albedo.rgb);
+        float incidence = saturate(dot(surface.normal, -L));
+        return light.radiance * (incidence * INV_PI) * foliage_transmittance(
+            base_albedo, surface.subsurface_radius, surface.thickness, surface.ior, incidence);
     }
     return light.radiance * subsurface_diffuse_response(dot(surface.normal, L));
 }
@@ -394,6 +401,7 @@ void evaluate_light(
     uint    light_index,
     uint2   pixel_xy,
     Surface surface,
+    float3  base_albedo,
     bool    is_transparent,
     float3  diffuse_precomputed,
     float3  specular_precomputed,
@@ -411,7 +419,20 @@ void evaluate_light(
     {
 #ifdef RAY_TRACING_ENABLED
         light.radiance = light_radiance_raw;
-        out_diffuse += subsurface_transmission(surface, light) * saturate(surface.subsurface_scattering) *
+        float3 transmitted = 0.0f;
+        if (surface.is_foliage())
+        {
+            if (light.can_contribute() && dot(surface.normal, light.to_pixel) > 0.0f)
+            {
+                float visibility = light.has_shadows() ? trace_local_light_visibility(surface, light) : 1.0f;
+                transmitted = subsurface_scattering(surface, light, base_albedo) * visibility;
+            }
+        }
+        else
+        {
+            transmitted = subsurface_transmission(surface, light);
+        }
+        out_diffuse += transmitted * saturate(surface.subsurface_scattering) *
             (1.0f - surface.metallic) * (1.0f - surface.F0);
 #endif
         return;
@@ -422,21 +443,21 @@ void evaluate_light(
     float3 L_diffuse_term  = 0.0f;
     float3 L_subsurface    = 0.0f;
     float  micro_shadow    = 1.0f;
-    // a diffusion profile keeps the whole lambert lobe here, the subsurface pass spreads it afterwards,
-    // the wrapped lobe below is the cheap stand in for materials without one
-    bool   has_profile         = surface.has_subsurface_profile() && surface.metallic < 1.0f;
-    float  scattering_fraction = has_profile || surface.is_water() ? 0.0f : saturate(surface.subsurface_scattering);
+    // Only solids use the exit-surface query and skin lobes. A thin sheet transmits
+    // the shadowed light below, then shares the same spatial diffusion pass.
+    bool   solid_profile       = !surface.is_foliage() && surface.has_subsurface_profile() && surface.metallic < 1.0f;
+    float  scattering_fraction = solid_profile || surface.is_water() ? 0.0f : saturate(surface.subsurface_scattering);
 
     // brdf needs light.radiance, sss needs only raw energy, the gate admits either path
     // cull the inverse square tail clustering cannot, skip when the exposed contribution is sub perceptual
     bool light_can_contribute       = light.can_contribute();
     bool has_hair                   = surface.is_hair() && !is_transparent;
-    bool is_eye_surface             = !has_hair && !is_transparent && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f;
+    bool is_eye_surface             = !surface.is_foliage() && !has_hair && !is_transparent && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f;
     bool has_brdf                   = any(light.radiance > 0.0f);
     bool has_sss                    = scattering_fraction > 0.0f && surface.metallic < 1.0f;
     // back lit thin parts measure the solid with rays, without a tlas the shadow slices of a local light stand in for them
     bool transmission_ray_traced    = is_ray_traced_shadows_enabled();
-    bool has_transmission           = has_profile && !is_transparent && !is_eye_surface && (transmission_ray_traced || (light.has_shadows() && !light.is_directional()));
+    bool has_transmission           = solid_profile && !is_transparent && !is_eye_surface && (transmission_ray_traced || (light.has_shadows() && !light.is_directional()));
 
     if (!surface.is_sky() && light_can_contribute && (has_brdf || has_sss || has_transmission || has_hair))
     {
@@ -605,7 +626,7 @@ void evaluate_light(
         float original_roughness_alpha = surface.roughness_alpha;
         if (light.is_area())
         {
-            if (has_hair || (has_profile && surface.clearcoat <= 0.05f))
+            if (has_hair || (solid_profile && surface.clearcoat <= 0.05f))
             {
                 // Add the angular variance of the emitter in half-vector space.
                 // The isotropic approximation below would make a smooth fiber
@@ -621,7 +642,7 @@ void evaluate_light(
         }
 
         float3 L_specular_lobes = 0.0f;
-        const bool is_skin_surface = !has_hair && !is_transparent && !is_eye_surface && has_profile && surface.clearcoat <= 0.05f;
+        const bool is_skin_surface = !has_hair && !is_transparent && !is_eye_surface && solid_profile && surface.clearcoat <= 0.05f;
         if (has_hair)
         {
             // Sample the real G-buffer hair albedo because light.hlsl builds Surface with replace_color_with_one=true.
@@ -681,8 +702,7 @@ void evaluate_light(
 
                 if (surface.clearcoat > 0.0f)
                 {
-                    // the base is lit through the coat, what the coat reflects never reaches it
-                    L_specular_lobes *= 1.0f - F_Schlick(0.04f, 1.0f, angular_info.v_dot_h) * surface.clearcoat;
+                    L_specular_lobes *= coat_transmission(surface.clearcoat, angular_info.n_dot_v, angular_info.n_dot_l);
                     L_specular_lobes += BRDF_Specular_Clearcoat(surface, angular_info);
                 }
             }
@@ -709,7 +729,7 @@ void evaluate_light(
             // sss uses raw radiance so it can fire on back faced surfaces
             Light light_sss    = light;
             light_sss.radiance = light_radiance_raw;
-            L_subsurface += subsurface_scattering(surface, light_sss) * scattering_fraction;
+            L_subsurface += subsurface_scattering(surface, light_sss, base_albedo) * scattering_fraction;
         }
 
         L_specular_sum += L_specular_lobes;
@@ -738,15 +758,19 @@ void evaluate_light(
         }
     }
 
-    // micro_shadow defaults to 1 for sky and transparent paths
-    // sss is not folded in since back lit surfaces have meaningless n_dot_l
+    // Both sides of a leaf already share canopy, cast and contact visibility.
+    // Applying the solid-surface AO terminator only to the reflected lobe can
+    // extinguish it while the same leaf still transmits light from behind.
+    const bool canopy_leaf = has_sss && surface.is_foliage() && !surface.is_grass_blade() && !surface.is_flower();
     // Share the dielectric/coat diffuse budget instead of adding an unbounded glow.
     // Backlit surfaces skip the specular BRDF, so explicitly retain its metal/Fresnel rejection.
     float3 scattering_energy = has_brdf ? surface.diffuse_energy : (1.0f - surface.metallic) * (1.0f - surface.F0);
-    const bool is_skin_cavity = !has_hair && !is_transparent && has_profile && surface.clearcoat <= 0.05f;
+    const bool is_skin_cavity = !has_hair && !is_transparent && solid_profile && surface.clearcoat <= 0.05f;
     float3 diffuse_micro_shadow = is_skin_cavity
         ? pow(max(micro_shadow, 0.05f), float3(0.58f, 0.86f, 1.08f))
         : float3(micro_shadow, micro_shadow, micro_shadow);
+    if (canopy_leaf)
+        diffuse_micro_shadow = 1.0f;
     out_diffuse  += (L_diffuse_term * light.radiance * diffuse_precomputed * surface.diffuse_energy) * diffuse_micro_shadow
                  + L_subsurface * scattering_energy * surface.alpha;
     out_specular += (L_specular_sum * light.radiance * specular_precomputed) * micro_shadow;
@@ -760,7 +784,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // Alpha alone selects the pass. In particular the transparent dispatch
     // can reject opaque pixels before fetching their material and SSAO guides.
     float2 uv = (thread_id.xy + 0.5f) / resolution_out;
-    float alpha = tex_albedo.SampleLevel(samplers[sampler_point_clamp], uv, 0).a;
+    float4 base = tex_albedo.SampleLevel(samplers[sampler_point_clamp], uv, 0);
+    float alpha = base.a;
     bool transparent = alpha > 0.0f && alpha < 1.0f;
     if ((pass_is_opaque() && transparent) || (pass_is_transparent() && !transparent))
         return;
@@ -797,6 +822,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             0u,
             thread_id.xy,
             surface,
+            base.rgb,
             is_transparent,
             diffuse_precomputed,
             specular_precomputed,
@@ -824,6 +850,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 light_idx,
                 thread_id.xy,
                 surface,
+                base.rgb,
                 is_transparent,
                 diffuse_precomputed,
                 specular_precomputed,
@@ -833,8 +860,19 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    // alpha marks the pixels whose diffuse light the subsurface pass spreads, their neighbours only gather from marked ones
-    float diffuses = pass_is_opaque() && surface.is_opaque() && surface.has_subsurface_profile() && surface.metallic < 1.0f ? 1.0f : 0.0f;
+    // Keep thin sheets and solids in separate diffusion groups. Most vegetation is
+    // subpixel at driving distances, skip its material and depth reads in the gather.
+    float diffuses = 0.0f;
+    if (pass_is_opaque() && surface.is_opaque() && surface.has_subsurface_profile() && surface.metallic < 1.0f)
+    {
+        diffuses = 1.0f;
+        if (surface.is_foliage())
+        {
+            float radius = max(max(surface.subsurface_radius.r, surface.subsurface_radius.g), surface.subsurface_radius.b);
+            float limit = 2.5f * radius * abs(get_projection()[1][1]) * get_render_resolution_active().y;
+            diffuses = linearize_depth(surface.depth) <= limit ? 2.0f : 0.0f;
+        }
+    }
 
     tex_uav[thread_id.xy]  = validate_output(float4(out_diffuse,  diffuses));
     tex_uav2[thread_id.xy] = validate_output(float4(out_specular, 1.0f));

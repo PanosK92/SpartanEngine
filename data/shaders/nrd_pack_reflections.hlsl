@@ -25,8 +25,9 @@ Texture2D<uint2> tex_normal_previous : register(t87);
 // filtering and virtual-image reprojection follow the lobe actually traced.
 float get_nrd_roughness(float2 uv)
 {
-    float coat;
-    return sqrt(ggx_alpha_from_roughness(get_rt_reflection_roughness(uv, coat)));
+    float coat, alpha;
+    get_rt_reflection_roughness(uv, coat, alpha);
+    return sqrt(alpha);
 }
 
 // radiance shaded for pixel, read from where the shade pass stored it, which is the packed column under checkerboard
@@ -53,9 +54,9 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
     float4 reflection       = tex[source];
     float3 radiance         = max(reflection.rgb, 0.0f);
     float  hit_dist         = abs(reflection.a);
-    float  source_coat;
-    float  source_roughness = get_rt_reflection_roughness(uv, source_coat);
-    float  nrd_roughness    = sqrt(ggx_alpha_from_roughness(source_roughness));
+    float  source_coat, source_alpha;
+    float  source_roughness = get_rt_reflection_roughness(uv, source_coat, source_alpha);
+    float  nrd_roughness    = sqrt(source_alpha);
     float  norm_hit_dist    = REBLUR_FrontEnd_GetNormHitDist(hit_dist, view_z, k_reblur_hit_dist_params, nrd_roughness);
 
     // Depth- and geometric-normal-aware 3x3 trimmed neighborhood firefly suppressor & hit-distance stabilizer.

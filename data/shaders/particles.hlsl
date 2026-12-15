@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #ifdef RENDER
 #include "brdf.hlsl"
 #include "common_particle_lighting.hlsl"
+#include "spherical_harmonics.hlsl"
 #include "shadow_mapping.hlsl"
 #include "light_cluster.hlsl"
 #include "rt_visibility.hlsl"
@@ -296,7 +297,11 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         p.wake_origin  = float4(random_direction(seed + 997u) * (1.0 + 3.0 * rng(seed + 1009u)), 0.0);
         p.birth_effect = float4(tangent, 1.0);
         p.ground_plane = float4(0.0, 0.0, 0.0, emitter.render_mode == 5u ? 0.0 : 0.0001);
-        if (emitter.leaf_material != 0xffffffffu)
+        // Ground litter is already weathered. Use the effect's dry pigment
+        // range even when a live canopy supplied the spawn position.
+        if (emitter.render_mode == 5u)
+            p.birth_color.rgb = lerp(emitter.start_color.rgb, emitter.end_color.rgb, rng(seed + 947u));
+        else if (emitter.leaf_material != 0xffffffffu)
             p.birth_color.rgb = canopy_leaf_color(emitter, seed + 941u);
         else
         {
@@ -1937,7 +1942,7 @@ float3 evaluate_particle_light(uint light_index, uint2 pixel, Surface surface, b
     return BRDF_Diffuse(surface, angular_info) * light.radiance;
 }
 
-float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucency)
+float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucency, bool litter)
 {
     // skylight, the flat eight percent term had no illuminant at all so the warm sun was the only
     // thing with a hue and smoke read brown, the divide by pi keeps it in the same units as the
@@ -1950,7 +1955,14 @@ float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucen
 
     // a leaf is an opaque surface, not a puff of scattering medium, so it takes the skylight the
     // ground around it takes, more from above than from the ground bounce below
-    if (translucency > 0.0)
+    if (litter)
+    {
+        // Match the road's sky irradiance, including dry overcast weather.
+        float3 sky_sh[9];
+        sh_load_l2(tex5, sky_sh);
+        ambient = surface.albedo * sh_irradiance_l2(surface.bent_normal, sky_sh, surface.occlusion) * INV_PI;
+    }
+    else if (translucency > 0.0)
     {
         float hemisphere = surface.occlusion * (0.55 + 0.45 * surface.normal.y);
         ambient = surface.albedo * (night_sky_radiance(surface.normal.y) + night_airglow_rad + particle_sky_radiance(get_sky_fill_radiance() * leaf_sky_fill * INV_PI)) * hemisphere;
@@ -2259,12 +2271,12 @@ particle_output main_ps(ps_input input)
             float3 grad = sign(det) * (relief_dx * r1 + relief_dy * r2);
             surface.normal          = safe_normalize(abs(det) * face - grad, face);
             surface.bent_normal     = face;
-            surface.roughness       = input.nature_shape.y < -1.5 ? 0.8 : 0.55; // waxy cuticle on top, matte below
+            surface.roughness       = nature == 5u || input.nature_shape.y < -1.5 ? 0.8 : 0.55; // waxy top only on fresh leaves
             surface.roughness_alpha = surface.roughness * surface.roughness;
             surface.occlusion       = lerp(0.3, 1.0, saturate(input.render_params.z)); // open sky fraction, a covered leaf still gets the bounce
             translucency            = leaf_translucency;
         }
-        lit_color = evaluate_particle_lighting(uint2(pixel), surface, translucency);
+        lit_color = evaluate_particle_lighting(uint2(pixel), surface, translucency, nature == 5u);
         if (nature == 6u)
         {
             // Thin vapor scatters a fraction of the incident light. Roll off

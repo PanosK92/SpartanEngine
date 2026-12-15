@@ -113,6 +113,7 @@ namespace spartan
                 case MaterialProperty::IsRoadSurface:               return "is_road_surface";
                 case MaterialProperty::IsRoadPaint:                 return "is_road_paint";
                 case MaterialProperty::IsGuardrail:                 return "is_guardrail";
+                case MaterialProperty::IsRoadShoulder:              return "is_road_shoulder";
                 case MaterialProperty::RoadHalfWidth:               return "road_half_width";
                 case MaterialProperty::WindAnimation:              return "wind_animation";
                 case MaterialProperty::ColorVariationFromInstance: return "color_variation_from_instance";
@@ -858,7 +859,7 @@ namespace spartan
             {
                 SetPropertyInternal(MaterialProperty::Roughness,           0.35f,  false);
                 SetPropertyInternal(MaterialProperty::Clearcoat,           1.0f,   false);
-                SetPropertyInternal(MaterialProperty::Clearcoat_Roughness, 0.03f,  false);
+                SetPropertyInternal(MaterialProperty::Clearcoat_Roughness, 0.014f, false);
                 SetPropertyInternal(MaterialProperty::Normal,              0.0f,   false);
                 break;
             }
@@ -1494,7 +1495,9 @@ namespace spartan
             {
                 uint32_t index       = type * slots_per_texture + slot;
                 RHI_Texture* texture = m_textures[index];
-                if (is_packed && texture && !texture->CanSaveToFile() && !FileSystem::Exists(texture->GetResourceFilePath()))
+                // Entering play can autosave a material without saving its generated
+                // textures. Only a world save can publish a pending packed file.
+                if (is_packed && texture && !(World::IsSaving() && texture->CanSaveToFile()) && !FileSystem::Exists(texture->GetResourceFilePath()))
                 {
                     texture = nullptr;
                 }

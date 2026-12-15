@@ -131,8 +131,8 @@ namespace spartan
 
         IsGuardrail,                // galvanized roadside hardware
 
-        // sentinel
         IsRiver,                    // flowing water with downstream mesh coordinates
+        IsRoadShoulder,             // gravel U is signed distance from the pavement in texture repeats
         Max                         // total number of properties
     };
 

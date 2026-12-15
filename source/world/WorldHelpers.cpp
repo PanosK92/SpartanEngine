@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Camera.h"
 #include "TerrainHabitat.h"
 #include "../core/ThreadPool.h"
+#include <future>
 #include "../core/Stopwatch.h"
 #include "../rendering/Renderer.h"
 #include "../rendering/Material.h"
@@ -336,12 +337,13 @@ namespace spartan
             {
                 material->SetTexture(MaterialTextureType::AlphaMask, alpha_path);
             }
+            const string height = optional_path("height.png");
             material->SetPackedSources(
                 0,
                 optional_path("occlusion.png"),
                 optional_path("roughness.png"),
                 string{},
-                optional_path("height.png")
+                height
             );
 
             string name        = base.substr(0, base.size() - 1);
@@ -349,6 +351,12 @@ namespace spartan
             if (slash != string::npos)
             {
                 name = name.substr(slash + 1);
+            }
+            // The gravel chip uses one scan across a pebble. Keep its packed
+            // relief below 1% of a UV tile, independent of the terrain layer.
+            if (name == "gravel" && !height.empty())
+            {
+                material->SetProperty(MaterialProperty::Height, 0.12f);
             }
             material->SetObjectName(name);
             material->SetResourceName(name + string(EXTENSION_MATERIAL));
@@ -671,6 +679,7 @@ namespace spartan
                 layer.render_distance :
                 numeric_limits<float>::max();
             const bool casts_shadows = (layer.flags & TerrainScatterFlags_CastShadows) != 0;
+            const bool follow_surface = (layer.flags & TerrainScatterFlags_FollowSurface) && !layer.mountain_rocks;
 
             // Pack and filter instances in parallel across the batch tiles before entity creation.
             const uint32_t span = order_end > order_begin ? (order_end - order_begin) : 0u;
@@ -736,7 +745,8 @@ namespace spartan
                         for (Instance local : packed)
                         {
                             const Vector3 position = world * Vector3(local.position_x, local.position_y, local.position_z);
-                            bool blocked = prefilter_terrain->IsOnRoad(position.x, position.z);
+                            const float clearance = follow_surface ? 0.56f * max(local.scale_x, local.scale_z) : 0.0f;
+                            bool blocked = prefilter_terrain->IsOnRoad(position.x, position.z, clearance);
                             if (!blocked && !nearby_pads.empty())
                             {
                                 bool in_deform = false;
@@ -776,7 +786,10 @@ namespace spartan
                                     }
                                 }
                             }
-                            if (!blocked) filtered.push_back(local);
+                            if (blocked) continue;
+                            if (follow_surface)
+                                prefilter_terrain->SeatSurfaceProp(local, tiles[tile_index]->GetPositionLocal(), layer);
+                            filtered.push_back(local);
                         }
                     }
                 }
@@ -1069,9 +1082,25 @@ namespace spartan
             Mesh* mesh = resolve_scatter_mesh(layer.mesh_path);
 
             shared_ptr<Material> material;
+            bool meadow_override = false;
             if (!layer.material_folder.empty())
             {
                 material = resolve_folder_material(layer.material_folder);
+                const bool blade = layer.mesh_path == "builtin/grass_blade";
+                if (material && (blade || layer.mesh_path == "builtin/flower"))
+                {
+                    // A folder replaces the surface maps, but the generated mesh
+                    // still needs its native UVs, bend, two-sided lighting and SSS.
+                    // Clone copies prepared bindings, so pack the source first.
+                    material->PrepareForGpu();
+                    material = resolve_layer_material(material.get(), layer.name, true);
+                    material->SetPropertyRuntime(MaterialProperty::IsFoliage, 1.0f);
+                    material->SetPropertyRuntime(blade ? MaterialProperty::IsGrassBlade : MaterialProperty::IsFlower, 1.0f);
+                    material->SetPropertyRuntime(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
+                    material->SetPropertyRuntime(MaterialProperty::SubsurfaceScattering, blade ? 0.55f : 0.65f);
+                    material->SetPropertyRuntime(MaterialProperty::Height, blade ? 0.12f : 0.16f);
+                    meadow_override = true;
+                }
             }
             if (!material && mesh)
             {
@@ -1133,7 +1162,10 @@ namespace spartan
             const bool calibrated = layer.foliage_tint[0] >= 0.0f || layer.foliage_scattering != 0.35f;
             if (calibrated && is_foliage_material(material.get()))
             {
-                material = resolve_layer_material(material.get(), layer.name, true);
+                if (!meadow_override)
+                {
+                    material = resolve_layer_material(material.get(), layer.name, true);
+                }
                 material->SetProperty(MaterialProperty::SubsurfaceScattering, layer.foliage_scattering);
                 if (layer.foliage_tint[0] >= 0.0f && layer.foliage_tint[1] >= 0.0f && layer.foliage_tint[2] >= 0.0f)
                 {
@@ -1176,8 +1208,11 @@ namespace spartan
             {
                 material->SetPropertyRuntime(MaterialProperty::ColorVariationFromInstance, 1.0f);
             }
-            params.uv_patch     = (layer.kind == TerrainScatterKind::Detail && textured && !foliage) ? 0.22f : 0.0f;
-            params.tilt_deg     = layer.kind == TerrainScatterKind::Detail ? (foliage ? 6.0f : 18.0f) : 0.0f;
+            // Only a procedural chip has planar UVs. Scanned stones must
+            // sample their own unwrapped albedo, normal and relief together.
+            const bool chip = layer.mesh_path == "builtin/pebble";
+            params.uv_patch     = (chip && textured && !foliage) ? 0.22f : 0.0f;
+            params.tilt_deg     = layer.kind == TerrainScatterKind::Detail ? (chip ? 18.0f : 6.0f) : 0.0f;
             params.surface_offset = layer.surface_offset;
             params.habitat      = layer.habitat;
             params.sea_level    = terrain->ResolveSeaLevelWorld();
@@ -1387,8 +1422,20 @@ namespace spartan
         vector<scatter_job> jobs;
         jobs.reserve(terrain_scatter_max);
 
-        // Each call resolves one palette or publishes four nearby tiles,
-        // then yields to the editor. The terrain owns and cancels this work.
+        // Cache readers own only keys and decoded data. No terrain, entity or
+        // component pointers escape to a worker if the editor cancels the load.
+        struct scatter_read
+        {
+            uint64_t key = 0;
+            vector<Matrix> transforms;
+            float coverage = 0.0f;
+            bool hit = false;
+        };
+        struct scatter_batch
+        {
+            vector<scatter_read> reads;
+            Stopwatch timer;
+        };
         const bool prefilter_active = World::IsPreparing();
         vector<Terrain::PlatformFootprint> prefilter_pads;
         if (prefilter_active)
@@ -1400,6 +1447,7 @@ namespace spartan
         return [terrain, tiles = std::move(tiles), tile_ids = std::move(tile_ids), tile_order, tile_count,
                 jobs = std::move(jobs), gpu_slot_pushed = std::array<bool, renderer_max_gpu_scatter_slots>{},
                 detail_slot_next = 1u, next_layer = 0u, order_done = 0u, scatter_ms = 0.0, attach_ms = 0.0,
+                pending = shared_ptr<scatter_batch>{}, ready = shared_future<void>{},
                 prefilter_active, prefilter_pads = std::move(prefilter_pads)]() mutable -> bool
         {
             if (!terrain->GetSpawnBiomeProps())
@@ -1488,8 +1536,7 @@ namespace spartan
             // leave the terrain bare until the last tile of the last layer was done
             if (order_done < tile_count && !jobs.empty())
             {
-                const Stopwatch batch_timer;
-                const uint32_t batch_limit = World::IsPreparing() ? 256u : 4u;
+                const uint32_t batch_limit = prefilter_active ? 16u : 4u;
                 const uint32_t batch_size  = min(batch_limit, tile_count - order_done);
                 const uint32_t order_end   = order_done + batch_size;
 
@@ -1501,22 +1548,64 @@ namespace spartan
                     tiles[tile_index] = tile_ids[tile_index] ? World::GetEntityById(tile_ids[tile_index]) : nullptr;
                 }
                 const string resources = World::GetResourceDirectory();
-                ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+                if (!pending)
                 {
-                    for (uint32_t work = begin; work < end; ++work)
+                    pending = make_shared<scatter_batch>();
+                    const uint32_t count = static_cast<uint32_t>(jobs.size()) * batch_size;
+                    pending->reads.resize(count);
+                    ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
                     {
-                        auto& job = jobs[work / batch_size];
-                        const uint32_t tile = batch_tiles[work % batch_size];
-                        if (!tiles[tile]) continue;
-                        const uint64_t key = terrain->GetScatterCacheKey(tile, *job.layer, &job.bounds);
-                        job.cache_keys[tile] = key;
-                        vector<float> coverage;
-                        const bool hit = generated_cache::Load(generated_cache::Path(resources, "scatter", key), key,
-                            job.transforms[tile], coverage) && coverage.size() == 1 && std::isfinite(coverage[0]);
-                        job.cache_hits[tile] = hit;
-                        if (hit) job.coverage[tile] = coverage[0];
+                        for (uint32_t work = begin; work < end; ++work)
+                        {
+                            const auto& job = jobs[work / batch_size];
+                            const uint32_t tile = batch_tiles[work % batch_size];
+                            if (tiles[tile])
+                                pending->reads[work].key = terrain->GetScatterCacheKey(tile, *job.layer, &job.bounds);
+                        }
+                    }, count);
+                    auto load = [data = pending, resources, count]()
+                    {
+                        ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+                        {
+                            vector<float> coverage;
+                            for (uint32_t work = begin; work < end; ++work)
+                            {
+                                auto& read = data->reads[work];
+                                if (!read.key) continue;
+                                coverage.clear();
+                                read.hit = generated_cache::Load(generated_cache::Path(resources, "scatter", read.key), read.key,
+                                    read.transforms, coverage) && coverage.size() == 1 && std::isfinite(coverage[0]);
+                                if (read.hit) read.coverage = coverage[0];
+                            }
+                        }, count);
+                    };
+                    if (prefilter_active)
+                    {
+                        ready = ThreadPool::AddTask(std::move(load)).share();
+                        return false;
                     }
-                }, static_cast<uint32_t>(jobs.size()) * batch_size);
+                    load();
+                }
+                if (ready.valid())
+                {
+                    if (ready.wait_for(chrono::seconds(0)) != future_status::ready)
+                        return false;
+                    ready.get();
+                    ready = {};
+                }
+                for (uint32_t work = 0; work < pending->reads.size(); ++work)
+                {
+                    auto& job = jobs[work / batch_size];
+                    const uint32_t tile = batch_tiles[work % batch_size];
+                    auto& read = pending->reads[work];
+                    job.cache_keys[tile] = read.key;
+                    job.cache_hits[tile] = read.hit;
+                    if (read.hit)
+                    {
+                        job.transforms[tile] = std::move(read.transforms);
+                        job.coverage[tile] = read.coverage;
+                    }
+                }
                 vector<uint32_t> missing;
                 for (uint32_t tile : batch_tiles)
                 {
@@ -1578,7 +1667,8 @@ namespace spartan
 
                 // Join bounds work once for the entire tile batch. Per-variant
                 // joins repeatedly leave most workers idle on small plant sets.
-                scatter_ms += batch_timer.GetElapsedTimeMs();
+                scatter_ms += pending->timer.GetElapsedTimeMs();
+                pending.reset();
                 const Stopwatch attach_timer;
                 vector<Render*> bounds_pending;
                 for (scatter_job& job : jobs)

@@ -61,7 +61,7 @@ RaySurface pt_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF)
         return (RaySurface)0;
     float2 b = query.CommittedTriangleBarycentrics();
     return ray_surface_reconstruct(query.CommittedRayT(), query.CommittedInstanceIndex(),
-        query.CommittedPrimitiveIndex(), float3(1.0f - b.x - b.y, b), ray, cone);
+        query.CommittedPrimitiveIndex(), float3(1.0f - b.x - b.y, b), ray, cone, instance_mask == 0x8Fu);
 #endif
 }
 
@@ -187,7 +187,11 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
 
     if (is_directional)
     {
+        // A measured panorama already contains the direct sun.
+        if (pass_float(pass_path_tracing::environment_scale) > 0.0f)
+            return 0.0f;
         light_dir  = -light.direction;
+        attenuation = cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), shading_pos, light_dir, get_camera_position());
         light_dist = 1e15f;
         light_pdf  = 1.0f;
     }
@@ -256,10 +260,19 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
     float3 brdf = restir_surface_evaluate(bsdf, view_dir, light_dir, pdf, 1.0f, dielectric, eta, restir_surface_transmission_tint(bsdf));
     float3 incoming = light_color * light.intensity * attenuation * (float(light_count) / light_pdf);
     float3 scattered = 0.0f;
+    float3 leaf_transmission = 0.0f;
     if (!dielectric && is_subsurface_diffusion_enabled() && mat.has_subsurface_profile())
     {
-        float back_facing = saturate((-dot(surface.geometric_normal, light_dir) + 0.06f) / 0.26f);
-        if (back_facing > 0.0f)
+        float incidence = -dot(surface.geometric_normal, light_dir);
+        float back_facing = saturate((incidence + 0.06f) / 0.26f);
+        if (mat.is_foliage())
+        {
+            // The shadow ray below starts on the light-facing side of the sheet.
+            float cosine = saturate(incidence);
+            leaf_transmission = foliage_transmittance(surface.albedo, mat.subsurface_radius, mat.thickness, mat.ior, cosine)
+                * surface.albedo * (1.0f - surface.metallic) * (0.96f * INV_PI * cosine * saturate(mat.subsurface_scattering));
+        }
+        else if (back_facing > 0.0f)
         {
             float safety = is_area ? min(min(light.area_width, light.area_height) * 0.5f, 0.08f) + 0.01f : 0.01f;
             scattered = incoming * rt_subsurface_transmittance(shading_pos, surface.geometric_normal, light_dir,
@@ -268,13 +281,15 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
         }
     }
     diffuse_light = scattered;
-    if (!any(brdf > 0.0f)) return scattered;
+    if (!any(brdf > 0.0f) && !any(leaf_transmission > 0.0f)) return scattered;
     bool transmission = dot(surface.geometric_normal, light_dir) < 0.0f;
     if (dielectric && !sheet && transmission)
         restir_medium_cross(medium, bsdf.material_index, 0u, bsdf.front_facing);
     float side = transmission ? -1.0f : 1.0f;
     float3 origin = shading_pos + side * surface.geometric_normal * compute_ray_offset(shading_pos);
     float3 visibility = pt_visibility(origin, light_dir, light_dist) * pt_medium_transmittance(medium, light_dist, dot(surface.geometric_normal, light_dir));
+    scattered += incoming * visibility * leaf_transmission;
+    diffuse_light = scattered;
     if (any(visibility > 0.0f))
     {
         direct_dist = is_directional ? 100.0f : light_dist;
@@ -373,8 +388,10 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         if (!surface.hit)
         {
             // The camera sees the visible sun disc. Its lighting at scattering vertices is sampled analytically.
-            float3 sky = bounce == 0 ? tex3.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(ray.Direction), 0).rgb
-                                     : sample_sky(ray.Direction);
+            float scale = pass_float(pass_path_tracing::environment_scale);
+            float3 sky = (bounce == 0 || scale > 0.0f)
+                ? tex3.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(ray.Direction), 0).rgb * (scale > 0.0f ? scale : 1.0f)
+                : sample_sky(ray.Direction);
             if (bounce == 0)
             {
                 primary_emission = throughput * sky;

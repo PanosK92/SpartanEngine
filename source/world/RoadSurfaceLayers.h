@@ -60,6 +60,10 @@ namespace spartan::layered_road_surface
         if (layer!=2)
         {
             const std::filesystem::path detail_dir = config.layered_roads_material_dir;
+            // Share the shoulder scan with the deck's crumbling margin.
+            const auto gravel = detail_dir / "gravel_road_diff_2k.jpg";
+            if (layer==0 && std::filesystem::is_regular_file(gravel))
+                material->SetTexture(MaterialTextureType::Color, gravel.generic_string(), 2);
             if (std::filesystem::is_regular_file(detail_dir / "asphalt_track_diff_4k.jpg"))
             {
                 material->SetTexture(MaterialTextureType::Color,  (detail_dir / "asphalt_track_diff_4k.jpg").generic_string(),   1);
@@ -73,15 +77,16 @@ namespace spartan::layered_road_surface
                 );
             }
         }
-        material->SetColor(layer==2 ? Color(.46f,.64f,.82f,1) : Color(1,1,1,1));
+        material->SetColor(layer==2 ? Color(.43f,.68f,.98f,1) : Color(1,1,1,1));
         material->SetProperty(MaterialProperty::Metalness,0);
         material->SetProperty(MaterialProperty::Roughness,1.0f);
-        material->SetProperty(MaterialProperty::Normal,layer==2 ? .55f : 1.0f);
+        material->SetProperty(MaterialProperty::Normal,layer==2 ? .80f : 1.0f);
         if (layer!=2) material->SetProperty(MaterialProperty::Height,0.5f);
-        material->SetProperty(MaterialProperty::TerrainBlend,layer==2 ? .18f : 0);
+        material->SetProperty(MaterialProperty::TerrainBlend,layer==2 ? .39f : 0);
         material->SetProperty(MaterialProperty::TerrainCoating,0.0f);
         material->SetProperty(MaterialProperty::IsRoadSurface,layer==0 ? 1.0f : 0.0f);
         material->SetProperty(MaterialProperty::IsRoadPaint,layer==1 ? 1.0f : 0.0f);
+        material->SetProperty(MaterialProperty::IsRoadShoulder,layer==2 ? 1.0f : 0.0f);
         material->SetProperty(MaterialProperty::CullMode,static_cast<float>(RHI_CullMode::None));
         return ResourceCache::Cache(material);
     }

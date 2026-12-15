@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==================
 #include "common.hlsl"
+#include "common_glass.hlsl"
 #include "fog_volume.hlsl"
 #include "brdf.hlsl"
 #include "spherical_harmonics.hlsl"
@@ -26,7 +27,6 @@ static const float chromatic_aberration       = 0.02f;  // water chromatic aberr
 static const float glass_dispersion           = 0.03f;  // per channel ior spread for glass
 static const uint  glass_frost_taps           = 8;      // frosted transmission disc taps
 static const float glass_parallax_scale       = 0.18f;  // thin-shell uv shift per meter of optical path
-static const float glass_absorption_scale     = 50.0f;  // maps authored absorption*thickness into beer lambert exponent
 static const uint  glass_max_crossings        = 6;      // a hollow thin shell (bowl, bottle) puts three more interfaces behind the first
 
 // tex4 is the opaque depth at output resolution, stretched from the scaled render subrect over the whole
@@ -40,27 +40,6 @@ static const uint  g_refraction_max_steps     = 16;     // max ray steps for ref
 static const float g_refraction_max_distance  = 2.0f;   // max refraction distance
 static const float g_refraction_thickness     = 0.1f;   // depth testing thickness
 static const float g_refraction_step_length   = g_refraction_max_distance / (float)g_refraction_max_steps;
-
-// Compute Fresnel for dielectrics using Schlick approximation
-float3 compute_dielectric_fresnel(float cos_theta, float ior_outer, float ior_inner)
-{
-    // compute F0 for dielectric
-    float f0_val = pow((ior_outer - ior_inner) / (ior_outer + ior_inner), 2.0f);
-    float3 F0 = float3(f0_val, f0_val, f0_val);
-    
-    // Schlick Fresnel
-    return F_Schlick(F0, get_f90(), cos_theta);
-}
-
-// subtle thin-film iridescence for clear windshield glass at grazing angles, heavy absorption kills it so taillight lenses stay clean
-float3 glass_thin_film_fresnel(float3 fresnel, float n_dot_v, float absorption)
-{
-    float clear   = saturate(1.0f - absorption * 2.0f);
-    float grazing = pow(saturate(1.0f - n_dot_v), 3.0f);
-    float phase   = (1.0f - n_dot_v) * 14.0f;
-    float3 irid   = 0.5f + 0.5f * float3(cos(phase), cos(phase + 2.094395f), cos(phase + 4.188790f));
-    return lerp(fresnel, fresnel * lerp(1.0f, irid, 0.4f), clear * grazing);
-}
 
 // Compute refracted direction using Snell's law (returns zero if total internal reflection)
 float3 compute_refracted_dir(float3 incident_dir, float3 normal, float ior_outer, float ior_inner)
@@ -179,9 +158,8 @@ GlassRefraction trace_glass_refraction(Surface surface, float3 view_dir, float3 
         MaterialParameters mat = material_parameters[hit.material_index];
         if (mat.color.a < 1.0f)
         {
-            float cosine       = max(abs(dot(hit.normal, direction)), 0.15f);
-            float path         = max(mat.thickness, 0.001f) / cosine;
-            result.throughput *= (1.0f - F_Schlick(0.04f, 1.0f, cosine)) * pow(max(hit.albedo, 0.02f), max(mat.absorption, 0.0f) * path * glass_absorption_scale);
+            float cosine = abs(dot(hit.normal, direction));
+            result.throughput *= glass_response(cosine, mat.ior, hit.albedo, mat.absorption, mat.thickness, mat.is_thin_walled()).transmission;
             origin             = hit.position;
             continue;
         }
@@ -373,12 +351,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
 #ifdef RAY_TRACING_ENABLED
         if (cell_share > 0.0f)
         {
-            const bool is_matte_foliage = (mat.flags & ((1u << 11) | (1u << 12) | (1u << 21))) != 0u &&
-                                          sample_material.g < 0.05f && mat.clearcoat <= 0.001f;
-            if (is_matte_foliage && cell_share >= 1.0f)
+            if (mat.is_foliage() && sample_material.g < 0.05f && mat.clearcoat <= 0.001f &&
+                cell_share >= 1.0f && !is_ray_traced_gi_enabled())
             {
-                // Foliage past the RT cutoff only catches a faint broad sky sheen; sample the prefiltered
-                // sky panorama mip directly instead of doing an incoherent 3D hash-table radiance lookup.
+                // Without probes the broad lobe falls back to the sky. When GI is
+                // available use the local, occluded radiance below even for leaves.
                 float sky_mip = max(pass_float(pass_reflections_apply::mip_count) - 2.0f, 0.0f);
                 reflection    = tex5.SampleLevel(samplers[sampler_bilinear_clamp], direction_sphere_uv(normal), sky_mip).rgb * sample_material.a;
             }
@@ -429,16 +406,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         float2 base_brdf           = reflection_env_brdf(sample_material.r, n_dot_v);
         float3 base                = (F0 * base_brdf.x + base_brdf.y) * compute_multiscatter_energy_split_sum(F0, base_brdf);
         float  clearcoat           = saturate(mat.clearcoat * (1.0f - gbuffer_decal_coverage(sample_material.b, mat)));
-        float3 layers              = base;
         if (clearcoat > 0.0f)
         {
-            float2 coat_brdf = reflection_env_brdf(saturate(mat.clearcoat_roughness), n_dot_v);
-            float  coat_f    = (0.04f * coat_brdf.x + coat_brdf.y) * clearcoat;
-            float3 coat_tint = lerp(float3(1.0f, 1.0f, 1.0f), mat.coat_tint.rgb, saturate(mat.coat_tint.a));
-            layers           = base * (1.0f - coat_f) + coat_f * coat_tint;
+            float coat_weight = coat_environment(F0, metallic, ior_safe, sample_material.r, n_dot_v, clearcoat, mat.clearcoat_roughness, base);
+            base += coat_weight * lerp(1.0f, mat.coat_tint.rgb, saturate(mat.coat_tint.a));
         }
-        float3 specular_reflection = reflection * layers;
-        if ((mat.flags & ((1u << 11) | (1u << 12) | (1u << 21))) != 0u)
+        float3 specular_reflection = reflection * base;
+        if (mat.is_foliage())
         {
             // Waxy leaf cuticles catch subtle sky sheen without turning macro cards into flat mirrors
             specular_reflection *= 0.50f;
@@ -470,9 +444,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     float3 view_dir_normalized = normalize(surface.camera_to_pixel);
     float n_dot_v = saturate(dot(surface.normal, -view_dir_normalized));
     
-    // compute Fresnel: F = reflection amount, (1-F) = refraction amount
-    float3 F = compute_dielectric_fresnel(n_dot_v, ior_air, ior_material);
-    
     // compute refraction for transparent surfaces
     if (surface.is_water() || surface.is_glass())
     {
@@ -487,7 +458,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         {
             // total internal reflection: all light reflects, no refraction
             refraction = background;
-            F = float3(1.0f, 1.0f, 1.0f);
         }
         else
         {
@@ -583,7 +553,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
                 }
                 else
                 {
-                    float optical_path = shell_thickness / max(n_dot_v, 0.15f);
+                    float optical_path = shell_thickness / max(abs(dot(refracted_dir, surface.normal)), 0.001f);
                     float3 tangent = view_dir_normalized - surface.normal * dot(view_dir_normalized, surface.normal);
                     float2 fallback_uv = uv + tangent.xz * (optical_path * glass_parallax_scale) * get_render_uv_scale();
                     refracted_uv = compute_refraction_uv(surface.position, refracted_dir, depth_transparent,
@@ -688,17 +658,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     }
     else if (surface.is_glass() && !surface.is_water())
     {
-        // pbr glass, fresnel can pick up a thin-film rainbow on clear panes, beer lambert uses absorption*thickness so alpha stays a soft coverage term
-        float3 F_glass           = glass_thin_film_fresnel(F, n_dot_v, surface.absorption);
-        float  shell_thickness   = max(surface.thickness, 0.001f);
-        float  optical_path      = max(shell_thickness / max(n_dot_v, 0.15f), shell_thickness);
-        float3 transmission_tint = pow(max(surface.albedo, 0.02f), max(surface.absorption, 0.0f) * optical_path * glass_absorption_scale);
-        if (surface.thin_walled)
-            F_glass = 2.0f * F_glass / (1.0f + F_glass);
-        float3 reflection_total  = tex_uav[thread_id.xy].rgb + reflection * F_glass;
-        float3 kT                = float3(1.0f, 1.0f, 1.0f) - F_glass;
-        float3 transmission      = refraction * kT * transmission_tint;
-        tex_uav[thread_id.xy]    = validate_output(float4(reflection_total + transmission, 1.0f));
+        GlassResponse glass = glass_response(n_dot_v, ior_material, surface.albedo, surface.absorption, surface.thickness, surface.thin_walled);
+        float3 lit = tex_uav[thread_id.xy].rgb + reflection * glass.reflection + refraction * glass.transmission;
+        tex_uav[thread_id.xy] = validate_output(float4(lit, 1.0f));
     }
     else if (surface.is_water())
     {

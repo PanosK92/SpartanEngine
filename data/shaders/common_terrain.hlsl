@@ -23,8 +23,6 @@ Commercial use requires written permission and negotiated payment terms.
 // hex tiling, mikkelsen jcgt 2022
 // soft blend, a high exponent paints a diamond waffle across mid distance hills
 static const float terrain_hex_exponent          = 4.0f;
-static const float terrain_hex_falloff           = 0.5f;
-static const float terrain_hex_gain              = 0.5f;
 static const float terrain_hex_rotation_strength = 0.55f;
 // the two tiling scales share no harmonics, so their repeats never line up, this takes over from the
 // hex lattice where that stops and is the only thing breaking the repeat in the far field
@@ -92,8 +90,8 @@ static const float terrain_hex_near_start = 30.0f;
 static const float terrain_hex_near_end   = 60.0f;
 
 // parallax, the march runs out before the lattice comes in so the two never disagree about where a stone is
-static const float terrain_parallax_fade_start = 14.0f;
-static const float terrain_parallax_fade_end   = 28.0f;
+static const float terrain_parallax_fade_start = 8.0f;
+static const float terrain_parallax_fade_end   = 18.0f;
 // a layer only joins the march while it is one of the two leading picks, its share is its lead over the third
 // one, so a layer entering or leaving the pair does so at zero and the height field never steps
 static const float terrain_parallax_share_min  = 0.02f;
@@ -709,17 +707,6 @@ float2x2 terrain_hex_rotation(int2 vertex, float strength)
     return float2x2(c, -s, s, c);
 }
 
-// contrast restore on the blend weights, mikkelsen's gain3, without it the three way blend is a
-// visible soft wash wherever the lattice sites meet
-float3 terrain_gain3(float3 x, float r)
-{
-    float  k = log(1.0f - r) / log(0.5f);
-    float3 s = 2.0f * step(0.5f, x);
-    float3 m = 2.0f * (1.0f - s);
-    float3 v = 0.5f * s + 0.25f * m * pow(max(0.0f, s + x * m), k);
-    return v / max(v.x + v.y + v.z, 1e-6f);
-}
-
 // samplegrad without hardware af picks the mip from the stretched axis, so grazing ground
 // a few metres out collapses to a single colour. cap at 16x, the same ratio the sampler uses
 void terrain_limit_aniso(inout float2 duvdx, inout float2 duvdy)
@@ -746,6 +733,7 @@ void terrain_limit_aniso(inout float2 duvdx, inout float2 duvdy)
 struct TerrainHexSetup
 {
     float3   weights;
+    float2x2 rotation[3];
     float2   uv[3];
     float2   duvdx[3];
     float2   duvdy[3];
@@ -770,7 +758,13 @@ TerrainHexSetup terrain_hex_setup(float2 uv, float2 duvdx, float2 duvdy)
     float2 center3 = terrain_hex_center(vertex3);
 
     TerrainHexSetup setup;
-    setup.weights = weights;
+    // All channels of a surface scan must pick the same stones at the same
+    // sites. Luminance weighting each map independently separated the detail.
+    float3 w = pow(max(0.0f, weights), terrain_hex_exponent);
+    setup.weights = w / max(w.x + w.y + w.z, 1e-6f);
+    setup.rotation[0] = rotation1;
+    setup.rotation[1] = rotation2;
+    setup.rotation[2] = rotation3;
 
     setup.uv[0] = mul(uv - center1, rotation1) + center1 + terrain_hash2(vertex1);
     setup.uv[1] = mul(uv - center2, rotation2) + center2 + terrain_hash2(vertex2);
@@ -787,27 +781,13 @@ TerrainHexSetup terrain_hex_setup(float2 uv, float2 duvdx, float2 duvdy)
     return setup;
 }
 
-float4 terrain_hex_sample(TerrainHexSetup setup, uint texture_index, bool restore_contrast)
+float4 terrain_hex_sample(TerrainHexSetup setup, uint texture_index)
 {
     float4 tap0 = material_textures[NonUniformResourceIndex(texture_index)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), setup.uv[0], setup.duvdx[0], setup.duvdy[0]);
     float4 tap1 = material_textures[NonUniformResourceIndex(texture_index)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), setup.uv[1], setup.duvdx[1], setup.duvdy[1]);
     float4 tap2 = material_textures[NonUniformResourceIndex(texture_index)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), setup.uv[2], setup.duvdx[2], setup.duvdy[2]);
 
-    // luminance weighting keeps the brighter tap dominant instead of averaging detail away
-    const float3 luma = float3(0.299f, 0.587f, 0.114f);
-    float3 density    = float3(dot(tap0.rgb, luma), dot(tap1.rgb, luma), dot(tap2.rgb, luma));
-    density           = lerp(1.0f, density, terrain_hex_falloff);
-
-    float3 w = density * pow(setup.weights, terrain_hex_exponent);
-    w       /= max(w.x + w.y + w.z, 1e-6f);
-
-    // normals must stay a linear blend, gain3 on them would pinch the transition into a crease
-    if (restore_contrast)
-    {
-        w = terrain_gain3(w, terrain_hex_gain);
-    }
-
-    return w.x * tap0 + w.y * tap1 + w.z * tap2;
+    return setup.weights.x * tap0 + setup.weights.y * tap1 + setup.weights.z * tap2;
 }
 
 //= biplanar =====================================================================================
@@ -831,10 +811,16 @@ TerrainBiplanarSetup terrain_biplanar_setup(float3 position, float3 normal, floa
     int3 major = (n.x > n.y && n.x > n.z) ? int3(0, 1, 2) :
                  (n.y > n.z)              ? int3(1, 2, 0) :
                                             int3(2, 0, 1);
-    int3 minor = (n.x < n.y && n.x < n.z) ? int3(0, 1, 2) :
-                 (n.y < n.z)              ? int3(1, 2, 0) :
+    int3 minor = (n.x <= n.y && n.x <= n.z) ? int3(0, 1, 2) :
+                 (n.y <= n.z)               ? int3(1, 2, 0) :
                                             int3(2, 0, 1);
     int3 median = 3 - minor - major;
+
+    // Match the planar XZ footprint on the upper face through the transition.
+    if (major.x == 1)
+        major = int3(1, 0, 2);
+    if (median.x == 1)
+        median = int3(1, 0, 2);
 
     TerrainBiplanarSetup setup;
     setup.axis_major  = major;
@@ -924,7 +910,13 @@ struct TerrainParallax
     float tiling[2];        // layer uv per terrain uv
     float share[2];         // weight of each layer in the normalized height, they sum to one
     float depth;            // metres between the lowest and the highest point of the blended field
+    uint  axis;             // projection normal, 1 for ground and 0 or 2 for cliff faces
 };
+
+float2 terrain_parallax_project(float3 v, uint axis)
+{
+    return axis == 1u ? v.xz : (axis == 0u ? v.yz : v.xy);
+}
 
 float terrain_parallax_layer_depth(MaterialParameters layer)
 {
@@ -941,6 +933,7 @@ TerrainParallax terrain_parallax_setup(TerrainLayerPick pick, float3 normal_worl
     parallax.share[0]         = 1.0f;
     parallax.share[1]         = 0.0f;
     parallax.depth            = 0.0f;
+    parallax.axis             = 1u;
 
     if (pick.count == 0)
     {
@@ -970,14 +963,24 @@ TerrainParallax terrain_parallax_setup(TerrainLayerPick pick, float3 normal_worl
     parallax.share[0]         = metres0 / metres;
     parallax.share[1]         = metres1 / metres;
 
-    // the ground projection looks straight down, on a face steep enough for the biplanar switch that
-    // projection is stretched and the height map no longer describes the surface being drawn
-    float ground = smoothstep(
-        terrain_biplanar_threshold - terrain_biplanar_feather,
-        terrain_biplanar_threshold + terrain_biplanar_feather,
-        abs(normal_world.y)
-    );
-    parallax.depth = metres / max(weight0 + weight1, 1e-5f) * ground;
+    // A steep cliff uses the dominant projection of the same biplanar scan.
+    // Fade at projection ties so each pixel only pays for one height march.
+    float3 n = abs(normal_world);
+    float layer_support = max(weight0 + weight1, 1e-5f);
+    if (n.y < terrain_biplanar_threshold && layer0.terrain_layer_biplanar())
+    {
+        float side = 1.0f - smoothstep(terrain_biplanar_threshold - terrain_biplanar_feather, terrain_biplanar_threshold, n.y);
+        side *= smoothstep(0.0f, 0.18f, abs(n.x - n.z));
+        parallax.axis     = n.x > n.z ? 0u : 2u;
+        parallax.share[0] = 1.0f;
+        parallax.share[1] = 0.0f;
+        parallax.depth    = metres0 * side / layer_support;
+    }
+    else
+    {
+        float ground = smoothstep(terrain_biplanar_threshold, terrain_biplanar_threshold + terrain_biplanar_feather, n.y);
+        parallax.depth = metres * ground / layer_support;
+    }
 
     return parallax;
 }
@@ -1028,7 +1031,10 @@ TerrainMapFetch terrain_fetch_biplanar(
     TerrainMapFetch fetch;
     fetch.gradient = 0.0f;
 
-    float scale                = layer.terrain_tiling_scale;
+    // Planar UVs already include the terrain's base repeats per metre.
+    // Apply that scale here too, since these projections start in world space.
+    float base_scale           = buffer_frame.terrain_blend_tiling;
+    float scale                = layer.terrain_tiling_scale * (base_scale > 0.0f ? base_scale : 1.0f);
     TerrainBiplanarSetup setup = terrain_biplanar_setup(
         position_world * scale, normal_world, dpdx * scale, dpdy * scale, 8.0f
     );
@@ -1063,13 +1069,23 @@ TerrainMapFetch terrain_fetch_hex(
     float2 layer_uv       = uv * layer.terrain_tiling_scale;
     TerrainHexSetup setup = terrain_hex_setup(layer_uv, duvdx * layer.terrain_tiling_scale, duvdy * layer.terrain_tiling_scale);
 
-    fetch.albedo = terrain_hex_sample(setup, get_material_texture_index(layer_index, material_texture_index_albedo), true);
-    fetch.packed = terrain_hex_sample(setup, get_material_texture_index(layer_index, material_texture_index_packed), false);
+    fetch.albedo = terrain_hex_sample(setup, get_material_texture_index(layer_index, material_texture_index_albedo));
+    fetch.packed = terrain_hex_sample(setup, get_material_texture_index(layer_index, material_texture_index_packed));
 
     if (layer.has_texture_normal())
     {
-        float4 normal_sample = terrain_hex_sample(setup, get_material_texture_index(layer_index, material_texture_index_normal), false);
-        fetch.gradient       = terrain_gradient_planar(terrain_normal_to_gradient(normal_sample.xyz)) * layer.normal;
+        // We rotate each site's coordinates as a row vector. Transform each
+        // sampled height gradient back as a column vector before blending.
+        uint normal_index = get_material_texture_index(layer_index, material_texture_index_normal);
+        float2 gradient = 0.0f;
+        [unroll]
+        for (uint i = 0; i < 3; ++i)
+        {
+            float3 n = material_textures[NonUniformResourceIndex(normal_index)].SampleGrad(
+                GET_SAMPLER(sampler_anisotropic_wrap), setup.uv[i], setup.duvdx[i], setup.duvdy[i]).xyz;
+            gradient += mul(setup.rotation[i], terrain_normal_to_gradient(n)) * setup.weights[i];
+        }
+        fetch.gradient = terrain_gradient_planar(gradient) * layer.normal;
     }
 
     return fetch;
@@ -1791,7 +1807,8 @@ TerrainBlend terrain_blend_evaluate(
     float3 dpdy,
     float  distance_to_camera,
     float  band,
-    float  sharpness
+    float  sharpness,
+    float  surface_cover = -1.0f
 )
 {
     TerrainBlend output = terrain_blend_none();
@@ -1814,6 +1831,13 @@ TerrainBlend terrain_blend_evaluate(
     terrain_blend_weights(
         position_world, normal_world, ground_y, band, sharpness, weight_material, weight_normal
     );
+    // A gravel shelf can sit well above the original heightfield on fill.
+    // Its outer margin carries the adjacent soil even on a deep embankment.
+    if (surface_cover >= 0.0f)
+    {
+        weight_material = surface_cover;
+        weight_normal = surface_cover * 0.76f;
+    }
 
     if (weight_normal < 0.004f)
     {

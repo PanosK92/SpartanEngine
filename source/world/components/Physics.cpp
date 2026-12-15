@@ -3401,7 +3401,9 @@ namespace spartan
             eligible.push_back(body);
         }
 
-        if (eligible.size() < 2)
+        // A sliced prewarm can leave one eligible body in a batch. ParallelLoop
+        // runs it inline so the batch boundary cannot change which meshes are cooked.
+        if (eligible.empty())
         {
             return;
         }

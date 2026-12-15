@@ -36,6 +36,10 @@ namespace spartan
         {
             vector<T> tail;         // elements [committed, size)
             uint32_t committed = 0; // elements already resident on the gpu
+            uint64_t submitted = 0; // byte prefix of the tail copied during a time-sliced world load
+
+            uint64_t pending_bytes() const { return tail.size() * sizeof(T) - submitted; }
+            uint64_t gpu_bytes() const { return static_cast<uint64_t>(committed) * sizeof(T) + submitted; }
 
             uint32_t size() const
             {
@@ -44,6 +48,7 @@ namespace spartan
 
             void release_tail()
             {
+                submitted = 0;
                 // a world load pushes gigabytes through the tail, don't keep that capacity around
                 constexpr size_t keep_bytes = 4ull * 1024 * 1024;
                 if (tail.capacity() * sizeof(T) > keep_bytes)
@@ -60,6 +65,7 @@ namespace spartan
             {
                 vector<T>().swap(tail);
                 committed = 0;
+                submitted = 0;
             }
         };
 
@@ -122,19 +128,46 @@ namespace spartan
         // growth factor applied when allocating gpu buffers
         constexpr float growth_factor = 1.25f;
 
-        void upload(RHI_Buffer* buffer, const void* data, uint64_t offset, uint64_t size)
+        uint64_t pending_upload_bytes()
+        {
+            return vertices.pending_bytes() + indices.pending_bytes() + meshlet_bounds.pending_bytes() +
+                meshlet_vertices.pending_bytes() + meshlet_micro_indices.pending_bytes() + instances.pending_bytes();
+        }
+
+        constexpr uint64_t upload_chunk_bytes = 16ull * 1024 * 1024;
+
+        uint64_t upload(RHI_Buffer* buffer, const void* data, uint64_t offset, uint64_t size, float budget_ms = 0.0f)
         {
             const Stopwatch timer;
             if (RHI_Device::IsRecording())
+            {
                 RHI_CommandList::UpdateBuffer(buffer, offset, size, data, false);
+            }
+            else if (RHI_Device::GetApiType() == RHI_Api_Type::D3d12)
+            {
+                // Each immediate graphics list retains its copy source until its fence completes.
+                // Stay inside the D3D12 staging pool's reusable size so the list ring can recycle it.
+                for (uint64_t copied = 0; copied < size; copied += upload_chunk_bytes)
+                {
+                    buffer->UploadSubRegion(static_cast<const uint8_t*>(data) + copied, offset + copied, min(upload_chunk_bytes, size - copied));
+                    if (budget_ms > 0.0f && timer.GetElapsedTimeMs() >= budget_ms)
+                    {
+                        size = min(size, copied + upload_chunk_bytes);
+                        break;
+                    }
+                }
+            }
             else
+            {
                 buffer->UploadSubRegion(data, offset, size);
+            }
             if (size >= 64ull * 1024 * 1024)
             {
                 const std::string name = buffer->GetObjectName();
                 SP_LOG_INFO("Geometry upload '%s': %.1f MB, %.2f ms", name.c_str(),
                     size / (1024.0 * 1024.0), timer.GetElapsedTimeMs());
             }
+            return size;
         }
 
         // deferred uploads for ranges already on the gpu
@@ -242,6 +275,8 @@ namespace spartan
             if (end > stream.committed)
             {
                 const uint32_t first = max(offset, stream.committed);
+                // Replay any already submitted tail bytes touched between preparation ticks.
+                stream.submitted = min(stream.submitted, static_cast<uint64_t>(first - stream.committed) * sizeof(T));
                 memcpy(stream.tail.data() + (first - stream.committed), data + (first - offset), static_cast<size_t>(end - first) * sizeof(T));
             }
         }
@@ -305,15 +340,19 @@ namespace spartan
         }
 
         template<typename T>
-        void upload_tail(Stream<T>& stream, RHI_Buffer* buffer)
+        bool upload_tail(Stream<T>& stream, RHI_Buffer* buffer, const Stopwatch& slice, float budget_ms)
         {
             if (!stream.tail.empty())
             {
-                const uint64_t offset = static_cast<uint64_t>(stream.committed) * sizeof(T);
-                upload(buffer, stream.tail.data(), offset, stream.tail.size() * sizeof(T));
+                const float remaining_ms = budget_ms > 0.0f ? budget_ms - slice.GetElapsedTimeMs() : 0.0f;
+                if (budget_ms > 0.0f && remaining_ms <= 0.0f) return false;
+                const auto* data = reinterpret_cast<const uint8_t*>(stream.tail.data()) + stream.submitted;
+                stream.submitted += upload(buffer, data, stream.gpu_bytes(), stream.pending_bytes(), remaining_ms);
+                if (stream.pending_bytes()) return false;
             }
             stream.committed = stream.size();
             stream.release_tail();
+            return true;
         }
 
         // growth keeps offsets and contents, the committed range moves gpu side so the cpu never needs it back
@@ -1137,7 +1176,7 @@ namespace spartan
         page_requests.clear();
     }
 
-    void GeometryBuffer::BuildIfDirty()
+    bool GeometryBuffer::BuildIfDirty(float upload_budget_ms)
     {
         lock_guard<mutex> lock(buffer_mutex);
 
@@ -1187,7 +1226,7 @@ namespace spartan
 
         if (!dirty || vertices.size() == 0 || indices.size() == 0)
         {
-            return;
+            return true;
         }
 
         // ensure slot 0 always has an identity entry so non-instanced indirect draws read identity
@@ -1324,39 +1363,40 @@ namespace spartan
                 // drop the pending instance tail back to whatever the last successful gpu commit holds (zero on a first-build failure, identity slot 0 is reseeded on the next append)
                 // without this, instances would stay at the failed size and the next rebuild would re-attempt the same too-big alloc
                 instances.tail.clear();
+                instances.submitted = 0;
 
                 dirty = false;
-                return;
+                return true;
             }
 
             if (new_vertex_buffer)
             {
-                adopt(vertex_buffer, new_vertex_buffer, static_cast<uint64_t>(vertices.committed) * sizeof(RHI_Vertex_PosTexNorTan));
+                adopt(vertex_buffer, new_vertex_buffer, vertices.gpu_bytes());
                 vertex_capacity = new_vertex_capacity;
             }
             if (new_index_buffer)
             {
-                adopt(index_buffer, new_index_buffer, static_cast<uint64_t>(indices.committed) * sizeof(uint32_t));
+                adopt(index_buffer, new_index_buffer, indices.gpu_bytes());
                 index_capacity = new_index_capacity;
             }
             if (new_meshlet_bounds_buffer)
             {
-                adopt(meshlet_bounds_buffer, new_meshlet_bounds_buffer, static_cast<uint64_t>(meshlet_bounds.committed) * sizeof(Sb_MeshletBounds));
+                adopt(meshlet_bounds_buffer, new_meshlet_bounds_buffer, meshlet_bounds.gpu_bytes());
                 meshlet_bounds_capacity = new_meshlet_bounds_capacity;
             }
             if (new_meshlet_vertex_buffer)
             {
-                adopt(meshlet_vertex_buffer, new_meshlet_vertex_buffer, static_cast<uint64_t>(meshlet_vertices.committed) * sizeof(uint32_t));
+                adopt(meshlet_vertex_buffer, new_meshlet_vertex_buffer, meshlet_vertices.gpu_bytes());
                 meshlet_vertex_capacity = new_meshlet_vertex_capacity;
             }
             if (new_meshlet_micro_index_buffer)
             {
-                adopt(meshlet_micro_index_buffer, new_meshlet_micro_index_buffer, meshlet_micro_indices.committed);
+                adopt(meshlet_micro_index_buffer, new_meshlet_micro_index_buffer, meshlet_micro_indices.gpu_bytes());
                 meshlet_micro_capacity = new_meshlet_micro_capacity;
             }
             if (new_instance_buffer)
             {
-                adopt(instance_buffer, new_instance_buffer, static_cast<uint64_t>(instances.committed) * sizeof(Instance));
+                adopt(instance_buffer, new_instance_buffer, instances.gpu_bytes());
                 instance_capacity = new_instance_capacity;
             }
 
@@ -1381,30 +1421,37 @@ namespace spartan
             );
         }
 
-        // Appends already store the exact packed micro bytes, including block padding.
-        // Batch all stream tail uploads into a single immediate submission when called outside a recording pass.
-        const bool has_tails =
-            !vertices.tail.empty() || !indices.tail.empty() || !meshlet_bounds.tail.empty() ||
-            !meshlet_vertices.tail.empty() || !meshlet_micro_indices.tail.empty() || !instances.tail.empty();
-        RHI_CommandList* immediate = (has_tails && !RHI_Device::IsRecording())
+        // Batch small appends. For bulk D3D12 loads let upload() submit chunks as it goes,
+        // so the GPU can consume earlier copies while the CPU stages the remaining streams.
+        const uint64_t tail_bytes = pending_upload_bytes();
+        const uint64_t threshold = upload_budget_ms > 0.0f ? upload_chunk_bytes : 128ull * 1024 * 1024;
+        const bool bulk_upload = tail_bytes >= threshold && RHI_Device::GetApiType() == RHI_Api_Type::D3d12;
+        RHI_CommandList* immediate = (tail_bytes && !bulk_upload && !RHI_Device::IsRecording())
             ? RHI_CommandList::ImmediateExecutionBegin(RHI_Queue_Type::Graphics)
             : nullptr;
-        upload_tail(vertices, vertex_buffer.get());
-        upload_tail(indices, index_buffer.get());
-        upload_tail(meshlet_bounds, meshlet_bounds_buffer.get());
-        upload_tail(meshlet_vertices, meshlet_vertex_buffer.get());
-        upload_tail(meshlet_micro_indices, meshlet_micro_index_buffer.get());
-        upload_tail(instances, instance_buffer.get());
+        // Only yield between closed immediate lists. Nothing in the renderer sees a
+        // new resident range until every associated stream has been submitted.
+        const Stopwatch slice;
+        const float budget = bulk_upload && !RHI_Device::IsRecording() ? upload_budget_ms : 0.0f;
+        const bool finished =
+            upload_tail(vertices, vertex_buffer.get(), slice, budget) &&
+            upload_tail(indices, index_buffer.get(), slice, budget) &&
+            upload_tail(meshlet_bounds, meshlet_bounds_buffer.get(), slice, budget) &&
+            upload_tail(meshlet_vertices, meshlet_vertex_buffer.get(), slice, budget) &&
+            upload_tail(meshlet_micro_indices, meshlet_micro_index_buffer.get(), slice, budget) &&
+            upload_tail(instances, instance_buffer.get(), slice, budget);
         if (immediate)
         {
             RHI_CommandList::ImmediateExecutionEnd(immediate, false);
         }
+        if (!finished) return false;
         resident_vertices.store(vertices.committed, memory_order_release);
         resident_indices.store(indices.committed, memory_order_release);
         cached_resident_vertices = vertices.committed;
         cached_resident_indices  = indices.committed;
 
         dirty = false;
+        return true;
     }
 
     uint64_t GeometryBuffer::GetCpuBytes()
@@ -1430,12 +1477,7 @@ namespace spartan
     uint64_t GeometryBuffer::GetPendingUploadBytes()
     {
         lock_guard<mutex> lock(buffer_mutex);
-        return vertices.tail.size() * sizeof(RHI_Vertex_PosTexNorTan) +
-            indices.tail.size() * sizeof(uint32_t) +
-            meshlet_bounds.tail.size() * sizeof(Sb_MeshletBounds) +
-            meshlet_vertices.tail.size() * sizeof(uint32_t) +
-            meshlet_micro_indices.tail.size() +
-            instances.tail.size() * sizeof(Instance) ;
+        return pending_upload_bytes();
     }
 
     void GeometryBuffer::Reserve(

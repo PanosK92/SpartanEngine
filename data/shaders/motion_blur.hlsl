@@ -10,11 +10,11 @@ Commercial use requires written permission and negotiated payment terms.
 //====================
 
 // tuning parameters
-static const int   SAMPLE_COUNT             = 3;     // samples per direction (total = 2 * count + 1 = 7)
+static const int   SAMPLE_COUNT             = 2;     // five shutter intervals including the centre
 static const float MAX_BLUR_RADIUS_PIXELS   = 48.0f; // maximum blur extent in pixels
 static const float MIN_BLUR_THRESHOLD       = 1.0f;  // minimum velocity in pixels to trigger blur
 static const float DEPTH_SCALE              = 50.0f; // depth comparison sensitivity
-static const float CENTER_WEIGHT            = 1.5f;  // weight for center sample (higher = sharper center)
+static const float CENTER_WEIGHT            = 1.2f;  // slightly favour the sharp centre of the exposure
 static const float MAX_SHUTTER_RATIO        = 8.0f;
 static const float MIN_FRAME_TIME           = 1.0f / 1000.0f;
 static const float SHUTTER_CENTER_SCALE     = 0.5f;
@@ -38,13 +38,10 @@ float soft_depth_compare(float depth_a, float depth_b)
     return saturate(1.0f - (depth_a - depth_b) * DEPTH_SCALE);
 }
 
-// sample weight falloff - samples further from center contribute less
-// uses a smooth gaussian-like falloff for natural blur edges
+// A broad shutter window with a short taper at the ends, as on spinning wheels.
 float sample_falloff(float t)
 {
-    // hermite smoothstep gives nice soft edges
-    float inv_t = 1.0f - t;
-    return inv_t * inv_t * (3.0f - 2.0f * inv_t);
+    return 1.0f - smoothstep(0.55f, 1.0f, t);
 }
 
 // velocity magnitude weight - determines how much a sample should contribute
@@ -116,9 +113,12 @@ float reconstruction_weight(
         sample_velocity_pixels *
         exposure_scale;
 
-    float depth_similarity =
-        soft_depth_compare(center_depth, sample_depth) *
-        soft_depth_compare(sample_depth, center_depth);
+    // Even a flat road can change depth by more than 2 cm across a
+    // shutter interval. Allow coherent motion on a receding surface while
+    // retaining the tight depth test at contact and a bounded relative cut.
+    float span = sample_distance / max(buffer_frame.resolution_output.y, 1.0f);
+    float tolerance = rcp(DEPTH_SCALE) + min(center_depth, sample_depth) * min(0.06f, 5.0f * span);
+    float depth_similarity = 1.0f - smoothstep(0.0f, tolerance, abs(center_depth - sample_depth));
     float same_surface =
         depth_similarity *
         velocity_similarity(
@@ -126,10 +126,7 @@ float reconstruction_weight(
             sample_motion
         );
 
-    float sample_is_closer = saturate(
-        (center_depth - sample_depth) *
-        DEPTH_SCALE
-    );
+    float sample_is_closer = center_depth > sample_depth ? 1.0f - depth_similarity : 0.0f;
     float sample_speed = length(sample_motion);
     float direction_coverage = 0.0f;
     if (sample_speed > MIN_BLUR_THRESHOLD)
@@ -881,18 +878,18 @@ float4 motion_blur_linear(
     float4 color_sum = center_color * CENTER_WEIGHT;
     float  weight_sum = CENTER_WEIGHT;
 
-    // stable per-pixel stratification for the reconstruction samples
-    float jitter = (noise - 0.5f) * 0.5f;
+    // Keep subpixel camera movement steady as it crosses the blur threshold.
+    float strength = smoothstep(MIN_BLUR_THRESHOLD, 2.0f * MIN_BLUR_THRESHOLD, clamped_blur);
+    float jitter = (noise - 0.5f) * 0.4f;
 
     // sample in both directions along velocity
     [unroll]
     for (int i = 1; i <= SAMPLE_COUNT; ++i)
     {
-        // normalized sample position [0, 1]
-        float t = (float)i / (float)SAMPLE_COUNT;
-
-        // apply jitter for temporal smoothing
-        float t_jittered = saturate(t + jitter / (float)SAMPLE_COUNT);
+        // Sample interval centres, never the shutter endpoints where
+        // the contribution was exactly zero despite two full gathers.
+        float t = (float)i / (SAMPLE_COUNT + 0.5f);
+        float t_jittered = t + jitter / (SAMPLE_COUNT + 0.5f);
 
         // sample distance in pixels
         float sample_dist = t_jittered * clamped_blur;
@@ -905,7 +902,7 @@ float4 motion_blur_linear(
         float2 uv_bwd = uv - offset;
 
         // base falloff weight
-        float falloff = sample_falloff(t);
+        float falloff = strength * sample_falloff(t);
 
         // forward sample
         if (is_valid_uv(uv_fwd))

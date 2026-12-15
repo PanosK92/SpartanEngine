@@ -128,7 +128,8 @@ namespace spartan
         TerrainScatterFlags_Tumble         = 1u << 4, // fully random rotation, debris that has come to rest
         TerrainScatterFlags_LogSize        = 1u << 5, // sample size logarithmically, wide ranges read better
         TerrainScatterFlags_Canopy         = 1u << 6, // tree canopy contributes to local soundscape coverage
-        TerrainScatterFlags_Scrub          = 1u << 7  // shrub coverage, independent of its placement habitat
+        TerrainScatterFlags_Scrub          = 1u << 7, // shrub coverage, independent of its placement habitat
+        TerrainScatterFlags_FollowSurface  = 1u << 8  // bottom-pivot props seated on the rendered terrain detail
     };
 
     // one prop scatter rule, everything the placer needs to answer where, how many, how big

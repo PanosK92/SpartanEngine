@@ -143,6 +143,60 @@ float3 compute_multiscatter_energy_split_sum(float3 f0, float2 env_brdf)
     return 1.0 + f0 * (1.0 / single_scatter - 1.0);
 }
 
+// The pigment is in contact with resin. Replace only the dielectric part of
+// its air-interface F0 so the metal and pearl contributions keep their colour.
+float3 coat_substrate_f0(float3 f0, float metallic, float ior)
+{
+    ior = max(ior, 1.001f);
+    float air   = (ior - 1.0f) / (ior + 1.0f);
+    float resin = (ior - paint_coat_ior) / (ior + paint_coat_ior);
+    return saturate(f0 + (resin * resin - clamp(air * air, 0.015f, 0.08f)) * (1.0f - metallic));
+}
+
+float coat_inside_cosine(float cosine)
+{
+    return sqrt(1.0f - (1.0f - cosine * cosine) / (paint_coat_ior * paint_coat_ior));
+}
+
+// The light enters and exits through the same patch of clear coat.
+float coat_transmission(float clearcoat, float n_dot_v, float n_dot_l)
+{
+    float through = (1.0f - F_Schlick(0.04f, 1.0f, n_dot_v)) * (1.0f - F_Schlick(0.04f, 1.0f, n_dot_l));
+    return lerp(1.0f, through, clearcoat);
+}
+
+float3 base_fresnel(float3 f0, float metallic, float ior, float coat, float v_dot_h)
+{
+    float3 exposed = F_Schlick(f0, compute_f90(f0), v_dot_h);
+    if (coat <= 0.0f)
+        return exposed;
+
+    float3 inside = coat_substrate_f0(f0, metallic, ior);
+    return lerp(exposed, F_Schlick(inside, compute_f90(inside), coat_inside_cosine(v_dot_h)), coat);
+}
+
+// Share the reflected energy between sky lighting, traced reflections and
+// surfaces seen in reflections. The split-sum fit expects perceptual roughness.
+float coat_environment(float3 f0, float metallic, float ior, float roughness, float n_dot_v,
+                       float coat, float coat_alpha, inout float3 base_energy)
+{
+    float3 inside_f0   = coat_substrate_f0(f0, metallic, ior);
+    float2 inside_brdf = reflection_env_brdf(roughness, coat_inside_cosine(n_dot_v));
+    float3 inside      = saturate(inside_f0 * inside_brdf.x + inside_brdf.y * compute_f90(inside_f0));
+    inside            *= compute_multiscatter_energy_split_sum(inside_f0, inside_brdf);
+    float2 coat_brdf   = reflection_env_brdf(sqrt(saturate(coat_alpha)), n_dot_v);
+    float  coat_f      = saturate(0.04f * coat_brdf.x + coat_brdf.y);
+    base_energy        = lerp(base_energy, inside * (1.0f - coat_f) * (1.0f - coat_f), coat);
+    return coat * coat_f;
+}
+
+float3 coat_diffuse_energy(float3 energy, float3 f0, float metallic, float ior, float coat, float n_dot_v)
+{
+    // Mean incident cosine under diffuse irradiance is 2/3.
+    float3 inside = compute_diffuse_energy(coat_substrate_f0(f0, metallic, ior), metallic);
+    return lerp(energy, inside * coat_transmission(1.0f, n_dot_v, 2.0f / 3.0f), coat);
+}
+
 /*------------------------------------------------------------------------------
     SPECULAR - ISOTROPIC
 ------------------------------------------------------------------------------*/
@@ -156,7 +210,7 @@ float3 BRDF_Specular_Isotropic(inout Surface surface, AngularInfo angular_info)
     // specular
     float  D   = D_GGX(angular_info.n_dot_h, a2);
     float  V   = V_SmithGGX(angular_info.n_dot_v, angular_info.n_dot_l, a2);
-    float3 F   = F_Schlick(surface.F0, compute_f90(surface.F0), angular_info.v_dot_h);
+    float3 F   = base_fresnel(surface.F0, surface.metallic, surface.ior, surface.clearcoat, angular_info.v_dot_h);
     float3 Fr  = D * V * F;
     
     // energy
@@ -258,7 +312,7 @@ float3 BRDF_Specular_Anisotropic(inout Surface surface, AngularInfo angular_info
     float  ggxv  = angular_info.n_dot_l * sqrt(at2 * t_dot_v * t_dot_v + ab2 * b_dot_v * b_dot_v + angular_info.n_dot_v * angular_info.n_dot_v);
     float  ggxl  = angular_info.n_dot_v * sqrt(at2 * t_dot_l * t_dot_l + ab2 * b_dot_l * b_dot_l + angular_info.n_dot_l * angular_info.n_dot_l);
     float  V     = 0.5 / max(ggxv + ggxl, FLT_MIN);
-    float3 F     = F_Schlick(surface.F0, compute_f90(surface.F0), angular_info.v_dot_h);
+    float3 F     = base_fresnel(surface.F0, surface.metallic, surface.ior, surface.clearcoat, angular_info.v_dot_h);
     float3 Fr    = D * V * F;
     
     // energy
@@ -274,18 +328,18 @@ float3 BRDF_Specular_Anisotropic(inout Surface surface, AngularInfo angular_info
 
 float3 BRDF_Specular_Clearcoat(inout Surface surface, AngularInfo angular_info)
 {
-    // roughness - clearcoat uses simple squaring, not the cod wwii remap
-    float a2 = surface.clearcoat_roughness * surface.clearcoat_roughness;
+    // The authored clearcoat roughness is already a GGX slope width.
+    float a2 = max(surface.clearcoat_roughness * surface.clearcoat_roughness, 1e-6f);
 
     // specular - fixed ior 1.5 gives f0 = 0.04
     float  D  = D_GGX(angular_info.n_dot_h, a2);
-    float  V  = V_Kelemen(angular_info.v_dot_h);
+    float  V  = V_SmithGGX(angular_info.n_dot_v, angular_info.n_dot_l, a2);
     float  F  = F_Schlick(0.04, 1.0, angular_info.v_dot_h) * surface.clearcoat;
     float3 Fr = D * V * F;
     Fr *= lerp(float3(1.0f, 1.0f, 1.0f), surface.coat_tint, saturate(surface.coat_tint_strength));
     
     // energy - attenuate base layer
-    surface.diffuse_energy *= 1.0 - F;
+    surface.diffuse_energy *= coat_transmission(surface.clearcoat, angular_info.n_dot_v, angular_info.n_dot_l);
     
     return Fr;
 }
@@ -293,12 +347,6 @@ float3 BRDF_Specular_Clearcoat(inout Surface surface, AngularInfo angular_info)
 /*------------------------------------------------------------------------------
     SPECULAR - METALLIC FLAKES
 ------------------------------------------------------------------------------*/
-
-// share of the light that crosses the clear coat both ways
-float coat_transmission(float clearcoat, float n_dot_v, float n_dot_l)
-{
-    return (1.0f - F_Schlick(0.04f, 1.0f, n_dot_v) * clearcoat) * (1.0f - F_Schlick(0.04f, 1.0f, n_dot_l) * clearcoat);
-}
 
 // aluminium platelets suspended in the base coat, each one a small tilted mirror, light and view
 // refract into the coat first which pulls them towards the normal, so the glints spread wider

@@ -272,9 +272,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    float  source_coat;
-    float  source_roughness = get_rt_reflection_roughness(uv_source, source_coat);
-    float  source_alpha     = ggx_alpha_from_roughness(source_roughness);
+    float  source_coat, source_alpha;
+    float  source_roughness = get_rt_reflection_roughness(uv_source, source_coat, source_alpha);
     // perceptual roughness ramp (using source_roughness, not squared alpha, so brushed metals at 0.20-0.35 engage firefly control)
     float  rough_reflection = smoothstep(0.08f, 0.45f, source_roughness);
     float  source_depth     = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv_source, 0).r;
@@ -416,15 +415,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             float3 radiance = light_p.color.rgb * light_p.intensity * attenuation * n_dot_l;
 
             // base, the same layering light.hlsl runs, coat and sheen take their energy from what is below
-            float3 F             = F_Schlick(F0, get_f90(), l_dot_h);
+            float3 F             = base_fresnel(F0, metallic, mat.ior, clearcoat, l_dot_h);
             float3 specular      = D_GGX(n_dot_h, alpha2) * V_SmithGGX(n_dot_v_brdf, n_dot_l, alpha2) * F * multiscatter;
             float3 diffuse       = albedo * INV_PI * (1.0f - metallic) * (1.0f - F);
             if (clearcoat > 0.0f)
             {
-                float coat_alpha2 = saturate(coat_roughness * coat_roughness + filter2);
+                float coat_alpha2 = clamp(coat_roughness * coat_roughness + filter2, 1e-6f, 1.0f);
                 float coat_f      = F_Schlick(0.04f, 1.0f, l_dot_h) * clearcoat;
-                specular          = specular * (1.0f - coat_f) + D_GGX(n_dot_h, coat_alpha2) * V_Kelemen(l_dot_h) * coat_f * coat_tint;
-                diffuse          *= 1.0f - coat_f;
+                float through     = coat_transmission(clearcoat, n_dot_v_brdf, n_dot_l);
+                specular          = specular * through + D_GGX(n_dot_h, coat_alpha2) * V_SmithGGX(n_dot_v_brdf, n_dot_l, coat_alpha2) * coat_f * coat_tint;
+                diffuse          *= through;
             }
             if (sheen > 0.0f)
             {
@@ -503,7 +503,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
         indirect = lerp(ray_sky_ambient(tex4, mip_count, normal) * sky_visibility, cached, cache_confidence);
     }
-    float3 diffuse_energy = (1.0f - metallic) * (1.0f - F_Schlick(F0, get_f90(), n_dot_v)) * (1.0f - F_Schlick(0.04f, 1.0f, n_dot_v) * clearcoat);
+    float3 diffuse_energy = (1.0f - metallic) * (1.0f - F_Schlick(F0, get_f90(), n_dot_v));
+    if (clearcoat > 0.0f)
+        diffuse_energy = coat_diffuse_energy(diffuse_energy, F0, metallic, mat.ior, clearcoat, n_dot_v);
     float3 diffuse_color  = albedo * diffuse_energy;
 
 
@@ -513,8 +515,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float2 env_brdf      = ray_env_brdf(env_roughness, n_dot_v_brdf);
     float3 env_weight    = F0 * env_brdf.x + env_brdf.y;
     float3 env_energy    = env_weight * compute_multiscatter_energy_split_sum(F0, env_brdf);
-    float2 coat_brdf     = ray_env_brdf(coat_roughness, n_dot_v_brdf);
-    float  coat_weight   = (0.04f * coat_brdf.x + coat_brdf.y) * clearcoat;
+    float  coat_weight   = 0.0f;
+    if (clearcoat > 0.0f)
+        coat_weight = coat_environment(F0, metallic, mat.ior, env_roughness, n_dot_v_brdf, clearcoat, coat_roughness, env_energy);
     float3 shaded        = 0.0f;
     if (shade_hit)
     {
@@ -558,7 +561,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (clearcoat > 0.0f)
         {
             float3 coat_env = trace_bounce ? bounce_light : sky_specular;
-            ibl_specular    = ibl_specular * (1.0f - coat_weight) + coat_env * coat_weight * coat_tint;
+            ibl_specular   += coat_env * coat_weight * coat_tint;
         }
         shaded = out_direct + diffuse_color * indirect + ibl_specular;
     }
@@ -567,7 +570,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         // everything that reaches the cell, bounced and direct, its diffuse reflects it as is, and across the hundreds
         // of hits the lobe gathers its specular layers see the same average
         float3 cell_light     = cached + cache_direct;
-        float3 cell_specular  = env_energy * (1.0f - coat_weight) + coat_weight * coat_tint;
+        float3 cell_specular  = env_energy + coat_weight * coat_tint;
         shaded                = lerp(shaded, (diffuse_color + cell_specular) * cell_light, cached_share);
     }
 

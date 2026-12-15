@@ -501,9 +501,20 @@ end
 if generation_actions[_ACTION] then
     if _ACTION == "vs2022" or _ACTION == "vs2026" then
         require("vstudio")
+        local vc = premake.vstudio.vc2010
+        -- Set the compiler budget before Microsoft.Cpp.props selects its scheduler.
+        -- The large unity files share a PCH and can exhaust memory on many-core hosts.
+        premake.override(vc, "configurationType", function(base, cfg)
+            base(cfg)
+            if cfg.system == premake.WINDOWS then
+                premake.w([[<UseMultiToolTask Condition="'$(UseMultiToolTask)' == ''">true</UseMultiToolTask>]])
+                premake.w([[<CL_MPCount Condition="'$(CL_MPCount)' == '' or '$(CL_MPCount)' == '0' or '$(CL_MPCount)' &gt; '8'">$([System.Math]::Min(8, $(NUMBER_OF_PROCESSORS)))</CL_MPCount>]])
+                premake.w([[<MultiProcMaxCount Condition="'$(MultiProcMaxCount)' == '' or '$(MultiProcMaxCount)' == '0'">$([System.Math]::Min(8, $(CL_MPCount)))</MultiProcMaxCount>]])
+            end
+        end)
+
         -- Premake disables incremental linking for every optimized configuration.
         -- Development keeps optimized code and a full PDB, but can reuse the previous link.
-        local vc = premake.vstudio.vc2010
         premake.override(vc, "linkIncremental", function(base, cfg)
             if cfg.buildcfg == "development" then
                 vc.element("LinkIncremental", nil, "true")

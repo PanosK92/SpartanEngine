@@ -580,6 +580,7 @@ namespace spartan
             uint64_t pending_frame = 0;
             Stopwatch load_timer;
             WorldPreparation preparation;
+            uint64_t geometry_upload_bytes = 0;
         };
         WorldIoOperation io;
         BoundingBox bounding_box    = BoundingBox::Unit;
@@ -1031,6 +1032,7 @@ namespace spartan
         ThreadPool::Flush();
         play.Reset();
         io.preparation.Reset();
+        io.geometry_upload_bytes = 0;
         meshes_released = 0;
 
         io.defer_scripts.store(false, memory_order_release);
@@ -1310,19 +1312,23 @@ namespace spartan
         if (IsPreparing())
         {
             if (!io.preparation.Tick(entities, world_progress, callbacks.prepare ? callbacks.prepare : TerrainSystem::PrepareWorld, [] { ProcessPendingRemovals(); })) return;
-            world_progress.SetStep("Uploading world geometry");
-            #if defined(__EMSCRIPTEN__)
-            static bool upload_step_painted = false;
-            if (!upload_step_painted)
+            if (!io.geometry_upload_bytes)
             {
-                upload_step_painted = true;
+                world_progress.SetStep("Uploading world geometry");
+                GeometryBuffer::SaveWorldLoadCapacity(GetResourceDirectory());
+                io.geometry_upload_bytes = max<uint64_t>(GeometryBuffer::GetPendingUploadBytes(), 1);
+            #if defined(__EMSCRIPTEN__)
                 web_progress::tick();
                 return;
-            }
-            upload_step_painted = false;
             #endif
-            GeometryBuffer::SaveWorldLoadCapacity(GetResourceDirectory());
-            GeometryBuffer::BuildIfDirty();
+            }
+            if (!GeometryBuffer::BuildIfDirty(24.0f))
+            {
+                const float remaining = static_cast<float>(GeometryBuffer::GetPendingUploadBytes()) / static_cast<float>(io.geometry_upload_bytes);
+                world_progress.SetFraction(1.0f - remaining);
+                return;
+            }
+            io.geometry_upload_bytes = 0;
             SP_LOG_INFO("World preparation complete: %.2f ms", io.preparation.ElapsedMs());
             log_geometry_release(release_uploaded_cpu_geometry(0, entities.size()));
             log_gpu_geometry("world ready");
@@ -3520,11 +3526,12 @@ namespace spartan
                     }
                 };
 
-                // Atmosphere density belongs to the world, not the last scene or
-                // the editor's saved graphics settings. Persist these controls even
-                // when the source world predates them, so UI edits survive saving.
+                // Reset world lighting, grading and vegetation on load. Track them
+                // even on older worlds so edits in Render Options survive saving.
                 for (const char* name : { "r.atmosphere.mist_density", "r.atmosphere.mist_height",
-                                         "r.atmosphere.ground_mist", "r.atmosphere.mist_variation" })
+                                         "r.atmosphere.ground_mist", "r.atmosphere.mist_variation",
+                                         "r.grade.exposure", "r.grade.warmth", "r.grade.tint", "r.grade.contrast",
+                                         "r.grade.highlights", "r.grade.saturation", "r.grass_dryness" })
                 {
                     if (ConsoleVariable* cvar = ConsoleRegistry::Get().Find(name))
                     {

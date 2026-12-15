@@ -278,6 +278,7 @@ namespace spartan
         void SetPresentInRenderer(bool enabled);
         void SetFrameCompletion(RHI_SyncPrimitive* timeline, uint64_t value);
         bool HasCompletedFirstFrame();
+        bool CanCompleteFirstFrame();
         void NotifyFirstFrameCompleted();
         void EndXrFrame();
 
@@ -598,7 +599,7 @@ namespace spartan
         void Pass_Bloom(RHI_Texture* tex_in, RHI_Texture* tex_out);
         void Pass_AA_Upscale(uint32_t eye_layer = rhi_all_mips);
         void Pass_Upscaler_Reactivity(uint32_t eye_layer);
-        void Pass_AutoExposure(RHI_Texture* tex_in);
+        void Pass_AutoExposure(RHI_Texture* tex_in, RHI_Texture* depth = nullptr, uint32_t eye_layer = rhi_all_mips);
         // passes - utility
         void Pass_Blit(RHI_Texture* tex_in, RHI_Texture* tex_out, const bool gpu_timing = true);
         void Pass_Downscale(RHI_Texture* tex, const Renderer_DownsampleFilter filter, RHI_Texture* tex_mip_0 = nullptr);

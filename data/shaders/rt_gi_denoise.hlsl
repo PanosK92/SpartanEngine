@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==================
 #include "common.hlsl"
+#include "rt_gi_common.hlsl"
 //=============================
 
 // post-temporal geometry-guided a-trous wavelet spatial denoiser for screen-probe rt gi
@@ -22,6 +23,7 @@ struct RtGiDenoiseGuide
     float3 position;
     float3 normal;
     float  depth;
+    uint   leaf;
 };
 
 groupshared RtGiDenoiseGuide gs_guides[16][16];
@@ -51,9 +53,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
             {
                 float2 uv  = (float2(p) + 0.5f) / resolution;
                 uint2 bits = tex_normal[uint2(p)];
-                float3 geo = gbuffer_unpack_geometric_normal(bits);
+                gs_guides[y][x].leaf = rt_gi_leaf(bits) ? 1u : 0u;
                 gs_guides[y][x].position = get_position(depth, render_uv_to_screen_uv(uv));
-                gs_guides[y][x].normal   = dot(geo, geo) > 0.25f ? geo : gbuffer_unpack_normal(bits);
+                gs_guides[y][x].normal   = rt_gi_guide(bits);
             }
         }
     }
@@ -74,6 +76,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
     float  center_age    = center_sample.a;
 
     float3 pos      = gs_guides[center.y][center.x].position;
+    bool   leaf     = gs_guides[center.y][center.x].leaf != 0u;
     float  cam_dist = length(pos - get_camera_position());
     float3 guide_n  = gs_guides[center.y][center.x].normal;
     float3 view_dir = normalize(get_camera_position() - pos);
@@ -85,7 +88,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
     // geometry-guided color stopping: generous on fresh/moving pixels (cancels stochastic noise without boiling)
     // and symmetric in luminance so dark occluded pixels never edge-lock into black salt-and-pepper speckles
     float center_luma = luminance(center_rgb);
-    float plane_tol   = max(0.018f, cam_dist * 0.009f);
+    float plane_tol   = max(0.018f, cam_dist * (leaf ? 0.023f : 0.009f));
     float age_t       = saturate((center_age - 4.0f) / 28.0f);
     float pass_boost  = (step_size == 1) ? 1.55f : 1.0f;
     float color_scale = lerp(3.60f, 1.55f, age_t) * pass_boost;
@@ -111,6 +114,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
         int2 tap = center + k_offsets_8[i] * step_size;
         if (gs_guides[tap.y][tap.x].depth <= 0.0f)
             continue;
+        if (leaf != (gs_guides[tap.y][tap.x].leaf != 0u))
+            continue;
 
         float3 nn = gs_guides[tap.y][tap.x].normal;
         if (dot(nn, view_dir) < 0.0f)
@@ -118,7 +123,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
             nn = -nn;
         }
         float ndot = dot(guide_n, nn);
-        if (ndot <= 0.82f)
+        if (ndot <= (leaf ? 0.50f : 0.82f))
             continue;
 
         float3 npos      = gs_guides[tap.y][tap.x].position;
@@ -134,7 +139,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
         float  phi_color = max(ref_luma * color_scale + color_floor, color_floor);
         float  n2        = ndot * ndot;
         float  n4        = n2 * n2;
-        float  w_norm    = n4 * n4 * n4 * n2;
+        float  w_norm    = leaf ? n2 : n4 * n4 * n4 * n2;
         float  w_color   = exp2(-length(nrgb - center_rgb) * rcp(phi_color));
         float  w_diag    = (i >= 4u) ? 0.70f : 1.0f;
         float  w         = step_weight * w_diag * w_plane * w_norm * w_color;

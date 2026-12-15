@@ -59,6 +59,16 @@ void main_cs(uint group_index : SV_GroupIndex)
         float2 ndc   = (float2(x + 0.5f, y + 0.5f) / float2(w, h)) * 2.0f - 1.0f;
         float weight = lerp(metering_edge_weight, 1.0f, exp(-dot(ndc, ndc) * 1.5f));
 
+        // Meter the subject when a large part of the frame is sky. Keep a small
+        // sky contribution so looking straight up still gives a valid meter.
+        // Depth is reverse-Z at the internal resolution, before upscaling.
+        if (pass_bool(pass_auto_exposure::has_depth))
+        {
+            float2 depth_uv = screen_uv_to_render_uv(ndc * 0.5f + 0.5f);
+            float depth = tex3.SampleLevel(samplers[sampler_point_clamp], depth_uv, 0).r;
+            weight *= depth > 0.0f ? 1.0f : 0.12f;
+        }
+
         // nan resolves to the histogram floor through the max below
         float log2_lum   = log2(max(lum_nits, exp2(histogram_log2_min)));
         float normalized = saturate((log2_lum - histogram_log2_min) / (histogram_log2_max - histogram_log2_min));

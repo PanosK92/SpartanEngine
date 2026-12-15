@@ -206,6 +206,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     }
 
     uint2  probe_px    = rt_gi_unpack_pixel(probe.screen_packed);
+    bool   leaf        = rt_gi_leaf(tex_normal[probe_px]);
     uint2  probe_tile  = probe_px / rt_gi_tile_size;
     uint2  sub_tile    = probe_px / rt_gi_adaptive_size;
     uint   cell_idx    = local_id.y * 8u + local_id.x;
@@ -380,7 +381,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // can be reused. Stagger refreshes over three frames to visit all eight ray
     // phases. Always trace cache feedback, new surfaces and moving probes.
     uint frame         = buffer_frame.frame;
-    uint feedback_slot = (pcg_hash(probe_index) + frame + (frame >> 5u)) & 31u;
+    uint feedback_slot = (pcg_hash(probe.screen_packed) + frame + (frame >> 5u)) & 31u;
     if (exact_lock && (feedback_slot & 7u) != 0u && (sub_tile.x + sub_tile.y + frame) % 3u != 0u)
     {
         uint2 prev_origin = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x);
@@ -454,7 +455,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float4 prev_s;
             RtGiProbe pp = rt_gi_probes_prev[locked_prev_idx];
             float ndot = dot(probe.normal, pp.normal);
-            if (exact_lock || ndot >= 0.995f)
+            if (exact_lock || (ndot >= 0.995f && rt_gi_same_basis(probe.normal, pp.normal)))
             {
                 prev_s = tex2[p_origin + local_id.xy];
             }
@@ -526,7 +527,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
                     uint2  p_origin = rt_gi_probe_atlas_origin(p_idx, atlas_probes_x);
                     float4 prev_s;
-                    if (ndot >= 0.995f)
+                    if (ndot >= 0.995f && rt_gi_same_basis(probe.normal, pp.normal))
                     {
                         prev_s = tex2[p_origin + local_id.xy];
                     }
@@ -551,7 +552,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                     float tap_min_d  = min(final_dist, prev_d);
                     float tap_max_d  = max(max(final_dist, prev_d), 1e-3f);
                     float tap_d_jump = abs(final_dist - prev_d) / tap_max_d;
-                    float w_occ_tap  = (tap_min_d < 6.0f) ? lerp(1.0f, 0.25f, smoothstep(0.45f, 0.80f, tap_d_jump)) : 1.0f;
+                    float w_occ_tap  = (tap_min_d < 6.0f) ? lerp(1.0f, leaf ? 0.8f : 0.25f, smoothstep(0.45f, 0.80f, tap_d_jump)) : 1.0f;
 
                     float w_bi = (dx == 0 ? (1.0f - frac_pt.x) : frac_pt.x) * (dy == 0 ? (1.0f - frac_pt.y) : frac_pt.y);
                     float w    = w_bi * w_geom * w_occ_tap;
@@ -574,7 +575,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  d_jump         = abs(final_dist - prev_dist) / max_d;
             // A near occluder (< 4m, e.g. a moving car chassis) suddenly clearing to open sky or distant geometry
             // is a genuine disocclusion, NOT a stray firefly spike; never compress true radiance against stale dark history.
-            bool   occluder_cleared = !used_lock && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
+            // A different ray through the same crown can alternate between a
+            // twig and sky. That alone does not invalidate a matched receiver.
+            bool   occluder_cleared = !leaf && !used_lock && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
             if (!occluder_cleared && !emitter_hit)
             {
                 // soft-compress single-frame stray sky and reflected spikes relative to converged history in exposure-aware units
@@ -593,7 +596,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // so moving vehicles never leave dark GI trails behind them on static asphalt.
             // A thin emitter entering a directional cell is not a new receiver.
             // Keep its history so a single sample cannot dominate during a pan.
-            if (!used_lock && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
+            if (!leaf && !used_lock && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
             {
                 float drop_floor = (min_d < 4.0f && d_jump > 0.75f) ? 0.10f : 0.45f;
                 history_weight  *= lerp(1.0f, drop_floor, smoothstep(0.55f, 0.85f, d_jump));

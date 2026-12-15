@@ -82,9 +82,8 @@ struct Surface
     bool is_transparent()                { return alpha > 0.0f && alpha < 1.0f; }
     bool is_alpha_blended()              { return is_transparent() && alpha_blend > 0.0f; }
     bool is_glass()                      { return is_transparent() && alpha_blend <= 0.0f; }
-    // the light pass leaves these a plain diffuse lobe and the subsurface pass spreads it under the surface,
-    // leaves and blades are thin sheets and keep their own transmission path
-    bool has_subsurface_profile()        { return is_subsurface_diffusion_enabled() && subsurface_scattering > 0.0f && max(max(subsurface_radius.x, subsurface_radius.y), subsurface_radius.z) > 0.0f && !is_foliage() && !is_hair(); }
+    // Solids and plant sheets share lateral diffusion, but only solids have a second surface to trace.
+    bool has_subsurface_profile()        { return is_subsurface_diffusion_enabled() && subsurface_scattering > 0.0f && max(max(subsurface_radius.x, subsurface_radius.y), subsurface_radius.z) > 0.0f && !is_hair(); }
     
     void Build(uint2 position_screen, float2 resolution_out, bool use_albedo, bool replace_color_with_one)
     {

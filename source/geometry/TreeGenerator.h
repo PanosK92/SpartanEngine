@@ -24,12 +24,18 @@ namespace spartan
 //
 // the skeleton is a weber and penn style recursion: a trunk (or a split into stems), branch levels placed
 // along their parent in spirals or whorls, with lengths shaped by the crown silhouette, bending under
-// gravity and their own curvature. the finest twigs are never modelled, they are painted on the leaf cards,
-// which is how a tree keeps a dense crown at a few thousand triangles
+// gravity and their own curvature. Scanned broadleaf shoots carry individual folded leaves on a tapered
+// stem. Needle shoots follow the curved UV patches in the species. Other recipes use painted sprays.
 namespace spartan::trees
 {
-    // the leaf atlas is a 2x2 grid of 4 ultra-crisp 1024x1024 botanical twig variants (8 visual variants with U-mirroring)
+    // The fallback painter uses four twig variants.
     constexpr uint32_t atlas_tiles = 2;
+
+    // The painter and the mesh must agree on the physical dimensions of a sprig.
+    constexpr float card_aspect(const leaf_shape leaf)
+    {
+        return leaf == leaf_shape::needle ? 0.82f : (leaf == leaf_shape::scale ? 0.78f : 0.88f);
+    }
 
     struct stem
     {
@@ -77,7 +83,7 @@ namespace spartan::trees
     struct result
     {
         std::vector<stem> stems;
-        std::vector<leaf_card> cards;
+        std::vector<leaf_card> cards; // attachment frames, one per shoot or painted spray
         std::vector<frond> fronds;
 
         geometry bark;
@@ -90,6 +96,7 @@ namespace spartan::trees
         math::Vector3 crown_radii;
         math::BoundingBox bounds;
         uint32_t budget           = 0;
+        bool scanned_shoots       = false;
     };
 
     uint32_t budget_for(const species& s, quality detail);

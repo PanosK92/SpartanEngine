@@ -60,6 +60,7 @@ float3 restir_layered_brdf(PathSurface hit, float3 view, float3 direction, uint 
     s.albedo = hit.albedo;
     s.roughness = hit.roughness;
     s.metallic = hit.metallic;
+    s.ior = m.ior;
     s.F0 = lerp(0.04f, hit.albedo, hit.metallic);
     s.diffuse_energy = 1.0f;
     s.anisotropic = m.anisotropic;
@@ -89,7 +90,7 @@ float3 restir_layered_brdf(PathSurface hit, float3 view, float3 direction, uint 
         specular = BRDF_Specular_Isotropic(s, angles);
     if (s.clearcoat > 0.0f)
     {
-        specular *= 1.0f - F_Schlick(0.04f, 1.0f, angles.v_dot_h) * s.clearcoat;
+        specular *= coat_transmission(s.clearcoat, angles.n_dot_v, angles.n_dot_l);
         specular += BRDF_Specular_Clearcoat(s, angles);
     }
     if (s.flake_weight > 0.0f)

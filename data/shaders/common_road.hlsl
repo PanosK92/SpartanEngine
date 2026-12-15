@@ -131,11 +131,10 @@ float road_blobs(float2 p, float density, float2 radius, float2 seed)
     return best;
 }
 
-// =============================================================================
-// AAA World-Space Road Surface Detail, Contact-Refinement Parallax & Imperfections
-// =============================================================================
-static const float ROAD_DETAIL_REPEAT_PRIMARY   = 1.05f; // metres per 4K scanned asphalt tile (~3900 px/m = 0.25 mm/texel)
-static const float ROAD_DETAIL_REPEAT_SECONDARY = 2.71f; // irrational rotated secondary octave eliminates all tiling
+// The stone faces in the scan span about 8-24 texels. At roughly 1.1 mm
+// per texel the coarse aggregate survives the driver's grazing view.
+static const float ROAD_DETAIL_REPEAT_PRIMARY   = 4.50f;
+static const float ROAD_DETAIL_REPEAT_SECONDARY = 6.73f;
 static const float ROAD_POM_MAX_STEPS           = 8.0f;
 static const float ROAD_POM_MIN_STEPS           = 3.0f;
 static const uint  ROAD_POM_REFINE_STEPS        = 2;
@@ -228,13 +227,13 @@ RoadImperfections road_eval_imperfections(float2 xz, float footprint, float2 acr
         }
     }
 
-    // 2. Primary meandering thermal & structural cracks (domain-warped jagged fissures ~3.4 m, sparse & organic)
-    // Skip Voronoi crack search when cracks are sub-pixel far down the road or burst presence is zero.
-    float sealed_zone = smoothstep(0.56f, 0.72f, road_noise_soft(xz * 0.028f + float2(9.0f, 61.0f)));
+    // Open only short lengths of a thermal crack and fade it as it
+    // recedes. A second regular cell network read as paving stones.
     if (fp < 0.08f)
     {
         float burst = smoothstep(0.46f, 0.68f, road_noise_soft(xz * 0.15f + float2(17.0f, 53.0f))) * smoothstep(0.32f, 0.62f, road_noise(xz * 0.65f + float2(7.0f, 13.0f)));
-        float presence = burst * smoothstep(0.22f, 0.68f, distress) * (1.0f - w.repair * 0.92f);
+        float presence = burst * smoothstep(0.31f, 0.72f, distress) * (1.0f - w.repair);
+        presence *= 1.0f - smoothstep(0.035f, 0.08f, fp);
         if (presence > 0.01f)
         {
             float2 p = xz / 3.40f;
@@ -243,9 +242,10 @@ RoadImperfections road_eval_imperfections(float2 xz, float footprint, float2 acr
             p += (float2(road_noise(p * 15.0f + float2(11.0f, 5.0f)), road_noise(p * 15.0f + float2(3.0f, 29.0f))) - 0.5f) * 0.05f;
             float2 away;
             float d = road_cell_border(p, away) * 3.40f;
-            float half_w = 0.0022f + 0.0030f * road_noise(xz * 7.3f);
+            float sealed_zone = smoothstep(0.56f, 0.72f, road_noise_soft(xz * 0.028f + float2(9.0f, 61.0f)));
+            float half_w = 0.0013f + 0.0026f * road_noise(xz * 7.3f);
             float is_sealed = saturate(sealed_zone + step(0.74f, road_noise(floor(p) + float2(5.0f, 13.0f))) * 0.65f);
-            float seal_w = 0.010f + half_w * 2.4f;
+            float seal_w = 0.006f + half_w * 2.4f;
             float seal = (road_band(d, seal_w, fp) * 0.80f + road_band(d, seal_w * 1.45f, fp) * 0.20f) * is_sealed * presence;
             float open_c = road_band(d, half_w, fp) * (1.0f - is_sealed * 0.90f) * presence;
             float halo = (road_band(d, 0.012f + half_w * 3.2f, fp) * 0.65f + road_band(d, 0.028f, fp) * 0.35f) * presence;
@@ -255,22 +255,6 @@ RoadImperfections road_eval_imperfections(float2 xz, float footprint, float2 acr
             w.grime     = max(w.grime, halo * (1.0f - is_sealed * 0.55f));
             w.slope    += away * groove * 1.45f;
         }
-    }
-
-    // 3. Secondary alligator fatigue cracking in distressed patches (~0.26 m cell network)
-    float fatigue_zone = smoothstep(0.58f, 0.78f, road_noise_soft(xz * 0.16f + float2(83.0f, 29.0f))) * smoothstep(0.45f, 0.85f, distress) * (1.0f - w.repair);
-    if (fatigue_zone > 0.04f && fp < 0.045f)
-    {
-        float2 p = xz / 0.26f;
-        p += (float2(road_noise(p * 0.7f), road_noise(p * 0.7f + float2(13.0f, 7.0f))) - 0.5f) * 0.65f;
-        float2 away;
-        float d = road_cell_border(p, away) * 0.26f;
-        float opened = smoothstep(0.32f, 0.55f, road_noise(xz * 4.1f + float2(19.0f, 5.0f)));
-        float half_w = 0.0018f + 0.0022f * road_noise(xz * 11.0f);
-        float c = road_band(d, half_w, fp) * fatigue_zone * opened * 0.88f;
-        w.crack  = max(w.crack, c);
-        w.grime  = max(w.grime, road_band(d, 0.012f, fp) * fatigue_zone * opened * 0.55f);
-        w.slope += away * c * saturate(half_w * 4.0f / fp) * 0.9f;
     }
 
     // 4. Spalled shallow mini-potholes / raveled stone divots (skip beyond sub-pixel footprint)
@@ -435,15 +419,45 @@ float2 road_parallax_march(
 void road_weather_zinc(float3 p, float3 n, float footprint, inout float3 albedo, inout float roughness, inout float metalness)
 {
     float2 uv = float2(abs(n.x) > abs(n.z) ? p.z : p.x, p.y);
-    float exposure = road_noise_soft(p.xz * 0.32f);
-    float streak = road_noise(uv * float2(31.0f, 2.8f)) - 0.5f;
+    float exposure = road_noise_soft(p.xz * 0.17f);
+    float streak = road_noise(uv * float2(31.0f, 1.9f)) - 0.5f;
     streak *= 1.0f - smoothstep(0.012f, 0.06f, footprint);
-    float dirt = saturate(0.23f + 0.42f * exposure - 0.32f * n.y + 0.35f * streak);
-    float corrosion = smoothstep(0.69f, 0.86f, 0.54f * exposure + 0.46f * road_noise_soft(uv * 5.2f) + 0.21f * streak);
-    albedo *= lerp(1.0f, float3(0.60f, 0.55f, 0.49f), dirt);
-    albedo = lerp(albedo, float3(0.19f, 0.072f, 0.028f), corrosion);
-    roughness = lerp(roughness, 0.86f, saturate(0.53f * dirt + corrosion));
-    metalness *= (1.0f - corrosion) * (1.0f - 0.38f * dirt);
+    // Road spray settles in down-facing folds, with fine runoff streaks
+    // through the oxidised zinc. Bare high points retain their reflection.
+    float spray = road_noise(uv * float2(1.6f, 11.0f));
+    float dirt = smoothstep(0.19f, 0.89f, 0.59f * exposure + 0.41f * spray - 0.29f * n.y + 0.46f * streak);
+    float corrosion = smoothstep(0.72f, 0.86f, 0.41f * exposure + 0.44f * road_noise_soft(uv * 5.2f) + 0.15f * dirt + 0.28f * streak);
+    albedo = lerp(albedo, float3(0.105f, 0.091f, 0.073f), dirt * 0.82f);
+    albedo = lerp(albedo, float3(0.15f, 0.056f, 0.021f), corrosion);
+    roughness = lerp(roughness, 0.87f, saturate(0.76f * dirt + corrosion));
+    metalness *= (1.0f - corrosion) * (1.0f - 0.73f * dirt);
+}
+
+// The deck atlas carries the wheel tracks and markings together. Separate
+// the two before weathering so that exposed binder has the same reflectance
+// in the g-buffer and in a reflection, including under a worn marking.
+float3 road_substrate(float3 atlas, out float marking)
+{
+    float value = dot(atlas, float3(0.2126f, 0.7152f, 0.0722f));
+    marking = smoothstep(0.145f, 0.39f, value);
+    // The same large dry patches repeat every 27 m in the atlas and
+    // appear in both colour and roughness. Keep some variation, leave
+    // deep cuts intact, and let the world-space weathering set the wear.
+    float blend = max(0.60f * smoothstep(0.016f, 0.036f, value), smoothstep(0.10f, 0.21f, value));
+    float3 deck = lerp(atlas, float3(0.067f, 0.066f, 0.064f), blend);
+    // Mid-grey asphalt texels in the atlas decode to ~0.07 linear. Keep
+    // the dry binder at ~0.04 and leave the warm dust to the road margins.
+    return deck * float3(0.55f, 0.57f, 0.61f);
+}
+
+float3 road_marking(float3 atlas)
+{
+    return min(atlas * 0.91f, 0.65f);
+}
+
+float road_dry_roughness(float atlas)
+{
+    return lerp(0.81f, atlas, 0.55f);
 }
 
 void road_apply_aaa_detail(
@@ -453,7 +467,7 @@ void road_apply_aaa_detail(
     float2       dxz_dx,
     float2       dxz_dy,
     float3       geometric_normal,
-    float        atlas_u,
+    float2       atlas_uv,
     float2       across,
     float        distance,
     float        footprint,
@@ -471,10 +485,9 @@ void road_apply_aaa_detail(
     uint detail_packed_idx = get_material_texture_index(material_index, material_texture_index_packed + 1);
 
     float detail_fade = saturate((110.0f - distance) / 85.0f);
-    float micro_fade = 1.0f - smoothstep(0.003f, 0.018f, footprint);
+    float micro_fade = 1.0f - smoothstep(0.008f, 0.045f, footprint);
 
-    // 1. Sample 4K scanned micro-asphalt detail (dual-rotated world XZ for zero repetition!)
-    float3 det_albedo = float3(0.085f, 0.084f, 0.082f);
+    float  grain = 0.0f;
     float3 det_normal_ws = geometric_normal;
     float  det_ao     = 1.0f;
     float  det_rough  = 0.84f;
@@ -490,54 +503,39 @@ void road_apply_aaa_detail(
         float2 dx1 = dxz_dx / ROAD_DETAIL_REPEAT_PRIMARY;
         float2 dy1 = dxz_dy / ROAD_DETAIL_REPEAT_PRIMARY;
 
-        float3 c1 = srgb_to_linear(material_textures[NonUniformResourceIndex(detail_albedo_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv1, dx1, dy1).rgb);
-        float4 p1 = material_textures[NonUniformResourceIndex(detail_packed_idx)].SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv1, dx1, dy1);
+        // Match the footprints of the stone, slope and cavity maps. A long
+        // footprint down the road still resolves detail across the lane.
+        float3 stone = material_textures[NonUniformResourceIndex(detail_albedo_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv1, dx1, dy1).rgb;
+        float4 packed = material_textures[NonUniformResourceIndex(detail_packed_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv1, dx1, dy1);
+        float2 slope = material_textures[NonUniformResourceIndex(detail_normal_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv1, dx1, dy1).xy * 2.0f - 1.0f;
         float dual_fade = saturate((34.0f - distance) / 14.0f);
-        if (detail_fade > 0.02f)
+        if (dual_fade > 0.0f)
         {
-            float3 n1 = material_textures[NonUniformResourceIndex(detail_normal_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv1, dx1, dy1).xyz * 2.0f - 1.0f;
-            float2 n_xy;
-            if (dual_fade > 0.02f)
-            {
-                float2 xz2 = road_rot37(road_xz);
-                float2 uv2 = xz2 / ROAD_DETAIL_REPEAT_SECONDARY;
-                float2 dx2 = road_rot37(dxz_dx) / ROAD_DETAIL_REPEAT_SECONDARY;
-                float2 dy2 = road_rot37(dxz_dy) / ROAD_DETAIL_REPEAT_SECONDARY;
-
-                float3 c2 = srgb_to_linear(material_textures[NonUniformResourceIndex(detail_albedo_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv2, dx2, dy2).rgb);
-                float4 p2 = material_textures[NonUniformResourceIndex(detail_packed_idx)].SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv2, dx2, dy2);
-                float3 n2 = material_textures[NonUniformResourceIndex(detail_normal_idx)].SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv2, dx2, dy2).xyz * 2.0f - 1.0f;
-                float  w2 = 0.28f * dual_fade;
-                det_albedo = lerp(c1, c2, w2);
-                float4 pk  = lerp(p1, p2, w2);
-                det_ao     = pk.r;
-                det_rough  = pk.g;
-                det_height = saturate((pk.a - 0.18f) * 1.55f);
-
-                // Rotate n2 back from 37 deg to world XZ
-                float2 n2_rot = float2(n2.x * 0.7986355f + n2.y * 0.6018150f, -n2.x * 0.6018150f + n2.y * 0.7986355f);
-                n_xy = lerp(n1.xy, n1.xy * 0.78f + n2_rot * 0.28f, dual_fade) * 2.35f * detail_fade;
-            }
-            else
-            {
-                det_albedo = c1;
-                det_ao     = p1.r;
-                det_rough  = p1.g;
-                det_height = saturate((p1.a - 0.18f) * 1.55f);
-                n_xy       = n1.xy * 2.35f * detail_fade;
-            }
-            // OpenGL normal (+Y up in UV -> +Z in world XZ), build orthonormal tangent basis on road surface
-            float3 t_x = normalize(float3(1.0f, 0.0f, 0.0f) - geometric_normal * geometric_normal.x);
-            float3 t_z = normalize(cross(geometric_normal, t_x));
-            det_normal_ws = normalize(geometric_normal + t_x * n_xy.x + t_z * n_xy.y);
+            float2 uv2 = road_rot37(road_xz) / ROAD_DETAIL_REPEAT_SECONDARY;
+            float2 dx2 = road_rot37(dxz_dx) / ROAD_DETAIL_REPEAT_SECONDARY;
+            float2 dy2 = road_rot37(dxz_dy) / ROAD_DETAIL_REPEAT_SECONDARY;
+            float3 c2 = material_textures[NonUniformResourceIndex(detail_albedo_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv2, dx2, dy2).rgb;
+            float4 p2 = material_textures[NonUniformResourceIndex(detail_packed_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv2, dx2, dy2);
+            float2 n2 = material_textures[NonUniformResourceIndex(detail_normal_idx)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv2, dx2, dy2).xy * 2.0f - 1.0f;
+            float weight = 0.24f * dual_fade;
+            stone = lerp(stone, c2, weight);
+            packed = lerp(packed, p2, weight);
+            // GL green points along -V. Reflecting the UV rotation in
+            // that axis reverses its sign in the tangent basis.
+            slope = lerp(slope, road_rot37(n2), weight);
         }
-        else
-        {
-            det_albedo = c1;
-            det_ao     = p1.r;
-            det_rough  = p1.g;
-            det_height = saturate((p1.a - 0.18f) * 1.55f);
-        }
+
+        det_ao = packed.r;
+        det_rough = packed.g;
+        det_height = saturate((packed.a - 0.18f) * 1.55f);
+        // The scan is a signed detail mask around its measured encoded
+        // mean (29/255). The deck supplies the linear diffuse colour.
+        float contrast = dot(stone, float3(0.2126f, 0.7152f, 0.0722f)) - 0.115f;
+        grain = clamp(contrast * 11.0f + (det_height - 0.61f) * 0.38f, -0.62f, 1.60f);
+
+        float3 t_x = normalize(float3(1.0f, 0.0f, 0.0f) - geometric_normal * geometric_normal.x);
+        float3 t_z = normalize(cross(geometric_normal, t_x));
+        det_normal_ws = normalize(geometric_normal + (t_x * slope.x + t_z * slope.y) * (1.75f * detail_fade));
     }
     else
     {
@@ -549,58 +547,54 @@ void road_apply_aaa_detail(
         slope_agg -= geometric_normal * dot(slope_agg, geometric_normal);
         det_normal_ws = normalize(geometric_normal - slope_agg);
         det_ao = lerp(0.76f, 1.0f, det_height);
+        grain = (det_height - 0.5f) * (1.0f - smoothstep(0.006f, 0.028f, footprint));
     }
 
     // Both the deck atlas and the separate junction ribbons contain worn paint.
-    float macro_lum    = dot(albedo, float3(0.2126f, 0.7152f, 0.0722f));
-    float paint_raw = smoothstep(0.145f, 0.39f, macro_lum);
+    float paint_raw;
+    float3 substrate = road_substrate(albedo, paint_raw);
     across = dot(across, across) > 0.01f ? normalize(across) : float2(1, 0);
     RoadImperfections w = road_eval_imperfections(road_xz, footprint, across);
 
     // Decode the lateral profile from DeckU. The first eight metres are
     // junction fill, with no longitudinal wheel paths or shoulder deposits.
-    float u = atlas_u * 36.0f;
+    float u = atlas_uv.x * 36.0f;
     bool deck = !is_paint && u >= 8.0f;
     float half_width = u < 13.0f ? 2.5f : (u < 21.0f ? 4.0f : 7.5f);
-    float lateral = abs(u - (u < 13.0f ? 10.5f : (u < 21.0f ? 17.0f : 28.5f)));
+    float offset = u - (u < 13.0f ? 10.5f : (u < 21.0f ? 17.0f : 28.5f));
+    float lateral = abs(offset);
     float lane = u < 13.0f ? 1.0f : (u < 21.0f ? 1.75f : (lateral < 3.5f ? 1.75f : 5.25f));
     float drift = road_noise_soft(road_xz * 0.085f) - 0.5f;
     float tire = abs(abs(lateral - lane + drift * 0.32f) - 0.79f);
     float traffic = deck ? (1.0f - smoothstep(0.08f, 0.53f, tire)) * (1.0f - w.repair) : 0.0f;
     float deposit = road_noise(road_xz * 1.7f);
-    float verge = deck ? 1.0f - smoothstep(0.04f, 0.76f, half_width - lateral + (deposit - 0.5f) * 0.29f) : 0.0f;
+    float margin = half_width - lateral;
+    float verge = deck ? 1.0f - smoothstep(0.04f, 0.76f, margin + (deposit - 0.5f) * 0.29f) : 0.0f;
 
-    // Separate the substrate from the paint so a missing flake exposes
-    // asphalt even where the macro texel itself is bright white.
-    float3 substrate = lerp(albedo, float3(0.067f, 0.066f, 0.064f), smoothstep(0.10f, 0.21f, macro_lum));
-    float det_lum = dot(det_albedo, float3(0.2126f, 0.7152f, 0.0722f));
-    float grain = clamp((sqrt(max(det_lum, 0.0f)) - 0.11f) * 3.0f + (det_height - 0.62f) * 0.65f, -0.48f, 0.85f);
-    // Coarser crushed stone stays visible after the fine scan has mipmapped out.
-    float chips = road_noise(road_xz * 68.0f) - 0.5f;
-    float resolved = 1.0f - smoothstep(0.006f, 0.028f, footprint);
-    substrate *= 1.0f + grain * detail_fade + chips * resolved * 0.42f;
-    substrate *= lerp(float3(0.72f, 0.76f, 0.81f), float3(1.21f, 1.17f, 1.10f), w.age);
-    substrate *= (1.0f + 0.17f * w.bleach - 0.18f * w.stain) * (1.0f - 0.12f * traffic);
+    substrate *= 1.0f + grain * detail_fade;
+    substrate *= lerp(0.76f, 1.12f, w.age);
+    substrate *= (1.0f + 0.11f * w.bleach - 0.16f * w.stain) * (1.0f - 0.10f * traffic);
     substrate *= 1.0f - 0.21f * w.repair;
-    substrate = lerp(substrate, float3(0.15f, 0.133f, 0.105f), verge * (0.18f + 0.46f * deposit));
+    substrate = lerp(substrate, float3(0.104f, 0.091f, 0.067f), verge * (0.04f + 0.26f * deposit));
     substrate *= 1.0f - w.divot * (0.46f - 0.35f * grain);
 
     float paint_mask = 0.0f;
     if (paint_raw > 0.0f)
     {
-        float scuff = road_noise_soft(road_xz * 3.1f + float2(17, 9));
-        float flakes = road_noise(road_xz * 48.0f);
-        float chip = smoothstep(0.65f, 0.79f, flakes * 0.52f + scuff * 0.32f + det_height * 0.16f);
-        float abrasion = lerp(0.12f * scuff, chip, micro_fade) * w.age;
+        // Abrasion follows world-space wear and exposed stone, independent
+        // of the 27 m pattern baked into the markings.
+        float scuff = road_noise_soft(road_xz * 1.45f + float2(17, 9));
+        float wear = smoothstep(0.48f, 0.81f, scuff + 0.10f * w.stain + 0.12f * traffic);
+        float chip = smoothstep(0.14f, 0.52f, (0.61f - det_height) + 0.38f * grain + 0.27f * wear);
+        float abrasion = saturate((0.09f + 0.35f * wear + chip * (0.30f + 0.60f * wear) * micro_fade) * w.age);
         paint_mask = paint_raw * (1.0f - abrasion) * (1.0f - 0.86f * w.repair);
     }
-    float3 pigment = min(albedo * float3(1.10f, 1.08f, 1.01f), 0.75f);
-    albedo = lerp(substrate, pigment, paint_mask);
+    albedo = lerp(substrate, road_marking(albedo), paint_mask);
 
     // Keep the baked wheel polish. Exposed stone, dusty margins and
     // thermoplastic each scatter light differently at grazing angles.
-    roughness = lerp(roughness, det_rough, 0.27f * detail_fade);
-    roughness = clamp(roughness - 0.075f * traffic + 0.09f * verge - 0.10f * grain * detail_fade, 0.44f, 0.94f);
+    roughness = lerp(road_dry_roughness(roughness), det_rough, 0.27f * detail_fade);
+    roughness = clamp(roughness - 0.045f * traffic + 0.08f * verge - 0.075f * grain * detail_fade, 0.56f, 0.93f);
     roughness = lerp(roughness, 0.68f, w.repair * 0.65f);
     roughness = lerp(roughness, 0.94f, w.divot * 0.70f);
     roughness = lerp(roughness, 0.53f + 0.17f * w.age, paint_mask);
@@ -647,6 +641,32 @@ void road_apply_aaa_detail(
 
     height_map = saturate(height_map + (det_height - 0.62f) * 0.12f * detail_fade - 0.065f * traffic - 0.22f * w.divot);
     roughness  = clamp(roughness, 0.18f, 0.98f);
+
+    // Gravel carried onto the edge of the pavement. Match the shoulder's
+    // 2.25 m repeat, including when the atlas wraps after 12 gravel tiles.
+    // The centre line and junction fill never receive this edge treatment.
+    if (deck && margin < 0.42f)
+    {
+        float fine = (road_noise(road_xz * 12.0f) - 0.5f) * micro_fade;
+        float reach = 0.055f + 0.19f * deposit * deposit + 0.095f * fine + 0.045f * grain * micro_fade;
+        reach = clamp(reach, 0.025f, 0.30f);
+        float filter_width = clamp(footprint * 0.5f, 0.018f, 0.10f);
+        float gravel = 1.0f - smoothstep(max(0.0f, reach - filter_width), reach + filter_width, margin);
+        uint gravel_index = get_material_texture_index(material_index, material_texture_index_albedo + 2);
+        if (gravel > 0.0f && gravel_index != 0u)
+        {
+            float2 along = float2(-across.y, across.x);
+            float2 gravel_uv = float2(-sign(offset) * margin / 2.25f, atlas_uv.y * 12.0f);
+            float2 gx = float2(dot(dxz_dx, across), dot(dxz_dx, along)) / 2.25f;
+            float2 gy = float2(dot(dxz_dy, across), dot(dxz_dy, along)) / 2.25f;
+            float3 sample_rgb = material_textures[NonUniformResourceIndex(gravel_index)].SampleGrad(
+                GET_SAMPLER(sampler_anisotropic_wrap), gravel_uv, gx, gy).rgb;
+            // Same mineral tint as the gravel material in RoadSurfaceLayers.h.
+            albedo = lerp(albedo, srgb_to_linear(sample_rgb) * float3(0.43f, 0.68f, 0.98f), gravel);
+            roughness = lerp(roughness, 0.96f, gravel);
+            occlusion = lerp(occlusion, 0.945f, gravel);
+        }
+    }
 }
 
 #endif

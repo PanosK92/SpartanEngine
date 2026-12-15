@@ -1170,7 +1170,7 @@ void TerrainEditor::DrawGroundLayer(Terrain* terrain, const uint32_t index)
         layout::group_spacing();
         layout::section_header("Look");
 
-        changed |= property_float("Tiling",   &rule.tiling_scale,   0.01f, 0.05f, 8.0f, "multiplies the terrain uv, higher is finer texel density", "%.2f");
+        changed |= property_float("Tiling",   &rule.tiling_scale,   0.01f, 0.05f, 16.0f, "multiplies the terrain uv, higher is finer texel density", "%.2f");
         changed |= property_float("Blend",    &rule.blend_contrast, 0.01f, 0.01f, 1.0f, "height blend band width, smaller is a sharper interface with the neighbouring material", "%.2f");
         changed |= property_float("Porosity", &rule.porosity,       0.01f, 0.0f,  1.0f, "how much the material darkens when wet, sand is high and rock is low", "%.2f");
         changed |= property_float("Macro",    &rule.macro_strength, 0.01f, 0.0f,  1.0f, "large scale colour breakup amount", "%.2f");
@@ -1653,6 +1653,7 @@ void TerrainEditor::DrawLifeLayer(Terrain* terrain, const uint32_t index)
             flag_toggle("Collision",       TerrainScatterFlags_Collision,      "convex hull body on the solid parts, leaves stay walk through");
             flag_toggle("Tumble",          TerrainScatterFlags_Tumble,         "fully random rotation, for debris that has come to rest at any angle");
             flag_toggle("Log Size",        TerrainScatterFlags_LogSize,        "sample the size range logarithmically, a wide range reads better with many small and few large");
+            flag_toggle("Follow Surface",  TerrainScatterFlags_FollowSurface,  "seat bottom-pivot meshes on fine terrain as road cuts and platforms change");
             flag_toggle("Tree Canopy",     TerrainScatterFlags_Canopy,         "placed trees contribute to insects, birds and wind shelter, regardless of placement habitat");
             flag_toggle("Shrub Cover",     TerrainScatterFlags_Scrub,          "placed shrubs contribute a quieter insect and bird layer; tree canopy takes precedence if both are enabled");
         }

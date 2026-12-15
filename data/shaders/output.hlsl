@@ -156,9 +156,10 @@ struct gt7_curve
     float kb;
     float kc;
     float shoulder_threshold;
+    float recovery;
 };
 
-gt7_curve gt7_make_curve(float peak_intensity, float mid_point, float toe_strength)
+gt7_curve gt7_make_curve(float peak_intensity, float mid_point, float toe_strength, float recovery)
 {
     const float alpha          = 0.25f;
     const float linear_section = 0.444f;
@@ -173,6 +174,7 @@ gt7_curve gt7_make_curve(float peak_intensity, float mid_point, float toe_streng
     c.kb                 = -peak_intensity * k * exp(linear_section / k);
     c.kc                 = -1.0f / (k * peak_intensity);
     c.shoulder_threshold = linear_section * peak_intensity;
+    c.recovery           = recovery;
     return c;
 }
 
@@ -186,7 +188,17 @@ float gt7_evaluate_curve(float x, gt7_curve c)
     // shoulder for highlights
     if (x >= c.shoulder_threshold)
     {
-        return c.ka + c.kb * exp(x * c.kc);
+        float reference = c.ka + c.kb * exp(x * c.kc);
+        if (c.recovery <= 0.0f)
+            return reference;
+
+        // The reference shoulder crosses display white at 1.47 times peak.
+        // Extend the same unit-slope join toward white asymptotically so
+        // sunlit cloud layers still separate several stops above the road.
+        float room = c.peak_intensity - c.shoulder_threshold;
+        float over = x - c.shoulder_threshold;
+        float rolled = c.shoulder_threshold + room * (over / (room + over));
+        return lerp(reference, rolled, c.recovery);
     }
 
     // toe and linear blend for shadows and mids
@@ -208,11 +220,16 @@ float3 gran_turismo_7(float3 rgb, float max_display_nits, bool is_hdr)
     float target_nits = is_hdr ? clamp(max_display_nits, 250.0f, 10000.0f) : gt7_sdr_paper_white;
     float fb_target   = gt7_nits_to_fb(target_nits);
 
-    // official gt7 curve and blend tunings from polyphony digital
-    gt7_curve curve         = gt7_make_curve(fb_target, 0.538f, 1.280f);
+    // Keep the reference transform at a neutral grade. Negative contrast
+    // opens the toe without lifting black, and reducing Highlights recovers
+    // detail above white as well as reducing scene brightness.
+    float3 grade = pass_float3(pass_output::grade);
+    float recovery = smoothstep(0.0f, 0.40f, -grade.y);
+    float toe_strength = 1.280f + 0.48f * min(grade.x, 0.0f);
+    gt7_curve curve         = gt7_make_curve(fb_target, 0.538f, toe_strength, recovery);
     const float blend_ratio = 0.6f;
     const float fade_start  = 0.98f;
-    const float fade_end    = 1.16f;
+    float fade_end          = 1.16f + 0.10f * recovery;
 
     // pre-compute target luminance in ucs space
     float3 target_ucs;
@@ -248,7 +265,20 @@ float3 gran_turismo_7(float3 rgb, float max_display_nits, bool is_hdr)
         return max(out_rgb, 0.0f);
     }
 
-    return max(gt7_to_rec709(out_rgb), 0.0f);
+    float3 display = gt7_to_rec709(out_rgb);
+    if (recovery > 0.0f)
+    {
+        // Conversion from 2020 can push a saturated highlight outside 709.
+        // Ease its chroma into the last tenth of the available range while
+        // keeping luminance and the direction from neutral fixed.
+        float y = saturate(luminance(display));
+        float chroma = max(display.r, max(display.g, display.b)) - y;
+        float room = 1.0f - y;
+        float over = max(0.0f, chroma - 0.90f * room);
+        float excess = over * over / max(over + 0.10f * room, 1e-6f);
+        display += (y.xxx - display) * (recovery * excess / max(chroma, 1e-6f));
+    }
+    return max(display, 0.0f);
 }
 
 // ==============================================================================================
@@ -438,6 +468,22 @@ float3 linear_rec709_to_hdr10(float3 color)
     return linear_rec2020_to_hdr10(gt7_to_rec2020(color));
 }
 
+// Grade the exposed scene once, before the HDR and SDR display transforms.
+// Both adjustments scale luminance, keeping the hue of bright paint and lights.
+float3 grade_scene(float3 color)
+{
+    float3 gains = pass_float3(pass_output::white_balance);
+    float3 grade = pass_float3(pass_output::grade);
+    if (all(gains == 1.0f) && all(grade == float3(0.0f, 0.0f, 1.0f)))
+        return color;
+
+    color *= gains;
+    float y = luminance(color);
+    float contrast = 1.0f + grade.x * (y - 0.18f) / (y + 0.18f);
+    float highlights = 1.0f + grade.y * y / (y + 1.0f);
+    return max(0.0f, lerp(y.xxx, color, grade.z)) * (contrast * highlights);
+}
+
 // ==============================================================================================
 // main
 // ==============================================================================================
@@ -455,7 +501,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     color.rgb = radiometric_to_photometric(color.rgb);
 
     // apply the camera exposure once before tone mapping
-    color.rgb *= get_effective_exposure();
+    color.rgb = grade_scene(color.rgb * get_effective_exposure());
     
     // check hdr state, 1 = hdr10 pq, 2 = scrgb linear (1.0 = 80 nits)
     bool is_hdr    = buffer_frame.hdr_enabled != 0.0f && !force_sdr;

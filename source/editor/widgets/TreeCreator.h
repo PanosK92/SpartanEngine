@@ -44,6 +44,7 @@ public:
         uint32_t budget            = 0;
         uint32_t stems             = 0;
         uint32_t cards             = 0;
+        bool scanned_shoots        = false;
         float height               = 0.0f;
         float crown_width          = 0.0f;
         float generate_ms          = 0.0f;

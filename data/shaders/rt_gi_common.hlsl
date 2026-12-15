@@ -18,6 +18,19 @@ static const uint  rt_gi_irrad_inner    = 6u;
 static const uint  rt_gi_probe_invalid  = 0xFFFFFFFFu;
 static const float rt_gi_max_trace_dist = 80.0f;
 
+// Crossed leaf cards describe coverage, not the orientation of the canopy.
+// Use the crown shading normal consistently for placement, reprojection and filtering.
+bool rt_gi_leaf(uint2 packed)
+{
+    return (packed.y & (1u << 24u)) != 0u;
+}
+
+float3 rt_gi_guide(uint2 packed)
+{
+    return rt_gi_leaf(packed) || (packed.y & 0xFFFFFFu) == 0u
+        ? gbuffer_unpack_normal(packed) : gbuffer_unpack_geometric_normal(packed);
+}
+
 // 32 bytes (8 uints/floats), matches EnsureBufferCapacity stride in Renderer_Resources.cpp
 struct RtGiProbe
 {
@@ -58,7 +71,13 @@ float2 rt_gi_r2(uint index)
     return float2(q >> 8u) * (1.0f / 16777216.0f);
 }
 
-// branchless orthonormal basis (duff et al. 2017): deterministic, smooth, zero gimbal flips
+// Duff's basis changes orientation across z = 0. Even very close normals
+// on opposite sides of that seam need a direction remap before atlas reuse.
+bool rt_gi_same_basis(float3 a, float3 b)
+{
+    return (a.z >= 0.0f) == (b.z >= 0.0f);
+}
+
 void rt_gi_build_basis(float3 n, out float3 t, out float3 b)
 {
     float s = n.z >= 0.0f ? 1.0f : -1.0f;

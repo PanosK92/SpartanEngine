@@ -609,6 +609,7 @@ namespace spartan
         cloud_resolved_1,
         cloud_resolved_distance_1,
         cloud_environment,
+        cloud_environment_staging,
         cloud_velocity,
         light_diffuse,
         light_specular,

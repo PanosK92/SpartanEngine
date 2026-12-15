@@ -233,7 +233,7 @@ namespace spartan
                 return;
 
             const bool first_update = next_progress_update == 0;
-            if (first_update)
+            if (first_update && GameManifest::IsPackaged())
             {
                 // Games can supply their own artwork for the wait after the engine intro.
                 const string artwork = FileSystem::GetExecutableDirectory() + "/data/textures/loading.bmp";
@@ -251,7 +251,7 @@ namespace spartan
             const ProgressSnapshot& task = progress.tasks[0];
             const SDL_Rect band = {0, surface->h - 44, surface->w, 44};
             SDL_FillSurfaceRect(surface, &band, SDL_MapSurfaceRGB(surface, 4, 8, 17));
-            draw_splash_text(surface, task.step.empty() ? "Loading" : task.step.c_str());
+            draw_splash_text(surface, task.step.empty() ? "Preparing first frame" : task.step.c_str());
             if (task.fraction >= 0.0f)
             {
                 const SDL_Rect bar = {0, band.y, static_cast<int>(task.fraction * surface->w), 3};
@@ -471,8 +471,9 @@ namespace spartan
             height = max(game.window_height, 360u);
         }
 
-        // Avoid flashing the main window over the intro.
-        if (m_show_splash_screen && packaged)
+        // Creating a visible maximized window can cover the banner before Hide()
+        // gets a chance to run. Show it only after the first rendered frame.
+        if (m_splash_screen_window)
         {
             flags |= SDL_WINDOW_HIDDEN;
         }
@@ -511,9 +512,6 @@ namespace spartan
 
         if (m_show_splash_screen)
         {
-            // hide the window until the engine is able to present
-            Hide();
-
             // Keep splash updates and media teardown on the window thread.
             first_frame_ready = false;
             next_progress_update = 0;
@@ -540,9 +538,14 @@ namespace spartan
     {
         #ifdef _WIN32
         update_intro();
+        if (!intro_player)
         #endif
-        if (first_frame_ready)
-            OnFirstFrameCompleted();
+        {
+            if (first_frame_ready)
+                OnFirstFrameCompleted();
+            else if (m_splash_screen_window && (next_progress_update || ProgressTracker::IsLoading(ProgressType::World)))
+                draw_loading_progress();
+        }
 
         // process events
         SDL_Event sdl_event;
@@ -942,19 +945,15 @@ namespace spartan
             SDL_DestroyWindow(m_splash_screen_window);
             m_splash_screen_window = nullptr;
         }
+        else
+        {
+            // Let the window manager paint the banner before device and SDK startup.
+            SDL_PumpEvents();
+        }
     }
 
     void Window::OnFirstFrameCompleted()
     {
-        #ifdef _WIN32
-        if (intro_player)
-            return;
-        #endif
-        if (m_splash_screen_window && GameManifest::IsPackaged() && ProgressTracker::IsLoading(ProgressType::World))
-        {
-            draw_loading_progress();
-            return;
-        }
         first_frame_ready = false;
 
         // show engine window
@@ -965,6 +964,7 @@ namespace spartan
         {
             SDL_DestroyWindow(m_splash_screen_window);
             m_splash_screen_window = nullptr;
+            Engine::LogStartupStep("splash dismissed");
         }
 
         sdl_initialize_gamepads();

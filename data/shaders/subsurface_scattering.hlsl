@@ -60,33 +60,19 @@ float3 subsurface_burley_transmittance(float t, float3 d)
     return 0.25f * (exp_13 * exp_13 * exp_13 + 3.0f * exp_13);
 }
 
-// Thin leaves are a reflectance and a transmittance of about the same size, a sunlit leaf keeps
-// its whole lambert lobe and light arriving on the reverse side comes out of the viewed side.
-// Most of it leaves diffusely, the rest keeps going roughly the way it came in, which is the glow
-// of a canopy seen against the sun. The phase is normalised to one over the sphere so the peak
-// redistributes the transmitted light instead of adding to it.
-float foliage_transmission_response(float n_dot_l, float view_dot_minus_light)
+// A leaf has no second mesh face to intersect. Snell's law gives the path through its
+// thickness, then the same Burley profile as solid transmission gives the surviving light.
+// Composition multiplies diffuse light by albedo A, so reserve at most (1-A)/A for the
+// opposite hemisphere. This also bounds bright flowers and the indirect lighting path.
+float3 foliage_transmittance(float3 albedo, float3 radius, float thickness, float ior, float cosine)
 {
-    // Warm living chlorophyll wrap + strong Henyey-Greenstein forward-scattering lobe so backlit and
-    // grazing sunlit leaves glow luminous yellow-emerald while shaded crown interiors keep rich green volume.
-    const float wrap  = 0.36f;
-    float reverse     = max(-n_dot_l + wrap, 0.0f) / ((1.0f + wrap) * (1.0f + wrap) * 3.14159265359f);
+    float3 budget = saturate((1.0f - albedo) / max(albedo, 1e-4f));
+    if (!is_subsurface_diffusion_enabled() || !any(radius > 0.0f))
+        return min(budget, 0.5f);
 
-    const float g     = 0.62f;
-    float denominator = 1.0f + g * g - 2.0f * g * saturate(view_dot_minus_light);
-    float phase       = (1.0f - g * g) / (denominator * sqrt(denominator));
-
-    return reverse * (0.64f + 0.82f * phase);
-}
-
-// Transmitted light crosses the chlorophyll a second time, so red and blue are absorbed again and
-// what makes it through is a warm, luminous golden-emerald green. Returned as a multiplier on albedo because
-// composition applies albedo once to all diffuse light.
-float3 foliage_transmission_tint(float3 albedo)
-{
-    float peak    = max(max(albedo.r, albedo.g), albedo.b) + 1e-4f;
-    float3 chroma = saturate(albedo / peak);
-    return chroma * float3(1.16f, 1.14f, 0.38f);
+    float eta = rcp(max(ior, 1.001f));
+    float path = thickness * rsqrt(1.0f - eta * eta * (1.0f - cosine * cosine));
+    return min(budget, subsurface_burley_transmittance(path, radius));
 }
 
 // Preserve 68% of GTAO/contact shadows in grass thatch so roots stay grounded without turning grey-black.

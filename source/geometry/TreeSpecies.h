@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "../math/Vector2.h"
 #include "../math/Vector3.h"
 //==========================
 
@@ -104,6 +105,12 @@ namespace spartan::trees
         uint32_t segments    = 5;
     };
 
+    // Three corners of an affine UV frame for a photographed conifer shoot.
+    struct shoot_uv
+    {
+        math::Vector2 base_left, base_right, tip_left;
+    };
+
     struct species
     {
         // identity
@@ -147,6 +154,10 @@ namespace spartan::trees
         float leaf_start              = 0.35f; // where along terminal branches cards begin
         float leaf_tilt               = 0.5f;  // how much cards face the sky, 0 follows the branch
         uint32_t leaves_per_card      = 9;
+        std::string summer_atlas; // project-relative stem of a four-spray material set
+        std::string shoot_atlas;  // individual leaves or bent needle shoots
+        std::vector<shoot_uv> shoot_uvs;
+        uint32_t shoot_atlas_size = 0; // validated square PNG dimension, resolved once on species load
         math::Vector3 leaf_color      = math::Vector3(0.18f, 0.32f, 0.09f);
         math::Vector3 leaf_color_back = math::Vector3(0.30f, 0.40f, 0.16f);
         math::Vector3 spring_color    = math::Vector3(0.36f, 0.52f, 0.14f);
@@ -168,6 +179,11 @@ namespace spartan::trees
         math::Vector3 bark_color_dark = math::Vector3(0.12f, 0.09f, 0.07f);
         float bark_scale             = 1.0f; // metres one bark tile covers around a 1 m girth
         float bark_roughness         = 0.9f;
+        // Optional tileable scan. All three inputs are relative to the project.
+        std::string bark_albedo_map;
+        std::string bark_normal_map;
+        std::string bark_arm_map;
+        std::string bark_height_map;
 
         // triangle budget at standard quality, mobile takes about a third and hero twice
         uint32_t budget = 12000;
@@ -193,10 +209,17 @@ namespace spartan::trees
     // the project directory containing the Tree Creator presets
     std::string species_directory();
 
+    // Geometry and texture baking must agree on the UV layout, even with missing scans.
+    std::string tree_scan_path(const std::string& relative);
+    inline bool uses_shoot_atlas(const species& s, season time)
+    {
+        return time == season::summer && s.shoot_atlas_size != 0;
+    }
+
     // every species found under the directory, sorted by region then name
     std::vector<species> load_all_species(std::string* errors = nullptr);
     bool load_species(const std::string& file_path, species& output, std::string& error);
-    bool parse_species(const std::string& json, species& output, std::string& error);
+    bool parse_species(const std::string& json, species& output, std::string& error, const std::vector<species>* presets = nullptr);
     std::string serialize_species(const species& input);
 
     // region labels in the order the window lists them
