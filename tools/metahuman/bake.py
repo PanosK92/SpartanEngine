@@ -185,6 +185,60 @@ def shape_crown(scalp):
     hair[selected] = curves
 
 
+def fill_front(scalp):
+    """Keep the swept crown, with a short underlayer behind the fine leading hairs."""
+    roots = scalp[:, :3].astype(float)
+    x, y, z = roots.T
+    radius = np.percentile(abs(x), 99.95)
+    top = np.percentile(y, 99.95)
+    front = (y > top - 0.50*radius) & (z < 0) & (abs(x) < 0.57*radius)
+    if front.sum() < 64:
+        return scalp
+
+    def fade(a, b, v):
+        t = np.clip((v-a)/(b-a), 0, 1)
+        return t*t*(3-2*t)
+
+    # Distance behind the curved hairline, in head radii. Limit changes
+    # to the fine frontal locks, leaving both temples and the part intact.
+    arc = np.hypot(x, z)
+    depth = (np.percentile(arc[front], 99.95) - arc) / radius
+    weight = fade(0.65, 0.34, abs(x)/radius) * fade(0.49, 0.39, (top-y)/radius)
+    weight *= fade(0.20, 0.80, -z/radius) * fade(0.36, 0.17, depth)
+    weight *= fade(-0.008, 0.036, depth)
+    selected = np.flatnonzero((weight > 0) & (scalp[:, -1] < 0.000070))
+    if len(selected) < 16:
+        return scalp
+
+    rng = np.random.default_rng(5721)
+    # The imported fine edge extends deep into the forelock. Restore a mix
+    # of fine hairs and full-diameter fibers there, avoiding a hard border.
+    w = weight[selected] * (rng.random(len(selected)) > 0.14)
+    target = rng.uniform(0.000065, 0.000105, len(selected))
+    scalp[selected, -1] += w * np.maximum(target - scalp[selected, -1], 0)
+
+    # Interpolate nearby follicles only. Following a short section of each
+    # source curve fills the gaps below the lifted locks without taller tips.
+    hair = scalp[:, :18].reshape(-1, 6, 3)
+    donors = selected[rng.random(len(selected)) < weight[selected] * 0.36]
+    d, idx = cKDTree(roots[selected]).query(roots[donors], k=8)
+    keep = (d[:, -1] < 0.002) & (d[:, -1] > 0.0001)
+    donors = donors[keep]
+    neighbors = selected[idx[keep, -1]]
+    count = len(donors)
+    blend = rng.uniform(0.27, 0.48, (count, 1, 1))
+    curves = hair[donors].astype(float)
+    offset = hair[neighbors] - curves
+    curves += blend * (offset[:, :1] + 0.32 * (offset - offset[:, :1]))
+    t = rng.uniform(1.35, 2.85, (count, 1)) * np.linspace(0, 1, 6)
+    k = t.astype(int)
+    rows = np.arange(count)[:, None]
+    points = curves[rows, k] + (curves[rows, k+1] - curves[rows, k]) * (t-k)[..., None]
+    width = rng.uniform(0.000061, 0.000094, (count, 1))
+    fill = np.concatenate([points.reshape(count, 18), width], axis=1)
+    return np.concatenate([scalp, fill.astype(scalp.dtype)])
+
+
 def taper_nape(scalp):
     # Below the occipital ridge, let thinly populated areas transition to
     # fine hairs. Use rest-space neighbors, including across the UV seam.
@@ -252,10 +306,16 @@ def install_skin(folder, model, mesh, scalp):
         path = model.with_name(name + ".png")
         relative = path.resolve().relative_to(project.parent).as_posix()
         prefix = f'<texture_{12+slot} texture_type="3" texture_slot="{slot}" '
+        if slot == 3:
+            # Retain all three mask channels. A normal texture is BC5 and
+            # drops the orbital mask. Migrate only a binding we authored.
+            old = prefix + f'texture_name="{name}" texture_path="{relative}"'
+            xml = xml.replace(old, prefix + 'texture_name="" texture_path=""')
+            prefix = '<texture_3 texture_type="0" texture_slot="3" '
         empty = prefix + 'texture_name="" texture_path=""'
         binding = prefix + f'texture_name="{name}" texture_path="{relative}"'
         if empty not in xml and binding not in xml.replace("\\", "/"):
-            raise ValueError(f"Cannot replace existing normal slot {slot} in {material}")
+            raise ValueError(f"Cannot replace existing texture binding for {name} in {material}")
         if empty in xml and path.exists() and path.read_bytes() != (folder / path.name).read_bytes():
             raise FileExistsError(f"Refusing to replace unrelated texture {path}")
         xml = xml.replace(empty, binding)
@@ -281,6 +341,8 @@ def main():
         shape_crown(parts[0])
     taper_nape(parts[0])
     install_skin(args.folder, args.model, mesh, parts[0])
+    if args.hair == "Hair_S_Messy":
+        parts[0] = fill_front(parts[0])
     with args.model.with_suffix(".groom").open("wb") as f:
         f.write(struct.pack("<8sIIII", b"SPGROOM1", len(parts[0]), len(parts[1]),
                             len(parts[2])+len(parts[3]), len(parts[4])))

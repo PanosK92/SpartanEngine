@@ -168,6 +168,9 @@ namespace spartan::scripting
 
         // material properties (subset commonly needed by builders)
         visual::enumeration<MaterialProperty>(state, "MaterialProperty", {
+            {"ColorR",                     MaterialProperty::ColorR},
+            {"ColorG",                     MaterialProperty::ColorG},
+            {"ColorB",                     MaterialProperty::ColorB},
             {"WorldSpaceUv",               MaterialProperty::WorldSpaceUv},
             {"Tessellation",               MaterialProperty::Tessellation},
             {"Roughness",                  MaterialProperty::Roughness},
@@ -206,6 +209,7 @@ namespace spartan::scripting
         visual::usertype<Material>(state, "Material",
             "New",             sol::factories([]() { return make_shared<Material>(); }),
             "SetProperty",     &Material::SetProperty,
+            "SetPropertyRuntime", &Material::SetPropertyRuntime,
             "GetProperty",     &Material::GetProperty,
             "SetColor",        [](Material& self, float r, float g, float b, float a) { self.SetColor(Color(r, g, b, a)); },
             "SetTexture",      [](Material& self, MaterialTextureType type, const string& path, sol::optional<int> slot)

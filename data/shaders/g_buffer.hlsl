@@ -1687,11 +1687,13 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 #endif
         }
     
-        // Optional skin layers in the three secondary BC5 slots. These
-        // tangent-space normals are DirectX encoded, independent of the base map.
+        // Optional DirectX micro normals. Keep three-channel facial masks
+        // in a color slot because BC5 normal compression discards blue.
+        bool face_layers = get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u;
+        bool face_regions = face_layers && get_material_texture_index(pass_get_material_index(), material_texture_index_albedo + 3) != 0u;
         if (material.subsurface_scattering > 0.0f && material.clearcoat <= 0.05f &&
             get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 1) != 0u &&
-            get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 3) != 0u)
+            (face_regions || get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 3) != 0u))
         {
 #ifdef VISIBILITY_RESOLVE
             float2 pore_dx = vis_duv_dx;
@@ -1710,14 +1712,22 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
                     pigment.rgb = srgb_to_linear(pigment.rgb);
                 albedo.rgb = lerp(albedo.rgb, pigment.rgb * material.color.rgb, pigment.a);
             }
-            float2 region = sample_texture(vertex, material_texture_index_normal + 3).rg;
-            bool facial = get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u;
-            float tiles = facial ? 28.0f : 32.0f;
+            float4 region = sample_texture(vertex, face_regions ? material_texture_index_albedo + 3 : material_texture_index_normal + 3);
+            float tiles = face_layers ? 28.0f : 32.0f;
             float2 detail = GET_TEXTURE(material_texture_index_normal + 1).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
                 skin_uv * tiles, pore_dx * tiles, pore_dy * tiles).xy * 2.0f - 1.0f;
             float2 slope;
-            if (facial)
+            if (face_layers)
             {
+                // The scan includes diffuse shadow around the orbital rim
+                // and lips. Compensate only within their soft source masks.
+                if (face_regions)
+                {
+                    // The nose channel shares mask texels with RGB. Alpha
+                    // excludes these texels from the eye and lip corrections.
+                    albedo.rgb *= lerp(1.0f.xxx, float3(1.42f, 1.56f, 1.34f), region.b * region.a);
+                    albedo.rgb *= lerp(1.0f.xxx, float3(1.0f, 1.18f, 1.08f), region.g * region.a);
+                }
                 float2 pores = GET_TEXTURE(material_texture_index_normal + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
                     skin_uv * 22.0f, pore_dx * 22.0f, pore_dy * 22.0f).xy * 2.0f - 1.0f;
                 slope = (detail * 0.24f + pores * (0.22f + 0.20f * smoothstep(0.80f, 1.0f, region.r))) * region.r;
@@ -1851,6 +1861,15 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     {
         float4 packed = sample_texture(vertex, material_texture_index_packed);
         occlusion     = lerp(occlusion, packed.r, (float)material.has_texture_occlusion());
+        // Layered faces already contain the broad socket and lip shadows in
+        // their base colour. Retain only light cavity contrast alongside the
+        // dynamic occlusion and subsurface lighting.
+        if (material.subsurface_scattering > 0.0f && !surface.is_foliage() && !surface.is_hair() &&
+            get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u &&
+            get_material_texture_index(pass_get_material_index(), material_texture_index_albedo + 3) != 0u)
+        {
+            occlusion = lerp(1.0f, occlusion, 0.12f);
+        }
         roughness    *= lerp(1.0f, packed.g, (float)material.has_texture_roughness());
         metalness    *= lerp(1.0f, packed.b, (float)material.has_texture_metalness());
         height_map    = surface.has_texture_height() ? packed.a : height_map;

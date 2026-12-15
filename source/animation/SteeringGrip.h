@@ -56,10 +56,9 @@ namespace spartan::steering_grip
         // Each digit touches a different cross-section of the wheel. Take the
         // tangent from this joint to the tube expanded by the thickness of its pad.
         constexpr float pads[]       = { 0.0115f, 0.0095f, 0.007f };
-        constexpr float thumb_pads[] = { 0.013f, 0.012f, 0.014f };
         const float x = p.x;
         const float y = p.y + radius - std::sqrt(std::max(0.0f, radius * radius - p.z * p.z));
-        const float r = tube + (thumb ? thumb_pads[joint] : pads[joint]);
+        const float r = tube + (thumb ? 0.014f : pads[joint]);
         const float h = std::sqrt(std::max(0.0f, x * x + y * y - r * r));
         const float turn = thumb ? -r : r;
         math::Vector3 direction(turn * y - h * x, -turn * x - h * y, 0.0f);
@@ -67,19 +66,18 @@ namespace spartan::steering_grip
         if (thumb)
         {
             // Oppose the fingers on the driver's side, reaching up to the index.
-            constexpr float reach[] = { 0.84f, 0.57f, 0.28f };
+            constexpr float reach[] = { 0.84f, 0.57f, 0.20f };
             const float z = reach[joint];
             direction *= std::sqrt(1.0f - z * z);
             direction.z = z;
         }
-        else if (joint == 2)
+        if (joint == 2)
         {
-            // Flex the last phalanx 16 degrees past the free tangent.
-            // This presses the soft pads into the rim instead of leaving
-            // all four tips pointing out towards the hub.
-            constexpr float c = 0.96126170f;
-            constexpr float s = 0.27563736f;
-            direction = { c * direction.x + s * direction.y, c * direction.y - s * direction.x, 0.0f };
+            // The opposing thumb flexes 12 degrees into the rim and the
+            // longer fingers curl 16 degrees in the other direction.
+            const float c = thumb ? 0.97814760f : 0.96126170f;
+            const float s = thumb ? -0.20791169f : 0.27563736f;
+            direction = { c * direction.x + s * direction.y, c * direction.y - s * direction.x, direction.z };
         }
         return direction;
     }

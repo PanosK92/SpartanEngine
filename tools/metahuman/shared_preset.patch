@@ -1,0 +1,41 @@
+--- a/binaries/project/human_example_resources/scripts/human_example.lua
++++ b/binaries/project/human_example_resources/scripts/human_example.lua
+@@ -2,3 +2,3 @@
+
+-local human_model     = "project/human_example_resources/models/metahuman/metahuman.gltf"
++local human_model     = "project/models/human_male/human_male.gltf"
+
+@@ -377,2 +377,5 @@
+                 kind = kind,
++                base_r = mat:GetProperty(MaterialProperty.ColorR),
++                base_g = mat:GetProperty(MaterialProperty.ColorG),
++                base_b = mat:GetProperty(MaterialProperty.ColorB),
+                 base_roughness = mat:GetProperty(MaterialProperty.Roughness),
+@@ -396,15 +399,17 @@
+             if entry.kind == "skin" then
+-                m:SetProperty(MaterialProperty.Clearcoat, entry.base_clearcoat + (0.34 - entry.base_clearcoat) * w)
+-                m:SetProperty(MaterialProperty.Clearcoat_Roughness, 0.11 * (1.0 - w) + 0.075 * w)
+-                m:SetProperty(MaterialProperty.Roughness, entry.base_roughness * (1.0 - 0.16 * w))
++                m:SetPropertyRuntime(MaterialProperty.Clearcoat, entry.base_clearcoat + (0.34 - entry.base_clearcoat) * w)
++                m:SetPropertyRuntime(MaterialProperty.Clearcoat_Roughness, 0.11 * (1.0 - w) + 0.075 * w)
++                m:SetPropertyRuntime(MaterialProperty.Roughness, entry.base_roughness * (1.0 - 0.16 * w))
+             elseif entry.kind == "hair" then
+-                m:SetProperty(MaterialProperty.Clearcoat, entry.base_clearcoat + (0.28 - entry.base_clearcoat) * w)
+-                m:SetProperty(MaterialProperty.Clearcoat_Roughness, 0.16 * (1.0 - w) + 0.10 * w)
+-                m:SetProperty(MaterialProperty.Roughness, entry.base_roughness * (1.0 - 0.16 * w))
++                m:SetPropertyRuntime(MaterialProperty.Clearcoat, entry.base_clearcoat + (0.28 - entry.base_clearcoat) * w)
++                m:SetPropertyRuntime(MaterialProperty.Clearcoat_Roughness, 0.16 * (1.0 - w) + 0.10 * w)
++                m:SetPropertyRuntime(MaterialProperty.Roughness, entry.base_roughness * (1.0 - 0.16 * w))
+             elseif entry.kind == "fabric" then
+                 local dark = 1.0 - 0.38 * w
+-                m:SetColor(dark, dark, math.min(1.0, dark * 1.03), 1.0)
+-                m:SetProperty(MaterialProperty.Clearcoat, 0.0)
+-                m:SetProperty(MaterialProperty.Roughness, math.min(1.0, entry.base_roughness + (0.90 - entry.base_roughness) * 0.35 * w))
+-                m:SetProperty(MaterialProperty.Sheen, entry.base_sheen * (1.0 - 0.68 * w))
++                m:SetPropertyRuntime(MaterialProperty.ColorR, entry.base_r * dark)
++                m:SetPropertyRuntime(MaterialProperty.ColorG, entry.base_g * dark)
++                m:SetPropertyRuntime(MaterialProperty.ColorB, entry.base_b * dark)
++                m:SetPropertyRuntime(MaterialProperty.Clearcoat, 0.0)
++                m:SetPropertyRuntime(MaterialProperty.Roughness, math.min(1.0, entry.base_roughness + (0.90 - entry.base_roughness) * 0.35 * w))
++                m:SetPropertyRuntime(MaterialProperty.Sheen, entry.base_sheen * (1.0 - 0.68 * w))
+             end
