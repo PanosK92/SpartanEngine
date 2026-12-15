@@ -6274,7 +6274,6 @@ namespace car
             }
             apply_preset_geometry(spec);
             compute_constants();
-            update_mass_properties();
     }
 
 
@@ -6282,8 +6281,14 @@ namespace car
     {
             compute_constants();
             update_fallback_chassis();
+            // The old suspension belongs to the previous spec. create_multibody
+            // computes assembled inertia once the new actors are in place.
+            if (multibody.initialized)
+            {
+                return rebuild_multibody();
+            }
             update_mass_properties();
-            return !multibody.initialized || rebuild_multibody();
+            return true;
     }
 
     bool Simulation::use_preset_chassis(PxPhysics& physics)

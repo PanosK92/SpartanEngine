@@ -1082,6 +1082,13 @@ namespace spartan
         {
             if (VehicleState().wheel_entities[index] != entity)
             {
+                // A model swap can reuse the wheel entity during the same pre-tick.
+                // Its queued contact belongs to the old suspension and tire mesh.
+                if (!entity && defer_tire_deformation)
+                {
+                    const uint64_t id = VehicleState().wheel_entities[index]->GetObjectId();
+                    std::erase_if(pending_tires, [id](const PendingTire& tire) { return tire.wheel == id; });
+                }
                 VehicleState().tire_visuals[index].reset();
                 VehicleState().cheap_wheel_rest_captured[index] = false;
             }
@@ -3062,9 +3069,9 @@ namespace spartan
                 PhysicsWorld::RebaseOrigin(position);
             }
             PxTransform pose = to_px_transform(position, rotation);
-            vehicle_body->setGlobalPose(pose);
-            vehicle_body->setLinearVelocity(PxVec3(0, 0, 0));
-            vehicle_body->setAngularVelocity(PxVec3(0, 0, 0));
+            // A model change recalculates inertia before rebuilding the suspension.
+            // Keep its actors together with the chassis during the spawn lift.
+            VehicleState().vehicle_simulation->set_assembly_pose(pose);
 
             // reset wheel angular velocities
             for (int i = 0; i < 4; i++)

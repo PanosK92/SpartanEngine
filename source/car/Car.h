@@ -279,7 +279,8 @@ namespace spartan
         // creation helpers
         Entity* CreateBody(std::vector<Entity*>* out_excluded_entities = nullptr);
         Entity* SpawnWheelBase();
-        void CreateWheels(Entity* vehicle_ent, Physics* physics, const std::vector<Entity*>& baked_wheel_entities);
+        void CreateDrivableModel(Physics* physics, bool replacing);
+        void CreateWheels(Physics* physics);
         void CreatePropWheels(Entity* root, const std::vector<Entity*>& baked_wheel_entities);
         void CreateAudioSources(Entity* parent_entity);
 

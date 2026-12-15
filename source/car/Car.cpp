@@ -179,19 +179,100 @@ namespace spartan
                 : CarPhysics::Get(*physics).GetVehicleSimulation()->get_chassis_visual_offset_y();
         }
 
-        void fit_body(Entity* body, const car::car_definition& definition, Physics* physics)
+        std::string to_lower_copy(std::string value)
+        {
+            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
+            return value;
+        }
+
+        struct WheelSpot
+        {
+            math::Vector3 position_local;
+            float radius;
+            bool is_front = false;
+        };
+
+        // Measure the outer tire groups in the requested local space. A world-space
+        // AABB would change the fit with the car's heading and distance from origin.
+        std::vector<WheelSpot> measure_tires(Entity* root, const std::vector<Entity*>& hidden)
+        {
+            std::vector<WheelSpot> spots;
+            auto is_tire = [](Entity* part) { return to_lower_copy(part->GetObjectName()).find("tire") != std::string::npos; };
+            for (Entity* tire : hidden)
+            {
+                if (!is_tire(tire)) continue;
+                Entity* parent = tire->GetParent();
+                while (parent && parent != root && !is_tire(parent)) parent = parent->GetParent();
+                if (parent != root) continue;
+
+                math::BoundingBox bounds = math::BoundingBox::Zero;
+                std::vector<Entity*> parts = { tire };
+                tire->GetDescendants(&parts);
+                for (Entity* part : parts)
+                {
+                    Render* render = part->GetComponent<Render>();
+                    if (!render) continue;
+
+                    math::Matrix local = part->GetLocalMatrix();
+                    for (Entity* p = part->GetParent(); p != root; p = p->GetParent())
+                        local = local * p->GetLocalMatrix();
+                    const math::BoundingBox box = render->GetBoundingBoxMesh() * local;
+                    if (bounds == math::BoundingBox::Zero) bounds = box;
+                    else bounds.Merge(box);
+                }
+                const float radius = bounds.GetExtents().y;
+                if (std::isfinite(radius) && radius > 0.01f && bounds.GetCenter().IsFinite())
+                    spots.push_back({ bounds.GetCenter(), radius });
+            }
+            return spots;
+        }
+
+        math::Vector3 wheel_position(car::Simulation& simulation, int index)
+        {
+            const auto offset = simulation.get_wheel_offset(index);
+            return { offset.x, offset.y, offset.z };
+        }
+
+        void place_wheel(CarPhysics& vehicle, Entity* wheel, int index)
+        {
+            auto& simulation = *vehicle.GetVehicleSimulation();
+            const auto& config = simulation.get_config();
+            vehicle.ScaleWheelEntityToDimensions(wheel, config.wheel_radius_for(index), config.wheel_width_for(index));
+            wheel->SetPositionLocal(wheel_position(simulation, index));
+            wheel->SetRotationLocal(index % 2 ? math::Quaternion::FromAxisAngle(math::Vector3::Up, math::pi) : math::Quaternion::Identity);
+        }
+
+        void fit_body(Entity* body, const car::car_definition& definition, Physics* physics, const std::vector<Entity*>& hidden)
         {
             if (definition.body_fit_axle)
             {
-                // authored bodies put their origin on the wheel centre line at mid wheelbase, in metres, nose along the yawed +z
-                float axle_y = 0.0f;
-                if (auto* simulation = CarPhysics::Get(*physics).GetVehicleSimulation())
+                auto& simulation = *CarPhysics::Get(*physics).GetVehicleSimulation();
+                const auto front = (wheel_position(simulation, car::front_left) + wheel_position(simulation, car::front_right)) * 0.5f;
+                const auto rear  = (wheel_position(simulation, car::rear_left) + wheel_position(simulation, car::rear_right)) * 0.5f;
+                math::Vector3 position = (front + rear) * 0.5f;
+                math::Quaternion rotation = math::Quaternion::FromAxisAngle(math::Vector3::Up, definition.body_yaw * math::deg_to_rad);
+                float scale = definition.body_scale;
+
+                // An imported shell may have its own origin, pitch and units. Fit its
+                // arches to the preset axles, keeping the simulation's track and tires.
+                auto spots = measure_tires(body, hidden);
+                if (!definition.body_is_placeholder && spots.size() == car::wheel_count)
                 {
-                    axle_y = (simulation->get_wheel_offset(car::front_left).y + simulation->get_wheel_offset(car::rear_left).y) * 0.5f;
+                    for (auto& spot : spots) spot.position_local = rotation * spot.position_local;
+                    std::sort(spots.begin(), spots.end(), [](const WheelSpot& a, const WheelSpot& b) { return a.position_local.z > b.position_local.z; });
+                    const auto nose = (spots[0].position_local + spots[1].position_local) * 0.5f;
+                    const auto tail = (spots[2].position_local + spots[3].position_local) * 0.5f;
+                    if (nose.z - tail.z > 0.01f)
+                    {
+                        const auto align = math::Quaternion::FromRotation(nose - tail, front - rear);
+                        scale = (front - rear).Length() / (nose - tail).Length();
+                        position -= align * ((nose + tail) * (0.5f * scale));
+                        rotation = align * rotation;
+                    }
                 }
-                body->SetPositionLocal(math::Vector3(0.0f, axle_y, 0.0f));
-                body->SetRotationLocal(math::Quaternion::FromAxisAngle(math::Vector3::Up, definition.body_yaw * math::deg_to_rad));
-                body->SetScaleLocal(definition.body_scale);
+                body->SetPositionLocal(position);
+                body->SetRotationLocal(rotation);
+                body->SetScaleLocal(scale);
                 return;
             }
 
@@ -223,12 +304,6 @@ namespace spartan
             EmissiveRedLight,
             EmissiveWhiteLight
         };
-
-        std::string to_lower_copy(std::string value)
-        {
-            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
-            return value;
-        }
 
         bool contains(const std::string& value, const char* token)
         {
@@ -570,34 +645,8 @@ namespace spartan
             physics->SetBodyType(BodyType::Custom);
             CarPhysics::Get(*physics).SetCar(car);  // car ticks automatically through entity system
 
-            // create car body (without its baked in wheels)
-            std::vector<Entity*> excluded_wheel_entities;
-            car->m_body_entity = car->CreateBody(&excluded_wheel_entities);
-            if (car->m_body_entity)
-            {
-                car->m_body_entity->SetParent(car->m_vehicle_entity);
-                fit_body(car->m_body_entity, *definition, physics);
-                car->BindBodyParts();
-
-                CarPhysics::Get(*physics).ClearSuspensionVisuals();
-                for (const ::car::suspension_visual_binding& binding : definition->suspension_visuals)
-                {
-                    if (Entity* part = car->m_body_entity->GetDescendantByName(binding.part))
-                    {
-                        excluded_wheel_entities.push_back(part);
-                        CarPhysics::Get(*physics).AddSuspensionVisual(part, static_cast<int>(binding.role), binding.corner, binding.index);
-                    }
-                    else
-                    {
-                        SP_LOG_WARNING("suspension visual part '%s' not found on '%s'", binding.part.c_str(), definition->name.c_str());
-                    }
-                }
-
-                CarPhysics::Get(*physics).SetChassisEntity(car->m_body_entity, excluded_wheel_entities);
-            }
-
+            car->CreateDrivableModel(physics, false);
             car->CreateAudioSources(car->m_vehicle_entity);
-            car->CreateWheels(car->m_vehicle_entity, physics, excluded_wheel_entities);
 
             // skid marks are defined in the world as a prefab override on the vehicle, not added here
 
@@ -946,75 +995,12 @@ namespace spartan
             World::RemoveEntity(m_body_entity);
         }
 
-        const std::string previous_wheel_model = m_definition ? m_definition->wheel_model : std::string();
-
         m_body_entity   = nullptr;
         m_window_entity = nullptr;
         m_definition    = definition;
         CarPhysics::Get(*physics).SetVehiclePreset(definition->performance);
-
-        std::vector<Entity*> excluded_wheel_entities;
-        m_body_entity = CreateBody(&excluded_wheel_entities);
-        if (m_body_entity)
-        {
-            m_body_entity->SetParent(m_vehicle_entity);
-            // play stop strips non transient play spawned entities, keep the body with the car
-            mark_entity_tree_transient(m_body_entity);
-            fit_body(m_body_entity, *definition, physics);
-            BindBodyParts();
-
-            CarPhysics::Get(*physics).ClearSuspensionVisuals();
-            for (const ::car::suspension_visual_binding& binding : definition->suspension_visuals)
-            {
-                if (Entity* part = m_body_entity->GetDescendantByName(binding.part))
-                {
-                    excluded_wheel_entities.push_back(part);
-                    CarPhysics::Get(*physics).AddSuspensionVisual(part, static_cast<int>(binding.role), binding.corner, binding.index);
-                }
-                else
-                {
-                    SP_LOG_WARNING("suspension visual part '%s' not found on '%s'", binding.part.c_str(), definition->name.c_str());
-                }
-            }
-
-            CarPhysics::Get(*physics).SetChassisEntity(m_body_entity, excluded_wheel_entities);
-        }
-
-        const bool wheel_model_changed = previous_wheel_model != definition->wheel_model;
-        if (m_dyno || wheel_model_changed)
-        {
-            // Recreate visuals and their mesh-centre offsets for the new wheel asset.
-            // Resizing a previous car's wheels retains stale placement/centre data.
-            for (int i = 0; i < 4; ++i)
-            {
-                const auto index = static_cast<WheelIndex>(i);
-                if (auto* wheel = CarPhysics::Get(*physics).GetWheelEntity(index))
-                {
-                    mark_entity_tree_transient(wheel);
-                    wheel->SetActive(false);
-                    World::RemoveEntity(wheel);
-                }
-                CarPhysics::Get(*physics).SetWheelEntity(index, nullptr);
-            }
-            CreateWheels(m_vehicle_entity, physics, excluded_wheel_entities);
-            for (int i = 0; i < 4; ++i)
-                if (auto* wheel = CarPhysics::Get(*physics).GetWheelEntity(static_cast<WheelIndex>(i))) mark_entity_tree_transient(wheel);
-            CarPhysics::Get(*physics).SyncWheelOffsetsFromEntities();
-        }
-        else
-        {
-            for (int i = 0; i < 4; i++)
-            {
-                const WheelIndex wheel_index = static_cast<WheelIndex>(i);
-                if (Entity* wheel_entity = CarPhysics::Get(*physics).GetWheelEntity(wheel_index))
-                {
-                    const bool is_front = i == 0 || i == 1;
-                    const float radius = is_front ? definition->performance.front_wheel_radius : definition->performance.rear_wheel_radius;
-                    const float width  = is_front ? definition->performance.front_wheel_width : definition->performance.rear_wheel_width;
-                    CarPhysics::Get(*physics).ScaleWheelEntityToDimensions(wheel_entity, radius, width);
-                }
-            }
-        }
+        CreateDrivableModel(physics, true);
+        CarPhysics::Get(*physics).SyncWheelOffsetsFromEntities();
 
         if (IsViewed() && m_body_entity) ConfigureCameraForView();
         if (visualization_preset != CarVisualizationPreset::Full)
@@ -2936,7 +2922,39 @@ namespace spartan
         return wheel_base;
     }
 
-    void Car::CreateWheels(Entity* vehicle_ent, Physics* physics, const std::vector<Entity*>& baked_wheel_entities)
+    void Car::CreateDrivableModel(Physics* physics, bool replacing)
+    {
+        auto& vehicle = CarPhysics::Get(*physics);
+        vehicle.ClearSuspensionVisuals();
+        std::vector<Entity*> excluded;
+        m_body_entity = CreateBody(&excluded);
+        if (m_body_entity)
+        {
+            m_body_entity->SetParent(m_vehicle_entity);
+            if (replacing) mark_entity_tree_transient(m_body_entity);
+            fit_body(m_body_entity, *m_definition, physics, excluded);
+            BindBodyParts();
+
+            for (const auto& binding : m_definition->suspension_visuals)
+            {
+                if (Entity* part = m_body_entity->GetDescendantByName(binding.part))
+                {
+                    excluded.push_back(part);
+                    vehicle.AddSuspensionVisual(part, static_cast<int>(binding.role), binding.corner, binding.index);
+                }
+                else
+                {
+                    SP_LOG_WARNING("suspension visual part '%s' not found on '%s'", binding.part.c_str(), m_definition->name.c_str());
+                }
+            }
+
+            vehicle.SetChassisEntity(m_body_entity, excluded);
+        }
+
+        CreateWheels(physics);
+    }
+
+    void Car::CreateWheels(Physics* physics)
     {
         SP_PROFILE_CPU();
         Entity* wheel_base = SpawnWheelBase();
@@ -2945,150 +2963,67 @@ namespace spartan
             return;
         }
 
-        const ::car::car_preset& preset = m_definition->performance;
-        const float front_wheel_radius  = preset.front_wheel_radius > 0.0f ? preset.front_wheel_radius : 0.34f;
-        const float rear_wheel_radius   = preset.rear_wheel_radius  > 0.0f ? preset.rear_wheel_radius  : 0.35f;
-        const float front_wheel_width   = preset.front_wheel_width  > 0.0f ? preset.front_wheel_width  : 0.245f;
-        const float rear_wheel_width    = preset.rear_wheel_width   > 0.0f ? preset.rear_wheel_width   : 0.305f;
-        Entity* wheel_fl = wheel_base;
-        Entity* wheel_fr = wheel_base->Clone();
-        Entity* wheel_rl = wheel_base->Clone();
-        Entity* wheel_rr = wheel_base->Clone();
+        auto& vehicle = CarPhysics::Get(*physics);
+        const char* names[] = { "wheel_front_left", "wheel_front_right", "wheel_rear_left", "wheel_rear_right" };
 
-        // Suspension and spin animate these transforms. Replaying a saved pose
-        // would turn that pose into new suspension hardpoints on the next load.
-        for (Entity* wheel : {wheel_fl, wheel_fr, wheel_rl, wheel_rr})
-            wheel->SetPrefabTransformOverrideEnabled(false);
-
-        const float suspension_height   = CarPhysics::Get(*physics).GetSuspensionHeight();
-        const float preset_wheelbase    = preset.wheelbase   > 0.0f ? preset.wheelbase   : 2.6f;
-        const float preset_track_front  = preset.track_front > 0.0f ? preset.track_front : 1.6f;
-        const float preset_track_rear   = preset.track_rear  > 0.0f ? preset.track_rear  : 1.6f;
-        const float front_z             = preset_wheelbase   * 0.5f;
-        const float rear_z              = -preset_wheelbase  * 0.5f;
-        const float half_track_front    = preset_track_front * 0.5f;
-        const float half_track_rear     = preset_track_rear  * 0.5f;
-        const float wheel_y             = -suspension_height;
-        struct WheelPlacement
+        // Only the imported parts belong to the model. Prefabs attach effects and
+        // scripts to the four wheel entities and can keep those references for life.
+        for (Entity* part : wheel_base->GetChildren()) part->AddTag("wheel_visual");
+        for (int i = 0; i < car::wheel_count; ++i)
         {
-            math::Vector3 position;
-            float radius;
-        };
-        WheelPlacement placements[4] =
-        {
-            { math::Vector3(-half_track_front, wheel_y, front_z), front_wheel_radius },
-            { math::Vector3(half_track_front, wheel_y, front_z), front_wheel_radius },
-            { math::Vector3(-half_track_rear, wheel_y, rear_z), rear_wheel_radius },
-            { math::Vector3(half_track_rear, wheel_y, rear_z), rear_wheel_radius }
-        };
-        std::vector<WheelPlacement> measured_placements;
-        const math::Matrix vehicle_inverse = vehicle_ent->GetMatrix().Inverted();
-        for (Entity* baked : baked_wheel_entities)
-        {
-            if (to_lower_copy(baked->GetObjectName()).find("tire") == std::string::npos)
+            const auto index = static_cast<WheelIndex>(i);
+            Entity* model = i == car::wheel_count - 1 ? wheel_base : wheel_base->Clone();
+            Entity* wheel = vehicle.GetWheelEntity(index);
+            if (wheel)
             {
-                continue;
-            }
-            bool nested = false;
-            for (Entity* ancestor = baked->GetParent(); ancestor; ancestor = ancestor->GetParent())
-            {
-                if (to_lower_copy(ancestor->GetObjectName()).find("tire") != std::string::npos)
+                // Drop the previous tire deformation, caliper and rest pose before rebinding.
+                vehicle.SetWheelEntity(index, nullptr);
+                for (Entity* part : wheel->GetChildren())
                 {
-                    nested = true;
-                    break;
+                    if (!part->HasTag("wheel_visual")) continue;
+                    mark_entity_tree_transient(part);
+                    part->SetActive(false);
+                    World::RemoveEntity(part);
                 }
-            }
-            if (nested)
-            {
-                continue;
-            }
-            math::BoundingBox bounds = math::BoundingBox::Zero;
-            std::vector<Entity*> parts = { baked };
-            baked->GetDescendants(&parts);
-            for (Entity* part : parts)
-            {
-                if (Render* render = part->GetComponent<Render>())
+
+                if (Render* source = model->GetComponent<Render>())
                 {
-                    const math::BoundingBox part_bounds = render->GetBoundingBoxMesh() * part->GetMatrix();
-                    if (bounds == math::BoundingBox::Zero)
-                    {
-                        bounds = part_bounds;
-                    }
-                    else
-                    {
-                        bounds.Merge(part_bounds);
-                    }
+                    Render* render = wheel->AddComponent<Render>();
+                    render->ClearBoundingBoxOverride();
+                    render->SetAllowBlasUpdate(false);
+                    render->CopyFrom(*source);
                 }
+                else if (Render* render = wheel->GetComponent<Render>())
+                {
+                    render->ClearMesh();
+                }
+                for (Entity* part : model->GetChildren())
+                {
+                    mark_entity_tree_transient(part);
+                    part->SetParent(wheel);
+                }
+                model->SetTransient(true);
+                model->SetActive(false);
+                World::RemoveEntity(model);
             }
-            const math::Vector3 extents = bounds.GetExtents();
-            const float radius = std::max({ extents.x, extents.y, extents.z });
-            if (bounds != math::BoundingBox::Zero && extents.IsFinite() && std::isfinite(radius) && radius > 0.01f)
+            else
             {
-                measured_placements.push_back({ vehicle_inverse * bounds.GetCenter(), radius });
+                wheel = model;
+                wheel->SetObjectName(names[i]);
+                wheel->SetParent(m_vehicle_entity);
+                wheel->SetPrefabTransformOverrideEnabled(false);
+                tag_wheel(wheel, i < 2, i % 2 == 0);
             }
-        }
-        // A placeholder supplies only the shell, not the recipient's axle geometry.
-        if (!m_definition->body_is_placeholder && measured_placements.size() == 4)
-        {
-            float axle_midpoint = 0.0f;
-            for (const WheelPlacement& placement : measured_placements)
-            {
-                axle_midpoint += placement.position.z;
-            }
-            axle_midpoint *= 0.25f;
-            for (const WheelPlacement& placement : measured_placements)
-            {
-                const int index = placement.position.z >= axle_midpoint ? (placement.position.x < 0.0f ? 0 : 1) : (placement.position.x < 0.0f ? 2 : 3);
-                placements[index] = placement;
-            }
-        }
-        // The contact solver and visible tread must use the same unloaded radius.
-        // Donor wheels locate the arches; their radius does not override the tire preset.
-        CarPhysics::Get(*physics).ScaleWheelEntityToDimensions(wheel_fl, front_wheel_radius, front_wheel_width);
-        CarPhysics::Get(*physics).ScaleWheelEntityToDimensions(wheel_fr, front_wheel_radius, front_wheel_width);
-        CarPhysics::Get(*physics).ScaleWheelEntityToDimensions(wheel_rl, rear_wheel_radius, rear_wheel_width);
-        CarPhysics::Get(*physics).ScaleWheelEntityToDimensions(wheel_rr, rear_wheel_radius, rear_wheel_width);
 
-        // front left
-        wheel_fl->SetObjectName("wheel_front_left");
-        wheel_fl->SetParent(vehicle_ent);
-        wheel_fl->SetPositionLocal(placements[0].position);
-        tag_wheel(wheel_fl, true, true);
+            place_wheel(vehicle, wheel, i);
+            vehicle.SetWheelEntity(index, wheel);
 
-        // front right
-        wheel_fr->SetObjectName("wheel_front_right");
-        wheel_fr->SetParent(vehicle_ent);
-        wheel_fr->SetPositionLocal(placements[1].position);
-        wheel_fr->SetRotationLocal(math::Quaternion::FromAxisAngle(math::Vector3::Up, math::pi));
-        tag_wheel(wheel_fr, true, false);
-
-        // rear left
-        wheel_rl->SetObjectName("wheel_rear_left");
-        wheel_rl->SetParent(vehicle_ent);
-        wheel_rl->SetPositionLocal(placements[2].position);
-        tag_wheel(wheel_rl, false, true);
-
-        // rear right
-        wheel_rr->SetObjectName("wheel_rear_right");
-        wheel_rr->SetParent(vehicle_ent);
-        wheel_rr->SetPositionLocal(placements[3].position);
-        wheel_rr->SetRotationLocal(math::Quaternion::FromAxisAngle(math::Vector3::Up, math::pi));
-        tag_wheel(wheel_rr, false, false);
-
-        CarPhysics::Get(*physics).SetWheelEntity(WheelIndex::FrontLeft,  wheel_fl);
-        CarPhysics::Get(*physics).SetWheelEntity(WheelIndex::FrontRight, wheel_fr);
-        CarPhysics::Get(*physics).SetWheelEntity(WheelIndex::RearLeft,   wheel_rl);
-        CarPhysics::Get(*physics).SetWheelEntity(WheelIndex::RearRight,  wheel_rr);
-
-        // the wheel clones share the cached rotor material, each rotor gets its own so it can glow with its own brake
-        Entity* wheels[4] = { wheel_fl, wheel_fr, wheel_rl, wheel_rr };
-        for (int i = 0; i < 4; i++)
-        {
+            // Each rotor glows independently, even when the wheel mesh is shared.
             m_brake_rotors[i]    = nullptr;
             m_brake_glow_nits[i] = 0.0f;
 
-            std::vector<Entity*> parts = { wheels[i] };
-            wheels[i]->GetDescendants(&parts);
+            std::vector<Entity*> parts = { wheel };
+            wheel->GetDescendants(&parts);
             for (Entity* part : parts)
             {
                 Render* render = part->GetComponent<Render>();
@@ -3097,7 +3032,7 @@ namespace spartan
                     continue;
                 }
 
-                const std::string resource_name = "car_" + std::to_string(vehicle_ent->GetObjectId()) + "_brake_rotor_" + std::to_string(i) + std::string(EXTENSION_MATERIAL);
+                const std::string resource_name = "car_" + std::to_string(m_vehicle_entity->GetObjectId()) + "_brake_rotor_" + std::to_string(i) + std::string(EXTENSION_MATERIAL);
                 std::shared_ptr<Material> material = render->GetMaterial()->Clone(resource_name);
                 material->SetPersistent(false);
                 render->SetMaterial(material);
@@ -3117,71 +3052,7 @@ namespace spartan
         // where the nose of the body model points along its local z axis
         const float forward_z = m_definition->body_forward_z < 0.0f ? -1.0f : 1.0f;
 
-        // measure the baked in tires so the spawned wheels land exactly in the wheel arches
-        struct WheelSpot
-        {
-            math::Vector3 position_local;
-            float radius   = 0.0f;
-            bool  is_front = false;
-        };
-        std::vector<WheelSpot> spots;
-
-        const math::Matrix root_inverse = root->GetMatrix().Inverted();
-        for (Entity* baked : baked_wheel_entities)
-        {
-            if (to_lower_copy(baked->GetObjectName()).find("tire") == std::string::npos)
-            {
-                continue;
-            }
-
-            // the hide filter also catches the children of a tire group (tread, rim, disc),
-            // measure only the top level group so each wheel yields exactly one spot
-            bool is_nested_tire_part = false;
-            for (Entity* ancestor = baked->GetParent(); ancestor; ancestor = ancestor->GetParent())
-            {
-                if (to_lower_copy(ancestor->GetObjectName()).find("tire") != std::string::npos)
-                {
-                    is_nested_tire_part = true;
-                    break;
-                }
-            }
-            if (is_nested_tire_part)
-            {
-                continue;
-            }
-
-            // bounds come from the mesh bbox and entity matrix directly, Render::UpdateAabb falls back to identity on inactive entities
-            math::BoundingBox aabb = math::BoundingBox::Zero;
-            std::vector<Entity*> parts;
-            parts.push_back(baked);
-            baked->GetDescendants(&parts);
-            for (Entity* part : parts)
-            {
-                if (Render* render = part->GetComponent<Render>())
-                {
-                    const math::BoundingBox part_aabb = render->GetBoundingBoxMesh() * part->GetMatrix();
-                    if (aabb == math::BoundingBox::Zero)
-                    {
-                        aabb = part_aabb;
-                    }
-                    else
-                    {
-                        aabb.Merge(part_aabb);
-                    }
-                }
-            }
-
-            const math::Vector3 extents = aabb.GetExtents();
-            if (aabb == math::BoundingBox::Zero || !extents.IsFinite() || extents.y <= 0.01f)
-            {
-                continue;
-            }
-
-            WheelSpot spot;
-            spot.position_local = root_inverse * aabb.GetCenter();
-            spot.radius         = extents.y; // half the tire height is its radius
-            spots.push_back(spot);
-        }
+        auto spots = measure_tires(root, baked_wheel_entities);
 
         // wheels only car or unexpected model, fall back to the performance geometry
         if (m_definition->body_is_placeholder || spots.size() != 4)
@@ -3305,8 +3176,23 @@ namespace spartan
             return;
         }
 
+        const bool is_playing = Engine::IsFlagSet(EngineMode::Playing);
+        const bool play_started = is_playing && !m_was_playing;
+        // Stop restores the pre-play transforms on the persistent wheel entities.
+        // A replacement body stays in the editor and needs its own rest pose.
+        if (!is_playing && m_was_playing && m_is_drivable && m_body_entity->IsTransient())
+        {
+            auto& vehicle = CarPhysics::Get(*m_vehicle_entity->GetComponent<Physics>());
+            for (int i = 0; i < car::wheel_count; ++i)
+            {
+                if (Entity* wheel = vehicle.GetWheelEntity(static_cast<WheelIndex>(i)))
+                    place_wheel(vehicle, wheel, i);
+            }
+        }
+        m_was_playing = is_playing;
+
         // Keep collision under the driver even when another camera owns the view.
-        if (m_is_occupied && Engine::IsFlagSet(EngineMode::Playing))
+        if (m_is_occupied && is_playing)
             PhysicsWorld::SetCollisionInterest(this, GetRootEntity()->GetPosition(), Physics::activation_distance);
         TickLamps();
         TickBrakeGlow();
@@ -3376,7 +3262,6 @@ namespace spartan
 
         // auto-enter car when play mode starts if camera_follows is enabled
         {
-            bool is_playing = Engine::IsFlagSet(EngineMode::Playing);
             if (!is_playing && m_ai_driver)
             {
                 SetAiDriver(nullptr);
@@ -3390,7 +3275,6 @@ namespace spartan
                 StopSpectating();
             }
 
-            const bool play_started = is_playing && !m_was_playing;
             Entity* owner =
                 m_vehicle_entity ? m_vehicle_entity->GetParent() : nullptr;
             if (
@@ -3412,7 +3296,6 @@ namespace spartan
             {
                 Enter();
             }
-            m_was_playing = is_playing;
         }
 
         if (m_vehicle_entity && m_is_drivable && !Engine::IsFlagSet(EngineMode::Paused))
