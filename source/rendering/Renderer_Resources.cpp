@@ -318,6 +318,16 @@ namespace spartan
             VIS_CATEGORY_COUNT * 65536, nullptr, false, "visibility_tiles"
         );
 
+        // light tile classification: standard and special indirect dispatch args + compacted tile coords
+        at(buffers, Renderer_Buffer::LightTileArgs) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_IndirectDispatchArgs)),
+            2, nullptr, false, "light_tile_args"
+        );
+        at(buffers, Renderer_Buffer::LightTiles) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
+            2 * 65536, nullptr, false, "light_tiles"
+        );
+
         // grid holds (first_index, count) per cluster, one grid serves both vr eyes since they diverge by well under a tile
         at(buffers, Renderer_Buffer::ClusterLightGrid) = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t) * 2),
@@ -1655,6 +1665,9 @@ namespace spartan
             { Renderer_Shader::light_integration_brdf_specular_lut_c, RHI_Shader_Type::Compute, "light_integration.hlsl",                     RHI_Vertex_Type::Max, "BRDF_SPECULAR_LUT" },
             { Renderer_Shader::light_integration_environment_filter_c,RHI_Shader_Type::Compute, "light_integration.hlsl",                     RHI_Vertex_Type::Max, "ENVIRONMENT_FILTER"      },
             { Renderer_Shader::light_c,                               RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, rt ? "RAY_TRACING_ENABLED" : nullptr },
+            { Renderer_Shader::light_standard_c,                      RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_STANDARD" },
+            { Renderer_Shader::light_standard_lean_c,                 RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_FRAME_LEAN", true, true },
+            { Renderer_Shader::light_classify_c,                      RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_CLASSIFY" },
             { Renderer_Shader::light_cluster_assign_c,                RHI_Shader_Type::Compute, "light_cluster_assign.hlsl"                                                  },
             { Renderer_Shader::light_cluster_visualize_c,             RHI_Shader_Type::Compute, "light_cluster_visualize.hlsl"                                               },
             { Renderer_Shader::light_flare_v,                         RHI_Shader_Type::Vertex,  "light_flare.hlsl"                                                           },
@@ -1892,6 +1905,7 @@ namespace spartan
                 e.id == Renderer_Shader::particle_volume_composite_c ||
                 e.id == Renderer_Shader::fog_sky_visibility_c ||
                 e.id == Renderer_Shader::fog_inject_c ||
+                e.id == Renderer_Shader::light_standard_c ||
                 e.id == Renderer_Shader::reflections_apply_c ||
                 e.id == Renderer_Shader::transparent_p;
             const char* define_ext = (rt && needs_ray_tracing_define) ? "RAY_TRACING_ENABLED" : nullptr;

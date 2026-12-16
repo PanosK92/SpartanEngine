@@ -25,8 +25,20 @@ cbuffer BufferFrame : register(b0) { FrameBufferData buffer_frame; };
 bool is_taa_enabled()                    { return any(buffer_frame.taa_jitter_current); }
 bool is_ray_traced_reflections_enabled() { return buffer_frame.options & uint(1U << 0); }
 bool is_ssao_enabled()                   { return buffer_frame.options & uint(1U << 1); }
+#ifdef RT_SHADOWS_ONLY
+bool is_ray_traced_shadows_enabled()
+{
+    return true;
+}
+
+bool is_restir_pt_enabled()
+{
+    return false;
+}
+#else
 bool is_ray_traced_shadows_enabled()     { return buffer_frame.options & uint(1U << 2); }
 bool is_restir_pt_enabled()              { return buffer_frame.options & uint(1U << 3); }
+#endif
 bool is_ray_traced_gi_enabled()          { return buffer_frame.options & uint(1U << 4); }
 bool is_subsurface_diffusion_enabled()   { return buffer_frame.options & uint(1U << 5); }
 

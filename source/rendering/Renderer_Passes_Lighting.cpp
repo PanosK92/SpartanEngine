@@ -1968,21 +1968,6 @@ namespace spartan
 
     void Renderer::Pass_Light(const bool is_transparent_pass, uint32_t eye_layer /*= rhi_all_mips*/)
     {
-        RenderPass pass(is_transparent_pass ? "light_transparent" : "light", Renderer_Shader::light_c);
-        pass.CommonTextures(eye_layer);
-        pass.Bind(Renderer_BindingsUav::tex_sss, Renderer_RenderTarget::sss);
-        pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::skysphere);
-        pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::shadow_atlas);
-        pass.Bind(Renderer_BindingsSrv::tex4, Renderer_RenderTarget::ray_traced_shadows);
-        pass.Bind(Renderer_BindingsSrv::rt_shadows_local, Renderer_RenderTarget::ray_traced_shadows_local);
-        pass.Bind(Renderer_BindingsSrv::tex5, Renderer_RenderTarget::cloud_shadow);
-        pass.Bind(Renderer_BindingsUav::tex, Renderer_RenderTarget::light_diffuse);
-        pass.Bind(Renderer_BindingsUav::tex2, Renderer_RenderTarget::light_specular);
-
-        // clustered lighting grid, written by light_cluster_assign in compute batch a
-        pass.Bind(Renderer_BindingsUav::cluster_light_grid, Renderer_Buffer::ClusterLightGrid);
-        pass.Bind(Renderer_BindingsUav::cluster_light_indices, Renderer_Buffer::ClusterLightIndices);
-
         // smoke/dust volumetric & fluid density grids for casting soft particle shadows onto the road and cars
         auto& fluid = m_pass_state.particle_fluid;
         if (!fluid.idle)
@@ -1993,29 +1978,120 @@ namespace spartan
         }
         const bool fluid_active  = fluid.valid && fluid.cell_size > 0.0f && fluid.scalar[fluid.current] != nullptr;
         const bool volume_active = fluid.resolved_volume != nullptr;
-        pass.Set(pass_particles_fluid::origin,        fluid_active ? fluid.origin : Vector3::Zero);
-        pass.Set(pass_particles_fluid::cell_size,     fluid_active ? fluid.cell_size : 0.0f);
-        pass.Set(pass_particles_fluid::history_valid, volume_active);
-        pass.Bind("tex_fluid_velocity", fluid_active ? fluid.velocity[fluid.current].get() : fluid.idle.get());
-        pass.Bind("tex_fluid_scalar",   fluid_active ? fluid.scalar[fluid.current].get()   : fluid.idle.get());
-        pass.Bind("tex_fluid_color",    fluid_active ? fluid.color[fluid.current].get()    : fluid.idle.get());
-        pass.Bind(Renderer_BindingsSrv::tex3d, volume_active ? fluid.resolved_volume : fluid.idle.get());
 
-        // tlas and hit records for the inline local light rays, they alpha test foliage
-        if (RHI_Device::Caps().ray_tracing)
+        // every light dispatch reads the same resources, the tiled opaque path runs it more than once
+        auto bind_light = [&](RenderPass& pass)
         {
-            if (RHI_AccelerationStructure* tlas = GetTopLevelAccelerationStructure())
+            pass.CommonTextures(eye_layer);
+            pass.Bind(Renderer_BindingsUav::tex_sss, Renderer_RenderTarget::sss);
+            pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::skysphere);
+            pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::shadow_atlas);
+            pass.Bind(Renderer_BindingsSrv::tex4, Renderer_RenderTarget::ray_traced_shadows);
+            pass.Bind(Renderer_BindingsSrv::rt_shadows_local, Renderer_RenderTarget::ray_traced_shadows_local);
+            pass.Bind(Renderer_BindingsSrv::tex5, Renderer_RenderTarget::cloud_shadow);
+            pass.Bind(Renderer_BindingsUav::tex, Renderer_RenderTarget::light_diffuse);
+            pass.Bind(Renderer_BindingsUav::tex2, Renderer_RenderTarget::light_specular);
+
+            // clustered lighting grid, written by light_cluster_assign in compute batch a
+            pass.Bind(Renderer_BindingsUav::cluster_light_grid, Renderer_Buffer::ClusterLightGrid);
+            pass.Bind(Renderer_BindingsUav::cluster_light_indices, Renderer_Buffer::ClusterLightIndices);
+
+            pass.Set(pass_particles_fluid::origin,        fluid_active ? fluid.origin : Vector3::Zero);
+            pass.Set(pass_particles_fluid::cell_size,     fluid_active ? fluid.cell_size : 0.0f);
+            pass.Set(pass_particles_fluid::history_valid, volume_active);
+            pass.Bind("tex_fluid_velocity", fluid_active ? fluid.velocity[fluid.current].get() : fluid.idle.get());
+            pass.Bind("tex_fluid_scalar",   fluid_active ? fluid.scalar[fluid.current].get()   : fluid.idle.get());
+            pass.Bind("tex_fluid_color",    fluid_active ? fluid.color[fluid.current].get()    : fluid.idle.get());
+            pass.Bind(Renderer_BindingsSrv::tex3d, volume_active ? fluid.resolved_volume : fluid.idle.get());
+
+            // tlas and hit records for the inline local light rays, they alpha test foliage
+            if (RHI_Device::Caps().ray_tracing)
             {
-                if (tlas->GetRhiResource())
+                if (RHI_AccelerationStructure* tlas = GetTopLevelAccelerationStructure())
                 {
-                    pass.Bind(Renderer_BindingsSrv::tlas, tlas);
-                    pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
+                    if (tlas->GetRhiResource())
+                    {
+                        pass.Bind(Renderer_BindingsSrv::tlas, tlas);
+                        pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
+                    }
                 }
             }
+
+            pass.Transparent(is_transparent_pass);
+        };
+
+        // opaque pixels are classified per 8x8 tile, tiles without hair, skin or eyes run a variant built without those
+        // paths, the registers a shader allocates follow its heaviest path whether a pixel takes it or not
+        RHI_Texture* tex_light_diffuse = GetRenderTarget(Renderer_RenderTarget::light_diffuse);
+        const float    scale           = GetResolutionScale();
+        const uint32_t width_active    = max(static_cast<uint32_t>(floorf(static_cast<float>(tex_light_diffuse->GetWidth()) * scale)), 1u);
+        const uint32_t height_active   = max(static_cast<uint32_t>(floorf(static_cast<float>(tex_light_diffuse->GetHeight()) * scale)), 1u);
+        const uint32_t tiles_x         = (width_active + 7u) / 8u;
+        const uint32_t tiles_y         = (height_active + 7u) / 8u;
+        RHI_Buffer*    buf_tile_args   = GetBuffer(Renderer_Buffer::LightTileArgs);
+        RHI_Buffer*    buf_tiles       = EnsureBufferCapacity(Renderer_Buffer::LightTiles, sizeof(uint32_t), 2u * tiles_x * tiles_y, "light_tiles");
+
+        // values of pass_light::tile_category, see light.hlsl
+        const uint32_t tile_category_standard = 0u;
+        const uint32_t tile_category_special  = 1u;
+        const uint32_t tile_category_screen   = 2u;
+
+        RHI_Shader* shader_classify = GetShader(Renderer_Shader::light_classify_c);
+        RHI_Shader* shader_standard = GetShader(Renderer_Shader::light_standard_c);
+        const bool  tiled           =
+            !is_transparent_pass &&
+            shader_classify && shader_classify->IsCompiled() &&
+            shader_standard && shader_standard->IsCompiled();
+        if (!tiled)
+        {
+            RenderPass pass(is_transparent_pass ? "light_transparent" : "light", Renderer_Shader::light_c);
+            bind_light(pass);
+            pass.Bind(96u, buf_tiles);
+            pass.Set(pass_light::tile_category, tile_category_screen);
+            pass.Dispatch(Renderer_RenderTarget::light_diffuse, Renderer::GetResolutionScale());
+            return;
         }
 
-        pass.Transparent(is_transparent_pass);
-        pass.Dispatch(Renderer_RenderTarget::light_diffuse, Renderer::GetResolutionScale());
+        const Sb_IndirectDispatchArgs zero_args[2] =
+        {
+            { 0u, 1u, 1u },
+            { 0u, 1u, 1u }
+        };
+        RHI_CommandList::UpdateBuffer(buf_tile_args, 0, sizeof(zero_args), zero_args, false);
+
+        // frames with ray traced shadows, no restir, no ocean and no smoke, fluid or particle volume light their standard
+        // tiles with the variant those paths are compiled out of, see light.hlsl
+        RHI_Shader* shader_standard_lean = GetShader(Renderer_Shader::light_standard_lean_c);
+        const bool  frame_lean           =
+            IsRayTracedShadowsActive() && !IsRestirActive() &&
+            view().frame.ocean_enabled < 0.5f &&
+            !fluid_active && !volume_active &&
+            shader_standard_lean && shader_standard_lean->IsCompiled();
+
+        {
+            RenderPass pass("light_classify", shader_classify);
+            bind_light(pass);
+            pass.Bind(86u, buf_tile_args);
+            pass.Bind(87u, buf_tiles);
+            pass.Set(pass_light::foliage_special, frame_lean);
+            pass.Dispatch(tiles_x, tiles_y, 1u);
+        }
+
+        {
+            RenderPass pass(frame_lean ? "light_standard_lean" : "light_standard", frame_lean ? shader_standard_lean : shader_standard);
+            bind_light(pass);
+            pass.Bind(96u, buf_tiles);
+            pass.Set(pass_light::tile_category, tile_category_standard);
+            pass.DispatchIndirect(buf_tile_args, 0u);
+        }
+
+        {
+            RenderPass pass("light", Renderer_Shader::light_c);
+            bind_light(pass);
+            pass.Bind(96u, buf_tiles);
+            pass.Set(pass_light::tile_category, tile_category_special);
+            pass.DispatchIndirect(buf_tile_args, static_cast<uint32_t>(sizeof(Sb_IndirectDispatchArgs)));
+        }
     }
 
     void Renderer::Pass_Light_Subsurface(uint32_t eye_layer /*= rhi_all_mips*/)

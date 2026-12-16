@@ -5,6 +5,11 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#ifdef LIGHT_FRAME_LEAN
+#define RT_SHADOWS_ONLY
+#define LIGHT_STANDARD
+#endif
+
 //= INCLUDES =================
 #include "common.hlsl"
 #include "brdf.hlsl"
@@ -19,6 +24,9 @@ Commercial use requires written permission and negotiated payment terms.
 // Soft ground/car-cast shadow attenuation through active smoke/dust fluid and froxel density grids
 float particle_shadow_transmittance(float3 world_pos, float3 light_dir, float max_dist, uint2 pixel)
 {
+#ifdef LIGHT_FRAME_LEAN
+    return 1.0f;
+#endif
     bool has_fluid  = fluid_enabled();
     bool has_volume = pass_bool(pass_particles_fluid::history_valid);
     if (!has_fluid && !has_volume)
@@ -291,7 +299,7 @@ float3 sample_nrd_area_shadow(float2 uv, uint slot)
     float4 acc       = 0.0f;
     float weight_sum = 0.0f;
 
-    [unroll]
+    [loop]
     for (uint y = 0; y < 4; y++)
     {
         [unroll]
@@ -395,6 +403,24 @@ float3 subsurface_transmission_shadow_map(Surface surface, Light light)
     return light.radiance * entry * facing * INV_PI * subsurface_burley_transmittance(thickness, surface.subsurface_radius);
 }
 
+bool surface_has_solid_profile(Surface surface)
+{
+    return !surface.is_foliage() && surface.has_subsurface_profile();
+}
+
+bool surface_is_standard(Surface surface, bool foliage_special)
+{
+    bool special_foliage = foliage_special && surface.is_foliage();
+    return !surface.is_hair() && !special_foliage && !surface_has_solid_profile(surface) && !surface.is_eye();
+}
+
+void surface_make_standard(inout Surface surface)
+{
+#ifdef LIGHT_FRAME_LEAN
+    surface.flags &= ~((1u << 11) | (1u << 12) | (1u << 21));
+#endif
+}
+
 // evaluates a single light against the surface, accumulates into the out parameters
 // surface is taken by value so per light tweaks do not leak
 void evaluate_light(
@@ -445,14 +471,23 @@ void evaluate_light(
     float  micro_shadow    = 1.0f;
     // Only solids use the exit-surface query and skin lobes. A thin sheet transmits
     // the shadowed light below, then shares the same spatial diffusion pass.
-    bool   solid_profile       = !surface.is_foliage() && surface.has_subsurface_profile() && surface.metallic < 1.0f;
+#ifdef LIGHT_STANDARD
+    bool   solid_profile       = false;
+#else
+    bool   solid_profile       = surface_has_solid_profile(surface) && surface.metallic < 1.0f;
+#endif
     float  scattering_fraction = solid_profile || surface.is_water() ? 0.0f : saturate(surface.subsurface_scattering);
 
     // brdf needs light.radiance, sss needs only raw energy, the gate admits either path
     // cull the inverse square tail clustering cannot, skip when the exposed contribution is sub perceptual
     bool light_can_contribute       = light.can_contribute();
+#ifdef LIGHT_STANDARD
+    bool has_hair                   = false;
+    bool is_eye_surface             = false;
+#else
     bool has_hair                   = surface.is_hair() && !is_transparent;
     bool is_eye_surface             = surface.is_eye();
+#endif
     bool has_brdf                   = any(light.radiance > 0.0f);
     bool has_sss                    = scattering_fraction > 0.0f && surface.metallic < 1.0f;
     // back lit thin parts measure the solid with rays, without a tlas the shadow slices of a local light stand in for them
@@ -599,7 +634,12 @@ void evaluate_light(
         light.radiance     *= L_shadow;
         light_radiance_raw *= L_shadow;
 
-        if (light.is_directional() && surface.is_opaque() && buffer_frame.ocean_enabled > 0.5f)
+#ifdef LIGHT_FRAME_LEAN
+        const bool ocean_enabled = false;
+#else
+        const bool ocean_enabled = buffer_frame.ocean_enabled > 0.5f;
+#endif
+        if (light.is_directional() && surface.is_opaque() && ocean_enabled)
         {
             float footprint = ocean_foam_footprint(surface.camera_to_pixel_length, surface.position);
             float3 water_transmission = get_ocean_sun_transmission(surface.position, normalize(-light.forward), footprint, false);
@@ -780,14 +820,13 @@ void evaluate_light(
     out_specular += (L_specular_sum * light.radiance * specular_precomputed) * micro_shadow;
 }
 
-[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void light_pixel(uint2 pixel)
 {
     float2 resolution_out;
     tex_uav.GetDimensions(resolution_out.x, resolution_out.y);
     // Alpha alone selects the pass. In particular the transparent dispatch
     // can reject opaque pixels before fetching their material and SSAO guides.
-    float2 uv = (thread_id.xy + 0.5f) / resolution_out;
+    float2 uv = (pixel + 0.5f) / resolution_out;
     float4 base = tex_albedo.SampleLevel(samplers[sampler_point_clamp], uv, 0);
     float alpha = base.a;
     bool transparent = alpha > 0.0f && alpha < 1.0f;
@@ -795,19 +834,22 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     if (alpha == 0.0f && pass_is_opaque())
     {
-        tex_uav[thread_id.xy]  = 0.0f;
-        tex_uav2[thread_id.xy] = 0.0f;
+        tex_uav[pixel]  = 0.0f;
+        tex_uav2[pixel] = 0.0f;
         return;
     }
 
     Surface surface;
-    surface.Build(thread_id.xy, resolution_out, true, true);
+    surface.Build(pixel, resolution_out, true, true);
+#ifdef LIGHT_STANDARD
+    surface_make_standard(surface);
+#endif
     float3 out_diffuse  = 0.0f;
     float3 out_specular = 0.0f;
 
     if (is_restir_pt_enabled() && (!surface.has_subsurface_profile() || !surface.is_opaque()))
     {
-        tex_uav[thread_id.xy] = 0.0f;
+        tex_uav[pixel] = 0.0f;
         return;
     }
 
@@ -824,7 +866,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     {
         evaluate_light(
             0u,
-            thread_id.xy,
+            pixel,
             surface,
             base.rgb,
             is_transparent,
@@ -852,7 +894,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             uint light_idx = cluster_light_indices[range.x + k];
             evaluate_light(
                 light_idx,
-                thread_id.xy,
+                pixel,
                 surface,
                 base.rgb,
                 is_transparent,
@@ -884,6 +926,86 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    tex_uav[thread_id.xy]  = validate_output(float4(out_diffuse,  diffuses));
-    tex_uav2[thread_id.xy] = validate_output(float4(out_specular, 1.0f));
+    tex_uav[pixel]  = validate_output(float4(out_diffuse,  diffuses));
+    tex_uav2[pixel] = validate_output(float4(out_specular, 1.0f));
 }
+
+static const uint light_tile_category_standard = 0u;
+static const uint light_tile_category_special  = 1u;
+static const uint light_tile_category_screen   = 2u;
+
+uint2 light_active_resolution()
+{
+    uint2 resolution;
+    tex_uav.GetDimensions(resolution.x, resolution.y);
+    return max(uint2(floor(float2(resolution) * buffer_frame.resolution_scale)), uint2(1u, 1u));
+}
+
+uint light_tile_stride()
+{
+    uint2 tiles = (light_active_resolution() + THREAD_GROUP_COUNT_X - 1u) / THREAD_GROUP_COUNT_X;
+    return tiles.x * tiles.y;
+}
+
+#if defined(LIGHT_CLASSIFY)
+RWStructuredBuffer<IndirectDispatchArgs> light_tile_args : register(u86);
+RWStructuredBuffer<uint>                 light_tiles     : register(u87);
+groupshared uint gs_tile_special;
+
+[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID, uint group_index : SV_GroupIndex)
+{
+    if (group_index == 0u)
+    {
+        gs_tile_special = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (all(thread_id.xy < light_active_resolution()))
+    {
+        float2 resolution_out;
+        tex_uav.GetDimensions(resolution_out.x, resolution_out.y);
+        float2 uv    = (thread_id.xy + 0.5f) / resolution_out;
+        float  alpha = tex_albedo.SampleLevel(samplers[sampler_point_clamp], uv, 0).a;
+        if (alpha >= 1.0f)
+        {
+            Surface surface;
+            surface.Build(thread_id.xy, resolution_out, true, true);
+            if (!surface_is_standard(surface, pass_bool(pass_light::foliage_special)))
+            {
+                InterlockedOr(gs_tile_special, 1u);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (group_index == 0u)
+    {
+        uint category = gs_tile_special != 0u ? light_tile_category_special : light_tile_category_standard;
+        uint slot;
+        InterlockedAdd(light_tile_args[category].group_count_x, 1u, slot);
+        light_tiles[category * light_tile_stride() + slot] = group_id.x | (group_id.y << 16u);
+    }
+}
+#else
+StructuredBuffer<uint> light_tiles : register(t96);
+
+[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThreadID)
+{
+    uint2 pixel    = thread_id.xy;
+    uint  category = pass_uint(pass_light::tile_category);
+    if (category != light_tile_category_screen)
+    {
+        uint  packed = light_tiles[category * light_tile_stride() + group_id.x];
+        uint2 tile   = uint2(packed & 0xffffu, packed >> 16u);
+        pixel        = tile * THREAD_GROUP_COUNT_X + group_thread_id.xy;
+        if (any(pixel >= light_active_resolution()))
+        {
+            return;
+        }
+    }
+
+    light_pixel(pixel);
+}
+#endif

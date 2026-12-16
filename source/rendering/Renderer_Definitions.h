@@ -412,6 +412,9 @@ namespace spartan
         light_integration_brdf_specular_lut_c,
         light_integration_environment_filter_c,
         light_c,
+        light_standard_c,
+        light_standard_lean_c,
+        light_classify_c,
         light_cluster_assign_c,
         light_cluster_visualize_c,
         light_flare_v,
@@ -804,6 +807,8 @@ namespace spartan
         InstanceDispatchArgs,      // single-slot indirect dispatch args buffer driving the meshlet cull pass (phase b)
         VisibilityTileArgs,        // 3 indirect dispatch args (opaque, alpha, impostor) built by visibility_classify
         VisibilityTiles,           // compacted 8x8 tile coordinates per visibility category for material resolve
+        LightTileArgs,             // 2 indirect dispatch args (standard, special) built by light_classify
+        LightTiles,                // compacted 8x8 tile coordinates per light category
         Decals,
         RainOcclusion,             // topmost static surface height per cell around the camera, ring-buffered per frame
         CarRainDrops,              // current render data and last frame's wetting targets

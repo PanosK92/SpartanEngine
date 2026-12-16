@@ -501,6 +501,12 @@ namespace pass_tessellated_cull
     static const SHARED_UINT late           = 4; // bool
 }
 
+namespace pass_light
+{
+    static const SHARED_UINT tile_category   = 0; // uint
+    static const SHARED_UINT foliage_special = 1; // bool
+}
+
 namespace pass_reflections_shade
 {
     static const SHARED_UINT light_count   = 0; // uint
