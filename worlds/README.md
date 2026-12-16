@@ -101,10 +101,11 @@ per-light Volumetric flag is ignored; shadows control occlusion, not scattering.
 
 ## World map
 
-In a world with a map title, press **M** or **Start** to open the map. The
-north-up minimap follows the current car or the player on foot. The blue arrow
-shows heading. One gold waypoint stays active across car changes until you
-replace it, clear it or stop play.
+In a world with a map title, press **M** or **Start** to open the map. While
+driving, the minimap rotates to keep the car pointing up. The **N** marker
+tracks north along the edge. On foot and on the full map, north stays up and
+the blue arrow shows your heading. One gold waypoint stays active across car
+changes until you replace it, clear it or stop play.
 
 | Action | Mouse and keyboard | Gamepad |
 | --- | --- | --- |

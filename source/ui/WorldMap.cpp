@@ -43,19 +43,25 @@ namespace spartan::world_map
         Vector2 xz(const Vector3& p) { return {p.x, p.z}; }
         ImVec2 pixel(Vector2 p) { return {p.x, p.y}; }
 
-        // Both views are north up. Screen coordinates include the editor viewport offset.
+        // Screen coordinates include the editor viewport offset.
         struct View
         {
             Vector2 min, max;
             Vector2 center;
             float scale; // pixels per metre
+            Vector2 up = {0, 1}; // world XZ direction at the top of the map
 
             Vector2 Mid() const { return (min + max) * 0.5f; }
-            Vector2 Screen(Vector2 p) const { return Mid() + (p - center) * Vector2(scale, -scale); }
-            Vector2 WorldPoint(Vector2 p) const { return center + (p - Mid()) / Vector2(scale, -scale); }
-            bool Inside(Vector2 p, float pad = 0) const
+            // Project onto right and down. The screen Y flip makes this transform its own inverse.
+            Vector2 Direction(Vector2 d) const
             {
-                return p.x >= min.x + pad && p.y >= min.y + pad && p.x <= max.x - pad && p.y <= max.y - pad;
+                return {up.y * d.x - up.x * d.y, -up.x * d.x - up.y * d.y};
+            }
+            Vector2 Screen(Vector2 p) const { return Mid() + Direction(p - center) * scale; }
+            Vector2 WorldPoint(Vector2 p) const { return center + Direction(p - Mid()) / scale; }
+            bool Inside(Vector2 p, Vector2 pad = {}) const
+            {
+                return p.x >= min.x + pad.x && p.y >= min.y + pad.y && p.x <= max.x - pad.x && p.y <= max.y - pad.y;
             }
         };
 
@@ -195,14 +201,20 @@ namespace spartan::world_map
             float zoom = 1;
         } map;
 
-        Entity* player()
+        struct Player
+        {
+            Entity* entity = nullptr;
+            bool driving = false;
+        };
+
+        Player player()
         {
             if (!Engine::IsFlagSet(EngineMode::Playing) || World::IsPlayBooting() || World::GetActiveCameraOverride())
-                return nullptr;
+                return {};
             if (Car* car = Car::GetViewed())
-                return car->IsCinematic() || car->IsCameraScripted() ? nullptr : car->GetRootEntity();
+                return {car->IsCinematic() || car->IsCameraScripted() ? nullptr : car->GetRootEntity(), true};
             Camera* camera = World::GetGameplayCamera();
-            return camera ? camera->GetEntity() : nullptr;
+            return {camera ? camera->GetEntity() : nullptr};
         }
 
         void add_building(Entity* e, vector<Footprint>& buildings)
@@ -690,8 +702,10 @@ namespace spartan::world_map
             const Vector2 high = map_terrain::GetMax();
             RHI_Texture* texture = map_terrain::GetTexture();
             const float u = 0.5f / texture->GetWidth(), v = 0.5f / texture->GetHeight();
-            dl->AddImage(reinterpret_cast<ImTextureID>(texture),
-                pixel(view.Screen({low.x, high.y})), pixel(view.Screen({high.x, low.y})), {u, 1 - v}, {1 - u, v});
+            dl->AddImageQuad(reinterpret_cast<ImTextureID>(texture),
+                pixel(view.Screen({low.x, high.y})), pixel(view.Screen(high)),
+                pixel(view.Screen({high.x, low.y})), pixel(view.Screen(low)),
+                {u, 1 - v}, {1 - u, 1 - v}, {1 - u, v}, {u, v});
 
             if (view.scale > 0.09f)
             {
@@ -709,10 +723,12 @@ namespace spartan::world_map
 
             for (const Road& road : atlas.roads)
             {
-                const Vector2 tl = view.Screen({road.min.x, road.max.y});
-                const Vector2 br = view.Screen({road.max.x, road.min.y});
+                // Enclose all four corners of the rotated road bounds before culling.
+                const Vector2 center = view.Screen((road.min + road.max) * 0.5f);
+                const Vector2 half = (road.max - road.min) * (0.5f * view.scale);
+                const Vector2 extent = half * fabsf(view.up.y) + Vector2(half.y, half.x) * fabsf(view.up.x);
                 const float w = max(road.width * view.scale, (road.main ? 1.85f : 1.05f) * s);
-                if (tl.x > view.max.x + w || tl.y > view.max.y + w || br.x < view.min.x - w || br.y < view.min.y - w)
+                if (!view.Inside(center, -extent - w))
                     continue;
                 if (overlay.section_metres <= 0)
                 {
@@ -736,11 +752,28 @@ namespace spartan::world_map
             }
         }
 
+        Vector2 edge(const View& view, Vector2 p, Vector2 inset)
+        {
+            const Vector2 half = (view.max - view.min) * 0.5f - inset;
+            const Vector2 v = p - view.Mid();
+            return view.Mid() + v / max({1.0f, fabsf(v.x) / half.x, fabsf(v.y) / half.y});
+        }
+
+        Vector2 north_marker(const View& view, float s)
+        {
+            const Vector2 north = view.Direction({0, 1});
+            // Leave room for the footer without pushing north over the player on small maps.
+            const Vector2 size = view.max - view.min;
+            const float bottom = min(42 * s, size.y * 0.5f - 30 * s);
+            return edge(view, view.Mid() + north * size.x, {18 * s, north.y > 0 ? bottom : 18 * s});
+        }
+
         void places_and_selection(ImDrawList* dl, const View& view, Vector2 position, float s)
         {
             vector<ImRect> occupied;
             auto reserve = [&](Vector2 p, float r) { occupied.emplace_back(pixel(p - Vector2(r)), pixel(p + Vector2(r))); };
             if (map.open) occupied.push_back(legend_bounds(view, s));
+            else reserve(north_marker(view, s), 12 * s);
             reserve(view.Screen(position), 17 * s);
             if (target.set) reserve(view.Screen(target.point), 18 * s);
             const Vector2 mouse = map.crosshair ? view.Mid() : hud::get_origin() + hud::get_mouse_position();
@@ -834,13 +867,6 @@ namespace spartan::world_map
             }
         }
 
-        Vector2 edge(const View& view, Vector2 p, float inset)
-        {
-            const Vector2 half = (view.max - view.min) * 0.5f - Vector2(inset);
-            const Vector2 v = p - view.Mid();
-            return view.Mid() + v / max({1.0f, fabsf(v.x) / half.x, fabsf(v.y) / half.y});
-        }
-
         void draw_guidance(ImDrawList* dl, const View& view, Vector2 position, Vector2 forward, float s)
         {
             const Vector2 player_pos = view.Screen(position);
@@ -883,8 +909,7 @@ namespace spartan::world_map
             }
 
             const Vector2 center = edge(view, player_pos, 16 * s);
-            Vector2 dir = Vector2(forward.x, -forward.y).Normalized();
-            if (dir == Vector2::Zero) dir = Vector2(0, -1);
+            const Vector2 dir = view.Direction(forward);
             const Vector2 side(-dir.y, dir.x);
             dl->AddCircleFilled(pixel(center), 16 * s, IM_COL32(7, 23, 42, 159));
             auto arrow = [&](float r, ImU32 color)
@@ -941,7 +966,7 @@ namespace spartan::world_map
             if (!map.open)
             {
                 dl->AddRect(pixel(a), pixel(b), IM_COL32(255, 255, 255, 168), 0.0f, 1.5f);
-                const Vector2 north = a + Vector2(18, 18) * s;
+                const Vector2 north = north_marker(view, s);
                 if (!target.set || Vector2::Distance(north, edge(view, view.Screen(target.point), 14 * s)) > 24 * s)
                 {
                     dl->AddCircleFilled(pixel(north), 11 * s, ink);
@@ -1094,7 +1119,7 @@ namespace spartan::world_map
 
     void HandleInput()
     {
-        Entity* focus = player();
+        Entity* focus = player().entity;
         const Vector2 size = hud::get_size();
         if (!focus || size.x < 400 || size.y < 300 || !map_terrain::GetTexture() || (map.open && !Engine::IsFlagSet(EngineMode::Paused)))
         {
@@ -1132,7 +1157,7 @@ namespace spartan::world_map
             return;
 
         map_terrain::Update();
-        Entity* focus = player();
+        const auto [focus, driving] = player();
         const Vector2 size = hud::get_size();
         if (!focus || size.x < 400 || size.y < 300 || !map_terrain::GetTexture())
         {
@@ -1142,7 +1167,10 @@ namespace spartan::world_map
 
         refresh_features();
         const Vector2 position = xz(focus->GetPosition());
-        const View view = view_for(position);
+        Vector2 forward = xz(focus->GetForward()).Normalized();
+        if (forward == Vector2::Zero) forward = {0, 1};
+        View view = view_for(position);
+        if (!map.open && driving) view.up = forward;
         const float s = ui_scale();
         ImDrawList* dl = ImGui::GetForegroundDrawList();
         if (!map.open)
@@ -1151,7 +1179,7 @@ namespace spartan::world_map
         draw_surface(dl, view, s);
         places_and_selection(dl, view, position, s);
         update_route(position);
-        draw_guidance(dl, view, position, xz(focus->GetForward()), s);
+        draw_guidance(dl, view, position, forward, s);
         draw_frame(dl, view, s, title);
         dl->PopClipRect();
     }
