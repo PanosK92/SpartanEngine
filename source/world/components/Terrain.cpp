@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../profiling/Profiler.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <fstream>
 #include <functional>
@@ -1605,6 +1606,7 @@ namespace spartan
         {
             unique_lock lock(m_platform_mutex);
             m_platforms = move(loaded_platforms);
+            m_platform_owner_revision = 0;
             m_platform_index_dirty = true;
         }
 
@@ -4708,6 +4710,31 @@ namespace spartan
         return count > 512 ? 64 * ((count + 127) / 128) : 16;
     }
 
+    static float road_projection_guard(const Vector4& mapping)
+    {
+        return 32.0f * numeric_limits<float>::epsilon() *
+            max({1.0f, abs(mapping.x), abs(mapping.y), 1.0f / mapping.z, 1.0f / mapping.w});
+    }
+
+    // Bound the shader's three signed edges over a tile, including its edge tolerance
+    // and projection roundoff. Thin triangles can pass the test in either winding.
+    static bool road_overlaps_tile(const Vector4& ab, const Vector4& c, float px, float pz, float half_x, float half_z)
+    {
+        bool positive = true, negative = true;
+        auto edge = [&](float ax, float az, float bx, float bz)
+        {
+            const float ex = bx - ax, ez = bz - az;
+            const float value = ex * (pz - az) - ez * (px - ax);
+            const float bound = abs(ex) * half_z + abs(ez) * half_x + 1e-4f;
+            positive &= value >= -bound;
+            negative &= value <=  bound;
+        };
+        edge(ab.x, ab.y, ab.z, ab.w);
+        edge(ab.z, ab.w, c.x, c.y);
+        edge(c.x, c.y, ab.x, ab.y);
+        return positive || negative;
+    }
+
     static void build_road_masks(vector<Vector4>& data, const Vector4& mapping, uint32_t width)
     {
         struct Cell { uint32_t index, offset; };
@@ -4725,8 +4752,7 @@ namespace spartan
         }
         if (occupied.empty()) return;
         data.resize(size);
-        const float guard = 32.0f * numeric_limits<float>::epsilon() *
-            max({1.0f, abs(mapping.x), abs(mapping.y), 1.0f / mapping.z, 1.0f / mapping.w});
+        const float guard = road_projection_guard(mapping);
         ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
         {
             vector<uint32_t> masks;
@@ -4748,8 +4774,6 @@ namespace spartan
                     const Vector4& ab = data[static_cast<uint32_t>(range.x) + i * 2];
                     const Vector4& c  = data[static_cast<uint32_t>(range.x) + i * 2 + 1];
                     const uint32_t bit = 1u << ((i / block) % 32);
-                    // Bound each signed edge over the whole tile. Keep either winding
-                    // and include the shader's tolerance plus projection roundoff.
                     for (uint32_t z = 0; z < side; ++z)
                     for (uint32_t x = 0; x < side; ++x)
                     {
@@ -4757,19 +4781,8 @@ namespace spartan
                         if (mask & bit) continue;
                         const float px = x0 + (x + 0.5f) * dx;
                         const float pz = z0 + (z + 0.5f) * dz;
-                        bool positive = true, negative = true;
-                        auto edge = [&](float ax, float az, float bx, float bz)
-                        {
-                            const float ex = bx - ax, ez = bz - az;
-                            const float value = ex * (pz - az) - ez * (px - ax);
-                            const float bound = abs(ex) * (0.5f * dz + guard) + abs(ez) * (0.5f * dx + guard) + 1e-4f;
-                            positive &= value >= -bound;
-                            negative &= value <=  bound;
-                        };
-                        edge(ab.x, ab.y, ab.z, ab.w);
-                        edge(ab.z, ab.w, c.x, c.y);
-                        edge(c.x, c.y, ab.x, ab.y);
-                        if (positive || negative) mask |= bit;
+                        if (road_overlaps_tile(ab, c, px, pz, 0.5f * dx + guard, 0.5f * dz + guard))
+                            mask |= bit;
                     }
                 }
                 range.z = static_cast<float>(offset);
@@ -4988,6 +5001,65 @@ namespace spartan
     // pairs of words within each cell (three XZ positions and one shoulder profile per
     // triangle). Bitwise keys preserve every float and the packed shoulder bits.
     using RoadPair = array<uint32_t, 2>;
+
+    // In dense cells even a single 16x16 mask can select thousands of triangles.
+    // Refine its four-triangle blocks once at upload, keeping the original order
+    // and the same packed palette references for the exact test in grass_placement.
+    static bool pack_dense_road_tiles(vector<RoadPair>& output, const vector<Vector4>& source, uint32_t cell,
+                                      uint32_t header, const vector<uint16_t>& indices)
+    {
+        constexpr uint32_t side = 64;
+        const Vector4& mapping = source[0];
+        const Vector4& range = source[2 + cell];
+        const uint32_t count = static_cast<uint32_t>(range.y);
+        const uint32_t words = (count + 127) / 128;
+        const Vector4* triangles = source.data() + static_cast<uint32_t>(range.x);
+        const Vector4* masks = source.data() + static_cast<uint32_t>(range.z);
+        const uint32_t width = static_cast<uint32_t>(source[1].x);
+        const float dx = 1.0f / (mapping.z * width * side);
+        const float dz = 1.0f / (mapping.w * source[1].y * side);
+        const float x0 = mapping.x + (cell % width) * side * dx;
+        const float z0 = mapping.y + (cell / width) * side * dz;
+        const float guard = road_projection_guard(mapping);
+        const uint32_t table = static_cast<uint32_t>(output.size());
+        output.resize(table + side * side);
+        for (uint32_t z = 0; z < side; ++z)
+        for (uint32_t x = 0; x < side; ++x)
+        {
+            const float px = x0 + (x + 0.5f) * dx;
+            const float pz = z0 + (z + 0.5f) * dz;
+            const uint32_t parent = (z / 4) * 16 + x / 4;
+            const uint32_t start = static_cast<uint32_t>(output.size());
+            for (uint32_t w = 0; w < words; ++w)
+            {
+                uint32_t mask;
+                memcpy(&mask, reinterpret_cast<const uint8_t*>(masks) + (parent * words + w) * sizeof(mask), sizeof(mask));
+                for (; mask; mask &= mask - 1)
+                {
+                    const uint32_t first = (w * 32 + countr_zero(mask)) * 4;
+                    for (uint32_t i = first; i < min(first + 4, count); ++i)
+                    {
+                        if (!road_overlaps_tile(triangles[2 * i], triangles[2 * i + 1], px, pz, 0.5f * dx + guard, 0.5f * dz + guard))
+                            continue;
+                        RoadPair packed;
+                        memcpy(packed.data(), indices.data() + 4 * i, sizeof(packed));
+                        output.push_back(packed);
+                    }
+                }
+            }
+            output[table + z * side + x] = {start, static_cast<uint32_t>(output.size()) - start};
+            // Very large overlapping triangles are cheaper to keep in the original mask.
+            if (output.size() - table > 32 * count)
+            {
+                output.resize(table);
+                return false;
+            }
+        }
+        output[header] = {table, count};
+        output[header + 1] = {0, 3}; // 64x64 tile ranges of four 16-bit palette indices
+        return true;
+    }
+
     static vector<RoadPair> pack_road_exclusions(const vector<Vector4>& source)
     {
         if (source.empty()) return vector<RoadPair>(3);
@@ -5052,6 +5124,8 @@ namespace spartan
             else
             {
                 output.insert(output.end(), palette.begin(), palette.end());
+                if (count > 2048 && range.z != 0 && pack_dense_road_tiles(output, source, cell, header, indices))
+                    continue;
                 const uint32_t start = static_cast<uint32_t>(output.size());
                 output[header] = {start, count};
                 output[header + 1][1] = words;
@@ -5084,7 +5158,7 @@ namespace spartan
             const vector<RoadPair> packed = pack_road_exclusions(m_road_exclusions);
             m_road_exclusion_buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(RoadPair),
                 static_cast<uint32_t>(packed.size()),
-                nullptr, false, "terrain_road_exclusions", RHI_Buffer_Placement::BulkGeometry);
+                nullptr, false, "terrain_road_exclusions");
             RHI_CommandList::UpdateBuffer(m_road_exclusion_buffer.get(), 0,
                 packed.size() * sizeof(RoadPair), packed.data(), false);
             m_road_exclusion_buffer_dirty = false;

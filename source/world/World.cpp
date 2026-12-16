@@ -534,6 +534,11 @@ namespace spartan
         vector<string> world_console_variables;
         vector<pair<string, string>> world_console_variable_restore;
 
+        GpuMemoryBudget read_vram_budget(const pugi::xml_node& root)
+        {
+            return {root.attribute("vram_budget_mib").as_uint(), root.attribute("vram_budget_below_mib").as_uint()};
+        }
+
         void restore_world_console_variables()
         {
             vector<pair<string, string>> to_restore;
@@ -1336,7 +1341,7 @@ namespace spartan
             log_geometry_release(release_uploaded_cpu_geometry(0, entities.size()));
             // Leave room for GPU-addressable geometry by returning the load jobs'
             // unused pages before play starts allocating vehicles and pedestrians.
-            if (GpuMemory::GetLocalBudgetMiB())
+            if (GpuMemory::GetLocalBudget().limit_mib)
                 Allocator::Collect();
             log_gpu_geometry("world ready");
             memory_steady_log_pending = true;
@@ -2811,8 +2816,12 @@ namespace spartan
         world_resources::WriteOwnedFiles(world_node, owned_files);
         world_node.append_attribute("name")        = FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path).c_str();
         world_node.append_attribute("description") = world_description.c_str();
-        if (const uint32_t budget = GpuMemory::GetLocalBudgetMiB())
-            world_node.append_attribute("vram_budget_mib") = budget;
+        if (const GpuMemoryBudget budget = GpuMemory::GetLocalBudget(); budget.limit_mib)
+        {
+            world_node.append_attribute("vram_budget_mib") = budget.limit_mib;
+            if (budget.below_mib)
+                world_node.append_attribute("vram_budget_below_mib") = budget.below_mib;
+        }
         if (geometry_reserve != GeometryBuffer::Capacity{})
         {
             auto reserve = world_node.append_child("GeometryReserve");
@@ -2972,7 +2981,7 @@ namespace spartan
                 // without the geometry reset the global buffer keeps the old world's meshlets
                 // after their meshes are freed, and the next gpu cull over it loses the device
                 Shutdown();
-                GpuMemory::SetLocalBudgetMiB(0);
+                GpuMemory::SetLocalBudget({});
                 Renderer::ResetWorldGeometry();
                 return;
             }
@@ -3020,7 +3029,7 @@ namespace spartan
             // clears the loading state and releases the guard, must run on every exit path
             auto finish = []()
             {
-                GpuMemory::SetLocalBudgetMiB(0);
+                GpuMemory::SetLocalBudget({});
                 geometry_reserve = {};
                 world_progress.Finish();
                 io.state.store(
@@ -3059,7 +3068,7 @@ namespace spartan
                 }
 
                 // Resource jobs start before the world console variables are applied.
-                GpuMemory::SetLocalBudgetMiB(world_node.attribute("vram_budget_mib").as_uint());
+                GpuMemory::SetLocalBudget(read_vram_budget(world_node));
                 const auto reserve = world_node.child("GeometryReserve");
                 for (size_t i = 0; i < geometry_streams.size(); ++i)
                     geometry_reserve[i] = reserve.attribute(geometry_streams[i]).as_uint();
@@ -4369,7 +4378,7 @@ namespace spartan
                         metadata.file_path   = world_file_path;
                         metadata.name        = world_node.attribute("name").as_string();
                         metadata.description = world_node.attribute("description").as_string();
-                        metadata.vram_budget_mib = world_node.attribute("vram_budget_mib").as_uint();
+                        metadata.vram_budget = read_vram_budget(world_node);
                         return true;
                     }
                 }
@@ -4397,7 +4406,7 @@ namespace spartan
         metadata.file_path   = world_file_path;
         metadata.name        = world_node.attribute("name").as_string();
         metadata.description = world_node.attribute("description").as_string();
-        metadata.vram_budget_mib = world_node.attribute("vram_budget_mib").as_uint();
+        metadata.vram_budget = read_vram_budget(world_node);
 
         return true;
     }

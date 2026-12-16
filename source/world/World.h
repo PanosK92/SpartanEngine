@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 
 #include "../math/BoundingBox.h"
+#include "../memory/GpuMemory.h"
 #include "Environment.h"
 #include <string>
 #include <vector>
@@ -50,7 +51,7 @@ namespace spartan
         std::string file_path;
         std::string name;
         std::string description;
-        uint32_t vram_budget_mib = 0;
+        GpuMemoryBudget vram_budget;
     };
 
     // owns every entity, its serialization and the cached per-component entity lists the renderer reads

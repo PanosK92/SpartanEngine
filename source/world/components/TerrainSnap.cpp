@@ -2180,6 +2180,7 @@ namespace spartan
         }
 
         unique_lock lock(m_platform_mutex);
+        m_platform_owner_revision = 0;
         m_platform_index_dirty = true;
         for (TerrainPlatform& existing : m_platforms)
         {
@@ -2197,6 +2198,7 @@ namespace spartan
     void Terrain::PruneOrphanPlatforms()
     {
         unique_lock lock(m_platform_mutex);
+        m_platform_owner_revision = 0;
         const size_t count_before = m_platforms.size();
         m_platforms.erase(
             remove_if(
@@ -2351,6 +2353,7 @@ namespace spartan
 
     void Terrain::SnapshotSeed()
     {
+        m_platform_owner_revision = 0;
         m_positions_seed = m_positions;
     }
 
@@ -2982,6 +2985,12 @@ namespace spartan
             return;
         }
 
+        // A large world can have thousands of stationary pads. Revisit their IDs
+        // only when a watched owner changes or the previous scan left work pending.
+        const uint64_t revision = Entity::GetWatchedTransformRevision();
+        if (m_platform_owner_revision == revision) return;
+        m_platform_owner_revision = revision;
+
         // any move counts, the editor drag, a parent, undo, scripts, mcp or a rewritten world file
         const double now = Timer::GetTimeMs();
         // Resolve the owner once per pad for both removal and motion. Apply
@@ -2993,14 +3002,17 @@ namespace spartan
             Entity* owner = platform_occupant(pad);
             if (!owner)
             {
+                m_platform_owner_revision = 0;
                 gone.push_back(pad);
                 continue;
             }
             if (m_positions_seed.size() != m_positions.size() || (m_live_pad_active && pad.entity_id == m_live_pad.entity_id))
             {
+                m_platform_owner_revision = 0;
                 continue;
             }
 
+            owner->WatchTransform();
             const Vector3 position    = owner->GetPosition();
             const Quaternion rotation = owner->GetRotation();
             if (!pad.anchored)
@@ -3026,6 +3038,7 @@ namespace spartan
             }
 
             // wait for the owner to settle so an animated or scripted move does not recut the ground every frame
+            m_platform_owner_revision = 0;
             if (!same_transform(pad.seen_position, pad.seen_rotation))
             {
                 pad.seen_position   = position;

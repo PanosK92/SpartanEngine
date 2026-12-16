@@ -1339,7 +1339,7 @@ namespace spartan
                 new_instance_capacity,
                 nullptr,
                 false,
-                "geometry_buffer_instances", RHI_Buffer_Placement::BulkGeometry
+                "geometry_buffer_instances"
             ) : nullptr;
 
             bool allocation_failed = (new_vertex_buffer && !new_vertex_buffer->GetRhiResource())              ||

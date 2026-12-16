@@ -621,6 +621,7 @@ namespace spartan
         bool                        enhanced_barriers          = false;
         bool                        gpu_upload_heap            = false;
         bool                        discrete_memory            = false;
+        uint64_t                    dedicated_mib              = 0;
         bool                        relaxed_format_casting     = false;
         D3D12_MESH_SHADER_TIER      mesh_shader_tier           = D3D12_MESH_SHADER_TIER_NOT_SUPPORTED;
         D3D12_RESOURCE_BINDING_TIER resource_binding_tier      = D3D12_RESOURCE_BINDING_TIER_1;
@@ -806,6 +807,7 @@ namespace spartan
 
                 if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), minimum_feature_level, _uuidof(ID3D12Device), nullptr)))
                 {
+                    caps::dedicated_mib = desc.DedicatedVideoMemory / (1024ull * 1024);
                     break;
                 }
             }
@@ -1966,10 +1968,12 @@ namespace spartan
                 clear, nullptr, format_count, formats, IID_PPV_ARGS(resource));
         };
 
+        // Select the world's policy from adapter capacity, independent of allocation
+        // order and other applications. The low-memory path still respects live DXGI pressure.
+        constexpr uint64_t mib = 1024ull * 1024;
+        const uint64_t budget = GpuMemory::GetLocalBudget().ForAdapter(caps::dedicated_mib) * mib;
         // Serialize the usage check with the commitment. Parallel load jobs must not all
         // spend the same headroom. DXGI includes old resources still awaiting a GPU fence.
-        constexpr uint64_t mib = 1024ull * 1024;
-        const uint64_t budget = GpuMemory::GetLocalBudgetMiB() * mib;
         static mutex placement_mutex;
         unique_lock lock(placement_mutex, defer_lock);
         if (budget && caps::discrete_memory && (type == D3D12_HEAP_TYPE_DEFAULT || type == D3D12_HEAP_TYPE_GPU_UPLOAD))
@@ -2013,6 +2017,12 @@ namespace spartan
         {
             heap.Type = D3D12_HEAP_TYPE_UPLOAD;
             hr = create();
+        }
+        if (SUCCEEDED(hr) && bulk_geometry && caps::discrete_memory && desc.Width >= 32 * mib)
+        {
+            SP_LOG_INFO("Geometry buffer %.1f MiB in %s (dedicated %llu MiB, world limit %llu MiB, 0 = driver policy)",
+                static_cast<double>(desc.Width) / mib, heap.MemoryPoolPreference == D3D12_MEMORY_POOL_L0 ? "system RAM" : "VRAM",
+                static_cast<unsigned long long>(caps::dedicated_mib), static_cast<unsigned long long>(budget / mib));
         }
         return hr;
     }

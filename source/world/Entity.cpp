@@ -204,6 +204,7 @@ namespace spartan
 
     Entity::~Entity()
     {
+        NotifyTransformWatch();
         for (auto& component : m_components) component.reset();
         delete m_transform_cache.load(memory_order_relaxed);
     }
@@ -777,6 +778,7 @@ namespace spartan
     {
         const bool active = m_is_active.load() && (!m_parent || m_parent->GetActive());
         if (m_effective_active.exchange(active) == active) return;
+        NotifyTransformWatch();
         if (m_pretick_gate) m_pretick_gate->active = active;
         if (Render* render = GetComponent<Render>())
         {
@@ -813,6 +815,7 @@ namespace spartan
                 const bool child_changed = entity->m_effective_active.exchange(child_active) != child_active;
                 if (child_changed)
                 {
+                    entity->NotifyTransformWatch();
                     if (Physics* physics = entity->GetComponent<Physics>()) physics->SetEntityActive(child_active);
                     if (!invalidate_views && needs_view_resolve(entity)) invalidate_views = true;
                 }
@@ -979,6 +982,13 @@ namespace spartan
         transform_history_epoch.fetch_add(1, memory_order_relaxed);
     }
 
+    void Entity::NotifyTransformWatch()
+    {
+        // Unwatched entities only pay a load. A former owner stops notifying after one change.
+        if (m_transform_watched.load(memory_order_relaxed) && m_transform_watched.exchange(false, memory_order_relaxed))
+            s_watched_transform_revision.fetch_add(1, memory_order_release);
+    }
+
     void Entity::UpdateTransformSelf()
     {
         const uint64_t parent_revision = m_parent ? m_parent->m_transform_revision : 0;
@@ -1004,6 +1014,7 @@ namespace spartan
         m_transform_parent = m_parent;
         m_parent_transform_revision = parent_revision;
         ++m_transform_revision;
+        NotifyTransformWatch();
         if (Render* render = GetComponent<Render>()) render->InvalidateSpatialBounds();
         WakePhysicsPreTick();
         m_last_transform_time_sec = Timer::GetTimeSec();

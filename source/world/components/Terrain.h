@@ -783,6 +783,7 @@ namespace spartan
         mutable std::shared_ptr<const TerrainSculptLayer> m_sculpt_snapshot;
         // pads under buildings, replayed after generate from the seed heightfield
         std::vector<TerrainPlatform> m_platforms;
+        uint64_t m_platform_owner_revision = 0;
         // World-space buckets store indices in pad priority order. Rebuild once after a batch of edits.
         mutable std::shared_mutex m_platform_mutex;
         mutable bool m_platform_index_dirty = false;

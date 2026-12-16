@@ -62,7 +62,15 @@ bool grass_excluded_by_road(float2 position, uint slot, uint seed, inout float w
     const uint id = cell.y * size.x + cell.x;
     const uint header = terrain_road_exclusions[3u + id / 2u][id & 1u];
     if (header == 0u) return false;
-    const uint4 range = uint4(terrain_road_exclusions[header], terrain_road_exclusions[header + 1u]);
+    uint4 range = uint4(terrain_road_exclusions[header], terrain_road_exclusions[header + 1u]);
+    // Dense cells store a tighter range per tile. The palette still starts at
+    // header + 2, with four 16-bit indices per triangle and no further mask.
+    if (range.w == 3u)
+    {
+        const uint2 tile = min(uint2((grid - cell) * 64u), 63u);
+        range = uint4(terrain_road_exclusions[range.x + tile.y * 64u + tile.x], 0u, 2u);
+        if (range.y == 0u) return false;
+    }
 
     // Match build_road_masks. Each set bit selects a contiguous block that
     // may overlap the tile. Test the original edges only for those blocks.

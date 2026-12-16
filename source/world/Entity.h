@@ -199,6 +199,11 @@ namespace spartan
         std::vector<Entity*> GetChildren() const;
         uint64_t GetChildDataRevision() const { return m_child_data_revision.load(std::memory_order_relaxed); }
 
+        // Watch a set of entities without retaining pointers. On a revision change,
+        // resolve and rearm the set. Inherited moves, activation and deletion count.
+        void WatchTransform() { m_transform_watched.store(true, std::memory_order_relaxed); }
+        static uint64_t GetWatchedTransformRevision() { return s_watched_transform_revision.load(std::memory_order_acquire); }
+
         const math::Matrix& GetMatrix() const              { return m_matrix; }
         const math::Matrix& GetLocalMatrix() const         { return m_matrix_local; }
         const math::Matrix& GetMatrixPrevious() const;
@@ -248,6 +253,7 @@ namespace spartan
         void SetTransformLocalDeferred(const math::Vector3& position, const math::Quaternion& rotation, const math::Vector3& scale);
         void UpdateTransform();
         void UpdateTransformSelf();
+        void NotifyTransformWatch();
         // Topology is cached independently of poses. A car moving does not invalidate its traversal.
         struct HierarchyTraversal;
         std::shared_ptr<const HierarchyTraversal> GetHierarchyTraversal() const;
@@ -263,6 +269,8 @@ namespace spartan
 
         std::atomic<bool> m_is_active = true;
         std::atomic<bool> m_effective_active = true;
+        std::atomic<bool> m_transform_watched = false;
+        inline static std::atomic<uint64_t> s_watched_transform_revision{1};
         bool m_transient              = false; // transient entities are not serialized
         std::array<std::unique_ptr<Component>, static_cast<uint32_t>(ComponentType::Max)> m_components;
         static_assert(static_cast<uint32_t>(ComponentType::Max) < 64);

@@ -59,12 +59,22 @@ namespace spartan
         char type[16]      = {};
     };
 
+    struct GpuMemoryBudget
+    {
+        uint32_t limit_mib = 0; // zero uses the driver's normal placement policy
+        uint32_t below_mib = 0; // optional physical VRAM threshold for applying the limit
+
+        uint32_t ForAdapter(uint64_t dedicated_mib) const
+        {
+            return below_mib && dedicated_mib >= below_mib ? 0 : limit_mib;
+        }
+    };
+
     class GpuMemory
     {
     public:
-        // Optional world limit for device-local placement. Zero uses the driver's normal policy.
-        static void SetLocalBudgetMiB(uint32_t budget);
-        static uint32_t GetLocalBudgetMiB();
+        static void SetLocalBudget(GpuMemoryBudget budget);
+        static GpuMemoryBudget GetLocalBudget();
 
         static void Register(
             void* resource,

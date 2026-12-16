@@ -24,7 +24,7 @@ namespace spartan
         unordered_map<void*, GpuMemoryBlock> blocks;
         uint64_t allocated_bytes = 0;
         uint64_t bytes_by_kind[static_cast<size_t>(GpuMemoryKind::Count)] = {};
-        atomic<uint32_t> local_budget_mib{0};
+        atomic<GpuMemoryBudget> local_budget{};
 
         void copy_name(char* dst, size_t dst_size, const char* src)
         {
@@ -47,14 +47,14 @@ namespace spartan
         }
     }
 
-    void GpuMemory::SetLocalBudgetMiB(uint32_t budget)
+    void GpuMemory::SetLocalBudget(GpuMemoryBudget budget)
     {
-        local_budget_mib.store(budget, memory_order_relaxed);
+        local_budget.store(budget, memory_order_relaxed);
     }
 
-    uint32_t GpuMemory::GetLocalBudgetMiB()
+    GpuMemoryBudget GpuMemory::GetLocalBudget()
     {
-        return local_budget_mib.load(memory_order_relaxed);
+        return local_budget.load(memory_order_relaxed);
     }
 
     const char* strip_format_prefix(const char* format)

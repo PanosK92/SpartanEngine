@@ -142,7 +142,7 @@ namespace spartan
             const string& start_world = world_path.empty() ? GameManifest::Get().start_world : world_path;
             WorldMetadata metadata;
             if (!start_world.empty()) World::ReadMetadata(start_world, metadata);
-            GpuMemory::SetLocalBudgetMiB(metadata.vram_budget_mib);
+            GpuMemory::SetLocalBudget(metadata.vram_budget);
 
             Renderer::Initialize();
             LogStartupStep("renderer");
