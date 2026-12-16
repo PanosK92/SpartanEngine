@@ -26,16 +26,6 @@ float2 rt_gi_velocity_uv(uint2 pixel)
     return (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current - velocity_ndc) * float2(0.5f, -0.5f);
 }
 
-// previous frame uv and ndc depth for world-static geometry (camera motion only, exact without jitter bias)
-float3 rt_gi_camera_previous(float3 pos)
-{
-    float4 clip = mul(float4(pos, 1.0f), get_view_projection_previous());
-    if (clip.w <= 1e-4f)
-        return float3(-1.0f, -1.0f, 0.0f);
-    float3 ndc = clip.xyz / clip.w;
-    return float3(ndc.xy * float2(0.5f, -0.5f) + 0.5f, ndc.z);
-}
-
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
@@ -140,7 +130,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 sigma        = sqrt(variance);
 
     // hybrid static-matrix + dynamic-velocity reprojection (exact for world-static geometry, tracks moving objects)
-    float3 prev_cam        = rt_gi_camera_previous(pos);
+    float3 prev_cam        = rt_gi_camera_previous(screen_uv, depth);
     float2 vel_matrix      = prev_cam.xy - screen_uv;
     float2 vel_buffer      = rt_gi_velocity_uv(thread_id.xy);
     float  vel_disagree_px = length((vel_buffer - vel_matrix) * float2(active_res));
@@ -311,7 +301,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         // A camera pan also moves trunks and branches across the screen. A
         // good camera reprojection is stronger evidence than pixel speed.
         float support = saturate(hist_wsum);
-        float is_static_px = (1.0f - motion_t * (1.0f - 0.8f * support)) * (1.0f - dyn_blend);
+
+        // Matrix disagreement selects the object's motion vector. Once that
+        // vector finds matching geometry it need not force a lighting reset.
+        float stability        = leaf ? 0.0f : rt_gi_surface_stability(vel_px, depth, object_prev_z) * support;
+        float dynamic_response = dyn_blend * (1.0f - 0.90f * stability);
+        float is_static_px = (1.0f - motion_t * (1.0f - 0.8f * support)) * (1.0f - dynamic_response);
         float react_lo     = lerp(0.14f, 0.55f, is_static_px);
         float react_hi     = lerp(0.40f, 1.05f, is_static_px);
         float shadow_react = smoothstep(react_lo, react_hi, rel_change) * saturate((stat_count - 3.0f) * 0.35f);
@@ -330,11 +325,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 loose_bound  = max(sigma * 2.5f, mean * 0.35f + paper_white * 0.045f);
         float3 dyn_bound    = lerp(loose_bound, tight_bound, shadow_react);
         float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
-        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, leaf ? shadow_react : max(dyn_blend, shadow_react * (1.0f - 0.80f * is_static_px)));
+        float3 clamped_prev = lerp(prev_rgb, dyn_clamped, leaf ? shadow_react : max(dynamic_response, shadow_react * (1.0f - 0.80f * is_static_px)));
 
         float static_max_age = lerp(k_max_history_frames, lerp(6.0f, 15.0f, support), motion_t);
         float static_alpha   = lerp(0.018f, lerp(0.28f, 0.085f, support), motion_t);
-        float responsive     = max(dyn_blend, shadow_react * lerp(1.0f, 0.15f, is_static_px));
+        float responsive     = max(dynamic_response, shadow_react * lerp(1.0f, 0.15f, is_static_px));
         if (leaf)
         {
             // Only reached for geometrically validated history. Keep wind and

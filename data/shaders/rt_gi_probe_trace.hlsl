@@ -236,18 +236,20 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // tex_velocity.xy is already unjittered (curr_unjit_ndc - prev_unjit_ndc in g_buffer.hlsl)
     float2 vel_ndc         = get_velocity_uv(probe_px);
     float  obj_vel_px      = length(vel_ndc * float2(0.5f, -0.5f) * active_res);
+    float  object_prev_z   = abs(tex_velocity[probe_px].w);
     float  probe_dyn_blend = 0.0f;
     float  expected_prev_z = linearize_depth(probe.depth);
+    bool   stable_motion   = !leaf && rt_gi_surface_stability(obj_vel_px, probe.depth, object_prev_z) > 0.5f;
 
     if (prev_valid && res_match)
     {
         float2 curr_screen_uv = render_uv_to_screen_uv(curr_px_center / full_res);
-        float4 prev_clip      = mul(float4(probe.position, 1.0f), get_view_projection_previous());
-        if (prev_clip.w > 1e-4f)
+        float3 prev_cam       = rt_gi_camera_previous(curr_screen_uv, probe.depth);
+        // A camera-mounted surface can move behind the old eye in world
+        // space while its object velocity still leads to the correct pixel.
+        if (prev_cam.z > 0.0f || stable_motion)
         {
-            float3 prev_ndc        = prev_clip.xyz / prev_clip.w;
-            float2 prev_cam_uv     = prev_ndc.xy * float2(0.5f, -0.5f) + 0.5f;
-            float2 vel_matrix      = prev_cam_uv - curr_screen_uv;
+            float2 vel_matrix      = prev_cam.xy - curr_screen_uv;
             float2 vel_buffer      = (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current - vel_ndc) * float2(0.5f, -0.5f);
             float  vel_disagree_px = length((vel_buffer - vel_matrix) * active_res);
             probe_dyn_blend        = smoothstep(0.6f, 1.8f, vel_disagree_px);
@@ -257,10 +259,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             {
                 float2 jitter_delta_px = (buffer_frame.taa_jitter_previous - buffer_frame.taa_jitter_current) * float2(0.5f, -0.5f) * active_res;
                 prev_px_unjit          = prev_uv * active_res - jitter_delta_px;
-                float object_prev_z    = abs(tex_velocity[probe_px].w);
                 expected_prev_z        = (probe_dyn_blend > 0.5f && object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U)
                     ? object_prev_z
-                    : linearize_depth(saturate(prev_ndc.z));
+                    : linearize_depth(saturate(prev_cam.z));
                 reproj_valid           = true;
             }
         }
@@ -268,11 +269,12 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     // Uniform probes keep their indices. Adaptive indices are allocated afresh each frame.
     uint locked_prev_idx = rt_gi_probe_invalid;
-    bool is_stationary   = reproj_valid && length(prev_px_unjit - curr_px_center) < 0.50f && obj_vel_px < 0.35f;
+    bool is_stationary   = reproj_valid && probe_dyn_blend < 0.05f && length(prev_px_unjit - curr_px_center) < 0.50f && obj_vel_px < 0.35f;
+    bool follows_camera  = reproj_valid && stable_motion && probe_dyn_blend > 0.5f;
 
     if (probe_index < uniform_count)
     {
-        if (is_stationary)
+        if (is_stationary || follows_camera)
         {
             RtGiProbe pp = rt_gi_probes_prev[probe_index];
             if (rt_gi_probe_is_valid(pp))
@@ -280,7 +282,12 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 float  ndot      = dot(probe.normal, pp.normal);
                 float3 diff      = probe.position - pp.position;
                 float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, pp.normal)));
-                if (ndot >= 0.88f && plane_err <= plane_tol && length(diff) <= dist_tol)
+                // Match a moving receiver in the previous view. Only a world-static
+                // match may pin the ray origin or skip tracing below.
+                bool matches = follows_camera
+                    ? ndot >= 0.92f && abs(linearize_depth(pp.depth) - object_prev_z) <= object_prev_z * 0.02f
+                    : ndot >= 0.88f && plane_err <= plane_tol && length(diff) <= dist_tol;
+                if (matches)
                 {
                     locked_prev_idx = probe_index;
                 }
@@ -444,10 +451,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float2 cell_uv01 = (float2(local_id.xy) + 0.5f) / float(rt_gi_oct_res);
         float3 cell_dir  = rt_gi_hemi_decode(cell_uv01, basis_t, basis_b, probe.normal);
 
-        float3 prev_rad_sum  = 0.0f;
-        float  prev_dist_sum = 0.0f;
-        float  prev_wsum     = 0.0f;
-        bool   used_lock     = false;
+        float3 prev_rad_sum    = 0.0f;
+        float  prev_dist_sum   = 0.0f;
+        float  prev_wsum       = 0.0f;
+        bool   stable_receiver = false;
 
         if (locked_prev_idx != rt_gi_probe_invalid)
         {
@@ -473,10 +480,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float prev_d = abs(prev_s.a);
             if (prev_d > 0.0f && !any(isnan(prev_s)) && !any(isinf(prev_s)))
             {
-                prev_rad_sum  = max(prev_s.rgb, 0.0f);
-                prev_dist_sum = prev_d;
-                prev_wsum     = 1.0f;
-                used_lock     = exact_lock;
+                prev_rad_sum    = max(prev_s.rgb, 0.0f);
+                prev_dist_sum   = prev_d;
+                prev_wsum       = 1.0f;
+                stable_receiver = exact_lock || (follows_camera && pp.screen_packed == probe.screen_packed);
             }
         }
         else
@@ -573,30 +580,28 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  min_d          = min(final_dist, prev_dist);
             float  max_d          = max(max(final_dist, prev_dist), 1e-3f);
             float  d_jump         = abs(final_dist - prev_dist) / max_d;
-            // A near occluder (< 4m, e.g. a moving car chassis) suddenly clearing to open sky or distant geometry
-            // is a genuine disocclusion, NOT a stray firefly spike; never compress true radiance against stale dark history.
-            // A different ray through the same crown can alternate between a
-            // twig and sky. That alone does not invalidate a matched receiver.
-            bool   occluder_cleared = !leaf && !used_lock && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
+            // Rays in one cell can alternate between a nearby panel and the
+            // sky through a window even when the receiver is unchanged.
+            bool   occluder_cleared = !leaf && !stable_receiver && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
             if (!occluder_cleared && !emitter_hit)
             {
                 // soft-compress single-frame stray sky and reflected spikes relative to converged history in exposure-aware units
                 // so indoor probes peeking through narrow gaps do not pop into glowing clouds
                 float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
                 float prev_luma   = luminance(prev_rad);
-                float spike_cap   = used_lock
+                float spike_cap   = stable_receiver
                     ? max(prev_luma * 2.2f + paper_white * 0.15f, paper_white * 0.25f)
                     : max(prev_luma * 3.0f + paper_white * 0.25f, paper_white * 0.40f);
                 final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
             }
             // A stationary tile traces on 1/3 + 2/3 * 1/8 of frames. Preserve
             // the previous time constant (0.97 raised to 12/5 updates).
-            float  history_weight = used_lock ? 0.9295f : (0.86f * saturate(prev_wsum * 2.0f));
+            float  history_weight = exact_lock ? 0.9295f : (0.86f * saturate(prev_wsum * 2.0f));
             // On unlocked probes, aggressively drop stale history when a near dynamic occluder arrives or departs
             // so moving vehicles never leave dark GI trails behind them on static asphalt.
             // A thin emitter entering a directional cell is not a new receiver.
             // Keep its history so a single sample cannot dominate during a pan.
-            if (!leaf && !used_lock && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
+            if (!leaf && !stable_receiver && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
             {
                 float drop_floor = (min_d < 4.0f && d_jump > 0.75f) ? 0.10f : 0.45f;
                 history_weight  *= lerp(1.0f, drop_floor, smoothstep(0.55f, 0.85f, d_jump));

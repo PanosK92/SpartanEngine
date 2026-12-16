@@ -30,6 +30,35 @@ float3 rt_gi_guide(uint2 packed)
     return rt_gi_leaf(packed) ? gbuffer_unpack_normal(packed) : gbuffer_filter_normal(packed);
 }
 
+// Reproject in the same camera-relative space as the G-buffer. Rounding a
+// nearby surface to world coordinates can cost a pixel far from the origin.
+float3 rt_gi_camera_previous(float2 screen_uv, float depth)
+{
+    // The inverse projection is unjittered. The previous relative matrix already includes its jitter.
+    float2 ndc      = uv_to_ndc(screen_uv) - buffer_frame.taa_jitter_current;
+    float4 view     = mul(float4(ndc, depth, 1.0f), get_projection_inverted());
+    float3 relative = mul(view.xyz / view.w, (float3x3)get_view_inverted());
+    precise float3 camera_delta = buffer_frame.camera_position - buffer_frame.camera_position_previous;
+    float4 clip = mul(float4(relative + camera_delta, 1.0f), buffer_frame.view_projection_previous_relative);
+    if (clip.w <= 1e-4f)
+        return float3(-1.0f, -1.0f, 0.0f);
+
+    float3 prev_ndc = clip.xyz / clip.w;
+    return float3(prev_ndc.xy * float2(0.5f, -0.5f) + 0.5f, prev_ndc.z);
+}
+
+// A surface moving with the camera has little screen motion or change in
+// view depth, even when its world position changes substantially.
+float rt_gi_surface_stability(float motion_px, float depth, float previous_z)
+{
+    if (previous_z <= 0.0f || previous_z >= FLT_MAX_16U)
+        return 0.0f;
+
+    float z            = linearize_depth(depth);
+    float depth_change = abs(z - previous_z) / max(z, 0.1f);
+    return (1.0f - smoothstep(1.0f, 3.0f, motion_px)) * (1.0f - smoothstep(0.005f, 0.02f, depth_change));
+}
+
 // 32 bytes (8 uints/floats), matches EnsureBufferCapacity stride in Renderer_Resources.cpp
 struct RtGiProbe
 {
