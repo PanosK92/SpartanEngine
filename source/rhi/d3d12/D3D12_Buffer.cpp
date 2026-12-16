@@ -102,13 +102,6 @@ namespace spartan
             heap_type = D3D12_HEAP_TYPE_GPU_UPLOAD;
         }
 
-        D3D12_HEAP_PROPERTIES heap_props = {};
-        heap_props.Type                  = heap_type;
-        heap_props.CPUPageProperty       = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
-        heap_props.MemoryPoolPreference  = D3D12_MEMORY_POOL_UNKNOWN;
-        heap_props.CreationNodeMask      = 1;
-        heap_props.VisibleNodeMask       = 1;
-
         D3D12_RESOURCE_DESC1 resource_desc = {};
         resource_desc.Dimension            = D3D12_RESOURCE_DIMENSION_BUFFER;
         resource_desc.Alignment            = 0;
@@ -127,40 +120,8 @@ namespace spartan
             resource_desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         }
 
-        // create as a native enhanced-barrier layoutless buffer via ID3D12Device10::CreateCommittedResource3
         ID3D12Resource* buffer = nullptr;
-        HRESULT hr = RHI_Context::device->CreateCommittedResource3(
-            &heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &resource_desc,
-            D3D12_BARRIER_LAYOUT_UNDEFINED,
-            nullptr,
-            nullptr,
-            0,
-            nullptr,
-            IID_PPV_ARGS(&buffer)
-        );
-
-        // the gpu upload heap draws from the resizable bar window, which is far smaller than vram,
-        // so retry on the regular upload heap rather than losing the buffer once that window is full
-        if (FAILED(hr) && use_gpu_upload)
-        {
-            heap_type       = D3D12_HEAP_TYPE_UPLOAD;
-            heap_props.Type = heap_type;
-
-            hr = RHI_Context::device->CreateCommittedResource3(
-                &heap_props,
-                D3D12_HEAP_FLAG_NONE,
-                &resource_desc,
-                D3D12_BARRIER_LAYOUT_UNDEFINED,
-                nullptr,
-                nullptr,
-                0,
-                nullptr,
-                IID_PPV_ARGS(&buffer)
-            );
-        }
-
+        HRESULT hr = d3d12_gpu_memory::create_resource(heap_type, resource_desc, &buffer, m_placement == RHI_Buffer_Placement::BulkGeometry);
         if (FAILED(hr))
         {
             d3d12_utility::error::fatal(hr, "Allocate buffer (CreateCommittedResource3)", m_object_name.c_str(), size);

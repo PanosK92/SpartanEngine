@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Camera.h"
 #include "TerrainHabitat.h"
 #include "../core/ThreadPool.h"
+#include <cstring>
 #include <future>
 #include "../core/Stopwatch.h"
 #include "../rendering/Renderer.h"
@@ -862,12 +863,13 @@ namespace spartan
                     parts.push_back(entity);
                 }
 
-                const vector<Instance>& seed_instances = batch_packed[k];
+                shared_ptr<const vector<Instance>> seed;
                 const vector<Instance>& live_instances = prefilter_terrain ? batch_filtered[k] : batch_packed[k];
 
                 // One representative canopy per plant, never one per submesh.
                 Entity* acoustic_part = nullptr;
                 Entity* trunk_part = nullptr;
+                Render* previous_part = nullptr;
                 float acoustic_area = 0.0f;
                 bool representative_is_foliage = false;
                 for (Entity* part : parts)
@@ -938,11 +940,23 @@ namespace spartan
                     }
                     const bool foliage = resolved_entry.foliage;
 
+                    render->SetInstances(live_instances, !defer_bounds, previous_part);
+                    previous_part = render;
                     if (prefilter_terrain)
                     {
-                        prefilter_terrain->RecordPropInstanceSeed(part->GetObjectId(), seed_instances);
+                        // Every part used the same unfiltered tile. Keep its original transforms
+                        // even if a road or pad removed every live instance.
+                        if (!seed)
+                        {
+                            auto& packed = batch_packed[k];
+                            if (!packed.empty() && packed.size() == live_instances.size() &&
+                                memcmp(packed.data(), live_instances.data(), packed.size() * sizeof(Instance)) == 0)
+                                seed = render->GetSceneData().instances.Snapshot();
+                            else
+                                seed = make_shared<const vector<Instance>>(move(packed));
+                        }
+                        prefilter_terrain->RecordPropInstanceSeed(part->GetObjectId(), seed);
                     }
-                    render->SetInstances(live_instances, !defer_bounds);
                     if (defer_bounds) bounds_pending->push_back(render);
                     if (layer.flags & (TerrainScatterFlags_Canopy | TerrainScatterFlags_Scrub))
                     {
@@ -1622,7 +1636,7 @@ namespace spartan
                     }
                     if (needs_triangles) missing.push_back(tile);
                 }
-                terrain->EnsurePlacementData(missing);
+                const auto temporary_tiles = terrain->EnsurePlacementData(missing);
 
                 // Every (layer, tile) pair has independent deterministic output.
                 // Dispatch them together instead of repeatedly using only four
@@ -1644,6 +1658,8 @@ namespace spartan
                     }
                 };
                 ThreadPool::ParallelLoop(place, static_cast<uint32_t>(jobs.size()) * batch_size);
+                // Every layer has sampled these tiles. Only the resulting transforms are needed now.
+                terrain->ReleasePlacementData(temporary_tiles);
 
                 for (scatter_job& job : jobs)
                 {
@@ -1660,15 +1676,19 @@ namespace spartan
                 // the tiles done so far are a fair sample of the map, guessing the total from them keeps the
                 // instance buffer from growing once per batch, and the guess can never sit under what is
                 // already placed because there are always at least as many tiles left as sampled
-                uint32_t slots_projected = 1;
+                uint64_t slots_projected = 1;
+                uint64_t extra_parts = 0;
                 for (const scatter_job& job : jobs)
                 {
                     const uint64_t projected = (static_cast<uint64_t>(job.placed) * tile_count) / order_end;
-                    slots_projected         += static_cast<uint32_t>(projected) * job.slots_per_instance;
+                    slots_projected += projected;
+                    extra_parts += projected * (job.slots_per_instance - 1);
                 }
+                // Sibling parts share one range beyond the prefix indexed by the wind cache.
+                slots_projected += min<uint64_t>(extra_parts, TREE_WIND_CACHE_CAPACITY);
                 // Loading builds the global buffer once after all instances are
                 // known. Extrapolating a dense early tile wastes hundreds of MB.
-                if (!World::IsPreparing()) GeometryBuffer::Reserve(0, 0, 0, 0, 0, slots_projected);
+                if (!World::IsPreparing()) GeometryBuffer::Reserve(0, 0, 0, 0, 0, static_cast<uint32_t>(slots_projected));
 
                 // Join bounds work once for the entire tile batch. Per-variant
                 // joins repeatedly leave most workers idle on small plant sets.

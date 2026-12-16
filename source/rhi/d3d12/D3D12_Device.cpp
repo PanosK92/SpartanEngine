@@ -620,6 +620,7 @@ namespace spartan
         uint32_t                    loaded_sdk_version         = 0;
         bool                        enhanced_barriers          = false;
         bool                        gpu_upload_heap            = false;
+        bool                        discrete_memory            = false;
         bool                        relaxed_format_casting     = false;
         D3D12_MESH_SHADER_TIER      mesh_shader_tier           = D3D12_MESH_SHADER_TIER_NOT_SUPPORTED;
         D3D12_RESOURCE_BINDING_TIER resource_binding_tier      = D3D12_RESOURCE_BINDING_TIER_1;
@@ -629,6 +630,7 @@ namespace spartan
         void detect()
         {
             ID3D12Device* device = RHI_Context::device;
+            discrete_memory = device->GetCustomHeapProperties(0, D3D12_HEAP_TYPE_DEFAULT).MemoryPoolPreference == D3D12_MEMORY_POOL_L1;
 
             // the loaded redist version, this is the ground truth for whether the agility exports took effect
             Microsoft::WRL::ComPtr<ID3D12DeviceConfiguration> device_configuration;
@@ -1947,6 +1949,72 @@ namespace spartan
             }
             dedicated_video_memory = 0;
         }
+    }
+
+    HRESULT d3d12_gpu_memory::create_resource(
+        D3D12_HEAP_TYPE type, const D3D12_RESOURCE_DESC1& desc, ID3D12Resource** resource,
+        bool bulk_geometry, const D3D12_CLEAR_VALUE* clear, UINT format_count, const DXGI_FORMAT* formats)
+    {
+        D3D12_HEAP_PROPERTIES heap = {};
+        heap.Type = type;
+        heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+        const bool buffer = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+        const auto create = [&]()
+        {
+            return RHI_Context::device->CreateCommittedResource3(
+                &heap, D3D12_HEAP_FLAG_NONE, &desc, buffer ? D3D12_BARRIER_LAYOUT_UNDEFINED : D3D12_BARRIER_LAYOUT_COMMON,
+                clear, nullptr, format_count, formats, IID_PPV_ARGS(resource));
+        };
+
+        // Serialize the usage check with the commitment. Parallel load jobs must not all
+        // spend the same headroom. DXGI includes old resources still awaiting a GPU fence.
+        constexpr uint64_t mib = 1024ull * 1024;
+        const uint64_t budget = GpuMemory::GetLocalBudgetMiB() * mib;
+        static mutex placement_mutex;
+        unique_lock lock(placement_mutex, defer_lock);
+        if (budget && caps::discrete_memory && (type == D3D12_HEAP_TYPE_DEFAULT || type == D3D12_HEAP_TYPE_GPU_UPLOAD))
+        {
+            lock.lock();
+            const uint64_t size = RHI_Context::device->GetResourceAllocationInfo2(0, 1, &desc, nullptr).SizeInBytes;
+            DXGI_QUERY_VIDEO_MEMORY_INFO memory = {};
+            const bool known = dxgi_memory::query(memory);
+            // DXR acceleration structures require default heaps. Reserve their outstanding
+            // share up front, including simultaneous compacted and source pages. Once
+            // committed they already count towards CurrentUsage. Keep separate room for
+            // swapchain images, upscalers and driver allocations outside the RHI.
+            const uint64_t limit = min(budget, memory.Budget);
+            const uint64_t as_budget = RHI_Device::Caps().ray_tracing ? min(1024 * mib, limit / 4) : 0;
+            const uint64_t as_used = GpuMemory::GetAllocatedBytes(GpuMemoryKind::AccelerationStructure);
+            const uint64_t reserve = min(384 * mib, limit / 4) + as_budget - min(as_used, as_budget);
+            const bool fits = known && memory.CurrentUsage < limit - reserve && size <= limit - reserve - memory.CurrentUsage;
+
+            // Large world arenas can double during growth. Keep these in GPU-addressable
+            // system memory from their first upload, leaving local bandwidth for culling,
+            // acceleration structures and render targets. No vertex or texture data changes.
+            const bool acceleration_structure = (desc.Flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE) != 0;
+            if (!acceleration_structure && (!fits || (bulk_geometry && size >= 32 * mib)))
+            {
+                if (type == D3D12_HEAP_TYPE_GPU_UPLOAD)
+                {
+                    heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+                }
+                else
+                {
+                    heap.Type = D3D12_HEAP_TYPE_CUSTOM;
+                    heap.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
+                    heap.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
+                }
+            }
+        }
+
+        // The CPU-visible BAR can fill independently of the local memory budget.
+        HRESULT hr = create();
+        if (FAILED(hr) && heap.Type == D3D12_HEAP_TYPE_GPU_UPLOAD)
+        {
+            heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+            hr = create();
+        }
+        return hr;
     }
 
     uint64_t RHI_Device::MemoryGetAllocatedMb()

@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../resource/import/ImageImporter.h"
 #include "../display/Display.h"
 #include "../memory/Allocator.h"
+#include "../memory/GpuMemory.h"
 #include "../testing/SmokeTest.h"
 #include "../rhi/RHI_Device.h"
 #include "../xr/Xr.h"
@@ -77,7 +78,7 @@ namespace spartan
         last_ms = now_ms;
     }
 
-    void Engine::Initialize(const vector<string>& args)
+    void Engine::Initialize(const vector<string>& args, const string& world_path)
     {
         arguments = args;
         if (!IsProjectMode())
@@ -135,6 +136,13 @@ namespace spartan
             {
                 IconAtlas::DecodeSources();
             });
+
+            // Apply the start world's placement budget before even the first render targets.
+            // A subsequent world load replaces it when the new root tag has been parsed.
+            const string& start_world = world_path.empty() ? GameManifest::Get().start_world : world_path;
+            WorldMetadata metadata;
+            if (!start_world.empty()) World::ReadMetadata(start_world, metadata);
+            GpuMemory::SetLocalBudgetMiB(metadata.vram_budget_mib);
 
             Renderer::Initialize();
             LogStartupStep("renderer");

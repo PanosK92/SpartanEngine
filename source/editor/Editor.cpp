@@ -146,7 +146,17 @@ namespace
 
 Editor::Editor(const vector<string>& args)
 {
-    spartan::Engine::Initialize(args);
+    // Resolve the same startup world for early resource placement and scene loading.
+    string world_path;
+    for (size_t i = 0; i + 1 < args.size(); ++i)
+    {
+        if (args[i] == "--world")
+        {
+            world_path = args[i + 1];
+            break;
+        }
+    }
+    spartan::Engine::Initialize(args, world_path);
     spartan::world_systems::Initialize();
     spartan::RegisterCarMcpCommands();
     spartan::mcp_diagnostics::Register();
@@ -173,15 +183,8 @@ Editor::Editor(const vector<string>& args)
     else
         SP_LOG_INFO("Startup smoke test: editor initialized, entering idle loop");
 
-    // --world opens a world at startup, the browser build passes the one it packaged
-    for (size_t i = 0; i + 1 < args.size(); i++)
-    {
-        if (args[i] == "--world")
-        {
-            spartan::World::LoadFromFile(args[i + 1]);
-            break;
-        }
-    }
+    if (!world_path.empty())
+        spartan::World::LoadFromFile(world_path);
 }
 
 Editor::~Editor()

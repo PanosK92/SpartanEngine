@@ -244,7 +244,7 @@ namespace spartan
         const std::vector<uint8_t>& GetPropMaskPixels() const { return m_prop_mask_pixels; }
         void RebuildPropMask();
         void ClearPropSeeds();
-        void RecordPropInstanceSeed(uint64_t entity_id, const std::vector<Instance>& seed);
+        void RecordPropInstanceSeed(uint64_t entity_id, const std::shared_ptr<const std::vector<Instance>>& seed);
         void SeatSurfaceProp(Instance& instance, const math::Vector3& tile_offset, const TerrainScatterLayer& layer) const;
         // after biome scatter, keep instance seeds then hide props on occupied pads
         void OnBiomePropsPopulated(bool seeds_and_exclusions_applied = false);
@@ -255,8 +255,9 @@ namespace spartan
         // recompute the placement triangles of these tiles from the live mesh, sculpted ground
         // would otherwise hand the scatter rules the heights from before the edit
         void RefreshPlacementData(const std::vector<uint32_t>& tile_indices);
-        // builds only the tiles that have no placement triangles yet, call before parallel scatter
-        void EnsurePlacementData(const std::vector<uint32_t>& tile_indices);
+        // Return the tiles built just for this scatter batch, leaving editor-owned tiles intact.
+        std::vector<uint32_t> EnsurePlacementData(const std::vector<uint32_t>& tile_indices);
+        void ReleasePlacementData(const std::vector<uint32_t>& tile_indices);
         void MarkSplinePropCarvesDirty(uint64_t spline_id = 0);
         // roads grade the ground they sit on, queue the affected corridor for a re-carve
         void MarkSplineHeightCarvesDirty(uint64_t spline_id = 0);
@@ -694,7 +695,7 @@ namespace spartan
         bool m_road_carve_dirty     = false;
         bool m_road_carve_dirty_all = false;
         // full scatter instances, live pads hide from this and restore when the pad leaves
-        std::unordered_map<uint64_t, std::vector<Instance>> m_prop_instance_seed;
+        std::unordered_map<uint64_t, std::shared_ptr<const std::vector<Instance>>> m_prop_instance_seed;
         std::unordered_map<uint64_t, bool> m_prop_entity_seed;
         std::vector<uint8_t> m_layer_dominant;   // one surface layer index per analysis cell
         std::vector<uint8_t> m_height_gpu_bytes;

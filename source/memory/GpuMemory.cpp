@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "GpuMemory.h"
 #include "../rhi/RHI_Buffer.h"
+#include <atomic>
 //========================
 
 //= NAMESPACES =====
@@ -22,6 +23,8 @@ namespace spartan
         mutex mutex_blocks;
         unordered_map<void*, GpuMemoryBlock> blocks;
         uint64_t allocated_bytes = 0;
+        uint64_t bytes_by_kind[static_cast<size_t>(GpuMemoryKind::Count)] = {};
+        atomic<uint32_t> local_budget_mib{0};
 
         void copy_name(char* dst, size_t dst_size, const char* src)
         {
@@ -42,6 +45,16 @@ namespace spartan
             memcpy(dst, src, len);
             dst[len] = '\0';
         }
+    }
+
+    void GpuMemory::SetLocalBudgetMiB(uint32_t budget)
+    {
+        local_budget_mib.store(budget, memory_order_relaxed);
+    }
+
+    uint32_t GpuMemory::GetLocalBudgetMiB()
+    {
+        return local_budget_mib.load(memory_order_relaxed);
     }
 
     const char* strip_format_prefix(const char* format)
@@ -96,6 +109,7 @@ namespace spartan
         if (it != blocks.end())
         {
             allocated_bytes -= it->second.size;
+            bytes_by_kind[static_cast<size_t>(it->second.kind)] -= it->second.size;
             it->second = block;
         }
         else
@@ -103,6 +117,7 @@ namespace spartan
             blocks.emplace(resource, block);
         }
         allocated_bytes += size;
+        bytes_by_kind[static_cast<size_t>(kind)] += size;
     }
 
     void GpuMemory::Unregister(void* resource)
@@ -120,6 +135,7 @@ namespace spartan
         }
 
         allocated_bytes -= it->second.size;
+        bytes_by_kind[static_cast<size_t>(it->second.kind)] -= it->second.size;
         blocks.erase(it);
     }
 
@@ -128,6 +144,7 @@ namespace spartan
         lock_guard<mutex> lock(mutex_blocks);
         blocks.clear();
         allocated_bytes = 0;
+        fill(begin(bytes_by_kind), end(bytes_by_kind), 0);
     }
 
     void GpuMemory::GetBlocks(vector<GpuMemoryBlock>& out)
@@ -145,6 +162,12 @@ namespace spartan
     {
         lock_guard<mutex> lock(mutex_blocks);
         return allocated_bytes;
+    }
+
+    uint64_t GpuMemory::GetAllocatedBytes(GpuMemoryKind kind)
+    {
+        lock_guard<mutex> lock(mutex_blocks);
+        return bytes_by_kind[static_cast<size_t>(kind)];
     }
 
     uint32_t GpuMemory::GetAllocationCount()

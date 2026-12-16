@@ -2083,6 +2083,18 @@ namespace spartan
             static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
     }
 
+    void Mesh::AddAnimationClip(AnimationClip clip)
+    {
+        // Instances share the imported tracks. Build the lookup before any
+        // parallel sampling, and detach on a later edit to preserve existing rigs.
+        animation_evaluate::EnsureSampleIndex(clip);
+        if (!m_animation_clips)
+            m_animation_clips = make_shared<vector<AnimationClip>>();
+        else if (m_animation_clips.use_count() > 1)
+            m_animation_clips = make_shared<vector<AnimationClip>>(*m_animation_clips);
+        m_animation_clips->push_back(move(clip));
+    }
+
     shared_ptr<Mesh> Mesh::CreateCrowdGeometry()
     {
         if (!m_skeletal_mesh_binding || none_of(m_sub_meshes.begin(), m_sub_meshes.end(), [](const SubMesh& sub)
@@ -2132,9 +2144,10 @@ namespace spartan
         crowd->CreateGpuBuffers();
         // One immutable pose stream serves every instance of the looping walk.
         // IK, transitions and ragdolls continue to write the instance's private vertices.
-        for (uint32_t i = 0; i < crowd->m_animation_clips.size(); ++i)
+        const auto& clips = crowd->GetAnimationClips();
+        for (uint32_t i = 0; i < clips.size(); ++i)
         {
-            const auto& clip = crowd->m_animation_clips[i];
+            const auto& clip = clips[i];
             if (clip.name != "walk" || !(clip.duration_seconds > 0.0f)) continue;
             const float samples = ceilf(clip.duration_seconds * 120.0f);
             if (samples * crowd->m_vertices.size() * sizeof(crowd->m_vertices[0]) > 32.0f * 1024 * 1024) break;

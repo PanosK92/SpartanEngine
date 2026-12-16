@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <vector>
 #include <atomic>
 #include <limits>
+#include <memory>
 #include "../../math/Matrix.h"
 #include "../../math/BoundingBox.h"
 #include "../geometry/Mesh.h"
@@ -56,6 +57,25 @@ namespace spartan
 
     class Render;
 
+    // Parts of a plant can share their transforms. Copies also keep the data alive for
+    // terrain snapshots. Only Render may write, after detaching from other readers.
+    class RenderInstances
+    {
+        friend class Render;
+        std::shared_ptr<std::vector<Instance>> m_values;
+    public:
+        bool empty() const { return !m_values || m_values->empty(); }
+        size_t size() const { return m_values ? m_values->size() : 0; }
+        const Instance* data() const { return m_values ? m_values->data() : nullptr; }
+        const Instance& operator[](size_t index) const { return (*m_values)[index]; }
+        std::shared_ptr<const std::vector<Instance>> Snapshot() const { return m_values; }
+        const std::vector<Instance>& Get() const
+        {
+            static const std::vector<Instance> none;
+            return m_values ? *m_values : none;
+        }
+    };
+
     // Authoritative hot state, allocated together independently of cold component data.
     // Getters, setters, cloning and loading all address these same fields.
     struct alignas(64) RenderSceneData : PooledObject<RenderSceneData>
@@ -76,11 +96,10 @@ namespace spartan
         Render* render = nullptr;
         Mesh* mesh = nullptr;
         Material* material = nullptr;
-        std::vector<Instance> instances;
+        RenderInstances instances;
         uint64_t visibility_tick = UINT64_MAX;
     };
-    // msvc's debug iterators grow std::vector past three pointers, the budget only holds for release containers
-    static_assert(sizeof(RenderSceneData) == 128 || sizeof(std::vector<Instance>) > 3 * sizeof(void*), "Keep render scene data within two cache lines");
+    static_assert(sizeof(RenderSceneData) == 128, "Keep render scene data within two cache lines");
 
     // makes an entity drawable, it owns the mesh, the material and the per-frame visibility state
     class Render : public Component
@@ -283,7 +302,8 @@ namespace spartan
         };
         const std::vector<InstanceBoundsGroup>& GetInstanceBoundsGroups() const { return m_instance_bounds_groups; }
         uint32_t GetGroupedInstanceIndex(uint32_t index) const { return m_instance_bounds_order[index]; }
-        void SetInstances(const std::vector<Instance>& instances, bool refresh_bounds = true);
+        // Parts of a scatter prototype may share an identical GPU range. CPU data and bounds stay independent.
+        void SetInstances(const std::vector<Instance>& instances, bool refresh_bounds = true, const Render* share_if_equal = nullptr);
         // Main-thread batch: prepare independent bounds on
         // workers, then update visibility on the caller. Entries must be unique.
         static void RefreshBounds(const std::vector<Render*>& renders);
@@ -368,9 +388,13 @@ namespace spartan
         std::vector<InstanceBoundsGroup> m_instance_bounds_groups;
         std::vector<uint32_t> m_instance_bounds_order;
         uint32_t m_global_instance_offset = 0; // 0 means non-instanced reads identity from slot 0 of the global instance pool
-        // pool range this renderer appended once, later SetInstances calls that fit rewrite it instead of appending again
-        uint32_t m_global_instance_slot          = 0;
-        uint32_t m_global_instance_slot_capacity = 0;
+        struct InstanceRange
+        {
+            uint32_t offset;
+            uint32_t capacity;
+        };
+        std::shared_ptr<InstanceRange> m_instance_range;
+        void AppendInstanceRange();
         // bumped by every instance edit, caches built from the instance list compare it
         uint64_t m_instance_revision = 0;
         float m_instance_scale_bound = 0.0f;

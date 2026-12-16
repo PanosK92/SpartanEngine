@@ -197,7 +197,7 @@ namespace spartan
             {
                 committed += bytes;
             }
-            SP_LOG_INFO("Gpu memory (%s): device local %.0f MB, tracked %.0f MB in %zu allocations, %zu heaps committing %.0f MB", label, RHI_Device::MemoryGetAllocatedMb(), GpuMemory::GetAllocatedBytes() / mb, blocks.size(), heap_bytes.size(), committed / mb);
+            SP_LOG_INFO("Gpu memory (%s): device local %.0f MB, tracked %.0f MB in %zu allocations, %zu heaps committing %.0f MB", label, static_cast<double>(RHI_Device::MemoryGetAllocatedMb()), GpuMemory::GetAllocatedBytes() / mb, blocks.size(), heap_bytes.size(), committed / mb);
             {
                 struct heap_use
                 {
@@ -519,6 +519,8 @@ namespace spartan
         string file_path;
         string world_name; // cached to avoid per-frame allocation
         string world_description;
+        GeometryBuffer::Capacity geometry_reserve = {};
+        constexpr array<const char*, 6> geometry_streams = {"vertices", "indices", "meshlets", "meshlet_vertices", "micro_indices", "instances"};
         WorldCallbacks callbacks;
         mutex resource_cleanup_mutex;
         vector<string> last_resource_cleanup;
@@ -1107,6 +1109,7 @@ namespace spartan
         file_path.clear();
         world_name.clear();
         world_description.clear();
+        geometry_reserve = {};
         Environment::SetSettings(EnvironmentSettings{});
         Weather::Reset();
 
@@ -1168,7 +1171,7 @@ namespace spartan
         // the geometry buffer only appends, the restored scene would stack on the one it replaces
         // until the gpu runs out of memory, cached meshes and surviving templates move to a fresh one
         Renderer::ResetWorldGeometry();
-        GeometryBuffer::ReserveForWorldLoad(GetResourceDirectory());
+        GeometryBuffer::ReserveForWorldLoad(GetResourceDirectory(), geometry_reserve);
         for (const auto& resource : ResourceCache::GetByType(ResourceType::Mesh))
         {
             static_pointer_cast<Mesh>(resource)->ReuploadGpuBuffers();
@@ -1331,6 +1334,10 @@ namespace spartan
             io.geometry_upload_bytes = 0;
             SP_LOG_INFO("World preparation complete: %.2f ms", io.preparation.ElapsedMs());
             log_geometry_release(release_uploaded_cpu_geometry(0, entities.size()));
+            // Leave room for GPU-addressable geometry by returning the load jobs'
+            // unused pages before play starts allocating vehicles and pedestrians.
+            if (GpuMemory::GetLocalBudgetMiB())
+                Allocator::Collect();
             log_gpu_geometry("world ready");
             memory_steady_log_pending = true;
             for (const string& line : generated_cache::GetStatistics()) SP_LOG_INFO("Bake cache %s", line.c_str());
@@ -2804,6 +2811,14 @@ namespace spartan
         world_resources::WriteOwnedFiles(world_node, owned_files);
         world_node.append_attribute("name")        = FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path).c_str();
         world_node.append_attribute("description") = world_description.c_str();
+        if (const uint32_t budget = GpuMemory::GetLocalBudgetMiB())
+            world_node.append_attribute("vram_budget_mib") = budget;
+        if (geometry_reserve != GeometryBuffer::Capacity{})
+        {
+            auto reserve = world_node.append_child("GeometryReserve");
+            for (size_t i = 0; i < geometry_streams.size(); ++i)
+                reserve.append_attribute(geometry_streams[i]) = geometry_reserve[i];
+        }
         if (callbacks.save) callbacks.save(world_node);
         auto environment_node = world_node.append_child("Environment");
         Environment::Save(environment_node);
@@ -2957,6 +2972,7 @@ namespace spartan
                 // without the geometry reset the global buffer keeps the old world's meshlets
                 // after their meshes are freed, and the next gpu cull over it loses the device
                 Shutdown();
+                GpuMemory::SetLocalBudgetMiB(0);
                 Renderer::ResetWorldGeometry();
                 return;
             }
@@ -3004,6 +3020,8 @@ namespace spartan
             // clears the loading state and releases the guard, must run on every exit path
             auto finish = []()
             {
+                GpuMemory::SetLocalBudgetMiB(0);
+                geometry_reserve = {};
                 world_progress.Finish();
                 io.state.store(
                     WorldIoState::Idle,
@@ -3040,9 +3058,14 @@ namespace spartan
                     return;
                 }
 
+                // Resource jobs start before the world console variables are applied.
+                GpuMemory::SetLocalBudgetMiB(world_node.attribute("vram_budget_mib").as_uint());
+                const auto reserve = world_node.child("GeometryReserve");
+                for (size_t i = 0; i < geometry_streams.size(); ++i)
+                    geometry_reserve[i] = reserve.attribute(geometry_streams[i]).as_uint();
                 generated_cache::OpenPack(GetResourceDirectory());
                 generated_cache::LoadChecksumIndex(GetResourceDirectory());
-                GeometryBuffer::ReserveForWorldLoad(GetResourceDirectory());
+                GeometryBuffer::ReserveForWorldLoad(GetResourceDirectory(), geometry_reserve);
 
                 // deserialize the resources before loading the world (XML), as it references them
                 {
@@ -4346,6 +4369,7 @@ namespace spartan
                         metadata.file_path   = world_file_path;
                         metadata.name        = world_node.attribute("name").as_string();
                         metadata.description = world_node.attribute("description").as_string();
+                        metadata.vram_budget_mib = world_node.attribute("vram_budget_mib").as_uint();
                         return true;
                     }
                 }
@@ -4373,6 +4397,7 @@ namespace spartan
         metadata.file_path   = world_file_path;
         metadata.name        = world_node.attribute("name").as_string();
         metadata.description = world_node.attribute("description").as_string();
+        metadata.vram_budget_mib = world_node.attribute("vram_budget_mib").as_uint();
 
         return true;
     }

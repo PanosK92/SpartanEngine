@@ -789,7 +789,9 @@ namespace spartan
 
             nrd::IntegrationCreationDesc integration_desc = {};
             strncpy_s(integration_desc.name, pool_name, _TRUNCATE);
-            integration_desc.queuedFrameNum                       = 3;
+            // NRD recycles descriptor pools and constants on NewFrame. Its ring must
+            // last until RotateFrameBuffers has waited on the corresponding GPU fence.
+            integration_desc.queuedFrameNum                       = renderer_draw_data_buffer_count;
             integration_desc.enableWholeLifetimeDescriptorCaching = false;
             integration_desc.autoWaitForIdle                      = true;
             integration_desc.resourceWidth                        = static_cast<uint16_t>(resource_width);

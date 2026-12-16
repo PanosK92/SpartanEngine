@@ -78,13 +78,8 @@ namespace spartan
             std::shared_ptr<RHI_Buffer> indirect_draw_args;
             std::shared_ptr<RHI_Buffer> cpu_indirect_draw_args;
             std::shared_ptr<RHI_Buffer> indirect_draw_data;
-            std::shared_ptr<RHI_Buffer> meshlet_instances;
-            std::shared_ptr<RHI_Buffer> visible_triangles;
             std::shared_ptr<RHI_Buffer> triangle_dispatch_args;
             std::shared_ptr<RHI_Buffer> cull_tasks;
-            std::shared_ptr<RHI_Buffer> surviving_instances;
-            std::shared_ptr<RHI_Buffer> impostor_instances;
-            std::shared_ptr<RHI_Buffer> tree_wind_cache;
             std::shared_ptr<RHI_Buffer> instance_dispatch_args;
             std::shared_ptr<RHI_Buffer> geometry_readback;
             uint32_t geometry_candidates = 0;

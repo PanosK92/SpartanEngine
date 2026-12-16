@@ -266,9 +266,13 @@ namespace spartan
         uint32_t GetRenderPreviousDelta(uint32_t vertex_offset) const;
 
         // animation clips
-        void AddAnimationClip(AnimationClip clip)                          { m_animation_clips.push_back(std::move(clip)); }
-        const std::vector<AnimationClip>& GetAnimationClips() const        { return m_animation_clips; }
-        uint32_t GetAnimationClipCount() const                             { return static_cast<uint32_t>(m_animation_clips.size()); }
+        void AddAnimationClip(AnimationClip clip);
+        const std::vector<AnimationClip>& GetAnimationClips() const
+        {
+            static const std::vector<AnimationClip> empty;
+            return m_animation_clips ? *m_animation_clips : empty;
+        }
+        uint32_t GetAnimationClipCount() const { return static_cast<uint32_t>(GetAnimationClips().size()); }
 
         // acceleration structure - one blas per sub-mesh to avoid shared geometry issues
         RHI_AccelerationStructure* GetBlas(uint32_t sub_mesh_index) const
@@ -373,6 +377,6 @@ namespace spartan
         bool m_dynamic        = false;
         std::shared_ptr<Skeleton> m_skeleton;
         std::unique_ptr<SkeletalMeshBinding> m_skeletal_mesh_binding;
-        std::vector<AnimationClip> m_animation_clips;
+        std::shared_ptr<std::vector<AnimationClip>> m_animation_clips;
     };
 }

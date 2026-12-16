@@ -73,6 +73,7 @@ namespace spartan
         }
 
         static mutex compress_mutex;
+        static chrono::steady_clock::time_point last_compression;
 
         // transient buffers pooled across compress calls, per texture vmaCreateBuffer churn thrashes device memory
         namespace pool
@@ -293,6 +294,7 @@ namespace spartan
             pso.Prepare();
             RHI_Pipeline* pipeline = nullptr;
             RHI_Device::GetOrCreatePipeline(pso, pipeline);
+            last_compression = chrono::steady_clock::now();
 
             char marker[128];
             snprintf(marker, sizeof(marker), "texture_compress_gpu: %s", texture->GetObjectName().c_str());
@@ -478,14 +480,15 @@ namespace spartan
 
             for (uint32_t mip = 0; mip < mip_count; mip++)
             {
-                uint32_t mip_size_bytes = mip_block_counts[mip] * block_bytes;
-                uint8_t* src            = reinterpret_cast<uint8_t*>(mapped) + mip_output_offsets[mip] * output_element_size;
+                const uint32_t mip_size_bytes = mip_block_counts[mip] * block_bytes;
+                const auto* src = static_cast<const std::byte*>(mapped) + mip_output_offsets[mip] * output_element_size;
 
                 RHI_Texture_Mip* mip_data = texture->GetMip(0, mip);
                 if (mip_data)
                 {
-                    mip_data->bytes.resize(mip_size_bytes);
-                    memcpy(mip_data->bytes.data(), src, mip_size_bytes);
+                    // Streaming retains this chain. Resizing in place would also
+                    // retain the original RGBA allocation for every compressed mip.
+                    mip_data->bytes = vector<std::byte>(src, src + mip_size_bytes);
                 }
             }
             Breadcrumbs::EndMarker(); // readback
@@ -1145,6 +1148,23 @@ namespace spartan
         }
     }
 
+    void RHI_Texture::ResizeRenderTarget(uint32_t width, uint32_t height)
+    {
+        if (m_width == width && m_height == height)
+            return;
+
+        SP_ASSERT(IsRt() && m_type == RHI_Texture_Type::Type2D && m_mip_count == 1 && !HasData());
+        SP_ASSERT(width && height);
+
+        // Keep the texture pointer stable for cached users. The backend retires the old image and views after GPU use.
+        ReleaseGpuResources();
+        ClearLayouts();
+        m_width    = width;
+        m_height   = height;
+        m_viewport = RHI_Viewport(0, 0, static_cast<float>(width), static_cast<float>(height));
+        PrepareForGpu();
+    }
+
     void RHI_Texture::ClearLayouts()
     {
         m_layouts.fill(RHI_Image_Layout::Max);
@@ -1215,6 +1235,18 @@ namespace spartan
     void RHI_Texture::ShutdownCompressionPool()
     {
         gpu_compression::shutdown();
+    }
+
+    void RHI_Texture::TrimCompressionPool()
+    {
+        // A single 4K image leaves large input, staging and readback buffers behind.
+        // Keep them during bursts and never stall a frame waiting for the encoder.
+        unique_lock lock(gpu_compression::compress_mutex, try_to_lock);
+        if (lock && gpu_compression::pool::input &&
+            chrono::steady_clock::now() - gpu_compression::last_compression > chrono::seconds(3))
+        {
+            gpu_compression::pool::release();
+        }
     }
 
     bool RHI_Texture::HasAlphaPixels() const

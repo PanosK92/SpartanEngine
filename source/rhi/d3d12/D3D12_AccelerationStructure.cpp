@@ -35,17 +35,10 @@ namespace spartan
             return (value + alignment - 1) & ~(alignment - 1);
         }
 
-        // create a default-heap committed buffer suitable for ray tracing structures via ID3D12Device10::CreateCommittedResource3
+        // create a committed buffer suitable for ray tracing structures
         // enhanced barriers replace the legacy RAYTRACING_ACCELERATION_STRUCTURE initial state with D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE
         ID3D12Resource* create_buffer(uint64_t size, bool is_acceleration_structure, const char* name)
         {
-            D3D12_HEAP_PROPERTIES heap_props = {};
-            heap_props.Type                  = D3D12_HEAP_TYPE_DEFAULT;
-            heap_props.CPUPageProperty       = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
-            heap_props.MemoryPoolPreference  = D3D12_MEMORY_POOL_UNKNOWN;
-            heap_props.CreationNodeMask      = 1;
-            heap_props.VisibleNodeMask       = 1;
-
             D3D12_RESOURCE_DESC1 desc = {};
             desc.Dimension            = D3D12_RESOURCE_DIMENSION_BUFFER;
             desc.Alignment            = 0;
@@ -64,18 +57,7 @@ namespace spartan
             }
 
             ID3D12Resource* resource = nullptr;
-            HRESULT hr = RHI_Context::device->CreateCommittedResource3(
-                &heap_props,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_BARRIER_LAYOUT_UNDEFINED,
-                nullptr,
-                nullptr,
-                0,
-                nullptr,
-                IID_PPV_ARGS(&resource)
-            );
-
+            HRESULT hr = d3d12_gpu_memory::create_resource(D3D12_HEAP_TYPE_DEFAULT, desc, &resource);
             if (FAILED(hr))
             {
                 d3d12_utility::error::fatal(hr, "Allocate ray tracing buffer (CreateCommittedResource3)", name, size);
@@ -159,13 +141,6 @@ namespace spartan
             // cpu writable beats a pcie read, see the same reasoning in D3D12_Buffer.cpp
             const bool use_gpu_upload = d3d12_caps::IsGpuUploadHeapSupported();
 
-            D3D12_HEAP_PROPERTIES heap_props = {};
-            heap_props.Type                  = use_gpu_upload ? D3D12_HEAP_TYPE_GPU_UPLOAD : D3D12_HEAP_TYPE_UPLOAD;
-            heap_props.CPUPageProperty       = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
-            heap_props.MemoryPoolPreference  = D3D12_MEMORY_POOL_UNKNOWN;
-            heap_props.CreationNodeMask      = 1;
-            heap_props.VisibleNodeMask       = 1;
-
             D3D12_RESOURCE_DESC1 desc = {};
             desc.Dimension            = D3D12_RESOURCE_DIMENSION_BUFFER;
             desc.Alignment            = 0;
@@ -180,36 +155,7 @@ namespace spartan
             desc.Flags                = D3D12_RESOURCE_FLAG_NONE;
 
             ID3D12Resource* resource = nullptr;
-            HRESULT hr = RHI_Context::device->CreateCommittedResource3(
-                &heap_props,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_BARRIER_LAYOUT_UNDEFINED,
-                nullptr,
-                nullptr,
-                0,
-                nullptr,
-                IID_PPV_ARGS(&resource)
-            );
-
-            // retry on the regular upload heap once the resizable bar window is exhausted
-            if (FAILED(hr) && use_gpu_upload)
-            {
-                heap_props.Type = D3D12_HEAP_TYPE_UPLOAD;
-
-                hr = RHI_Context::device->CreateCommittedResource3(
-                    &heap_props,
-                    D3D12_HEAP_FLAG_NONE,
-                    &desc,
-                    D3D12_BARRIER_LAYOUT_UNDEFINED,
-                    nullptr,
-                    nullptr,
-                    0,
-                    nullptr,
-                    IID_PPV_ARGS(&resource)
-                );
-            }
-
+            HRESULT hr = d3d12_gpu_memory::create_resource(use_gpu_upload ? D3D12_HEAP_TYPE_GPU_UPLOAD : D3D12_HEAP_TYPE_UPLOAD, desc, &resource);
             if (FAILED(hr))
             {
                 d3d12_utility::error::fatal(hr, "Allocate ray tracing upload buffer (CreateCommittedResource3)", name, size);

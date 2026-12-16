@@ -128,11 +128,8 @@ namespace spartan
         FrameResource& fr = m_frame_resources[i];
         // Start small. Unused preview slots allocate nothing; active slots grow before their first write.
         constexpr uint32_t indirect_draw_capacity = 1024;
-        constexpr uint32_t meshlet_instance_capacity = 1024;
         static_assert(renderer_max_indirect_draws <= 0x80000000u, "meshlet draw indices reserve the high bit for wind caching");
-        constexpr uint32_t visible_triangle_capacity = 2;
         constexpr uint32_t cull_task_capacity = 1024;
-        constexpr uint32_t survivor_capacity = 1024;
         fr.indirect_draw_args = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_IndirectDrawArgs)),
             4, nullptr, true,
@@ -153,21 +150,6 @@ namespace spartan
             (string("indirect_draw_data_") + to_string(i)).c_str()
         );
 
-        // Separate opaque/alpha meshlet regions retain the original capacity each.
-        // GPU-only (compute writes, geometry reads); keep this off the host-visible heap.
-        fr.meshlet_instances = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_MeshletInstance)),
-            meshlet_instance_capacity * 2u, nullptr, false,
-            (string("meshlet_instances_") + to_string(i)).c_str()
-        );
-
-        // triangle-cull survivors, gpu-only and the largest of the cull buffers, must not land in bar memory
-        fr.visible_triangles = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
-            visible_triangle_capacity, nullptr, false,
-            (string("visible_triangles_") + to_string(i)).c_str()
-        );
-
         // slot 0 for vs triangle cull, slots 0 and 1 for mesh path (opaque, alpha), slots 2 and 3 their late ranges,
         // slots 4 to 7 the grids mesh draws read, slots 8 to 11 the batched impostor counts and grids
         fr.triangle_dispatch_args = make_shared<RHI_Buffer>(
@@ -180,26 +162,6 @@ namespace spartan
             RHI_Buffer_Type::Instance, static_cast<uint32_t>(sizeof(Sb_CullTask)),
             cull_task_capacity, nullptr, true,
             (string("cull_tasks_") + to_string(i)).c_str()
-        );
-
-        // phase a survivors, gpu-only (compute writes, phase b reads), one entry per visible instance
-        fr.surviving_instances = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_SurvivingInstance)),
-            survivor_capacity, nullptr, false,
-            (string("surviving_instances_") + to_string(i)).c_str()
-        );
-
-        // phase a impostor survivors, gpu-only (instance cull writes, batched 16-quad mesh shader reads)
-        fr.impostor_instances = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_SurvivingInstance)),
-            survivor_capacity, nullptr, false,
-            (string("impostor_instances_") + to_string(i)).c_str()
-        );
-
-        fr.tree_wind_cache = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_CachedTreeWind)),
-            1024, nullptr, false,
-            (string("tree_wind_cache_") + to_string(i)).c_str()
         );
 
         // single-slot indirect dispatch args for the meshlet cull pass, group_count_x is bumped atomically by the instance cull
@@ -216,27 +178,30 @@ namespace spartan
         const bool reduced = cvar_debug_renderdoc.GetValue() || m_frame_resource_index >= renderer_draw_data_buffer_count;
         const uint32_t max_instances = reduced ? 2 * 1024 * 1024 : renderer_max_instance_cull_entries;
         const uint32_t max_meshlets = reduced ? 1024 * 1024 : renderer_max_meshlet_instances;
-        auto grow = [&](shared_ptr<RHI_Buffer>& buffer, uint32_t count, const char* name, bool mappable = false)
-        {
-            if (buffer->GetElementCount() >= count)
-                return;
-            uint32_t capacity = buffer->GetElementCount();
-            while (capacity < count) capacity *= 2;
-            buffer = make_shared<RHI_Buffer>(buffer->GetType(), buffer->GetStride(), capacity, nullptr,
-                mappable, (string(name) + "_" + to_string(m_frame_resource_index)).c_str());
-        };
         // Dense scatter can double the draw list when the first nearby clusters
         // refine. Reserve that headroom before driving reaches those clusters,
         // avoiding four consecutive mapped buffer allocations on the render path.
         if (!reduced && instances >= renderer_max_instance_cull_entries / 2u)
             draws = max(draws, 32u * 1024u);
-        grow(frame.indirect_draw_data, draws, "indirect_draw_data", true);
-        grow(frame.surviving_instances, static_cast<uint32_t>(min<uint64_t>(instances, max_instances)), "surviving_instances");
-        grow(frame.impostor_instances, static_cast<uint32_t>(min<uint64_t>(instances, max_instances)), "impostor_instances");
-        // Either opaque or alpha geometry can fill its region. Preserve the original per-region ceilings.
-        grow(frame.meshlet_instances, 2u * static_cast<uint32_t>(min<uint64_t>(meshlets, max_meshlets)), "meshlet_instances");
-        grow(frame.tree_wind_cache, static_cast<uint32_t>(min<uint64_t>(instances, TREE_WIND_CACHE_CAPACITY)), "tree_wind_cache");
-        BindFrameResource(m_frame_resource_index);
+        if (draws > frame.indirect_draw_data->GetElementCount())
+        {
+            uint32_t capacity = frame.indirect_draw_data->GetElementCount();
+            while (capacity < draws) capacity *= 2;
+            frame.indirect_draw_data = make_shared<RHI_Buffer>(RHI_Buffer_Type::Instance, sizeof(Sb_DrawData), capacity,
+                nullptr, true, (string("indirect_draw_data_") + to_string(m_frame_resource_index)).c_str());
+            BindFrameResource(m_frame_resource_index);
+        }
+
+        // Both culls, visibility, material resolve and the debug draw run on the graphics queue.
+        // Each view submits these reads before the next view's early cull overwrites the lists.
+        // Async scatter and lighting never access them, so only the CPU uploads and readbacks rotate.
+        const uint32_t survivors = static_cast<uint32_t>(min<uint64_t>(instances, max_instances));
+        const uint32_t per_region = static_cast<uint32_t>(min<uint64_t>(meshlets, max_meshlets));
+        const uint32_t wind = static_cast<uint32_t>(min<uint64_t>(instances, TREE_WIND_CACHE_CAPACITY));
+        EnsureBufferCapacity(Renderer_Buffer::SurvivingInstances, sizeof(Sb_SurvivingInstance), survivors, "surviving_instances");
+        EnsureBufferCapacity(Renderer_Buffer::ImpostorInstances, sizeof(Sb_SurvivingInstance), survivors, "impostor_instances");
+        EnsureBufferCapacity(Renderer_Buffer::MeshletInstances, sizeof(Sb_MeshletInstance), 2u * max(1024u, per_region), "meshlet_instances");
+        EnsureBufferCapacity(Renderer_Buffer::TreeWindCache, sizeof(Sb_CachedTreeWind), wind, "tree_wind_cache");
     }
 
     RHI_Buffer* Renderer::ResizeGeometryInfoBuffer(const uint32_t capacity)
@@ -303,6 +268,10 @@ namespace spartan
         );
 
         BindFrameResource(0);
+
+        // The vertex-pulling fallback grows this on first use. Keep a valid binding for empty views.
+        at(buffers, Renderer_Buffer::VisibleTriangles) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, sizeof(uint32_t), 2, nullptr, false, "visible_triangles");
 
         // where the early cull survivors end, only the gpu writes and reads it, between the two cull phases
         at(buffers, Renderer_Buffer::CullPhase) = make_shared<RHI_Buffer>(
@@ -1141,7 +1110,6 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::sun_shadow_history)              = nullptr;
             for_restir_reservoir_slot([](uint32_t, Renderer_RenderTarget rt) { at(view_targets(), rt) = nullptr; });
             at(view_targets(), Renderer_RenderTarget::shading_rate)                 = nullptr;
-            at(view_targets(), Renderer_RenderTarget::shadow_atlas)                 = nullptr;
             at(view_targets(), Renderer_RenderTarget::debug_output)                 = nullptr;
         }
         if (create_output)
@@ -1315,15 +1283,13 @@ namespace spartan
                 uint32_t vrs_height   = (height_render + texel_size_y - 1) / texel_size_y;
                 at(view_targets(), Renderer_RenderTarget::shading_rate) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, vrs_width, vrs_height, 1, 1, RHI_Format::R8_Uint, RHI_Texture_Srv | RHI_Texture_Uav | RHI_Texture_Rtv | RHI_Texture_Vrs | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "shading_rate");
             }
-            // concurrent sharing, the opaque light compute batch reads the atlas after the graphics shadow pass writes it
-            // a secondary view lights one asset with a couple of studio lights, a quarter of the area is plenty
-            #if defined(__EMSCRIPTEN__)
-            const uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas / 2;
-            #else
-            const uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas;
-            #endif
-            const uint32_t atlas_resolution = min(is_secondary_target_set() ? base_atlas_resolution / 2 : base_atlas_resolution, RHI_Device::Caps().max_texture_2d_dimension);
-            at(view_targets(), Renderer_RenderTarget::shadow_atlas) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_resolution, atlas_resolution, 1, 1, RHI_Format::D32_Float, RHI_Texture_Rtv | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "shadow_atlas");
+
+            // Lighting always binds the atlas. UpdateShadowAtlas allocates its full size only for raster shadow slices.
+            auto& atlas = at(view_targets(), Renderer_RenderTarget::shadow_atlas);
+            if (!atlas)
+            {
+                atlas = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 1, 1, 1, 1, RHI_Format::D32_Float, RHI_Texture_Rtv | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "shadow_atlas");
+            }
         };
 
         auto create_output_targets = [&]()
@@ -2438,13 +2404,8 @@ namespace spartan
         buffers[static_cast<uint8_t>(Renderer_Buffer::IndirectDrawArgs)]     = fr.indirect_draw_args;
         buffers[static_cast<uint8_t>(Renderer_Buffer::CpuIndirectDrawArgs)]  = fr.cpu_indirect_draw_args;
         buffers[static_cast<uint8_t>(Renderer_Buffer::IndirectDrawData)]     = fr.indirect_draw_data;
-        buffers[static_cast<uint8_t>(Renderer_Buffer::MeshletInstances)]     = fr.meshlet_instances;
-        buffers[static_cast<uint8_t>(Renderer_Buffer::VisibleTriangles)]     = fr.visible_triangles;
         buffers[static_cast<uint8_t>(Renderer_Buffer::TriangleDispatchArgs)] = fr.triangle_dispatch_args;
         buffers[static_cast<uint8_t>(Renderer_Buffer::CullTasks)]            = fr.cull_tasks;
-        buffers[static_cast<uint8_t>(Renderer_Buffer::SurvivingInstances)]   = fr.surviving_instances;
-        buffers[static_cast<uint8_t>(Renderer_Buffer::ImpostorInstances)]    = fr.impostor_instances;
-        buffers[static_cast<uint8_t>(Renderer_Buffer::TreeWindCache)]        = fr.tree_wind_cache;
         buffers[static_cast<uint8_t>(Renderer_Buffer::InstanceDispatchArgs)] = fr.instance_dispatch_args;
     }
 

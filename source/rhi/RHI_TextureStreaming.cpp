@@ -226,6 +226,8 @@ namespace spartan
 
     bool RHI_TextureStreaming::Tick(uint64_t frame, bool latency_sensitive)
     {
+        if (frame % 60 == 0)
+            RHI_Texture::TrimCompressionPool();
         const auto tick_start = chrono::steady_clock::now();
         auto finish = [&tick_start](bool changed)
         {

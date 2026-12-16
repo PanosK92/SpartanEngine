@@ -2791,7 +2791,7 @@ namespace spartan
                 {
                     const Matrix& world = entity->GetMatrix();
                     const Vector3 offset = (world * m_entity_ptr->GetMatrix().Inverted()).GetTranslation();
-                    const auto& instances = render->GetSceneData().instances;
+                    const auto& instances = render->GetSceneData().instances.Get();
                     vector<Instance> adjusted;
                     for (size_t i = 0; i < instances.size(); ++i)
                     {

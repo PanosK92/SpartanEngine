@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ================================
 #include "pch.h"
 #include "../../profiling/WorldWork.h"
+#include <cstring>
 #include <sstream>
 #include "Render.h"
 #include "Camera.h"
@@ -96,7 +97,7 @@ namespace spartan
             [this](const std::any& value) { m_scene->sub_mesh_index = std::any_cast<uint32_t>(value); });
         RegisterAttribute("m_bounding_box_dirty", "bool", [this]() { return m_bounding_box_dirty; },
             [this](const std::any& value) { m_bounding_box_dirty = std::any_cast<bool>(value); InvalidateSpatialBounds(); });
-        RegisterAttribute("m_instances", "vector<Instance>", [this]() { return m_scene->instances; },
+        RegisterAttribute("m_instances", "vector<Instance>", [this]() { return m_scene->instances.Get(); },
             [this](const std::any& value) { SetInstances(std::any_cast<const vector<Instance>&>(value)); });
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_transform_previous, Matrix);
         RegisterAttribute("m_max_distance_render", "float", [this]() { return m_scene->max_distance_render; },
@@ -134,7 +135,7 @@ namespace spartan
         m_scene->flags = other.m_scene->flags;
         SetMaxRenderDistance(other.GetMaxRenderDistance());
         SetMaxShadowDistance(other.GetMaxShadowDistance());
-        SetInstances(other.m_scene->instances);
+        SetInstances(other.m_scene->instances.Get());
         ClearDecals();
         m_previous_lights = 0;
         m_transform_previous = GetEntity()->GetMatrix();
@@ -203,7 +204,7 @@ namespace spartan
         {
             pugi::xml_node instances_node = node.append_child("Instances");
             char matrix_text[320];
-            for (const auto& instance : m_scene->instances)
+            for (const auto& instance : m_scene->instances.Get())
             {
                 pugi::xml_node t_node = instances_node.append_child("Transform");
                 const math::Matrix matrix = instance.GetMatrix();
@@ -360,7 +361,7 @@ namespace spartan
         load_override("ovr_uv_world_space", m_material_override.uv_world_space);
 
         // instances
-        m_scene->instances.clear();
+        vector<Instance> loaded_instances;
         pugi::xml_node instances_node = node.child("Instances");
         if (instances_node)
         {
@@ -381,7 +382,7 @@ namespace spartan
                         m[12], m[13], m[14], m[15]);
                     Instance instance;
                     instance.SetMatrix(matrix);
-                    m_scene->instances.emplace_back(instance);
+                    loaded_instances.emplace_back(instance);
                 }
             }
         }
@@ -393,11 +394,11 @@ namespace spartan
         }
 
         // update instance buffer and bounding boxes
-        if (!m_scene->instances.empty())
+        if (!loaded_instances.empty() || HasInstancing() || m_global_instance_offset != 0)
         {
-            SetInstances(m_scene->instances);
+            SetInstances(loaded_instances);
         }
-        else if (m_scene->mesh)
+        if (m_scene->instances.empty() && m_scene->mesh)
         {
             Tick();
         }
@@ -804,7 +805,14 @@ namespace spartan
         return world * Vector3(instance.position_x, instance.position_y, instance.position_z);
     }
 
-    void Render::SetInstances(const vector<Instance>& instances, bool refresh_bounds)
+    void Render::AppendInstanceRange()
+    {
+        const uint32_t count = static_cast<uint32_t>(m_scene->instances.size());
+        m_global_instance_offset = GeometryBuffer::AppendInstances(m_scene->instances.data(), count);
+        m_instance_range = make_shared<InstanceRange>(m_global_instance_offset, count);
+    }
+
+    void Render::SetInstances(const vector<Instance>& instances, bool refresh_bounds, const Render* share_if_equal)
     {
         InvalidateSpatialBounds();
         m_instance_revision++;
@@ -823,8 +831,10 @@ namespace spartan
 
         if (instances.empty())
         {
-            // offset 0 makes the draw read identity, the owned slot stays so a refill can reuse it
-            m_scene->instances.clear();
+            // Keep an exclusive range for a later refill. Other parts can still use a shared one.
+            if (m_instance_range.use_count() > 1)
+                m_instance_range.reset();
+            m_scene->instances.m_values.reset();
             m_instance_bounds.clear();
             m_instance_wind_padding.clear();
             m_instance_bounds_groups.clear();
@@ -834,25 +844,38 @@ namespace spartan
             return;
         }
 
-        m_scene->instances = instances;
-        const uint32_t count = static_cast<uint32_t>(m_scene->instances.size());
-
-        // rewrite the slot we already own when the new set fits, appending every time leaks the pool
-        // until the global geometry buffer has to reallocate and re-upload the entire world
-        bool reused = false;
-        if (m_global_instance_slot != 0 && count <= m_global_instance_slot_capacity)
+        const uint32_t count = static_cast<uint32_t>(instances.size());
+        const bool identical = share_if_equal && share_if_equal != this &&
+            share_if_equal->m_scene->instances.size() == count &&
+            memcmp(share_if_equal->m_scene->instances.data(), instances.data(), count * sizeof(Instance)) == 0;
+        auto& values = m_scene->instances.m_values;
+        if (identical)
+            values = share_if_equal->m_scene->instances.m_values;
+        else if (values.get() != &instances)
         {
-            reused = GeometryBuffer::UpdateInstances(m_scene->instances.data(), m_global_instance_slot, count);
+            if (values.use_count() == 1)
+                *values = instances;
+            else
+                values = make_shared<vector<Instance>>(instances);
         }
 
-        if (!reused)
+        // The wind cache writes by global instance index. Keep its entire prefix private, including
+        // ranges that straddle its end, so separate draws never race or switch wind evaluators.
+        if (identical && share_if_equal->m_global_instance_offset >= TREE_WIND_CACHE_CAPACITY)
         {
-            // append into the global instance pool so the indirect path can read instance attrs by offset + sv_instanceid
-            m_global_instance_slot          = GeometryBuffer::AppendInstances(m_scene->instances.data(), count);
-            m_global_instance_slot_capacity = count;
+            m_instance_range = share_if_equal->m_instance_range;
+            m_global_instance_offset = m_instance_range->offset;
+        }
+        else if (m_instance_range.use_count() == 1 && count <= m_instance_range->capacity &&
+            GeometryBuffer::UpdateInstances(m_scene->instances.data(), m_instance_range->offset, count))
+        {
+            m_global_instance_offset = m_instance_range->offset;
+        }
+        else
+        {
+            AppendInstanceRange();
         }
 
-        m_global_instance_offset = m_global_instance_slot;
         m_bounding_box_dirty     = true;
         if (refresh_bounds) Tick(); // update bounding boxes, frustum and distance culling
     }
@@ -862,12 +885,20 @@ namespace spartan
         if (index >= m_scene->instances.size())
             return;
 
-        m_scene->instances[index] = instance;
+        auto& values = m_scene->instances.m_values;
+        if (values.use_count() > 1)
+            values = make_shared<vector<Instance>>(*values);
+        (*values)[index] = instance;
         m_instance_scale_bound = max({m_instance_scale_bound, abs(instance.scale_x), abs(instance.scale_y), abs(instance.scale_z)});
         m_instance_revision++;
-        if (m_global_instance_slot != 0)
+        // An edit to any one part must leave every sibling's uploaded transforms intact.
+        if (m_instance_range.use_count() > 1)
         {
-            GeometryBuffer::UpdateInstances(&m_scene->instances[index], m_global_instance_slot + index, 1);
+            AppendInstanceRange();
+        }
+        else if (m_instance_range)
+        {
+            GeometryBuffer::UpdateInstances(&m_scene->instances[index], m_instance_range->offset + index, 1);
         }
 
         // a full rebuild walks every instance of the tile, only this one changed
@@ -902,13 +933,11 @@ namespace spartan
 
     void Render::ReuploadInstances()
     {
-        m_global_instance_slot          = 0;
-        m_global_instance_slot_capacity = 0;
-        m_global_instance_offset        = 0;
+        m_instance_range.reset();
+        m_global_instance_offset = 0;
         if (!m_scene->instances.empty())
         {
-            const vector<Instance> instances = m_scene->instances;
-            SetInstances(instances, false);
+            SetInstances(m_scene->instances.Get(), false);
         }
     }
 

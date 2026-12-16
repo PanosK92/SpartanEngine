@@ -1522,10 +1522,13 @@ namespace spartan
             const float limit = cvar_upscaler_max_input_height.GetValue();
             if (limit > 0.0f && limit < new_h)
             {
-                const auto align_up = [](float pixels) { return (static_cast<uint32_t>(ceilf(pixels)) + 7u) & ~7u; };
+                const auto align_up = [](float pixels, uint32_t alignment) { return (static_cast<uint32_t>(ceilf(pixels)) + alignment - 1) & ~(alignment - 1); };
                 const float target = max(limit, out_h * 0.5f);
-                const uint32_t w = align_up(target * out_aspect);
-                const uint32_t h = align_up(target);
+                // Keep full eight-pixel rows in half-width DXR passes too. Rounding
+                // up preserves the input detail and avoids a partial group at 1080p.
+                const bool half_rt = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::Caps().ray_tracing && cvar_rt_half_res.GetValue() > 0.5f;
+                const uint32_t w = align_up(target * out_aspect, half_rt ? 16u : 8u);
+                const uint32_t h = align_up(half_rt ? max(target, w / out_aspect) : target, 8u);
                 if (w < new_w && h < new_h && abs(static_cast<float>(w) / h / out_aspect - 1.0f) <= aspect_epsilon)
                 {
                     new_w = w;
@@ -8212,9 +8215,8 @@ namespace spartan
 
     void Renderer::UpdateShadowAtlas()
     {
-        const uint32_t resolution_atlas = GetRenderTarget(Renderer_RenderTarget::shadow_atlas)->GetWidth();
-        const uint32_t min_slice_res    = 256;
-        const uint32_t border           = 8;
+        const uint32_t min_slice_res = 256;
+        const uint32_t border        = 8;
 
         // collect slices
         m_shadow_slices.clear();
@@ -8249,6 +8251,15 @@ namespace spartan
                 m_shadow_slices.emplace_back(light, i, 0, math::Rectangle::Zero);
             }
         }
+
+        // Keep the original per-view resolution for every raster shadow, including the fallback while RT is unavailable.
+        #if defined(__EMSCRIPTEN__)
+        const uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas / 2;
+        #else
+        const uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas;
+        #endif
+        const uint32_t resolution_atlas = m_shadow_slices.empty() ? 1u : min(IsSecondaryViewActive() ? base_atlas_resolution / 2 : base_atlas_resolution, RHI_Device::Caps().max_texture_2d_dimension);
+        GetRenderTarget(Renderer_RenderTarget::shadow_atlas)->ResizeRenderTarget(resolution_atlas, resolution_atlas);
         if (m_shadow_slices.empty())
         {
             return;

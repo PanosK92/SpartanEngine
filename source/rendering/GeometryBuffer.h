@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rhi/RHI_Vertex.h"
 #include "Renderer_Buffers.h"
 #include "Instance.h"
+#include <array>
 #include <string>
 //================================
 
@@ -100,7 +101,8 @@ namespace spartan
         );
 
         // Capacity hints only: stale/missing hints never affect geometry or offsets.
-        static void ReserveForWorldLoad(const std::string& resources);
+        using Capacity = std::array<uint32_t, 6>; // Reserve order, excluding streaming pages
+        static void ReserveForWorldLoad(const std::string& resources, const Capacity& minimum);
         static void SaveWorldLoadCapacity(const std::string& resources);
 
         // destroy gpu buffers and clear cpu data

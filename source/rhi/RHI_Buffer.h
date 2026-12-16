@@ -27,6 +27,12 @@ namespace spartan
         Max
     };
 
+    enum class RHI_Buffer_Placement
+    {
+        Automatic,
+        BulkGeometry
+    };
+
     struct RHI_StridedDeviceAddressRegion
     {
         uint64_t device_address = 0;
@@ -38,7 +44,8 @@ namespace spartan
     {
     public:
         RHI_Buffer() = default;
-        RHI_Buffer(const RHI_Buffer_Type type, const size_t stride, const uint32_t element_count, const void* data, const bool mappable, const char* name)
+        RHI_Buffer(const RHI_Buffer_Type type, const size_t stride, const uint32_t element_count, const void* data, const bool mappable, const char* name,
+                   const RHI_Buffer_Placement placement = RHI_Buffer_Placement::Automatic)
         {
             // check
             SP_ASSERT(type != RHI_Buffer_Type::Max);
@@ -60,6 +67,7 @@ namespace spartan
 
             // set
             m_type             = type;
+            m_placement        = placement;
             m_stride_unaligned = static_cast<uint32_t>(stride);
             m_stride           = m_stride_unaligned;
             m_element_count    = element_count;
@@ -102,6 +110,7 @@ namespace spartan
 
     private:
         RHI_Buffer_Type m_type         = RHI_Buffer_Type::Max;
+        RHI_Buffer_Placement m_placement = RHI_Buffer_Placement::Automatic;
         uint32_t m_stride_unaligned    = 0;
         uint32_t m_stride              = 0;
         uint32_t m_element_count       = 0;

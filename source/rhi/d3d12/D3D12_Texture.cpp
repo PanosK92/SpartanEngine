@@ -226,13 +226,6 @@ namespace spartan
             }
         }
 
-        D3D12_HEAP_PROPERTIES heap_props = {};
-        heap_props.Type                  = D3D12_HEAP_TYPE_DEFAULT;
-        heap_props.CPUPageProperty       = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
-        heap_props.MemoryPoolPreference  = D3D12_MEMORY_POOL_UNKNOWN;
-        heap_props.CreationNodeMask      = 1;
-        heap_props.VisibleNodeMask       = 1;
-
         D3D12_RESOURCE_DESC1 resource_desc = {};
         resource_desc.Format               = resource_format;
         resource_desc.Width                = m_width;
@@ -299,19 +292,9 @@ namespace spartan
             clear_value_ptr      = &clear_value;
         }
 
-        // create via ID3D12Device10::CreateCommittedResource3 in D3D12_BARRIER_LAYOUT_COMMON with explicit castable formats
         ID3D12Resource* texture = nullptr;
-        HRESULT hr = RHI_Context::device->CreateCommittedResource3(
-            &heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &resource_desc,
-            D3D12_BARRIER_LAYOUT_COMMON,
-            clear_value_ptr,
-            nullptr,
-            castable_format_count,
-            castable_format_count > 0 ? castable_formats : nullptr,
-            IID_PPV_ARGS(&texture)
-        );
+        HRESULT hr = d3d12_gpu_memory::create_resource(D3D12_HEAP_TYPE_DEFAULT, resource_desc, &texture,
+            false, clear_value_ptr, castable_format_count, castable_format_count ? castable_formats : nullptr);
 
         if (FAILED(hr))
         {

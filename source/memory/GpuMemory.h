@@ -62,6 +62,10 @@ namespace spartan
     class GpuMemory
     {
     public:
+        // Optional world limit for device-local placement. Zero uses the driver's normal policy.
+        static void SetLocalBudgetMiB(uint32_t budget);
+        static uint32_t GetLocalBudgetMiB();
+
         static void Register(
             void* resource,
             uint64_t size,
@@ -78,6 +82,7 @@ namespace spartan
 
         static void GetBlocks(std::vector<GpuMemoryBlock>& out);
         static uint64_t GetAllocatedBytes();
+        static uint64_t GetAllocatedBytes(GpuMemoryKind kind);
         static uint32_t GetAllocationCount();
 
         static GpuMemoryKind FromBufferType(uint32_t buffer_type);

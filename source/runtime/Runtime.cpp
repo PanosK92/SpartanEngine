@@ -29,7 +29,7 @@ namespace spartan
             else if (FileSystem::GetExtensionFromFilePath(args[i]) == ".world") world = args[i];
         }
         if (world.empty() || !FileSystem::Exists(world)) return 1;
-        Engine::Initialize(args);
+        Engine::Initialize(args, world);
         world_systems::Initialize();
         gui::initialize(false);
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldLoaded, [](sp_variant) { Engine::SetFlag(EngineMode::Playing, true); });

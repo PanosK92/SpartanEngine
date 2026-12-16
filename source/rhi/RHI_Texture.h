@@ -117,6 +117,7 @@ namespace spartan
         bool UpdateRegion(uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data, bool defer_to_frame = false);
         // back to idle so a later sampler can prepare it again
         void ReleaseGpuResources() { RHI_DestroyResource(); m_resident_mip = 0; ComputeMemoryUsage(); m_resource_state = ResourceState::Max; }
+        void ResizeRenderTarget(uint32_t width, uint32_t height);
         void InvalidateGpuState() { ClearLayouts(); }
         RHI_Image_Layout GetLayout(const uint32_t mip) const { return m_layouts[mip]; }
         const std::array<RHI_Image_Layout, rhi_max_mip_count>& GetLayouts() const { return m_layouts; }
@@ -126,6 +127,7 @@ namespace spartan
         // Tightly packed payload, excluding GPU allocation alignment and metadata.
         uint64_t CalculateMipChainSize(uint32_t first_mip = 0) const;
         static void ShutdownCompressionPool();
+        static void TrimCompressionPool();
 
         // data
         uint32_t GetMipCount() const    { return m_mip_count; }

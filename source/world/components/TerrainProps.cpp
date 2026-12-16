@@ -400,7 +400,7 @@ namespace spartan
                 {
                     if (render->HasInstancing())
                     {
-                        m_prop_instance_seed[entity->GetObjectId()] = render->GetSceneData().instances;
+                        RecordPropInstanceSeed(entity->GetObjectId(), render->GetSceneData().instances.Snapshot());
                     }
                     else if (entity->GetChildrenCount() == 0)
                     {
@@ -622,9 +622,10 @@ namespace spartan
             auto seed = m_prop_instance_seed.find(id);
             if (seed != m_prop_instance_seed.end())
             {
+                const auto& originals = *seed->second;
                 const Matrix world = entity->GetMatrix();
                 bool touches = false;
-                for (const Instance& local : seed->second)
+                for (const Instance& local : originals)
                 {
                     const Vector3 position = world * Vector3(local.position_x, local.position_y, local.position_z);
                     if (on_pad(position.x, position.z))
@@ -643,7 +644,7 @@ namespace spartan
                 if (render->HasInstancing())
                 {
                     const uint32_t count = render->GetInstanceCount();
-                    kept.reserve(count + seed->second.size());
+                    kept.reserve(count + originals.size());
                     for (uint32_t i = 0; i < count; i++)
                     {
                         const Instance& local = render->GetInstanceData(i);
@@ -656,10 +657,10 @@ namespace spartan
                 }
                 else
                 {
-                    kept.reserve(seed->second.size());
+                    kept.reserve(originals.size());
                 }
 
-                for (const Instance& local : seed->second)
+                for (const Instance& local : originals)
                 {
                     const Vector3 position = world * Vector3(local.position_x, local.position_y, local.position_z);
                     // The seed predates road filtering. Restoring a building's old

@@ -1643,12 +1643,7 @@ namespace spartan
             // The vertex-pulling fallback needs this storage; the mesh shader path never reads or writes it.
             const bool reduced = cvar_debug_renderdoc.GetValue() || m_frame_resource_index >= renderer_draw_data_buffer_count;
             const uint32_t capacity = reduced ? 8 * 1024 * 1024 : renderer_max_visible_triangles;
-            if (frame.visible_triangles->GetElementCount() < capacity)
-            {
-                frame.visible_triangles = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(uint32_t), capacity,
-                    nullptr, false, (string("visible_triangles_") + to_string(m_frame_resource_index)).c_str());
-                BindFrameResource(m_frame_resource_index);
-            }
+            EnsureBufferCapacity(Renderer_Buffer::VisibleTriangles, sizeof(uint32_t), capacity, "visible_triangles");
             {
                 RenderPass pass(late ? "indirect_cull_triangle_late" : "indirect_cull_triangle", Renderer_Shader::indirect_cull_triangle_c);
                 pass.Bind(Renderer_BindingsUav::indirect_draw_args, Renderer_Buffer::IndirectDrawArgs);

@@ -294,7 +294,9 @@ namespace spartan
         if (tl_collect_seen != collect)
         {
             tl_collect_seen = collect;
-            mi_collect(false);
+            // The workers own most temporary import pages. Honor the explicit
+            // collection request there just as on the requesting thread.
+            mi_collect(true);
         }
 
         // mimalloc returns 16-byte aligned blocks for every size we request (always >= 16), so only over-aligned requests take the slower path

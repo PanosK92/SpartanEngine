@@ -762,10 +762,12 @@ namespace spartan
                 meshlet_vertices.size() - corners, meshlet_micro_indices.size() - corners, instances.size()};
         }
 
+        // Version 2 counts shared scatter transforms once per range.
+        constexpr uint64_t capacity_cache_key = 2;
+
         void save_capacity(const string& resources, const vector<uint32_t>& counts)
         {
-            constexpr uint64_t key = 1;
-            generated_cache::Save(generated_cache::Path(resources, "geometry_capacity", key), key, counts);
+            generated_cache::Save(generated_cache::Path(resources, "geometry_capacity", capacity_cache_key), capacity_cache_key, counts);
         }
 
         // Keep late geometry learned on a previous run until this run finishes.
@@ -1292,7 +1294,7 @@ namespace spartan
                 new_vertex_capacity,
                 nullptr,
                 false,
-                "geometry_buffer_vertex"
+                "geometry_buffer_vertex", RHI_Buffer_Placement::BulkGeometry
             ) : nullptr;
 
             auto new_index_buffer = (!index_buffer || max(index_count, index_reserve) > index_capacity) ? make_unique<RHI_Buffer>(
@@ -1301,7 +1303,7 @@ namespace spartan
                 new_index_capacity,
                 nullptr,
                 false,
-                "geometry_buffer_index"
+                "geometry_buffer_index", RHI_Buffer_Placement::BulkGeometry
             ) : nullptr;
 
             auto new_meshlet_bounds_buffer = (!meshlet_bounds_buffer || max(meshlet_bounds_count, meshlet_bounds_reserve) > meshlet_bounds_capacity) ? make_unique<RHI_Buffer>(
@@ -1319,7 +1321,7 @@ namespace spartan
                 new_meshlet_vertex_capacity,
                 nullptr,
                 false,
-                "geometry_buffer_meshlet_vertices"
+                "geometry_buffer_meshlet_vertices", RHI_Buffer_Placement::BulkGeometry
             ) : nullptr;
 
             auto new_meshlet_micro_index_buffer = (!meshlet_micro_index_buffer || max(meshlet_micro_count, meshlet_micro_reserve) > meshlet_micro_capacity) ? make_unique<RHI_Buffer>(
@@ -1328,7 +1330,7 @@ namespace spartan
                 packed_micro_count(new_meshlet_micro_capacity),
                 nullptr,
                 false,
-                "geometry_buffer_meshlet_micro_indices"
+                "geometry_buffer_meshlet_micro_indices", RHI_Buffer_Placement::BulkGeometry
             ) : nullptr;
 
             auto new_instance_buffer = (!instance_buffer || max(instance_count, instance_reserve) > instance_capacity) ? make_unique<RHI_Buffer>(
@@ -1337,7 +1339,7 @@ namespace spartan
                 new_instance_capacity,
                 nullptr,
                 false,
-                "geometry_buffer_instances"
+                "geometry_buffer_instances", RHI_Buffer_Placement::BulkGeometry
             ) : nullptr;
 
             bool allocation_failed = (new_vertex_buffer && !new_vertex_buffer->GetRhiResource())              ||
@@ -1499,15 +1501,24 @@ namespace spartan
         instance_reserve       = max(instance_reserve,       instance_count);
     }
 
-    void GeometryBuffer::ReserveForWorldLoad(const string& resources)
+    void GeometryBuffer::ReserveForWorldLoad(const string& resources, const Capacity& minimum)
     {
         vector<uint32_t> counts;
-        constexpr uint64_t key = 1;
-        if (!generated_cache::Load(generated_cache::Path(resources, "geometry_capacity", key), key, counts) || counts.size() != 6) return;
+        if (!generated_cache::Load(generated_cache::Path(resources, "geometry_capacity", capacity_cache_key), capacity_cache_key, counts) || counts.size() != minimum.size())
+        {
+            if (minimum == Capacity{}) return;
+            counts.assign(minimum.begin(), minimum.end());
+        }
+        // A packaged world has no learned capacity on first launch. Include late-arriving
+        // meshes (e.g. a race grid) without letting a smaller subsequent session lose that floor.
+        for (size_t i = 0; i < counts.size(); ++i)
+            counts[i] = max(counts[i], minimum[i]);
         const size_t budget = effective_page_budget();
         const uint32_t reserve_slots = page_pool_reserve_slots(budget);
         const uint32_t pool_corners = reserve_slots * GeometryPage::max_corners;
         const uint32_t pool_meshlets = reserve_slots * GeometryPage::max_triangles;
+        for (uint32_t count : counts)
+            if (count > UINT32_MAX - pool_corners) return;
         const uint32_t v_cap = counts[0] + pool_corners;
         const uint32_t i_cap = counts[1] + pool_corners;
         const uint32_t mb_cap = counts[2] + pool_meshlets;

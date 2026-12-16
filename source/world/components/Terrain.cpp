@@ -4402,7 +4402,7 @@ namespace spartan
         }
     }
 
-    void Terrain::EnsurePlacementData(const vector<uint32_t>& tile_indices)
+    vector<uint32_t> Terrain::EnsurePlacementData(const vector<uint32_t>& tile_indices)
     {
         // serial, the scatter jobs read the map from many threads right after this
         vector<uint32_t> missing;
@@ -4418,6 +4418,13 @@ namespace spartan
         {
             RefreshPlacementData(missing);
         }
+        return missing;
+    }
+
+    void Terrain::ReleasePlacementData(const vector<uint32_t>& tile_indices)
+    {
+        for (uint32_t tile : tile_indices)
+            m_triangle_data.erase(tile);
     }
 
     void Terrain::EnsureSculptGrid()
@@ -4938,9 +4945,12 @@ namespace spartan
         m_prop_entity_seed.clear();
     }
 
-    void Terrain::RecordPropInstanceSeed(uint64_t entity_id, const vector<Instance>& seed)
+    void Terrain::RecordPropInstanceSeed(uint64_t entity_id, const shared_ptr<const vector<Instance>>& seed)
     {
-        m_prop_instance_seed[entity_id] = seed;
+        if (seed)
+            m_prop_instance_seed[entity_id] = seed;
+        else
+            m_prop_instance_seed.erase(entity_id);
     }
 
     bool Terrain::IsOnRoad(float world_x, float world_z, float clearance) const
@@ -4974,17 +4984,109 @@ namespace spartan
         return false;
     }
 
+    // Keep the CPU queries and the on-disk bake unchanged. For scatter, share identical
+    // pairs of words within each cell (three XZ positions and one shoulder profile per
+    // triangle). Bitwise keys preserve every float and the packed shoulder bits.
+    using RoadPair = array<uint32_t, 2>;
+    static vector<RoadPair> pack_road_exclusions(const vector<Vector4>& source)
+    {
+        if (source.empty()) return vector<RoadPair>(3);
+
+        // grass_placement.hlsl: mapping, grid dimensions, one offset per cell.
+        const uint32_t width  = static_cast<uint32_t>(source[1].x);
+        const uint32_t height = static_cast<uint32_t>(source[1].y);
+        vector<RoadPair> output;
+        output.reserve(source.size());
+        output.resize(3 + (width * height + 1) / 2);
+        static_assert(sizeof(Vector4) == 2 * sizeof(RoadPair));
+        memcpy(output.data(), source.data(), sizeof(Vector4));
+        output[2] = {width, height};
+
+        array<uint32_t, 4096> lookup = {};
+        vector<RoadPair> palette;
+        vector<uint16_t> indices;
+        for (uint32_t cell = 0; cell < width * height; ++cell)
+        {
+            const Vector4& range = source[2 + cell];
+            const uint32_t count = static_cast<uint32_t>(range.y);
+            if (!count) continue;
+
+            const uint32_t header = static_cast<uint32_t>(output.size());
+            output[3 + cell / 2][cell % 2] = header;
+            output.resize(header + 2);
+            const Vector4* triangles = source.data() + static_cast<uint32_t>(range.x);
+
+            // The direct-mapped lookup is just an accelerator. A collision adds a
+            // duplicate pair to the palette and never changes a triangle's values.
+            palette.clear();
+            indices.clear();
+            if (count <= 65536 / 4)
+            {
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    RoadPair pairs[4];
+                    memcpy(pairs, triangles + i * 2, sizeof(pairs));
+                    for (const RoadPair& pair : pairs)
+                    {
+                        uint32_t& index = lookup[((pair[0] * 0x9e3779b9u) ^ (pair[1] * 0x85ebca6bu)) >> 20];
+                        if (index >= palette.size() || palette[index] != pair)
+                        {
+                            index = static_cast<uint32_t>(palette.size());
+                            palette.push_back(pair);
+                        }
+                        indices.push_back(static_cast<uint16_t>(index));
+                    }
+                }
+            }
+
+            // Each triangle uses one or two index words. Retain raw triangles for
+            // oversized cells or where the palette wouldn't save space.
+            const uint32_t words = palette.size() <= 256 ? 1u : 2u;
+            const uint32_t index_pairs = (count * words + 1) / 2;
+            if (palette.empty() || palette.size() + index_pairs >= count * 4)
+            {
+                output[header] = {header + 2, count};
+                output.resize(header + 2 + count * 4);
+                memcpy(output.data() + header + 2, triangles, count * 2 * sizeof(Vector4));
+            }
+            else
+            {
+                output.insert(output.end(), palette.begin(), palette.end());
+                const uint32_t start = static_cast<uint32_t>(output.size());
+                output[header] = {start, count};
+                output[header + 1][1] = words;
+                output.resize(start + index_pairs);
+                const uint32_t shift = words == 1 ? 2 : 1;
+                for (uint32_t i = 0; i < indices.size(); ++i)
+                {
+                    const uint32_t word = i >> shift;
+                    const uint32_t bit = (i * 8 * words) & 31;
+                    output[start + word / 2][word % 2] |= static_cast<uint32_t>(indices[i]) << bit;
+                }
+            }
+
+            // The tile masks address the original triangle order, including repeats.
+            if (range.z != 0)
+            {
+                const uint32_t start = static_cast<uint32_t>(output.size());
+                output[header + 1][0] = start;
+                output.resize(start + 2 * road_mask_records(count));
+                memcpy(output.data() + start, source.data() + static_cast<uint32_t>(range.z), road_mask_records(count) * sizeof(Vector4));
+            }
+        }
+        return output;
+    }
+
     RHI_Buffer* Terrain::GetRoadExclusionBuffer()
     {
         if (m_road_exclusion_buffer_dirty || !m_road_exclusion_buffer)
         {
-            const Vector4 empty[2] = {};
-            m_road_exclusion_buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(Vector4),
-                static_cast<uint32_t>(max(m_road_exclusions.size(), size_t(2))),
-                nullptr, false, "terrain_road_exclusions");
+            const vector<RoadPair> packed = pack_road_exclusions(m_road_exclusions);
+            m_road_exclusion_buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(RoadPair),
+                static_cast<uint32_t>(packed.size()),
+                nullptr, false, "terrain_road_exclusions", RHI_Buffer_Placement::BulkGeometry);
             RHI_CommandList::UpdateBuffer(m_road_exclusion_buffer.get(), 0,
-                static_cast<uint32_t>(max(m_road_exclusions.size(), size_t(2)) * sizeof(Vector4)),
-                m_road_exclusions.empty() ? empty : m_road_exclusions.data(), false);
+                packed.size() * sizeof(RoadPair), packed.data(), false);
             m_road_exclusion_buffer_dirty = false;
         }
         return m_road_exclusion_buffer.get();
@@ -5086,7 +5188,7 @@ namespace spartan
         {
             Render* render;
             Matrix world;
-            const vector<Instance>* seed;
+            shared_ptr<const vector<Instance>> seed;
             const TerrainScatterLayer* surface;
             vector<Instance> kept;
         };
@@ -5107,7 +5209,7 @@ namespace spartan
                     auto seed = m_prop_instance_seed.find(id);
                     if (seed != m_prop_instance_seed.end())
                     {
-                        filters.push_back({render, entity->GetMatrix(), &seed->second, SurfacePropLayer(entity), {}});
+                        filters.push_back({render, entity->GetMatrix(), seed->second, SurfacePropLayer(entity), {}});
                     }
                     else if (entity->GetChildrenCount() == 0)
                     {

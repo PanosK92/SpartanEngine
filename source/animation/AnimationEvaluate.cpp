@@ -154,7 +154,7 @@ namespace spartan
         void EnsureSampleIndex(const AnimationClip& clip)
         {
             ClipSampleIndex& index = clip.sample_index;
-            if (index.built)
+            if (index.built || clip.joint_count == 0)
             {
                 return;
             }
@@ -167,7 +167,7 @@ namespace spartan
             build_stream_index(
                 clip.scale_stream, joint_count, index.scale_channel, index.scale_constant);
 
-            index.built = joint_count > 0;
+            index.built = true;
         }
 
         bool SampleLocals(

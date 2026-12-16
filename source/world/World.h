@@ -50,6 +50,7 @@ namespace spartan
         std::string file_path;
         std::string name;
         std::string description;
+        uint32_t vram_budget_mib = 0;
     };
 
     // owns every entity, its serialization and the cached per-component entity lists the renderer reads

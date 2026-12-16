@@ -218,6 +218,12 @@ namespace spartan::d3d12_shader
 // reports committed resources to the api-agnostic gpu memory tracker
 namespace spartan::d3d12_gpu_memory
 {
+    HRESULT create_resource(
+        D3D12_HEAP_TYPE type, const D3D12_RESOURCE_DESC1& desc, ID3D12Resource** resource,
+        bool bulk_geometry = false, const D3D12_CLEAR_VALUE* clear = nullptr,
+        UINT format_count = 0, const DXGI_FORMAT* formats = nullptr
+    );
+
     void register_resource(
         ID3D12Resource* resource,
         GpuMemoryKind kind,

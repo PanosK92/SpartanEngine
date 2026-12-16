@@ -4080,8 +4080,6 @@ namespace spartan
         for (uint32_t i = 0; i < subres_count; i++)
             packed_bytes += row_sizes[i] * num_rows[i] * footprints[i].Footprint.Depth;
         SP_ASSERT(packed_bytes <= destination->GetObjectSize());
-        D3D12_HEAP_PROPERTIES heap = {};
-        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC1 scratch_desc = {};
         scratch_desc.Dimension            = D3D12_RESOURCE_DIMENSION_BUFFER;
         scratch_desc.Width                = total_bytes;
@@ -4091,9 +4089,7 @@ namespace spartan
         scratch_desc.SampleDesc.Count     = 1;
         scratch_desc.Layout               = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         ID3D12Resource* scratch = nullptr;
-        if (!d3d12_utility::error::check(RHI_Context::device->CreateCommittedResource3(
-            &heap, D3D12_HEAP_FLAG_NONE, &scratch_desc, D3D12_BARRIER_LAYOUT_UNDEFINED,
-            nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(&scratch))))
+        if (!d3d12_utility::error::check(d3d12_gpu_memory::create_resource(D3D12_HEAP_TYPE_DEFAULT, scratch_desc, &scratch)))
         {
             return;
         }

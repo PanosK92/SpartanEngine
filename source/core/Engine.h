@@ -19,7 +19,7 @@ namespace spartan
     class Engine
     {
     public:
-        static void Initialize(const std::vector<std::string>& args);
+        static void Initialize(const std::vector<std::string>& args, const std::string& world_path = {});
         static void Shutdown();
         static void Tick();
         static void TickSimulation();
