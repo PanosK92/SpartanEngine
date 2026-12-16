@@ -10290,6 +10290,10 @@ namespace spartan
                     tex_exposure_previous,
                     false
                 );
+                // Next frame both queues read the exposure. Finish the copy's
+                // layout transition here, before either reader can bind it.
+                if (concurrent_d3d12)
+                    RHI_CommandList::PrepareTextureForCompute(tex_exposure_previous);
             }
 
             m_pcb_pass_cpu.eye_index = 0;

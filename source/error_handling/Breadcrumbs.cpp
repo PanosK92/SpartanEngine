@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "Breadcrumbs.h"
 #include "../rhi/RHI_Buffer.h"
+#include "../rhi/RHI_Device.h"
 #include <sstream>
 //=============================
 
@@ -51,13 +52,14 @@ namespace spartan
         m_current_index = 0;
         m_current_depth = 0;
 
-        // gpu breadcrumb buffers, one per queue type, host visible and coherent so the cpu can
-        // read them after a crash, separate vkbuffer per queue removes any cross-queue race
+        // D3D12 WriteBufferImmediate needs a copy destination that stays CPU readable
+        // after device loss. Storage buffers there always live on unmapped default heaps.
+        const RHI_Buffer_Type type = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 ? RHI_Buffer_Type::Readback : RHI_Buffer_Type::Storage;
         const RHI_Queue_Type queue_types[queue_count] = { RHI_Queue_Type::Graphics, RHI_Queue_Type::Compute, RHI_Queue_Type::Copy };
         for (uint32_t i = 0; i < queue_count; i++)
         {
             m_gpu_buffers[i] = new RHI_Buffer(
-                RHI_Buffer_Type::Storage,
+                type,
                 sizeof(uint32_t),
                 max_gpu_markers,
                 nullptr,

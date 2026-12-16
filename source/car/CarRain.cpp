@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/Entity.h"
 #include "../world/components/Render.h"
 #include "../geometry/Mesh.h"
+#include "../math/Vector2.h"
 #include "../core/ThreadPool.h"
 #include "../profiling/Profiler.h"
 #include <array>
@@ -119,7 +120,7 @@ namespace spartan
         vector<uint8_t> shelter;      // how much the body closes over the texel, 0 open sky to 255 deep in a crevice
         vector<uint8_t> convexity;    // how sharp an outer edge the texel sits on, 0 flat or hollow to 255 a knife edge
         vector<uint8_t> snag;         // what the dirt and the paint damage add to the pinning, 0 clean clearcoat to 255 caked or cut
-        vector<float> micro;          // milligrams (negative once swept) and clock stamp per texel
+        vector<float> micro;          // milligrams or a negative packed trail, and evaporation clock stamp
         vector<int32_t> occupant;     // the drop whose centre sits on the texel
         vector<int32_t> pending_slot; // where the texel's change waits in texels_pending
 
@@ -282,7 +283,7 @@ namespace spartan
             return 0;
         }
 
-        bool locate(uint32_t face, const Vector3& p, uint32_t& texel)
+        bool locate(uint32_t face, const Vector3& p, uint32_t& texel, Vector2* offset = nullptr)
         {
             const uint32_t axis = face / 2;
             const uint32_t u    = axis_u(axis);
@@ -293,8 +294,26 @@ namespace spartan
             if (fu < 0.0f || fv < 0.0f || fu >= static_cast<float>(r.w) || fv >= static_cast<float>(r.h))
                 return false;
 
-            texel = (r.y + static_cast<uint32_t>(fv)) * atlas_w + r.x + static_cast<uint32_t>(fu);
+            const uint32_t x = static_cast<uint32_t>(fu);
+            const uint32_t y = static_cast<uint32_t>(fv);
+            texel = (r.y + y) * atlas_w + r.x + x;
+            if (offset)
+            {
+                *offset = Vector2(fu - static_cast<float>(x) - 0.5f, fv - static_cast<float>(y) - 0.5f);
+            }
             return true;
+        }
+
+        // The atlas stores depth at the centre. Reconstruct the local tangent plane so two
+        // drops straddling a texel edge on sloping glass meet at their true separation.
+        float texel_depth(uint32_t texel, uint32_t axis, const Vector3& n, const Vector2& offset)
+        {
+            const float nd = get(n, axis);
+            // Only a transfer to another map can see the surface almost edge on.
+            if (fabsf(nd) < 0.25f)
+                return height[texel];
+
+            return height[texel] - texel_size * (get(n, axis_u(axis)) * offset.x + get(n, axis_v(axis)) * offset.y) / nd;
         }
 
         Vector3 texel_position(uint32_t texel, uint32_t face, float fx, float fy)
@@ -306,7 +325,8 @@ namespace spartan
             Vector3 p;
             set(p, axis_u(axis), get(box_min, axis_u(axis)) + x * texel_size);
             set(p, axis_v(axis), get(box_min, axis_v(axis)) + y * texel_size);
-            set(p, axis, height[texel]);
+            const bool centre = fx == 0.5f && fy == 0.5f;
+            set(p, axis, centre ? height[texel] : texel_depth(texel, axis, info_normal(texel_info[texel]), Vector2(fx - 0.5f, fy - 0.5f)));
             return p;
         }
 
@@ -315,11 +335,31 @@ namespace spartan
             return residue_depth * water_density * texel_size * texel_size * 1.0e6f;
         }
 
+        // A swept cell contains one short piece of the drop's path. Store its line
+        // in texel space rather than rounding the entire stream to the 4 mm grid.
+        // The negative integers through 24 bits are exact in the existing RG32F
+        // atlas. High 8 bits are residue mass, low 16 are read by rain_car_trail.
+        uint32_t trail_line(float du, float dv, float radius, float& nx, float& ny)
+        {
+            // The dominant component of the perpendicular is one. This avoids
+            // storing an angle or needing trigonometry in the pixel shader.
+            const bool vertical = fabsf(dv) >= fabsf(du);
+            const float slope = (du == 0.0f && dv == 0.0f) ? 0.0f : (vertical ? -du / dv : -dv / du);
+            const uint32_t tilt = static_cast<uint32_t>((slope + 1.0f) * 15.0f + 0.5f);
+            const float q = static_cast<float>(tilt) / 15.0f - 1.0f;
+            nx = vertical ? 1.0f : q;
+            ny = vertical ? q : 1.0f;
+            const uint32_t width = static_cast<uint32_t>(clamp(radius / 0.0005f, 1.0f, 8.0f) + 0.5f) - 1u;
+            return tilt | (vertical ? 0u : 32u) | (width << 13);
+        }
+
         // micro droplets evaporate on the clock, which runs fast in dry, moving air and nearly stops in a downpour
         float micro_now(uint32_t texel)
         {
             const float left = max(0.0f, 1.0f - (clock - micro[texel * 2 + 1]) / micro_life);
-            return fabsf(micro[texel * 2]) * left;
+            const float value = micro[texel * 2];
+            const float mg = value < 0.0f ? static_cast<float>(static_cast<uint32_t>(-value) >> 16) * (residue_mg() / 255.0f) : value;
+            return mg * left;
         }
 
         void queue_pending(uint32_t texel)
@@ -341,9 +381,9 @@ namespace spartan
 
         constexpr int32_t pending_fresh = -2; // claimed by a tile, it gets its slot once the tiles of the colour are done
 
-        void micro_set(uint32_t texel, float mg, bool swept)
+        void micro_set(uint32_t texel, float value)
         {
-            micro[texel * 2]     = swept ? -mg : mg;
+            micro[texel * 2]     = value;
             micro[texel * 2 + 1] = clock;
             if (!context)
             {
@@ -379,34 +419,32 @@ namespace spartan
         }
 
         // walks a point onto the paint, over an edge onto the neighbouring map, false once it has left the car
-        bool project(uint8_t& face, Vector3& p, uint32_t& texel)
+        bool project(uint8_t& face, Vector3& p, uint32_t& texel, Vector3& normal, float tolerance = transfer_tolerance)
         {
-            if (!locate(face, p, texel))
-                return false;
-
-            uint32_t info = texel_info[texel];
-            uint8_t kind  = info_kind(info);
-            if (kind == kind_empty)
-                return false;
-
-            if (kind == kind_other)
+            // A step can cross one seam. Check both projections so a discontinuity in
+            // either map can't move a drop across a gap to an unrelated panel.
+            for (uint32_t pass = 0; pass < 2; pass++)
             {
-                Vector3 q = p;
-                set(q, face / 2, height[texel]);
-                const uint8_t next = face_of(info_normal(info));
-                uint32_t texel_next;
-                if (!locate(next, q, texel_next) || info_kind(texel_info[texel_next]) != kind_face)
+                Vector2 offset;
+                if (!locate(face, p, texel, &offset))
                     return false;
-                if (fabsf(height[texel_next] - get(q, next / 2)) > transfer_tolerance)
+                const uint32_t info = texel_info[texel];
+                if (info_kind(info) == kind_empty)
                     return false;
 
-                face  = next;
-                texel = texel_next;
-                p     = q;
+                normal              = info_normal(info);
+                const uint32_t axis = face / 2;
+                const float depth   = texel_depth(texel, axis, normal, offset);
+                if (fabsf(depth - get(p, axis)) > tolerance)
+                    return false;
+                set(p, axis, depth);
+                if (info_kind(info) == kind_face)
+                    return true;
+
+                face      = face_of(normal);
+                tolerance = transfer_tolerance;
             }
-
-            set(p, face / 2, height[texel]);
-            return true;
+            return false;
         }
 
         void drop_remove(uint32_t index)
@@ -492,24 +530,23 @@ namespace spartan
             const float mass = a.mass + b.mass;
             Vector3 p   = (a.position * a.mass + b.position * b.mass) / mass;
             a.velocity  = (a.velocity * a.mass + b.velocity * b.mass) / mass;
-            const uint8_t face_before = a.face;
+            uint8_t face = a.face;
             if (b.mass > a.mass)
             {
                 a.seed = b.seed;
-                a.face = b.face;
+                face   = b.face;
             }
             a.mass = mass;
             wash(CarRain::WashKind::Merge, survivor, a.texel, absorbed);
             drop_remove(absorbed);
 
             uint32_t texel;
-            uint8_t face = a.face;
-            if (project(face, p, texel))
+            Vector3 normal;
+            if (project(face, p, texel, normal))
             {
                 // over an edge onto another map, out of reach of this tile's thread, it stays where it is
                 if (context && texel != a.texel && !context->holds(texel))
                 {
-                    a.face = face_before;
                     return;
                 }
 
@@ -520,7 +557,7 @@ namespace spartan
                 a.position = p;
                 a.face     = face;
                 a.texel    = texel;
-                a.normal   = info_normal(texel_info[texel]);
+                a.normal   = normal;
             }
         }
 
@@ -544,6 +581,8 @@ namespace spartan
             const float drop_a     = get(d.position, axis);
             const float footprint  = radius + texel_size * 0.5f;
             const float footprint2 = footprint * footprint;
+            float nx, ny;
+            const uint32_t line = trail_line(get(d.velocity, axis_u(axis)), get(d.velocity, axis_v(axis)), radius, nx, ny);
             for (int32_t dy = -reach; dy <= reach; dy++)
             {
                 const int32_t ty = y + dy;
@@ -558,10 +597,10 @@ namespace spartan
                     const uint32_t t = static_cast<uint32_t>(ty) * atlas_w + static_cast<uint32_t>(tx);
                     if (info_kind(texel_info[t]) != kind_face)
                         continue;
+                    const float gap_u = origin_u + static_cast<float>(tx) * texel_size - drop_u;
                     // the corners of the window lie outside a round footprint
                     if (dx != 0 || dy != 0)
                     {
-                        const float gap_u = origin_u + static_cast<float>(tx) * texel_size - drop_u;
                         const float gap_a = height[t] - drop_a;
                         if (gap_u * gap_u + gap_v * gap_v + gap_a * gap_a > footprint2)
                             continue;
@@ -569,8 +608,11 @@ namespace spartan
 
                     const float gathered = micro_now(t);
                     const float left     = min(residue, max(0.0f, d.mass * 1.0e6f + gathered - 0.05f));
-                    d.mass              += (gathered - left) * 1.0e-6f;
-                    micro_set(t, left, true);
+                    const float offset   = (gap_u * nx + gap_v * ny) / texel_size;
+                    const uint32_t bias  = static_cast<uint32_t>(clamp(offset * 42.0f + 63.0f, 0.0f, 126.0f) + 0.5f);
+                    const uint32_t mass  = static_cast<uint32_t>(left * 255.0f / residue + 0.5f);
+                    d.mass              += (gathered - static_cast<float>(mass) * (residue / 255.0f)) * 1.0e-6f;
+                    micro_set(t, -static_cast<float>(line | (bias << 6) | (mass << 16)));
                     wash(CarRain::WashKind::Sweep, index, t);
                 }
             }
@@ -616,10 +658,10 @@ namespace spartan
             const float total = micro_now(texel) * 1.0e-6f + mass;
             if (total >= drop_mass_nucleate && drop_spawn(texel, face, p, total))
             {
-                micro_set(texel, 0.0f, false);
+                micro_set(texel, 0.0f);
                 return;
             }
-            micro_set(texel, total * 1.0e6f, false);
+            micro_set(texel, total * 1.0e6f);
         }
 
         void rain(const CarRain::Conditions& c, float dt)
@@ -629,6 +671,7 @@ namespace spartan
 
             // in the car's frame the rain comes at it, faces looking forward catch more the faster it goes
             const Vector3 relative    = rain_relative(c);
+            const Vector3 down        = c.gravity.Normalized();
             const float share         = static_cast<float>(face_texels.size()) / static_cast<float>(rain_samples);
             const float texel_area    = texel_size * texel_size;
 
@@ -644,7 +687,14 @@ namespace spartan
                     const uint32_t pick  = hash(seed, i * 2);
                     const uint32_t texel = face_texels[pick % face_texels.size()];
                     const Vector3 n      = info_normal(texel_info[texel]);
-                    const float approach = -n.Dot(relative);
+                    // Gusts reach exposed side windows even in a calm mean flow.
+                    // Only direct wind-driven rain can reach downward-facing panels.
+                    const float mean     = -n.Dot(relative);
+                    float approach       = max(0.0f, mean);
+                    if (n.Dot(down) <= 0.3f)
+                    {
+                        approach += (rain_approach(mean) - approach) * (1.0f - CarRain::GetTexelShelter(texel));
+                    }
                     if (approach <= 0.0f)
                         continue;
 
@@ -741,7 +791,7 @@ namespace spartan
             }
             if (d.state == state_evaporated)
             {
-                micro_set(d.texel, micro_now(d.texel) + max(d.mass, 0.0f) * 1.0e6f, false);
+                micro_set(d.texel, micro_now(d.texel) + max(d.mass, 0.0f) * 1.0e6f);
                 wash(CarRain::WashKind::Settle, index, d.texel);
                 drop_remove(index);
                 return;
@@ -764,8 +814,9 @@ namespace spartan
                 Vector3 p    = d.position + d.velocity * (step / speed);
                 uint8_t face = d.face;
                 uint32_t texel;
+                Vector3 normal;
                 // off the paint, it runs over an edge into the air and drips away
-                if (!project(face, p, texel))
+                if (!project(face, p, texel, normal))
                 {
                     wash(CarRain::WashKind::Lost, index, d.texel);
                     drop_remove(index);
@@ -787,7 +838,7 @@ namespace spartan
 
                 d.position = p;
                 d.face     = face;
-                d.normal   = info_normal(texel_info[texel]);
+                d.normal   = normal;
                 Vector3 v  = d.velocity - d.normal * d.velocity.Dot(d.normal);
                 const float v_length = v.Length();
                 d.velocity = v_length > 1e-6f ? v * (speed / v_length) : Vector3::Zero;
@@ -1218,13 +1269,15 @@ namespace spartan
                     continue;
 
                 render->GetMesh()->GetGeometry(render->GetSubMeshIndex(), &mesh_indices, &mesh_vertices);
-                const Matrix& world  = entity->GetMatrix();
-                const Vector3 origin = Vector3::Zero * world;
+                // Keep the millimetre detail when the car is kilometres from the world origin.
+                Matrix linear = entity->GetMatrix();
+                const Vector3 offset = linear.GetTranslation() - root_position;
+                linear.m30 = linear.m31 = linear.m32 = 0.0f;
                 const uint32_t base  = static_cast<uint32_t>(positions.size());
                 for (const RHI_Vertex_PosTexNorTan& vertex : mesh_vertices)
                 {
-                    positions.push_back(root_inverse * (vertex.get_position() * world - root_position));
-                    normals.push_back(root_inverse * (vertex.get_normal() * world - origin).Normalized());
+                    positions.push_back(root_inverse * (vertex.get_position() * linear + offset));
+                    normals.push_back(root_inverse * (vertex.get_normal() * linear).Normalized());
                 }
                 for (uint32_t index : mesh_indices)
                 {
@@ -1754,7 +1807,8 @@ namespace spartan
 
         uint8_t face = face_of(normal);
         Vector3 p    = point;
-        if (!project(face, p, texel) || info_kind(texel_info[texel]) != kind_face)
+        Vector3 projected_normal;
+        if (!project(face, p, texel, projected_normal, tolerance))
             return false;
 
         return (p - point).LengthSquared() <= tolerance * tolerance;

@@ -29,7 +29,7 @@ namespace spartan
     struct SurfaceWaterTexel
     {
         uint32_t texel = 0;    // atlas index
-        float mass     = 0.0f; // milligrams of micro droplets, negative when a drop swept it and left only its residue
+        float mass     = 0.0f; // milligrams of micro droplets, or a negative packed residue and trail (CarRain.cpp)
         float stamp    = 0.0f; // evaporation clock at the change
         float padding  = 0.0f;
     };

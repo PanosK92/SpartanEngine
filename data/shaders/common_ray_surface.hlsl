@@ -283,7 +283,7 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
         rain.vehicle          = false;
         rain.position         = hit_pos;
         rain.geometric_normal = geometric;
-        rain.object_origin    = 0.0f;
+        rain.offset           = hit_pos;
         rain.object_rotation  = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
         rain.porosity         = is_ground ? (terrain_shaded ? 0.88f : ground_water_porosity(terrain_shaded, is_paint)) : saturate((roughness - 0.3f) * 1.8f) * (1.0f - metallic);
         rain.water            = puddle_water;

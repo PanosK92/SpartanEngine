@@ -3757,6 +3757,13 @@ namespace spartan
         cmd_list->CopyBufferRegion(dst, offset, staging, src_offset, size);
         b.gpu_used_buffers.insert(dst);
 
+        // The copy is now the last access on this queue. Otherwise the next
+        // dispatch may acquire from a previous queue with SYNC_NONE after a local write.
+        m_tracked_buffer_history[buffer->GetObjectId()] = {
+            RHI_Resource_Access::Write, RHI_Resource_Usage::Transfer, RHI_Barrier_Scope::Transfer,
+            m_queue ? m_queue->GetType() : RHI_Queue_Type::Max
+        };
+
         // defer per-buffer copy visibility until the next draw/dispatch/barrier flush so back-to-back uploads emit zero barriers between copies
         cmd_state::push_buffer_barrier(b, dst, D3D12_BARRIER_SYNC_COPY, buffer_gpu_sync, D3D12_BARRIER_ACCESS_COPY_DEST, buffer_gpu_access);
     }

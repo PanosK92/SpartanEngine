@@ -2300,7 +2300,9 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     bool is_road            = (material.flags & (1u << 22)) != 0;
     bool is_paint           = (material.flags & (1u << 23)) != 0;
     bool is_ground          = terrain_shaded || is_road || is_paint;
-    float3 geometric_normal = normalize(vertex.normal);
+    // A two-sided pane seen from the cabin still carries water on the outside.
+    float rain_face_sign    = pass_is_transparent() && !is_front_face ? -1.0f : 1.0f;
+    float3 geometric_normal = normalize(vertex.normal) * rain_face_sign;
     float footprint         = max(length(dpdx_world), length(dpdy_world));
     float ground_porosity   = ground_water_porosity(terrain_shaded, is_paint);
     float rain_exposed      = 0.0f;
@@ -2319,7 +2321,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     }
 
     // rain, the soak, beads and rivulets on everything the sky reaches
-    bool rain_detail = false;
     if ((rain_exposed > 0.0f || puddle_water > 0.0f || (rain_vehicle && (buffer_frame.rain_vehicle.x > 0.0f || rain_car_active()))) && !surface.is_water())
     {
 #if defined(INDIRECT_DRAW)
@@ -2333,7 +2334,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         rain_surface.vehicle          = rain_vehicle;
         rain_surface.position         = position_world;
         rain_surface.geometric_normal = geometric_normal;
-        rain_surface.object_origin    = object_transform[3].xyz;
+        rain_surface.offset           = position_world - (rain_vehicle && rain_car_active() ? buffer_frame.rain_car_origin.xyz : object_transform[3].xyz);
         rain_surface.object_rotation  = float3x3(normalize(object_transform[0].xyz), normalize(object_transform[1].xyz), normalize(object_transform[2].xyz));
         // no authored porosity, rough dielectrics drink water and metals and coatings shed it
         rain_surface.porosity         = is_ground ? (terrain_shaded ? 0.88f : ground_porosity) : saturate((roughness - 0.3f) * 1.8f) * (1.0f - metalness);
@@ -2346,7 +2347,9 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 #else
         rain_surface.detail           = !is_ground;
 #endif
-        rain_detail = rain_apply(rain_surface, albedo.rgb, normal, roughness, metalness, pass_is_transparent()) > 0.0f;
+        float3 exterior = normal * rain_face_sign;
+        rain_apply(rain_surface, albedo.rgb, exterior, roughness, metalness, pass_is_transparent());
+        normal = exterior * rain_face_sign;
     }
     // geometric specular antialiasing, yamada 2018, the screen space normal variance is folded
     // into the ggx width so sub pixel detail (normal maps AND tightly curved smooth metals) rolls off into roughness instead of shimmering

@@ -190,13 +190,18 @@ float3 rain_lift(float2 delta, uint axis, float3 n)
 // apex follows, keeps whichever drop covers the pixel the most, the rim is its contact line
 // a real contact line snags on specks and scratches, so each drop gets its own lopsided outline, and some are two
 // drops caught mid merge, e1 and e2 span the tangent plane so the outline is measured on the paint itself
-void rain_drop_shade(float3 o, float3 lean, float3 e1, float3 e2, float seed, float resolved, inout float coverage, inout float3 slope, inout float rim)
+void rain_drop_shade(float3 o, float3 lean, float3 e1, float3 e2, float seed, float resolved, inout float coverage, inout float3 slope, inout float rim,
+    float pixel_width = 0.0f, float speed = 0.0f)
 {
     float lean_len = length(lean);
     float3 along_d = lean_len > 1e-4f ? lean / lean_len : 0.0f;
     lean_len       = min(lean_len, 1.5f);
     float along    = dot(o, along_d);
     float3 across  = o - along_d * along;
+    // The receding side narrows and stretches into the track as the cap slides.
+    float tail     = saturate(speed * 5.0f) * saturate(-along);
+    across        *= 1.0f + 0.65f * tail;
+    along         /= 1.0f + 0.9f * tail;
     along         /= 1.0f + 0.6f * lean_len * saturate(along * 0.5f + 0.5f);
     float3 q       = along_d * along + across;
     float x        = dot(q, e1);
@@ -230,12 +235,13 @@ void rain_drop_shade(float3 o, float3 lean, float3 e1, float3 e2, float seed, fl
         sdf            = lerp(sdf2, sdf, blend) - 0.3f * blend * (1.0f - blend);
         grad           = normalize(lerp(q2 / max(r_small, 1e-4f), grad, blend));
     }
-    if (sdf >= 0.0f)
+    float edge = min(pixel_width * 0.5f, 0.5f);
+    if (sdf >= edge)
         return;
 
     float s     = saturate(1.0f + sdf);
     float s2    = s * s;
-    float cover = (1.0f - smoothstep(0.85f, 1.0f, s2)) * resolved;
+    float cover = (1.0f - smoothstep(-max(edge, 0.08f), edge, sdf)) * resolved;
     if (cover <= coverage)
         return;
 
@@ -243,7 +249,7 @@ void rain_drop_shade(float3 o, float3 lean, float3 e1, float3 e2, float seed, fl
     float3 apex = grad * s - along_d * lean_len * 0.35f * (1.0f - s2);
     coverage    = cover;
     slope       = apex / max(cap, 0.2f) * 0.55f * resolved;
-    rim         = max(rim, smoothstep(0.7f, 0.97f, s2) * resolved);
+    rim         = smoothstep(0.65f, 0.97f, s2) * cover;
 }
 
 // one population of drops on one projection plane
@@ -479,18 +485,43 @@ bool rain_car_active()
     return buffer_frame.rain_car_atlas.w > 0.0f;
 }
 
-// milligrams of micro water left on a texel, negative where a drop swept it and left only its residue
-float rain_car_micro(int2 texel)
+// Reconstruct the line swept by a moving drop (CarRain::drop_sweep).
+// Project its gradient onto the actual panel to keep the width in metres
+// even on a raked screen. A fresh ridge drains into a much flatter film.
+float4 rain_car_trail(int2 texel, float2 delta, uint axis, float3 n, float footprint)
 {
-    float2 m   = tex_car_rain_micro.Load(int3(texel, 0));
-    float left = saturate(1.0f - (buffer_frame.rain_car_origin.w - m.y) / buffer_frame.rain_car_micro.x);
-    return m.x * left;
+    float2 m = tex_car_rain_micro.Load(int3(texel, 0));
+    if (m.x >= 0.0f)
+        return 0.0f;
+
+    uint bits   = uint(-m.x);
+    float age   = max(0.0f, buffer_frame.rain_car_origin.w - m.y);
+    float left  = float(bits >> 16) / 255.0f * saturate(1.0f - age / buffer_frame.rain_car_micro.x);
+    if (left <= 0.0f)
+        return 0.0f;
+
+    // Capillary breakup leaves a few pinned bulges as the thinner parts
+    // drain. Anchor them to the surface so they never swim with the view.
+    float pin   = rain_hash(texel, 76u);
+    float fresh = exp2(-age * lerp(0.65f, 0.22f, pin));
+    float tilt  = float(bits & 31u) / 15.0f - 1.0f;
+    float2 perp = (bits & 32u) != 0u ? float2(tilt, 1.0f) : float2(1.0f, tilt);
+    float bias  = (float((bits >> 6) & 127u) - 63.0f) / 42.0f;
+    float3 grad = axis == 0u ? float3(0, perp) : (axis == 1u ? float3(perp.x, 0, perp.y) : float3(perp, 0));
+    grad       -= n * dot(grad, n);
+    float inv   = rsqrt(max(dot(grad, grad), 1e-5f));
+    float x     = (dot(delta, perp) + bias) * buffer_frame.rain_car_box.w * inv;
+    float width = (1.0f + float((bits >> 13) & 7u)) * 0.00025f * lerp(0.45f, 0.8f, fresh) * (0.65f + 0.7f * pin);
+    float half_pixel = max(footprint * 0.5f, 0.00005f);
+    float cover = (1.0f - smoothstep(width - half_pixel, width + half_pixel, abs(x))) * saturate(width / half_pixel);
+    float t     = clamp(x / max(width, half_pixel), -1.0f, 1.0f);
+    return float4(grad * inv * t, 1.0f) * (cover * left * (0.03f + 0.97f * fresh));
 }
 
 // returns how much of the pixel a drop or micro droplet covers, slope is the world space tilt of its cap
 // film is the residue the running drops wetted the paint with, film_slope the tilt of that film's edges
 // false when the pixel is not paint the simulation knows
-bool rain_car(float3 position, float3 geometric_normal, float footprint, out float coverage, out float3 slope_world, out float rim, out float film, out float3 film_slope_world)
+bool rain_car(float3 offset, float3 geometric_normal, float footprint, out float coverage, out float3 slope_world, out float rim, out float film, out float3 film_slope_world)
 {
     coverage         = 0.0f;
     slope_world      = 0.0f;
@@ -500,7 +531,7 @@ bool rain_car(float3 position, float3 geometric_normal, float footprint, out flo
 
     // car local, rows of r are the car's axes
     float3x3 r = float3x3(buffer_frame.rain_vehicle_axis[0].xyz, buffer_frame.rain_vehicle_axis[1].xyz, buffer_frame.rain_vehicle_axis[2].xyz);
-    float3 p   = mul(r, position - buffer_frame.rain_car_origin.xyz);
+    float3 p   = mul(r, offset);
     float3 n   = mul(r, geometric_normal);
     float3 a   = abs(n);
     uint axis  = a.x > a.y ? (a.x > a.z ? 0u : 2u) : (a.y > a.z ? 1u : 2u);
@@ -523,22 +554,26 @@ bool rain_car(float3 position, float3 geometric_normal, float footprint, out flo
     float3 e2    = cross(n, e1);
     float3 slope = 0.0f;
 
-    // the residue, bilinear so its edges follow the paths instead of the texel grid
+    // Adjacent sweeps overlap. Blend their transverse profiles at turns and junctions.
+    if (footprint < 0.008f)
     {
-        float2 f  = atlas - 0.5f;
-        int2 t0   = int2(floor(f));
-        float2 w  = f - floor(f);
-        float4 m  = float4(rain_car_micro(t0), rain_car_micro(t0 + int2(1, 0)), rain_car_micro(t0 + int2(0, 1)), rain_car_micro(t0 + int2(1, 1)));
-        float4 wet = saturate(-m / max(buffer_frame.rain_car_micro.y, 1e-6f));
-        float value = lerp(lerp(wet.x, wet.y, w.x), lerp(wet.z, wet.w, w.x), w.y);
-        film        = smoothstep(0.2f, 0.6f, value);
-        float2 grad = float2(lerp(wet.y - wet.x, wet.w - wet.z, w.y), lerp(wet.z - wet.x, wet.w - wet.y, w.x));
-        float3 film_slope = rain_lift(-grad, axis, n) * 0.08f;
-        film_slope_world  = mul(film_slope, r);
+        int2 t0 = int2(floor(atlas - 0.5f));
+        float2 w = frac(atlas - 0.5f);
+        float4 trail = 0.0f;
+        [unroll]
+        for (uint k = 0; k < 4; k++)
+        {
+            int2 corner = int2(k & 1u, k >> 1u);
+            float2 weight = lerp(1.0f - w, w, float2(corner));
+            trail += rain_car_trail(t0 + corner, w - corner, axis, n, footprint) * (weight.x * weight.y);
+        }
+        film             = trail.w;
+        film_slope_world = mul(trail.xyz, r);
     }
 
     // micro droplets, a few per texel at spots of their own, too small to ever slide, gone when a drop sweeps by
-    float micro_mg = rain_car_micro(texel);
+    float2 micro   = tex_car_rain_micro.Load(int3(texel, 0));
+    float micro_mg = micro.x * saturate(1.0f - (buffer_frame.rain_car_origin.w - micro.y) / buffer_frame.rain_car_micro.x);
     if (micro_mg > 0.004f)
     {
         uint count       = min(4u, uint(ceil(micro_mg / 0.1f)));
@@ -553,7 +588,7 @@ bool rain_car(float3 position, float3 geometric_normal, float footprint, out flo
                 float2 h      = rain_hash2(texel, 40u + k);
                 float2 centre = margin + h * (1.0f - 2.0f * margin);
                 float3 rel    = rain_lift((atlas - float2(texel) - centre) * s, axis, n);
-                rain_drop_shade(rel / bead_r, 0.0f, e1, e2, h.x, resolved, coverage, slope, rim);
+                rain_drop_shade(rel / bead_r, 0.0f, e1, e2, h.x, resolved, coverage, slope, rim, footprint / bead_r);
             }
         }
     }
@@ -585,7 +620,7 @@ bool rain_car(float3 position, float3 geometric_normal, float footprint, out flo
         float3 rel      = rain_lift((atlas - drop.uv) * s, axis, n);
         float3 lean     = drop.lean - n * dot(drop.lean, n);
         float resolved  = 1.0f - saturate(footprint / drop.radius * 0.35f - 0.5f);
-        rain_drop_shade(rel / drop.radius, lean, e1, e2, drop.seed, max(resolved, 0.3f), coverage, slope, rim);
+        rain_drop_shade(rel / drop.radius, lean, e1, e2, drop.seed, resolved, coverage, slope, rim, footprint / drop.radius, drop.speed);
     }
 
     slope_world = mul(slope, r);
@@ -596,7 +631,7 @@ struct RainSurface
 {
     float3 position;         // world
     float3 geometric_normal; // world, normalized
-    float3 object_origin;    // world position of the object's pivot, beads ride with it
+    float3 offset;           // from the object's pivot, or the simulated car's root, in world axes
     float3x3 object_rotation; // rows are the object's world axes, the drops are laid out in its frame and turn with it
     float  porosity;         // 0 sealed to 1 soaks up everything
     float  water;            // standing water already on this pixel from the puddles
@@ -607,8 +642,19 @@ struct RainSurface
     bool   vehicle;          // part of the occupied car, its drops answer the car's g forces and it carries its own wetness
 };
 
-// darkening, glaze, beads, rivulets and ripples, returns how much of the pixel is now water
-float rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, bool transparent)
+// The same cap and contact line shade simulated drops and the procedural population on scenery.
+void rain_apply_bead(float3 n, float3 slope, float coverage, float rim, bool transparent,
+    inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness)
+{
+    normal    = normalize(lerp(normal, normalize(n + slope), coverage));
+    roughness = lerp(roughness, 0.02f, coverage);
+    metalness = lerp(metalness, metalness * 0.6f, coverage);
+    if (!transparent)
+        albedo *= lerp(1.0f, 0.9f, coverage) * (1.0f - 0.35f * rim);
+}
+
+// Return water coverage and contact line coverage separately for transmission through glass.
+float2 rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, bool transparent)
 {
     float wet  = s.exposure * rain_weather_wetness();
     float rain = rain_weather_rain() * s.exposure;
@@ -654,12 +700,10 @@ float rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout 
     }
 
     float water = 0.0f;
-
-    // offset from the object's pivot, the drops and veins are laid out in its frame so they ride along as it drives and turns
-    float3 d       = s.position - s.object_origin;
+    float contact = 0.0f;
 
     // ripples on anything flat and wet enough to hold a film, strongest in the pools
-    if (rain > 0.0f && up > 0.8f)
+    if (rain > 0.0f && up > 0.8f && !s.vehicle && !transparent)
     {
         float resolved = 1.0f - saturate(s.footprint * 90.0f - 0.5f);
         float strength = (s.water + 0.2f * wet * (1.0f - s.water)) * resolved * smoothstep(0.8f, 0.95f, up);
@@ -675,36 +719,27 @@ float rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout 
     {
         float coverage, rim, film;
         float3 slope, film_slope;
-        if (rain_car(s.position, n, s.footprint, coverage, slope, rim, film, film_slope))
+        if (rain_car(s.offset, n, s.footprint, coverage, slope, rim, film, film_slope))
         {
-            // the residue is a few microns of water on paint the rain already wets, it only sharpens the reflection a little
-            // and its edges bend it, a strong contrast reads as dried salt rather than water
             if (film > 0.0f)
             {
-                normal    = normalize(normal + film_slope * film);
+                normal    = normalize(normal + film_slope * 0.32f);
                 roughness = lerp(roughness, min(roughness, 0.06f), film * 0.5f);
                 if (!transparent)
                 {
                     albedo *= lerp(1.0f, 0.96f, film);
                 }
-                water = max(water, film * 0.2f);
+                water = film;
             }
 
             if (coverage > 0.0f)
             {
-                float3 bead_normal = normalize(n + slope);
-                normal    = normalize(lerp(normal, bead_normal, coverage));
-                roughness = lerp(roughness, 0.02f, coverage);
-                metalness = lerp(metalness, metalness * 0.6f, coverage);
-                if (!transparent)
-                {
-                    // the contact line refracts the paint out of view, a thin dark ring around each drop
-                    albedo *= lerp(1.0f, 0.9f, coverage) * (1.0f - 0.35f * rim);
-                }
+                rain_apply_bead(n, slope, coverage, rim, transparent, albedo, normal, roughness, metalness);
                 water = max(water, coverage);
+                contact = rim;
             }
         }
-        return max(water, s.water);
+        return float2(max(water, s.water), contact);
     }
 
     if (s.detail && wet > 0.0f)
@@ -726,19 +761,12 @@ float rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout 
 
             float3 slope;
             float rim;
-            float coverage = rain_drops(mul(r, d), mul(r, n), density, s.footprint, time, forces, slope, rim);
+            float coverage = rain_drops(mul(r, s.offset), mul(r, n), density, s.footprint, time, forces, slope, rim);
             if (coverage > 0.0f)
             {
-                float3 bead_normal = normalize(n + mul(slope, r));
-                normal    = normalize(lerp(normal, bead_normal, coverage));
-                roughness = lerp(roughness, 0.02f, coverage);
-                metalness = lerp(metalness, metalness * 0.6f, coverage);
-                if (!transparent)
-                {
-                    // the contact line refracts the paint out of view, a thin dark ring around each drop
-                    albedo *= lerp(1.0f, 0.9f, coverage) * (1.0f - 0.35f * rim);
-                }
+                rain_apply_bead(n, mul(slope, r), coverage, rim, transparent, albedo, normal, roughness, metalness);
                 water = max(water, coverage);
+                contact = rim;
             }
         }
 
@@ -752,10 +780,11 @@ float rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout 
             float3 slope;
             float rim;
             float density  = wet * (0.5f + 0.4f * smooth_surface) * steep;
-            float coverage = rain_veins(mul(r, d), mul(r, n), mul(r, pull), density, s.footprint, time, forces, slope, rim) * vein_resolved;
+            float coverage = rain_veins(mul(r, s.offset), mul(r, n), mul(r, pull), density, s.footprint, time, forces, slope, rim) * vein_resolved;
             if (coverage > 0.0f)
             {
                 normal    = normalize(normal + mul(slope, r) * vein_resolved);
+                contact   = max(contact, rim * vein_resolved);
                 roughness = lerp(roughness, 0.02f, coverage);
                 if (!transparent)
                 {
@@ -767,7 +796,7 @@ float rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout 
         }
     }
 
-    return max(water, s.water);
+    return float2(max(water, s.water), contact);
 }
 
 #endif

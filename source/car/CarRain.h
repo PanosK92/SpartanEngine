@@ -71,7 +71,7 @@ namespace spartan
         static math::Vector3 GetBoxMin();
         static math::Vector4 GetFaceRect(uint32_t face); // xy origin, zw size, texels
         static const std::vector<float>& GetSurface();   // axis coordinate of the face each texel belongs to, huge where none
-        static const std::vector<float>& GetMicro();     // mass and stamp per texel, interleaved, the gpu layout
+        static const std::vector<float>& GetMicro();     // mass or packed trail, then clock stamp per texel
         static float GetClock();
         static float GetMicroLife();
         static float GetResidueMass(); // milligrams

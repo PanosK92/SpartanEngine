@@ -91,6 +91,44 @@ float2 compute_refraction_uv(float3 surface_pos_ws, float3 refracted_dir_ws, flo
     return uv;
 }
 
+// The parallel interfaces of the glass cancel in direction. From the cabin
+// a ray enters water through the pane and exits the cap. From outside it
+// crosses them in reverse. A flat patch therefore has zero deflection.
+float3 rain_transmission(float3 incident, float3 pane, float3 cap, bool outside, float2 screen_uv,
+    float pane_depth, float rim, uint view_id)
+{
+    const float ior = 1.333f;
+    float3 entry = outside ? cap : pane;
+    float3 exit_normal = outside ? pane : cap;
+    float3 water = refract(incident, entry, rcp(ior));
+    float cos_i = saturate(-dot(water, exit_normal));
+    float k = 1.0f - ior * ior * (1.0f - cos_i * cos_i);
+    float cos_t = sqrt(saturate(k));
+    float3 ray = ior * water + (ior * cos_i - cos_t) * exit_normal;
+
+    // Project directions, not distant world positions. Limit the angular
+    // footprint at grazing angles and reject a ray hitting the cabin trim.
+    float3 local = tex.SampleLevel(samplers[sampler_bilinear_clamp], screen_uv_to_render_uv(screen_uv), 0).rgb;
+    float3 through = local;
+    float escape = smoothstep(-0.08f, 0.08f, k) * (1.0f - pow5(1.0f - cos_t));
+    if (escape > 0.0f)
+    {
+        float4 clip = mul(float4(ray, 0.0f), get_view_projection_for_view(view_id));
+        float2 delta = ndc_to_uv(clip.xy / max(clip.w, 0.1f)) - screen_uv;
+        delta *= rsqrt(1.0f + dot(delta, delta) * 25.0f);
+        float2 uv = screen_uv + delta;
+        if (is_valid_uv(uv))
+        {
+            float depth = linearize_depth(tex4.SampleLevel(samplers[sampler_point_clamp], uv, 0).r);
+            float travel = saturate(1.0f - pane_depth / max(depth, 1e-4f));
+            float2 at = screen_uv_to_render_uv(lerp(screen_uv, uv, travel));
+            through = lerp(local, tex.SampleLevel(samplers[sampler_bilinear_clamp], at, 0).rgb, screen_fade(uv));
+        }
+    }
+    // Above the critical angle only light scattered within the rim escapes.
+    return lerp(local * 0.36f, through, escape) * (1.0f - 0.28f * rim);
+}
+
 #ifdef RAY_TRACING_ENABLED
 float trace_forward_light_visibility(Surface surface, Light light, bool is_glass)
 {
@@ -375,7 +413,8 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
     // rain beads and rivulets on car windshields and exposed glass (evaluated with the outward exterior normal)
     const bool rain_vehicle = (vertex.draw_flags & (1u << 7)) != 0u;
     float rain_exposed      = rain_weather_wetness() > 0.0f ? rain_exposure(position_world, exterior_normal) : 0.0f;
-    bool rain_detail        = false;
+    float2 rain_detail      = 0.0f;
+    float3 pane_normal      = normal;
     if (rain_exposed > 0.0f || (rain_vehicle && (buffer_frame.rain_vehicle.x > 0.0f || rain_car_active())))
     {
         float4x4 object_transform = draw_data[buffer_pass.draw_index].transform;
@@ -383,7 +422,8 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         rain_surface.vehicle          = rain_vehicle;
         rain_surface.position         = position_world;
         rain_surface.geometric_normal = exterior_normal;
-        rain_surface.object_origin    = object_transform[3].xyz;
+        float3 pivot                  = rain_vehicle && rain_car_active() ? buffer_frame.rain_car_origin.xyz : object_transform[3].xyz;
+        rain_surface.offset           = (get_camera_position_for_view(vertex.view_id) - pivot) + camera_to_pixel;
         rain_surface.object_rotation  = float3x3(normalize(object_transform[0].xyz), normalize(object_transform[1].xyz), normalize(object_transform[2].xyz));
         rain_surface.porosity         = saturate((roughness - 0.3f) * 1.8f) * (1.0f - metalness);
         rain_surface.water            = 0.0f;
@@ -392,9 +432,16 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         rain_surface.macro_height     = -1.0f;
         rain_surface.detail           = true;
         float3 rain_normal            = normal * face_sign;
-        rain_detail                   = rain_apply(rain_surface, albedo.rgb, rain_normal, roughness, metalness, true) > 0.0f;
+        rain_detail                   = rain_apply(rain_surface, albedo.rgb, rain_normal, roughness, metalness, true);
         normal                        = rain_normal * face_sign;
     }
+
+    // The dashboard reflects in the dry inner surface. Only transmitted
+    // light crosses the exterior droplets when seen from the driver's seat.
+    const float3 cap_normal = normal;
+    const bool thin_glass = material.is_thin_walled() && material.alpha_blend <= 0.0f;
+    if (thin_glass && !is_front_face)
+        normal = pane_normal;
 
     // An exterior soap layer scatters light rather than refracting the cabin behind it.
     // Reuse the same moving edge and coverage texture as the surrounding body panels.
@@ -408,7 +455,9 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         normal = exterior * face_sign;
     }
 
-    // geometric specular antialiasing on curved, textured, or rain-beaded glass
+    // Normal variance broadens specular highlights. It must not turn a clear
+    // pane into frosted glass at every high-curvature droplet edge.
+    const float transmission_roughness = roughness;
     {
         const float SPECULAR_AA_SIGMA2 = 0.25f;
         const float SPECULAR_AA_KAPPA  = 0.18f;
@@ -632,38 +681,25 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
 
         float3 refracted_term = 0.0f;
         float  refract_weight = 0.0f;
-        float  rain_refract   = rain_detail ? saturate(length(surface.normal - face_normal) * 4.0f) : 0.0f;
-
-        // thin-walled clear glass composites purely through hardware dual-source blending so stacked panes stay crisp;
-        // thick-walled, frosted, or rain-beaded glass blends in refracted/blurred radiance from the post-fog background snapshot
-        if (pass_bool(pass_transparent::has_refraction_source) && (!surface.thin_walled || surface.roughness > 0.06f || rain_refract > 0.0f))
+        bool has_source = pass_bool(pass_transparent::has_refraction_source);
+        if (has_source && surface.thin_walled && transmission_roughness <= 0.06f && rain_detail.x > 0.0f)
         {
-            refract_weight = surface.thin_walled ? max(smoothstep(0.06f, 0.20f, surface.roughness), rain_refract) : 1.0f;
+            refract_weight = saturate(rain_detail.x);
+            refracted_term = rain_transmission(view_dir_in, pane_normal, cap_normal, is_front_face, screen_uv,
+                linearize_depth(surface.depth), rain_detail.y, vertex.view_id) * kT * refract_weight;
+        }
+        else if (has_source && (!surface.thin_walled || transmission_roughness > 0.06f))
+        {
+            refract_weight = surface.thin_walled ? smoothstep(0.06f, 0.20f, transmission_roughness) : 1.0f;
             float depth_transparent = linearize_depth(surface.depth);
             float3 refracted_dir    = compute_refracted_dir(view_dir_in, surface.normal, glass_ior_air, ior_material);
             float2 refracted_uv     = render_uv;
 
-            if (dot(refracted_dir, refracted_dir) >= 0.001f)
+            if (!surface.thin_walled && dot(refracted_dir, refracted_dir) >= 0.001f)
             {
-                if (!surface.thin_walled)
-                {
-                    float3 tangent     = view_dir_in - surface.normal * dot(view_dir_in, surface.normal);
-                    float2 fallback_uv = render_uv + tangent.xz * (glass.optical_path * glass_parallax_scale) * get_render_uv_scale();
-                    refracted_uv       = compute_refraction_uv(surface.position, refracted_dir, depth_transparent, is_valid_render_uv(fallback_uv) ? fallback_uv : render_uv);
-                }
-                else if (rain_refract > 0.0f)
-                {
-                    float3 bent_pos  = surface.position + (refracted_dir - view_dir_in) * 0.12f;
-                    float2 candidate = world_to_uv(bent_pos) * get_render_uv_scale();
-                    if (is_valid_render_uv(candidate))
-                    {
-                        float candidate_depth = linearize_depth(tex4.SampleLevel(samplers[sampler_point_clamp], render_uv_to_screen_uv(candidate), 0.0f).r);
-                        if (candidate_depth > depth_transparent)
-                        {
-                            refracted_uv = candidate;
-                        }
-                    }
-                }
+                float3 tangent     = view_dir_in - surface.normal * dot(view_dir_in, surface.normal);
+                float2 fallback_uv = render_uv + tangent.xz * (glass.optical_path * glass_parallax_scale) * get_render_uv_scale();
+                refracted_uv       = compute_refraction_uv(surface.position, refracted_dir, depth_transparent, is_valid_render_uv(fallback_uv) ? fallback_uv : render_uv);
             }
 
             float2 delta = refracted_uv - render_uv;
