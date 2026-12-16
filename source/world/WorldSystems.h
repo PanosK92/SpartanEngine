@@ -20,18 +20,63 @@ namespace spartan::world_systems
         std::vector<std::string> habitat_tags;
     };
 
+    struct MarinePopulation
+    {
+        std::string asset;
+        int coastal_groups = 0;
+        int ocean_groups = 0;
+        float max_depth = 0;
+        float radius = 0;
+        std::string habitat_tag;
+    };
+
+    struct TrafficVehicle
+    {
+        std::string file;
+        float red, green, blue;
+        bool metallic;
+    };
+
+    // Green wood fallback for worlds without tree material overrides.
+    struct TreeWood
+    {
+        float strength  = 45.0e6f; // modulus of rupture, Pa
+        float stiffness = 8.0e9f;  // modulus of elasticity, Pa
+        float density   = 850.0f;  // kg/m^3
+        float anchorage = 145.0f;  // root turning moment per kg of stem, N m/kg
+    };
+
+    struct TreeWoodRule
+    {
+        std::string name_fragment;
+        TreeWood wood;
+    };
+
+    struct CourseOption
+    {
+        std::string tag;
+        std::string label;
+        bool circuits_only;
+    };
+
     // Optional world systems, enabled by the world or its companion script.
     // Reset before every load so one world's setup never leaks into the next.
     struct Config
     {
         bool ambient_wildlife   = false;
         std::unordered_map<std::string, WildlifePopulation> wildlife;
+        std::unordered_map<std::string, MarinePopulation> marine_populations;
+        std::vector<TrafficVehicle> traffic_fleet;
+        std::vector<TreeWoodRule> tree_wood_rules;
+        std::vector<CourseOption> course_options;
         bool ambient_atmosphere = false;
         bool road_details       = false;
-        std::string map_title; // nonempty enables the terrain map and navigation HUD
+        std::string map_title; // optional display name exposed to the world script
+        std::string watermark_text;
         std::string player_model; // optional compatible player rig, selected before play
         std::string layered_roads_parent;       // splines under this entity get the layered asphalt/paint/shoulder finish
         std::string layered_roads_material_dir; // holds asphalt_track_* and gravel_road_* textures
+        std::string layered_roads_baked_dir; // optional separate location for the deck and paint maps
         std::string layered_roads_material_prefix = "road"; // materials are <prefix>_asphalt, <prefix>_road_paint, <prefix>_road_shoulder
     };
 

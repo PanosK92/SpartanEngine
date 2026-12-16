@@ -87,7 +87,9 @@ The engine looks for `project/<world>_resources/scripts/<world>.lua` when a worl
 | Callback | When |
 | -------- | ---- |
 | `Start()` | First frame of play |
+| `Input()` | After input polling, before simulation, including while paused. Starts after `Start` has run. |
 | `Tick(dt)` | Every frame of play, `dt` in seconds |
+| `Draw()` | After the world and player updates, including while paused |
 | `Stop()` | When play stops |
 
 ```lua
@@ -142,9 +144,10 @@ The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table`
 
 | Table | Functions |
 | ----- | --------- |
-| `World` | `GetName`, `GetFilePath`, `GetBoundingBox`, `GetEntities`, `GetEntitiesLights`, `CreateEntity`, `RemoveEntity`, `GetEntityByName`, `GetEntityById`, `GetCameraEntity`, `SetActiveCamera`, `GetActiveCameraOverride`, `GetDirectionalLight`, `GetDaylightIlluminance`, `GetLightCount`, `GetAudioSourceCount`, `Raycast(origin, direction, max_distance)` returning `{ entity, position }` or `nil` |
+| `World` | `GetName`, `GetFilePath`, `GetBoundingBox`, `GetEntities`, `GetEntitiesWithTag(tag, prefix)`, `GetEntitiesLights`, `CreateEntity`, `RemoveEntity`, `GetEntityByName`, `GetEntityById`, `GetCameraEntity`, `SetActiveCamera`, `GetActiveCameraOverride`, `GetDirectionalLight`, `GetDaylightIlluminance`, `GetLightCount`, `GetAudioSourceCount`, `Raycast(origin, direction, max_distance)` returning `{ entity, position }` or `nil` |
 | `World` (environment) | `Get/SetTimeOfDay`, `Get/SetWind`, `Get/SetPuddliness`, `Get/SetRain`, `Get/SetCloudCoverage`, `SetDateUtc`, `GetAirTemperature`, `GetRoadTemperature` |
-| `WorldSystems` | `SetAmbientWildlife(bool)`, `SetAmbientAtmosphere(bool)`, `SetRoadDetails(bool)`, `SetLayeredRoads(parent, material_dir, prefix)` |
+| `WorldSystems` | [World configuration](#world-configuration) for populations, roads, traffic and materials |
+| `WorldMap`, `RoadRace` | [World maps and road races](#world-maps-and-road-races) |
 | `Input` | `GetKey(key)`, `GetKeyDown(key)`, `GetKeyUp(key)`, `GetMouseDelta`, `GetMouseWheelDelta`, `GetGamepadThumbStickLeft` |
 | `Timer` | `GetDeltaTimeSec`, `GetDeltaTimeMs`, `GetDeltaTimeRealSec`, `GetDeltaTimeSmoothedSec`, `GetTimeSec`, `GetTimeMs`, `GetSimTimeSec`, `Get/SetTimeScale`, `Get/SetFPSLimit` |
 | `Engine` | `IsEditorVisible`, `IsPlaying`, `IsPaused`, `Quit` |
@@ -160,7 +163,7 @@ The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table`
 
 | Area | Methods |
 | ---- | ------- |
-| Identity | `GetName`, `SetName`, `GetObjectID`, `Clone`, `IsTransient`, `SetTransient` |
+| Identity | `GetName`, `SetName`, `HasTag`, `GetTagValue(prefix)`, `GetObjectID`, `Clone`, `IsTransient`, `SetTransient` |
 | Transform | `Get/SetPosition`, `Get/SetRotation`, `Get/SetScale`, the `...Local` versions, `Translate`, `Rotate`, `GetForward`, `GetBackward`, `GetRight`, `GetLeft`, `GetUp`, `GetDown` |
 | Hierarchy | `GetParent`, `SetParent`, `GetChildren`, `HasChildren`, `GetChildrenCount`, `GetChildByName`, `GetChildByIndex`, `GetDescendantByName`, `GetDescendants`, `IsDescendantOf`, `ForEachChild(fn)`, `ForEachDescendant(fn)` |
 | State | `IsActive`, `GetActive`, `SetActive`, `IsDynamic` |
@@ -210,9 +213,63 @@ The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table`
 
 See `project/ui_example_resources/scripts/ui_example.lua` for an example.
 
+### World configuration
+
+Call these `WorldSystems` functions at the top level of the companion script. Each load starts with a fresh configuration.
+
+- `SetAmbientWildlife(true)` enables populations registered with `SetWildlifePopulation(species, count, radius, tags)`. Supply a radius in metres and a list of habitat tags to restrict spawning, or omit both. Counts range from 0 to 12 per species.
+- `SetMarinePopulation(species, settings)` accepts `asset`, `coastal` and `ocean` group counts, and optional `tag`, `radius` and `max_depth` habitat limits.
+- `SetTrafficFleet(entries)` supplies up to 64 ordered slots for the Traffic component. Each entry names a `.car` preset in `file` and can set `r`, `g`, `b` and `metallic`. Repeat entries to weight the mix.
+- `SetTreeWood(name_fragment, strength, stiffness, density, anchorage)` sets breaking strength and stiffness in Pa, density in kg/m³ and root anchorage in N·m/kg. The first matching fragment wins. Use an empty fragment last for a default.
+- `SetRoadDetails(bool)`, `SetLayeredRoads(parent, material_dir, prefix)` and `SetBakedRoadTextures(directory)` configure road generation.
+- `SetAmbientAtmosphere(bool)` enables local atmospheric effects. `SetPlayerModel(path)` selects a compatible player rig. `SetWatermarkText(text)` supplies the label shown when `r.watermark` is enabled.
+
+### World maps and road races
+
+Use `WorldMap.GetTitle()` for the optional world title and `GetFocus()` for the viewed entity and a driving flag. `GetBounds()` returns minimum and maximum XZ coordinates, all zero until terrain is ready. `SetOpen(bool)` manages pause and cursor capture. Check `IsOpen()` before drawing a full-screen view.
+
+In `Draw`, call `WorldMap.DrawSurface(rect, center, up, scale, ui_scale, palette)`. Supply a HUD rectangle as `Vector4(x, y, width, height)`, two XZ vectors for the centre and up direction, and a scale in pixels per metre. The palette contains `Vector4` colours named `ocean`, `building`, `outline`, `main`, `road`, `muted` and `highlight`. After a successful draw, `Project(x,z)` and `Unproject(x,y)` use that projection. `DrawRoute(from, to, arrival_radius, ui_scale, colour)` takes two XZ vectors and returns the distance and whether a connected route was found.
+
+For labels, `World.GetEntitiesWithTag(tag)` matches complete tags. Pass `true` as its second argument for prefix matching. `entity:GetTagValue(prefix)` returns the suffix of the first match or `nil`.
+
+Use `RoadRace.SetCourseMargins(start, runoff)` to share timing lines with the editor. `AddEditorOption(tag, label, circuits_only)` exposes a course tag as a checkbox. On entry, call `RoadRace.Begin(course, options, grid)` with `gate_spacing` of at least one metre. The first grid entry represents the player. Additional entries can set a model, paint, grid offsets and AI settings. The script chooses laps, countdown, weather and traffic closures.
+
+`GetStatus()` returns the phase, time, placing, lap and gate information, or `nil` when idle. Use `GetGate`, `Sample` and `CreateMarker` for transient visuals. `Recover()` returns to the previous gate, `ConsumeResult()` reads a finish once and `Leave(go_home)` ends the session.
+
 ### CarTuning
 
 Operates on the player car, or on the entity passed as the first argument: `GetPlayerCar`, `GetName`, `IsOccupied`, `SetHeld`, `PlaceAt`, `GetStage`/`SetStage`/`GetStageMax` per part, `GetSetting`/`SetSetting`/`GetSettings`, `Service`, `GetDirt`, `Wash`, `GetTireWear`, `ReplaceTires`, `SetNitrous`, `GetStats`, `PreviewStats`, `Save`, `Load`, `ResetAll`.
+
+Register a project's tuning rules once in its world script before loading saved setups.
+The engine supplies a fresh copy of the stock specification to each evaluation.
+Keep the callbacks deterministic so previews, installed parts and restored cars agree.
+
+```lua
+CarTuning.Configure({
+    catalog = function(base)
+        return {
+            parts = { { key = "spring_kit", max = 1 } },
+            settings = {
+                { key = "front", label = "Front spring (Hz)", part = "spring_kit",
+                  min_stage = 1, min = 1, max = 3, step = 0.1, field = "front_spring_freq" },
+            },
+        }
+    end,
+    apply = function(spec, stages, settings)
+        if stages.spring_kit > 0 then
+            spec.front_spring_freq = settings.front or 2
+        end
+    end,
+})
+```
+
+The catalogue is read once per vehicle model load. A part can specify `excludes` with
+another part's key or `replace_tires = true` to reset tread wear on a change.
+Stage zero means stock. Only unlocked, explicitly set values appear in `settings`.
+Use a preset `field`, a forward `gear` starting at 1 or a numeric `default` for
+each setting's readout. Keep keys stable across releases since saves use them.
+The engine checks the resulting gearing, preserves shift RPM and rebuilds the
+vehicle. Physics steps use the resulting native values without calling Lua.
 
 ## Example: a spinning, bobbing pickup
 

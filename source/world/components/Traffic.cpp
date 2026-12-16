@@ -43,38 +43,6 @@ namespace spartan
 
         constexpr float steering_samples[] = { -1.0f, -0.72f, -0.48f, -0.3f, -0.18f, -0.08f, 0.0f, 0.08f, 0.18f, 0.3f, 0.48f, 0.72f, 1.0f };
 
-        enum class Model { Sedan, Hatchback, Van, Taxi };
-        constexpr const char* fleet[] = { "sedan.car", "hatchback.car", "van.car", "taxi.car" };
-
-        void select_traffic_car(Car::Config& config, uint32_t index, const string& directory)
-        {
-            // Stable across recycling, independent of the random stream used for routing.
-            constexpr Model mix[] = { Model::Taxi, Model::Sedan, Model::Van, Model::Hatchback,
-                                      Model::Sedan, Model::Hatchback, Model::Sedan, Model::Hatchback };
-            static const Color paints[] =
-            {
-                { 0.76f, 0.78f, 0.79f, 1.0f }, // white
-                { 0.13f, 0.16f, 0.19f, 1.0f }, // graphite
-                { 0.47f, 0.50f, 0.53f, 1.0f }, // silver
-                { 0.025f, 0.085f, 0.19f, 1.0f }, // blue
-                { 0.28f, 0.021f, 0.032f, 1.0f }, // burgundy
-                { 0.029f, 0.135f, 0.105f, 1.0f }, // green
-                { 0.55f, 0.45f, 0.32f, 1.0f }, // champagne
-                { 0.019f, 0.022f, 0.026f, 1.0f } // black
-            };
-            const Model model = mix[index % size(mix)];
-            config.car_file = directory + fleet[static_cast<size_t>(model)];
-            if (model == Model::Taxi)
-            {
-                config.paint_color = Color(1.0f, 0.58f, 0.008f, 1.0f);
-                return;
-            }
-
-            const size_t paint = (index + 3 * (index / size(mix))) % size(paints);
-            config.paint_color = paints[paint];
-            config.paint_preset = paint == 0 ? MaterialPaintPreset::GlossSolid : MaterialPaintPreset::Metallic;
-        }
-
         Physics* find_physics(Entity* entity)
         {
             for (Entity* current = entity; current; current = current->GetParent())
@@ -448,8 +416,18 @@ namespace spartan
         m_preload_state = std::make_shared<PreloadState>();
         const std::shared_ptr<PreloadState> state = m_preload_state;
         const string car_path = m_car_path;
-        m_fleet_directory = World::ResolveResourcePath("cars/traffic", "models/cars/traffic") + "/";
-        ThreadPool::AddTask([state, car_path, directory = m_fleet_directory]()
+        if (car_path.empty())
+        {
+            // Keep the exact order and paints that correspond to the meshes being preloaded.
+            state->fleet = world_systems::GetConfig().traffic_fleet;
+            if (state->fleet.empty())
+            {
+                SP_LOG_WARNING("Traffic needs a car file, a prefab or a fleet configured by the world script");
+                m_preload_state.reset();
+                return;
+            }
+        }
+        ThreadPool::AddTask([state, car_path]()
         {
             World::EntityBatch entity_batch;
             auto preload = [&](const string& path)
@@ -470,8 +448,10 @@ namespace spartan
             bool succeeded = true;
             if (car_path.empty())
             {
-                for (const char* path : fleet)
-                    succeeded &= preload(directory + path);
+                unordered_set<string> loaded;
+                for (const auto& vehicle : state->fleet)
+                    if (loaded.insert(vehicle.file).second)
+                        succeeded &= preload(vehicle.file);
             }
             else
             {
@@ -493,7 +473,7 @@ namespace spartan
 
         if (!m_preload_state->succeeded.load(std::memory_order_acquire))
         {
-            SP_LOG_ERROR("Traffic failed to preload %s", m_car_path.empty() ? "the built-in fleet" : m_car_path.c_str());
+            SP_LOG_ERROR("Traffic failed to preload %s", m_car_path.empty() ? "the world fleet" : m_car_path.c_str());
             m_preload_state.reset();
             return;
         }
@@ -525,12 +505,14 @@ namespace spartan
         config.car_file = m_car_path;
         config.drivable = true;
         config.vehicle_sim_mode = VehicleSimMode::Cheap;
-        config.customize_materials = true;
-        config.paint_preset = MaterialPaintPreset::GlossSolid;
-        config.paint_color = Color(0.42f, 0.012f, 0.008f, 1.0f);
-
-        if (m_car_path.empty())
-            select_traffic_car(config, index, m_fleet_directory);
+        const auto& fleet = m_preload_state->fleet;
+        if (!fleet.empty())
+        {
+            const auto& vehicle = fleet[index % fleet.size()];
+            config.car_file = vehicle.file;
+            config.paint_color = Color(vehicle.red, vehicle.green, vehicle.blue, 1.0f);
+            config.paint_preset = vehicle.metallic ? MaterialPaintPreset::Metallic : MaterialPaintPreset::GlossSolid;
+        }
 
         Car* car = Car::Create(config);
         if (!car)
@@ -1975,7 +1957,20 @@ namespace spartan
         m_physics_exit_radius = std::clamp(node.attribute("physics_exit_radius").as_float(m_physics_exit_radius), m_physics_radius + 5.0f, 350.0f);
         m_car_count = std::min(m_car_count, 64u);
 
-        // warm car meshes on a worker while the editor is still open
-        BeginSpawn();
+        // The companion script runs after deserialization, before scene preparation.
+        // Start preloading as soon as it has had a chance to configure the fleet.
+        if (m_car_file.empty() && m_car_prefab.empty() && World::IsDeferringScriptInit())
+        {
+            World::AddDeferredScriptInit(2, [id = GetEntity()->GetObjectId()]()
+            {
+                if (Entity* owner = World::GetEntityById(id))
+                    if (Traffic* traffic = owner->GetComponent<Traffic>())
+                        traffic->BeginSpawn();
+            });
+        }
+        else
+        {
+            BeginSpawn();
+        }
     }
 }

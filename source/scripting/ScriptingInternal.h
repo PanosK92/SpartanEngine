@@ -25,6 +25,7 @@ namespace spartan::scripting
     void register_hud(sol::state_view state);
     void register_network(sol::state_view state);
     void register_car_tuning(sol::state_view state);
+    void clear_car_tuning();
     // extends the Physics usertype and the BodyType enum, so it runs after register_components
     void register_car_physics(sol::state_view state);
 }

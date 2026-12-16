@@ -18,6 +18,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "AmbientAtmosphere.h"
 #include "RoadDetails.h"
 #include "../core/ProgressTracker.h"
+#include "../input/Input.h"
 #include "../profiling/Profiler.h"
 #include "../car/Car.h"
 #include "../car/CarPhysics.h"
@@ -142,8 +143,11 @@ namespace spartan::world_systems
         CarPhysics::Initialize();
         CameraController::Initialize();
         SP_SUBSCRIBE_TO_EVENT(EventType::InputTicked, [](const sp_variant&) {
-            if (!World::IsLoadingFromFile() && !config.map_title.empty())
-                world_map::HandleInput();
+            if (World::IsLoadingFromFile() || !Engine::IsFlagSet(EngineMode::Playing)) return;
+            const bool was_open = world_map::IsOpen();
+            scripting::companion_input();
+            // Consume the closing click as well as input while the map is open.
+            if (was_open || world_map::IsOpen()) Input::SetBlockedByUi(true);
         });
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldTicked, [](const sp_variant&) {
             if (!World::IsLoadingFromFile()) TickCarWeather(static_cast<float>(Timer::GetDeltaTimeSec()));
@@ -164,18 +168,21 @@ namespace spartan::world_systems
             road_race::Tick(dt);
             player_body::Tick(dt);
             SP_PROFILE_CPU_END();
-            if (!World::IsLoadingFromFile() && !config.map_title.empty())
-            {
-                SP_PROFILE_CPU_START("world_map_tick");
-                world_map::Tick(config.map_title);
-                SP_PROFILE_CPU_END();
-            }
+            if (!World::IsLoadingFromFile() && Engine::IsFlagSet(EngineMode::Playing))
+                scripting::companion_draw();
         });
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldUnloading, [](const sp_variant&) {
             ClearCarWeather();
         });
         WorldCallbacks callbacks;
-        callbacks.before_load = [] { companion_clear(); player_body::Clear(); config = {}; landscape_prepared = false; Car::RegisterPrefabs(); };
+        callbacks.before_load = [] {
+            companion_clear();
+            player_body::Clear();
+            road_race::SetCourseMargins(0, 0);
+            config = {};
+            landscape_prepared = false;
+            Car::RegisterPrefabs();
+        };
         callbacks.prepare = [](const std::vector<Entity*>& entities, const ProgressTask& progress) {
             if (!landscape_prepared)
             {

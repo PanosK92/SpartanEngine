@@ -41,6 +41,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "core/ThreadPool.h"
 #include "world/components/Camera.h"
 #include "world/RoadRace.h"
+#include "world/WorldSystems.h"
 #include "physics/PhysicsWorld.h"
 #include "world/components/Volume.h"
 #include "rendering/Renderer.h"
@@ -1352,10 +1353,12 @@ static void show_road_race(Entity* entity)
                     course->RemoveTag(tag);
             }
         };
-        if (circuit)
-            option("Two laps", "race_two_laps");
         option("Keep civilian traffic", "race_live");
-        option("Rain", "race_rain");
+        for (const auto& setting : world_systems::GetConfig().course_options)
+        {
+            if (!setting.circuits_only || circuit)
+                option(setting.label.c_str(), setting.tag.c_str());
+        }
     }
     ImGui::TextWrapped("Aim the camera at the road. Append points in driving order at the start, junctions and finish. Circuits close automatically.");
     if (ImGui::Button("Append point at camera aim"))
@@ -3552,7 +3555,7 @@ void Properties::ShowWater(spartan::Water* water) const
             float population = water->GetPopulation() * 100.0f;
             if (property_slider("Population", &population, 0.0f, 100.0f, "%.0f%%", "Local abundance around the camera."))
                 water->SetPopulation(population / 100.0f);
-            static const char* species[Water::SpeciesCount] = { "Schooling fish", "Sharks", "Jellyfish", "Whales", "Crabs", "Loggerhead turtles" };
+            static const char* species[Water::SpeciesCount] = { "Schooling fish", "Sharks", "Jellyfish", "Whales", "Crabs", "Sea turtles" };
             for (uint32_t i = 0; i < Water::SpeciesCount; ++i)
             {
                 const uint32_t bit = 1u << i;

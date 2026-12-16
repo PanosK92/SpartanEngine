@@ -930,13 +930,7 @@ namespace car
                 tuning::surface_friction_ice,
                 tuning::surface_friction_dirt
             };
-            float compound = 1.0f;
-            const bool loose = surface == surface_gravel || surface == surface_dirt || surface == surface_grass;
-            if (upgrades.tires == 12) compound = loose ? 1.65f : (surface == surface_ice ? 1.15f : 1.0f);
-            else if (upgrades.tires == 13) compound = surface == surface_ice ? 3.0f : (loose ? 1.25f : 1.0f);
-            else if (upgrades.tires >= 7 && upgrades.tires <= 11)
-                compound = surface == surface_ice ? 0.55f : (loose ? 0.60f : (surface == surface_wet_asphalt ? 0.70f : 1.0f));
-            return ((surface >= 0 && surface < surface_count) ? friction[surface] : 1.0f) * compound;
+            return surface >= 0 && surface < surface_count ? friction[surface] * effects.surface_grip[surface] : 1.0f;
     }
 
 
@@ -4737,7 +4731,7 @@ namespace car
                 }
             }
         }
-        const float nitrous_flow = upgrades.nitrous > 0 && nitrous_requested ? get_upgrade_setting("nitrous_flow") : 0.0f;
+        const float nitrous_flow = nitrous_requested ? effects.nitrous_flow : 0.0f;
         float shaft_sum = 0, combustion_sum = 0, net_sum = 0, demand_sum = 0;
         float drag_sum = 0, pumping_sum = 0, exhaust_sum = 0;
         float initial_engine_speed = engine_speed, initial_gearbox_speed = gearbox_input_angular_velocity;
@@ -6422,18 +6416,14 @@ namespace car
 
     void Simulation::load_car(const car_preset& new_spec)
     {
-            active_upgrades previous_upgrades = upgrades;
             car_preset previous_base = base_spec;
             car_preset previous_spec = spec;
             config previous_config = cfg;
-            upgrades = active_upgrades{};
-            lsd_kit_fitted = false;
             apply_car_spec(new_spec, true);
 
             if (!rebuild_vehicle_geometry())
             {
                 SP_LOG_ERROR("failed to rebuild suspension for car preset");
-                upgrades = previous_upgrades;
                 base_spec = previous_base;
                 spec = previous_spec;
                 cfg = previous_config;
@@ -6442,6 +6432,9 @@ namespace car
                 update_mass_properties();
                 return;
             }
+            upgrades = {};
+            effects = {};
+            profile = {};
             condition = vehicle_condition{};
             oil_wear_pending = chassis_wear_pending = 0.0;
             reset_drivetrain_transients();
@@ -6478,7 +6471,7 @@ namespace car
         condition.oil_temperature = PxClamp(value.oil_temperature, -40.0f, 200.0f);
         condition.distance_km = PxClamp(value.distance_km, 0.0, 10000000.0);
         condition.oil_distance_km = PxClamp(value.oil_distance_km, 0.0, condition.distance_km);
-        condition.nitrous_kg = PxClamp(value.nitrous_kg, 0.0f, 5.0f);
+        condition.nitrous_kg = PxClamp(value.nitrous_kg, 0.0f, profile.nitrous_capacity);
         return true;
     }
 
@@ -6492,7 +6485,7 @@ namespace car
             condition.oil_distance_km = 0.0f;
         }
         else if (service == "chassis") { condition.chassis_quality = 1.0f; chassis_wear_pending = 0.0; }
-        else if (service == "nitrous_refill" && upgrades.nitrous > 0) condition.nitrous_kg = 5.0f;
+        else if (service == "nitrous_refill" && effects.nitrous_flow > 0.0f) condition.nitrous_kg = profile.nitrous_capacity;
         else return false;
         return true;
     }
@@ -6534,244 +6527,71 @@ namespace car
 
     namespace
     {
-        enum class upgrade_requirement
+        void select_part(active_upgrades& selected, const tuning_profile::part& part, int stage)
         {
-            none,
-            combustion,
-            boost,
-            propshaft,
-            awd,
-            gearbox,
-            open_diff
-        };
-
-        struct upgrade_part
-        {
-            const char* name;
-            int active_upgrades::* stage;
-            int car_preset::* authored_max; // nullptr when the shop fixes the stage count
-            int fixed_max;
-            upgrade_requirement requirement;
-        };
-
-        const upgrade_part upgrade_parts[] =
-        {
-            { "engine",           &active_upgrades::engine,           &car_preset::engine_stage_max,     0, upgrade_requirement::none },
-            { "suspension",       &active_upgrades::suspension,       nullptr,                           3, upgrade_requirement::none },
-            { "tires",            &active_upgrades::tires,            nullptr,                          13, upgrade_requirement::none },
-            { "brakes",           &active_upgrades::brakes,           &car_preset::brakes_stage_max,     0, upgrade_requirement::none },
-            { "aero",             &active_upgrades::aero,             &car_preset::aero_stage_max,       0, upgrade_requirement::none },
-            { "weight",           &active_upgrades::weight,           &car_preset::weight_stage_max,     0, upgrade_requirement::none },
-            { "exhaust",          &active_upgrades::exhaust,          &car_preset::exhaust_stage_max,    0, upgrade_requirement::none },
-            { "intake",           &active_upgrades::intake,           &car_preset::intake_stage_max,     0, upgrade_requirement::none },
-            { "turbo",            &active_upgrades::turbo,            &car_preset::turbo_stage_max,      0, upgrade_requirement::none },
-            { "ecu",              &active_upgrades::ecu,              nullptr,                           1, upgrade_requirement::combustion },
-            { "port_polish",      &active_upgrades::port_polish,      nullptr,                           1, upgrade_requirement::combustion },
-            { "engine_balance",   &active_upgrades::engine_balance,   nullptr,                           1, upgrade_requirement::combustion },
-            { "displacement",     &active_upgrades::displacement,     nullptr,                           1, upgrade_requirement::combustion },
-            { "intercooler",      &active_upgrades::intercooler,      nullptr,                           2, upgrade_requirement::boost },
-            { "exhaust_manifold", &active_upgrades::exhaust_manifold, nullptr,                           1, upgrade_requirement::combustion },
-            { "clutch",           &active_upgrades::clutch,           nullptr,                           3, upgrade_requirement::combustion },
-            { "flywheel",         &active_upgrades::flywheel,         nullptr,                           3, upgrade_requirement::combustion },
-            { "driveshaft",       &active_upgrades::driveshaft,       nullptr,                           1, upgrade_requirement::propshaft },
-            { "transmission",     &active_upgrades::transmission,     nullptr,                           3, upgrade_requirement::gearbox },
-            { "lsd",              &active_upgrades::lsd,              nullptr,                           4, upgrade_requirement::open_diff },
-            { "yaw_control",      &active_upgrades::yaw_control,      nullptr,                           1, upgrade_requirement::awd },
-            { "brake_controller", &active_upgrades::brake_controller, nullptr,                           1, upgrade_requirement::none },
-            { "supercharger",     &active_upgrades::supercharger,     nullptr, 1, upgrade_requirement::combustion },
-            { "nitrous",          &active_upgrades::nitrous,          nullptr, 1, upgrade_requirement::combustion },
-            { "torque_controller",&active_upgrades::torque_controller,nullptr, 1, upgrade_requirement::awd },
-            { "rigidity",         &active_upgrades::rigidity,         nullptr,                           1, upgrade_requirement::none },
-        };
-
-        struct tuning_setting
-        {
-            const char* key;
-            const char* label;
-            const char* part;
-            int stage;
-            float minimum, maximum, step;
-            float car_preset::* field;
-            int gear;
-        };
-
-        const tuning_setting tuning_settings[] =
-        {
-            { "spring_front", "FRONT SPRING (Hz)", "suspension", 3, 0.8f, 4.5f, 0.05f, &car_preset::front_spring_freq, -1 },
-            { "spring_rear", "REAR SPRING (Hz)", "suspension", 3, 0.8f, 4.5f, 0.05f, &car_preset::rear_spring_freq, -1 },
-            { "damper_front", "FRONT DAMPING RATIO", "suspension", 2, 0.15f, 1.5f, 0.05f, &car_preset::front_damping_ratio, -1 },
-            { "damper_rear", "REAR DAMPING RATIO", "suspension", 2, 0.15f, 1.5f, 0.05f, &car_preset::rear_damping_ratio, -1 },
-            { "bump", "BUMP DAMPING SCALE", "suspension", 3, 0.2f, 2.0f, 0.05f, &car_preset::damping_bump_ratio, -1 },
-            { "rebound", "REBOUND DAMPING SCALE", "suspension", 3, 0.2f, 2.5f, 0.05f, &car_preset::damping_rebound_ratio, -1 },
-            { "ride_front", "FRONT RIDE OFFSET (m)", "suspension", 1, -0.05f, 0.05f, 0.005f, &car_preset::ride_offset_front, -1 },
-            { "ride_rear", "REAR RIDE OFFSET (m)", "suspension", 1, -0.05f, 0.05f, 0.005f, &car_preset::ride_offset_rear, -1 },
-            { "arb_front", "FRONT ANTI-ROLL (N/m)", "suspension", 3, 0.0f, 100000.0f, 1000.0f, &car_preset::front_arb_stiffness, -1 },
-            { "arb_rear", "REAR ANTI-ROLL (N/m)", "suspension", 3, 0.0f, 100000.0f, 1000.0f, &car_preset::rear_arb_stiffness, -1 },
-            { "camber_front", "FRONT CAMBER (rad)", "suspension", 3, -0.105f, 0.035f, 0.005f, &car_preset::front_camber, -1 },
-            { "camber_rear", "REAR CAMBER (rad)", "suspension", 3, -0.105f, 0.035f, 0.005f, &car_preset::rear_camber, -1 },
-            { "toe_front", "FRONT TOE (rad)", "suspension", 3, -0.018f, 0.018f, 0.001f, &car_preset::front_toe, -1 },
-            { "toe_rear", "REAR TOE (rad)", "suspension", 3, -0.018f, 0.018f, 0.001f, &car_preset::rear_toe, -1 },
-            { "lsd_accel", "LSD POWER LOCK", "lsd", 4, 0.0f, 1.0f, 0.02f, &car_preset::lsd_lock_ratio_accel, -1 },
-            { "lsd_decel", "LSD COAST LOCK", "lsd", 4, 0.0f, 1.0f, 0.02f, &car_preset::lsd_lock_ratio_decel, -1 },
-            { "lsd_preload", "LSD PRELOAD (Nm)", "lsd", 4, 0.0f, 300.0f, 5.0f, &car_preset::lsd_preload, -1 },
-            { "torque_split", "FRONT TORQUE FRACTION", "torque_controller", 1, 0.0f, 1.0f, 0.02f, &car_preset::torque_split_front, -1 },
-            { "nitrous_flow", "NITROUS FLOW (kg/s)", "nitrous", 1, 0.01f, 0.06f, 0.005f, nullptr, -1 },
-            { "gear_1", "GEAR 1 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 2 },
-            { "gear_2", "GEAR 2 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 3 },
-            { "gear_3", "GEAR 3 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 4 },
-            { "gear_4", "GEAR 4 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 5 },
-            { "gear_5", "GEAR 5 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 6 },
-            { "gear_6", "GEAR 6 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 7 },
-            { "gear_7", "GEAR 7 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 8 },
-            { "gear_8", "GEAR 8 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 9 },
-            { "gear_9", "GEAR 9 RATIO", "transmission", 3, 0.4f, 6.0f, 0.02f, nullptr, 10 },
-            { "bump_front", "FRONT BUMP SCALE", "suspension", 3, 0.25f, 2.0f, 0.05f, &car_preset::front_bump_scale, -1 },
-            { "bump_rear", "REAR BUMP SCALE", "suspension", 3, 0.25f, 2.0f, 0.05f, &car_preset::rear_bump_scale, -1 },
-            { "rebound_front", "FRONT REBOUND SCALE", "suspension", 3, 0.25f, 2.0f, 0.05f, &car_preset::front_rebound_scale, -1 },
-            { "rebound_rear", "REAR REBOUND SCALE", "suspension", 3, 0.25f, 2.0f, 0.05f, &car_preset::rear_rebound_scale, -1 },
-        };
-
-        const upgrade_part* find_upgrade_part(const std::string& name)
-        {
-            for (const upgrade_part& part : upgrade_parts)
-            {
-                if (name == part.name)
-                {
-                    return &part;
-                }
-            }
-            return nullptr;
+            selected.stages[part.key] = stage;
+            if (stage > 0 && !part.excludes.empty()) selected.stages.erase(part.excludes);
         }
     }
 
+    const tuning_profile::part* tuning_profile::find_part(const std::string& key) const
+    {
+        for (const auto& entry : parts)
+            if (entry.key == key) return &entry;
+        return nullptr;
+    }
+
+    const tuning_profile::setting* tuning_profile::find_setting(const std::string& key) const
+    {
+        for (const auto& entry : settings)
+            if (entry.key == key) return &entry;
+        return nullptr;
+    }
 
     int Simulation::get_upgrade_stage(const std::string& part) const
     {
-            const upgrade_part* entry = find_upgrade_part(part);
-            return entry ? upgrades.*(entry->stage) : -1;
+        return profile.find_part(part) ? upgrades.stage(part) : -1;
     }
-
 
     int Simulation::get_upgrade_stage_max(const std::string& part) const
     {
-            const upgrade_part* entry = find_upgrade_part(part);
-            if (!entry)
-            {
-                return 0;
-            }
-
-            const car_preset& base = base_spec;
-            bool available = true;
-            switch (entry->requirement)
-            {
-                case upgrade_requirement::combustion: available = base.engine_peak_torque > 0.0f; break;
-                case upgrade_requirement::boost:      available = base.engine_peak_torque > 0.0f; break;
-                case upgrade_requirement::propshaft:  available = base.drivetrain_type != 1; break;
-                case upgrade_requirement::awd:        available = base.drivetrain_type == 2; break;
-                case upgrade_requirement::gearbox:    available = base.gear_count > 3; break;
-                case upgrade_requirement::open_diff:  available = base.diff_type != 1; break;
-                default: break;
-            }
-            if (!available)
-            {
-                return 0;
-            }
-            return PxMax(entry->authored_max ? base.*(entry->authored_max) : entry->fixed_max, 0);
+        const auto* entry = profile.find_part(part);
+        return entry ? entry->maximum : 0;
     }
-
 
     bool Simulation::set_upgrade_stage(const std::string& part, int stage)
     {
-            const upgrade_part* entry = find_upgrade_part(part);
-            if (!entry)
-            {
-                return false;
-            }
-            if (stage < 0 || stage > get_upgrade_stage_max(part) ||
-                (body && body->getLinearVelocity().magnitude() > 0.5f)) return false;
-            const active_upgrades previous = upgrades;
-            if (upgrades.*(entry->stage) != stage)
-            {
-                upgrades.*(entry->stage) = stage;
-                if (stage > 0 && part == "supercharger") upgrades.turbo = 0;
-                if (stage > 0 && part == "turbo") upgrades.supercharger = 0;
-                if (!reapply_upgrades())
-                {
-                    upgrades = previous;
-                    return false;
-                }
-                if (part == "tires")
-                {
-                    reset_tire_wear();
-                }
-            }
-            return true;
-    }
+        const auto* entry = profile.find_part(part);
+        if (!entry || stage < 0 || stage > entry->maximum ||
+            (body && body->getLinearVelocity().magnitude() > 0.5f)) return false;
+        if (upgrades.stage(part) == stage) return true;
 
-
-    std::vector<Simulation::setting_info> Simulation::get_upgrade_settings() const
-    {
-        std::vector<setting_info> result;
-        for (const auto& setting : tuning_settings)
-        {
-            if (setting.gear >= spec.gear_count) continue;
-            result.push_back({setting.key, setting.label, setting.part, setting.minimum, setting.maximum,
-                setting.step, get_upgrade_setting(setting.key), setting.stage});
-        }
-        result.push_back({"brake_bias", "FRONT BRAKE FRACTION", "brake_controller", 0.4f, 0.8f, 0.01f, spec.brake_bias_front, 1});
-        result.push_back({"final_drive", "FINAL DRIVE SCALE", "transmission", 0.8f, 1.25f, 0.01f, upgrades.final_drive_scale, 3});
-        return result;
+        active_upgrades candidate = upgrades;
+        select_part(candidate, *entry, stage);
+        if (!apply_tuning(candidate)) return false;
+        if (entry->replace_tires) reset_tire_wear();
+        return true;
     }
 
     float Simulation::get_upgrade_setting(const std::string& setting) const
     {
-        if (setting == "brake_bias") return spec.brake_bias_front;
-        if (setting == "final_drive") return upgrades.final_drive_scale;
-        for (size_t i = 0; i < std::size(tuning_settings); ++i)
-        {
-            const auto& entry = tuning_settings[i];
-            if (setting != entry.key) continue;
-            if (entry.field) return spec.*(entry.field);
-            if (entry.gear >= 2 && entry.gear < spec.gear_count) return spec.gear_ratios[entry.gear];
-            return (upgrades.tuning_mask & (1ull << i)) ? upgrades.tuning_values[i] : 0.03f;
-        }
-        return 0.0f;
+        const auto* entry = profile.find_setting(setting);
+        if (!entry) return 0.0f;
+        if (entry->field) return spec.*(entry->field);
+        if (entry->gear >= 2 && entry->gear < spec.gear_count) return spec.gear_ratios[entry->gear];
+        auto it = upgrades.settings.find(setting);
+        return it == upgrades.settings.end() ? entry->fallback : it->second;
     }
 
     bool Simulation::set_upgrade_setting(const std::string& setting, float value)
     {
-        if (!std::isfinite(value) || (body && body->getLinearVelocity().magnitude() > 0.5f)) return false;
-        const active_upgrades previous = upgrades;
-        bool found = false;
-        if (setting == "brake_bias" && upgrades.brake_controller > 0)
-        {
-            upgrades.brake_bias_front = PxClamp(value, 0.4f, 0.8f);
-            found = true;
-        }
-        else if (setting == "final_drive" && upgrades.transmission >= 3)
-        {
-            upgrades.final_drive_scale = PxClamp(value, 0.8f, 1.25f);
-            found = true;
-        }
-        for (size_t i = 0; i < std::size(tuning_settings); ++i)
-        {
-            const auto& entry = tuning_settings[i];
-            if (setting != entry.key || get_upgrade_stage(entry.part) < entry.stage || entry.gear >= spec.gear_count) continue;
-            value = PxClamp(value, entry.minimum, entry.maximum);
-            // Keep forward gears ordered; otherwise the automatic can hunt or over-rev on a downshift.
-            if (entry.gear >= 2)
-            {
-                if (entry.gear > 2 && value * spec.output_ratio(entry.gear) >= spec.overall_ratio(entry.gear - 1)) return false;
-                if (entry.gear + 1 < spec.gear_count && value * spec.output_ratio(entry.gear) <= spec.overall_ratio(entry.gear + 1)) return false;
-            }
-            upgrades.tuning_values[i] = value;
-            upgrades.tuning_mask |= 1ull << i;
-            found = true;
-        }
-        if (!found) return false;
-        if (reapply_upgrades()) return true;
-        upgrades = previous;
-        return false;
+        const auto* entry = profile.find_setting(setting);
+        if (!entry || !std::isfinite(value) || upgrades.stage(entry->part) < entry->min_stage ||
+            (body && body->getLinearVelocity().magnitude() > 0.5f)) return false;
+
+        active_upgrades candidate = upgrades;
+        candidate.settings[setting] = PxClamp(value, entry->minimum, entry->maximum);
+        return apply_tuning(candidate);
     }
 
 
@@ -6786,18 +6606,18 @@ namespace car
         auto root = doc.append_child("garage");
         root.append_attribute("version") = 1;
         root.append_attribute("car") = base_spec.name ? base_spec.name : "";
-        for (const auto& part : upgrade_parts)
+        for (const auto& part : profile.parts)
         {
             auto node = root.append_child("part");
-            node.append_attribute("key") = part.name;
-            node.append_attribute("stage") = upgrades.*(part.stage);
+            node.append_attribute("key") = part.key.c_str();
+            node.append_attribute("stage") = upgrades.stage(part.key);
         }
-        for (const auto& setting : get_upgrade_settings())
+        // Save the driver's inputs. The profile may apply further modifiers to the resulting spec.
+        for (const auto& [key, value] : upgrades.settings)
         {
-            if (get_upgrade_stage(setting.part) < setting.min_stage) continue;
             auto node = root.append_child("setting");
-            node.append_attribute("key") = setting.key.c_str();
-            node.append_attribute("value") = setting.value;
+            node.append_attribute("key") = key.c_str();
+            node.append_attribute("value") = value;
         }
         auto state = root.append_child("condition");
         state.append_attribute("oil") = condition.oil_quality;
@@ -6847,29 +6667,21 @@ namespace car
         auto root = doc.child("garage");
         if (root.attribute("version").as_int() != 1 ||
             std::string(root.attribute("car").as_string()) != (base_spec.name ? base_spec.name : "")) return false;
-        const auto previous = upgrades;
+        if (!has_tuning_profile() && root.child("part")) return false;
         const auto previous_condition = condition;
         active_upgrades loaded;
         for (auto node : root.children("part"))
         {
-            if (const auto* part = find_upgrade_part(node.attribute("key").as_string()))
-                loaded.*(part->stage) = PxClamp(node.attribute("stage").as_int(), 0, get_upgrade_stage_max(part->name));
+            if (const auto* part = profile.find_part(node.attribute("key").as_string()))
+                select_part(loaded, *part, PxClamp(node.attribute("stage").as_int(), 0, part->maximum));
         }
-        if (loaded.supercharger > 0) loaded.turbo = 0;
         for (auto node : root.children("setting"))
         {
             const std::string key = node.attribute("key").as_string();
             const float value = node.attribute("value").as_float();
             if (!std::isfinite(value)) return false;
-            if (key == "brake_bias") loaded.brake_bias_front = PxClamp(value, 0.4f, 0.8f);
-            if (key == "final_drive") loaded.final_drive_scale = PxClamp(value, 0.8f, 1.25f);
-            for (size_t i = 0; i < std::size(tuning_settings); ++i)
-            {
-                const auto& setting = tuning_settings[i];
-                if (key != setting.key) continue;
-                loaded.tuning_values[i] = PxClamp(value, setting.minimum, setting.maximum);
-                loaded.tuning_mask |= 1ull << i;
-            }
+            if (const auto* setting = profile.find_setting(key))
+                loaded.settings[key] = PxClamp(value, setting->minimum, setting->maximum);
         }
         vehicle_condition restored;
         auto state = root.child("condition");
@@ -6880,19 +6692,7 @@ namespace car
         restored.oil_distance_km = state.attribute("oil_km").as_double();
         restored.nitrous_kg = state.attribute("nitrous").as_float();
         if (!set_condition(restored)) return false;
-        upgrades = loaded;
-        const auto candidate = make_upgraded_spec(base_spec, loaded);
-        for (int g = 3; g < candidate.gear_count; ++g)
-        {
-            if (candidate.overall_ratio(g) >= candidate.overall_ratio(g - 1))
-            {
-                upgrades = previous;
-                condition = previous_condition;
-                return false;
-            }
-        }
-        if (reapply_upgrades()) return true;
-        upgrades = previous;
+        if (apply_tuning(loaded)) return true;
         condition = previous_condition;
         return false;
     }
@@ -6900,14 +6700,12 @@ namespace car
 
     car_preset Simulation::preview_upgrade_stage(const std::string& part, int stage)
     {
-            active_upgrades candidate = upgrades;
-            if (const upgrade_part* entry = find_upgrade_part(part))
-            {
-                candidate.*(entry->stage) = PxClamp(stage, 0, get_upgrade_stage_max(part));
-                if (stage > 0 && part == "supercharger") candidate.turbo = 0;
-                if (stage > 0 && part == "turbo") candidate.supercharger = 0;
-            }
-            return make_upgraded_spec(base_spec, candidate);
+        active_upgrades candidate = upgrades;
+        if (const auto* entry = profile.find_part(part))
+            select_part(candidate, *entry, PxClamp(stage, 0, entry->maximum));
+        car_preset result;
+        tuning_effects preview;
+        return build_tuning(candidate, result, preview) ? result : spec;
     }
 
 
@@ -6938,344 +6736,78 @@ namespace car
     }
 
 
-    car_preset Simulation::make_upgraded_spec(const car_preset& base, const active_upgrades& ups)
+    bool Simulation::build_tuning(const active_upgrades& selected, car_preset& candidate, tuning_effects& result) const
     {
-            car_preset p = base;
-            if (ups.engine > 0 && base.engine_stage_max > 0)
-            {
-                float m = 1.0f + 0.05f * ups.engine;
-                p.engine_peak_torque *= m;
-                if (ups.engine >= 2)
-                {
-                    p.engine_redline_rpm += 250.0f * (ups.engine - 1);
-                }
-                if (ups.engine >= 3)
-                {
-                    p.engine_max_rpm += 300.0f;
-                }
-            }
-            if (ups.suspension > 0)
-            {
-                float s = 1.0f + 0.08f * ups.suspension;
-                p.front_spring_freq *= s;
-                p.rear_spring_freq *= s;
-                p.front_arb_stiffness *= s;
-                p.rear_arb_stiffness *= s;
-            }
-            if (ups.tires > 0)
-            {
-                // N1..N3, S1..S3, R1..R5, dirt, snow: choices, not a monotonically better ladder.
-                static const float grip[] = {0, 0.78f, 0.86f, 0.94f, 1.00f, 1.08f, 1.16f, 1.20f, 1.28f, 1.36f, 1.44f, 1.52f, 0.88f, 0.72f};
-                static const float heat[] = {0, 35, 40, 45, 55, 65, 75, 75, 80, 85, 90, 95, 40, 15};
-                const int compound = PxClamp(ups.tires, 1, 13);
-                p.tire_friction = grip[compound];
-                p.tire_optimal_temp = heat[compound];
-                p.tire_temp_range = compound >= 7 && compound <= 11 ? 30.0f : 55.0f;
-                p.tire_wear_rate = PxMax(base.tire_wear_rate, 0.000001f) *
-                    (compound >= 7 && compound <= 11 ? 0.8f + 0.5f * (compound - 7) : 0.5f + 0.1f * compound);
-                p.tire_vertical_stiffness *= compound >= 7 && compound <= 11 ? 1.15f : (compound >= 12 ? 0.85f : 1.0f);
-                p.tire_hydroplaning_speed = compound >= 7 && compound <= 11 ? 18.0f : (compound >= 12 ? 32.0f : 28.0f);
-            }
-            if (ups.brakes > 0 && base.brakes_stage_max > 0)
-            {
-                p.brake_force *= (1.0f + 0.08f * ups.brakes);
-                p.brake_cooling_airflow *= (1.0f + 0.10f * ups.brakes);
-                p.abs_load_sensitivity *= (1.0f + 0.1f * ups.brakes);
-            }
-            if (ups.aero > 0 && base.aero_stage_max > 0)
-            {
-                float d = 0.10f * ups.aero;
-                p.lift_coeff_front -= d;
-                p.lift_coeff_rear -= d * 1.2f;
-            }
-            if (ups.weight > 0 && base.weight_stage_max > 0)
-            {
-                float wm = 1.0f - 0.015f * ups.weight;
-                p.mass *= wm;
-            }
-            if (ups.exhaust > 0 && base.exhaust_stage_max > 0)
-            {
-                // each stage frees flow and strips muffling, the last stage is close to a straight pipe
-                p.engine_peak_torque *= 1.0f + 0.02f * ups.exhaust;
-                float openness = static_cast<float>(ups.exhaust) / static_cast<float>(PxMax(base.exhaust_stage_max, 1));
-                p.exhaust_muffler_level = base.exhaust_muffler_level * (1.0f - 0.9f * openness);
-            }
-            if (ups.intake > 0 && base.intake_stage_max > 0)
-            {
-                p.engine_peak_torque *= 1.0f + 0.015f * ups.intake;
-            }
-            if (ups.turbo > 0 && base.turbo_stage_max > 0)
-            {
-                // a kit on a naturally aspirated car starts from a mild street setup
-                if (!base.turbo_enabled || base.boost_max_pressure <= 0.0f)
-                {
-                    p.turbo_enabled = true;
-                    p.boost_max_pressure = 0.6f;
-                    p.boost_spool_rate = 3.0f;
-                    p.boost_wastegate_rpm = PxMax(base.engine_redline_rpm - 800.0f, base.engine_idle_rpm + 1000.0f);
-                    p.boost_torque_mult = 0.25f;
-                    p.boost_min_rpm = base.engine_idle_rpm + 1500.0f;
-                }
-                p.forced_induction = 0;
-                float bm = 1.0f + 0.15f * ups.turbo;
-                p.boost_max_pressure *= bm;
-                p.boost_spool_rate *= 1.0f + 0.10f * ups.turbo;
-            }
+        candidate = base_spec;
+        if (profile.apply && !profile.apply(profile, base_spec, selected, candidate, result)) return false;
 
-            if (ups.supercharger > 0)
-            {
-                p.turbo_enabled = true;
-                p.forced_induction = 1; // belt-driven positive displacement, immediate low-rpm boost
-                p.boost_max_pressure = 0.55f;
-                p.boost_min_rpm = p.engine_idle_rpm;
-                p.boost_wastegate_rpm = p.engine_max_rpm;
-                p.boost_spool_rate = 20.0f;
-                p.compressor_efficiency = 0;
-                p.boost_torque_mult = 0.7f;
-            }
+        candidate.mass = PxMax(candidate.mass, 200.0f);
+        candidate.engine_peak_torque = PxMax(candidate.engine_peak_torque, 0.0f);
+        candidate.engine_redline_rpm = PxMax(candidate.engine_redline_rpm, candidate.engine_idle_rpm + 100.0f);
+        candidate.tire_friction = PxMax(candidate.tire_friction, 0.1f);
 
-            // engine internals
-            if (ups.ecu > 0)
+        // Compare at the wheels. Different pinions can give identical gear pairs different road speeds.
+        // Preserve shift RPM when the gear or the final drive changes.
+        for (int g = 2; g < candidate.gear_count; ++g)
+        {
+            if (g > 2 && candidate.overall_ratio(g) >= candidate.overall_ratio(g - 1)) return false;
+            const float up = fabsf(candidate.overall_ratio(g));
+            if (up > 0.01f)
             {
-                p.engine_peak_torque *= 1.03f;
-                p.engine_redline_rpm += 200.0f;
-                p.engine_max_rpm += 200.0f;
+                const float k = fabsf(base_spec.overall_ratio(g)) / up;
+                candidate.upshift_speed_base[g] *= k;
+                candidate.upshift_speed_sport[g] *= k;
             }
-            if (ups.port_polish > 0)
-            {
-                p.engine_peak_torque *= 1.025f;
-            }
-            if (ups.engine_balance > 0)
-            {
-                p.engine_inertia *= 0.9f;
-                p.engine_friction *= 0.92f;
-                p.engine_redline_rpm += 150.0f;
-                p.engine_max_rpm += 150.0f;
-            }
-            if (ups.displacement > 0)
-            {
-                p.engine_peak_torque *= 1.06f;
-                p.engine_displacement_l *= 1.06f;
-                p.engine_stroke_mm *= 1.06f;
-            }
-            if (ups.exhaust_manifold > 0)
-            {
-                p.engine_peak_torque *= 1.02f;
-            }
-            // a cooler charge only matters when something is compressing it
-            if (ups.intercooler > 0 && p.turbo_enabled && p.boost_max_pressure > 0.0f)
-            {
-                if (p.compressor_efficiency > 0)
-                    p.intercooler_effectiveness += (1.0f - p.intercooler_effectiveness) * PxMin(0.2f * ups.intercooler, 1.0f);
-                else
-                    p.boost_torque_mult *= 1.0f + 0.06f * ups.intercooler;
-                if (ups.intercooler >= 2)
-                {
-                    p.boost_max_pressure *= 1.05f;
-                }
-            }
-
-            // drivetrain
-            if (ups.clutch > 0)
-            {
-                p.clutch_max_torque *= 1.0f + 0.35f * ups.clutch;
-                p.clutch_engagement_rate *= 1.0f + 0.20f * ups.clutch;
-                p.driveline_inertia *= 1.0f - 0.05f * ups.clutch;
-            }
-            if (ups.flywheel > 0)
-            {
-                p.engine_inertia *= 1.0f - 0.12f * ups.flywheel;
-            }
-            if (ups.driveshaft > 0)
-            {
-                p.driveline_inertia *= 0.85f;
-                p.driveshaft_mass *= 0.5f;
-                p.driveshaft_stiffness *= 1.4f;
-            }
-            if (ups.transmission > 0 && base.gear_count > 3)
-            {
-                // close ratios pull every forward gear toward the top one, the third stage also frees the final drive
-                static const float closeness[] = { 1.0f, 0.88f, 0.78f, 0.78f };
-                const int stage   = PxMin(ups.transmission, 3);
-                const int top     = base.gear_count - 1;
-                // Compare gears at the same shaft. Different pinions can make
-                // identical gear pairs produce different road speeds.
-                const float top_r = fabsf(base.gear_ratios[top]);
-                for (int g = 2; g < base.gear_count && top_r > 0.01f; g++)
-                {
-                    const float r = base.gear_ratios[g];
-                    if (fabsf(r) > 0.01f)
-                    {
-                        const float target = top_r * (base.pinion_ratio(top) / base.pinion_ratio(g));
-                        p.gear_ratios[g] = copysignf(target * powf(fabsf(r) / target, closeness[stage]), r);
-                    }
-                }
-                if (stage >= 3)
-                {
-                    const float scale = PxClamp(ups.final_drive_scale, 0.8f, 1.25f);
-                    p.final_drive = base.final_drive * scale;
-                    for (int g = 0; g < base.gear_count; ++g)
-                        p.gear_final_drives[g] = base.gear_final_drives[g] * scale;
-                }
-                if (stage >= 3)
-                {
-                    for (size_t i = 0; i < std::size(tuning_settings); ++i)
-                    {
-                        const int gear = tuning_settings[i].gear;
-                        if (gear >= 2 && gear < p.gear_count && (ups.tuning_mask & (1ull << i)))
-                            p.gear_ratios[gear] = ups.tuning_values[i];
-                    }
-                }
-                p.shift_time *= 1.0f - 0.1f * stage;
-
-                // the automatic shifts on road speed, move each threshold so it still lands on the same rpm
-                auto overall = [](const car_preset& c, int g) { return fabsf(c.overall_ratio(g)); };
-                for (int g = 2; g < base.gear_count; g++)
-                {
-                    const float up_new = overall(p, g);
-                    if (up_new > 0.01f)
-                    {
-                        const float k = overall(base, g) / up_new;
-                        p.upshift_speed_base[g]  *= k;
-                        p.upshift_speed_sport[g] *= k;
-                    }
-                    const int below      = g > 2 ? g - 1 : g;
-                    const float down_new = overall(p, below);
-                    if (down_new > 0.01f)
-                    {
-                        p.downshift_speeds[g] *= overall(base, below) / down_new;
-                    }
-                }
-            }
-            if (ups.lsd > 0)
-            {
-                // one way locks on power only, one and a half way locks half as hard off power, two way locks both ways
-                static const float accel[]   = { 0.0f, 0.40f, 0.45f, 0.50f };
-                static const float decel[]   = { 0.0f, 0.00f, 0.22f, 0.50f };
-                static const float preload[] = { 0.0f, 60.0f, 90.0f, 120.0f };
-                const int stage = PxMin(ups.lsd, 3);
-                p.diff_type            = 2;
-                p.lsd_lock_ratio_accel = accel[stage];
-                p.lsd_lock_ratio_decel = decel[stage];
-                p.lsd_preload          = PxMax(base.lsd_preload, preload[stage]);
-            }
-            for (size_t i = 0; i < std::size(tuning_settings); ++i)
-            {
-                const auto& entry = tuning_settings[i];
-                const auto* part = find_upgrade_part(entry.part);
-                if (!(ups.tuning_mask & (1ull << i)) || !part || ups.*(part->stage) < entry.stage) continue;
-                if (entry.field) p.*(entry.field) = PxClamp(ups.tuning_values[i], entry.minimum, entry.maximum);
-            }
-            if (ups.yaw_control > 0)
-            {
-                p.yaw_control_enabled = true;
-            }
-
-            // chassis
-            if (ups.brake_controller > 0 && ups.brake_bias_front > 0.0f)
-            {
-                p.brake_bias_front = PxClamp(ups.brake_bias_front, 0.4f, 0.8f);
-            }
-            if (ups.rigidity > 0)
-            {
-                p.bushing_stiffness_radial *= 1.5f;
-                p.bushing_stiffness_axial  *= 1.5f;
-                p.bushing_max_deflection   *= 0.7f;
-                p.front_arb_stiffness      *= 1.05f;
-                p.rear_arb_stiffness       *= 1.05f;
-            }
-
-            p.mass = PxMax(p.mass, 200.0f);
-            p.engine_peak_torque = PxMax(p.engine_peak_torque, 0.0f);
-            p.engine_redline_rpm = PxMax(p.engine_redline_rpm, p.engine_idle_rpm + 100.0f);
-            p.tire_friction = PxMax(p.tire_friction, 0.1f);
-
-            return p;
+            const int below = g > 2 ? g - 1 : g;
+            const float down = fabsf(candidate.overall_ratio(below));
+            if (down > 0.01f)
+                candidate.downshift_speeds[g] *= fabsf(base_spec.overall_ratio(below)) / down;
+        }
+        return true;
     }
 
-
-    void Simulation::clamp_upgrade_stage(int& stage, int max_stage)
+    bool Simulation::apply_tuning(const active_upgrades& selected)
     {
-            if (stage > max_stage)
-            {
-                stage = max_stage;
-            }
-            if (stage < 0)
-            {
-                stage = 0;
-            }
+        car_preset candidate;
+        tuning_effects derived;
+        if (!build_tuning(selected, candidate, derived)) return false;
+
+        const car_preset previous = spec;
+        const config previous_config = cfg;
+        apply_car_spec(candidate, false);
+
+        // Driver overrides survive a parts change. Removing a replacement differential restores the original.
+        spec.abs_enabled = previous.abs_enabled;
+        spec.tc_enabled = previous.tc_enabled;
+        spec.drs_enabled = previous.drs_enabled;
+        spec.assists = previous.assists;
+        spec.abs_slip_threshold = previous.abs_slip_threshold;
+        spec.abs_release_rate = previous.abs_release_rate;
+        spec.abs_pulse_frequency = previous.abs_pulse_frequency;
+        spec.tc_slip_threshold = previous.tc_slip_threshold;
+        spec.tc_power_reduction = previous.tc_power_reduction;
+        spec.tc_response_rate = previous.tc_response_rate;
+        if (!derived.replaces_differential)
+            spec.diff_type = effects.replaces_differential ? base_spec.diff_type : previous.diff_type;
+
+        if (body && !rebuild_vehicle_geometry())
+        {
+            spec = previous;
+            cfg = previous_config;
+            compute_constants();
+            update_fallback_chassis();
+            update_mass_properties();
+            SP_LOG_ERROR("failed to rebuild vehicle upgrades");
+            return false;
+        }
+        upgrades = selected;
+        effects = derived;
+        return true;
     }
 
-
-    bool Simulation::reapply_upgrades()
+    bool Simulation::reset_upgrades()
     {
-            car_preset previous_spec = spec;
-            config previous_config = cfg;
-            const bool previous_lsd_kit = lsd_kit_fitted;
-            for (const upgrade_part& part : upgrade_parts)
-            {
-                clamp_upgrade_stage(upgrades.*(part.stage), get_upgrade_stage_max(part.name));
-            }
-
-            bool save_abs = spec.abs_enabled;
-            bool save_tc = spec.tc_enabled;
-            bool save_drs = spec.drs_enabled;
-            int save_diff = spec.diff_type;
-            assist_settings save_assists = spec.assists;
-
-            float save_abs_th = spec.abs_slip_threshold;
-            float save_abs_release = spec.abs_release_rate;
-            float save_abs_pulse = spec.abs_pulse_frequency;
-
-            float save_tc_th = spec.tc_slip_threshold;
-            float save_tc_pwr = spec.tc_power_reduction;
-            float save_tc_rate = spec.tc_response_rate;
-
-            car_preset eff = make_upgraded_spec(base_spec, upgrades);
-            apply_car_spec(eff, false);
-
-            spec.abs_enabled = save_abs;
-            spec.tc_enabled = save_tc;
-            spec.drs_enabled = save_drs;
-            // a fitted limited slip owns the differential, taking it out returns the car's own
-            if (upgrades.lsd > 0)
-            {
-                spec.diff_type = eff.diff_type;
-            }
-            else
-            {
-                spec.diff_type = lsd_kit_fitted ? base_spec.diff_type : save_diff;
-            }
-            lsd_kit_fitted = upgrades.lsd > 0;
-            spec.assists = save_assists;
-
-            spec.abs_slip_threshold = save_abs_th;
-            spec.abs_release_rate = save_abs_release;
-            spec.abs_pulse_frequency = save_abs_pulse;
-
-            spec.tc_slip_threshold = save_tc_th;
-            spec.tc_power_reduction = save_tc_pwr;
-            spec.tc_response_rate = save_tc_rate;
-
-            if (body && !rebuild_vehicle_geometry())
-            {
-                spec = previous_spec;
-                cfg = previous_config;
-                compute_constants();
-                update_fallback_chassis();
-                update_mass_properties();
-                lsd_kit_fitted = previous_lsd_kit;
-                SP_LOG_ERROR("failed to rebuild vehicle upgrades");
-                return false;
-            }
-            return true;
-    }
-
-
-    void Simulation::reset_upgrades()
-    {
-            upgrades = active_upgrades{};
-            reapply_upgrades();
+        return apply_tuning({});
     }
 
 

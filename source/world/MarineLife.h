@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 
 #include "World.h"
+#include "WorldSystems.h"
 #include "Entity.h"
 #include "components/Water.h"
 #include "components/Terrain.h"
@@ -38,7 +39,7 @@ namespace spartan::marine_life
         { "Jellyfish",      "jellyfish", 4, 2, 2, .75f, 1.8f, .18f, 1.6f, .7f, 2.8f },
         { "Whale",          "whale", 1, 2, 1, 11, 24, 2.8f, 4, 2.8f, 1.7f },
         { "Crab",           "crab", 5, 2, 1, .45f, 1.4f, .22f, 0, .08f, 9 },
-        { "Loggerhead",     "loggerhead", 4, 1, 1, 1.1f, 7, .82f, 1.65f, .45f, 3.4f }
+        { "Sea turtle",     "sea_turtle", 1, 1, 1, 1.1f, 7, .82f, 1.65f, .45f, 3.4f }
     };
 
     struct Group
@@ -51,8 +52,8 @@ namespace spartan::marine_life
 
     inline std::array<wildlife::Model, Water::SpeciesCount> models;
     inline std::array<std::vector<Group>, Water::SpeciesCount> groups;
-    inline std::vector<Vector3> loggerhead_habitats;
-    inline bool has_loggerhead = false;
+    inline std::array<world_systems::MarinePopulation, Water::SpeciesCount> populations;
+    inline std::array<std::vector<Vector3>, Water::SpeciesCount> habitat_centers;
     inline uint64_t root_id = 0, ocean_id = 0;
     inline std::mt19937 generator(3541);
 
@@ -75,8 +76,8 @@ namespace spartan::marine_life
             if (Entity* root = World::GetEntityById(root_id)) World::RemoveEntity(root);
         groups = {};
         models = {};
-        loggerhead_habitats.clear();
-        has_loggerhead = false;
+        populations = {};
+        habitat_centers = {};
         root_id = ocean_id = 0;
         generator.seed(3541);
     }
@@ -102,12 +103,27 @@ namespace spartan::marine_life
             root->SetObjectName("Marine life");
             root_id = root->GetObjectId();
             ocean_id = owner;
-            // Optional coastal markers concentrate turtles around the authored nesting areas.
-            has_loggerhead = FileSystem::Exists(World::GetResourceDirectory() + "wildlife/loggerhead.fauna");
-            if (has_loggerhead)
+            // Resolve project models and habitat markers once, before spawning any groups.
+            const auto& rules = world_systems::GetConfig().marine_populations;
+            const std::string directory = World::GetResourceDirectory() + "wildlife/";
+            for (uint32_t i = 0; i < Water::SpeciesCount; ++i)
+            {
+                const Habitat& habitat = habitats[i];
+                auto& rule = populations[i];
+                rule.asset = habitat.asset;
+                rule.coastal_groups = habitat.coastal_groups;
+                rule.ocean_groups = habitat.ocean_groups;
+                if (auto it = rules.find(habitat.asset); it != rules.end()) rule = it->second;
+                if (!FileSystem::Exists(directory + rule.asset + ".fauna"))
+                {
+                    rule.coastal_groups = rule.ocean_groups = 0;
+                    continue;
+                }
+                if (rule.habitat_tag.empty() || rule.radius <= 0) continue;
                 for (Entity* marker : World::GetEntities())
-                    if (marker->GetActive() && marker->HasTag("loggerhead_habitat"))
-                        loggerhead_habitats.push_back(marker->GetPosition());
+                    if (marker->GetActive() && marker->HasTag(rule.habitat_tag))
+                        habitat_centers[i].push_back(marker->GetPosition());
+            }
         }
         const Vector3 viewer = camera->GetEntity()->GetPosition();
         Terrain* terrain = Terrain::FindActive();
@@ -134,22 +150,21 @@ namespace spartan::marine_life
             const Habitat& habitat = habitats[index];
             const bool coastal = water->GetBiome() == Water::Coastal;
             const float abundance = water->GetPopulation();
-            const bool turtle = species == Water::Loggerhead;
-            int capacity = coastal ? habitat.coastal_groups : habitat.ocean_groups;
-            if (turtle)
+            const bool turtle = species == Water::SeaTurtle;
+            const auto& rule = populations[index];
+            const auto& centers = habitat_centers[index];
+            int capacity = coastal ? rule.coastal_groups : rule.ocean_groups;
+            if (rule.max_depth > 0 && layer < -rule.max_depth)
+                capacity = 0;
+            else if (coastal && !centers.empty())
             {
-                if (!has_loggerhead || layer < -35.0f)
-                    capacity = 0;
-                else if (coastal && !loggerhead_habitats.empty())
+                const bool near_habitat = std::any_of(centers.begin(), centers.end(), [&](const Vector3& marker)
                 {
-                    const bool near_beach = std::any_of(loggerhead_habitats.begin(), loggerhead_habitats.end(), [&](const Vector3& marker)
-                    {
-                        Vector3 delta = marker - viewer;
-                        delta.y = 0;
-                        return delta.LengthSquared() < 2200.0f * 2200.0f;
-                    });
-                    if (!near_beach) capacity = habitat.ocean_groups;
-                }
+                    Vector3 delta = marker - viewer;
+                    delta.y = 0;
+                    return delta.LengthSquared() < rule.radius * rule.radius;
+                });
+                if (!near_habitat) capacity = rule.ocean_groups;
             }
             const size_t count = water->GetSpeciesMask() & (1u << index) ? static_cast<size_t>(ceilf(capacity * abundance)) : 0;
             auto& population = groups[index];
@@ -236,7 +251,7 @@ namespace spartan::marine_life
                     const float size = habitat.length * (1-.05f*(i%4));
                     if (!entity)
                     {
-                        entity = models[index].Spawn(root, habitat.asset, habitat.name, species == Water::Jellyfish ? .22f : .42f, 160);
+                        entity = models[index].Spawn(root, rule.asset.c_str(), habitat.name, species == Water::Jellyfish ? .22f : .42f, 160);
                         if (!entity) continue;
                         entity->SetScaleLocal(Vector3::One * size);
                         group.members[i] = entity->GetObjectId();

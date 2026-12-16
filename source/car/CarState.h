@@ -37,6 +37,9 @@ namespace physx
     class PxGearJoint;
 }
 #include <string>
+#include <string_view>
+#include <map>
+#include <array>
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
@@ -337,40 +340,24 @@ namespace car
 
     struct active_upgrades
     {
-        int engine = 0;
-        int suspension = 0;
-        int tires = 0;
-        int brakes = 0;
-        int aero = 0;
-        int weight = 0;
-        // audible parts, they also add a little torque
-        int exhaust = 0;
-        int intake = 0;
-        int turbo = 0;
-        // tune shop parts, their stage counts are fixed rather than authored per car
-        int ecu = 0;
-        int port_polish = 0;
-        int engine_balance = 0;
-        int displacement = 0;
-        int intercooler = 0;
-        int exhaust_manifold = 0;
-        int clutch = 0;
-        int flywheel = 0;
-        int driveshaft = 0;
-        int transmission = 0;
-        int lsd = 0;
-        int yaw_control = 0;
-        int brake_controller = 0;
-        int rigidity = 0;
-        int supercharger = 0;
-        int nitrous = 0;
-        int torque_controller = 0;
-        // Named settings use the registry in CarSimulation.cpp; unset values retain the kit's calibration.
-        float tuning_values[32] = {};
-        uint64_t tuning_mask = 0;
-        // settings the parts unlock, zero brake bias keeps the car's own
-        float brake_bias_front = 0.0f;
-        float final_drive_scale = 1.0f;
+        std::map<std::string, int, std::less<>> stages;
+        std::map<std::string, float, std::less<>> settings;
+
+        int stage(std::string_view name) const
+        {
+            auto it = stages.find(name);
+            return it == stages.end() ? 0 : it->second;
+        }
+    };
+
+    // Derived alongside the effective preset. Physics reads plain values, never Lua.
+    struct tuning_effects
+    {
+        std::array<float, surface_count> surface_grip;
+        float nitrous_flow = 0.0f;
+        bool replaces_differential = false;
+
+        tuning_effects() { surface_grip.fill(1.0f); }
     };
 
     struct vehicle_condition

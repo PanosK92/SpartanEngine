@@ -53,6 +53,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/Terrain.h"
 #include "../world/components/Spline.h"
 #include "../world/Weather.h"
+#include "../world/WorldSystems.h"
 #include "SurfaceWater.h"
 #include "../core/ProgressTracker.h"
 #include "../math/Rectangle.h"
@@ -707,7 +708,7 @@ namespace spartan
 
         void draw_watermark()
         {
-            if (!cvar_watermark.GetValueAs<bool>() || Engine::IsHeadless())
+            if (!cvar_watermark.GetValueAs<bool>() || Engine::IsHeadless() || world_systems::GetConfig().watermark_text.empty())
             {
                 return;
             }
@@ -743,7 +744,7 @@ namespace spartan
             }
 
             // sized in 1080p pixels and scaled to the output height
-            const char* text       = "Panos Karabelas";
+            const char* text       = world_systems::GetConfig().watermark_text.c_str();
             const float width_px   = static_cast<float>(Renderer::GetViewport().width);
             const float height_px  = static_cast<float>(Renderer::GetViewport().height);
             const float unit       = height_px / 1080.0f;

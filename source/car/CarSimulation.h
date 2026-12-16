@@ -86,6 +86,35 @@ namespace car
         float handbrake = 0.0f;
     };
 
+    // A project supplies the available parts and an evaluator for this model.
+    // Only fitting, restoring and previewing a setup call the evaluator.
+    struct tuning_profile
+    {
+        struct part
+        {
+            std::string key;
+            int maximum;
+            std::string excludes;
+            bool replace_tires = false;
+        };
+        struct setting
+        {
+            std::string key, label, part;
+            float minimum, maximum, step;
+            int min_stage;
+            float car_preset::* field = nullptr;
+            int gear = -1;
+            float fallback = 0.0f;
+        };
+        std::vector<part> parts;
+        std::vector<setting> settings;
+        float nitrous_capacity = 0.0f;
+        bool (*apply)(const tuning_profile&, const car_preset&, const active_upgrades&, car_preset&, tuning_effects&) = nullptr;
+
+        const part* find_part(const std::string& key) const;
+        const setting* find_setting(const std::string& key) const;
+    };
+
     class Simulation
     {
     private:
@@ -110,11 +139,14 @@ namespace car
         float assembled_yaw_inertia = 0.0f;
         car_preset      base_spec;
         active_upgrades upgrades;
+        tuning_profile profile;
+        tuning_effects effects;
+        bool build_tuning(const active_upgrades& selected, car_preset& candidate, tuning_effects& result) const;
+        bool apply_tuning(const active_upgrades& selected);
         vehicle_condition condition;
         double oil_wear_pending = 0.0, chassis_wear_pending = 0.0;
         bool nitrous_requested = false;
         float nitrous_delivery = 0.0f;
-        bool            lsd_kit_fitted = false;
         wheel           wheels[wheel_count];
         input_state     input;
         input_state     input_target;
@@ -504,20 +536,15 @@ namespace car
 
         // runtime preset swaps rebuild all geometry and reset transient state
         void load_car(const car_preset& new_spec);
-        car_preset make_upgraded_spec(const car_preset& base, const active_upgrades& ups);
-        void clamp_upgrade_stage(int& stage, int max_stage);
-        bool reapply_upgrades();
-        struct setting_info
-        {
-            std::string key, label, part;
-            float minimum, maximum, step, value;
-            int min_stage;
-        };
-        std::vector<setting_info> get_upgrade_settings() const;
+        void set_tuning_profile(tuning_profile value) { profile = std::move(value); }
+        bool has_tuning_profile() const { return profile.apply != nullptr; }
+        const auto& get_upgrade_settings() const { return profile.settings; }
         const vehicle_condition& get_condition() const { return condition; }
         bool set_condition(const vehicle_condition& value);
         bool service_vehicle(const std::string& service);
         void set_nitrous(bool active) { nitrous_requested = active; }
+        float get_nitrous_flow() const { return effects.nitrous_flow; }
+        float get_nitrous_capacity() const { return profile.nitrous_capacity; }
         float get_nitrous_delivery() const { return nitrous_delivery; }
         void update_vehicle_condition(float dt);
         float engine_oil_loss(float speed, const car_preset& engine) const;
@@ -528,13 +555,12 @@ namespace car
         // A profile may embed multiple cars in the same transaction as its wallet.
         void write_tuning(pugi::xml_document& doc) const;
         bool read_tuning(const pugi::xml_document& doc);
-        void reset_upgrades();
+        bool reset_upgrades();
 
-        // tune shop access by part name (engine, clutch, lsd...), an unknown name reads -1 and a part the car cannot take has max 0
+        // An unknown part reads -1. A known but incompatible part has maximum stage 0.
         int get_upgrade_stage(const std::string& part) const;
         int get_upgrade_stage_max(const std::string& part) const;
         bool set_upgrade_stage(const std::string& part, int stage);
-        // brake_bias (front fraction) needs the brake controller, final_drive (scale) the fully adjustable gearbox
         float get_upgrade_setting(const std::string& setting) const;
         bool set_upgrade_setting(const std::string& setting, float value);
         // steady full throttle output, swept from idle to the limiter, of the current spec or of a candidate one

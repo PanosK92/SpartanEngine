@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../math/Quaternion.h"
 #include "../../world/RoadTraffic.h"
 #include "../../world/RoadPopulation.h"
+#include "../../world/WorldSystems.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -151,6 +152,7 @@ namespace spartan
 
         struct PreloadState
         {
+            std::vector<world_systems::TrafficVehicle> fleet;
             std::atomic<bool> cancelled = false;
             std::atomic<bool> completed = false;
             std::atomic<bool> succeeded = false;
@@ -196,7 +198,7 @@ namespace spartan
         bool m_follow_roads = false;
         math::Vector3 m_bounds_min = math::Vector3(-220.0f, -10.0f, -380.0f);
         math::Vector3 m_bounds_max = math::Vector3(380.0f, 80.0f, 260.0f);
-        // Empty paths select the built-in fleet. Authored car/prefab overrides still take precedence.
+        // Empty paths select the fleet supplied by the world's companion script.
         std::string m_car_file;
         std::string m_car_prefab;
         struct PartFit
@@ -214,7 +216,6 @@ namespace spartan
         uint32_t m_random_state = 0x6d2b79f5;
         uint32_t m_next_spawn_index = 0;
         std::string m_car_path;
-        std::string m_fleet_directory;
         std::shared_ptr<PreloadState> m_preload_state;
     };
 }

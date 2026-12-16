@@ -399,8 +399,52 @@ namespace spartan
                 if (!valid) error = message;
                 return valid;
             };
+            if (!check(!simulation.set_upgrade_stage("suspension", 1), "Unconfigured simulation accepted an upgrade")) return false;
+            // A synthetic catalogue exercises application and persistence without loading a game or a Lua state.
+            car::tuning_profile fixture;
+            fixture.parts = {{"suspension", 1}, {"lsd", 1}, {"transmission", 1}, {"tires", 4, {}, true},
+                             {"supercharger", 1}, {"nitrous", 1}, {"torque_controller", 1}};
+            fixture.settings = {
+                {"spring_front", "", "suspension", 1, 3, 0.1f, 1, &car::car_preset::front_spring_freq},
+                {"bump", "", "suspension", 0, 2, 0.1f, 1, &car::car_preset::damping_bump_ratio},
+                {"ride_front", "", "suspension", -0.1f, 0.1f, 0.01f, 1, &car::car_preset::ride_offset_front},
+                {"camber_front", "", "suspension", -0.1f, 0.1f, 0.01f, 1, &car::car_preset::front_camber},
+                {"lsd_accel", "", "lsd", 0, 1, 0.1f, 1, &car::car_preset::lsd_lock_ratio_accel},
+                {"lsd_decel", "", "lsd", 0, 1, 0.1f, 1, &car::car_preset::lsd_lock_ratio_decel},
+                {"gear_1", "", "transmission", 0.1f, 6, 0.1f, 1, nullptr, 2},
+                {"gear_2", "", "transmission", 0.1f, 6, 0.1f, 1, nullptr, 3},
+                {"torque_split", "", "torque_controller", 0, 1, 0.1f, 1, &car::car_preset::torque_split_front}
+            };
+            fixture.nitrous_capacity = 1.0f;
+            fixture.apply = [](const car::tuning_profile& profile, const car::car_preset&, const car::active_upgrades& selected,
+                               car::car_preset& spec, car::tuning_effects& effects)
+            {
+                for (const auto& [key, value] : selected.settings)
+                {
+                    const auto* entry = profile.find_setting(key);
+                    if (!entry || selected.stage(entry->part) < entry->min_stage) continue;
+                    if (entry->field) spec.*(entry->field) = value;
+                    else if (entry->gear >= 2 && entry->gear < spec.gear_count) spec.gear_ratios[entry->gear] = value;
+                }
+                if (selected.stage("suspension")) spec.front_spring_freq *= 1.05f;
+                if (selected.stage("tires") == 1) spec.tire_wear_rate = 0.000001f;
+                if (selected.stage("tires") == 2) spec.tire_wear_rate = 0.000002f;
+                if (selected.stage("tires") == 3) effects.surface_grip[car::surface_dirt] = 2.0f;
+                if (selected.stage("tires") == 4) effects.surface_grip[car::surface_ice] = 2.0f;
+                if (selected.stage("supercharger"))
+                {
+                    spec.turbo_enabled = true;
+                    spec.forced_induction = 1;
+                    spec.boost_max_pressure = 0.5f;
+                    spec.boost_min_rpm = spec.engine_idle_rpm;
+                    spec.boost_wastegate_rpm = spec.engine_max_rpm;
+                }
+                if (selected.stage("nitrous")) effects.nitrous_flow = 0.03f;
+                return true;
+            };
+            simulation.set_tuning_profile(fixture);
             if (!check(!simulation.set_upgrade_setting("spring_front", 2.0f), "Stock suspension accepted locked setting")) return false;
-            if (!check(simulation.set_upgrade_stage("suspension", 3), "Racing suspension failed")) return false;
+            if (!check(simulation.set_upgrade_stage("suspension", 1), "Racing suspension failed")) return false;
             simulation.set_upgrade_setting("spring_front", 1.2f);
             const float soft = simulation.get_multibody_state().corners[0].shock_stiffness;
             simulation.set_upgrade_setting("spring_front", 2.4f);
@@ -413,25 +457,27 @@ namespace spartan
             simulation.set_upgrade_setting("camber_front", -0.05f);
             if (!check(fabsf(simulation.get_spec().ride_offset_front - 0.03f) < 0.0001f &&
                 fabsf(simulation.get_spec().front_camber + 0.05f) < 0.0001f, "Alignment/ride settings not applied")) return false;
-            simulation.set_upgrade_stage("lsd", 4);
+            simulation.set_upgrade_stage("lsd", 1);
             simulation.set_upgrade_setting("lsd_accel", 0.8f);
             simulation.set_upgrade_setting("lsd_decel", 0.1f);
             if (!check(simulation.get_spec().lsd_lock_ratio_accel == 0.8f && simulation.get_spec().lsd_lock_ratio_decel == 0.1f, "LSD settings not applied")) return false;
-            simulation.set_upgrade_stage("transmission", 3);
+            simulation.set_upgrade_stage("transmission", 1);
             const float old_gear = simulation.get_spec().gear_ratios[2];
             if (!check(simulation.set_upgrade_setting("gear_1", old_gear + 0.1f) &&
                 simulation.get_spec().gear_ratios[2] > old_gear, "Individual gearing not applied")) return false;
             if (!check(!simulation.set_upgrade_setting("gear_2", 6.0f) &&
                 !simulation.set_upgrade_setting("spring_front", std::numeric_limits<float>::quiet_NaN()), "Invalid tuning accepted")) return false;
-            simulation.set_upgrade_stage("tires", 11);
+            const auto preview = simulation.preview_upgrade_stage("tires", 2);
+            if (!check(simulation.get_upgrade_stage("tires") == 0 && simulation.set_upgrade_stage("tires", 2) &&
+                simulation.get_spec().tire_wear_rate == preview.tire_wear_rate, "Tuning preview changed the car or disagreed with fit")) return false;
             const float slick_dirt = simulation.get_surface_friction(car::surface_dirt) * simulation.get_spec().tire_friction;
             const float slick_ice = simulation.get_surface_friction(car::surface_ice) * simulation.get_spec().tire_friction;
             const float slick_wear = simulation.get_spec().tire_wear_rate;
-            simulation.set_upgrade_stage("tires", 12);
+            simulation.set_upgrade_stage("tires", 3);
             if (!check(simulation.get_surface_friction(car::surface_dirt) * simulation.get_spec().tire_friction > slick_dirt, "Dirt tires provide no loose-surface advantage")) return false;
-            simulation.set_upgrade_stage("tires", 13);
+            simulation.set_upgrade_stage("tires", 4);
             if (!check(simulation.get_surface_friction(car::surface_ice) * simulation.get_spec().tire_friction > slick_ice, "Snow tires provide no ice advantage")) return false;
-            simulation.set_upgrade_stage("tires", 7);
+            simulation.set_upgrade_stage("tires", 1);
             if (!check(simulation.get_spec().tire_wear_rate < slick_wear, "Hard racing tire does not last longer")) return false;
             simulation.set_upgrade_stage("supercharger", 1);
             const float charged = simulation.get_boost_target(1.0f, 3000.0f);
@@ -493,23 +539,33 @@ namespace spartan
             if (!check(simulation.get_condition().chassis_quality == 1.0f, "Chassis restoration failed")) return false;
             simulation.dyno.running = false;
             simulation.mount_dyno(false);
+            if (!check(simulation.set_upgrade_stage("suspension", 1) && simulation.set_upgrade_setting("spring_front", 2.0f),
+                "Could not set garage override")) return false;
+            const auto saved_settings = simulation.get_upgrades().settings;
+            const float saved_spring = simulation.get_spec().front_spring_freq;
             const auto save = std::filesystem::temp_directory_path() / "spartan_tuning_regression.xml";
             const bool saved = simulation.save_tuning(save.string());
             const auto saved_condition = simulation.get_condition();
-            simulation.reset_upgrades();
-            const bool loaded = simulation.load_tuning(save.string());
+            const bool loaded = simulation.reset_upgrades() && simulation.load_tuning(save.string());
             std::error_code remove_error;
             std::filesystem::remove(save, remove_error);
             std::filesystem::remove(save.string() + ".tmp", remove_error);
             if (!check(saved && loaded && simulation.get_upgrade_stage("nitrous") == 1 &&
                 simulation.get_condition().oil_quality == saved_condition.oil_quality, "Garage save/load did not preserve parts and condition")) return false;
+            if (!check(simulation.get_upgrades().settings == saved_settings && simulation.get_spec().front_spring_freq == saved_spring,
+                "Garage save/load changed manual overrides or reapplied a modifier")) return false;
             car::Simulation awd;
             auto preset = definition->performance;
             preset.drivetrain_type = 2;
             awd.load_car(preset);
+            awd.set_tuning_profile(fixture);
             awd.set_upgrade_stage("torque_controller", 1);
             awd.set_upgrade_setting("torque_split", 0.7f);
             if (!check(awd.get_spec().torque_split_front == 0.7f, "AWD torque split setting not applied")) return false;
+            fixture.apply = [](const car::tuning_profile&, const car::car_preset&, const car::active_upgrades&,
+                               car::car_preset&, car::tuning_effects&) { return false; };
+            awd.set_tuning_profile(fixture);
+            if (!check(!awd.reset_upgrades() && awd.get_spec().torque_split_front == 0.7f, "Rejected reset changed the car or reported success")) return false;
             return true;
         });
         RunTest("World.ComponentCopy", Test_ComponentCopy);

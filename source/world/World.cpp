@@ -3502,7 +3502,7 @@ namespace spartan
                 restore_world_console_variables();
                 // A transport inspection view must not leak into another world.
                 cvar_fog_debug.SetValue(0.0f);
-                // The watermark protects Plan's material only, its companion script turns it back on.
+                // Each world opts in to its own watermark through its companion script.
                 cvar_watermark.SetValue(0.0f);
 
                 auto record_restore_value = [&](const string& canonical_name)

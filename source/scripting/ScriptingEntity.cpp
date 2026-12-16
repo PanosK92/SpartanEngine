@@ -89,6 +89,12 @@ namespace spartan::scripting
             "GetComponentCount",        &Entity::GetComponentCount,
             "GetName",                  &Entity::GetObjectName,
             "HasTag",                   &Entity::HasTag,
+            "GetTagValue", [](Entity* self, const std::string& prefix) -> sol::optional<std::string>
+            {
+                for (const std::string& tag : self->GetTags())
+                    if (tag.starts_with(prefix)) return tag.substr(prefix.size());
+                return sol::nullopt;
+            },
             "SetName",                  &Entity::SetObjectName,
             "GetObjectSize",            &Entity::GetObjectSize,
             // return as string so lua does not lose uint64 precision

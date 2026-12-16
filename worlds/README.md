@@ -101,30 +101,7 @@ per-light Volumetric flag is ignored; shadows control occlusion, not scattering.
 
 ## World map
 
-In a world with a map title, press **M** or **Start** to open the map. While
-driving, the minimap rotates to keep the car pointing up. The **N** marker
-tracks north along the edge. On foot and on the full map, north stays up and
-the blue arrow shows your heading. One gold waypoint stays active across car
-changes until you replace it, clear it or stop play.
-
-| Action | Mouse and keyboard | Gamepad |
-| --- | --- | --- |
-| Set or replace a waypoint | Click a location name or a point on the map, or press Enter at the centre | A at the centre |
-| Pan | Drag or use the arrow keys | Left stick |
-| Zoom | Scroll at the pointer | LB / RB |
-| Locate the player | Home | Y |
-| Clear the waypoint | Right-click or Backspace | X |
-| Close and resume | M or Esc | Start or B |
-
-Solid gold follows the connected traffic lanes. Dots show the gap to a road
-or a direct bearing when no route is available. The distance readout indicates
-which mode is active.
-
-The world's `map_title` attribute enables the HUD. The satellite view is
-generated in memory from the terrain heightfield, sea level and vegetation
-coverage. Roads come from the generated spline frames in world space. Add a
-`map_label=NAME` tag to a landmark to show its name at its current position.
-Zoom in to separate nearby names. No map export or floating text is required.
+A companion script can use [WorldMap](../docs/scripting.md#world-maps-and-road-races) to draw terrain, roads and routes. The world attribute `map_title` supplies an optional display name. The script chooses when to display a map, how to orient it and which entities to label.
 
 ## Vehicle prefabs
 

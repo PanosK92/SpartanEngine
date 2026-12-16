@@ -8,7 +8,6 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ============
 #include "pch.h"
 #include "TerrainLayer.h"
-#include "IslandScatterDefaults.h"
 //=======================
 
 using namespace std;
@@ -414,9 +413,6 @@ namespace spartan
             s.flags                  = TerrainScatterFlags_None;
         }
 
-        // The project palette uses shared ecological patches and interchangeable
-        // models. Existing worlds retain their explicitly serialized rules.
-        ApplyIslandScatterDefaults(layers);
         built = true;
         return layers;
     }

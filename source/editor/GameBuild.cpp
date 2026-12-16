@@ -62,11 +62,11 @@ namespace game_build
         {
             static const vector<DefaultAssetRule> rules =
             {
-                { "<terrain",       { "project/materials", "project/models/forest", "project/models/rock_2", "project/models/island_biomes" } },
+                { "<terrain",       { "project/materials", "project/models/forest", "project/models/rock_2" } },
                 { "<pedestrians",   { "project/models/mannequiny" } },
                 { "body_type=\"6\"", { "project/models/human_male" } },
                 { "<spline",        { "project/materials/sidewalk" } },
-                { "<traffic",       { "project/models/cars/traffic", "project/models/cars/shared/sounds", "project/models/cars/packaging.xml" } },
+                { "<traffic",       { "project/models/cars/shared/sounds", "project/models/cars/packaging.xml" } },
                 { "project/models/cars/", { "project/models/cars/packaging.xml", "project/models/cars/shared/sounds" } },
                 { "<race_driver",  { "project/models/cars/ferrari_laferrari/ferrari_laferrari.car", "project/models/cars/shared/sounds" } },
                 { "<route_driver", { "project/models/cars/ferrari_laferrari/ferrari_laferrari.car", "project/models/cars/shared/sounds" } },

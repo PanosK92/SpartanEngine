@@ -16,6 +16,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/Weather.h"
 #include "../world/WorldSystems.h"
 #include "../world/RoadRace.h"
+#include "ScriptingEnvironmentRules.h"
+#include "ScriptingRoadRace.h"
 #include "../ui/WorldMap.h"
 #include "../world/components/Camera.h"
 #include "../world/components/Light.h"
@@ -171,6 +173,24 @@ namespace spartan::scripting
             }
             return result;
         };
+        WorldTable["GetEntitiesWithTag"] = [](const string& tag, sol::optional<bool> prefix) -> sol::table
+        {
+            sol::table result = get_state().create_table();
+            size_t index = 1;
+            for (Entity* entity : World::GetEntities())
+            {
+                if (!entity || entity->GetTags().empty()) continue;
+                for (const string& value : entity->GetTags())
+                {
+                    if (prefix.value_or(false) ? value.starts_with(tag) : value == tag)
+                    {
+                        result[index++] = entity;
+                        break;
+                    }
+                }
+            }
+            return result;
+        };
         WorldTable["GetEntitiesLights"]         = []() -> sol::table
         {
             sol::state_view lua = get_state();
@@ -308,9 +328,22 @@ namespace spartan::scripting
         map["SetRoadOverlay"]   = &world_map::SetRoadOverlay;
         map["SetRoadHighlight"] = &world_map::SetRoadHighlight;
         map["GetNearestRoad"]   = &world_map::GetNearestRoad;
-        map["SetPlaceVisible"]  = &world_map::SetPlaceVisible;
-        map["SetPlaceTagStyle"] = &world_map::SetPlaceTagStyle;
-        map["SetWaypoint"]      = &world_map::SetWaypoint;
+        map["SetOpen"]          = &world_map::SetOpen;
+        map["GetFocus"]         = &world_map::GetFocus;
+        map["GetBounds"]        = &world_map::GetBounds;
+        map["GetTitle"]         = []() { return world_systems::GetConfig().map_title; };
+        map["Project"]          = &world_map::Project;
+        map["Unproject"]        = &world_map::Unproject;
+        map["DrawRoute"]        = &world_map::DrawRoute;
+        map["DrawSurface"]      = [](const Vector4& rect, const Vector2& center, const Vector2& up,
+                                     float scale, float ui_scale, sol::table palette)
+        {
+            return world_map::DrawSurface(rect, center, up, scale, ui_scale, {
+                palette.get<Vector4>("ocean"), palette.get<Vector4>("building"), palette.get<Vector4>("outline"),
+                palette.get<Vector4>("main"), palette.get<Vector4>("road"), palette.get<Vector4>("muted"),
+                palette.get<Vector4>("highlight")
+            });
+        };
 
         visual::table race(lua, "RoadRace");
         race["IsActive"] = &road_race::ConsumesCarInput;
@@ -323,7 +356,9 @@ namespace spartan::scripting
             return sol::state_view(state).create_table_with("id", result.id, "place", result.place, "time", result.time);
         };
 
+        register_road_race(race);
         visual::table table(lua, "WorldSystems");
+        register_environment_rules(table);
         table["SetAmbientWildlife"]   = [](bool enabled) { world_systems::GetMutableConfig().ambient_wildlife = enabled; };
         table["SetWildlifePopulation"] = [](const std::string& species, int count, sol::optional<float> radius, sol::optional<sol::table> tags)
         {
@@ -340,6 +375,7 @@ namespace spartan::scripting
         table["SetAmbientAtmosphere"] = [](bool enabled) { world_systems::GetMutableConfig().ambient_atmosphere = enabled; };
         table["SetRoadDetails"]       = [](bool enabled) { world_systems::GetMutableConfig().road_details = enabled; };
         table["SetPlayerModel"]       = [](const std::string& path) { world_systems::GetMutableConfig().player_model = path; };
+        table["SetWatermarkText"]     = [](const std::string& text) { world_systems::GetMutableConfig().watermark_text = text; };
         table["SetLayeredRoads"]      = [](const std::string& parent_name, const std::string& material_dir, sol::optional<std::string> material_prefix)
         {
             world_systems::Config& config        = world_systems::GetMutableConfig();

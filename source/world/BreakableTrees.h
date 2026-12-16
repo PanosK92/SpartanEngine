@@ -7,6 +7,7 @@
 // A fallen tree stays on the ground and stands up again once nobody is around to see it.
 #pragma once
 #include "VegetationInteraction.h"
+#include "WorldSystems.h"
 #include <physx/PxPhysics.h>
 #include <physx/PxRigidStatic.h>
 #include <physx/PxMaterial.h>
@@ -27,17 +28,6 @@ namespace spartan::breakable_trees
         "metres from the camera beyond which a knocked over tree stands up again");
     inline TConsoleVar<float> cvar_strength_scale("game.tree_strength_scale", 1.0f,
         "scales wood strength and root anchorage, 1 is green wood as measured");
-
-    // green (unseasoned) wood, the state of a living tree
-    struct Wood
-    {
-        float strength;  // modulus of rupture, Pa
-        float stiffness; // modulus of elasticity, Pa
-        float density;   // kg/m^3
-        float anchorage; // critical root turning moment per kg of stem, N m/kg
-    };
-    constexpr Wood wood_pine  = { 45.0e6f, 8.0e9f, 850.0f, 145.0f };
-    constexpr Wood wood_olive = { 70.0e6f, 9.5e9f, 1050.0f, 170.0f };
 
     constexpr float pi              = 3.14159265f;
     constexpr float gravity         = 9.81f;
@@ -70,7 +60,7 @@ namespace spartan::breakable_trees
         std::vector<uint32_t> grid;
         std::unordered_set<uint32_t> fallen;
         std::unordered_map<uint32_t, float> hit_time;
-        Wood wood    = wood_pine;
+        world_systems::TreeWood wood;
         bool indexed = false;
         bool single  = false;
         BoundingBox detection_bounds;
@@ -230,7 +220,13 @@ namespace spartan::breakable_trees
 
             Stand stand;
             stand.root_id = id;
-            stand.wood    = entity->GetObjectName().find("olive") != std::string::npos ? wood_olive : wood_pine;
+            // Resolve once per stand, so the collision solver only reads numeric properties.
+            for (const auto& rule : world_systems::GetConfig().tree_wood_rules)
+            {
+                if (entity->GetObjectName().find(rule.name_fragment) == std::string::npos) continue;
+                stand.wood = rule.wood;
+                break;
+            }
             std::vector<Entity*> parts = { entity };
             entity->GetDescendants(&parts);
             std::vector<uint64_t> placed;
@@ -621,7 +617,7 @@ namespace spartan::breakable_trees
             return;
 
         const Tree& tree   = stand.trees[instance];
-        const Wood& wood   = stand.wood;
+        const auto& wood   = stand.wood;
         const float scale  = std::max(cvar_strength_scale.GetValue(), 0.01f);
         const float d      = tree.diameter;
         const float height = std::max(tree.height, 1.0f);

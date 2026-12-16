@@ -38,6 +38,8 @@ namespace spartan::scripting
 
     // world companion script lifecycle (keeps sol/sol.hpp out of WorldSystems.cpp)
     void companion_load(const std::string& script_path);
+    void companion_input();
+    void companion_draw();
     void companion_tick(float dt, bool is_playing);
     void companion_stop();
     void companion_clear();

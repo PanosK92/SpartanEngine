@@ -152,16 +152,17 @@ On save the world records the native assets it references in `OwnedResources` an
 
 ## World companion scripts and world systems
 
-If `project/<name>_resources/scripts/<name>.lua` exists for `<name>.world`, it runs on every load, before the entity scripts and before roads are built. If it returns a table, its `Start`, `Tick(dt)` and `Stop` run during play. This is where a world turns on the optional world systems:
+If `project/<name>_resources/scripts/<name>.lua` exists for `<name>.world`, it runs on every load, before the entity scripts and before roads are built. If it returns a table, the engine calls its optional `Start`, `Input`, `Tick(dt)`, `Draw` and `Stop` methods during play. Enable optional systems at the top level of the script.
 
 ```lua
 WorldSystems.SetAmbientWildlife(true)
+WorldSystems.SetWildlifePopulation("songbird", 6)
 WorldSystems.SetAmbientAtmosphere(true)
 WorldSystems.SetRoadDetails(true)
 WorldSystems.SetLayeredRoads("roads", "project/materials/island_roads/", "island")
 ```
 
-All four are off by default. See [Lua scripting](scripting.md#world-companion-scripts).
+These features are off by default. Ambient wildlife requires explicit populations. Worlds with a Traffic component also need a fleet. See [world configuration](scripting.md#world-configuration).
 
 ## Prefabs
 

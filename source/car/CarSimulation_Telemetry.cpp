@@ -544,8 +544,8 @@ namespace car
                     wheels[front_left].contact_normal.y,    wheels[front_right].contact_normal.y,
                     wheels[rear_left].contact_normal.y,     wheels[rear_right].contact_normal.y,
                     // upgrades
-                    upgrades.engine, upgrades.suspension, upgrades.tires, upgrades.brakes, upgrades.aero, upgrades.weight,
-                    upgrades.exhaust, upgrades.intake, upgrades.turbo,
+                    upgrades.stage("engine"), upgrades.stage("suspension"), upgrades.stage("tires"), upgrades.stage("brakes"),
+                    upgrades.stage("aero"), upgrades.stage("weight"), upgrades.stage("exhaust"), upgrades.stage("intake"), upgrades.stage("turbo"),
                     // brake temp wear
                     wheels[front_left].brake_temp, wheels[front_right].brake_temp, wheels[rear_left].brake_temp, wheels[rear_right].brake_temp,
                     wheels[front_left].wear,       wheels[front_right].wear,       wheels[rear_left].wear,       wheels[rear_right].wear,

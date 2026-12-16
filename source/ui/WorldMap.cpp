@@ -9,7 +9,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "WorldMap.h"
 #include "MapTerrain.h"
 #include "Hud.h"
-#include "ImGui.h"
 #include "imgui/source/imgui.h"
 #include "imgui/source/imgui_internal.h"
 #include "../car/Car.h"
@@ -34,12 +33,10 @@ namespace spartan::world_map
 
     namespace
     {
-        constexpr ImU32 ink   = IM_COL32(8, 15, 24, 235);
-        constexpr ImU32 white = IM_COL32(247, 251, 255, 255);
-        constexpr ImU32 blue  = IM_COL32(71, 158, 255, 255);
-        constexpr ImU32 gold  = IM_COL32(255, 193, 61, 255);
-        constexpr ImU32 ocean = IM_COL32(9, 41, 71, 255);
+        bool open = false;
+        bool cursor_visible = false;
 
+        ImU32 color_of(const Vector4& c) { return ImGui::ColorConvertFloat4ToU32({c.x, c.y, c.z, c.w}); }
         Vector2 xz(const Vector3& p) { return {p.x, p.z}; }
         ImVec2 pixel(Vector2 p) { return {p.x, p.y}; }
 
@@ -48,7 +45,7 @@ namespace spartan::world_map
         {
             Vector2 min, max;
             Vector2 center;
-            float scale; // pixels per metre
+            float scale = 0; // pixels per metre
             Vector2 up = {0, 1}; // world XZ direction at the top of the map
 
             Vector2 Mid() const { return (min + max) * 0.5f; }
@@ -63,23 +60,12 @@ namespace spartan::world_map
             {
                 return p.x >= min.x + pad.x && p.y >= min.y + pad.y && p.x <= max.x - pad.x && p.y <= max.y - pad.y;
             }
-        };
-
-        enum PlaceType { Garage, CarCare, TuneShop, RaceMeet, Landmark, Planned, PlaceTypeCount };
-
-        struct TagStyle
-        {
-            string tag;
-            PlaceType type;
-            int priority;
-        };
-        vector<TagStyle> place_styles;
+        } current_view;
 
         struct Overlay
         {
             float section_metres = 0;
             unordered_map<uint64_t, set<size_t>> highlights;
-            unordered_map<string, bool> visibility;
         } overlay;
 
         struct Road
@@ -125,24 +111,6 @@ namespace spartan::world_map
             }
         };
 
-        struct MapLayer
-        {
-            const char* name;
-            ImU32 color;
-            bool visible = true;
-        };
-
-        struct Place
-        {
-            uint64_t id;
-            Vector2 point;
-            string name;
-            int priority;
-            PlaceType type;
-
-            bool Primary() const { return priority < 0 || type < Landmark; }
-        };
-
         struct Footprint
         {
             Vector2 point, side, front;
@@ -157,26 +125,13 @@ namespace spartan::world_map
             uint64_t traffic_id = 0;
             bool roads_edited = false;
             vector<Road> roads;
-            vector<Place> places;
             vector<Footprint> buildings;
             unique_ptr<road_traffic::Network> edited_network;
-            // Keep filters across map opens and apply them to the minimap too.
-            array<MapLayer, PlaceTypeCount> layers = {{
-                {"Garage", blue},
-                {"Car Care", IM_COL32(68, 231, 217, 255)},
-                {"Tune Shop", IM_COL32(255, 151, 85, 255)},
-                {"Race meets", IM_COL32(203, 255, 72, 255)},
-                {"Landmarks", white},
-                {"Planned", IM_COL32(210, 182, 255, 255), false}
-            }};
         } atlas;
 
-        struct Destination
+        struct Route
         {
-            bool set = false;
-            uint64_t place_id = 0;
             Vector2 point;
-            string name;
             vector<Vector2> route;
             size_t first = 0;
             float remaining = 0;
@@ -184,38 +139,6 @@ namespace spartan::world_map
             double next_check = 0;
             float distance = 0;
         } target;
-
-        struct Controls
-        {
-            bool open = false;
-            bool gamepad = false;
-            bool crosshair = false;
-            bool cursor_visible = false;
-            bool pressed = false;
-            bool dragging = false;
-            bool select = false;
-            int layer = 0;
-            Vector2 click;
-            Vector2 start;
-            Vector2 center;
-            float zoom = 1;
-        } map;
-
-        struct Player
-        {
-            Entity* entity = nullptr;
-            bool driving = false;
-        };
-
-        Player player()
-        {
-            if (!Engine::IsFlagSet(EngineMode::Playing) || World::IsPlayBooting() || World::GetActiveCameraOverride())
-                return {};
-            if (Car* car = Car::GetViewed())
-                return {car->IsCinematic() || car->IsCameraScripted() ? nullptr : car->GetRootEntity(), true};
-            Camera* camera = World::GetGameplayCamera();
-            return {camera ? camera->GetEntity() : nullptr};
-        }
 
         void add_building(Entity* e, vector<Footprint>& buildings)
         {
@@ -238,54 +161,7 @@ namespace spartan::world_map
                 xz(e->GetForward()) * (size.z * 0.5f), max(size.x, size.z)});
         }
 
-        void add_place(Entity* e)
-        {
-            string name;
-            for (const string& tag : e->GetTags())
-                if (tag.starts_with("map_label=") && tag.size() > 10)
-                    name = tag.substr(10);
-
-            PlaceType type = Landmark;
-            if (e->HasTag("race_meet"))
-            {
-                // Route to the drive-up arch, even if the courses start elsewhere.
-                const auto courses = e->GetChildren();
-                if (none_of(courses.begin(), courses.end(), [](Entity* course)
-                    { return course->GetActive() && (course->HasTag("race_sprint") || course->HasTag("race_circuit")); }))
-                    return;
-                type = RaceMeet;
-                if (name.empty())
-                {
-                    name = e->GetObjectName();
-                    for (char& c : name) c = ImToUpper(c);
-                }
-            }
-            if (name.empty()) return;
-            int priority = type == RaceMeet ? -1 : 3;
-            for (const auto& style : place_styles)
-            {
-                if (!e->HasTag(style.tag)) continue;
-                type = style.type;
-                priority = style.priority;
-                break;
-            }
-            if (const auto it = overlay.visibility.find(e->GetObjectName()); it != overlay.visibility.end())
-            {
-                if (!it->second) return;
-                if (type == Planned || type == PlaceTypeCount) type = Landmark;
-            }
-            if (type == PlaceTypeCount) return;
-            atlas.places.push_back({e->GetObjectId(), xz(e->GetPosition()), name, priority, type});
-            const Place& place = atlas.places.back();
-            if (target.place_id == place.id)
-            {
-                if (target.point != place.point) target.next_check = 0;
-                target.point = place.point;
-                target.name = place.name;
-            }
-        }
-
-        // Recheck membership, labels and static footprints at low frequency. A spline
+        // Recheck membership and static footprints at low frequency. A spline
         // rebuild also wakes the map immediately. No entity or frame pointers survive.
         void refresh_features()
         {
@@ -297,11 +173,10 @@ namespace spartan::world_map
             SP_PROFILE_CPU();
             atlas.next_scan = now + 1.0;
             atlas.revision = revision;
-            atlas.places.clear();
             atlas.buildings.clear();
 
             // The island has tens of thousands of entities. Scan stable ranges in
-            // parallel, then merge in world order for road hashes and label priority.
+            // parallel, then merge in world order for stable road hashes.
             struct Batch
             {
                 vector<Entity*> features;
@@ -318,7 +193,7 @@ namespace spartan::world_map
                     Entity* e = entities[i];
                     if (!e->GetActive()) continue;
                     const bool spline = e->GetComponent<Spline>() != nullptr;
-                    if (spline || e->GetComponent<Traffic>() || !e->GetTags().empty())
+                    if (spline || e->GetComponent<Traffic>())
                         batch.features.push_back(e);
                     if (!spline && !e->IsTransient()) add_building(e, batch.buildings);
                 }
@@ -349,9 +224,7 @@ namespace spartan::world_map
                     continue;
                 }
                 if (e->GetComponent<Traffic>()) traffic_id = e->GetObjectId();
-                add_place(e);
             }
-            stable_sort(atlas.places.begin(), atlas.places.end(), [](const Place& a, const Place& b) { return a.priority < b.priority; });
 
             if (key.value == atlas.roads_key && traffic_id == atlas.traffic_id) return;
             // A moved or disabled road can change the map without changing the traffic component.
@@ -378,11 +251,15 @@ namespace spartan::world_map
             }
         }
 
-        void update_route(Vector2 position)
+        void update_route(Vector2 position, Vector2 destination, float arrival_radius)
         {
-            if (!target.set) return;
+            if (target.point != destination)
+            {
+                target = {};
+                target.point = destination;
+            }
             target.distance = Vector2::Distance(position, target.point);
-            if (target.distance < 25.0f)
+            if (target.distance < arrival_radius)
             {
                 target.route.clear();
                 target.next_check = 0;
@@ -431,234 +308,6 @@ namespace spartan::world_map
             target.distance = Vector2::Distance(position, target.route[target.first]) + target.remaining;
         }
 
-        float ui_scale()
-        {
-            const Vector2 size = hud::get_size();
-            return clamp(min(size.x / 1400.0f, size.y / 840.0f), 0.78f, 1.8f);
-        }
-
-        View view_for(Vector2 position)
-        {
-            const Vector2 size = hud::get_size();
-            const Vector2 origin = hud::get_origin();
-            const float s = ui_scale();
-            if (map.open)
-            {
-                const Vector2 span = map_terrain::GetMax() - map_terrain::GetMin();
-                const float fit = min(size.x / span.x, (size.y - 92 * s) / span.y);
-                return {origin, origin + size, map.center, max(0.0001f, fit) * map.zoom};
-            }
-            const float w = min(size.x * 0.32f, 280.0f * s);
-            const Vector2 corner = origin + Vector2(26 * s, size.y - 26 * s);
-            return {corner - Vector2(0.0f, w * 0.68f), corner + Vector2(w, 0.0f), position, w / 970.0f};
-        }
-
-        void close_map()
-        {
-            if (!map.open) return;
-            Engine::SetFlag(EngineMode::Paused, false);
-            if (!Engine::IsHeadless()) Input::SetMouseCursorVisible(map.cursor_visible);
-            map = {};
-        }
-
-        constexpr float legend_header = 32, legend_row = 32;
-
-        ImRect legend_bounds(const View& view, float s)
-        {
-            const Vector2 corner = view.min + Vector2(24, 76) * s;
-            return {pixel(corner), pixel(corner + Vector2(196.0f, legend_header + float(PlaceTypeCount) * legend_row + 6) * s)};
-        }
-
-        int hovered_layer(const ImRect& bounds, float s, Vector2 mouse)
-        {
-            const float y = (mouse.y - bounds.Min.y) / s - legend_header;
-            return bounds.Contains(pixel(mouse)) && y >= 0 && y < float(PlaceTypeCount) * legend_row ? int(y / legend_row) : -1;
-        }
-
-        void navigate(Vector2 position)
-        {
-            const View view = view_for(position);
-            const Vector2 mouse = hud::get_origin() + hud::get_mouse_position();
-            const float s = ui_scale();
-            const ImRect legend = legend_bounds(view, s);
-            const bool over = view.Inside(mouse) && !legend.Contains(pixel(mouse));
-            auto toggle = [](int i) { atlas.layers[i].visible = !atlas.layers[i].visible; };
-            if (Input::GetKeyDown(KeyCode::Click_Left) && legend.Contains(pixel(mouse)))
-            {
-                map.gamepad = map.crosshair = false;
-                const int row = hovered_layer(legend, s, mouse);
-                if (row >= 0) toggle(row);
-            }
-            for (int i = 0; i < PlaceTypeCount; ++i)
-            {
-                if (Input::GetKeyDown(static_cast<KeyCode>(int(KeyCode::Alpha1) + i)))
-                {
-                    map.gamepad = false;
-                    toggle(i);
-                }
-            }
-            const int step = int(Input::GetKeyDown(KeyCode::DPad_Down)) - int(Input::GetKeyDown(KeyCode::DPad_Up));
-            const bool switch_layer = Input::GetKeyDown(KeyCode::DPad_Left) || Input::GetKeyDown(KeyCode::DPad_Right);
-            if (step || switch_layer)
-            {
-                map.gamepad = map.crosshair = true;
-                map.layer = (map.layer + step + PlaceTypeCount) % PlaceTypeCount;
-                if (switch_layer) toggle(map.layer);
-            }
-            const float wheel = over ? Input::GetMouseWheelDelta().y : 0.0f;
-            const float dt = min(0.1f, static_cast<float>(Timer::GetDeltaTimeRealSec()));
-            Vector2 pan = Input::GetGamepadThumbStickLeft();
-            pan.x += float(Input::GetKey(KeyCode::Arrow_Right)) - float(Input::GetKey(KeyCode::Arrow_Left));
-            pan.y += float(Input::GetKey(KeyCode::Arrow_Down)) - float(Input::GetKey(KeyCode::Arrow_Up));
-            const float zoom = float(Input::GetKey(KeyCode::Right_Shoulder)) - float(Input::GetKey(KeyCode::Left_Shoulder));
-            if (pan != Vector2::Zero || zoom != 0)
-            {
-                map.crosshair = true;
-                map.gamepad = Input::IsGamepadConnected();
-                map.center += pan * Vector2(1.0f, -1.0f) * (dt * 550.0f * ui_scale() / view.scale);
-            }
-            if (wheel || zoom)
-            {
-                const float previous = map.zoom;
-                map.zoom = clamp(map.zoom * exp2f(wheel * 0.36f + zoom * dt * 2.2f), 1.0f, 72.0f);
-                if (wheel)
-                {
-                    map.crosshair = false;
-                    map.gamepad = false;
-                    map.center += (view.WorldPoint(mouse) - view.center) * (1.0f - previous / map.zoom);
-                }
-            }
-            if (over && Input::GetKeyDown(KeyCode::Click_Left))
-            {
-                map.crosshair = false;
-                map.gamepad = false;
-                map.pressed = true;
-                map.click = mouse;
-                map.start = view.center;
-            }
-            if (map.pressed)
-            {
-                if (over && Vector2::Distance(mouse, map.click) > 4) map.dragging = true;
-                if (over && map.dragging) map.center = map.start + (map.click - mouse) / Vector2(view.scale, -view.scale);
-                if (!Input::GetKey(KeyCode::Click_Left))
-                {
-                    map.select = over && !map.dragging;
-                    map.pressed = map.dragging = false;
-                }
-            }
-            if (Input::GetKeyDown(KeyCode::Home) || Input::GetKeyDown(KeyCode::Button_North))
-            {
-                map.center = position;
-                map.zoom = max(map.zoom, 12.0f);
-            }
-            if (Input::GetKeyDown(KeyCode::Button_South) || Input::GetKeyDown(KeyCode::Enter))
-            {
-                map.select = true;
-                map.click = view.Mid();
-            }
-            if ((over && Input::GetKeyDown(KeyCode::Click_Right)) || Input::GetKeyDown(KeyCode::Button_West) ||
-                Input::GetKeyDown(KeyCode::Backspace))
-                target = {};
-
-            const Vector2 low = map_terrain::GetMin();
-            const Vector2 high = map_terrain::GetMax();
-            map.center.x = clamp(map.center.x, low.x, high.x);
-            map.center.y = clamp(map.center.y, low.y, high.y);
-            if (map.zoom == 1 && (wheel < 0 || zoom < 0)) map.center = (low + high) * 0.5f;
-        }
-
-        string distance_text(float metres)
-        {
-            char text[32];
-            if (metres < 1000) snprintf(text, sizeof(text), "%.0f m", metres);
-            else snprintf(text, sizeof(text), "%.1f km", metres / 1000);
-            return text;
-        }
-
-        void label(ImDrawList* dl, Vector2 point, const string& text, float size, ImU32 color, float align = 0.0f, bool halo = false)
-        {
-            ImFont* font = gui::font_bold;
-            if (align) point.x -= font->CalcTextSizeA(size, FLT_MAX, 0, text.c_str()).x * align;
-            point.y -= size * 0.5f;
-            if (halo)
-            {
-                for (Vector2 offset : {Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)})
-                    dl->AddText(font, size, pixel(point + offset), ink, text.c_str());
-            }
-            dl->AddText(font, size, pixel(point), color, text.c_str());
-        }
-
-        void marker(ImDrawList* dl, Vector2 center, PlaceType type, float s, bool primary = false)
-        {
-            const ImU32 color = atlas.layers[type].color;
-            auto p = [&](int x, int y) { return pixel(center + Vector2(x, y) * s); };
-            if ((type == Landmark || type == Planned) && !primary)
-            {
-                dl->AddCircleFilled(pixel(center), (type == Landmark ? 4.1f : 6.5f) * s, ink);
-                if (type == Landmark) dl->AddCircleFilled(pixel(center), 2.5f * s, color);
-                else dl->AddQuad(p(0,-5), p(5,0), p(0,5), p(-5,0), color, 2 * s);
-                return;
-            }
-            dl->AddCircleFilled(pixel(center), 12 * s, ink);
-            dl->AddCircle(pixel(center), 10 * s, color, 0, 1.5f * s);
-            if (type == Landmark || type == Planned)
-            {
-                dl->AddQuadFilled(p(0,-6), p(6,0), p(0,6), p(-6,0), color);
-                dl->AddCircleFilled(pixel(center), 2 * s, ink);
-            }
-            else if (type == Garage)
-            {
-                dl->AddTriangleFilled(p(-7,0), p(0,-6), p(7,0), color);
-                dl->AddRectFilled(p(-5,0), p(5,5), color);
-                dl->AddRectFilled(p(-3,1), p(3,5), ink);
-            }
-            else if (type == CarCare)
-            {
-                dl->AddTriangleFilled(p(-4,1), p(0,-7), p(4,1), color);
-                dl->AddCircleFilled(p(0,2), 4.3f * s, color);
-            }
-            else if (type == TuneShop)
-            {
-                for (int y : {-4, 0, 4})
-                {
-                    dl->AddLine(p(-5,y), p(5,y), color, 1.5f * s);
-                    dl->AddCircleFilled(p(y ? -2 : 2,y), 1.8f * s, color);
-                }
-            }
-            else if (type == RaceMeet)
-            {
-                dl->AddLine(p(-5,-5), p(-5,6), color, 1.8f * s);
-                for (int y = 0; y < 3; ++y)
-                for (int x = y % 2; x < 3; x += 2)
-                    dl->AddRectFilled(p(3*x-4,3*y-5), p(3*x-1,3*y-2), color);
-            }
-        }
-
-        void draw_legend(ImDrawList* dl, const View& view, float s)
-        {
-            const ImRect box = legend_bounds(view, s);
-            const int hover = map.gamepad ? map.layer : hovered_layer(box, s, hud::get_origin() + hud::get_mouse_position());
-            const ImU32 muted = IM_COL32(159, 177, 196, 255);
-            const float x = box.Min.x;
-            dl->AddRectFilled(box.Min, box.Max, ink, 7 * s);
-            label(dl, {x + 15 * s, box.Min.y + 17 * s}, "LEGEND", 13 * s, blue);
-            label(dl, {box.Max.x - 15 * s, box.Min.y + 17 * s}, map.gamepad ? "D-PAD" : "FILTERS", 12 * s, muted, 1);
-            for (int i = 0; i < PlaceTypeCount; ++i)
-            {
-                const MapLayer& layer = atlas.layers[i];
-                const float y = box.Min.y + (legend_header + (i + 0.5f) * legend_row) * s;
-                if (i == hover)
-                    dl->AddRectFilled({x + 5 * s, y - 15 * s}, {box.Max.x - 5 * s, y + 15 * s}, IM_COL32(63, 97, 130, 160), 4 * s);
-                marker(dl, {x + 23 * s, y}, static_cast<PlaceType>(i), s);
-                label(dl, {x + 44 * s, y}, layer.name, 15 * s, layer.visible ? white : muted);
-                if (!map.gamepad) label(dl, {x + 137 * s, y}, to_string(i + 1), 12 * s, muted, 0.5f);
-                else if (i == hover) label(dl, {x + 137 * s, y}, "< >", 12 * s, white, 0.5f);
-                dl->AddRectFilled({x + 153 * s, y - 7 * s}, {x + 181 * s, y + 7 * s},
-                    layer.visible ? layer.color : IM_COL32(74, 88, 104, 255), 7 * s);
-                dl->AddCircleFilled({x + (layer.visible ? 174 : 160) * s, y}, 5 * s, layer.visible ? ink : muted);
-            }
-        }
-
         // Keep every visible bend. Skip only sub-pixel samples and runs outside the clip rect.
         void path(ImDrawList* dl, const View& view, span<const Vector2> points, float width, ImU32 color)
         {
@@ -675,7 +324,7 @@ namespace spartan::world_map
                 line.clear();
             };
             Vector2 a = view.Screen(points.front());
-            const float gap = map.open ? 1.2f : 0.6f;
+            const float gap = open ? 1.2f : 0.6f;
             for (size_t i = 1; i < points.size(); ++i)
             {
                 const Vector2 b = view.Screen(points[i]);
@@ -695,9 +344,9 @@ namespace spartan::world_map
             flush();
         }
 
-        void draw_surface(ImDrawList* dl, const View& view, float s)
+        void draw_surface(ImDrawList* dl, const View& view, float s, const Palette& colors)
         {
-            dl->AddRectFilled(pixel(view.min), pixel(view.max), ocean);
+            dl->AddRectFilled(pixel(view.min), pixel(view.max), color_of(colors.ocean));
             const Vector2 low = map_terrain::GetMin();
             const Vector2 high = map_terrain::GetMax();
             RHI_Texture* texture = map_terrain::GetTexture();
@@ -716,8 +365,8 @@ namespace spartan::world_map
                     const auto b = pixel(view.Screen(house.point + house.side + house.front));
                     const auto c = pixel(view.Screen(house.point + house.side - house.front));
                     const auto d = pixel(view.Screen(house.point - house.side - house.front));
-                    dl->AddQuadFilled(a, b, c, d, IM_COL32(210, 177, 145, 210));
-                    dl->AddQuad(a, b, c, d, IM_COL32(66, 53, 46, 150));
+                    dl->AddQuadFilled(a, b, c, d, color_of(colors.building));
+                    dl->AddQuad(a, b, c, d, color_of(colors.outline));
                 }
             }
 
@@ -732,10 +381,10 @@ namespace spartan::world_map
                     continue;
                 if (overlay.section_metres <= 0)
                 {
-                    path(dl, view, road.points, w, road.main ? IM_COL32(255, 248, 222, 248) : IM_COL32(220, 227, 222, 222));
+                    path(dl, view, road.points, w, road.main ? color_of(colors.main) : color_of(colors.road));
                     continue;
                 }
-                path(dl, view, road.points, w, IM_COL32(153, 165, 176, 200));
+                path(dl, view, road.points, w, color_of(colors.muted));
                 const auto found = overlay.highlights.find(road.id);
                 if (found == overlay.highlights.end()) continue;
                 // One polyline per continuous run rather than outlining every section.
@@ -747,259 +396,14 @@ namespace spartan::world_map
                     while (it != sections.end() && *it == end + 1 && *it < road.section_ends.size()) end = *it++;
                     const size_t last = road.section_ends[end];
                     path(dl, view, span<const Vector2>(road.points).subspan(first, last - first + 1),
-                        max(w, 2.55f * s), IM_COL32(86, 232, 255, 255));
+                        max(w, 2.55f * s), color_of(colors.highlight));
                 }
             }
         }
 
-        Vector2 edge(const View& view, Vector2 p, Vector2 inset)
+        bool can_draw()
         {
-            const Vector2 half = (view.max - view.min) * 0.5f - inset;
-            const Vector2 v = p - view.Mid();
-            return view.Mid() + v / max({1.0f, fabsf(v.x) / half.x, fabsf(v.y) / half.y});
-        }
-
-        Vector2 north_marker(const View& view, float s)
-        {
-            const Vector2 north = view.Direction({0, 1});
-            // Leave room for the footer without pushing north over the player on small maps.
-            const Vector2 size = view.max - view.min;
-            const float bottom = min(42 * s, size.y * 0.5f - 30 * s);
-            return edge(view, view.Mid() + north * size.x, {18 * s, north.y > 0 ? bottom : 18 * s});
-        }
-
-        void places_and_selection(ImDrawList* dl, const View& view, Vector2 position, float s)
-        {
-            vector<ImRect> occupied;
-            auto reserve = [&](Vector2 p, float r) { occupied.emplace_back(pixel(p - Vector2(r)), pixel(p + Vector2(r))); };
-            if (map.open) occupied.push_back(legend_bounds(view, s));
-            else reserve(north_marker(view, s), 12 * s);
-            reserve(view.Screen(position), 17 * s);
-            if (target.set) reserve(view.Screen(target.point), 18 * s);
-            const Vector2 mouse = map.crosshair ? view.Mid() : hud::get_origin() + hud::get_mouse_position();
-            const Place* selected = nullptr;
-            const float top = view.min.y + (map.open ? 64.0f : 6.0f) * s;
-            const float bottom = view.max.y - (map.open ? 55.0f : 30.0f) * s;
-            auto fits = [&](const ImRect& rect)
-            {
-                return rect.Min.y >= top && rect.Max.y <= bottom && rect.Min.x >= view.min.x && rect.Max.x <= view.max.x &&
-                    none_of(occupied.begin(), occupied.end(), [&](const ImRect& r) { return r.Overlaps(rect); });
-            };
-            // Reserve the destination icons first. A long race name should never
-            // crowd a nearby shop or the garage off the map.
-            struct Pin { const Place* place; Vector2 point; };
-            vector<Pin> pins;
-            const float badge = (map.open ? 12.0f : 10.0f) * s;
-            for (const Place& place : atlas.places)
-            {
-                if (!atlas.layers[place.type].visible || target.place_id == place.id) continue;
-                const Vector2 anchor = view.Screen(place.point);
-                if (!view.Inside(anchor, 6 * s) || anchor.y < top || anchor.y > bottom) continue;
-                if (!place.Primary())
-                {
-                    pins.push_back({&place, anchor});
-                    continue;
-                }
-                // Keep destinations beneath the player arrow selectable at island scale.
-                for (Vector2 offset : {Vector2::Zero, Vector2(-34, 0), Vector2(34, 0), Vector2(0, -34), Vector2(0, 34),
-                    Vector2(-34, -34), Vector2(34, -34), Vector2(-34, 34), Vector2(34, 34)})
-                {
-                    if (!map.open && offset != Vector2::Zero) break;
-                    const Vector2 p = anchor + offset * s;
-                    if (!fits({pixel(p - Vector2(badge)), pixel(p + Vector2(badge))})) continue;
-                    reserve(p, badge);
-                    pins.push_back({&place, p});
-                    break;
-                }
-            }
-            for (const Pin& pin : pins)
-            {
-                const Place& place = *pin.place;
-                const bool primary = place.Primary();
-                const Vector2 p = pin.point;
-                const float radius = primary ? badge : 6.5f * s;
-                if (!primary && !fits({pixel(p - Vector2(radius)), pixel(p + Vector2(radius))})) continue;
-                const float size = map.open ? max(13.0f, (primary ? 16.0f : 20.0f - place.priority * 2) * s) : max(11.0f, 13 * s);
-                const float width = gui::font_bold->CalcTextSizeA(size, FLT_MAX, 0, place.name.c_str()).x;
-                const float dx = 0.5f * width + radius + 10 * s, dy = size * 0.6f + radius + 5 * s;
-                bool visible = primary;
-                auto hit = [&](Vector2 cursor) { return Vector2::Distance(cursor, p) <= max(7.0f, radius); };
-                bool hover = map.open && hit(mouse);
-                bool clicked = map.select && hit(map.click);
-                for (Vector2 offset : {Vector2(0.0f, -dy), Vector2(0.0f, dy), Vector2(dx, 0.0f), Vector2(-dx, 0.0f)})
-                {
-                    const Vector2 center = p + offset;
-                    const Vector2 extent(width * 0.5f + 5 * s, size * 0.6f);
-                    const ImRect text(pixel(center - extent), pixel(center + extent));
-                    ImRect rect = text;
-                    rect.Expand((!primary && map.open && map.zoom < 1.6f ? 9 : 4) * s);
-                    if (!fits(rect)) continue;
-                    occupied.push_back(rect);
-                    visible = true;
-                    hover |= map.open && text.Contains(pixel(mouse));
-                    clicked |= map.select && text.Contains(pixel(map.click));
-                    label(dl, center, place.name, size, hover ? gold : white, 0.5f, true);
-                    break;
-                }
-                if (!visible) continue;
-                if (clicked) selected = &place;
-                if (!primary) reserve(p, radius);
-                const Vector2 anchor = view.Screen(place.point);
-                if (p != anchor) dl->AddLine(pixel(anchor), pixel(p), white, 1.5f * s);
-                marker(dl, p, place.type, primary ? radius / 12 : s, primary);
-                if (hover) dl->AddCircle(pixel(p), radius + 2 * s, gold, 0, 2 * s);
-            }
-
-            if (map.select)
-            {
-                map.select = false;
-                const Vector2 point = selected ? selected->point : view.WorldPoint(map.click);
-                const Vector2 low = map_terrain::GetMin();
-                const Vector2 high = map_terrain::GetMax();
-                if (map.click.y >= top && map.click.y <= bottom && point.x >= low.x && point.x <= high.x && point.y >= low.y && point.y <= high.y)
-                {
-                    target = {};
-                    target.set = true;
-                    target.place_id = selected ? selected->id : 0;
-                    target.point = point;
-                    target.name = selected ? selected->name : "WAYPOINT";
-                }
-            }
-        }
-
-        void draw_guidance(ImDrawList* dl, const View& view, Vector2 position, Vector2 forward, float s)
-        {
-            const Vector2 player_pos = view.Screen(position);
-            if (target.set)
-            {
-                const Vector2 finish = view.Screen(target.point);
-
-                // Dots cover just the off-road gaps. A disconnected waypoint gets a bearing only.
-                auto dots = [&](Vector2 from, Vector2 to)
-                {
-                    const float length = Vector2::Distance(from, to);
-                    if (length < 1) return;
-                    const Vector2 dir = (to - from) / length;
-                    const float nearest = Vector2::Distance(from, view.Mid());
-                    const float diagonal = (view.max - view.min).Length();
-                    for (float d = max(0.0f, nearest - diagonal); d < min(length, nearest + diagonal); d += 10 * s)
-                        dl->AddCircleFilled(pixel(from + dir * d), 1.85f * s, gold);
-                };
-                if (!target.route.empty())
-                {
-                    path(dl, view, span<const Vector2>(target.route).subspan(target.first), 5 * s, gold);
-                    dots(player_pos, view.Screen(target.route[target.first]));
-                    dots(view.Screen(target.route.back()), finish);
-                }
-                else
-                {
-                    dots(player_pos, finish);
-                }
-
-                Vector2 pin = edge(view, finish, 14 * s);
-                if (!view.Inside(finish, 14 * s))
-                {
-                    const Vector2 dir = (finish - pin).Normalized() * s;
-                    const Vector2 side(-dir.y, dir.x);
-                    dl->AddTriangleFilled(pixel(pin + dir * 12), pixel(pin + side * 7), pixel(pin - side * 7), gold);
-                }
-                dl->AddCircleFilled(pixel(pin), 10 * s, ink);
-                dl->AddCircleFilled(pixel(pin), 8 * s, gold);
-                dl->AddCircleFilled(pixel(pin), 3.5f * s, ink);
-            }
-
-            const Vector2 center = edge(view, player_pos, 16 * s);
-            const Vector2 dir = view.Direction(forward);
-            const Vector2 side(-dir.y, dir.x);
-            dl->AddCircleFilled(pixel(center), 16 * s, IM_COL32(7, 23, 42, 159));
-            auto arrow = [&](float r, ImU32 color)
-            {
-                dl->AddTriangleFilled(pixel(center + dir * r), pixel(center + (side * 0.72f - dir * 0.68f) * r),
-                    pixel(center - (side * 0.72f + dir * 0.68f) * r), color);
-            };
-            arrow(15 * s, white);
-            arrow(10 * s, blue);
-        }
-
-        void draw_controls(ImDrawList* dl, const View& view, float s)
-        {
-            const float width = view.max.x - view.min.x;
-            const float y = view.max.y - 26 * s;
-            float x = view.min.x + 24 * s;
-            auto hint = [&](const char* key, const char* action)
-            {
-                const float w = gui::font_bold->CalcTextSizeA(13 * s, FLT_MAX, 0, key).x + 16 * s;
-                dl->AddRectFilled({x, y - 11 * s}, {x + w, y + 11 * s}, white, 4 * s);
-                label(dl, {x + w * 0.5f, y}, key, 13 * s, ink, 0.5f);
-                x += w + 8 * s;
-                label(dl, {x, y}, action, 15 * s, white);
-                x += gui::font_bold->CalcTextSizeA(15 * s, FLT_MAX, 0, action).x + 23 * s;
-            };
-            hint(map.gamepad ? "A" : "Click", "Set waypoint");
-            hint(map.gamepad ? "X" : "Right click", "Clear");
-            if (width > 690 * s)
-            {
-                hint(map.gamepad ? "Stick" : "Drag", "Pan");
-                hint(map.gamepad ? "LB / RB" : "Scroll", "Zoom");
-            }
-            if (width > 850 * s) hint(map.gamepad ? "Y" : "Home", "Locate");
-            hint(map.gamepad ? "B" : "M / Esc", "Close");
-
-            if (width > 1080 * s)
-            {
-                float metres = 10;
-                for (float step : {20.f, 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f})
-                    if (step * view.scale <= 110 * s) metres = step;
-                const float end = view.max.x - 28 * s;
-                const float start = end - metres * view.scale;
-                dl->AddLine({start, y}, {end, y}, white, 2);
-                for (float tick : {start, end}) dl->AddLine({tick, y - 4 * s}, {tick, y + 4 * s}, white, 2);
-                label(dl, {start - 12 * s, y}, distance_text(metres), 13 * s, white, 1.0f);
-            }
-        }
-
-        void draw_frame(ImDrawList* dl, const View& view, float s, const string& title)
-        {
-            const Vector2 a = view.min, b = view.max;
-            const float h = (map.open ? 52 : 32) * s;
-            dl->AddRectFilledMultiColor({a.x, b.y - h * 1.55f}, pixel(b), 0, 0, ink, ink);
-            if (!map.open)
-            {
-                dl->AddRect(pixel(a), pixel(b), IM_COL32(255, 255, 255, 168), 0.0f, 1.5f);
-                const Vector2 north = north_marker(view, s);
-                if (!target.set || Vector2::Distance(north, edge(view, view.Screen(target.point), 14 * s)) > 24 * s)
-                {
-                    dl->AddCircleFilled(pixel(north), 11 * s, ink);
-                    label(dl, north, "N", 13 * s, white, 0.5f);
-                }
-                label(dl, {a.x + 12 * s, b.y - 15 * s}, Input::IsGamepadConnected() ? "START   MAP" : "M   MAP", 13 * s, white);
-                if (target.set)
-                    label(dl, {b.x - 12 * s, b.y - 16 * s}, distance_text(target.distance), 16 * s, gold, 1.0f);
-                return;
-            }
-
-            dl->AddRectFilledMultiColor(pixel(a), {b.x, a.y + 96 * s}, ink, ink, 0, 0);
-            dl->AddRectFilled(pixel(a + Vector2(25, 19) * s), pixel(a + Vector2(29, 54) * s), blue);
-            label(dl, a + Vector2(42, 24) * s, "ISLAND MAP", 12 * s, blue);
-            label(dl, a + Vector2(41, 44) * s, title, 24 * s, white);
-            const Vector2 north(b.x - 42 * s, a.y + 44 * s);
-            label(dl, north - Vector2(0, 23) * s, "N", 14 * s, white, 0.5f);
-            dl->AddTriangleFilled(pixel(north - Vector2(0, 12) * s), pixel(north + Vector2(-8, 9) * s), pixel(north), white);
-            dl->AddTriangleFilled(pixel(north - Vector2(0, 12) * s), pixel(north + Vector2(8, 9) * s), pixel(north), blue);
-            if (target.set)
-            {
-                label(dl, {north.x - 40 * s, a.y + 24 * s}, target.name, 15 * s, gold, 1.0f);
-                const string detail = target.route.empty() ? "DIRECT   " : "ROUTE   ";
-                label(dl, {north.x - 40 * s, a.y + 45 * s}, detail + distance_text(target.distance), 16 * s, white, 1.0f);
-            }
-
-            draw_controls(dl, view, s);
-            draw_legend(dl, view, s);
-            if (map.crosshair)
-            {
-                dl->AddCircle(pixel(view.Mid()), 9 * s, white, 0, 2 * s);
-                dl->AddCircleFilled(pixel(view.Mid()), 2 * s, white);
-            }
+            return ImGui::GetCurrentContext() && ImGui::GetCurrentContext()->WithinFrameScope && !World::IsPlayBooting();
         }
     }
 
@@ -1062,133 +466,112 @@ namespace spartan::world_map
         return {to_string(nearest->id), arc, sqrtf(best), nearest->width};
     }
 
-    void SetPlaceTagStyle(const string& tag, const string& style, int priority)
+    bool IsOpen() { return open; }
+
+    void SetOpen(bool enabled)
     {
-        PlaceType type;
-        if (style == "hide") type = PlaceTypeCount;
-        else if (style == "garage") type = Garage;
-        else if (style == "service") type = CarCare;
-        else if (style == "tune") type = TuneShop;
-        else if (style == "landmark") type = Landmark;
-        else if (style == "planned") type = Planned;
-        else return;
-        atlas.next_scan = 0;
-        for (auto& entry : place_styles)
+        if (enabled == open) return;
+        if (enabled)
         {
-            if (entry.tag != tag) continue;
-            entry = {tag, type, priority};
-            return;
+            if (!Engine::IsPlayingUnpaused()) return;
+            cursor_visible = Input::GetMouseCursorVisible() || (!Window::IsFullScreen() && Input::GetKey(KeyCode::Click_Right));
         }
-        place_styles.push_back({tag, type, priority});
+        if (!Engine::IsHeadless()) Input::SetMouseCursorVisible(enabled || cursor_visible);
+        Engine::SetFlag(EngineMode::Paused, enabled);
+        open = enabled;
     }
 
-    void SetPlaceVisible(const string& entity_name, bool visible)
+    tuple<Entity*, bool> GetFocus()
     {
-        overlay.visibility[entity_name] = visible;
-        atlas.next_scan = 0;
-        if (!visible && target.place_id)
-        {
-            Entity* e = World::GetEntityById(target.place_id);
-            if (e && e->GetObjectName() == entity_name) target = {};
-        }
+        if (!Engine::IsFlagSet(EngineMode::Playing) || World::IsPlayBooting() || World::GetActiveCameraOverride())
+            return {};
+        if (Car* car = Car::GetViewed())
+            return {car->IsCinematic() || car->IsCameraScripted() ? nullptr : car->GetRootEntity(), true};
+        Camera* camera = World::GetGameplayCamera();
+        return {camera ? camera->GetEntity() : nullptr, false};
     }
 
-    bool SetWaypoint(const string& entity_name)
+    tuple<float, float, float, float> GetBounds()
     {
-        if (entity_name.empty())
-        {
-            target = {};
-            return true;
-        }
+        if (!can_draw()) return {};
+        map_terrain::Update();
+        if (!map_terrain::GetTexture()) return {};
+        const Vector2 low = map_terrain::GetMin();
+        const Vector2 high = map_terrain::GetMax();
+        return {low.x, low.y, high.x, high.y};
+    }
+
+    bool DrawSurface(const Vector4& rect, const Vector2& center, const Vector2& direction, float scale, float s, const Palette& colors)
+    {
+        if (!can_draw() || !map_terrain::GetTexture() || !(scale > 0 && s > 0 && rect.z > 0 && rect.w > 0)) return false;
+        const Vector2 up = direction.Normalized();
+        if (up == Vector2::Zero || !up.IsFinite()) return false;
+
+        SP_PROFILE_CPU();
         refresh_features();
-        for (const Place& place : atlas.places)
-        {
-            Entity* e = World::GetEntityById(place.id);
-            if (!e || e->GetObjectName() != entity_name) continue;
-            target = {};
-            target.set = true;
-            target.place_id = place.id;
-            target.point = place.point;
-            target.name = place.name;
-            return true;
-        }
-        return false;
+        const Vector2 corner = hud::get_origin() + Vector2(rect.x, rect.y);
+        current_view = {corner, corner + Vector2(rect.z, rect.w), center, scale, up};
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        dl->PushClipRect(pixel(current_view.min), pixel(current_view.max), false);
+        draw_surface(dl, current_view, s, colors);
+        dl->PopClipRect();
+        return true;
     }
 
-    bool IsOpen() { return map.open; }
-
-    void HandleInput()
+    tuple<float, float> Project(float x, float z)
     {
-        Entity* focus = player().entity;
-        const Vector2 size = hud::get_size();
-        if (!focus || size.x < 400 || size.y < 300 || !map_terrain::GetTexture() || (map.open && !Engine::IsFlagSet(EngineMode::Paused)))
+        const Vector2 point = current_view.Screen({x, z}) - hud::get_origin();
+        return {point.x, point.y};
+    }
+
+    tuple<float, float> Unproject(float x, float y)
+    {
+        if (current_view.scale <= 0) return {};
+        const Vector2 point = current_view.WorldPoint(hud::get_origin() + Vector2(x, y));
+        return {point.x, point.y};
+    }
+
+    tuple<float, bool> DrawRoute(const Vector2& position, const Vector2& destination, float arrival_radius, float s, const Vector4& color)
+    {
+        const View& view = current_view;
+        if (!can_draw() || view.scale <= 0 || !(s > 0)) return {};
+        update_route(position, destination, arrival_radius);
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        dl->PushClipRect(pixel(view.min), pixel(view.max), false);
+        const Vector2 player_pos = view.Screen(position);
+        const Vector2 finish = view.Screen(destination);
+        const ImU32 tint = color_of(color);
+        // Dots cover just the off-road gaps. A disconnected waypoint gets a bearing only.
+        auto dots = [&](Vector2 from, Vector2 to)
         {
-            close_map();
-            return;
-        }
-        const bool toggle = Input::GetKeyDown(KeyCode::M) || Input::GetKeyDown(KeyCode::Start);
-        if (!map.open)
+            const float length = Vector2::Distance(from, to);
+            if (length < 1) return;
+            const Vector2 dir = (to - from) / length;
+            const float nearest = Vector2::Distance(from, view.Mid());
+            const float diagonal = (view.max - view.min).Length();
+            for (float d = max(0.0f, nearest - diagonal); d < min(length, nearest + diagonal); d += 10 * s)
+                dl->AddCircleFilled(pixel(from + dir * d), 1.85f * s, tint);
+        };
+        if (!target.route.empty())
         {
-            if (!toggle || !Engine::IsPlayingUnpaused()) return;
-            map.open = true;
-            map.gamepad = Input::GetKeyDown(KeyCode::Start);
-            map.crosshair = map.gamepad;
-            map.center = (map_terrain::GetMin() + map_terrain::GetMax()) * 0.5f;
-            map.cursor_visible = Input::GetMouseCursorVisible() || (!Window::IsFullScreen() && Input::GetKey(KeyCode::Click_Right));
-            if (!Engine::IsHeadless()) Input::SetMouseCursorVisible(true);
-            Engine::SetFlag(EngineMode::Paused, true);
-        }
-        else if (toggle || Input::GetKeyDown(KeyCode::Esc) || Input::GetKeyDown(KeyCode::Button_East))
-        {
-            close_map();
+            path(dl, view, span<const Vector2>(target.route).subspan(target.first), 5 * s, tint);
+            dots(player_pos, view.Screen(target.route[target.first]));
+            dots(view.Screen(target.route.back()), finish);
         }
         else
         {
-            navigate(xz(focus->GetPosition()));
-        }
-        // The next ImGui frame resets this before polling. Consume even the dismissing click/key.
-        Input::SetBlockedByUi(true);
-    }
-
-    void Tick(const string& title)
-    {
-        if (!Engine::IsFlagSet(EngineMode::Playing) || World::IsPlayBooting() ||
-            !ImGui::GetCurrentContext() || !ImGui::GetCurrentContext()->WithinFrameScope)
-            return;
-
-        map_terrain::Update();
-        const auto [focus, driving] = player();
-        const Vector2 size = hud::get_size();
-        if (!focus || size.x < 400 || size.y < 300 || !map_terrain::GetTexture())
-        {
-            close_map();
-            return;
+            dots(player_pos, finish);
         }
 
-        refresh_features();
-        const Vector2 position = xz(focus->GetPosition());
-        Vector2 forward = xz(focus->GetForward()).Normalized();
-        if (forward == Vector2::Zero) forward = {0, 1};
-        View view = view_for(position);
-        if (!map.open && driving) view.up = forward;
-        const float s = ui_scale();
-        ImDrawList* dl = ImGui::GetForegroundDrawList();
-        if (!map.open)
-            dl->AddRectFilled(pixel(view.min - Vector2(4)), pixel(view.max + Vector2(4)), ink, 4);
-        dl->PushClipRect(pixel(view.min), pixel(view.max), false);
-        draw_surface(dl, view, s);
-        places_and_selection(dl, view, position, s);
-        update_route(position);
-        draw_guidance(dl, view, position, forward, s);
-        draw_frame(dl, view, s, title);
         dl->PopClipRect();
+        return {target.distance, !target.route.empty()};
     }
 
     void Clear()
     {
-        close_map();
+        SetOpen(false);
+        current_view = {};
         atlas = {};
-        place_styles.clear();
         overlay = {};
         target = {};
         map_terrain::Clear();

@@ -13,7 +13,6 @@
 #include "../world/components/Camera.h"
 #include "../world/components/Terrain.h"
 #include "../world/components/Render.h"
-#include "../world/components/Light.h"
 #include "../rendering/Material.h"
 #include "../physics/PhysicsWorld.h"
 #include <array>
@@ -25,8 +24,7 @@ namespace spartan::ambient_wildlife
 {
     using namespace math;
 
-    // Reuse a bounded local population. A world opts into extra models and
-    // supplies habitat tags in its companion script, independent of map size.
+    // The world script supplies species counts and optional habitat tags.
     enum Species { Songbird, Gull, Squirrel, Marten, Lizard, Butterfly, Cow, Horse,
         Dog, Cat, Goat, Hare, Hedgehog, Snake, Frog, Terrapin, Falcon, Bat, SpeciesCount };
     constexpr const char* names[] = { "songbird", "gull", "squirrel", "marten", "lizard", "butterfly", "cow", "horse",
@@ -92,9 +90,6 @@ namespace spartan::ambient_wildlife
     inline Vector3 previous_viewer = Vector3::Zero;
     inline bool viewer_known = false;
     inline float viewer_speed = 0;
-    inline float weather_clock = 0;
-    inline float authored_clouds = -1;
-    inline uint64_t weather_light_id = 0;
     inline std::array<wildlife::Model, SpeciesCount> models;
     inline std::mt19937 random(73191);
 
@@ -130,16 +125,10 @@ namespace spartan::ambient_wildlife
     {
         if (remove_entities)
             if (Entity* entity = World::GetEntityById(root_id)) World::RemoveEntity(entity);
-        if (remove_entities && authored_clouds >= 0)
-            if (Entity* light_entity = World::GetEntityById(weather_light_id))
-                if (Light* light = light_entity->GetComponent<Light>()) light->SetCloudCoverage(authored_clouds);
         tracks.clear();
         next_track = 0;
         track_material.reset();
         viewer_known = false;
-        weather_clock = 0;
-        authored_clouds = -1;
-        weather_light_id = 0;
         animals.clear();
         cars.clear();
         habitats = {};
@@ -155,8 +144,6 @@ namespace spartan::ambient_wildlife
         std::array<int, SpeciesCount> counts{};
         for (int i = 0; i < SpeciesCount; ++i)
         {
-            // Worlds without population overrides keep their original flocks and herds.
-            counts[i] = i < Cow ? 12 : i <= Horse ? 3 : 0;
             auto it = rules.find(names[i]);
             if (it == rules.end()) continue;
             const auto& rule = it->second;
@@ -710,20 +697,6 @@ namespace spartan::ambient_wildlife
         previous_viewer = viewer;
         viewer_known = true;
         dt = std::clamp(dt, 0.0f, .05f);
-        // A slow cloud bank passes, then clears back toward the authored sky.
-        // Keep wind direction stable: cloud advection uses wind multiplied by time.
-        weather_clock += elapsed;
-        if (Light* light = World::GetDirectionalLight())
-        {
-            if (authored_clouds < 0)
-            {
-                authored_clouds = light->GetCloudCoverage();
-                weather_light_id = light->GetEntity()->GetObjectId();
-            }
-            const float wave = .5f-.5f*cosf(weather_clock*6.2831853f/240.0f);
-            const float bank = wave*wave*(3-2*wave);
-            light->SetCloudCoverage(authored_clouds+(std::max(authored_clouds,.78f)-authored_clouds)*bank);
-        }
         Entity* root = root_id ? World::GetEntityById(root_id) : nullptr;
         if (!root)
         {

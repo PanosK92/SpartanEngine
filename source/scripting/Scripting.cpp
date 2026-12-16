@@ -205,6 +205,7 @@ namespace spartan::scripting
         InputTable["GetMouseDelta"]  = &Input::GetMouseDelta;
         InputTable["GetMouseWheelDelta"] = &Input::GetMouseWheelDelta;
         InputTable["GetGamepadThumbStickLeft"] = &Input::GetGamepadThumbStickLeft;
+        InputTable["IsGamepadConnected"] = &Input::IsGamepadConnected;
 
         visual::table EngineTable(state_view, "Engine");
         EngineTable["IsEditorVisible"] = []() { return Engine::IsFlagSet(EngineMode::EditorVisible); };
@@ -353,7 +354,18 @@ namespace spartan::scripting
     void companion_clear()
     {
         companion_stop();
+        clear_car_tuning();
         companion = sol::lua_nil;
+    }
+
+    void companion_input()
+    {
+        if (companion_started) companion_call("Input");
+    }
+
+    void companion_draw()
+    {
+        if (companion_started) companion_call("Draw");
     }
 
     void companion_tick(float dt, bool is_playing)

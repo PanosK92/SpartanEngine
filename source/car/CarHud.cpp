@@ -687,7 +687,7 @@ namespace spartan::car_hud
                         condition.oil_quality * 100.0f, condition.oil_temperature, condition.chassis_quality * 100.0f);
                     draw_text(service_text, 11.0f, ImVec2(origin.x + margin, panel_tl.y - 38.0f * scale),
                         condition.oil_quality < 0.25f ? red : cyan);
-                    if (simulation->get_upgrade_stage("nitrous") > 0)
+                    if (simulation->get_nitrous_flow() > 0.0f)
                     {
                         snprintf(service_text, sizeof(service_text), "N  NITROUS %.2f KG%s", condition.nitrous_kg,
                             simulation->get_nitrous_delivery() > 0.0f ? "  INJECTING" : "");

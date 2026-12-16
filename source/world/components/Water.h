@@ -57,10 +57,10 @@ namespace spartan
         }
 
         enum Biome : uint32_t { None, Coastal, OpenOcean };
-        enum Species : uint32_t { Fish, Shark, Jellyfish, Whale, Crab, Loggerhead, SpeciesCount };
+        enum Species : uint32_t { Fish, Shark, Jellyfish, Whale, Crab, SeaTurtle, SpeciesCount };
         static constexpr uint32_t all_species = (1u << SpeciesCount) - 1;
         // Keep the original five for worlds with no explicit mask. Additional fauna are opt-in.
-        static constexpr uint32_t default_species = (1u << Loggerhead) - 1;
+        static constexpr uint32_t default_species = (1u << SeaTurtle) - 1;
 
         uint32_t GetBiome() const { return m_biome; }
         void SetBiome(uint32_t biome) { m_biome = biome <= OpenOcean ? biome : None; }

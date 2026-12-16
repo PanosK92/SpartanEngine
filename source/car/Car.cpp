@@ -3765,10 +3765,10 @@ namespace spartan
                 config.gearbox             = static_cast<engine_sound::gearbox_type>(preset.gearbox_type);
                 config.electric_motor      = preset.electric_enabled;
                 config.motor_pole_pairs    = preset.electric_motor_pole_pairs;
-                config.engine_stage        = stage_fraction(upgrades.engine, base.engine_stage_max);
-                config.exhaust_stage       = stage_fraction(upgrades.exhaust, base.exhaust_stage_max);
-                config.intake_stage        = stage_fraction(upgrades.intake, base.intake_stage_max);
-                config.turbo_stage         = stage_fraction(upgrades.turbo, base.turbo_stage_max);
+                config.engine_stage        = stage_fraction(upgrades.stage("engine"), base.engine_stage_max);
+                config.exhaust_stage       = stage_fraction(upgrades.stage("exhaust"), base.exhaust_stage_max);
+                config.intake_stage        = stage_fraction(upgrades.stage("intake"), base.intake_stage_max);
+                config.turbo_stage         = stage_fraction(upgrades.stage("turbo"), base.turbo_stage_max);
                 for (int i = 0; i < car::max_engine_cylinders; i++)
                 {
                     config.firing_order[i]  = static_cast<int>(preset.engine_firing_order[i]);
