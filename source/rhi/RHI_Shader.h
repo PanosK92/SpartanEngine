@@ -80,6 +80,7 @@ namespace spartan
     private:
         void CompileSync(const RHI_Shader_Type type, const std::string& file_path, const RHI_Vertex_Type vertex_type, bool allow_fast_pass);
         void QueueOptimizationPass();
+        void SetBytecodeHash(const void* bytecode, size_t size);
         void PreprocessIncludeDirectives(const std::string& file_path, std::set<std::string>& processed_files);
         void* RHI_Compile();
         void Reflect(const RHI_Shader_Type shader_type, const uint32_t* ptr, uint32_t size);

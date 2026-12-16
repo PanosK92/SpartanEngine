@@ -12,7 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 // towards the cap's centre and past it, so a drop holds the scene upside down and minified, sky at its bottom, road at its top,
 // near the contact line the surface is too steep for the ray to leave, it is reflected back inside and the rim goes dark
 // the camera is focused on the car metres away, every point of the glass reaches the sensor as a disc the size of the circle of confusion,
-// so the water is drawn in focus into a layer first, then that layer is spread over the circle (BLUR) and laid over the frame (COMPOSITE)
+// so the water is drawn in focus into a layer first, then that layer is spread over the circle (blur.hlsl) and laid over the frame (COMPOSITE)
 
 //= INCLUDES =====================
 #include "common.hlsl"
@@ -113,31 +113,7 @@ float cap_height(float2 q, float radius, float4 wobble, out float edge)
     return sqrt(max(sphere * sphere - d2, 0.0f)) - sphere * lens_cos_contact;
 }
 
-#if defined(BLUR)
-// the disc of confusion, a gaussian with the disc's spread, one direction per dispatch, the layer is premultiplied so coverage spreads with the colour
-[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
-{
-    float2 resolution;
-    tex_uav.GetDimensions(resolution.x, resolution.y);
-    if (any(thread_id.xy >= uint2(resolution)))
-        return;
-
-    float sigma    = max(buffer_frame.lens_rain.y * resolution.y * 0.25f, 0.5f); // a disc of radius r spreads as a gaussian of r / 2, r is in lens units over half the height
-    int reach      = min(int(ceil(sigma * 2.5f)), 48);
-    int2 direction = pass_bool(pass_blur::vertical) ? int2(0, 1) : int2(1, 0);
-    float4 sum     = 0.0f;
-    float weights  = 0.0f;
-    for (int i = -reach; i <= reach; i++)
-    {
-        int2 at  = clamp(int2(thread_id.xy) + direction * i, int2(0, 0), int2(resolution) - 1);
-        float w  = exp(-0.5f * float(i * i) / (sigma * sigma));
-        sum     += tex[at] * w;
-        weights += w;
-    }
-    tex_uav[thread_id.xy] = sum / weights;
-}
-#elif defined(COMPOSITE)
+#if defined(COMPOSITE)
 // the defocused water over the frame
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
@@ -162,7 +138,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     float hh   = lens_half_height();
 
     // the height field is read over the circle of confusion, its slope is the slope the blurred image of the water has
-    float spacing = max(blur, 3.0f / resolution.y);
+    float spacing = blur;
 
     // the drops that reach this tile
     if (group_index == 0)
@@ -201,6 +177,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
 
     if (any(thread_id.xy >= uint2(resolution)))
         return;
+
+    if (tile_count == 0)
+    {
+        tex_uav[thread_id.xy] = 0.0f;
+        return;
+    }
 
     float2 p = to_lens(float2(thread_id.xy) + 0.5f, resolution);
 

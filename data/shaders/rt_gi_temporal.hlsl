@@ -124,9 +124,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
-    float3 cur_smoothed = smooth_sum / max(smooth_w, 1e-4f);
-    float3 mean         = m1 / max(stat_count, 1.0f);
-    float3 variance     = max(m2 / max(stat_count, 1.0f) - mean * mean, 0.0f);
+    float3 cur_smoothed = smooth_sum / smooth_w;
+    float3 mean         = m1 / stat_count;
+    float3 variance     = max(m2 / stat_count - mean * mean, 0.0f);
     float3 sigma        = sqrt(variance);
 
     // hybrid static-matrix + dynamic-velocity reprojection (exact for world-static geometry, tracks moving objects)
@@ -242,10 +242,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         // previous position, retaining the depth, class and orientation tests.
         if (hist_wsum <= 1e-4f && (leaf || (vel_px < 0.35f && dyn_blend < 0.10f)))
         {
-            [unroll]
+            [loop]
             for (int sy = -1; sy <= 1; sy++)
             {
-                [unroll]
+                [loop]
                 for (int sx = -1; sx <= 1; sx++)
                 {
                     if (sx == 0 && sy == 0)
@@ -355,7 +355,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             int2(-8,  0),               int2( 8,  0),
             int2(-8,  8), int2( 0,  8), int2( 8,  8)
         };
-        [unroll]
+        [loop]
         for (uint di = 0u; di < 8u; di++)
         {
             int2  np = clamp(int2(thread_id.xy) + k_disocc_taps[di], int2(0, 0), int2(active_res) - 1);

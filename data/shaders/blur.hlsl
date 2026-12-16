@@ -57,11 +57,9 @@ float3 gaussian_blur(const uint2 pos, float2 resolution_in, float2 resolution_ou
     return color / (weights + 1e-8f);
 }
 
-#if PASS_BLUR_DOWNSAMPLE
 // antialiased downsample for frosted glass backdrops: four bilinear taps average an entire 4x4 block for a 4x shrink,
 // and a five-tap kawase tent pre-filters a 2x step so the blurred backdrop never shimmers or shows blocks
-[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void downsample_backdrop(uint3 thread_id)
 {
     float2 resolution_out;
     tex_uav.GetDimensions(resolution_out.x, resolution_out.y);
@@ -94,10 +92,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     tex_uav[thread_id.xy] = float4(color, 1.0f);
 }
-#elif PASS_BLUR_COMPOSITE
+
 // copies a blurred low resolution backdrop into a rectangle of the target, the frosted glass behind overlay panels
-[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void composite_backdrop(uint3 thread_id)
 {
     const float2 rect_min = float2(pass_float(pass_blur::rect_x0), pass_float(pass_blur::rect_y0));
     const float2 rect_max = float2(pass_float(pass_blur::rect_x1), pass_float(pass_blur::rect_y1));
@@ -113,12 +110,60 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     const float3 backdrop = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0).rgb;
     tex_uav[pos]          = float4(backdrop, tex_uav[pos].a);
 }
-#else
+
+// Preserve the exact point-sampled Gaussian on the premultiplied lens layer.
+// A row (or column) of eight outputs shares its halo and all Gaussian weights.
+static const int lens_max_reach = 48;
+groupshared float4 lens_texels[8 * (8 + 2 * lens_max_reach)];
+groupshared float lens_weights[lens_max_reach + 1];
+
+void blur_lens(uint2 pixel, uint lane, int2 resolution, bool vertical)
+{
+    float sigma = max(buffer_frame.lens_rain.y * resolution.y * 0.25f, 0.5f);
+    int reach = min(int(ceil(sigma * 2.5f)), lens_max_reach);
+    if (lane <= uint(reach))
+        lens_weights[lane] = exp(-0.5f * float(lane * lane) / (sigma * sigma));
+
+    int2 local = int2(pixel & 7u);
+    int2 origin = int2(pixel) - local;
+    for (int i = int(lane); i < 8 * (8 + 2 * reach); i += 64)
+    {
+        int2 offset = int2(i % 8, i / 8 - reach);
+        int2 at = clamp(origin + (vertical ? offset : offset.yx), 0, resolution - 1);
+        lens_texels[i] = tex.Load(int3(at, 0));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (any(int2(pixel) >= resolution))
+        return;
+
+    int center = (vertical ? local.y * 8 + local.x : local.x * 8 + local.y) + reach * 8;
+    float4 sum = 0.0f;
+    float weights = 0.0f;
+    [loop]
+    for (int tap = -reach; tap <= reach; ++tap)
+    {
+        float weight = lens_weights[abs(tap)];
+        sum += lens_texels[center + tap * 8] * weight;
+        weights += weight;
+    }
+    tex_uav[pixel] = sum / weights;
+}
+
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
-    const float radius     = pass_float(pass_blur::radius);
-    const float sigma      = radius / 3.0f;
+    const uint phase = pass_uint(pass_blur::phase);
+    if (phase == pass_blur::downsample)
+    {
+        downsample_backdrop(thread_id);
+        return;
+    }
+    if (phase == pass_blur::composite)
+    {
+        composite_backdrop(thread_id);
+        return;
+    }
+
     const float2 direction = pass_bool(pass_blur::vertical) ? float2(0.0f, 1.0f) : float2(1.0f, 0.0f);
 
     float2 resolution_in;
@@ -126,12 +171,19 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     float2 resolution_out;
     tex_uav.GetDimensions(resolution_out.x, resolution_out.y);
 
+    if (phase == pass_blur::lens)
+    {
+        blur_lens(thread_id.xy, lane, int2(resolution_out), direction.y != 0.0f);
+        return;
+    }
     if (direction.y == 1.0f)
     {
         float2 temp    = resolution_in;
         resolution_in  = resolution_out;
         resolution_out = temp;
     }
+    const float radius = pass_float(pass_blur::radius);
+    const float sigma  = radius / 3.0f;
     const int  extent = max(1, int(ceil(radius)));
     const uint pairs  = uint(extent) + 1u;
     if (radius > 0.0f && pairs <= max_pairs)
@@ -151,9 +203,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         return;
 
     const float2 uv = (thread_id.xy + 0.5f) / resolution_in;
-    
-    float4 color          = tex_uav[thread_id.xy];
-    color.rgb             = gaussian_blur(thread_id.xy, resolution_in, resolution_out, uv, radius, sigma * sigma, direction);
+    float4 color = tex_uav[thread_id.xy];
+    color.rgb = gaussian_blur(thread_id.xy, resolution_in, resolution_out, uv, radius, sigma * sigma, direction);
     tex_uav[thread_id.xy] = color;
 }
-#endif

@@ -20,6 +20,7 @@ Commercial use requires written permission and negotiated payment terms.
 static const uint grass_mesh_threads = 32;
 
 groupshared float4x4   blade_transforms[grass_mesh_max_blades];
+groupshared GrassBladeProfile blade_profiles[grass_mesh_max_blades];
 groupshared grass_bend blade_bends_current[grass_mesh_max_blades];
 groupshared grass_bend blade_bends_previous[grass_mesh_max_blades];
 groupshared float2 blade_interactions[2][grass_mesh_max_blades];
@@ -77,6 +78,7 @@ void main_ms(
         if (frame == 0u)
         {
             blade_transforms[blade]    = transform;
+            blade_profiles[blade]      = grass_blade_profile(transform);
             blade_bends_current[blade] = state.bend;
         }
         else
@@ -90,10 +92,21 @@ void main_ms(
     uint4 geometry_mid     = grass_mesh_geometry[grass_mesh_mid_offset + section];
     float lod_distance     = pass_float(pass_grass_draw::lod_distance);
     float nearest_distance = FLT_MAX_16U;
-    // todo: WaveActiveMin would be one instruction, not used since the group isn't guaranteed to be a single wave on every gpu
-    for (uint blade = 0; blade < blade_count; blade++)
+    if (lod_distance > 0.0f && geometry_mid.w > 0u)
     {
-        nearest_distance = min(nearest_distance, length(blade_transforms[blade][3].xyz - buffer_frame.camera_position));
+        // A single wave can reduce the entire group. Smaller waves read the same shared distances.
+        if (WaveActiveCountBits(true) == grass_mesh_threads)
+        {
+            float distance = FLT_MAX_16U;
+            if (thread_index < blade_count)
+                distance = blade_profiles[thread_index].distance;
+            nearest_distance = WaveActiveMin(distance);
+        }
+        else
+        {
+            for (uint blade = 0; blade < blade_count; blade++)
+                nearest_distance = min(nearest_distance, blade_profiles[blade].distance);
+        }
     }
     bool  use_mid          = lod_distance > 0.0f && geometry_mid.w > 0u && nearest_distance >= lod_distance;
     uint4 blade_geometry   = use_mid ? geometry_mid : geometry;
@@ -123,6 +136,7 @@ void main_ms(
         grass_root_precomputed[1] = blade_roots[1][blade];
         grass_bend_precomputed[0] = blade_bends_current[blade];
         grass_bend_precomputed[1] = blade_bends_previous[blade];
+        grass_profile_precomputed = blade_profiles[blade];
 
         gbuffer_vertex vertex = transform_draw_vertex(input, instance_id, 0u);
         vertices[vertex_index] = pack_gbuffer_scatter(vertex);

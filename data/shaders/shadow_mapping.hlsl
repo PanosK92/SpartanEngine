@@ -377,64 +377,27 @@ float compute_shadow(Surface surface, Light light)
     else 
     {
         const uint near_cascade = 0;
-        
-        // sample near cascade
-        float3 position_world = surface.position + compute_normal_offset(surface, light, near_cascade);
-        float4 clip_pos_near  = mul(
-            float4(position_world, 1.0f),
-            light_get_transform(light, near_cascade)
-        );
-        float3 ndc_near       = clip_pos_near.xyz / clip_pos_near.w;
-        float2 uv_near        = ndc_to_uv(ndc_near.xy);
-        
+        const uint far_cascade  = 1;
+        float3 near_position = surface.position + compute_normal_offset(surface, light, near_cascade);
+        float3 far_position  = surface.position + compute_normal_offset(surface, light, far_cascade);
+        float3 ndc_near = world_to_ndc(near_position, light_get_transform(light, near_cascade));
+        float3 ndc_far  = world_to_ndc(far_position, light_get_transform(light, far_cascade));
         bool near_valid = cascade_contains(ndc_near);
-        
-        float shadow_near = 1.0f;
-        if (near_valid)
+        bool far_valid  = cascade_contains(ndc_far);
+
+        // Only the transition band needs two 32-tap kernels. Keep the far
+        // slice's edge fade even when the near slice supplies the entire value.
+        float blend = near_valid ? smoothstep(g_shadow_cascade_blend_threshold, 0.95f,
+            max(abs(ndc_near.x), abs(ndc_near.y))) : 1.0f;
+        [branch] if (near_valid && (!far_valid || blend < 1.0f))
+            shadow = vogel_depth(light, surface, float3(ndc_to_uv(ndc_near.xy), near_cascade), ndc_near.z);
+        [branch] if (far_valid && blend > 0.0f)
         {
-            shadow_near = vogel_depth(light, surface, float3(uv_near, near_cascade), ndc_near.z, 1.0f);
+            float shadow_far = vogel_depth(light, surface, float3(ndc_to_uv(ndc_far.xy), far_cascade), ndc_far.z);
+            shadow = blend == 1.0f ? shadow_far : lerp(shadow, shadow_far, blend);
         }
-        shadow = shadow_near;
-
-        // directional cascade blending
-        if (light.is_directional())
-        {
-            const uint far_cascade = 1;
-            
-            // sample far cascade with re-calculated offset
-            float3 position_world_far = surface.position + compute_normal_offset(surface, light, far_cascade);
-            float4 clip_pos_far       = mul(
-                float4(position_world_far, 1.0f),
-                light_get_transform(light, far_cascade)
-            );
-            float3 ndc_far            = clip_pos_far.xyz / clip_pos_far.w;
-            float2 uv_far             = ndc_to_uv(ndc_far.xy);
-            
-            bool far_valid = cascade_contains(ndc_far);
-            
-            if (near_valid && far_valid)
-            {
-                float shadow_far = vogel_depth(light, surface, float3(uv_far, far_cascade), ndc_far.z, 1.0f);
-
-                // smooth blend based on distance from center
-                float2 ndc_dist_from_center = abs(ndc_near.xy);
-                float max_dist              = max(ndc_dist_from_center.x, ndc_dist_from_center.y);
-                float blend_start           = 0.8f;
-                float blend_end             = 0.95f;
-                float blend_factor          = smoothstep(blend_start, blend_end, max_dist);
-                
-                shadow = lerp(shadow_near, shadow_far, blend_factor);
-            }
-            else if (!near_valid && far_valid)
-            {
-                shadow = vogel_depth(light, surface, float3(uv_far, far_cascade), ndc_far.z, 1.0f);
-            }
-
-            if (far_valid)
-            {
-                shadow = lerp(1.0f, shadow, cascade_edge_fade(ndc_far));
-            }
-        }
+        if (far_valid)
+            shadow = lerp(1.0f, shadow, cascade_edge_fade(ndc_far));
     }
 
     return shadow;

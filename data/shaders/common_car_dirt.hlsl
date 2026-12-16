@@ -41,7 +41,7 @@ float car_dirt_grains(float2 q, float cell, float density, uint salt, inout floa
     int2 base    = int2(floor(g));
     float cover  = 0.0f;
     float chance = saturate(density * 1.6f);
-    [unroll]
+    [loop]
     for (int y = -1; y <= 1; y++)
     {
         [unroll]

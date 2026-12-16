@@ -171,6 +171,7 @@ namespace spartan
 
             SP_ASSERT_VK(vkCreateShaderModule(RHI_Context::device, &create_info, nullptr, &shader_module));
             m_object_size = create_info.codeSize;
+            SetBytecodeHash(create_info.pCode, create_info.codeSize);
 
             // name the shader module (useful for gpu-based validation)
             RHI_Device::SetResourceName(static_cast<void*>(shader_module), RHI_Resource_Type::Shader, m_object_name.c_str());
@@ -266,6 +267,8 @@ namespace spartan
             static_cast<uint32_t>(spirv_size / sizeof(uint32_t))
         );
 
+        m_object_size = create_info.codeSize;
+        SetBytecodeHash(create_info.pCode, create_info.codeSize);
         m_rhi_resource      = static_cast<void*>(shader_module);
         OwnResource();
         m_compilation_state = RHI_ShaderCompilationState::Succeeded;

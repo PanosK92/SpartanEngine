@@ -191,16 +191,9 @@ float fog_trace_visibility(float3 origin, float3 direction, float t_max)
     return query.CommittedStatus() == COMMITTED_NOTHING ? 1.0f : 0.0f;
 }
 
-float fog_trace_shadow(Light light, float3 sample_pos)
+// The caller already computed this direction and rejected zero attenuation.
+float fog_trace_shadow(Light light, float3 sample_pos, float3 light_dir)
 {
-    float3 light_dir;
-    float local_atten;
-    compute_volumetric_light_sample(light, sample_pos, light_dir, local_atten);
-    if (local_atten <= 0.0f)
-    {
-        return 0.0f;
-    }
-
     float bias = 0.02f;
     float3 origin = sample_pos + light_dir * bias;
     float3 direction = light_dir;

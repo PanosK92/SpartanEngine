@@ -533,16 +533,11 @@ TreeWindState unpack_tree_wind(float4 axis_drive, float4 phase_gust_micro)
 }
 
 #ifdef CACHE_MESH_TREE_WIND
-#ifdef CACHE_MESH_TREE_WIND_PER_THREAD
-#define MESH_WIND_STORAGE static
-#else
-#define MESH_WIND_STORAGE groupshared
-#endif
-MESH_WIND_STORAGE TreeWindState mesh_tree_wind_current;
-MESH_WIND_STORAGE TreeWindState mesh_tree_wind_previous;
-MESH_WIND_STORAGE float4x4 mesh_transform;
+static TreeWindState mesh_tree_wind_current;
+static TreeWindState mesh_tree_wind_previous;
+static float4x4 mesh_transform;
 #ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
-MESH_WIND_STORAGE float4x4 mesh_transform_previous;
+static float4x4 mesh_transform_previous;
 #endif
 void cache_mesh_instance(DrawData draw, uint instance_index, uint cache_slot_plus_one)
 {
@@ -551,7 +546,7 @@ void cache_mesh_instance(DrawData draw, uint instance_index, uint cache_slot_plu
 #ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
     mesh_transform_previous = mul(instance, draw.transform_previous);
 #endif
-    if ((draw.flags & (1u << 14)) == 0u && (material_parameters[draw.material_index].flags & (1u << 9)) != 0u)
+    if ((draw.flags & (1u << 14)) == 0u && (material_parameters[draw.material_index].flags & (1u << 9)) != 0u && tree_wind_response() > 0.0f)
     {
         if (cache_slot_plus_one != 0u)
         {
@@ -775,9 +770,23 @@ grass_bend grass_bend_compute(bool is_grass_blade, float3 instance_pos, float3 i
     return bend;
 }
 
+struct GrassBladeProfile
+{
+    float near_width;
+    float width_comp;
+    float width_var;
+    float oat_width;
+    float dist_widen;
+    float topdown_widen;
+    float height;
+    float tint;
+    float distance;
+};
+
 #if defined(GRASS_BEND_PRECOMPUTED)
 // the current and the previous frame bend of the blade a mesh shader thread is building, set before every vertex
 static grass_bend grass_bend_precomputed[2];
+static GrassBladeProfile grass_profile_precomputed;
 #endif
 
 float3 grass_root_pressure(Surface surface, float3 instance_pos, float time_offset)
@@ -853,15 +862,92 @@ float grass_camera_bias(float3 instance_pos, float3 instance_up, float3 blade_no
 static float4 grass_root_precomputed[2]; // pressure.xyz and camera bias angle
 #endif
 
+// The raster and visibility paths must reconstruct the same tree silhouette, including
+// contact with the interaction field when the wind is still.
+void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, float time_offset,
+    inout float3 position_world, inout float3 normal_world, inout float3 tangent_world)
+{
+    float3 instance_up   = normalize(transform[1].xyz);
+    float3 instance_pos  = transform[3].xyz;
+    float3 position_rest = position_world;
+    float  response      = tree_wind_response();
+    if (response > 0.0f)
+    {
+        float time = (float)buffer_frame.time + time_offset;
+        // All submeshes share the root sample and physical height: bark and foliage
+        // must agree even when their material bounds differ. No per-vertex gusts.
+#ifdef CACHE_MESH_TREE_WIND
+        TreeWindState state;
+        if (previous) state = mesh_tree_wind_previous;
+        else state = mesh_tree_wind_current;
+#else
+        TreeWindState state = evaluate_tree_wind(transform, time_offset);
+#endif
+        wind_sample ws = state.wind;
+        float2 inst = state.phase_freq;
+        float3 axis = state.axis;
+        float3 offset = position_world - instance_pos;
+        float height = max(0.0f, dot(offset, instance_up));
+        float root_weight = smoothstep(0.0f, 0.4f, height);
+
+        // Two bends about the root: a slow sway that grows with height (trunks) and a
+        // faster shake that fades with height, so shrubs and saplings visibly move
+        // while tall trunks only pick up a little of it.
+        float slow_weight = height / (height + 5.0f);
+        float fast_weight = 1.0f / (1.0f + height * 0.4f);
+        float fast_wave = sin(time * (3.2f + inst.y * 0.21f) + inst.x) * 0.6f
+                        + sin(time * (5.3f + inst.y * 0.17f) + inst.x * 1.7f) * 0.4f;
+        float fast_drive = response * (0.6f + 1.2f * ws.gust) * fast_wave * 4.0f * DEG_TO_RAD;
+        float trunk_angle = (state.trunk_drive * slow_weight + fast_drive * fast_weight) * root_weight;
+        float3x3 trunk_rotation = rotation_matrix(axis, trunk_angle);
+
+        // Smooth spatial branch modes avoid hard sectors or random per-vertex
+        // phases, which tear leaf cards. Outer branches flex more than the core.
+        float3 radial = offset - instance_up * dot(offset, instance_up);
+        float radius = length(radial);
+        float branch_weight = smoothstep(0.1f, 2.0f, radius) * root_weight;
+        float branch_phase = inst.x + dot(offset, float3(0.37f, 0.19f, 0.29f));
+        float branch_wave = sin(time * (1.15f + inst.y * 0.14f) + branch_phase) * 0.65f
+                          + sin(time * (1.83f + inst.y * 0.11f) + branch_phase * 0.83f) * 0.35f;
+        float branch_angle = response * branch_weight
+                           * (1.2f + 2.5f * ws.gust + branch_wave * 1.2f)
+                           * DEG_TO_RAD;
+        float3 branch_pivot = instance_up * dot(offset, instance_up);
+
+        if (has_alpha_mask)
+        {
+            // Centimetre-scale detail, never the old wind-independent canopy bob.
+            // Fade high frequencies continuously with distance to avoid shimmer.
+            // Use the corresponding camera for the motion-vector evaluation.
+            float3 camera = time_offset < 0.0f ? buffer_frame.camera_position_previous : buffer_frame.camera_position;
+            float detail = 1.0f - smoothstep(25.0f, 90.0f, length(camera - instance_pos));
+            float flutter = sin(time * 8.3f + branch_phase * 2.0f)
+                          * sin(time * 3.7f + branch_phase);
+            float flutter_angle = response * branch_weight * detail
+                                * (0.35f + ws.gust * 0.65f)
+                                * (flutter + ws.micro * 0.3f) * 0.045f / max(radius, 1.0f);
+            branch_angle += flutter_angle;
+        }
+
+        // The trunk, branch and leaf all rotate about the same axis. Their
+        // angles add; only the trunk acts on the branch pivot itself.
+        float3x3 combined = rotation_matrix(axis, trunk_angle + branch_angle);
+        position_world = instance_pos + mul(trunk_rotation, branch_pivot) + mul(combined, offset - branch_pivot);
+        normal_world = normalize(mul(combined, normal_world));
+        tangent_world = normalize(mul(combined, tangent_world));
+    }
+
+    apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up,
+        vegetation_flex(position_rest - instance_pos, instance_up), time_offset, position_world);
+}
+
 struct vertex_processing
 {
     static void process_world_space(Surface surface, inout float3 position_world, inout gbuffer_vertex vertex, float3 position_local, float4x4 transform, uint instance_id, float time_offset, out float3 flower_delta)
     {
         flower_delta = 0.0f;
-        float  time          = (float)buffer_frame.time + time_offset;
         float3 instance_up   = normalize(transform[1].xyz);
         float3 instance_pos  = float3(transform[3].x, transform[3].y, transform[3].z);
-        float3 position_rest = position_world;
 
 #if defined(GRASS_BEND_PRECOMPUTED)
         float3 grass_press = grass_root_precomputed[time_offset < 0.0f ? 1 : 0].xyz;
@@ -1072,78 +1158,8 @@ struct vertex_processing
         }
         else if (surface.has_wind_animation())
         {
-            float response = tree_wind_response();
-            if (response <= 0.0f)
-            {
-                apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up, vegetation_flex(position_rest - instance_pos, instance_up), time_offset, position_world);
-                return;
-            }
-
-            // All submeshes share the root sample and physical height: bark and foliage
-            // must agree even when their material bounds differ. No per-vertex gusts.
-#ifdef CACHE_MESH_TREE_WIND
-            TreeWindState state;
-            if (time_offset < 0.0f) state = mesh_tree_wind_previous;
-            else state = mesh_tree_wind_current;
-#else
-            TreeWindState state = evaluate_tree_wind(transform, time_offset);
-#endif
-            wind_sample ws = state.wind;
-            float2 inst = state.phase_freq;
-            float3 axis = state.axis;
-            float3 offset = position_world - instance_pos;
-            float height = max(0.0f, dot(offset, instance_up));
-            float root_weight = smoothstep(0.0f, 0.4f, height);
-
-            // Two bends about the root: a slow sway that grows with height (trunks) and a
-            // faster shake that fades with height, so shrubs and saplings visibly move
-            // while tall trunks only pick up a little of it.
-            float slow_weight = height / (height + 5.0f);
-            float fast_weight = 1.0f / (1.0f + height * 0.4f);
-            float fast_wave = sin(time * (3.2f + inst.y * 0.21f) + inst.x) * 0.6f
-                            + sin(time * (5.3f + inst.y * 0.17f) + inst.x * 1.7f) * 0.4f;
-            float fast_drive = response * (0.6f + 1.2f * ws.gust) * fast_wave * 4.0f * DEG_TO_RAD;
-            float trunk_angle = (state.trunk_drive * slow_weight + fast_drive * fast_weight) * root_weight;
-            float3x3 trunk_rotation = rotation_matrix(axis, trunk_angle);
-
-            // Smooth spatial branch modes avoid hard sectors or random per-vertex
-            // phases, which tear leaf cards. Outer branches flex more than the core.
-            float3 radial = offset - instance_up * dot(offset, instance_up);
-            float radius = length(radial);
-            float branch_weight = smoothstep(0.1f, 2.0f, radius) * root_weight;
-            float branch_phase = inst.x + dot(offset, float3(0.37f, 0.19f, 0.29f));
-            float branch_wave = sin(time * (1.15f + inst.y * 0.14f) + branch_phase) * 0.65f
-                              + sin(time * (1.83f + inst.y * 0.11f) + branch_phase * 0.83f) * 0.35f;
-            float branch_angle = response * branch_weight
-                               * (1.2f + 2.5f * ws.gust + branch_wave * 1.2f)
-                               * DEG_TO_RAD;
-            float3 branch_pivot = instance_up * dot(offset, instance_up);
-
-            if (surface.has_texture_alpha_mask())
-            {
-                // Centimetre-scale detail, never the old wind-independent canopy bob.
-                // Fade high frequencies continuously with distance to avoid shimmer.
-                // Use the corresponding camera for the motion-vector evaluation.
-                float3 camera = time_offset < 0.0f ? buffer_frame.camera_position_previous : buffer_frame.camera_position;
-                float detail = 1.0f - smoothstep(25.0f, 90.0f, length(camera - instance_pos));
-                float flutter = sin(time * 8.3f + branch_phase * 2.0f)
-                              * sin(time * 3.7f + branch_phase);
-                float flutter_angle = response * branch_weight * detail
-                                    * (0.35f + ws.gust * 0.65f)
-                                    * (flutter + ws.micro * 0.3f) * 0.045f / max(radius, 1.0f);
-                branch_angle += flutter_angle;
-            }
-
-            // The trunk, branch and leaf all rotate about the same axis. Their
-            // angles add; only the trunk acts on the branch pivot itself.
-            float3x3 combined = rotation_matrix(axis, trunk_angle + branch_angle);
-            position_world = instance_pos + mul(trunk_rotation, branch_pivot) + mul(combined, offset - branch_pivot);
-#ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
-            vertex.normal = normalize(mul(combined, vertex.normal));
-            vertex.tangent = normalize(mul(combined, vertex.tangent));
-#endif
-
-            apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up, vegetation_flex(position_rest - instance_pos, instance_up), time_offset, position_world);
+            apply_tree_wind(surface.has_texture_alpha_mask(), transform, time_offset < 0.0f, time_offset,
+                position_world, vertex.normal, vertex.tangent);
         }
     }
 };
@@ -1532,6 +1548,55 @@ float impostor_raymarch_sun_shadow(float2 uv_frames, float depth_z, float3 light
     return saturate((1.0f - transmission) * 0.94f);
 }
 
+// Width and height multipliers, tint and distance depend only on the blade root.
+// Mesh groups evaluate this once per blade and share the distance with LOD selection.
+GrassBladeProfile grass_blade_profile(float4x4 transform)
+{
+    float2 root_xz = transform[3].xz;
+    float  blade_scale = max(length(transform[1].xyz), 0.1f);
+    // Smooth multi-scale meadow colour & height structure: dense short base tufts + mid blades + sparse tall Mediterranean dry oat stalks
+    float meadow_macro = grass_meadow_field(root_xz);
+    float meadow_tuft  = foliage_value_noise(root_xz * 0.34f + float2(43.7f, 11.9f));
+    float blade_var    = hash(root_xz + float2(31.7f, 83.1f));
+    float stalk_roll   = hash(root_xz * 2.7f + float2(61.3f, 23.9f));
+    float is_tall_oat  = smoothstep(0.86f, 0.96f, stalk_roll);
+    float tuft_height  = lerp(0.76f, 1.18f, meadow_tuft) * lerp(1.0f, 1.42f, is_tall_oat);
+    // Short, sheltered shoots stay green longest. The exposed stems and
+    // scattered oats cure first, even within a single tuft.
+    float height_bias  = lerp(-0.09f, 0.07f, saturate(blade_scale - 0.35f)) + is_tall_oat * 0.28f;
+    float variation    = meadow_macro * 0.29f + meadow_tuft * 0.34f + blade_var * 0.37f + height_bias;
+    variation          = saturate(0.5f + (variation - 0.5f) * 1.26f);
+    float dry          = grass_dry_patch(meadow_macro);
+    float tint         = lerp(variation, 1.0f, dry * lerp(dry, 1.0f, is_tall_oat));
+
+    // Botanical blade aspect: slender photographic meadow blades, with extra-fine tall emergent dry stalks.
+    // Smoothly widen blades with distance as rings thin AND gently broaden when viewed steeply from above.
+    float3 root_pos      = transform[3].xyz;
+    float3 to_cam_v      = buffer_frame.camera_position - root_pos;
+    float  cam_dist_3d_v = length(to_cam_v);
+    float  cam_dist      = length(to_cam_v.xz);
+    float3 root_up       = transform[1].xyz / blade_scale;
+    float  steep_v       = smoothstep(0.42f, 0.92f, dot(root_up, to_cam_v / max(cam_dist_3d_v, 1e-4f)));
+    float  topdown_widen = lerp(1.0f, 1.24f, steep_v * (1.0f - smoothstep(3.0f, 16.0f, cam_dist_3d_v)));
+    float  dist_widen    = lerp(1.0f, 2.75f, smoothstep(14.0f, 145.0f, cam_dist));
+    float  dist_height   = lerp(1.0f, 1.26f, smoothstep(14.0f, 115.0f, cam_dist));
+    float  width_comp    = clamp(pow(blade_scale, -0.35f), 0.65f, 1.22f);
+    float  width_var     = lerp(0.76f, 1.12f, hash(root_xz * 1.9f + float2(13.7f, 47.3f)));
+    float  near_width    = lerp(0.79f, 1.0f, smoothstep(3.0f, 14.0f, cam_dist));
+    // Keep the original order of the width products in the vertex path.
+    GrassBladeProfile profile;
+    profile.near_width    = near_width;
+    profile.width_comp    = width_comp;
+    profile.width_var     = width_var;
+    profile.oat_width     = lerp(0.95f, 0.65f, is_tall_oat);
+    profile.dist_widen    = dist_widen;
+    profile.topdown_widen = topdown_widen;
+    profile.height        = tuft_height * dist_height;
+    profile.tint          = tint;
+    profile.distance      = cam_dist_3d_v;
+    return profile;
+}
+
 gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_id, matrix transform, inout float3 position_world, inout float3 position_world_previous, inout float3 position_relative, inout float3 position_relative_previous)
 {
     MaterialParameters material = GetMaterial();
@@ -1647,42 +1712,16 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
     float3 flower_scale_previous = 1.0f;
     if (surface.is_grass_blade())
     {
-        float2 root_xz = transform[3].xz;
-        float  blade_scale = max(length(transform[1].xyz), 0.1f);
-        // Smooth multi-scale meadow colour & height structure: dense short base tufts + mid blades + sparse tall Mediterranean dry oat stalks
-        float meadow_macro = grass_meadow_field(root_xz);
-        float meadow_tuft  = foliage_value_noise(root_xz * 0.34f + float2(43.7f, 11.9f));
-        float blade_var    = hash(root_xz + float2(31.7f, 83.1f));
-        float stalk_roll   = hash(root_xz * 2.7f + float2(61.3f, 23.9f));
-        float is_tall_oat  = smoothstep(0.86f, 0.96f, stalk_roll);
-        float tuft_height  = lerp(0.76f, 1.18f, meadow_tuft) * lerp(1.0f, 1.42f, is_tall_oat);
-        // Short, sheltered shoots stay green longest. The exposed stems and
-        // scattered oats cure first, even within a single tuft.
-        float height_bias  = lerp(-0.09f, 0.07f, saturate(blade_scale - 0.35f)) + is_tall_oat * 0.28f;
-        float variation    = meadow_macro * 0.29f + meadow_tuft * 0.34f + blade_var * 0.37f + height_bias;
-        variation          = saturate(0.5f + (variation - 0.5f) * 1.26f);
-        float dry          = grass_dry_patch(meadow_macro);
-        vertex.uv_misc.w   = lerp(variation, 1.0f, dry * lerp(dry, 1.0f, is_tall_oat));
-
-        // Botanical blade aspect: slender photographic meadow blades, with extra-fine tall emergent dry stalks.
-        // Smoothly widen blades with distance as rings thin AND gently broaden when viewed steeply from above.
-        float3 root_pos      = transform[3].xyz;
-        float3 to_cam_v      = buffer_frame.camera_position - root_pos;
-        float  cam_dist_3d_v = length(to_cam_v);
-        float  cam_dist      = length(to_cam_v.xz);
-        float3 root_up       = transform[1].xyz / blade_scale;
-        float  steep_v       = smoothstep(0.42f, 0.92f, dot(root_up, to_cam_v / max(cam_dist_3d_v, 1e-4f)));
-        float  topdown_widen = lerp(1.0f, 1.24f, steep_v * (1.0f - smoothstep(3.0f, 16.0f, cam_dist_3d_v)));
-        float  dist_widen    = lerp(1.0f, 2.75f, smoothstep(14.0f, 145.0f, cam_dist));
-        float  dist_height   = lerp(1.0f, 1.26f, smoothstep(14.0f, 115.0f, cam_dist));
-        float  width_comp    = clamp(pow(blade_scale, -0.35f), 0.65f, 1.22f);
-        float  width_var     = lerp(0.76f, 1.12f, hash(root_xz * 1.9f + float2(13.7f, 47.3f)));
-        // The ribbon narrows into the sheath where it enters the soil. Use
-        // the mesh's root-to-tip parameter for the same profile at each LOD.
-        float  sheath        = lerp(0.24f, 1.0f, smoothstep(0.0f, 0.24f, input_uv.y));
-        float  near_width    = lerp(0.79f, 1.0f, smoothstep(3.0f, 14.0f, cam_dist));
-        local_scale.x        = sheath * near_width * width_comp * width_var * lerp(0.95f, 0.65f, is_tall_oat) * dist_widen * topdown_widen;
-        local_scale.y        = tuft_height * dist_height;
+#if defined(GRASS_BEND_PRECOMPUTED)
+        GrassBladeProfile profile = grass_profile_precomputed;
+#else
+        GrassBladeProfile profile = grass_blade_profile(transform);
+#endif
+        // Only the narrowing at the sheath varies along a blade.
+        float sheath = lerp(0.24f, 1.0f, smoothstep(0.0f, 0.24f, input_uv.y));
+        local_scale.x    = sheath * profile.near_width * profile.width_comp * profile.width_var * profile.oat_width * profile.dist_widen * profile.topdown_widen;
+        local_scale.y    = profile.height;
+        vertex.uv_misc.w = profile.tint;
     }
     else if (surface.is_flower())
     {

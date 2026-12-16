@@ -9,7 +9,6 @@ Commercial use requires written permission and negotiated payment terms.
 #define VISIBILITY_RESOLVE
 #define INDIRECT_DRAW
 #define CACHE_MESH_TREE_WIND
-#define CACHE_MESH_TREE_WIND_PER_THREAD
 #include "g_buffer.hlsl"
 //==========================================
 
@@ -76,72 +75,6 @@ BarycentricDeriv solve_barycentrics(float4 c0, float4 c1, float4 c2, float2 pixe
 }
 
 #ifndef IMPOSTOR_SPECIALIZED
-// Lean tree wind displacement for visibility resolve (matches common_vertex_processing.hlsl bit-for-bit
-// while skipping water/grass/flower/impostor/skidmark branches that never land in the meshlet visibility buffer).
-void apply_vis_tree_wind(
-    bool     has_alpha_mask,
-    float4x4 xform,
-    TreeWindState state,
-    float    time_offset,
-    bool     update_basis,
-    inout float3 position_world,
-    inout float3 normal_world,
-    inout float3 tangent_world
-)
-{
-    float3 instance_up   = normalize(xform[1].xyz);
-    float3 instance_pos  = xform[3].xyz;
-    float3 position_rest = position_world;
-    float  response      = tree_wind_response();
-    if (response <= 0.0f)
-    {
-        apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up, vegetation_flex(position_rest - instance_pos, instance_up), time_offset, position_world);
-        return;
-    }
-
-    float  time        = (float)buffer_frame.time + time_offset;
-    wind_sample ws     = state.wind;
-    float2 inst        = state.phase_freq;
-    float3 axis        = state.axis;
-    float3 offset      = position_world - instance_pos;
-    float  height      = max(0.0f, dot(offset, instance_up));
-    float  root_weight = smoothstep(0.0f, 0.4f, height);
-
-    float slow_weight       = height / (height + 5.0f);
-    float fast_weight       = 1.0f / (1.0f + height * 0.4f);
-    float fast_wave         = sin(time * (3.2f + inst.y * 0.21f) + inst.x) * 0.6f + sin(time * (5.3f + inst.y * 0.17f) + inst.x * 1.7f) * 0.4f;
-    float fast_drive        = response * (0.6f + 1.2f * ws.gust) * fast_wave * 4.0f * DEG_TO_RAD;
-    float trunk_angle       = (state.trunk_drive * slow_weight + fast_drive * fast_weight) * root_weight;
-    float3x3 trunk_rotation = rotation_matrix(axis, trunk_angle);
-
-    float3 radial        = offset - instance_up * dot(offset, instance_up);
-    float  radius        = length(radial);
-    float  branch_weight = smoothstep(0.1f, 2.0f, radius) * root_weight;
-    float  branch_phase  = inst.x + dot(offset, float3(0.37f, 0.19f, 0.29f));
-    float  branch_wave   = sin(time * (1.15f + inst.y * 0.14f) + branch_phase) * 0.65f + sin(time * (1.83f + inst.y * 0.11f) + branch_phase * 0.83f) * 0.35f;
-    float  branch_angle  = response * branch_weight * (1.2f + 2.5f * ws.gust + branch_wave * 1.2f) * DEG_TO_RAD;
-    float3 branch_pivot  = instance_up * dot(offset, instance_up);
-
-    if (has_alpha_mask)
-    {
-        float3 camera       = time_offset < 0.0f ? buffer_frame.camera_position_previous : buffer_frame.camera_position;
-        float  detail       = 1.0f - smoothstep(25.0f, 90.0f, length(camera - instance_pos));
-        float  flutter      = sin(time * 8.3f + branch_phase * 2.0f) * sin(time * 3.7f + branch_phase);
-        float  flutter_angle = response * branch_weight * detail * (0.35f + ws.gust * 0.65f) * (flutter + ws.micro * 0.3f) * 0.045f / max(radius, 1.0f);
-        branch_angle += flutter_angle;
-    }
-
-    float3x3 combined = rotation_matrix(axis, trunk_angle + branch_angle);
-    position_world    = instance_pos + mul(trunk_rotation, branch_pivot) + mul(combined, offset - branch_pivot);
-    if (update_basis)
-    {
-        normal_world  = normalize(mul(combined, normal_world));
-        tangent_world = normalize(mul(combined, tangent_world));
-    }
-
-    apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up, vegetation_flex(position_rest - instance_pos, instance_up), time_offset, position_world);
-}
-
 struct VisTriVertex
 {
     float3 rel;
@@ -229,10 +162,10 @@ VisTriVertex transform_vis_vertex(
         float3 pos_unmod      = pos_world;
         float3 pos_unmod_prev = pos_world_prev;
         bool   has_alpha_mask = surface.has_texture_alpha_mask();
-        apply_vis_tree_wind(has_alpha_mask, xform, mesh_tree_wind_current, 0.0f, true, pos_world, normal_world, tangent_world);
+        apply_tree_wind(has_alpha_mask, xform, false, 0.0f, pos_world, normal_world, tangent_world);
         float3 dummy_n = normal_world;
         float3 dummy_t = tangent_world;
-        apply_vis_tree_wind(has_alpha_mask, xform_prev, mesh_tree_wind_previous, -buffer_frame.delta_time, false, pos_world_prev, dummy_n, dummy_t);
+        apply_tree_wind(has_alpha_mask, xform_prev, true, -buffer_frame.delta_time, pos_world_prev, dummy_n, dummy_t);
         pos_rel      += pos_world - pos_unmod;
         pos_rel_prev += pos_world_prev - pos_unmod_prev;
     }
@@ -273,17 +206,13 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     }
 
     const uint vis_id = tex_visibility[pixel];
-    if (vis_id == 0u)
+    // A mixed tile runs once per bin. Reject unrelated pixels before fetching any geometry.
+    if ((vis_id >> VIS_CATEGORY_SHIFT) != category + 1u)
     {
         return;
     }
 
 #ifdef IMPOSTOR_SPECIALIZED
-    if ((vis_id & VIS_FLAG_IMPOSTOR) == 0u)
-    {
-        return;
-    }
-
     const uint impostor_idx = vis_id & VIS_IMPOSTOR_MASK;
     SurvivingInstance si    = impostor_instances[impostor_idx];
     DrawData draw           = indirect_draw_data[si.draw_index];
@@ -381,33 +310,15 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     gbuffer out_gb = evaluate_gbuffer(vertex, true, dpdx_world, dpdy_world, normal_world, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
     write_gbuffer_outputs(pixel, out_gb);
 #else
-    if ((vis_id & VIS_FLAG_MESHLET) == 0u)
-    {
-        return;
-    }
-
     const uint meshlet_half = pass_uint(pass_visibility::meshlet_half_capacity);
-    const uint mi_idx_self  = (vis_id >> VIS_TRI_BITS) & VIS_MESHLET_MASK;
-    const bool is_alpha     = mi_idx_self >= meshlet_half;
-#ifdef ALPHA_SPECIALIZED
-    if (!is_alpha)
+    const uint mi_relative  = (vis_id >> VIS_TRI_BITS) & VIS_MESHLET_MASK;
+    if (mi_relative >= meshlet_half)
     {
         return;
     }
-#else
-    if (is_alpha)
-    {
-        return;
-    }
-#endif
 
-    // When all active lanes in the wave hit the same triangle, drive the load/transform/edge setup from
-    // WaveReadLaneFirst(vis_id) so the compiler scalarizes the triangle setup onto the uniform datapath.
-    const bool wave_same_tri = WaveActiveAllEqual(vis_id);
-    const uint tri_vis_id    = wave_same_tri ? WaveReadLaneFirst(vis_id) : vis_id;
-
-    const uint mi_idx      = (tri_vis_id >> VIS_TRI_BITS) & VIS_MESHLET_MASK;
-    const uint tri_id      = tri_vis_id & VIS_TRI_MASK;
+    const uint mi_idx      = mi_relative + (category == VIS_CATEGORY_ALPHA ? meshlet_half : 0u);
+    const uint tri_id      = vis_id & VIS_TRI_MASK;
     MeshletInstance mi     = meshlet_instances[mi_idx];
     DrawData draw          = indirect_draw_data[meshlet_instance_draw_index(mi)];
     MeshletBounds mb       = meshlet_bounds[mi.meshlet_index];
@@ -423,24 +334,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     }
 
     MaterialParameters material = material_parameters[draw.material_index];
-#if !defined(ALPHA_SPECIALIZED)
-    // tiles mix the opaque bins, each resolve takes only the pixels classify gave it
-#if defined(MATERIAL_BIN_STANDARD)
-    const uint resolve_bin = VIS_CATEGORY_OPAQUE_STANDARD;
-#elif defined(MATERIAL_BIN_TERRAIN)
-    const uint resolve_bin = VIS_CATEGORY_OPAQUE_TERRAIN;
-#else
-    const uint resolve_bin = VIS_CATEGORY_OPAQUE;
-#endif
-    if (material_resolve_bin(material) != resolve_bin)
-    {
-        return;
-    }
-#endif
     Surface surface;
     surface.flags = material.flags;
     const bool has_wind = surface.has_wind_animation();
-    if (has_wind)
+    if (has_wind && tree_wind_response() > 0.0f)
     {
         uint cache_slot = meshlet_instance_wind_slot(mi, draw.instance_offset);
         if (cache_slot != 0u)

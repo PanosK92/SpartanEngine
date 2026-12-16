@@ -53,7 +53,7 @@ float road_cell_border(float2 p, out float2 away)
     float2 nearest_cell = 0.0f;
     float2 nearest = 0.0f;
     float best = 8.0f;
-    [unroll]
+    [loop]
     for (int j = -1; j <= 1; j++)
     {
         [unroll]
@@ -75,7 +75,7 @@ float road_cell_border(float2 p, out float2 away)
 
     best = 8.0f;
     away = float2(1.0f, 0.0f);
-    [unroll]
+    [loop]
     for (int y = -1; y <= 1; y++)
     {
         [unroll]
@@ -111,7 +111,7 @@ float road_blobs(float2 p, float density, float2 radius, float2 seed)
     // neighbor across the farther edge is at least 0.6 away on that axis.
     float2 first = float2(f.x < 0.5f ? -1.0f : 0.0f, f.y < 0.5f ? -1.0f : 0.0f);
     float best = 0.0f;
-    [unroll]
+    [loop]
     for (int j = 0; j <= 1; j++)
     {
         [unroll]

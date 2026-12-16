@@ -671,6 +671,7 @@ namespace spartan
         m_dynamic_pipeline_type    = static_cast<uint8_t>(-1);
         m_dynamic_offset_count     = 0;
         m_bind_dynamic             = true;
+        m_pipeline                 = nullptr;
         m_pipeline_state_dirty     = true;
     }
 
@@ -1385,45 +1386,20 @@ namespace spartan
 
     void RHI_CommandList::set_pipeline_state(RHI_PipelineState& pso)
     {
-        SP_ASSERT(m_state == RHI_CommandListState::Recording);
-
-        // early exit if the pipeline state hasn't changed
-        pso.Prepare();
-        if (!m_pipeline_state_dirty && m_pso.GetHash() == pso.GetHash() && m_pso.use_standard_resources == pso.use_standard_resources)
-        {
-            return;
-        }
         render_pass_end();
-        ResetTrackedBindings();
-
-        // determine if the new render pass should clear the render targets or not
-        if ((m_pso.shaders[RHI_Shader_Type::Vertex] != nullptr && m_pso.shaders[RHI_Shader_Type::Vertex] == pso.shaders[RHI_Shader_Type::Vertex]) && m_pso.render_target_array_index == pso.render_target_array_index)
-        {
-            m_load_depth_render_target = (pso.render_target_depth_texture == m_pso.render_target_depth_texture);
-            for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
-            {
-                m_load_color_render_targets[i] = (pso.render_target_color_textures[i] == m_pso.render_target_color_textures[i]);
-            }
-        }
-        else
-        {
-            m_load_depth_render_target = false;
-            for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
-            {
-                m_load_color_render_targets[i] = false;
-            }
-        }
+        PreparePipelineState(pso);
 
         // get (or create) a pipeline which matches the requested pipeline state
         m_pso = pso;
-        m_pso_pending = pso;
         if (m_pipeline_cache_generation != RHI_Context::pipeline_cache_generation)
         {
             m_pipeline_cache_local.clear();
             m_descriptor_layouts_local.clear();
             m_pipeline_cache_generation = RHI_Context::pipeline_cache_generation;
+            m_pipeline = nullptr;
         }
 
+        const RHI_Pipeline* previous_pipeline = m_pipeline;
         const uint64_t pso_hash = m_pso.GetHash();
         auto cache_it = m_pipeline_cache_local.find(pso_hash);
         if (cache_it != m_pipeline_cache_local.end())
@@ -1462,12 +1438,14 @@ namespace spartan
             VkPipeline vk_pipeline = static_cast<VkPipeline>(m_pipeline->GetRhiResource());
             SP_ASSERT(vk_pipeline != nullptr);
 
-            // bind
-            VkPipelineBindPoint pipeline_bind_point = VK_PIPELINE_BIND_POINT_COMPUTE;
-            pipeline_bind_point                     = m_pso.IsGraphics()   ? VK_PIPELINE_BIND_POINT_GRAPHICS        : pipeline_bind_point;
-            pipeline_bind_point                     = m_pso.IsRayTracing() ? VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR : pipeline_bind_point;
-            vkCmdBindPipeline(static_cast<VkCommandBuffer>(m_rhi_resource), pipeline_bind_point, vk_pipeline);
-            Profiler::m_rhi.pipeline_binds++;
+            // Dynamic state and descriptors still apply when only the views change.
+            if (m_pipeline != previous_pipeline)
+            {
+                const VkPipelineBindPoint bind_point = m_pso.IsGraphics() ? VK_PIPELINE_BIND_POINT_GRAPHICS :
+                    (m_pso.IsRayTracing() ? VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR : VK_PIPELINE_BIND_POINT_COMPUTE);
+                vkCmdBindPipeline(static_cast<VkCommandBuffer>(m_rhi_resource), bind_point, vk_pipeline);
+                Profiler::m_rhi.pipeline_binds++;
+            }
 
             // set some dynamic states
             if (m_pso.IsGraphics())

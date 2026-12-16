@@ -894,7 +894,7 @@ void shade_meadow_scan(gbuffer_vertex vertex, MaterialParameters material, bool 
 gbuffer evaluate_gbuffer(gbuffer_vertex vertex, bool is_front_face, float3 dpdx_world, float3 dpdy_world, float3 face_normal_in, float3 dndx_normal, float3 dndy_normal)
 {
 #elif defined(GRASS_SPECIALIZED)
-#if defined(GRASS_OPAQUE) && !defined(API_WEBGPU)
+#if !defined(API_WEBGPU)
 [earlydepthstencil]
 #endif
 gbuffer main_ps(gbuffer_scatter_vertex packed, bool is_front_face : SV_IsFrontFace)
@@ -916,14 +916,17 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
     // material setup
     MaterialParameters material = GetMaterial();
+    bool has_terrain_layers = material.terrain_layer_count > 0u;
 #if defined(MATERIAL_BIN_STANDARD)
     // the classify pass only routes materials without these paths here, clearing them lets the compiler drop the code
     material.flags          &= ~(VIS_MATERIAL_FULL_FLAGS | VIS_MATERIAL_FLAG_TERRAIN | VIS_MATERIAL_FLAG_HEIGHT);
     material.flake_strength  = 0.0f;
+    material.terrain_coating = 0.0f;
 #elif defined(MATERIAL_BIN_TERRAIN)
-    // terrain only, the flag is known to be set, which also drops the height parallax path terrain never takes
+    // material_resolve_bin routes layerless terrain to the full kernel, so the fallback is dead here.
     material.flags           = (material.flags & ~VIS_MATERIAL_FULL_FLAGS) | VIS_MATERIAL_FLAG_TERRAIN;
     material.flake_strength  = 0.0f;
+    has_terrain_layers       = true;
 #endif
     Surface surface;
 #ifdef GRASS_SPECIALIZED
@@ -999,7 +1002,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
 #ifdef GRASS_SPECIALIZED
     // Dedicated slim pixel path for GPU-scattered grass blades: eliminates road POM, ocean FFT,
-    // terrain, rain, decals, clearcoat, and impostor register pressure from grass_opaque_p/grass_gbuffer_p.
+    // terrain, rain, decals, clearcoat, and impostor register pressure from grass_gbuffer_p.
     {
         float height_percent = vertex.uv_misc.z;
         float variation      = vertex.uv_misc.w;
@@ -1345,10 +1348,10 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // terrain
     // one evaluator produces albedo, normal and orm from the same layer weights, the old path
     // blended three maps three separate times with the weights recomputed for each
-    bool terrain_shaded = false;
+    bool terrain_shaded = surface.is_terrain() && has_terrain_layers;
     float terrain_sand  = 0.0f;
     float puddle_relief = 0.0f;
-    if (surface.is_terrain() && material.terrain_layer_count > 0)
+    if (terrain_shaded)
     {
         float3 dpdx = dpdx_world;
         float3 dpdy = dpdy_world;
@@ -1419,7 +1422,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         // light, which is as close to a shadow as a deferred surface gets without a channel of its own
         occlusion       = terrain.occlusion * (1.0f - relief_shadow * TERRAIN_RELIEF_SHADOW);
         terrain_sand    = terrain.sand;
-        terrain_shaded  = true;
 
         // tire ruts strip the far grass carpet, the soil itself is drawn after the terrain blend
         float rut_offset = terrain_deformation_offset(position_world.xz);

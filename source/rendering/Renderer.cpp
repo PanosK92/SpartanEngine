@@ -144,7 +144,7 @@ namespace spartan
         namespace pso_prewarm
         {
             constexpr uint32_t recipe_magic   = 0x50534F52u; // 'PSOR'
-            constexpr uint32_t recipe_version = 1u;
+            constexpr uint32_t recipe_version = 2u;
             constexpr uint8_t  invalid_slot   = 0xFFu;
 
             struct GraphicsRecipeFileHeader
@@ -170,8 +170,6 @@ namespace spartan
                 uint8_t cull_mode                                          = 0;
                 uint8_t primitive_topology                                 = 0;
                 uint8_t is_multiview                                       = 0;
-                uint8_t padding                                            = 0;
-                uint32_t render_target_array_index                         = 0;
                 char name[64]                                              = {};
             };
 
@@ -199,7 +197,7 @@ namespace spartan
 
             string get_recipe_cache_path()
             {
-                return FileSystem::GetExecutableDirectory() + "/cache/pso_recipes_v1.bin";
+                return FileSystem::GetExecutableDirectory() + "/cache/pso_recipes_v2.bin";
             }
 
             uint64_t hash_recipe(const GraphicsPsoRecipe& r)
@@ -225,7 +223,6 @@ namespace spartan
                 mix(&r.cull_mode, sizeof(r.cull_mode));
                 mix(&r.primitive_topology, sizeof(r.primitive_topology));
                 mix(&r.is_multiview, sizeof(r.is_multiview));
-                mix(&r.render_target_array_index, sizeof(r.render_target_array_index));
                 return h;
             }
 
@@ -418,7 +415,6 @@ namespace spartan
                 recipe.cull_mode                 = static_cast<uint8_t>(pso.cull_mode);
                 recipe.primitive_topology        = static_cast<uint8_t>(pso.primitive_topology);
                 recipe.is_multiview              = pso.is_multiview ? 1 : 0;
-                recipe.render_target_array_index = pso.render_target_array_index;
                 snprintf(recipe.name, sizeof(recipe.name), "%s", pso.name);
 
                 const uint64_t key = hash_recipe(recipe);
@@ -589,21 +585,10 @@ namespace spartan
                 {
                     const GraphicsPsoRecipe& r = graphics_recipes[i];
 
-                    RHI_PipelineState pso;
-                    pso.name                      = r.name[0] ? r.name : "prewarm_graphics";
-                    pso.rasterizer_mode           = static_cast<RHI_RasterizerMode>(r.rasterizer_mode);
-                    pso.blend_mode                = static_cast<RHI_BlendMode>(r.blend_mode);
-                    pso.depth_mode                = static_cast<RHI_DepthMode>(r.depth_mode);
-                    pso.cull_mode                 = static_cast<RHI_CullMode>(r.cull_mode);
-                    pso.primitive_topology        = static_cast<RHI_PrimitiveTopology>(r.primitive_topology);
-                    pso.is_multiview              = r.is_multiview != 0;
-                    pso.render_target_array_index = r.render_target_array_index;
-                    pso.background                = true;
-
                     bool ready        = true;
                     bool has_shader   = false;
                     uint64_t combined = 0;
-                    for (size_t s = 0; s < pso.shaders.size(); ++s)
+                    for (size_t s = 0; s < size(r.shaders); ++s)
                     {
                         if (r.shaders[s] == invalid_slot)
                         {
@@ -625,13 +610,27 @@ namespace spartan
                             ready = false;
                             break;
                         }
-                        pso.shaders[s] = shader;
                         combined       = rhi_hash_combine(combined, shader->GetHash());
                         has_shader     = true;
                     }
                     if (!ready || !has_shader || combined == 0 || graphics_last_hash[i] == combined)
                     {
                         continue;
+                    }
+
+                    RHI_PipelineState pso;
+                    pso.name               = r.name[0] ? r.name : "prewarm_graphics";
+                    pso.rasterizer_mode    = static_cast<RHI_RasterizerMode>(r.rasterizer_mode);
+                    pso.blend_mode         = static_cast<RHI_BlendMode>(r.blend_mode);
+                    pso.depth_mode         = static_cast<RHI_DepthMode>(r.depth_mode);
+                    pso.cull_mode          = static_cast<RHI_CullMode>(r.cull_mode);
+                    pso.primitive_topology = static_cast<RHI_PrimitiveTopology>(r.primitive_topology);
+                    pso.is_multiview       = r.is_multiview != 0;
+                    pso.background         = true;
+                    for (size_t s = 0; s < size(r.shaders); ++s)
+                    {
+                        if (r.shaders[s] != invalid_slot)
+                            pso.shaders[s] = shaders[r.shaders[s]].get();
                     }
 
                     bool has_target = false;
@@ -9126,7 +9125,7 @@ namespace spartan
         Pass_LightClusterAssign();
 
         {
-            RHI_Shader* lut_shader = GetShader(Renderer_Shader::light_integration_brdf_specular_lut_c);
+            RHI_Shader* lut_shader = GetShader(Renderer_Shader::light_integration_c);
             const uint64_t lut_hash = lut_shader ? lut_shader->GetHash() : 0;
             if (lut_shader && lut_shader->IsCompiled() &&
                 (!m_pass_state.brdf_lut_produced || m_pass_state.brdf_lut_shader_hash != lut_hash))

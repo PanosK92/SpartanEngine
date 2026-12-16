@@ -503,9 +503,8 @@ namespace ImGui::RHI
         // copies what has been drawn into the target so far and blurs it, the result lands in g_glass_backdrop[0]
         void glass_capture_backdrop(RHI_Texture* target, const bool gpu_timing)
         {
-            RHI_Shader* shader_downsample = Renderer::GetShader(Renderer_Shader::blur_downsample_c);
-            RHI_Shader* shader_blur       = Renderer::GetShader(Renderer_Shader::blur_gaussian_c);
-            if (!shader_downsample || !shader_downsample->IsCompiled() || !shader_blur || !shader_blur->IsCompiled())
+            RHI_Shader* shader_blur = Renderer::GetShader(Renderer_Shader::blur_c);
+            if (!shader_blur || !shader_blur->IsCompiled())
             {
                 return;
             }
@@ -525,7 +524,9 @@ namespace ImGui::RHI
             RHI_CommandList::BeginPass("imgui_glass_blur", gpu_timing);
 
             // antialiased 4x4 box downsample to quarter resolution, then 5-tap kawase downsample to eighth resolution
-            RHI_CommandList::SetShader(shader_downsample);
+            RHI_CommandList::SetShader(shader_blur);
+            g_glass_push_constants.set(pass_blur::phase, pass_blur::downsample);
+            RHI_CommandList::PushConstants(0, sizeof(Pcb_Pass), &g_glass_push_constants);
             RHI_CommandList::SetTexture(static_cast<uint32_t>(Renderer_BindingsSrv::tex), target);
             RHI_CommandList::SetTexture(static_cast<uint32_t>(Renderer_BindingsUav::tex), quarter, rhi_all_mips, 0, true);
             RHI_CommandList::Dispatch(quarter_gx, quarter_gy);
@@ -535,7 +536,7 @@ namespace ImGui::RHI
             RHI_CommandList::Dispatch(backdrop_gx, backdrop_gy);
 
             // single separable gaussian at eighth resolution: 4x fewer pixels and half the passes
-            RHI_CommandList::SetShader(shader_blur);
+            g_glass_push_constants.set(pass_blur::phase, pass_blur::gaussian);
             g_glass_push_constants.set(pass_blur::radius, radius_eighth);
             g_glass_push_constants.set(pass_blur::vertical, false);
             RHI_CommandList::PushConstants(0, sizeof(Pcb_Pass), &g_glass_push_constants);

@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "RHI_Device.h"
 #include "RHI_Compiler.h"
 #include "../core/Engine.h"
+#include "../geometry/GeneratedCache.h"
 //=============================
 
 //= NAMESPACES =====
@@ -74,6 +75,14 @@ namespace spartan
         return snapshot;
     }
 
+    void RHI_Shader::SetBytecodeHash(const void* bytecode, size_t size)
+    {
+        // One compiled library can expose several stages. Vertex layouts also affect the PSO.
+        m_hash = generated_cache::HashBytes(bytecode, size);
+        m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(m_shader_type));
+        m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(m_vertex_type));
+    }
+
     void RHI_Shader::CompileSync(const RHI_Shader_Type shader_type, const string& file_path, const RHI_Vertex_Type vertex_type, bool allow_fast_pass)
     {
         m_input_layout = nullptr;
@@ -92,31 +101,14 @@ namespace spartan
         // load
         LoadFromDrive(file_path);
 
-        // Source identity is the fallback for backends without compiled bytecode.
-        // Loading editor text alone must never change a live module's key.
-        {
-            hash<string> hasher;
-            m_hash = 0;
-            m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(m_preprocessed_source)));
-            for (const auto& it : m_defines)
-            {
-                m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(it.first)));
-                m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(hasher(it.second)));
-            }
-        }
-
         // compile
+        m_hash              = 0;
         m_compilation_state = RHI_ShaderCompilationState::Compiling;
         m_allow_fast_pass   = allow_fast_pass;
         m_is_fast_pass      = false;
         void* resource      = RHI_Compile();
         m_rhi_resource      = resource;
         OwnResource();
-        if (m_rhi_resource && m_is_fast_pass)
-        {
-            // salt fast-pass (-Od) bytecode hash so PSOs automatically rebuild once pass 2 swaps in
-            m_hash = rhi_hash_combine(m_hash, 0xFA57FA57ULL);
-        }
         m_compilation_state = m_rhi_resource ? RHI_ShaderCompilationState::Succeeded : RHI_ShaderCompilationState::Failed;
 
         // log failure

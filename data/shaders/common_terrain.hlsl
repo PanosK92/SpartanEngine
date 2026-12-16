@@ -1151,21 +1151,20 @@ TerrainMapFetch terrain_fetch_ground(
     float              hex_weight
 )
 {
-    if (hex_weight >= 1.0f)
+    // Keep one call site per projection so inlining doesn't duplicate the texture and gradient work.
+    TerrainMapFetch ground = (TerrainMapFetch)0;
+    if (hex_weight < 1.0f)
     {
-        return terrain_fetch_hex(layer_index, layer, uv, duvdx, duvdy);
+        ground = terrain_fetch_planar(layer_index, layer, uv, duvdx, duvdy);
     }
-
-    if (hex_weight <= 0.0f)
+    if (hex_weight > 0.0f)
     {
-        return terrain_fetch_planar(layer_index, layer, uv, duvdx, duvdy);
+        TerrainMapFetch hex = terrain_fetch_hex(layer_index, layer, uv, duvdx, duvdy);
+        if (hex_weight >= 1.0f)
+            return hex;
+        ground = terrain_lerp_fetch(ground, hex, hex_weight);
     }
-
-    return terrain_lerp_fetch(
-        terrain_fetch_planar(layer_index, layer, uv, duvdx, duvdy),
-        terrain_fetch_hex(layer_index, layer, uv, duvdx, duvdy),
-        hex_weight
-    );
+    return ground;
 }
 
 // 1 inside the range, 0 past it, linear across fade_width so the change is not pinched into a ring
@@ -1178,6 +1177,7 @@ float terrain_lod_weight(float distance_to_camera, float cutoff, float fade_widt
 
 TerrainLayerSample terrain_sample_layer(
     uint   layer_index,
+    MaterialParameters layer,
     float2 uv,
     float2 duvdx,
     float2 duvdy,
@@ -1189,8 +1189,6 @@ TerrainLayerSample terrain_sample_layer(
     float  hex_weight
 )
 {
-    MaterialParameters layer = material_parameters[NonUniformResourceIndex(layer_index)];
-
     TerrainLayerSample result;
     result.gradient = 0.0f;
     float4 packed   = 1.0f;
@@ -1209,22 +1207,18 @@ TerrainLayerSample terrain_sample_layer(
     biplanar_weight    *= projection_fade;
     bool want_biplanar  = layer.terrain_layer_biplanar() && biplanar_weight > 0.0f;
 
-    TerrainMapFetch fetch;
-    if (want_biplanar)
-    {
-        fetch = terrain_fetch_biplanar(layer_index, layer, position_world, dpdx, dpdy, normal_world);
-        if (biplanar_weight < 1.0f)
-        {
-            fetch = terrain_lerp_fetch(
-                terrain_fetch_ground(layer_index, layer, uv, duvdx, duvdy, hex_weight),
-                fetch,
-                biplanar_weight
-            );
-        }
-    }
-    else
+    TerrainMapFetch fetch = (TerrainMapFetch)0;
+    if (!want_biplanar || biplanar_weight < 1.0f)
     {
         fetch = terrain_fetch_ground(layer_index, layer, uv, duvdx, duvdy, hex_weight);
+    }
+    if (want_biplanar)
+    {
+        TerrainMapFetch cliff = terrain_fetch_biplanar(layer_index, layer, position_world, dpdx, dpdy, normal_world);
+        if (biplanar_weight < 1.0f)
+            fetch = terrain_lerp_fetch(fetch, cliff, biplanar_weight);
+        else
+            fetch = cliff;
     }
 
     result.albedo   = fetch.albedo;
@@ -1383,10 +1377,10 @@ TerrainSurface terrain_evaluate(
     [loop]
     for (uint r = 0; r < count; r++)
     {
-        TerrainLayerSample sample = terrain_sample_layer(
-            pick.index[r], uv, duvdx, duvdy, position_world, dpdx, dpdy, geometric_normal, detail_weight, hex_weight
-        );
         MaterialParameters layer = material_parameters[NonUniformResourceIndex(pick.index[r])];
+        TerrainLayerSample sample = terrain_sample_layer(
+            pick.index[r], layer, uv, duvdx, duvdy, position_world, dpdx, dpdy, geometric_normal, detail_weight, hex_weight
+        );
         // Weight by support, never by rank. Two layers trading first
         // place should keep their grain continuous through the crossing.
         float amount = grain_weight * smoothstep(0.16f, 0.62f, pick.weight[r]);

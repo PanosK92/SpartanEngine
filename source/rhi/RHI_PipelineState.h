@@ -50,7 +50,6 @@ namespace spartan
         RHI_PrimitiveTopology primitive_topology   = RHI_PrimitiveTopology::TriangleList;
         RHI_Texture* render_target_depth_texture   = nullptr;
         RHI_Texture* vrs_input_texture             = nullptr;
-        uint32_t render_target_array_index         = 0;
         bool is_multiview                          = false;
         // d3d12 has no dynamic cull state, so cull mode is baked into the pso and varied via pipeline variants,
         // vulkan keeps it dynamic and ignores this field, the renderer drives it through RHI_CommandList::SetCullMode
@@ -60,12 +59,17 @@ namespace spartan
         //=================================================================================
 
         // Captured by Prepare: pipeline workers never dereference live render targets.
+#if defined(API_GRAPHICS_WEBGPU)
+        std::array<uint32_t, rhi_max_render_target_count> color_formats = {}; // native formats after storage widening
+#else
         std::array<RHI_Format, rhi_max_render_target_count> color_formats = {};
+#endif
         RHI_Format swapchain_format = RHI_Format::Max;
         RHI_Format depth_format = RHI_Format::Max;
         bool depth_has_stencil = false;
 
         // dynamic properties, changing these will not create a new PSO
+        uint32_t render_target_array_index = 0;
         bool resolution_scale       = false;
         bool use_standard_resources = true;
         bool background             = false; // schedules PSO compilation on the low-priority background queue
@@ -76,6 +80,9 @@ namespace spartan
 
     private:
         bool HasShader(const RHI_Shader_Type shader_stage) const;
+#if defined(API_GRAPHICS_WEBGPU)
+        void CaptureWebGpuFormats();
+#endif
 
         uint32_t m_width  = 0;
         uint32_t m_height = 0;

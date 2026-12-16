@@ -498,19 +498,12 @@ namespace spartan
                 target_count = max(target_count, index + 1);
             };
 
-            if (state.render_target_swapchain)
+            for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
             {
-                set_target(0, webgpu::surface_format());
-            }
-            else
-            {
-                for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
+                targets[i] = WGPU_COLOR_TARGET_STATE_INIT;
+                if (state.color_formats[i] != WGPUTextureFormat_Undefined)
                 {
-                    targets[i] = WGPU_COLOR_TARGET_STATE_INIT;
-                    if (state.render_target_color_textures[i])
-                    {
-                        set_target(i, webgpu::texture_format(state.render_target_color_textures[i]));
-                    }
+                    set_target(i, static_cast<WGPUTextureFormat>(state.color_formats[i]));
                 }
             }
 
@@ -620,6 +613,14 @@ namespace spartan
             return base;
 
         return variant;
+    }
+
+    void RHI_PipelineState::CaptureWebGpuFormats()
+    {
+        for (uint32_t i = 0; i < rhi_max_render_target_count; ++i)
+            color_formats[i] = render_target_color_textures[i] ? webgpu::texture_format(render_target_color_textures[i]) : WGPUTextureFormat_Undefined;
+        if (render_target_swapchain)
+            color_formats[0] = webgpu::surface_format();
     }
 
     void RHI_Pipeline::Create(RHI_PipelineState& pipeline_state, RHI_DescriptorSetLayout* descriptor_set_layout)

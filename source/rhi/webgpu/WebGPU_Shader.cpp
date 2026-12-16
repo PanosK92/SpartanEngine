@@ -37,7 +37,7 @@ namespace spartan
     // hlsl becomes spir-v through dxc, spir-v becomes wgsl through tint, the browser only ever sees the cached wgsl
     namespace
     {
-        const char* cache_version = "webgpu_shader_v5";
+        const char* cache_version = "webgpu_shader_v6";
 
         // wgsl can't test for nan/inf, has no non-uniform indexing qualifier and browsers don't allow subgroups in every stage
         // so the wave intrinsics run as a single lane, every lane is its own wave which keeps the per-wave atomics correct
@@ -993,8 +993,12 @@ namespace spartan
                 cached_descriptors.push_back(cached);
             }
 
-            wgsl_bytes.assign(wgsl.begin(), wgsl.end());
-            generated_cache::Save(cache_path(key), key, wgsl_bytes, bindings, vertex_inputs, cached_descriptors);
+            // The optimization pass must never read preview WGSL as a final cache hit.
+            if (!m_is_fast_pass)
+            {
+                wgsl_bytes.assign(wgsl.begin(), wgsl.end());
+                generated_cache::Save(cache_path(key), key, wgsl_bytes, bindings, vertex_inputs, cached_descriptors);
+            }
 #endif
         }
 
@@ -1003,6 +1007,11 @@ namespace spartan
         {
             m_descriptors.emplace_back(string(cached.name), cached.type, cached.layout, cached.slot, cached.stage, cached.struct_size, cached.as_array != 0, cached.array_length, cached.space, cached.used != 0);
         }
+
+        // The WGSL cache key also identifies the reflected bindings and vertex inputs.
+        m_hash = rhi_hash_combine(key, static_cast<uint64_t>(m_vertex_type));
+        if (m_is_fast_pass)
+            m_hash = rhi_hash_combine(m_hash, 0xFA57FA57ULL);
 
         webgpu::Shader* shader = new webgpu::Shader();
         shader->module         = create_module(wgsl, m_object_name);

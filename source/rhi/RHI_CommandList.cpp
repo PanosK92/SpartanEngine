@@ -1453,6 +1453,29 @@ namespace spartan
         return false;
     }
 
+    void RHI_CommandList::PreparePipelineState(RHI_PipelineState& pso)
+    {
+        SP_ASSERT(m_state == RHI_CommandListState::Recording);
+        pso.Prepare();
+        ResetTrackedBindings();
+        if (!pso.IsGraphics())
+            return;
+
+        // A PSO can be shared by different views. Decide whether to continue
+        // loading each attachment from the actual targets and layer.
+        const bool same_pass = m_pso.shaders[RHI_Shader_Type::Vertex] &&
+            m_pso.shaders[RHI_Shader_Type::Vertex] == pso.shaders[RHI_Shader_Type::Vertex] &&
+            m_pso.render_target_array_index == pso.render_target_array_index &&
+            m_pso.is_multiview == pso.is_multiview;
+        m_load_depth_render_target = same_pass && pso.render_target_depth_texture == m_pso.render_target_depth_texture;
+        for (uint32_t i = 0; i < rhi_max_render_target_count; ++i)
+        {
+            m_load_color_render_targets[i] = same_pass && pso.render_target_color_textures[i] == m_pso.render_target_color_textures[i];
+        }
+        if (pso.render_target_swapchain)
+            m_load_color_render_targets[0] = same_pass && pso.render_target_swapchain == m_pso.render_target_swapchain;
+    }
+
     void RHI_CommandList::TryBindPendingPipeline()
     {
         if (!m_pipeline_state_dirty)

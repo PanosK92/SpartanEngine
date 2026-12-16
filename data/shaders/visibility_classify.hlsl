@@ -41,7 +41,6 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupI
     uint  cat_bit       = 0u;
     bool  scatter_clear = pass_bool(pass_visibility::scatter_cleared);
     bool  clear_gbuffer = pass_bool(pass_visibility::clear_gbuffer);
-    uint  meshlet_half  = pass_uint(pass_visibility::meshlet_half_capacity);
 
     if (pixel.x < resolution.x && pixel.y < resolution.y)
     {
@@ -54,7 +53,8 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupI
             rw_visibility[pixel] = 0u;
         }
 
-        if (vis_id == 0u)
+        uint category = (vis_id >> VIS_CATEGORY_SHIFT) - 1u;
+        if (category >= VIS_CATEGORY_COUNT)
         {
             if (clear_gbuffer)
             {
@@ -65,41 +65,9 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupI
                 rw_gbuffer_emissive[pixel] = float4(0.0f, 0.0f, 0.0f, 0.0f);
             }
         }
-        else if ((vis_id & VIS_FLAG_IMPOSTOR) != 0u)
+        else
         {
-            cat_bit = 1u << VIS_CATEGORY_IMPOSTOR;
-        }
-        else if ((vis_id & VIS_FLAG_MESHLET) != 0u)
-        {
-            uint mi_idx   = (vis_id >> VIS_TRI_BITS) & VIS_MESHLET_MASK;
-            bool is_alpha = mi_idx >= meshlet_half;
-            if (is_alpha)
-            {
-                cat_bit = 1u << VIS_CATEGORY_ALPHA;
-            }
-            else
-            {
-                // the full resolve handles anything, ids that don't resolve to a live draw and material stay there
-                cat_bit = 1u << VIS_CATEGORY_OPAQUE;
-
-                // the classify pass also runs while no draws exist, a stale id must not index past the buffers
-                uint meshlet_count, meshlet_stride, draw_count, draw_stride, material_count, material_stride;
-                meshlet_instances.GetDimensions(meshlet_count, meshlet_stride);
-                indirect_draw_data.GetDimensions(draw_count, draw_stride);
-                material_parameters.GetDimensions(material_count, material_stride);
-                if (mi_idx < meshlet_count)
-                {
-                    uint draw_index = meshlet_instance_draw_index(meshlet_instances[mi_idx]);
-                    if (draw_index < draw_count)
-                    {
-                        uint material_index = indirect_draw_data[draw_index].material_index;
-                        if (material_index < material_count)
-                        {
-                            cat_bit = 1u << material_resolve_bin(material_parameters[material_index]);
-                        }
-                    }
-                }
-            }
+            cat_bit = 1u << category;
         }
     }
 
@@ -110,22 +78,23 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupI
     }
     GroupMemoryBarrierWithGroupSync();
 
-    if (group_index == 0u && gs_category_mask != 0u)
+    if (group_index == 0u)
     {
         uint tile_stride = pass_uint(pass_visibility::tile_stride);
         uint packed_tile = (group_id.x & 0xFFFFu) | (group_id.y << 16u);
 
-        [unroll]
-        for (uint cat = 0u; cat < VIS_CATEGORY_COUNT; cat++)
+        // Most tiles contain one material class. Visit only its set bits, reading LDS once.
+        uint mask = gs_category_mask;
+        [loop]
+        while (mask != 0u)
         {
-            if ((gs_category_mask & (1u << cat)) != 0u)
+            uint cat = firstbitlow(mask);
+            mask &= mask - 1u;
+            uint slot;
+            InterlockedAdd(visibility_tile_args[cat].group_count_x, 1u, slot);
+            if (slot < tile_stride)
             {
-                uint slot;
-                InterlockedAdd(visibility_tile_args[cat].group_count_x, 1u, slot);
-                if (slot < tile_stride)
-                {
-                    visibility_tiles[cat * tile_stride + slot] = packed_tile;
-                }
+                visibility_tiles[cat * tile_stride + slot] = packed_tile;
             }
         }
     }

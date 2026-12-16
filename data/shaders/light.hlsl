@@ -72,7 +72,7 @@ float particle_shadow_transmittance(float3 world_pos, float3 light_dir, float ma
     float k           = 64.0f / 0.5f;
     float inv_log_k   = 1.0f / log(k);
 
-    [unroll]
+    [loop]
     for (uint i = 0u; i < 4u; i++)
     {
         float  d = ((float)i + 0.25f + jitter * 0.75f) * step_len;
@@ -859,53 +859,6 @@ void light_pixel(uint2 pixel)
     float3 specular_precomputed = is_transparent ? float3(1.0f, 1.0f, 1.0f) : float3(surface.alpha, surface.alpha, surface.alpha);
     float3 diffuse_precomputed  = is_transparent ? float3(0.0f, 0.0f, 0.0f) : float3(surface.alpha, surface.alpha, surface.alpha);
 
-    uint total_lights = buffer_frame.cluster_light_count;
-
-    // slot 0 is always the directional sun, evaluated unconditionally because it has no spatial bound
-    if (total_lights > 0u)
-    {
-        evaluate_light(
-            0u,
-            pixel,
-            surface,
-            base.rgb,
-            is_transparent,
-            diffuse_precomputed,
-            specular_precomputed,
-            out_diffuse,
-            out_specular
-        );
-    }
-
-    // clustered point, spot and area lights
-    if (!surface.is_sky() && total_lights > 1u)
-    {
-        // the cluster grid lives in the left eye view projection space, shared by both vr eyes
-        float4 hp_left   = mul(float4(surface.position, 1.0f), buffer_frame.view_projection);
-        float3 ndc_left  = hp_left.xyz / hp_left.w;
-        float2 uv_lookup = float2(ndc_left.x * 0.5f + 0.5f, 0.5f - ndc_left.y * 0.5f);
-        float  view_z    = mul(float4(surface.position, 1.0f), buffer_frame.view).z;
-        uint3  cid       = cluster_id_from_screen(uv_lookup, view_z);
-        uint   flat_id   = cluster_flat(cid);
-        uint2  range     = cluster_light_grid[flat_id];
-
-        for (uint k = 0u; k < range.y; k++)
-        {
-            uint light_idx = cluster_light_indices[range.x + k];
-            evaluate_light(
-                light_idx,
-                pixel,
-                surface,
-                base.rgb,
-                is_transparent,
-                diffuse_precomputed,
-                specular_precomputed,
-                out_diffuse,
-                out_specular
-            );
-        }
-    }
-
     // Keep thin sheets and solids in separate diffusion groups. Most vegetation is
     // subpixel at driving distances, skip its material and depth reads in the gather.
     float diffuses = 0.0f;
@@ -924,6 +877,44 @@ void light_pixel(uint2 pixel)
             float limit = 2.5f * radius * abs(get_projection()[1][1]) * get_render_resolution_active().y;
             diffuses = linearize_depth(surface.depth) <= limit ? 2.0f : 0.0f;
         }
+    }
+
+    uint total_lights = buffer_frame.cluster_light_count;
+
+    uint2 range = 0u;
+
+    // clustered point, spot and area lights
+    if (!surface.is_sky() && total_lights > 1u)
+    {
+        // the cluster grid lives in the left eye view projection space, shared by both vr eyes
+        float4 hp_left   = mul(float4(surface.position, 1.0f), buffer_frame.view_projection);
+        float3 ndc_left  = hp_left.xyz / hp_left.w;
+        float2 uv_lookup = float2(ndc_left.x * 0.5f + 0.5f, 0.5f - ndc_left.y * 0.5f);
+        float  view_z    = mul(float4(surface.position, 1.0f), buffer_frame.view).z;
+        uint3  cid       = cluster_id_from_screen(uv_lookup, view_z);
+        uint   flat_id   = cluster_flat(cid);
+        range = cluster_light_grid[flat_id];
+    }
+
+    // Slot zero is the sun. Keep one copy of the entire shadow and BRDF path
+    // in the loop, including when only the sun contributes to this pixel.
+    uint light_count = total_lights > 0u ? range.y + 1u : 0u;
+    [loop] for (uint k = 0u; k < light_count; k++)
+    {
+        uint light_idx = 0u;
+        if (k != 0u)
+            light_idx = cluster_light_indices[range.x + k - 1u];
+        evaluate_light(
+            light_idx,
+            pixel,
+            surface,
+            base.rgb,
+            is_transparent,
+            diffuse_precomputed,
+            specular_precomputed,
+            out_diffuse,
+            out_specular
+        );
     }
 
     tex_uav[pixel]  = validate_output(float4(out_diffuse,  diffuses));

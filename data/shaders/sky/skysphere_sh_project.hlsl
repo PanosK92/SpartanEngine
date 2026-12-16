@@ -11,12 +11,14 @@ Commercial use requires written permission and negotiated payment terms.
 //===================================
 
 // project skysphere radiance into l2 sh, writes 9 float4 coeffs to a 9x1 uav
-// runs rarely (warmup or every 4th frame) so a single thread over a 64x32 grid is enough
+// One group covers the panorama, one lane per longitude.
 static const uint sh_samples_x = 64;
 static const uint sh_samples_y = 32;
 
-[numthreads(1, 1, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+groupshared float3 sh_columns[sh_samples_x * 9];
+
+[numthreads(sh_samples_x, 1, 1)]
+void main_cs(uint lane : SV_GroupIndex)
 {
     float2 resolution;
     float mip_count_f;
@@ -31,40 +33,37 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         sh[i] = 0.0f.xxx;
     }
 
-    for (uint y = 0; y < sh_samples_y; y++)
+    [loop] for (uint y = 0; y < sh_samples_y; y++)
     {
-        for (uint x = 0; x < sh_samples_x; x++)
-        {
-            float2 uv  = (float2(x, y) + 0.5f) / float2(sh_samples_x, sh_samples_y);
-            float3 dir = direction_from_sphere_uv(uv);
-            float sin_theta = max(sqrt(max(1.0f - dir.y * dir.y, 0.0f)), 1e-4f);
-            float d_omega   = (PI2 / float(sh_samples_x)) * (PI / float(sh_samples_y)) * sin_theta;
+        float2 uv  = (float2(lane, y) + 0.5f) / float2(sh_samples_x, sh_samples_y);
+        float3 dir = direction_from_sphere_uv(uv);
+        float sin_theta = max(sqrt(max(1.0f - dir.y * dir.y, 0.0f)), 1e-4f);
+        float d_omega   = (PI2 / float(sh_samples_x)) * (PI / float(sh_samples_y)) * sin_theta;
 
-            float3 radiance = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, mip).rgb;
-            if (any(isnan(radiance)) || any(isinf(radiance)))
-            {
-                continue;
-            }
+        float3 radiance = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, mip).rgb;
+        if (any(isnan(radiance)) || any(isinf(radiance)))
+            continue;
 
-            float b[9];
-            sh_eval_basis_l2(dir, b);
-
-            [unroll]
-            for (uint c = 0; c < 9; c++)
-            {
-                sh[c] += radiance * b[c] * d_omega;
-            }
-        }
+        float b[9];
+        sh_eval_basis_l2(dir, b);
+        [unroll] for (uint c = 0; c < 9; c++)
+            sh[c] += radiance * b[c] * d_omega;
     }
 
-    [unroll]
-    for (uint c = 0; c < 9; c++)
+    [unroll] for (uint c = 0; c < 9; c++)
+        sh_columns[lane * 9u + c] = sh[c];
+    GroupMemoryBarrierWithGroupSync();
+
+    // Fixed summation order, independent of the hardware wave size.
+    if (lane < 9u)
     {
-        float3 coeff = sh[c];
+        float3 coeff = 0.0f;
+        [loop] for (uint x = 0; x < sh_samples_x; x++)
+            coeff += sh_columns[x * 9u + lane];
         if (any(isnan(coeff)) || any(isinf(coeff)))
         {
             coeff = 0.0f.xxx;
         }
-        tex_uav[uint2(c, 0)] = float4(coeff, 1.0f);
+        tex_uav[uint2(lane, 0)] = float4(coeff, 1.0f);
     }
 }

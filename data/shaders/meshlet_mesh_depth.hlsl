@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES =========
 #define CACHE_MESH_TREE_WIND_CURRENT_ONLY
-#define CACHE_MESH_TREE_WIND_PER_THREAD
 #define CACHE_MESH_TREE_WIND
 #include "common_meshlet.hlsl"
 //====================
@@ -53,7 +52,8 @@ void main_ms(
     const uint category   = want_alpha ? 1u : 0u;
     const uint mesh_group = group_id.x + group_id.y * MESH_GRID_WIDTH;
     const uint mesh_count = cull_phase[CULL_PHASE_MESHLET_DRAW_COUNT + category];
-    const uint list_base  = meshlet_list_base(want_alpha) + cull_phase[CULL_PHASE_MESHLET_BASE_OPAQUE + category];
+    const uint phase_base = cull_phase[CULL_PHASE_MESHLET_BASE_OPAQUE + category];
+    const uint list_base  = meshlet_list_base(want_alpha) + phase_base;
     const uint mi_idx     = list_base + mesh_group;
 
     // Keep the draw and wind state local to avoid a lane-zero staging barrier.
@@ -81,16 +81,10 @@ void main_ms(
     }
 #endif
 
-    const uint vertex_loops = (MESHLET_MAX_VERTICES + MESH_SHADER_NUMTHREADS - 1) / MESH_SHADER_NUMTHREADS;
-    [unroll]
-    for (uint v_loop = 0; v_loop < vertex_loops; v_loop++)
+    // Loop over live vertices. Unrolling duplicates the entire displacement and wind path.
+    [loop]
+    for (uint v_index = tid; v_index < vertex_count; v_index += MESH_SHADER_NUMTHREADS)
     {
-        uint v_index = tid + v_loop * MESH_SHADER_NUMTHREADS;
-        if (v_index >= vertex_count)
-        {
-            continue;
-        }
-
         float3 position_world;
         gbuffer_vertex clipped = meshlet_vertex(mi.instance_index, first_vertex, v_index, position_world);
 #ifdef DEPTH_ALPHA
@@ -119,21 +113,21 @@ void main_ms(
     if (!skip_backface)
         GroupMemoryBarrierWithGroupSync();
 
-    const uint triangle_loops = (MESHLET_MAX_TRIANGLES + MESH_SHADER_NUMTHREADS - 1) / MESH_SHADER_NUMTHREADS;
-    [unroll]
-    for (uint t_loop = 0; t_loop < triangle_loops; t_loop++)
-    {
-        uint t_index = tid + t_loop * MESH_SHADER_NUMTHREADS;
-        if (t_index >= triangle_count)
-        {
-            continue;
-        }
+#ifdef VISIBILITY_PASS
+    // The material is uniform across the meshlet. Resolve its bin here to avoid chasing draw
+    // and material pointers in both the full-screen classifier and every mixed-tile dispatch.
+    const uint bin = want_alpha ? VIS_CATEGORY_ALPHA : material_resolve_bin(material_parameters[draw.material_index]);
+    const uint vis_base = VIS_CATEGORY_TAG(bin) | ((phase_base + mesh_group) << VIS_TRI_BITS);
+#endif
 
+    [loop]
+    for (uint t_index = tid; t_index < triangle_count; t_index += MESH_SHADER_NUMTHREADS)
+    {
         uint3 indices = meshlet_triangle(first_micro, t_index);
         MeshPrimitive prim;
         prim.cull_primitive = meshlet_cull_triangle(indices, skip_backface);
 #ifdef VISIBILITY_PASS
-        prim.vis_id = VIS_FLAG_MESHLET | ((mi_idx & VIS_MESHLET_MASK) << VIS_TRI_BITS) | (t_index & VIS_TRI_MASK);
+        prim.vis_id = vis_base | t_index;
 #endif
         out_primitives[t_index] = prim;
         out_indices[t_index]    = indices;

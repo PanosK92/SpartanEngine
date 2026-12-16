@@ -1445,6 +1445,7 @@ namespace spartan
         m_buffer_id_index    = 0;
         m_render_pass_active = false;
         m_pso                = RHI_PipelineState();
+        m_pipeline           = nullptr;
         m_pipeline_state_dirty = false;
         m_scissor_valid      = false;
         m_viewport_valid     = false;
@@ -1536,36 +1537,14 @@ namespace spartan
 
     void RHI_CommandList::set_pipeline_state(RHI_PipelineState& pso)
     {
-        pso.Prepare();
-        SP_ASSERT(m_state == RHI_CommandListState::Recording);
+        PreparePipelineState(pso);
 
-        // early exit if the pipeline state hasn't changed
-        if (!m_pipeline_state_dirty && m_pso.GetHash() == pso.GetHash() && m_pso.use_standard_resources == pso.use_standard_resources)
-        {
-            return;
-        }
-        ResetTrackedBindings();
-
-        // a matching vertex shader and array index means the same attachments continue, so load instead of clear
-        if ((m_pso.shaders[RHI_Shader_Type::Vertex] != nullptr && m_pso.shaders[RHI_Shader_Type::Vertex] == pso.shaders[RHI_Shader_Type::Vertex]) && m_pso.render_target_array_index == pso.render_target_array_index)
-        {
-            m_load_depth_render_target = (pso.render_target_depth_texture == m_pso.render_target_depth_texture);
-            for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
-            {
-                m_load_color_render_targets[i] = (pso.render_target_color_textures[i] == m_pso.render_target_color_textures[i]);
-            }
-        }
-        else
-        {
-            m_load_depth_render_target = false;
-            for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
-            {
-                m_load_color_render_targets[i] = false;
-            }
-        }
-
-        RHI_Pipeline* pipeline = nullptr;
-        RHI_Device::GetOrCreatePipeline(pso, pipeline);
+        // Reuse the live PSO across dispatches or array layers. Render targets,
+        // standard resources and pass bindings still need to be applied.
+        const bool same_pipeline = m_pipeline && m_pso.GetHash() == pso.GetHash();
+        RHI_Pipeline* pipeline   = m_pipeline;
+        if (!same_pipeline)
+            RHI_Device::GetOrCreatePipeline(pso, pipeline);
 
         const bool is_compute    = pso.IsCompute();
         const bool is_raytracing = pso.IsRayTracing();
@@ -1586,13 +1565,13 @@ namespace spartan
             }
         }
 
-        if (pipeline && pipeline->GetRhiResource())
+        if (!same_pipeline && pipeline && pipeline->GetRhiResource())
         {
             ID3D12GraphicsCommandList* cmd_list = static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource);
 
             // ray tracing pipelines are state objects and need SetPipelineState1 via ID3D12GraphicsCommandList4
             // graphics and compute pipelines use the regular SetPipelineState path
-            if (pso.IsRayTracing())
+            if (is_raytracing)
             {
                 static_cast<ID3D12GraphicsCommandList7*>(cmd_list)->SetPipelineState1(static_cast<ID3D12StateObject*>(pipeline->GetRhiResource()));
             }
@@ -1608,7 +1587,7 @@ namespace spartan
             {
                 ID3D12RootSignature* rs = static_cast<ID3D12RootSignature*>(pipeline->GetRhiResourceLayout());
                 // ray tracing uses the compute root signature binding cycle on dxr
-                if (is_compute || pso.IsRayTracing())
+                if (is_compute || is_raytracing)
                 {
                     root_signature_changed = !b.has_root_signature_compute || b.root_signature_compute != rs;
                     if (root_signature_changed)
@@ -1668,7 +1647,6 @@ namespace spartan
         }
 
         m_pso         = pso;
-        m_pso_pending = pso;
         m_pipeline    = pipeline;
         m_cull_mode = pso.cull_mode;
 
@@ -3890,6 +3868,7 @@ namespace spartan
         b.has_root_signature_compute  = false;
         b.srv_dirty = true;
         b.uav_dirty = true;
+        m_pipeline             = nullptr;
         m_pipeline_state_dirty = true;
         m_buffer_id_vertex     = 0;
         m_buffer_id_index      = 0;

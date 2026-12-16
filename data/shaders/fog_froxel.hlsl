@@ -263,7 +263,7 @@ float3 fog_evaluate_light(
         // the atlas is not rendered with ray traced shadows, the tlas holds every caster
         if (is_ray_traced_shadows_enabled() || is_restir_pt_enabled())
         {
-            visibility = fog_trace_shadow(light, sample_pos);
+            visibility = fog_trace_shadow(light, sample_pos, light_dir);
         }
         else
     #endif
@@ -341,7 +341,7 @@ float3 fog_light_samples(
         if ((parameters.flags & (1u << 6)) != 0u)
             radius += 0.5f * length(float2(parameters.area_width, parameters.area_height));
         float3 delta0 = positions[0] - parameters.position;
-        float3 delta1 = positions[count - 1u] - parameters.position;
+        float3 delta1 = (count == 1u ? positions[0] : positions[1]) - parameters.position;
         // Every light sample is outside the finite attenuation support. Include
         // the area's full diagonal and roundoff slack to retain boundary samples.
         radius += 0.001f;
@@ -402,8 +402,7 @@ float3 fog_light_medium(
     if (in_water && !any(sigma_s > 0.0f)) return 0.0f;
     Surface surface = fog_build_surface(positions[0], ray_direction, thread_id.xy, uv);
     float3 rate = 0.0f;
-    if (buffer_frame.cluster_light_count > 0u)
-        rate += fog_light_samples(0u, surface, positions, count, ray_direction, in_water, sigma_s, angular_footprint);
+    uint sun_count = count;
 
     // A beam can fit entirely between the sun's alternating sample positions.
     // Always integrate the same two strata for local emitters in the fine grid.
@@ -419,24 +418,37 @@ float3 fog_light_medium(
         local_positions[1] = get_camera_position() + ray_direction * (centre + offset);
         sample_radius = max(0.5f * centre / float(fog_height), 0.25f * width);
     }
-    if (!in_water && buffer_frame.volumetric_light_count <= fog_light_mask_words * 32u)
+    // The first mask holds just the sun. The remaining masks cover local
+    // lights in ascending order. Sharing the inner loop keeps a single copy
+    // of the shadow, scattering and underwater caustic code per medium.
+    uint light_count = buffer_frame.volumetric_light_count;
+    bool masked = !in_water && light_count <= fog_light_mask_words * 32u;
+    uint words = (light_count + 31u) >> 5u;
+    [loop] for (uint batch = 0u; batch <= words; ++batch)
     {
-        uint words = (buffer_frame.volumetric_light_count + 31u) / 32u;
-        [loop] for (uint word = 0u; word < words; ++word)
+        bool sun = batch == 0u;
+        uint lights = buffer_frame.cluster_light_count > 0u ? 1u : 0u;
+        uint base = 0u;
+        if (!sun)
         {
-            uint lights = fog_group_air_lights[word];
-            [loop] while (lights != 0u)
-            {
-                uint k = word * 32u + firstbitlow(lights);
-                lights &= lights - 1u;
-                rate += fog_light_samples(volumetric_light_indices[k], surface, local_positions, count, ray_direction, in_water, sigma_s, angular_footprint, sample_radius);
-            }
+            base = (batch - 1u) * 32u;
+            lights = 0xffffffffu >> (32u - min(32u, light_count - base));
+            if (masked)
+                lights = fog_group_air_lights[batch - 1u];
         }
-    }
-    else
-    {
-        [loop] for (uint k = 0u; k < buffer_frame.volumetric_light_count; k++)
-            rate += fog_light_samples(volumetric_light_indices[k], surface, local_positions, count, ray_direction, in_water, sigma_s, angular_footprint, sample_radius);
+        [loop] while (lights != 0u)
+        {
+            uint index = 0u;
+            if (!sun)
+                index = volumetric_light_indices[base + firstbitlow(lights)];
+            lights &= lights - 1u;
+            float3 samples[2] = {
+                sun ? positions[0] : local_positions[0],
+                sun ? positions[1] : local_positions[1]
+            };
+            rate += fog_light_samples(index, surface, samples, sun ? sun_count : count, ray_direction,
+                in_water, sigma_s, angular_footprint, sun ? 0.0f : sample_radius);
+        }
     }
     return rate;
 }
@@ -484,37 +496,8 @@ void fog_inject_cell(uint3 thread_id, inout bool water_cache_valid, inout float3
     // screen depth. Clamping a column to its centre pixel imprints silhouettes
     // into neighbouring rays and changes entire cells while approaching terrain.
     float air_distance = air_start + air_length * 0.5f;
-    float water_distance = water_start + fog_segment_centroid(get_ocean_extinction().g, water_length);
-    float water_sample_start = water_start;
-    float water_sample_length = water_length;
-    bool stable_water_sample = false;
-    // Limit the source sample to the physical water column, not the screen's
-    // opaque depth. A far cell can extend beneath the seabed by hundreds of
-    // metres; lighting it there makes alternating black coastal rings.
-    if (water_length > 0.0f && ray_direction.y < -0.001f)
-    {
-        float sea_entry = (buffer_frame.ocean_sea_level - get_camera_position().y) / ray_direction.y;
-        // Far cells can be wider than the entire optically visible water
-        // column. Anchor their representative lighting to the ocean entry,
-        // rather than letting the sample jump with the frustum's slice phase.
-        // Dense near-camera / underwater cells retain their local sampling.
-        bool distant_entry = get_camera_position().y > buffer_frame.ocean_sea_level && sea_entry > fog_detail_far;
-        stable_water_sample = distant_entry && d1 > fog_detail_far;
-        float entry_distance = distant_entry ? sea_entry : water_start;
-        float3 extinction = get_ocean_extinction();
-        float column = distant_entry ? 8.0f / min(extinction.r, min(extinction.g, extinction.b)) : water_length;
-        float3 entry = get_camera_position() + ray_direction * entry_distance;
-        float valid;
-        float bed = sample_ocean_terrain_height(entry.xz, valid);
-        if (valid > 0.5f)
-            column = min(column, max(entry.y - bed, 0.0f) / -ray_direction.y);
-        water_distance = entry_distance + fog_segment_centroid(get_ocean_extinction().g, column);
-        water_sample_start = entry_distance;
-        water_sample_length = column;
-    }
     float3 air_position = get_camera_position() + ray_direction * air_distance;
     float3 scatter_rate = 0.0f;
-    FogSkyProbe sky = fog_group_sky;
     float air_extinction = 0.0f;
     if (air_length > 0.0f)
     {
@@ -549,10 +532,37 @@ void fog_inject_cell(uint3 thread_id, inout bool water_cache_valid, inout float3
         }
         scatter_rate = fog_light_medium(positions, air_samples, ray_direction, thread_id, uv, false, sigma_s, 0.0f, float2(air_distance, air_length));
         if (air_extinction > 0.0f)
-            scatter_rate += fog_ambient_medium(sky, uv, air_distance, air_position, ray_direction, false) * sigma_s;
+            scatter_rate += fog_ambient_medium(fog_group_sky, uv, air_distance, air_position, ray_direction, false) * sigma_s;
     }
     medium.air_extinction = air_extinction;
-    float3 water_position = get_camera_position() + ray_direction * water_distance;
+    float water_distance = water_start + fog_segment_centroid(get_ocean_extinction().g, water_length);
+    float water_sample_start = water_start;
+    float water_sample_length = water_length;
+    bool stable_water_sample = false;
+    // Limit the source sample to the physical water column, not the screen's
+    // opaque depth. A far cell can extend beneath the seabed by hundreds of
+    // metres; lighting it there makes alternating black coastal rings.
+    if (water_length > 0.0f && ray_direction.y < -0.001f)
+    {
+        float sea_entry = (buffer_frame.ocean_sea_level - get_camera_position().y) / ray_direction.y;
+        // Far cells can be wider than the entire optically visible water
+        // column. Anchor their representative lighting to the ocean entry,
+        // rather than letting the sample jump with the frustum's slice phase.
+        // Dense near-camera / underwater cells retain their local sampling.
+        bool distant_entry = get_camera_position().y > buffer_frame.ocean_sea_level && sea_entry > fog_detail_far;
+        stable_water_sample = distant_entry && d1 > fog_detail_far;
+        float entry_distance = distant_entry ? sea_entry : water_start;
+        float3 extinction = get_ocean_extinction();
+        float column = distant_entry ? 8.0f / min(extinction.r, min(extinction.g, extinction.b)) : water_length;
+        float3 entry = get_camera_position() + ray_direction * entry_distance;
+        float valid;
+        float bed = sample_ocean_terrain_height(entry.xz, valid);
+        if (valid > 0.5f)
+            column = min(column, max(entry.y - bed, 0.0f) / -ray_direction.y);
+        water_distance = entry_distance + fog_segment_centroid(get_ocean_extinction().g, column);
+        water_sample_start = entry_distance;
+        water_sample_length = column;
+    }
     float3 water_rate = 0.0f;
     // A seabed above the entry leaves no physical water column to illuminate.
     // Keep the medium/extinction data, but skip rays and caustics inside land.
@@ -579,7 +589,7 @@ void fog_inject_cell(uint3 thread_id, inout bool water_cache_valid, inout float3
         else
         {
             water_rate = fog_light_medium(positions, water_samples, ray_direction, thread_id, uv, true, get_ocean_scattering(), angular_footprint);
-            water_rate += fog_ambient_medium(sky, uv, water_distance, water_position, ray_direction, true) * get_ocean_scattering();
+            water_rate += fog_ambient_medium(fog_group_sky, uv, water_distance, get_camera_position() + ray_direction * water_distance, ray_direction, true) * get_ocean_scattering();
             // Far cells in this column use the same ocean-entry anchor, seabed
             // limit, footprint and single lighting sample. Reuse that exact
             // result for the next depth slice handled by this thread.
@@ -710,17 +720,26 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float2 material = max(tex_fog_extinction[uint3(thread_id.xy, z)].rg, 0.0f);
         float air = material.r;
         float water_fraction = saturate(material.g);
-        float3 water_scatter = tex_fog_water_source[uint3(thread_id.xy, z)].rgb;
         float d_end = fog_slice_to_distance(float(z + 1u) / float(fog_depth));
         float dt = d_end - d_start;
         d_start = d_end;
         float3 weight, step_t;
-        [unroll] for (uint channel = 0u; channel < 3u; channel++)
+        // Most columns stay dry. Skip the water load and integrate grey air once.
+        [branch] if (water_fraction == 0.0f)
         {
-            weight[channel] = fog_layered_weight(air, water_extinction[channel], scatter[channel],
-                water_scatter[channel], dt, water_fraction, water_first, dt);
-            step_t[channel] = fog_layered_transmittance(air, water_extinction[channel], dt,
-                water_fraction, water_first, dt);
+            weight = scatter * fog_segment_weight(air, dt);
+            step_t = exp(-air * dt);
+        }
+        else
+        {
+            float3 water_scatter = tex_fog_water_source[uint3(thread_id.xy, z)].rgb;
+            [unroll] for (uint channel = 0u; channel < 3u; channel++)
+            {
+                weight[channel] = fog_layered_weight(air, water_extinction[channel], scatter[channel],
+                    water_scatter[channel], dt, water_fraction, water_first, dt);
+                step_t[channel] = fog_layered_transmittance(air, water_extinction[channel], dt,
+                    water_fraction, water_first, dt);
+            }
         }
         inscatter += transmittance * weight;
         transmittance *= step_t;
@@ -745,7 +764,7 @@ FogTransport fog_above_ocean(float2 uv, float distance)
     const uint samples = 6u;
     float step_length = distance / float(samples);
     float2 volume_uv = clamp(uv, 0.0f, 1.0f);
-    [unroll] for (uint i = 0u; i < samples; ++i)
+    [loop] for (uint i = 0u; i < samples; ++i)
     {
         float3 coord = float3(volume_uv, fog_distance_to_slice((float(i) + 0.5f) * step_length));
         float air = max(tex_fog_extinction.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), coord, 0).r, 0.0f);
@@ -829,52 +848,14 @@ FogTransport integrate_camera_atmosphere(float2 screen_uv, float3 surface_pos, f
     result.transmittance = 1.0f;
     float3 atmosphere_transmittance = 1.0f;
 
-    // Clear-air fast path: no local fog/water volume along the ray, skip froxel resamples and log/ratio math.
-    if (!has_local_transport)
-    {
-        uint steps = clamp(uint(ceil(ray_length / mie_height)), 1u, 6u);
-        float previous_distance = 0.0f;
-        for (uint i = 0u; i < steps; ++i)
-        {
-            float fraction = float(i + 1u) / float(steps);
-            float distance = ray_length * fraction * fraction;
-            float dt = max(distance - previous_distance, 1e-6f);
-            float3 position = origin + direction * ((distance + previous_distance) * 0.5f);
-            float height = get_height(position);
-            bool submerged = buffer_frame.ocean_enabled > 0.5f && position.y < buffer_frame.ocean_sea_level;
-            if (!submerged && height >= 0.0f && height < atmosphere_radius - earth_radius)
-            {
-                float3 extinction = get_extinction(height);
-                float3 source = 0.0f;
-                if (use_sun)
-                {
-                    source = atmosphere_source_precomputed(position, height, sun_direction, phase_r_sun, phase_m_sun,
-                        ms_size, tex, tex2, GET_SAMPLER(sampler_bilinear_clamp)) * sun_radiance_toa;
-                }
-                if (use_moon)
-                {
-                    source += atmosphere_source_precomputed(position, height, moon_dir, phase_r_moon, phase_m_moon,
-                        ms_size, tex, tex2, GET_SAMPLER(sampler_bilinear_clamp)) * (sun_radiance_toa * moon_scale);
-                }
-                float3 weight;
-                [unroll] for (uint channel = 0u; channel < 3u; ++channel)
-                {
-                    weight[channel] = fog_segment_weight(extinction[channel], dt);
-                }
-                result.scattering += atmosphere_transmittance * source * weight;
-                atmosphere_transmittance *= exp(-extinction * dt);
-            }
-            previous_distance = distance;
-        }
-        result.transmittance = atmosphere_transmittance;
-        return result;
-    }
-
     FogTransport local_start;
     local_start.scattering = 0.0f;
     local_start.transmittance = 1.0f;
     float previous_distance = 0.0f;
-    uint steps = clamp(uint(ceil(ray_length / (mie_height * 1.5f))), 1u, 4u);
+    uint steps = has_local_transport
+        ? clamp(uint(ceil(ray_length / (mie_height * 1.5f))), 1u, 4u)
+        : clamp(uint(ceil(ray_length / mie_height)), 1u, 6u);
+    [loop]
     for (uint i = 0u; i < steps; ++i)
     {
         float fraction = float(i + 1u) / float(steps);
@@ -899,6 +880,18 @@ FogTransport integrate_camera_atmosphere(float2 screen_uv, float3 surface_pos, f
                     ms_size, tex, tex2, GET_SAMPLER(sampler_bilinear_clamp)) * (sun_radiance_toa * moon_scale);
             }
         }
+        // Clear rays use the same atmosphere samples without a second copy of
+        // the LUT and phase code. They need no froxel reads or local ratios.
+        if (!has_local_transport)
+        {
+            float3 weight;
+            [unroll] for (uint channel = 0u; channel < 3u; ++channel)
+                weight[channel] = fog_segment_weight(extinction[channel], dt);
+            result.scattering += atmosphere_transmittance * source * weight;
+            atmosphere_transmittance *= exp(-extinction * dt);
+            previous_distance = distance;
+            continue;
+        }
         FogTransport local_next = local_end;
         if (i + 1u != steps)
             local_next = sample_fog_volume(screen_uv, distance);
@@ -920,7 +913,7 @@ FogTransport integrate_camera_atmosphere(float2 screen_uv, float3 surface_pos, f
         local_start = local_next;
         previous_distance = distance;
     }
-    result.transmittance = atmosphere_transmittance * local_end.transmittance;
+    result.transmittance = has_local_transport ? atmosphere_transmittance * local_end.transmittance : atmosphere_transmittance;
     return result;
 }
 

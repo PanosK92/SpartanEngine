@@ -609,12 +609,12 @@ float3 sweep_point(sweep w, float t)
 float sweep_length_px(sweep w, float2 uv, float2 resolution)
 {
     float longest = 0.0f;
-    [unroll]
+    [loop]
     for (int side = -1; side <= 1; side += 2)
     {
         float length_px = 0.0f;
         float2 previous = uv;
-        [unroll]
+        [loop]
         for (int k = 1; k <= 4; ++k)
         {
             float view_depth;
@@ -875,7 +875,7 @@ float4 motion_blur_linear(
     float2 blur_dir = velocity_pixels / (blur_length_raw + FLT_MIN);
 
     // accumulation with center sample
-    float4 color_sum = center_color * CENTER_WEIGHT;
+    float3 color_sum = center_color.rgb * CENTER_WEIGHT;
     float  weight_sum = CENTER_WEIGHT;
 
     // Keep subpixel camera movement steady as it crosses the blur threshold.
@@ -883,7 +883,7 @@ float4 motion_blur_linear(
     float jitter = (noise - 0.5f) * 0.4f;
 
     // sample in both directions along velocity
-    [unroll]
+    [loop]
     for (int i = 1; i <= SAMPLE_COUNT; ++i)
     {
         // Sample interval centres, never the shutter endpoints where
@@ -897,89 +897,32 @@ float4 motion_blur_linear(
         // uv offset
         float2 offset = blur_dir * sample_dist * texel_size;
 
-        // forward and backward sample positions
-        float2 uv_fwd = uv + offset;
-        float2 uv_bwd = uv - offset;
-
-        // base falloff weight
         float falloff = strength * sample_falloff(t);
 
-        // forward sample
-        if (is_valid_uv(uv_fwd))
+        // Keep the two independent gathers in flight together.
+        [unroll]
+        for (int side = 0; side < 2; ++side)
         {
+            float2 tap = side == 0 ? uv + offset : uv - offset;
+            if (!is_valid_uv(tap))
+                continue;
+
             float4 sample_color;
-            float mask_coverage = masked_color(uv_fwd, resolution, velocity_sample.z, sample_color);
-            float2 sample_render_uv =
-                uv_fwd *
-                get_render_uv_scale();
-            float sample_depth =
-                get_linear_depth_point(sample_render_uv);
-            float2 sample_velocity =
-                velocity_ndc_to_uv(
-                    tex_velocity.SampleLevel(
-                        samplers[sampler_point_clamp],
-                        sample_render_uv,
-                        0
-                    ).xy
-                ) *
-                resolution;
-            float weight =
-                falloff * mask_coverage *
-                reconstruction_weight(
-                    center_depth,
-                    sample_depth,
-                    velocity_pixels,
-                    sample_velocity,
-                    sample_dist,
-                    clamped_blur,
-                    shutter_ratio
-                );
-
-            color_sum  += sample_color * weight;
-            weight_sum += weight;
-        }
-
-        // backward sample
-        if (is_valid_uv(uv_bwd))
-        {
-            float4 sample_color;
-            float mask_coverage = masked_color(uv_bwd, resolution, velocity_sample.z, sample_color);
-            float2 sample_render_uv =
-                uv_bwd *
-                get_render_uv_scale();
-            float sample_depth =
-                get_linear_depth_point(sample_render_uv);
-            float2 sample_velocity =
-                velocity_ndc_to_uv(
-                    tex_velocity.SampleLevel(
-                        samplers[sampler_point_clamp],
-                        sample_render_uv,
-                        0
-                    ).xy
-                ) *
-                resolution;
-            float weight =
-                falloff * mask_coverage *
-                reconstruction_weight(
-                    center_depth,
-                    sample_depth,
-                    velocity_pixels,
-                    sample_velocity,
-                    sample_dist,
-                    clamped_blur,
-                    shutter_ratio
-                );
-
-            color_sum  += sample_color * weight;
+            float coverage = masked_color(tap, resolution, velocity_sample.z, sample_color);
+            float2 sample_uv = tap * get_render_uv_scale();
+            float sample_depth = get_linear_depth_point(sample_uv);
+            float2 sample_velocity = velocity_ndc_to_uv(tex_velocity.SampleLevel(samplers[sampler_point_clamp], sample_uv, 0).xy) * resolution;
+            float weight = falloff * coverage * reconstruction_weight(
+                center_depth, sample_depth, velocity_pixels, sample_velocity,
+                sample_dist, clamped_blur, shutter_ratio
+            );
+            color_sum  += sample_color.rgb * weight;
             weight_sum += weight;
         }
     }
 
     // final result
-    float4 result = color_sum / max(weight_sum, FLT_MIN);
-    result.a = center_color.a;
-
-    return result;
+    return float4(color_sum / max(weight_sum, FLT_MIN), center_color.a);
 }
 
 // main reconstruction filter
@@ -1029,17 +972,13 @@ float4 motion_blur_reconstruction(
         return debug_color;
     }
 
-    if (spinning)
-    {
-        return float4(spin_blur(uv, resolution, exposure, s, anchor, false, center_color.rgb), center_color.a);
-    }
-
-    // a swept pixel moves with the scene first, the spokes pass over that
-    float4 color = motion_blur_linear(uv, resolution, shutter_ratio, noise, center_color, velocity_sample);
-    if (swept)
-    {
-        color.rgb = spin_blur(uv, resolution, exposure, s, anchor, true, color.rgb);
-    }
+    // A swept pixel moves with the scene before the spokes pass over it.
+    // Both kinds of spinner use the same reconstruction and shutter samples.
+    float4 color = center_color;
+    if (!spinning)
+        color = motion_blur_linear(uv, resolution, shutter_ratio, noise, center_color, velocity_sample);
+    if (spinning || swept)
+        color.rgb = spin_blur(uv, resolution, exposure, s, anchor, swept, color.rgb);
     return color;
 }
 

@@ -77,7 +77,7 @@ float rain_mg(uint2 cell, float clock)
     return mg * saturate(1.0f - (clock - m.y) / buffer_frame.rain_car_micro.x);
 }
 
-#if defined(SIMULATE) || defined(MERGE)
+#if defined(SIMULATE) || defined(RAIN_SPATIAL)
 #include "car_rain_sediment.hlsl"
 #endif
 
@@ -324,11 +324,10 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     tex_car_rain_micro_uav[cell] = float2(mass * 1e6f, clock);
 }
 
-#elif defined(INSERT)
+#elif defined(RAIN_SPATIAL)
 // One link per live particle. Keep the grid separate from the visible splat
 // so a large cap cannot hide smaller neighbours from a physical merge.
-[numthreads(64, 1, 1)]
-void main_cs(uint3 tid : SV_DispatchThreadID)
+void rain_insert(uint3 tid)
 {
     uint i = tid.x;
     if (i >= CAR_RAIN_CAPACITY)
@@ -347,11 +346,9 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     rain_links[i] = uint4(next, d.mass > 0.0f ? i : rain_none, rain_none, hit);
 }
 
-#elif defined(TARGET)
 // Rank by mass then id so links can never form a cycle. Search in atlas
 // space but test contact on the curved body in metres.
-[numthreads(64, 1, 1)]
-void main_cs(uint3 tid : SV_DispatchThreadID)
+void rain_target(uint3 tid)
 {
     uint i = tid.x;
     if (i >= CAR_RAIN_CAPACITY || rain_particles[i].mass <= 0.0f)
@@ -410,7 +407,6 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     }
 }
 
-#elif defined(MERGE)
 void rain_splat(uint i, RainParticle d)
 {
     CarRainDropData g;
@@ -445,8 +441,7 @@ void rain_splat(uint i, RainParticle d)
     }
 }
 
-[numthreads(64, 1, 1)]
-void main_cs(uint3 tid : SV_DispatchThreadID)
+void rain_merge(uint3 tid)
 {
     uint i = tid.x;
     if (i >= CAR_RAIN_CAPACITY)
@@ -492,5 +487,16 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         rain_particles[i] = d;
     }
     rain_splat(i, d);
+}
+
+[numthreads(64, 1, 1)]
+void main_cs(uint3 tid : SV_DispatchThreadID)
+{
+    switch (pass_uint(pass_car_rain::phase))
+    {
+        case pass_car_rain::insert: rain_insert(tid); break;
+        case pass_car_rain::target: rain_target(tid); break;
+        case pass_car_rain::merge:  rain_merge(tid);  break;
+    }
 }
 #endif

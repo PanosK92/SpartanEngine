@@ -174,10 +174,10 @@ float3 night_compute_stars(float3 celestial_view, Texture2D stars_tex, Texture2D
     const float pixel_ang = PI2 / 4096.0;
 
     float3 result = float3(0, 0, 0);
-    [unroll]
+    [loop]
     for (int dy = -1; dy <= 1; dy++)
     {
-        [unroll]
+        [loop]
         for (int dx = -1; dx <= 1; dx++)
         {
             int2 c = cell + int2(dx, dy);
@@ -195,7 +195,6 @@ float3 night_compute_stars(float3 celestial_view, Texture2D stars_tex, Texture2D
             {
                 int idx = int(offset + i);
                 float4 star = stars_tex.Load(int3(idx, 0, 0));
-                float4 col  = stars_tex.Load(int3(idx, 1, 0));
 
                 float3 star_dir = star.xyz;
                 float ndot = dot(celestial_view, star_dir);
@@ -206,7 +205,6 @@ float3 night_compute_stars(float3 celestial_view, Texture2D stars_tex, Texture2D
                 }
 
                 float mag  = star.w;
-                float flux = pow(10.0, -0.4 * mag);
                 // relative brightness weight, mag -1.5 -> ~1, mag 6.5 -> ~0
                 float bright = saturate((-mag + 6.5) / 8.0);
                 float ang2   = max(0.0, 1.0 - ndot) * 2.0;
@@ -220,7 +218,8 @@ float3 night_compute_stars(float3 celestial_view, Texture2D stars_tex, Texture2D
                 }
 
                 // energy near night_sky scale, strong magnitude contrast, no common floor
-                float energy = flux * 0.035;
+                float4 col = stars_tex.Load(int3(idx, 1, 0));
+                float energy = pow(10.0, -0.4 * mag) * 0.035;
                 float3 rgb   = col.rgb * energy;
 
                 float seed    = frac(dot(star_dir, float3(12.9898, 78.233, 37.719)) * 43758.5453);
@@ -507,6 +506,14 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     float theta = (0.5 - uv.y) * PI;
     float cos_t = cos(theta);
     float3 view_dir = normalize(float3(cos(phi) * cos_t, sin(theta), sin(phi) * cos_t));
+    // The mirrored sky fades to black below this latitude. Every warmup
+    // sample is also zero here, so no history read or atmosphere work is needed.
+    float ground_fade = saturate(1.0 + view_dir.y * 8.0);
+    if (ground_fade == 0.0)
+    {
+        tex_uav[pixel] = float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
     float3 orig_view = view_dir;
     
     // mirror below horizon for ibl
@@ -529,14 +536,20 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     // sky luminance, one fetch from the per frame sky view lut instead of a 32 step march
     float3 luminance = sample_sky_view_lut(tex3, GET_SAMPLER(sampler_bilinear_clamp), view_dir, sun_dir, 0.0);
     
-    // sun disc only, all night celestials are gathered below
-    float3 sun_col = float3(0, 0, 0);
-    
+    // The sun, stars and moon share the same camera-to-space transmission.
+    float3 sun_col = 0.0;
+    float3 view_trans = 0.0;
+    if (!below_horizon)
+    {
+        view_trans = planet_transmittance(tex, GET_SAMPLER(sampler_bilinear_clamp),
+            length(cam_pos - earth_center), dot(normalize(cam_pos - earth_center), orig_view));
+        if (sun_elev > -0.02)
+            sun_col = compute_sun_disc(orig_view, sun_dir, view_trans);
+    }
+
     // ground fade for the bottom hemisphere, fully gone within ~7 degrees below the horizon
     // hard cap on the luminance prevents the mie peak around the sun from producing a vertical
     // pillar straight down through the equirectangular bottom pole
-    float ground_fade = below_horizon ? saturate(1.0 + orig_view.y * 8.0) : 1.0;
-
     if (below_horizon)
     {
         // clamp the mirrored sky so an intense sun mie spike cannot punch through the fade
@@ -545,22 +558,12 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         float3 lum_capped = luminance * min(1.0, 1.0 / max(lum_avg, 1e-3));
         luminance = lum_capped * 0.15 * ground_fade;
     }
-    else if (sun_elev > -0.02)
-    {
-        float3 cam_up    = normalize(cam_pos - earth_center);
-        float3 sun_trans = planet_transmittance(tex, GET_SAMPLER(sampler_bilinear_clamp),
-            length(cam_pos - earth_center), dot(cam_up, orig_view));
-        sun_col          = compute_sun_disc(orig_view, sun_dir, sun_trans);
-    }
-    
+
     // night sky, atmosphere is sky-dome, celestials ride behind the atmosphere
     // the physical sky needs no day factor, the earth shadow in the transmittance lut fades it naturally
     float night_factor      = 1.0 - day_factor;
     // stars only after the sun is below the horizon, never on a blue daytime sky
     float star_visibility = smoothstep(0.02, -0.12, sun_elev);
-    // Celestial light traverses the same air as the Sun, including altitude and ozone.
-    float3 view_trans = planet_transmittance(tex, GET_SAMPLER(sampler_bilinear_clamp),
-        length(cam_pos - earth_center), dot(normalize(cam_pos - earth_center), orig_view));
     float3 night_ambient    = float3(0, 0, 0);
     float3 night_celestials = float3(0, 0, 0);
     if (night_factor > 0.001)

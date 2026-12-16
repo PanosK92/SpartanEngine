@@ -25,19 +25,44 @@ StructuredBuffer<float4> grass_lod_parameters : register(t62);
 
 // Exact projected road triangles, indexed by a world-space grid. The coarse
 // biome mask stays intact outside roads, even when a road is narrower than one texel.
-StructuredBuffer<float4> terrain_road_exclusions : register(t63);
+StructuredBuffer<uint2> terrain_road_exclusions : register(t63);
+
+// Match pack_road_exclusions. Each occupied cell has a two-pair header followed
+// by either raw triangles or a local table of exact float2 values and indices.
+void grass_road_triangle(uint header, uint4 range, uint i, out float4 ab, out float4 third)
+{
+    uint4 offsets;
+    if (range.w == 0u)
+    {
+        offsets = range.x + i * 4u + uint4(0, 1, 2, 3);
+    }
+    else
+    {
+        const uint2 packed = terrain_road_exclusions[range.x + i * range.w / 2u];
+        if (range.w == 1u)
+            offsets = (packed[i & 1u].xxxx >> uint4(0, 8, 16, 24)) & 255u;
+        else
+            offsets = (packed.xxyy >> uint4(0, 16, 0, 16)) & 65535u;
+        offsets += header + 2u;
+    }
+    ab = asfloat(uint4(terrain_road_exclusions[offsets.x], terrain_road_exclusions[offsets.y]));
+    third = asfloat(uint4(terrain_road_exclusions[offsets.z], terrain_road_exclusions[offsets.w]));
+}
+
 bool grass_excluded_by_road(float2 position, uint slot, uint seed, inout float world_y, out float road_cover)
 {
     road_cover = 1.0f;
-    const float4 mapping = terrain_road_exclusions[0];
-    const uint2 size = uint2(terrain_road_exclusions[1].xy);
+    const float4 mapping = asfloat(uint4(terrain_road_exclusions[0], terrain_road_exclusions[1]));
+    const uint2 size = terrain_road_exclusions[2];
     if (any(size == 0u)) return false;
     const float2 uv = (position - mapping.xy) * mapping.zw;
     if (any(uv < 0.0f) || any(uv > 1.0f)) return false;
     const float2 grid = uv * size;
     const uint2 cell = min(uint2(grid), size - 1u);
-    const uint4 range = uint4(terrain_road_exclusions[2u + cell.y * size.x + cell.x]);
-    if (range.y == 0u) return false;
+    const uint id = cell.y * size.x + cell.x;
+    const uint header = terrain_road_exclusions[3u + id / 2u][id & 1u];
+    if (header == 0u) return false;
+    const uint4 range = uint4(terrain_road_exclusions[header], terrain_road_exclusions[header + 1u]);
 
     // Match build_road_masks. Each set bit selects a contiguous block that
     // may overlap the tile. Test the original edges only for those blocks.
@@ -52,15 +77,15 @@ bool grass_excluded_by_road(float2 position, uint slot, uint seed, inout float w
         const uint2 tile = min(uint2((grid - cell) * side), side - 1u);
         words = range.y > 512u ? (range.y + 127u) / 128u : 1u;
         start = (tile.y * side + tile.x) * words;
-        mask = asuint(terrain_road_exclusions[range.z + start / 4u])[start % 4u];
-        block_size = range.w;
+        mask = terrain_road_exclusions[range.z + start / 2u][start & 1u];
+        block_size = range.y > 512u ? 4u : (range.y + 31u) / 32u;
     }
     while (mask != 0u || word + 1u < words)
     {
         if (mask == 0u)
         {
             const uint index = start + (++word);
-            mask = asuint(terrain_road_exclusions[range.z + index / 4u])[index % 4u];
+            mask = terrain_road_exclusions[range.z + index / 2u][index & 1u];
             continue;
         }
         const uint first = (word * 32u + firstbitlow(mask)) * block_size;
@@ -68,8 +93,8 @@ bool grass_excluded_by_road(float2 position, uint slot, uint seed, inout float w
         const uint end = min(first + block_size, range.y);
         for (uint i = first; i < end; ++i)
         {
-            const float4 ab = terrain_road_exclusions[range.x + i * 2u];
-            const float4 third = terrain_road_exclusions[range.x + i * 2u + 1u];
+            float4 ab, third;
+            grass_road_triangle(header, range, i, ab, third);
             const float2 c = third.xy;
             const float e0 = (ab.z - ab.x) * (position.y - ab.y) - (ab.w - ab.y) * (position.x - ab.x);
             const float e1 = (c.x - ab.z) * (position.y - ab.w) - (c.y - ab.w) * (position.x - ab.z);

@@ -1547,10 +1547,11 @@ uint material_resolve_bin(MaterialParameters mat)
 
     if (is_terrain)
     {
-        return VIS_CATEGORY_OPAQUE_TERRAIN;
+        // Layerless terrain needs the ordinary texture fallback. Keep it out of the layered kernel.
+        return mat.terrain_layer_count > 0u ? VIS_CATEGORY_OPAQUE_TERRAIN : VIS_CATEGORY_OPAQUE;
     }
 
-    if (has_height)
+    if (has_height || mat.terrain_coating > 0.0f)
     {
         return VIS_CATEGORY_OPAQUE;
     }

@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "RHI_Device.h"
 #include "RHI_Pipeline.h"
 #include "RHI_Compiler.h"
+#include "../geometry/GeneratedCache.h"
 //================================
 
 //= NAMESPACES ===============
@@ -25,165 +26,45 @@ namespace spartan
 {
     namespace
     {
-        void validate(RHI_PipelineState& pso)
+        uint64_t graphics_hash(const RHI_PipelineState& pso)
         {
-            bool has_shader_compute     = pso.shaders[RHI_Shader_Type::Compute]       ? pso.shaders[RHI_Shader_Type::Compute]->IsCompiled()       : false;
-            bool has_shader_vertex      = pso.shaders[RHI_Shader_Type::Vertex]        ? pso.shaders[RHI_Shader_Type::Vertex]->IsCompiled()        : false;
-            bool has_shader_hull        = pso.shaders[RHI_Shader_Type::Hull]          ? pso.shaders[RHI_Shader_Type::Hull]->IsCompiled()          : false;
-            bool has_shader_domain      = pso.shaders[RHI_Shader_Type::Domain]        ? pso.shaders[RHI_Shader_Type::Domain]->IsCompiled()        : false;
-            bool has_shader_pixel       = pso.shaders[RHI_Shader_Type::Pixel]         ? pso.shaders[RHI_Shader_Type::Pixel]->IsCompiled()         : false;
-            bool has_shader_mesh        = pso.shaders[RHI_Shader_Type::MeshShader]          ? pso.shaders[RHI_Shader_Type::MeshShader]->IsCompiled()          : false;
-            bool has_shader_raygen      = pso.shaders[RHI_Shader_Type::RayGeneration] ? pso.shaders[RHI_Shader_Type::RayGeneration]->IsCompiled() : false;
-            bool has_shader_miss        = pso.shaders[RHI_Shader_Type::RayMiss]       ? pso.shaders[RHI_Shader_Type::RayMiss]->IsCompiled()       : false;
-            bool has_shader_closest_hit = pso.shaders[RHI_Shader_Type::RayHit]        ? pso.shaders[RHI_Shader_Type::RayHit]->IsCompiled()        : false;
-        
-            bool has_some_shader = has_shader_compute || has_shader_vertex || has_shader_hull || has_shader_domain || has_shader_pixel || has_shader_mesh || has_shader_raygen || has_shader_miss || has_shader_closest_hit;
-            SP_ASSERT_MSG(has_some_shader, "There is no shader set, ensure that it compiled successfully and that it has been set");
-        
-            bool is_graphics    = (has_shader_vertex || has_shader_hull || has_shader_domain || has_shader_pixel || has_shader_mesh) && !has_shader_compute && !has_shader_raygen && !has_shader_miss && !has_shader_closest_hit;
-            bool is_compute     = has_shader_compute && !has_shader_vertex && !has_shader_hull && !has_shader_domain && !has_shader_pixel && !has_shader_mesh && !has_shader_raygen && !has_shader_miss && !has_shader_closest_hit;
-            bool is_ray_tracing = (has_shader_raygen || has_shader_miss || has_shader_closest_hit) && !has_shader_compute && !has_shader_vertex && !has_shader_hull && !has_shader_domain && !has_shader_pixel && !has_shader_mesh;
-            SP_ASSERT_MSG(is_graphics || is_compute || is_ray_tracing, "Invalid pipeline state type, must be graphics, compute, or ray tracing");
-            SP_ASSERT_MSG(!(has_shader_mesh && has_shader_vertex), "Mesh and vertex shaders cannot be combined");
-            SP_ASSERT_MSG(!(has_shader_mesh && (has_shader_hull || has_shader_domain)), "Mesh shaders cannot be combined with tessellation");
-        
-            if (is_graphics)
-            {
-                bool has_render_target = pso.render_target_color_textures[0] || pso.render_target_depth_texture;
-                bool has_backbuffer    = pso.render_target_swapchain;
-                SP_ASSERT_MSG(has_render_target || has_backbuffer, "A render target is missing");
-                SP_ASSERT(pso.GetWidth() != 0 && pso.GetHeight() != 0);
-            }
-            else if (is_ray_tracing)
-            {
-                SP_ASSERT_MSG(has_shader_raygen && has_shader_miss && has_shader_closest_hit, "Ray tracing requires ray generation, miss, and closest hit shaders");
-            }
-        
-            SP_ASSERT_MSG(pso.name != nullptr, "Name your pipeline state");
-        }
-
-        uint64_t compute_hash(RHI_PipelineState& pso)
-        {
-            uint64_t hash = 0;
-
+            // Preserve empty MRT slots. The bound views, dimensions and slices can
+            // change between draws without changing the pipeline's formats.
+            uint64_t hash = generated_cache::HashBytes(pso.color_formats.data(), sizeof(pso.color_formats));
+            hash = rhi_hash_combine(hash, static_cast<uint64_t>(pso.depth_format));
             hash = rhi_hash_combine(hash, static_cast<uint64_t>(pso.primitive_topology));
-
-            if (pso.render_target_swapchain)
-            {
-                hash = rhi_hash_combine(hash, static_cast<uint64_t>(pso.render_target_swapchain->GetFormat()));
-            }
-
             hash = rhi_hash_combine(hash, static_cast<uint64_t>(pso.rasterizer_mode));
             hash = rhi_hash_combine(hash, static_cast<uint64_t>(pso.blend_mode));
             hash = rhi_hash_combine(hash, static_cast<uint64_t>(pso.depth_mode));
 
-            // shaders
-            for (RHI_Shader* shader : pso.shaders)
-            {
-                if (!shader)
-                {
-                    continue;
-                }
-
-                hash = rhi_hash_combine(hash, shader->GetHash());
-            }
-
-            // rt, formats not object ids, recreating an rt must not explode the pipeline cache
-            {
-                auto hash_rt = [&](RHI_Texture* texture)
-                {
-                    if (!texture)
-                    {
-                        return;
-                    }
-                    hash = rhi_hash_combine(hash, static_cast<uint64_t>(texture->GetFormat()));
-                    hash = rhi_hash_combine(hash, static_cast<uint64_t>(texture->GetType()));
-                };
-
-                for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
-                {
-                    hash_rt(pso.render_target_color_textures[i]);
-                }
-
-                hash_rt(pso.render_target_depth_texture);
-                hash_rt(pso.vrs_input_texture);
-
-                hash = rhi_hash_combine(hash, pso.render_target_array_index);
-                hash = rhi_hash_combine(hash, static_cast<uint64_t>(pso.is_multiview));
-            }
-
-            // d3d12 and webgpu bake cull into the pso, vulkan keeps it dynamic and ignores this field
-#if defined(API_GRAPHICS_D3D12) || defined(API_GRAPHICS_WEBGPU)
-            hash = rhi_hash_combine(hash, static_cast<uint64_t>(pso.cull_mode));
+#if defined(API_GRAPHICS_VULKAN)
+            // Only Vulkan bakes the presence of a shading-rate attachment into its pipeline.
+            hash = rhi_hash_combine(hash, pso.vrs_input_texture != nullptr);
+#else
+            // These backends preserve alpha for the ImGui compositor.
+            const bool imgui = strcmp(pso.name, "imgui") == 0;
+            hash = rhi_hash_combine(hash, imgui);
 #endif
-
+#if defined(API_GRAPHICS_D3D12) || defined(API_GRAPHICS_VULKAN)
+            hash = rhi_hash_combine(hash, pso.is_multiview);
+#endif
+#if defined(API_GRAPHICS_METAL)
+            // Metal's drawable may use a different native format from an offscreen texture.
+            hash = rhi_hash_combine(hash, pso.render_target_swapchain != nullptr);
+#elif defined(API_GRAPHICS_D3D12) || defined(API_GRAPHICS_WEBGPU)
+            hash = rhi_hash_combine(hash, static_cast<uint64_t>(imgui ? RHI_CullMode::None : pso.cull_mode));
+#endif
+            for (const RHI_Shader* shader : pso.shaders)
+            {
+                if (shader)
+                {
+                    SP_ASSERT(shader->IsCompiled());
+                    hash = rhi_hash_combine(hash, shader->GetHash());
+                }
+            }
             return hash;
         }
 
-        void get_dimensions(RHI_PipelineState& pso, uint32_t* width, uint32_t* height)
-        {
-            SP_ASSERT(width && height);
-
-            *width  = 0;
-            *height = 0;
-
-            if (pso.render_target_swapchain)
-            {
-                if (width)
-                {
-                    *width  = pso.render_target_swapchain->GetWidth();
-                }
-                if (height)
-                {
-                    *height = pso.render_target_swapchain->GetHeight();
-                }
-            }
-            else if (pso.render_target_color_textures[0])
-            {
-                if (width)
-                {
-                    *width  = pso.render_target_color_textures[0]->GetWidth();
-                }
-                if (height)
-                {
-                    *height = pso.render_target_color_textures[0]->GetHeight();
-                }
-            }
-            else if (pso.render_target_depth_texture)
-            {
-                if (width)
-                {
-                    *width  = pso.render_target_depth_texture->GetWidth();
-                }
-                if (height)
-                {
-                    *height = pso.render_target_depth_texture->GetHeight();
-                }
-            }
-
-            if (pso.resolution_scale)
-            { 
-                *width  = RHI_Device::ScaleDimension(*width);
-                *height = RHI_Device::ScaleDimension(*height);
-            }
-        }
-
-        void apply_graphics_defaults(RHI_PipelineState& pso)
-        {
-            if (!pso.IsGraphics())
-            {
-                return;
-            }
-
-            if (pso.depth_mode == RHI_DepthMode::Auto)
-            {
-                pso.depth_mode = pso.render_target_depth_texture ? RHI_DepthMode::ReadWrite : RHI_DepthMode::Off;
-            }
-        }
-    }
-
-    namespace
-    {
         RHI_Pipeline::CreateCallback g_pipeline_create_callback = nullptr;
     }
 
@@ -251,15 +132,59 @@ namespace spartan
 
     void RHI_PipelineState::Prepare()
     {
-        apply_graphics_defaults(*this);
-        m_hash = compute_hash(*this);
-        get_dimensions(*this, &m_width, &m_height);
-        validate(*this);
+        SP_ASSERT_MSG(name != nullptr, "Name your pipeline state");
+        m_width  = 0;
+        m_height = 0;
+
+        // Compute and ray pipelines depend solely on their compiled programs.
+        if (const RHI_Shader* compute = shaders[RHI_Shader_Type::Compute])
+        {
+            SP_ASSERT(IsCompute() && compute->IsCompiled());
+            m_hash = compute->GetHash();
+            return;
+        }
+
+        if (IsRayTracing())
+        {
+            const RHI_Shader* raygen = shaders[RHI_Shader_Type::RayGeneration];
+            const RHI_Shader* miss   = shaders[RHI_Shader_Type::RayMiss];
+            const RHI_Shader* hit    = shaders[RHI_Shader_Type::RayHit];
+            SP_ASSERT_MSG(raygen && miss && hit && raygen->IsCompiled() && miss->IsCompiled() && hit->IsCompiled(),
+                "Ray tracing requires ray generation, miss, and closest hit shaders");
+            m_hash = rhi_hash_combine(rhi_hash_combine(raygen->GetHash(), miss->GetHash()), hit->GetHash());
+            return;
+        }
+
+        SP_ASSERT_MSG(IsGraphics(), "Invalid pipeline shader stages");
+        SP_ASSERT_MSG(!HasMeshShaders() || !shaders[RHI_Shader_Type::Vertex], "Mesh and vertex shaders cannot be combined");
+        SP_ASSERT_MSG(!HasMeshShaders() || (!shaders[RHI_Shader_Type::Hull] && !shaders[RHI_Shader_Type::Domain]), "Mesh shaders cannot be combined with tessellation");
+
+        if (depth_mode == RHI_DepthMode::Auto)
+            depth_mode = render_target_depth_texture ? RHI_DepthMode::ReadWrite : RHI_DepthMode::Off;
+
+        RHI_Texture* target = render_target_color_textures[0] ? render_target_color_textures[0] : render_target_depth_texture;
+        SP_ASSERT_MSG(render_target_swapchain || target, "A render target is missing");
+        m_width  = render_target_swapchain ? render_target_swapchain->GetWidth() : target->GetWidth();
+        m_height = render_target_swapchain ? render_target_swapchain->GetHeight() : target->GetHeight();
+        if (resolution_scale)
+        {
+            m_width  = RHI_Device::ScaleDimension(m_width);
+            m_height = RHI_Device::ScaleDimension(m_height);
+        }
+        SP_ASSERT(m_width != 0 && m_height != 0);
+
+        swapchain_format  = render_target_swapchain ? render_target_swapchain->GetFormat() : RHI_Format::Max;
+        depth_format      = render_target_depth_texture ? render_target_depth_texture->GetFormat() : RHI_Format::Max;
+        depth_has_stencil = render_target_depth_texture && render_target_depth_texture->IsStencilFormat();
+#if defined(API_GRAPHICS_WEBGPU)
+        CaptureWebGpuFormats();
+#else
         for (uint32_t i = 0; i < rhi_max_render_target_count; ++i)
             color_formats[i] = render_target_color_textures[i] ? render_target_color_textures[i]->GetFormat() : RHI_Format::Max;
-        swapchain_format = render_target_swapchain ? render_target_swapchain->GetFormat() : RHI_Format::Max;
-        depth_format = render_target_depth_texture ? render_target_depth_texture->GetFormat() : RHI_Format::Max;
-        depth_has_stencil = render_target_depth_texture && render_target_depth_texture->IsStencilFormat();
+        if (render_target_swapchain)
+            color_formats[0] = swapchain_format;
+#endif
+        m_hash = graphics_hash(*this);
     }
 
     void RHI_PipelineState::SetColorTargets(

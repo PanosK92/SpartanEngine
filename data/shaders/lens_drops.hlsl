@@ -92,9 +92,7 @@ uint lens_work_count()
     return min(lens_state[LENS_STATE_COUNT_WORK], uint(LENS_DROPS_MAX));
 }
 
-#if defined(CLEAR)
-[numthreads(64, 1, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void lens_clear_grid(uint3 thread_id)
 {
     uint i     = thread_id.x;
     bool wipe  = buffer_frame.lens_rain.x > 1.5f;
@@ -112,11 +110,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 }
-#endif
 
-#if defined(SIMULATE)
-[numthreads(64, 1, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void lens_simulate(uint3 thread_id)
 {
     if (thread_id.x >= min(lens_state[LENS_STATE_COUNT], uint(LENS_DROPS_MAX)))
         return;
@@ -172,11 +167,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     lens_append(d);
 }
-#endif
 
-#if defined(SPAWN)
-[numthreads(64, 1, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void lens_spawn(uint3 thread_id)
 {
     uint rain  = uint(buffer_frame.lens_spawn.x);
     uint spray = uint(buffer_frame.lens_spawn.y);
@@ -196,11 +188,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     lens_append(d);
 }
-#endif
 
-#if defined(INSERT)
-[numthreads(64, 1, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void lens_insert(uint3 thread_id)
 {
     // the live half was read by the step, the merge refills it
     if (thread_id.x == 0)
@@ -216,18 +205,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     InterlockedExchange(lens_state[LENS_STATE_HEADS + lens_grid_cell(lens_drops[LENS_DROPS_MAX + i].position)], i, previous);
     lens_state[LENS_STATE_NEXT + i] = previous;
 }
-#endif
 
-#if defined(TARGET) || defined(MERGE)
 int lens_reach_cells(float reach)
 {
     return clamp(int(ceil(reach / lens_half_height() / LENS_GRID_CELL)), 1, 4);
 }
-#endif
 
-#if defined(TARGET)
-[numthreads(64, 1, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void lens_target(uint3 thread_id)
 {
     uint i = thread_id.x;
     if (i >= lens_work_count())
@@ -266,11 +250,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     lens_state[LENS_STATE_TARGET + i] = best;
 }
-#endif
 
-#if defined(MERGE)
-[numthreads(64, 1, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void lens_merge(uint3 thread_id)
 {
     uint i = thread_id.x;
     if (i >= lens_work_count())
@@ -327,14 +308,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         lens_drops[slot] = a;
     }
 }
-#endif
 
-#if defined(LIGHTS)
 // one thread per region of the frame, the light there is what stands out of the mean, its energy is radiance times the area it covers in lens units
-[numthreads(LENS_LIGHTS_X * LENS_LIGHTS_Y, 1, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void lens_lights(uint3 thread_id)
 {
     uint region = thread_id.x;
+    if (region >= LENS_LIGHTS_X * LENS_LIGHTS_Y)
+        return;
     uint width;
     uint height;
     uint levels;
@@ -379,4 +359,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     lens_state[base + 3] = asuint(energy.g);
     lens_state[base + 4] = asuint(energy.b);
 }
-#endif
+
+// Each dispatch executes a single phase. Separate dispatches keep the UAV
+// ordering between the work list, grid, targets and the final live drops.
+[numthreads(64, 1, 1)]
+void main_cs(uint3 thread_id : SV_DispatchThreadID)
+{
+    switch (pass_uint(pass_lens_drops::phase))
+    {
+        case pass_lens_drops::clear_grid: lens_clear_grid(thread_id); break;
+        case pass_lens_drops::simulate:   lens_simulate(thread_id); break;
+        case pass_lens_drops::spawn:      lens_spawn(thread_id); break;
+        case pass_lens_drops::insert:     lens_insert(thread_id); break;
+        case pass_lens_drops::target:     lens_target(thread_id); break;
+        case pass_lens_drops::merge:      lens_merge(thread_id); break;
+        case pass_lens_drops::lights:     lens_lights(thread_id); break;
+    }
+}

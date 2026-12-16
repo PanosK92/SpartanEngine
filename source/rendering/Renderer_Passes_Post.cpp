@@ -244,7 +244,7 @@ namespace spartan
 
         // the drops sit on the lens itself, the scene's focus and motion blur never reach them, the bloom does
         bool lens_ready = true;
-        for (Renderer_Shader kernel : { Renderer_Shader::lens_rain_c, Renderer_Shader::lens_rain_blur_c, Renderer_Shader::lens_rain_composite_c, Renderer_Shader::lens_drops_clear_c, Renderer_Shader::lens_drops_simulate_c, Renderer_Shader::lens_drops_spawn_c, Renderer_Shader::lens_drops_insert_c, Renderer_Shader::lens_drops_target_c, Renderer_Shader::lens_drops_merge_c, Renderer_Shader::lens_drops_lights_c })
+        for (Renderer_Shader kernel : { Renderer_Shader::lens_rain_c, Renderer_Shader::blur_c, Renderer_Shader::lens_rain_composite_c, Renderer_Shader::lens_drops_c })
         {
             RHI_Shader* shader = GetShader(kernel);
             lens_ready         = lens_ready && shader && shader->IsCompiled();
@@ -270,27 +270,27 @@ namespace spartan
 
             // the step, every kernel runs over a fixed span and reads its counts on the gpu
             {
-                RenderPass pass("lens_drops");
+                RenderPass pass("lens_drops", Renderer_Shader::lens_drops_c);
                 const uint32_t spawn_count = static_cast<uint32_t>(Renderer::view().frame.lens_spawn.x + Renderer::view().frame.lens_spawn.y);
                 const uint32_t span        = max(LENS_DROPS_MAX, LENS_GRID_WIDTH * LENS_GRID_HEIGHT);
-                const pair<Renderer_Shader, uint32_t> kernels[] =
+                const pair<uint32_t, uint32_t> phases[] =
                 {
-                    { Renderer_Shader::lens_drops_clear_c,    span           },
-                    { Renderer_Shader::lens_drops_simulate_c, LENS_DROPS_MAX },
-                    { Renderer_Shader::lens_drops_spawn_c,    spawn_count    },
-                    { Renderer_Shader::lens_drops_insert_c,   LENS_DROPS_MAX },
-                    { Renderer_Shader::lens_drops_target_c,   LENS_DROPS_MAX },
-                    { Renderer_Shader::lens_drops_merge_c,    LENS_DROPS_MAX },
-                    { Renderer_Shader::lens_drops_lights_c,   1              },
+                    { pass_lens_drops::clear_grid, span },
+                    { pass_lens_drops::simulate,   LENS_DROPS_MAX },
+                    { pass_lens_drops::spawn,      spawn_count },
+                    { pass_lens_drops::insert,     LENS_DROPS_MAX },
+                    { pass_lens_drops::target,     LENS_DROPS_MAX },
+                    { pass_lens_drops::merge,      LENS_DROPS_MAX },
+                    { pass_lens_drops::lights,     LENS_LIGHTS_X * LENS_LIGHTS_Y }
                 };
-                for (const auto& [kernel, threads] : kernels)
+                for (const auto& [phase, threads] : phases)
                 {
                     if (threads == 0)
                     {
                         continue;
                     }
 
-                    pass.Shader(kernel);
+                    pass.Set(pass_lens_drops::phase, phase);
                     pass.Bind("lens_drops", lens_drops);
                     pass.Bind("lens_state", lens_state);
                     pass.Bind(Renderer_BindingsSrv::tex, tex_in);
@@ -305,7 +305,8 @@ namespace spartan
                 pass.Bind("lens_state", lens_state);
             });
             {
-                RenderPass pass("lens_rain_defocus", Renderer_Shader::lens_rain_blur_c);
+                RenderPass pass("lens_rain_defocus", Renderer_Shader::blur_c);
+                pass.Set(pass_blur::phase, pass_blur::lens);
                 for (bool vertical : { false, true })
                 {
                     pass.Set(pass_blur::vertical, vertical);
@@ -491,7 +492,7 @@ namespace spartan
         const uint32_t mip_count = pyramid->GetMipCount();
         // Post-effect parity can leave the single-mip frame_output_2 as input.
         // It has a full SRV but no per-mip SRV; explicitly requesting mip zero
-        // supplies no valid view. Both bloom shaders sample level zero.
+        // supplies no valid view. Bloom always samples level zero.
         const uint32_t input_mip = tex_in->HasPerMipViews() ? 0 : rhi_all_mips;
         const uint32_t input_mip_range = tex_in->HasPerMipViews() ? 1 : 0;
         // Establish a named pass: automatic exposure ends its pass immediately
@@ -507,8 +508,9 @@ namespace spartan
 
         RHI_CommandList::BeginMarker("bloom_prefilter");
         {
-            pass.Shader(Renderer_Shader::bloom_downsample_c, "bloom_prefilter");
-            pass.Set(pass_bloom::prefilter, true);
+            pass.Shader(Renderer_Shader::bloom_c, "bloom_prefilter");
+            pass.Set(pass_bloom::phase, pass_bloom::prefilter);
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
             pass.Bind(Renderer_BindingsSrv::tex, tex_in, input_mip, input_mip_range);
             pass.Bind(Renderer_BindingsUav::tex, pyramid, 0, 1);
             dispatch_mip(0);
@@ -520,8 +522,9 @@ namespace spartan
         // Explicit, disjoint per-mip views let the RHI track each dependency.
         RHI_CommandList::BeginMarker("bloom_downsample");
         {
-            pass.Shader(Renderer_Shader::bloom_downsample_c, "bloom_downsample");
-            pass.Set(pass_bloom::prefilter, false);
+            pass.Shader(Renderer_Shader::bloom_c, "bloom_downsample");
+            pass.Set(pass_bloom::phase, pass_bloom::downsample);
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
             for (uint32_t mip = 1; mip < mip_count; mip++)
             {
                 pass.Bind(Renderer_BindingsSrv::tex, pyramid, mip - 1, 1);
@@ -533,8 +536,8 @@ namespace spartan
 
         RHI_CommandList::BeginMarker("bloom_reconstruct");
         {
-            pass.Shader(Renderer_Shader::bloom_upsample_c, "bloom_reconstruct");
-            pass.Set(pass_bloom::composite, false);
+            pass.Shader(Renderer_Shader::bloom_c, "bloom_reconstruct");
+            pass.Set(pass_bloom::phase, pass_bloom::reconstruct);
             pass.Set(pass_bloom::weight, clamp(cvar_bloom_scatter.GetValue(), 0.05f, 0.95f));
             pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
             for (uint32_t mip = mip_count - 1; mip > 0; mip--)
@@ -552,8 +555,8 @@ namespace spartan
         {
             // At unit intensity about 4% of the scene's energy moves into the halo.
             const float weight = 1.0f - exp2(-0.06f * max(cvar_bloom.GetValue(), 0.0f));
-            pass.Shader(Renderer_Shader::bloom_upsample_c, "bloom_composite");
-            pass.Set(pass_bloom::composite, true);
+            pass.Shader(Renderer_Shader::bloom_c, "bloom_composite");
+            pass.Set(pass_bloom::phase, pass_bloom::composite);
             pass.Set(pass_bloom::weight, weight);
             pass.Bind(Renderer_BindingsSrv::tex, pyramid, 0, 1);
             pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
@@ -977,7 +980,8 @@ namespace spartan
         RHI_Texture* tex_blur = GetRenderTarget(Renderer_RenderTarget::blur);
         SP_ASSERT_MSG(width <= tex_blur->GetWidth() && height <= tex_blur->GetHeight(), "Input texture is larger than the blur scratch buffer");
 
-        RenderPass pass("blur", Renderer_Shader::blur_gaussian_c, false);
+        RenderPass pass("blur", Renderer_Shader::blur_c, false);
+        pass.Set(pass_blur::phase, pass_blur::gaussian);
         pass.Set(pass_blur::radius, radius);
 
         // horizontal

@@ -138,10 +138,9 @@ static const int   cloud_shadow_steps       = 16;
 
 uint cloud_hash3_to_uint(int3 c, int wrap)
 {
-    uint x = uint(((c.x % wrap) + wrap) % wrap);
-    uint y = uint(((c.y % wrap) + wrap) % wrap);
-    uint z = uint(((c.z % wrap) + wrap) % wrap);
-    return hash_mix(x + hash_mix(y * 19349663u + hash_mix(z * 83492791u)));
+    // Every octave tiles at a power of two, including negative neighbours.
+    uint3 cell = uint3(c) & uint(wrap - 1);
+    return hash_mix(cell.x + hash_mix(cell.y * 19349663u + hash_mix(cell.z * 83492791u)));
 }
 
 // tileable 3d worley noise, returns 1 - distance_to_nearest so high values are inside cells
@@ -152,7 +151,7 @@ float cloud_worley_3d(float3 p, int cells)
     float3 cf     = scaled - float3(ci);
     
     float min_d2 = 4.0;
-    [unroll]
+    [loop]
     for (int z = -1; z <= 1; z++)
     {
         [unroll]
@@ -173,15 +172,6 @@ float cloud_worley_3d(float3 p, int cells)
         }
     }
     return saturate(1.0 - sqrt(min_d2));
-}
-
-// fractional brownian motion of worley noise, three octaves with halving amplitude
-float cloud_worley_fbm(float3 p, int base_cells)
-{
-    float v  = cloud_worley_3d(p, base_cells)      * 0.625;
-    v       += cloud_worley_3d(p, base_cells * 2)  * 0.250;
-    v       += cloud_worley_3d(p, base_cells * 4)  * 0.125;
-    return saturate(v);
 }
 
 // tileable 3d gradient noise on a cell grid, hash picks a unit direction per corner
@@ -403,10 +393,8 @@ float cloud_cumulus_field(float3 pos, Texture3D noise, SamplerState samp, float2
     return lobes - 0.16 + profile * weather.x - 1.0;
 }
 
-float cloud_density_cumulus(float3 pos, Texture3D noise, SamplerState samp, float2 weather, out float h_norm)
+float cloud_density_detail(float field, float3 local, Texture3D noise, SamplerState samp)
 {
-    float3 local;
-    float field = cloud_cumulus_field(pos, noise, samp, weather, h_norm, local);
     if (field <= -cumulus_detail_bound)
         return 0.0;
 
@@ -526,21 +514,27 @@ float3 cloud_sun_illuminance(float3 sample_pos, float3 sun_dir, Texture2D transm
     return get_sun_radiance_toa() * trans;
 }
 
-float2 cloud_ray_shell(float3 origin, float3 dir, float radius_low, float radius_high);
+float2 cloud_ray_sphere(float3 origin, float3 dir, float radius);
 
 float cloud_sun_optical_depth_cumulus(
     float3 pos, float3 sun_dir,
     Texture3D noise, SamplerState samp,
     float jitter)
 {
-    float2 shell = cloud_ray_shell(pos, sun_dir,
-        cloud_earth_radius + cumulus_bottom_alt,
-        cloud_earth_radius + cumulus_top_alt);
-    if (shell.y <= 0.0) return 0.0;
+    // Only positive density reaches here, so the ray starts inside the shell.
+    // Either the cloud base or the cloud top is reached before the planet.
+    float exit_distance = cloud_ray_sphere(pos, sun_dir, cloud_earth_radius + cumulus_top_alt).y;
+    if (dot(pos - cloud_earth_center, sun_dir) < 0.0)
+    {
+        float base = cloud_ray_sphere(pos, sun_dir, cloud_earth_radius + cumulus_bottom_alt).x;
+        if (base >= 0.0)
+            exit_distance = min(exit_distance, base);
+    }
+    if (exit_distance <= 0.0) return 0.0;
 
     // Cover the visible cloud field, including grazing light paths. Exponential
     // spacing retains local self-shadow detail without a fixed 4.9 km cutoff.
-    float span = min(shell.y, cumulus_range_max);
+    float span = min(exit_distance, cumulus_range_max);
     float optical_depth = 0.0;
     float previous_t = 0.0;
     float growth = pow(1.0 + span / 200.0, 1.0 / float(cumulus_light_steps));
@@ -561,9 +555,13 @@ float cloud_sun_optical_depth_cumulus(
         float2 weather = cloud_weather(noise, samp, p);
         // no cloud is as deep as a long step, a wisp caught by one must not shade like a wall
         float light_height;
-        float density = i < 2
-            ? cloud_density_cumulus(p, noise, samp, weather, light_height)
-            : cloud_density_cumulus_cheap(p, noise, samp, weather);
+        float3 local;
+        float field = cloud_cumulus_field(p, noise, samp, weather, light_height, local);
+        float density;
+        [branch] if (i < 2)
+            density = cloud_density_detail(field, local, noise, samp);
+        else
+            density = pow(saturate(field), 0.64) * cumulus_density_mul;
         optical_depth += density * min(dt, cumulus_light_depth_max);
         previous_t = t;
         // the sample is already in deep shade, the rest of the path cannot change what is seen
@@ -630,10 +628,11 @@ float cloud_top_norm(float cloud_type)
 // mean radiance of the sky dome from the sun half of the sky view lut, the zenith and a ring
 // at 30 degrees of elevation, this is the light that fills the shaded side of a cloud, it
 // follows the sky through sunset where the shade turns blue against the orange sunlit side
-float3 cloud_sky_ambient(Texture2D sky_view_lut, SamplerState samp)
+float3 cloud_sky_ambient(Texture2D sky_view_lut, SamplerState samp, out float3 zenith)
 {
     static const float ring_v = 0.57735; // sqrt(30 / 90), the elevation warp of the lut
-    float3 sky = sample_sky_view_lut_unit(sky_view_lut, samp, float2(0.5, 1.0), 0.0);
+    zenith = sample_sky_view_lut_unit(sky_view_lut, samp, float2(0.5, 1.0), 0.0);
+    float3 sky = zenith;
     sky       += sample_sky_view_lut_unit(sky_view_lut, samp, float2(0.17, ring_v), 0.0);
     sky       += sample_sky_view_lut_unit(sky_view_lut, samp, float2(0.50, ring_v), 0.0);
     sky       += sample_sky_view_lut_unit(sky_view_lut, samp, float2(0.83, ring_v), 0.0);
@@ -709,7 +708,7 @@ void cloud_march_cumulus(
         view_dir,
         cloud_earth_radius + cumulus_bottom_alt - cumulus_shell_padding,
         cloud_earth_radius + cumulus_top_alt    + cumulus_shell_padding);
-    if (shell.y < 0.0)
+    if (shell.y < 0.0 || cloud_coverage_cumulus() <= 0.0)
     {
         return;
     }
@@ -735,24 +734,26 @@ void cloud_march_cumulus(
     float cos_th_moon = dot(view_dir, moon_dir);
     bool march_moon   = sun_dir.y < 0.1 && buffer_frame.celestial_moon.w > 0.0;
     float phases_moon[cloud_scatter_octaves];
-    cloud_scatter_phases(cos_th_moon, phases_moon);
+    [branch] if (march_moon)
+        cloud_scatter_phases(cos_th_moon, phases_moon);
     
     // shade fill, the sky from above and the lit ground from below, the ground reflects the sun
     // it receives through the gaps and the sky above it. the night sky comes in with the weight
     // the panorama gives it, so the clouds never fall below the sky they sit in
     float night_w        = sky_view_night_factor(sun_dir.y);
-    float3 ambient_top   = cloud_sky_ambient(sky_view_lut, samp_lut) * cloud_ambient_sky;
+    float3 zenith;
+    float3 ambient_top   = cloud_sky_ambient(sky_view_lut, samp_lut, zenith) * cloud_ambient_sky;
     float3 ground_sun    = cloud_ground_albedo * (cloud_ambient_sky / PI) * saturate(sun_dir.y) * lerp(1.0, 0.3, cloud_coverage_cumulus());
     float3 ground_sky    = cloud_ground_albedo * ambient_top;
     // Broad, indirect illumination from the surrounding sky and other clouds.
     // Use the zenith colour so that low, warm sunlight keeps cool shadows.
-    float3 zenith = sample_sky_view_lut_unit(sky_view_lut, samp_lut, float2(0.5, 1.0), 0.0);
     float3 diffuse_sky = zenith / max(max(zenith.r, zenith.g), max(zenith.b, 1e-5));
     diffuse_sky *= get_sun_radiance_toa() * (0.022 * smoothstep(-0.06, 0.21, sun_dir.y));
     
-    // the light march is the expensive part of a sample, thin samples reuse the depth of the step before
-    float sun_od      = 0.0;
-    float moon_od     = 0.0;
+    // The phase weights are constant along a ray. Thin samples can reuse the
+    // complete eight-octave attenuation along with the preceding light march.
+    float sun_attenuation  = 0.0;
+    float moon_attenuation = 0.0;
     int   sun_od_age  = 2;
     int   moon_od_age = 2;
     
@@ -780,14 +781,26 @@ void cloud_march_cumulus(
         float t_s = t + step_size * sample_offset;
         float3 pos = cam_pos + view_dir * t_s;
         
-        if (probing)
+        // Coarse probes and fine samples use the same field. Keep one path
+        // for the weather and shape lookups so a mixed wave issues them together.
+        if (probing || weather_age >= cumulus_weather_interval)
         {
             weather = cloud_weather(noise_tex, samp_noise, pos);
-            float probe_height;
-            float3 probe_local;
-            if (cloud_cumulus_field(pos, noise_tex, samp_noise, weather, probe_height, probe_local) > -cumulus_detail_bound)
+            weather_age = 0;
+        }
+        weather_age = weather.x > 0.0 ? weather_age + 1 : cumulus_weather_interval;
+
+        float h_norm = 0.0;
+        float3 local = 0.0;
+        float field = -1.0;
+        if (weather.x > 0.0)
+            field = cloud_cumulus_field(pos, noise_tex, samp_noise, weather, h_norm, local);
+
+        if (probing)
+        {
+            if (field > -cumulus_detail_bound)
             {
-                // a cloud is somewhere in this interval, march it again from its start in fine steps
+                // March this interval again from its start in fine steps.
                 probing     = false;
                 empty_steps = 0;
                 weather_age = cumulus_weather_interval;
@@ -795,32 +808,12 @@ void cloud_march_cumulus(
             }
             t += step_size;
             if (t >= t_max)
-            {
                 break;
-            }
             continue;
         }
-        
-        if (weather_age >= cumulus_weather_interval)
-        {
-            weather     = cloud_weather(noise_tex, samp_noise, pos);
-            weather_age = 0;
-        }
-        weather_age++;
-        
-        float h_norm  = 0.0;
-        float density = 0.0;
-        if (weather.x > 0.0)
-        {
-            density = cloud_density_cumulus(pos, noise_tex, samp_noise, weather, h_norm);
-            h_norm  = saturate(h_norm);
-        }
-        else
-        {
-            // zero coverage can end within a step, look again on the next one
-            weather_age = cumulus_weather_interval;
-        }
-        
+
+        float density = cloud_density_detail(field, local, noise_tex, samp_noise);
+        h_norm = saturate(h_norm);
         if (density > density_thresh)
         {
             empty_steps = 0;
@@ -839,11 +832,12 @@ void cloud_march_cumulus(
             {
                 if (sun_od_age >= light_interval)
                 {
-                    sun_od     = cloud_sun_optical_depth_cumulus(pos, sun_dir, noise_tex, samp_noise, light_jitter);
+                    float sun_od = cloud_sun_optical_depth_cumulus(pos, sun_dir, noise_tex, samp_noise, light_jitter);
+                    sun_attenuation = cloud_scatter_attenuation(sun_od, phases_sun);
                     sun_od_age = 0;
                 }
                 sun_od_age++;
-                direct = sun_light * (cloud_scatter_attenuation(sun_od, phases_sun) * cloud_powder(density, cos_th));
+                direct = sun_light * (sun_attenuation * cloud_powder(density, cos_th));
             }
             
             if (march_moon)
@@ -853,11 +847,12 @@ void cloud_march_cumulus(
                 {
                     if (moon_od_age >= light_interval)
                     {
-                        moon_od     = cloud_sun_optical_depth_cumulus(pos, moon_dir, noise_tex, samp_noise, light_jitter);
+                        float moon_od = cloud_sun_optical_depth_cumulus(pos, moon_dir, noise_tex, samp_noise, light_jitter);
+                        moon_attenuation = cloud_scatter_attenuation(moon_od, phases_moon);
                         moon_od_age = 0;
                     }
                     moon_od_age++;
-                    direct += moon_light * (cloud_scatter_attenuation(moon_od, phases_moon) * cloud_powder(density, cos_th_moon));
+                    direct += moon_light * (moon_attenuation * cloud_powder(density, cos_th_moon));
                 }
             }
             
@@ -1209,7 +1204,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     float distance_sum = 0.0;
     float distance_weight = 0.0;
     bool has_samples = false;
-    [unroll]
+    [loop]
     for (int y = -1; y <= 1; y++)
     {
         [unroll]
@@ -1273,20 +1268,19 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         float2 current_depth_uv = saturate(cloud_depth_uv(uv, buffer_frame.taa_jitter_current));
         // cloud uvs are screen uvs, the scene depths only fill the scaled render subrect
         float current_depth_raw = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), screen_uv_to_render_uv(current_depth_uv), 0).r;
-        float2 previous_depth_uv = saturate(cloud_depth_uv(previous_uv, buffer_frame.taa_jitter_previous));
-        float previous_depth_raw = tex5.SampleLevel(GET_SAMPLER(sampler_point_clamp), screen_uv_to_render_uv(previous_depth_uv), 0).r;
         bool depth_valid;
         if (current_depth_raw <= 1e-6)
         {
-            depth_valid = previous_depth_raw <= 1e-6;
+            float2 previous_depth_uv = saturate(cloud_depth_uv(previous_uv, buffer_frame.taa_jitter_previous));
+            depth_valid = tex5.SampleLevel(GET_SAMPLER(sampler_point_clamp), screen_uv_to_render_uv(previous_depth_uv), 0).r <= 1e-6;
         }
         else
         {
             float3 scene_world = get_position(current_depth_raw, current_depth_uv);
             float4 scene_previous_clip = mul(float4(scene_world, 1.0), previous_vp);
             float2 scene_previous_uv = ndc_to_uv(scene_previous_clip.xy / max(scene_previous_clip.w, 1e-6));
-            previous_depth_uv = saturate(cloud_depth_uv(scene_previous_uv, buffer_frame.taa_jitter_previous));
-            previous_depth_raw = tex5.SampleLevel(GET_SAMPLER(sampler_point_clamp), screen_uv_to_render_uv(previous_depth_uv), 0).r;
+            float2 previous_depth_uv = saturate(cloud_depth_uv(scene_previous_uv, buffer_frame.taa_jitter_previous));
+            float previous_depth_raw = tex5.SampleLevel(GET_SAMPLER(sampler_point_clamp), screen_uv_to_render_uv(previous_depth_uv), 0).r;
             float expected_previous_depth = linearize_depth(scene_previous_clip.z / max(scene_previous_clip.w, 1e-6));
             float sampled_previous_depth  = linearize_depth(previous_depth_raw);
             depth_valid = scene_previous_clip.w > 0.0 && all(scene_previous_uv > 0.0) && all(scene_previous_uv < 1.0) && abs(sampled_previous_depth - expected_previous_depth) <= max(2.0, expected_previous_depth * 0.02);
@@ -1471,23 +1465,16 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     
     // r, published perlin worley base shape
     float perlin_low = cloud_perlin_fbm(uvw, 4);
-    float worley_low = cloud_worley_fbm(uvw, 4);
-    float r = cloud_remap(
-        perlin_low,
-        1.0 - worley_low,
-        1.0,
-        0.0,
-        1.0
-    );
-    
-    // gba, increasing worley frequencies
-    float g           = cloud_worley_fbm(uvw, 4);
-    
-    float b           = cloud_worley_fbm(uvw, 8);
-    
-    float a           = cloud_worley_fbm(uvw, 16);
-    
-    tex3d_uav[tid] = float4(saturate(r), saturate(g), saturate(b), saturate(a));
+    // The three Worley bands overlap. Evaluate each octave once.
+    float w4  = cloud_worley_3d(uvw, 4);
+    float w8  = cloud_worley_3d(uvw, 8);
+    float w16 = cloud_worley_3d(uvw, 16);
+    float w32 = cloud_worley_3d(uvw, 32);
+    float w64 = cloud_worley_3d(uvw, 64);
+    float3 bands = saturate(float3(w4, w8, w16) * 0.625 +
+        float3(w8, w16, w32) * 0.250 + float3(w16, w32, w64) * 0.125);
+    float r = cloud_remap(perlin_low, 1.0 - bands.x, 1.0, 0.0, 1.0);
+    tex3d_uav[tid] = float4(saturate(r), bands);
 }
 #endif
 

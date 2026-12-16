@@ -241,11 +241,9 @@ namespace spartan
             }
 
             RHI_Shader* mesh_shader        = Renderer::GetShader(Renderer_Shader::meshlet_mesh_m);
-            RHI_Shader* mesh_alpha_shader  = Renderer::GetShader(Renderer_Shader::meshlet_mesh_alpha_m);
             RHI_Shader* depth_shader       = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_m);
             RHI_Shader* depth_alpha_shader = Renderer::GetShader(Renderer_Shader::meshlet_mesh_depth_alpha_m);
             return mesh_shader && mesh_shader->IsCompiled() &&
-                   mesh_alpha_shader && mesh_alpha_shader->IsCompiled() &&
                    depth_shader && depth_shader->IsCompiled() &&
                    depth_alpha_shader && depth_alpha_shader->IsCompiled();
         }
@@ -717,11 +715,11 @@ namespace spartan
             pass.Bind(Renderer_BindingsUav::cull_phase, Renderer_Buffer::CullPhase);
         }
 
-        void set_mesh_draw_constants(RenderPass& pass)
+        void set_mesh_draw_constants(RenderPass& pass, const bool alpha = false)
         {
-            // the opaque/alpha split is a shader variant now, the region base is unused by the mesh path
-            // the constants still flush because the alpha pixel shaders read the other pass fields
-            pass.Set(pass_visible_triangles::region_base, 0u);
+            // The mesh g-buffer and visualization draws select their half of the same instance buffer.
+            const uint32_t base = alpha ? Renderer::GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount() / 2u : 0u;
+            pass.Set(pass_visible_triangles::region_base, base);
             pass.Set(pass_visible_triangles::late, false);
         }
     }
@@ -1980,6 +1978,11 @@ namespace spartan
 
     void Renderer::Pass_Material_Resolve(const bool clear_targets, const bool scatter_cleared)
     {
+        static_assert(renderer_max_meshlet_instances <= VIS_MESHLET_MASK + 1u);
+        static_assert(renderer_max_instance_cull_entries <= VIS_IMPOSTOR_MASK + 1u);
+        static_assert(MESHLET_MAX_TRIANGLES <= VIS_TRI_MASK + 1u);
+        static_assert(VIS_CATEGORY_COUNT < (1u << (32u - VIS_CATEGORY_SHIFT)));
+
         if (!use_visibility_buffer())
         {
             Pass_GBuffer_Indirect(clear_targets);
@@ -2021,7 +2024,6 @@ namespace spartan
         //    and clear sky/empty G-buffer pixels when no earlier pass cleared them.
         {
             RenderPass pass("visibility_classify", Renderer_Shader::visibility_classify_c);
-            bind_mesh_shader_geometry(pass);
             pass.Write(80u, tex_albedo);
             pass.Write(81u, tex_normal);
             pass.Write(82u, tex_material);
@@ -2033,7 +2035,6 @@ namespace spartan
             pass.Set(pass_visibility::tile_stride,           tile_stride);
             pass.Set(pass_visibility::clear_gbuffer,         clear_targets ? 1u : 0u);
             pass.Set(pass_visibility::scatter_cleared,       scatter_cleared ? 1u : 0u);
-            pass.Set(pass_visibility::meshlet_half_capacity, meshlet_half_cap);
             pass.Dispatch(tiles_x, tiles_y, 1u);
         }
 
@@ -2169,7 +2170,7 @@ namespace spartan
         {
             RenderPass pass("g_buffer_indirect_alpha");
             // equal, not greater-equal, so only prepass survivors draw, otherwise cutouts render as solid quads
-            RHI_Shader* alpha_primary = mesh_path ? GetShader(Renderer_Shader::meshlet_mesh_alpha_m) : GetShader(Renderer_Shader::gbuffer_indirect_v);
+            RHI_Shader* alpha_primary = mesh_path ? GetShader(Renderer_Shader::meshlet_mesh_m) : GetShader(Renderer_Shader::gbuffer_indirect_v);
             RHI_Shader* alpha_pixel   = GetShader(Renderer_Shader::gbuffer_indirect_p);
             if (mesh_path)
             {
@@ -2190,7 +2191,7 @@ namespace spartan
             if (mesh_path)
             {
                 bind_mesh_shader_geometry(pass);
-                set_mesh_draw_constants(pass);
+                set_mesh_draw_constants(pass, true);
                 pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, (MESH_GRID_ARGS_SLOT + 1) * sizeof(Sb_IndirectDispatchArgs));
             }
             else
@@ -3591,7 +3592,6 @@ namespace spartan
 
         RHI_Shader* grass_vertex = GetShader(Renderer_Shader::grass_blade_v);
         RHI_Shader* grass_pixel = GetShader(Renderer_Shader::grass_gbuffer_p);
-        RHI_Shader* opaque_pixel = GetShader(Renderer_Shader::grass_opaque_p);
 
         // the mesh shader shades every blade vertex exactly once, the instanced draw shades a vertex again whenever it
         // falls out of the post transform cache, which with the heavy grass vertex work costs about a third more
@@ -3720,8 +3720,6 @@ namespace spartan
                 const bool grass_specialized = grass_specialized_for(state);
                 RHI_Shader* shader_vertex = grass_specialized ? grass_vertex : GetShader(Renderer_Shader::grass_gbuffer_v);
                 RHI_Shader* shader_pixel  = grass_specialized ? grass_pixel : GetShader(Renderer_Shader::gbuffer_p);
-                if (grass_specialized && opaque_pixel && opaque_pixel->IsCompiled())
-                    shader_pixel = opaque_pixel;
                 if (!shader_vertex || !shader_vertex->IsCompiled() || !shader_pixel || !shader_pixel->IsCompiled())
                 {
                     continue;
@@ -3817,8 +3815,7 @@ namespace spartan
         }
 
         const bool mesh_path = use_mesh_shaders();
-        if (mesh_path && (!GetShader(Renderer_Shader::meshlet_visualize_m)->IsCompiled() ||
-                          !GetShader(Renderer_Shader::meshlet_visualize_alpha_m)->IsCompiled()))
+        if (mesh_path && !GetShader(Renderer_Shader::meshlet_visualize_m)->IsCompiled())
         {
             return;
         }
@@ -3853,8 +3850,7 @@ namespace spartan
             set_mesh_draw_constants(pass);
             pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, MESH_GRID_ARGS_SLOT * sizeof(Sb_IndirectDispatchArgs));
             pass.ClearColor(0, rhi_color_load);
-            pass.Shaders(Renderer_Shader::meshlet_visualize_alpha_m, Renderer_Shader::meshlet_visualize_p);
-            pass.CullMode(RHI_CullMode::None);
+            set_mesh_draw_constants(pass, true);
             pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, (MESH_GRID_ARGS_SLOT + 1) * sizeof(Sb_IndirectDispatchArgs));
         }
         else

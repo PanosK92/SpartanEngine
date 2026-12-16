@@ -158,7 +158,7 @@ namespace spartan
 
                 if (m_pass_state.sky.warmup_this_frame)
                 {
-                    pass.Shader(Renderer_Shader::light_integration_environment_filter_c, "skysphere_filter");
+                    pass.Shader(Renderer_Shader::light_integration_c, "skysphere_filter");
 
                     const uint32_t mip_count = tex_skysphere->GetMipCount();
                     const uint32_t base_w    = tex_skysphere->GetWidth();
@@ -380,7 +380,7 @@ namespace spartan
                 RHI_CommandList::Copy(tex_staging, tex_environment, false);
                 Pass_Downscale(tex_environment, Renderer_DownsampleFilter::Average);
 
-                pass.Shader(Renderer_Shader::light_integration_environment_filter_c, "clouds_environment_filter");
+                pass.Shader(Renderer_Shader::light_integration_c, "clouds_environment_filter");
                 const uint32_t mip_count = tex_environment->GetMipCount();
                 const uint32_t base_w    = tex_environment->GetWidth();
                 const uint32_t base_h    = tex_environment->GetHeight();
@@ -457,7 +457,10 @@ namespace spartan
     {
         RHI_Texture* tex_lut_brdf_specular = GetRenderTarget(Renderer_RenderTarget::lut_brdf_specular);
 
-        RenderPass pass("lut_brdf_specular", Renderer_Shader::light_integration_brdf_specular_lut_c);
+        RenderPass pass("lut_brdf_specular", Renderer_Shader::light_integration_c);
+        // Environment filtering starts at mip one. Mip zero selects the BRDF integral.
+        pass.Set(pass_light_integration::mip_level, 0u);
+        pass.Bind(Renderer_BindingsSrv::tex, GetStandardTexture(Renderer_StandardTexture::Black));
         pass.Bind(Renderer_BindingsUav::tex, tex_lut_brdf_specular);
         pass.Dispatch(tex_lut_brdf_specular);
         return pass.Ready();
@@ -564,12 +567,10 @@ namespace spartan
         RHI_Shader* clear    = GetShader(Renderer_Shader::car_rain_clear_c);
         RHI_Shader* move     = GetShader(Renderer_Shader::car_rain_simulate_c);
         RHI_Shader* spawn    = GetShader(Renderer_Shader::car_rain_spawn_c);
-        RHI_Shader* insert   = GetShader(Renderer_Shader::car_rain_insert_c);
-        RHI_Shader* target   = GetShader(Renderer_Shader::car_rain_target_c);
-        RHI_Shader* merge    = GetShader(Renderer_Shader::car_rain_merge_c);
+        RHI_Shader* spatial  = GetShader(Renderer_Shader::car_rain_spatial_c);
         RHI_Shader* erode    = GetShader(Renderer_Shader::car_dirt_erode_c);
         RHI_Shader* deposit  = GetShader(Renderer_Shader::car_dirt_deposit_c);
-        for (RHI_Shader* shader : { clear, move, spawn, insert, target, merge, erode, deposit })
+        for (RHI_Shader* shader : { clear, move, spawn, spatial, erode, deposit })
         {
             if (!shader || !shader->IsCompiled())
                 return;
@@ -672,20 +673,17 @@ namespace spartan
         }
         if (state.wet)
         {
-            for (RHI_Shader* shader : { insert, target, merge })
+            begin(spatial);
+            pass.Set(pass_car_rain::reset, reset);
+            for (uint32_t phase : { pass_car_rain::insert, pass_car_rain::target, pass_car_rain::merge })
             {
-                begin(shader);
+                pass.Set(pass_car_rain::phase, phase);
                 bind_drops();
                 pass.Bind("rain_links", state.links.get());
-                if (shader == insert)
-                    pass.Set(pass_car_rain::reset, reset);
-                if (shader == merge)
-                {
-                    pass.Bind("rain_geometry", state.geometry.get());
-                    pass.Bind("rain_draw", Renderer_Buffer::CarRainDrops);
-                    pass.Bind("rain_loads", state.loads.get());
-                    pass.Bind("tex_car_rain_ids_uav", Renderer_RenderTarget::car_rain_ids);
-                }
+                pass.Bind("rain_geometry", state.geometry.get());
+                pass.Bind("rain_draw", Renderer_Buffer::CarRainDrops);
+                pass.Bind("rain_loads", state.loads.get());
+                pass.Bind("tex_car_rain_ids_uav", Renderer_RenderTarget::car_rain_ids);
                 pass.Dispatch(groups, 1);
             }
         }

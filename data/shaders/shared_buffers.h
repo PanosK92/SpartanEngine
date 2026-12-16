@@ -651,6 +651,18 @@ namespace pass_clouds
     static const SHARED_UINT environment_row = 0; // uint, environment, first pixel row of the strip
 }
 
+namespace pass_lens_drops
+{
+    static const SHARED_UINT phase      = 0;
+    static const SHARED_UINT clear_grid = 0;
+    static const SHARED_UINT simulate   = 1;
+    static const SHARED_UINT spawn      = 2;
+    static const SHARED_UINT insert     = 3;
+    static const SHARED_UINT target     = 4;
+    static const SHARED_UINT merge      = 5;
+    static const SHARED_UINT lights     = 6;
+}
+
 #define CAR_RAIN_CAPACITY 131000u
 #define CAR_RAIN_GRID_SIZE 262144u
 namespace pass_car_rain
@@ -669,6 +681,10 @@ namespace pass_car_rain
     static const SHARED_UINT count        = 17; // commands or impact samples
     static const SHARED_UINT reset        = 18; // water, dirt, paint
     static const SHARED_UINT warmup       = 19;
+    static const SHARED_UINT phase        = 19; // spatial passes only
+    static const SHARED_UINT insert       = 0;
+    static const SHARED_UINT target       = 1;
+    static const SHARED_UINT merge        = 2;
 }
 
 // every ocean shader through ocean_common.hlsl
@@ -741,9 +757,12 @@ namespace pass_xr_mirror
 
 namespace pass_bloom
 {
-    static const SHARED_UINT prefilter = 0; // bool, downsample from the scene
-    static const SHARED_UINT composite = 0; // bool, upsample into the frame
-    static const SHARED_UINT weight    = 1; // float, fraction of the lower mip
+    static const SHARED_UINT phase       = 0;
+    static const SHARED_UINT weight      = 1; // float, fraction of the lower mip
+    static const SHARED_UINT prefilter   = 0;
+    static const SHARED_UINT downsample  = 1;
+    static const SHARED_UINT reconstruct = 2;
+    static const SHARED_UINT composite   = 3;
 }
 
 namespace pass_output
@@ -792,13 +811,18 @@ namespace pass_spd
 
 namespace pass_blur
 {
-    static const SHARED_UINT radius   = 0; // float
-    static const SHARED_UINT vertical = 1; // bool
+    static const SHARED_UINT radius     = 0; // float
+    static const SHARED_UINT vertical   = 1; // bool
     // composite, pixel rectangle of the target the blurred backdrop is copied into
-    static const SHARED_UINT rect_x0  = 2; // float
-    static const SHARED_UINT rect_y0  = 3; // float
-    static const SHARED_UINT rect_x1  = 4; // float
-    static const SHARED_UINT rect_y1  = 5; // float
+    static const SHARED_UINT rect_x0    = 2; // float
+    static const SHARED_UINT rect_y0    = 3; // float
+    static const SHARED_UINT rect_x1    = 4; // float
+    static const SHARED_UINT rect_y1    = 5; // float
+    static const SHARED_UINT phase      = 6;
+    static const SHARED_UINT gaussian   = 0;
+    static const SHARED_UINT downsample = 1;
+    static const SHARED_UINT composite  = 2;
+    static const SHARED_UINT lens       = 3;
 }
 
 namespace pass_particles
@@ -1239,16 +1263,16 @@ struct SurvivingInstance
 #define IMPOSTOR_ARGS_SLOT              8u
 #define IMPOSTOR_GRID_ARGS_SLOT         10u
 
-// 32-bit visibility buffer encoding:
-//   0                                                      = sky / non-visibility pixel
-//   VIS_FLAG_MESHLET  | (mi_idx << 7) | tri_id             = meshlet triangle (mi_idx < 2^23, tri_id < 124)
-//   VIS_FLAG_IMPOSTOR | impostor_idx                       = batched tree impostor quad
-#define VIS_FLAG_MESHLET                0x40000000u
-#define VIS_FLAG_IMPOSTOR               0x80000000u
+// A visibility ID stores (category + 1) in the top three bits. Zero is sky.
+// Meshlet payloads use 22 bits relative to the opaque or alpha half and 7 for the triangle.
+// Impostors use all 29 payload bits for the quad index.
+#define VIS_CATEGORY_SHIFT              29u
+#define VIS_CATEGORY_TAG(category)      (((category) + 1u) << VIS_CATEGORY_SHIFT)
+#define VIS_FLAG_IMPOSTOR               VIS_CATEGORY_TAG(VIS_CATEGORY_IMPOSTOR)
 #define VIS_TRI_BITS                    7u
 #define VIS_TRI_MASK                    ((1u << VIS_TRI_BITS) - 1u)
-#define VIS_MESHLET_MASK                0x007FFFFFu
-#define VIS_IMPOSTOR_MASK               0x7FFFFFFFu
+#define VIS_IMPOSTOR_MASK               ((1u << VIS_CATEGORY_SHIFT) - 1u)
+#define VIS_MESHLET_MASK                (VIS_IMPOSTOR_MASK >> VIS_TRI_BITS)
 #define VIS_TILE_SIZE                   8u
 #define VIS_CATEGORY_OPAQUE             0u
 #define VIS_CATEGORY_ALPHA              1u
@@ -1394,6 +1418,7 @@ struct MeshletBounds
 #define CLUSTER_COUNT_Z     24
 #define CLUSTER_COUNT_TOTAL (CLUSTER_COUNT_X * CLUSTER_COUNT_Y * CLUSTER_COUNT_Z)
 #define CLUSTER_MAX_LIGHTS  256
+#define CLUSTER_LIGHT_CAPACITY 16384u // size of the source light buffer
 
 // visible triangle, packed into a single uint
 // high 24 bits: meshlet instance index (16M cap), low 8 bits: triangle index within the meshlet (124 cap)

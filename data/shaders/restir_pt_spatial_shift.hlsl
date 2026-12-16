@@ -65,6 +65,7 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID, uint group_index : SV_Grou
     uint2 size;
     tex_uav.GetDimensions(size.x, size.y);
     float2 resolution = float2(size);
+    uint direct_mask = 0u;
     if (all(pixel < size))
     {
         tex_uav[pixel] = 0.0f;
@@ -73,34 +74,64 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID, uint group_index : SV_Grou
         float2 uv = restir_primary_uv(pixel, uint2(resolution));
         float depth = all(pixel < uint2(resolution * get_render_uv_scale()))
             ? tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r : 0.0f;
-        Reservoir center = load_pair_reservoir(pixel);
-        if (depth > 0.0f && is_reservoir_valid(center) && center.M > 0.0f && center.W > 0.0f)
+        // Classify from just the packed path and weights. Reconstructing
+        // the endpoint here would duplicate the work of each replay lane.
+        if (depth > 0.0f)
         {
-            bool needs_replay = center.sample.rc_length > 2u ||
-                (!has_reconnection(center.sample) && (!is_sky_sample(center.sample) || !is_nee_sample(center.sample)));
-            for (uint t = 0u; t < RESTIR_PAIRING_COUNT; ++t)
+            float4 info = tex_reservoir_prev3[pixel];
+            if (info.w > 0.0f && tex_reservoir_prev2[pixel].w > 0.0f)
             {
-                int2 partner = restir_pairing_partner(pixel, t);
-                if (!is_neighbor_gbuffer_compatible(pixel, partner, resolution))
-                    continue;
-                if (needs_replay)
+                PathSample path = (PathSample)0;
+                unpack_path_info(asuint(info.y), path);
+                bool needs_replay = path.rc_length > 2u ||
+                    (!has_reconnection(path) && (!is_sky_sample(path) || !is_nee_sample(path)));
+                for (uint t = 0u; t < RESTIR_PAIRING_COUNT; ++t)
                 {
-                    uint slot;
-                    InterlockedAdd(replay_count, 1u, slot);
-                    replay_pairs[slot] = uint3(pixel, t);
+                    int2 partner = restir_pairing_partner(pixel, t);
+                    if (!is_neighbor_gbuffer_compatible(pixel, partner, resolution))
+                        continue;
+                    if (needs_replay)
+                    {
+                        uint slot;
+                        InterlockedAdd(replay_count, 1u, slot);
+                        replay_pairs[slot] = uint3(pixel, t);
+                    }
+                    else
+                        direct_mask |= 1u << t;
                 }
-                else
-                    store_pair_shift(pixel, t, evaluate_pair_shift(pixel, t, center, resolution));
             }
         }
     }
-    // No early returns: even edge/sky lanes participate in replay compaction.
     // Order the UAV clears before another lane writes a queued pair's result.
     AllMemoryBarrierWithGroupSync();
-    for (uint i = group_index; i < replay_count; i += THREAD_GROUP_COUNT)
+
+    // First service all direct neighbors of this pixel with a single unpack.
+    // Subsequent iterations service one compacted pair per lane, sharing the
+    // same compiled shift code without keeping a reservoir across the barrier.
+    [loop]
+    for (uint i = group_index; i < THREAD_GROUP_COUNT + replay_count; i += THREAD_GROUP_COUNT)
     {
-        uint3 pair = replay_pairs[i];
-        store_pair_shift(pair.xy, pair.z,
-            evaluate_pair_shift(pair.xy, pair.z, load_pair_reservoir(pair.xy), resolution));
+        uint2 source = pixel;
+        uint mask = direct_mask;
+        if (i >= THREAD_GROUP_COUNT)
+        {
+            uint3 pair = replay_pairs[i - THREAD_GROUP_COUNT];
+            source = pair.xy;
+            mask = 1u << pair.z;
+        }
+        if (mask == 0u)
+            continue;
+
+        Reservoir center = load_pair_reservoir(source);
+        if (!is_reservoir_valid(center))
+            continue;
+
+        [loop]
+        while (mask != 0u)
+        {
+            uint table = firstbitlow(mask);
+            store_pair_shift(source, table, evaluate_pair_shift(source, table, center, resolution));
+            mask &= mask - 1u;
+        }
     }
 }

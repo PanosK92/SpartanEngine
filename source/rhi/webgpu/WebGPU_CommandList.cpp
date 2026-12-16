@@ -1264,21 +1264,7 @@ namespace spartan
 
     void RHI_CommandList::set_pipeline_state(RHI_PipelineState& pso)
     {
-        pso.Prepare();
-        SP_ASSERT(m_state == RHI_CommandListState::Recording);
-
-        if (!m_pipeline_state_dirty && m_pso.GetHash() == pso.GetHash() && m_pso.use_standard_resources == pso.use_standard_resources)
-            return;
-
-        ResetTrackedBindings();
-
-        // a matching vertex shader and array index means the same attachments continue, so load instead of clear
-        const bool same_pass = m_pso.shaders[RHI_Shader_Type::Vertex] != nullptr && m_pso.shaders[RHI_Shader_Type::Vertex] == pso.shaders[RHI_Shader_Type::Vertex] && m_pso.render_target_array_index == pso.render_target_array_index;
-        m_load_depth_render_target = same_pass && pso.render_target_depth_texture == m_pso.render_target_depth_texture;
-        for (uint32_t i = 0; i < rhi_max_render_target_count; i++)
-        {
-            m_load_color_render_targets[i] = same_pass && pso.render_target_color_textures[i] == m_pso.render_target_color_textures[i];
-        }
+        PreparePipelineState(pso);
 
         RHI_Pipeline* pipeline                         = nullptr;
         RHI_Device::GetOrCreatePipeline(pso, pipeline);
@@ -1291,7 +1277,6 @@ namespace spartan
         }
 
         m_pso         = pso;
-        m_pso_pending = pso;
         m_pipeline    = pipeline;
         m_cull_mode   = pso.cull_mode;
 

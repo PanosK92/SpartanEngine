@@ -10,20 +10,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "brdf.hlsl"
 //====================
 
-// van der corput radical inverse, dammertz notes on hammersley on hemisphere
-float radical_inverse_vdc(uint bits)
-{
-     bits = (bits << 16u) | (bits >> 16u);
-     bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
-     bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
-     bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
-     bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
-     return float(bits) * 2.3283064365386963e-10f; // / 0x100000000
-}
-
 float2 hammersley(uint i, uint n)
 {
-    return float2(float(i) / float(n), radical_inverse_vdc(i));
+    return float2(float(i) / float(n), float(reversebits(i)) * 2.3283064365386963e-10f);
 }
 
 // importance sample the ggx distribution, returns a halfway vector in world space
@@ -48,8 +37,8 @@ float3 importance_sample_ggx(float2 Xi, float3 N, float roughness)
     return normalize(sampleVec);
 }
 
-// monte carlo specular brdf integral for a single f0, used to build the env lut
-float integrate_brdf_scalar(float n_dot_v, float roughness, float f0_val)
+// Both endpoints of the split sum share the same 1024 directions, visibility and PDF.
+float2 integrate_brdf(float n_dot_v, float roughness)
 {
     const uint sample_count = 1024;
 
@@ -61,9 +50,8 @@ float integrate_brdf_scalar(float n_dot_v, float roughness, float f0_val)
 
     float  alpha  = D_GGX_Alpha(roughness);
     float  alpha2 = alpha * alpha;
-    float3 f0     = float3(f0_val, f0_val, f0_val);
-
-    float integral = 0.0f;
+    float2 integral = 0.0f;
+    [loop]
     for (uint i = 0; i < sample_count; ++i)
     {
         float2 Xi     = hammersley(i, sample_count);
@@ -79,25 +67,14 @@ float integrate_brdf_scalar(float n_dot_v, float roughness, float f0_val)
             // never pick up grazing fresnel and rt/ibl specular stays a faint 4 percent tint
             float  d    = D_GGX(n_dot_h, alpha2);
             float  vis  = V_SmithGGX(n_dot_v, n_dot_l, alpha2);
-            float3 f    = F_Schlick(f0, 1.0f, v_dot_h);
-            float  brdf = (d * vis * f).r;
+            float  bias = F_Schlick(0.0f, 1.0f, v_dot_h);
             float  pdf  = (d * n_dot_h / (4.0f * v_dot_h)) + 1e-5f;
 
-            integral += brdf * n_dot_l / pdf;
+            integral += (d * vis * float2(1.0f, bias)) * n_dot_l / pdf;
         }
     }
-    return integral / float(sample_count);
-}
-
-// split-sum env lut, returns (A, B) where F = F0 * A + B
-float2 integrate_brdf(float n_dot_v, float roughness)
-{
-    float int0 = integrate_brdf_scalar(n_dot_v, roughness, 0.0f);
-    float int1 = integrate_brdf_scalar(n_dot_v, roughness, 1.0f);
-    float A    = int1 - int0;
-    float B    = int0;
-    
-    return float2(A, B);
+    // F = F0 * A + B
+    return float2(integral.x - integral.y, integral.y) / float(sample_count);
 }
 
 // prefilter the environment map for specular ibl, blur scales with roughness
@@ -172,13 +149,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     const float2 uv = (thread_id.xy + 0.5f) / resolution_out;
     float4 color    = 1.0f;
     
-    #if BRDF_SPECULAR_LUT
-    color.rg = integrate_brdf(uv.x, uv.y);
-    #endif
-    
-    #if ENVIRONMENT_FILTER
-    color.rgb = prefilter_environment(uv);
-    #endif
+    [branch] if (pass_uint(pass_light_integration::mip_level) == 0u)
+        color.rg = integrate_brdf(uv.x, uv.y);
+    else
+        color.rgb = prefilter_environment(uv);
     
     tex_uav[thread_id.xy] = color;
 }

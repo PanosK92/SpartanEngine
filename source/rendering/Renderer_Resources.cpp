@@ -264,6 +264,7 @@ namespace spartan
         at(buffers, Renderer_Buffer::SpdCounter)         = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage,  static_cast<uint32_t>(sizeof(uint32_t)),    1,                                      &spd_counter_value, true, "spd_counter");
         at(buffers, Renderer_Buffer::SpdCounterCompute)  = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage,  static_cast<uint32_t>(sizeof(uint32_t)),    1,                                      &spd_counter_value, true, "spd_counter_compute");
         at(buffers, Renderer_Buffer::MaterialParameters) = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage,  static_cast<uint32_t>(sizeof(Sb_Material)), rhi_max_array_size,                     nullptr,            false, "materials");
+        static_assert(rhi_max_array_size == CLUSTER_LIGHT_CAPACITY);
         at(buffers, Renderer_Buffer::LightParameters)    = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage,  static_cast<uint32_t>(sizeof(Sb_Light)),    rhi_max_array_size,                     nullptr,            false, "lights");
         at(buffers, Renderer_Buffer::DummyInstance)      = make_shared<RHI_Buffer>(RHI_Buffer_Type::Instance, sizeof(Instance),                           static_cast<uint32_t>(identity.size()), &identity,          true, "dummy_instance_buffer");
         // one record per tlas instance, scattered foliage enters per instance so this outgrows the entity count
@@ -1663,8 +1664,7 @@ namespace spartan
             { Renderer_Shader::tessellation_d,                        RHI_Shader_Type::Domain,  "common_tessellation.hlsl"                                                   },
 
             // light
-            { Renderer_Shader::light_integration_brdf_specular_lut_c, RHI_Shader_Type::Compute, "light_integration.hlsl",                     RHI_Vertex_Type::Max, "BRDF_SPECULAR_LUT" },
-            { Renderer_Shader::light_integration_environment_filter_c,RHI_Shader_Type::Compute, "light_integration.hlsl",                     RHI_Vertex_Type::Max, "ENVIRONMENT_FILTER"      },
+            { Renderer_Shader::light_integration_c,                   RHI_Shader_Type::Compute, "light_integration.hlsl"                                                    },
             { Renderer_Shader::light_c,                               RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, rt ? "RAY_TRACING_ENABLED" : nullptr },
             { Renderer_Shader::light_standard_c,                      RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_STANDARD" },
             { Renderer_Shader::light_standard_lean_c,                 RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_FRAME_LEAN", true, true },
@@ -1682,13 +1682,10 @@ namespace spartan
             { Renderer_Shader::light_image_based_c,                   RHI_Shader_Type::Compute, "light_image_based.hlsl"                                                     },
 
             // blur
-            { Renderer_Shader::blur_gaussian_c,                       RHI_Shader_Type::Compute, "blur.hlsl"                                                                  },
-            { Renderer_Shader::blur_composite_c,                      RHI_Shader_Type::Compute, "blur.hlsl",                                  RHI_Vertex_Type::Max, "PASS_BLUR_COMPOSITE" },
-            { Renderer_Shader::blur_downsample_c,                     RHI_Shader_Type::Compute, "blur.hlsl",                                  RHI_Vertex_Type::Max, "PASS_BLUR_DOWNSAMPLE" },
+            { Renderer_Shader::blur_c,                                RHI_Shader_Type::Compute, "blur.hlsl"                                                                    },
 
             // bloom
-            { Renderer_Shader::bloom_downsample_c,                    RHI_Shader_Type::Compute, "bloom.hlsl"                                                                 },
-            { Renderer_Shader::bloom_upsample_c,                      RHI_Shader_Type::Compute, "bloom.hlsl",                                 RHI_Vertex_Type::Max, "UPSAMPLE" },
+            { Renderer_Shader::bloom_c,                               RHI_Shader_Type::Compute, "bloom.hlsl"                                                                   },
 
             // amd fidelityfx
             { Renderer_Shader::ffx_cas_c,                             RHI_Shader_Type::Compute, "amd_fidelity_fx/cas.hlsl"                                                   },
@@ -1722,15 +1719,8 @@ namespace spartan
             { Renderer_Shader::vhs_c,                                 RHI_Shader_Type::Compute, "vhs.hlsl"                                                                   },
             { Renderer_Shader::cinematic_c,                           RHI_Shader_Type::Compute, "cinematic.hlsl"                                                             },
             { Renderer_Shader::lens_rain_c,                           RHI_Shader_Type::Compute, "lens_rain.hlsl"                                                             },
-            { Renderer_Shader::lens_rain_blur_c,                      RHI_Shader_Type::Compute, "lens_rain.hlsl",                             RHI_Vertex_Type::Max, "BLUR"      },
             { Renderer_Shader::lens_rain_composite_c,                 RHI_Shader_Type::Compute, "lens_rain.hlsl",                             RHI_Vertex_Type::Max, "COMPOSITE" },
-            { Renderer_Shader::lens_drops_clear_c,                    RHI_Shader_Type::Compute, "lens_drops.hlsl",                            RHI_Vertex_Type::Max, "CLEAR"    },
-            { Renderer_Shader::lens_drops_simulate_c,                 RHI_Shader_Type::Compute, "lens_drops.hlsl",                            RHI_Vertex_Type::Max, "SIMULATE" },
-            { Renderer_Shader::lens_drops_spawn_c,                    RHI_Shader_Type::Compute, "lens_drops.hlsl",                            RHI_Vertex_Type::Max, "SPAWN"    },
-            { Renderer_Shader::lens_drops_insert_c,                   RHI_Shader_Type::Compute, "lens_drops.hlsl",                            RHI_Vertex_Type::Max, "INSERT"   },
-            { Renderer_Shader::lens_drops_target_c,                   RHI_Shader_Type::Compute, "lens_drops.hlsl",                            RHI_Vertex_Type::Max, "TARGET"   },
-            { Renderer_Shader::lens_drops_merge_c,                    RHI_Shader_Type::Compute, "lens_drops.hlsl",                            RHI_Vertex_Type::Max, "MERGE"    },
-            { Renderer_Shader::lens_drops_lights_c,                   RHI_Shader_Type::Compute, "lens_drops.hlsl",                            RHI_Vertex_Type::Max, "LIGHTS"   },
+            { Renderer_Shader::lens_drops_c,                          RHI_Shader_Type::Compute, "lens_drops.hlsl"                                                              },
 
             { Renderer_Shader::output_c,                              RHI_Shader_Type::Compute, "output.hlsl"                                                                },
             { Renderer_Shader::motion_blur_c,                         RHI_Shader_Type::Compute, "motion_blur.hlsl"                                                           },
@@ -1758,7 +1748,6 @@ namespace spartan
             { Renderer_Shader::depth_prepass_indirect_alpha_test_p,   RHI_Shader_Type::Pixel,   "depth_prepass.hlsl"                                                         },
             { Renderer_Shader::depth_prepass_mesh_alpha_p,            RHI_Shader_Type::Pixel,   "depth_prepass.hlsl",                         RHI_Vertex_Type::Max, "DEPTH_MESH_ALPHA", true, false, nullptr, true },
             { Renderer_Shader::meshlet_mesh_m,                        RHI_Shader_Type::MeshShader,    "meshlet_mesh.hlsl",                          RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
-            { Renderer_Shader::meshlet_mesh_alpha_m,                  RHI_Shader_Type::MeshShader,    "meshlet_mesh.hlsl",                          RHI_Vertex_Type::Max, "GBUFFER_ALPHA", true, false, nullptr, true },
             { Renderer_Shader::grass_mesh_m,                          RHI_Shader_Type::MeshShader,    "grass_mesh.hlsl",                            RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::meshlet_mesh_depth_m,                  RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::meshlet_mesh_depth_alpha_m,            RHI_Shader_Type::MeshShader,    "meshlet_mesh_depth.hlsl",                    RHI_Vertex_Type::Max, "DEPTH_ALPHA", true, false, nullptr, true },
@@ -1776,7 +1765,6 @@ namespace spartan
             { Renderer_Shader::visibility_resolve_alpha_c,            RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "ALPHA_SPECIALIZED", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_impostor_c,         RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "IMPOSTOR_SPECIALIZED", true, false, nullptr, true },
             { Renderer_Shader::meshlet_visualize_m,                   RHI_Shader_Type::MeshShader, "meshlet_mesh.hlsl", RHI_Vertex_Type::Max, "MESHLET_VISUALIZE", true, false, nullptr, true },
-            { Renderer_Shader::meshlet_visualize_alpha_m,             RHI_Shader_Type::MeshShader, "meshlet_mesh.hlsl", RHI_Vertex_Type::Max, "MESHLET_VISUALIZE", true, false, "GBUFFER_ALPHA", true },
             { Renderer_Shader::meshlet_visualize_v,                   RHI_Shader_Type::Vertex,  "meshlet_visualize.hlsl"                                                     },
             { Renderer_Shader::meshlet_visualize_p,                   RHI_Shader_Type::Pixel,   "meshlet_visualize.hlsl"                                                     },
 
@@ -1828,9 +1816,7 @@ namespace spartan
             { Renderer_Shader::car_rain_clear_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "CLEAR"                          },
             { Renderer_Shader::car_rain_simulate_c,                   RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "SIMULATE"                       },
             { Renderer_Shader::car_rain_spawn_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "SPAWN"                          },
-            { Renderer_Shader::car_rain_insert_c,                     RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "INSERT"                         },
-            { Renderer_Shader::car_rain_target_c,                     RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "TARGET"                         },
-            { Renderer_Shader::car_rain_merge_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "MERGE"                          },
+            { Renderer_Shader::car_rain_spatial_c,                    RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "RAIN_SPATIAL" },
             { Renderer_Shader::car_dirt_erode_c,                      RHI_Shader_Type::Compute, "car_dirt.hlsl",                              RHI_Vertex_Type::Max, "CAR_ERODE"                      },
             { Renderer_Shader::car_dirt_deposit_c,                    RHI_Shader_Type::Compute, "car_dirt.hlsl",                              RHI_Vertex_Type::Max, "CAR_DEPOSIT"                    },
 
@@ -1865,7 +1851,6 @@ namespace spartan
             { Renderer_Shader::grass_gbuffer_v,                       RHI_Shader_Type::Vertex,  "grass_vertex.hlsl",                          RHI_Vertex_Type::PosUvNorTan   },
             { Renderer_Shader::grass_blade_v,                         RHI_Shader_Type::Vertex,  "grass_vertex.hlsl",                          RHI_Vertex_Type::PosUvNorTan, "GRASS_SPECIALIZED" },
             { Renderer_Shader::grass_gbuffer_p,                       RHI_Shader_Type::Pixel,   "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "GRASS_SPECIALIZED" },
-            { Renderer_Shader::grass_opaque_p,                        RHI_Shader_Type::Pixel,   "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "GRASS_SPECIALIZED", true, false, "GRASS_OPAQUE" },
 
             // gpu texture compression, synchronous so encode-on-load can wait
             { Renderer_Shader::texture_compress_bc1_c,                RHI_Shader_Type::Compute, "texture_compress_bc1.hlsl",                  RHI_Vertex_Type::Max, nullptr,                         true },

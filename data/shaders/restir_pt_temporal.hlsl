@@ -311,52 +311,50 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID)
                 float  src_metallic    = temporal.sample.src_metallic;
                 float3 src_view_dir    = normalize(buffer_frame.camera_position_previous - src_primary_pos);
 
-                ShiftResult shift_t_to_c = try_reconnection_shift(
-                    temporal.sample,
-                    src_primary_pos,
-                    pos_ws,
-                    normal_ws,
-                    view_dir,
-                    albedo,
-                    roughness,
-                    metallic,
-                    src_view_dir,
-                    geometric_normal_ws
-                );
-
-                if (temporal.W > 0.0f && shift_t_to_c.ok)
+                // Evaluate both MIS directions independently. Keep one copy of the
+                // full reconnection and visibility code, even on long replay paths.
+                [loop]
+                for (uint direction = 0u; direction < 2u; ++direction)
                 {
-                    shift_t_to_c.f_dst *= trace_shift_transmittance(shift_t_to_c.sample, pos_ws, geometric_normal_ws);
-                    if (any(shift_t_to_c.f_dst > 0.0f))
+                    bool reverse = direction != 0u;
+                    if ((reverse ? current.W : temporal.W) <= 0.0f)
+                        continue;
+
+                    PathSample source = temporal.sample;
+                    if (reverse)
+                        source = current.sample;
+                    float3 dst_pos = reverse ? src_primary_pos : pos_ws;
+                    float3 dst_geo = reverse ? src_geometric_normal_ws : geometric_normal_ws;
+                    ShiftResult shift = try_reconnection_shift(
+                        source,
+                        reverse ? pos_ws : src_primary_pos,
+                        dst_pos,
+                        reverse ? src_normal_ws : normal_ws,
+                        reverse ? src_view_dir : view_dir,
+                        reverse ? src_albedo : albedo,
+                        reverse ? src_roughness : roughness,
+                        reverse ? src_metallic : metallic,
+                        reverse ? view_dir : src_view_dir,
+                        dst_geo,
+                        reverse
+                    );
+                    if (!shift.ok)
+                        continue;
+
+                    shift.f_dst *= trace_shift_transmittance(shift.sample, dst_pos, dst_geo);
+                    if (reverse)
                     {
-                        target_temp   = target_scalar(shift_t_to_c.f_dst);
-                        jacobian_temp = shift_t_to_c.jacobian;
-                        f_temp        = shift_t_to_c.f_dst;
-                        temporal_shifted_sample = shift_t_to_c.sample;
+                        target_cur_at_temp   = target_scalar(shift.f_dst);
+                        jacobian_cur_at_temp = shift.jacobian;
+                    }
+                    else if (any(shift.f_dst > 0.0f))
+                    {
+                        target_temp   = target_scalar(shift.f_dst);
+                        jacobian_temp = shift.jacobian;
+                        f_temp        = shift.f_dst;
+                        temporal_shifted_sample = shift.sample;
                         temporal_shifted_sample.F = f_temp;
                     }
-                }
-
-                // Evaluate the backward density independently of the forward draw. It must
-                // include visibility too, just like the spatial pre-pass in both directions.
-                ShiftResult shift_c_to_t = try_reconnection_shift(
-                    current.sample,
-                    pos_ws,
-                    src_primary_pos,
-                    src_normal_ws,
-                    src_view_dir,
-                    src_albedo,
-                    src_roughness,
-                    src_metallic,
-                    view_dir,
-                    src_geometric_normal_ws,
-                    true
-                );
-                if (current.W > 0.0f && shift_c_to_t.ok)
-                {
-                    shift_c_to_t.f_dst *= trace_shift_transmittance(shift_c_to_t.sample, src_primary_pos, src_geometric_normal_ws);
-                    target_cur_at_temp   = target_scalar(shift_c_to_t.f_dst);
-                    jacobian_cur_at_temp = shift_c_to_t.jacobian;
                 }
             }
         }

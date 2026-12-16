@@ -131,12 +131,6 @@ float2 rain_ripples(float2 xz, float rain, float time)
 // and every offset inside a drop is lifted from that plane back onto the face before it is measured, so a drop
 // stays round on the paint however the panel curves or tilts, every drop sags under gravity
 // the occupied car does not use this, its water is simulated drop by drop (rain_car below)
-struct RainDropForces
-{
-    float3 lean;       // object space specific force, in g
-    float3x3 rotation; // rows are the object's world axes
-};
-
 struct RainDrop
 {
     bool   present;
@@ -156,8 +150,10 @@ RainDrop rain_drop_in_cell(int2 cell, int period, uint salt, float density, floa
     float epoch   = floor(time / life + h.x);
     int2 seed     = cell + int2(int(epoch) * 131, int(epoch) * 71);
 
-    RainDrop drop;
+    RainDrop drop = (RainDrop)0;
     drop.present  = rain_hash(seed, salt + 2u) < density;
+    if (!drop.present)
+        return drop;
     drop.radius   = 0.14f + 0.16f * rain_hash(seed, salt + 4u);
     drop.centre   = 0.5f + (rain_hash2(seed, salt + 6u) - 0.5f) * (1.0f - 3.2f * drop.radius);
     drop.seed     = rain_hash(seed, salt + 8u);
@@ -302,7 +298,8 @@ void rain_vein_set(float2 uv, float2 dir, uint axis, float3 n, float density, fl
     float3 side_t  = normalize(rain_lift(side, axis, n));
     float3 dir_t   = normalize(rain_lift(dir, axis, n));
 
-    [unroll]
+    // This body runs inside the two projection and direction loops. Keep one copy of the path solver.
+    [loop]
     for (uint k = 0; k < 2; k++)
     {
         // a path can lean out of its own pair, so the nearer neighbour pair is checked too
@@ -315,7 +312,7 @@ void rain_vein_set(float2 uv, float2 dir, uint axis, float3 n, float density, fl
         float gap  = max(0.0f, 0.3f + 0.6f * sin(b * (6.0f + 6.0f * h.y) + h.x * 6.2832f + time * 0.017f) + 0.25f * sin(b * (15.0f + 7.0f * h.w) + h.z * 6.2832f - time * 0.011f));
         float zig  = 0.08f * rain_noise(b / 0.018f, pair, salt + 7u) + 0.04f * rain_noise(b / 0.007f, pair, salt + 9u);
 
-        [unroll]
+        [loop]
         for (uint v = 0; v < 2; v++)
         {
             int path     = pair * 2 + int(v);
@@ -368,7 +365,7 @@ void rain_vein_set(float2 uv, float2 dir, uint axis, float3 n, float density, fl
 
 // p, n and pull are object space, pull is what drives the water (gravity plus the car's lean) in g
 // returns coverage and writes the object space slope of the water and its contact line
-float rain_veins(float3 p, float3 n, float3 pull, float density, float footprint, float time, RainDropForces forces, out float3 slope, out float rim)
+float rain_veins(float3 p, float3 n, float3 pull, float density, float footprint, float time, out float3 slope, out float rim)
 {
     slope          = 0.0f;
     rim            = 0.0f;
@@ -378,7 +375,7 @@ float rain_veins(float3 p, float3 n, float3 pull, float density, float footprint
     float share;
     rain_planes(n, major, minor, share);
 
-    [unroll]
+    [loop]
     for (uint k = 0; k < 2; k++)
     {
         uint axis    = k == 0 ? major : minor;
@@ -402,7 +399,7 @@ float rain_veins(float3 p, float3 n, float3 pull, float density, float footprint
         float bin        = floor(angle);
         float mix        = angle - bin;
         float2 uv        = rain_plane(p, axis);
-        [unroll]
+        [loop]
         for (uint j = 0; j < 2; j++)
         {
             float w = (j == 0 ? 1.0f - mix : mix) * weight * saturate(pull_l / 0.15f);
@@ -420,7 +417,7 @@ float rain_veins(float3 p, float3 n, float3 pull, float density, float footprint
 }
 
 // p and n are object space, returns coverage and writes the object space slope of the drop's cap
-float rain_drops(float3 p, float3 n, float density, float footprint, float time, RainDropForces forces, out float3 slope, out float rim)
+float rain_drops(float3 p, float3 n, float density, float footprint, float time, float3 gravity, out float3 slope, out float rim)
 {
     slope          = 0.0f;
     rim            = 0.0f;
@@ -429,9 +426,9 @@ float rain_drops(float3 p, float3 n, float density, float footprint, float time,
     uint major, minor;
     float share;
     rain_planes(n, major, minor, share);
-    float3 lean = forces.lean - n * dot(forces.lean, n);
+    float3 lean = gravity - n * dot(gravity, n);
 
-    [unroll]
+    [loop]
     for (uint k = 0; k < 2; k++)
     {
         uint axis    = k == 0 ? major : minor;
@@ -440,7 +437,7 @@ float rain_drops(float3 p, float3 n, float density, float footprint, float time,
             continue;
 
         float2 uv = rain_plane(p, axis);
-        [unroll]
+        [loop]
         for (uint layer = 0; layer < 3; layer++)
         {
             // a clinging 5 mm mist, then the 1.2 cm and 2.4 cm drops that carry most of the water
@@ -758,9 +755,7 @@ float2 rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout
 
         // everything in the object's frame, gravity sags every drop
         float3x3 r = s.object_rotation;
-        RainDropForces forces;
-        forces.lean     = mul(r, float3(0.0f, -1.0f, 0.0f));
-        forces.rotation = r;
+        float3 gravity = mul(r, float3(0.0f, -1.0f, 0.0f));
 
         // beads, on anything not facing the ground
         if (s.footprint < 0.012f && smooth_surface > 0.0f)
@@ -770,7 +765,7 @@ float2 rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout
 
             float3 slope;
             float rim;
-            float coverage = rain_drops(mul(r, s.offset), mul(r, n), density, s.footprint, time, forces, slope, rim);
+            float coverage = rain_drops(mul(r, s.offset), mul(r, n), density, s.footprint, time, gravity, slope, rim);
             if (coverage > 0.0f)
             {
                 rain_apply_bead(n, mul(slope, r), coverage, rim, transparent, albedo, normal, roughness, metalness);
@@ -789,7 +784,7 @@ float2 rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout
             float3 slope;
             float rim;
             float density  = wet * (0.5f + 0.4f * smooth_surface) * steep;
-            float coverage = rain_veins(mul(r, s.offset), mul(r, n), mul(r, pull), density, s.footprint, time, forces, slope, rim) * vein_resolved;
+            float coverage = rain_veins(mul(r, s.offset), mul(r, n), gravity, density, s.footprint, time, slope, rim) * vein_resolved;
             if (coverage > 0.0f)
             {
                 normal    = normalize(normal + mul(slope, r) * vein_resolved);

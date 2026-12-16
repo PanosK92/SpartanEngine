@@ -730,7 +730,7 @@ namespace spartan
         // frosted glass behind overlay panels, the frame is blurred once at quarter resolution and copied under every panel
         RHI_Texture* tex_backdrop     = GetRenderTarget(Renderer_RenderTarget::overlay_backdrop);
         RHI_Texture* tex_blur         = GetRenderTarget(Renderer_RenderTarget::blur);
-        RHI_Shader* shader_composite  = GetShader(Renderer_Shader::blur_composite_c);
+        RHI_Shader* shader_composite  = GetShader(Renderer_Shader::blur_c);
         const bool backdrop_supported =
             !cinematic_only && tex_backdrop && tex_backdrop->GetRhiResource() && tex_blur && tex_blur->GetRhiResource() && shader_composite && shader_composite->IsCompiled() &&
             tex_blur->GetWidth() >= tex_backdrop->GetWidth() && tex_blur->GetHeight() >= tex_backdrop->GetHeight();
@@ -763,6 +763,7 @@ namespace spartan
                     const float y1 = ceil((rect.y + rect.height) * scale_y);
 
                     RenderPass pass("text_backdrop", shader_composite, false);
+                    pass.Set(pass_blur::phase, pass_blur::composite);
                     pass.Set(pass_blur::rect_x0, x0);
                     pass.Set(pass_blur::rect_y0, y0);
                     pass.Set(pass_blur::rect_x1, x1);

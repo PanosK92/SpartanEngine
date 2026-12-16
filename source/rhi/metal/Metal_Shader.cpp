@@ -246,6 +246,7 @@ namespace spartan
             return nullptr;
 
         Reflect(m_shader_type, static_cast<uint32_t*>(dxil->GetBufferPointer()), static_cast<uint32_t>(dxil->GetBufferSize() / 4));
+        SetBytecodeHash(dxil->GetBufferPointer(), dxil->GetBufferSize());
         metal_shader::Shader* shader = convert(dxil, m_shader_type, m_object_name.c_str(), GetEntryPoint(), m_object_size);
         dxil->Release();
         if (!shader)

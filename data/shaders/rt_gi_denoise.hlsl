@@ -22,8 +22,8 @@ struct RtGiDenoiseGuide
 {
     float3 position;
     float3 normal;
-    float  depth;
-    uint   leaf;
+    // Zero for sky. A tap must match both the surface class and the center.
+    uint   surface;
 };
 
 groupshared RtGiDenoiseGuide gs_guides[16][16];
@@ -48,14 +48,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
 
             int2 p = clamp(origin + int2(x, y), int2(0, 0), int2(active_res) - 1);
             float depth = tex_depth.Load(int3(p, 0)).r;
-            gs_guides[y][x].depth = depth;
             if (depth > 0.0f)
             {
                 float2 uv  = (float2(p) + 0.5f) / resolution;
                 uint2 bits = tex_normal[uint2(p)];
-                gs_guides[y][x].leaf = rt_gi_leaf(bits) ? 1u : 0u;
+                gs_guides[y][x].surface = rt_gi_leaf(bits) ? 2u : 1u;
                 gs_guides[y][x].position = get_position(depth, render_uv_to_screen_uv(uv));
                 gs_guides[y][x].normal   = rt_gi_guide(bits);
+            }
+            else
+            {
+                gs_guides[y][x].surface = 0u;
             }
         }
     }
@@ -64,7 +67,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
     if (any(thread_id.xy >= active_res))
         return;
 
-    if (gs_guides[center.y][center.x].depth <= 0.0f)
+    uint surface = gs_guides[center.y][center.x].surface;
+    if (surface == 0u)
     {
         tex_uav[thread_id.xy] = 0.0f;
         return;
@@ -76,10 +80,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
     float  center_age    = center_sample.a;
 
     float3 pos      = gs_guides[center.y][center.x].position;
-    bool   leaf     = gs_guides[center.y][center.x].leaf != 0u;
+    bool   leaf     = surface == 2u;
     float  cam_dist = length(pos - get_camera_position());
     float3 guide_n  = gs_guides[center.y][center.x].normal;
-    float3 view_dir = normalize(get_camera_position() - pos);
+    float3 view_dir = get_camera_position() - pos; // only the sign of the dot product matters
     if (dot(guide_n, view_dir) < 0.0f)
     {
         guide_n = -guide_n;
@@ -112,9 +116,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
     for (uint i = 0u; i < tap_count; i++)
     {
         int2 tap = center + k_offsets_8[i] * step_size;
-        if (gs_guides[tap.y][tap.x].depth <= 0.0f)
-            continue;
-        if (leaf != (gs_guides[tap.y][tap.x].leaf != 0u))
+        if (surface != gs_guides[tap.y][tap.x].surface)
             continue;
 
         float3 nn = gs_guides[tap.y][tap.x].normal;
@@ -126,11 +128,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
         if (ndot <= (leaf ? 0.50f : 0.82f))
             continue;
 
-        float3 npos      = gs_guides[tap.y][tap.x].position;
-        float3 diff      = npos - pos;
-        float  plane_err = max(abs(dot(diff, guide_n)), abs(dot(diff, nn)));
-        float  w_plane   = exp2(-plane_err * inv_plane_tol);
-        if (w_plane < 0.02f)
+        float3 npos       = gs_guides[tap.y][tap.x].position;
+        float3 diff       = npos - pos;
+        float  plane_err  = max(abs(dot(diff, guide_n)), abs(dot(diff, nn)));
+        float  plane_cost = plane_err * inv_plane_tol;
+        if (plane_cost > -log2(0.02f))
             continue;
 
         int2   np        = clamp(origin + tap, int2(0, 0), int2(active_res) - 1);
@@ -140,13 +142,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
         float  n2        = ndot * ndot;
         float  n4        = n2 * n2;
         float  w_norm    = leaf ? n2 : n4 * n4 * n4 * n2;
-        float  w_color   = exp2(-length(nrgb - center_rgb) * rcp(phi_color));
+        float  bilateral = exp2(-plane_cost - length(nrgb - center_rgb) * rcp(phi_color));
         float  w_diag    = (i >= 4u) ? 0.70f : 1.0f;
-        float  w         = step_weight * w_diag * w_plane * w_norm * w_color;
+        float  w         = step_weight * w_diag * w_norm * bilateral;
 
         sum   += nrgb * w;
         w_sum += w;
     }
 
-    tex_uav[thread_id.xy] = validate_output(float4(max(sum / max(w_sum, 1e-4f), 0.0f), center_age));
+    tex_uav[thread_id.xy] = validate_output(float4(max(sum / w_sum, 0.0f), center_age));
 }

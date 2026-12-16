@@ -367,6 +367,7 @@ namespace spartan
         void InsertBarrier(void* image, RHI_Format format, uint32_t mip_index, uint32_t mip_range, uint32_t array_length, RHI_Image_Layout layout);
         void PreDraw();
         void PrepareDispatch();
+        void PreparePipelineState(RHI_PipelineState& pso);
         void TryBindPendingPipeline();
         bool IsPendingPipelineReady() const;
         bool IsPipelineBound() const { return m_pipeline && !m_pipeline_state_dirty; }
