@@ -1,5 +1,2 @@
 <?xml version="1.0"?>
-<!-- Prefer the local layout 2 archive. Remove Import once the new download is published. -->
-<ProjectPackage layout="2" url="" sha256="119aea0165e42565c61eb4b9d876e8628c35ecde92fc7a83d29daf68d170300a">
-    <Import url="https://www.dropbox.com/scl/fi/pkh7ix0qm6rd747ym21pn/project.7z?rlkey=wdqf3qzmemjzirrvrk78043vp&amp;dl=1" sha256="3a4bece7b409581696953713fa3710ce6e0f9c2d2a474055f1cfa3e9f336a836"/>
-</ProjectPackage>
+<ProjectPackage layout="2" url="https://www.dropbox.com/scl/fi/pkh7ix0qm6rd747ym21pn/project.7z?rlkey=wdqf3qzmemjzirrvrk78043vp&amp;dl=1" sha256="119aea0165e42565c61eb4b9d876e8628c35ecde92fc7a83d29daf68d170300a"/>

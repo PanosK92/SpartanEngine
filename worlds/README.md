@@ -24,13 +24,9 @@ The engine repository tracks the world XML files. The example archive supplies t
    models/, previews/, resources/, scripts/, surfaces/ and timelines/.
 3. Set the layout 2 digest in [the manifest](../data/project_package.xml). Test an offline
    install with the archive beside the executable in a checkout containing worlds/.
-4. Publish the new archive at its own URL. Download it anonymously and verify the digest
-   before setting the URL, removing the Import entry and publishing the matching worlds.
-   Keep the previous download available for older releases.
-
-While the URL is empty, a fresh install can import the previous public package identified
-by the Import digest. Spartan verifies it and converts it in staging. All installed paths
-follow the same conventions.
+4. Back up the previous archive before uploading the replacement. Download the public
+   file anonymously and verify its SHA-256. Publish the matching URL, digest and worlds
+   together. Reusing a link means clients pinned to an older digest need an update.
 
 ## The worlds
 

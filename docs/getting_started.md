@@ -166,7 +166,7 @@ On Linux and macOS, `tools/linux_dependencies.sh` and `tools/macos_dependencies.
 
 ### World assets
 
-The repository tracks `worlds/*.world`. Example assets are distributed separately as `project.7z`. Place the matching archive beside the editor and install it in the **World Launcher**. The launcher verifies the archive against `data/project_package.xml` using SHA-256. When the local archive is absent, the launcher uses the published download or converts the previous verified package during installation. Missing world files come from GitHub.
+The repository tracks `worlds/*.world`. Example assets are distributed separately as `project.7z`. Place the matching archive beside the editor and install it in the **World Launcher**. The launcher verifies the archive against `data/project_package.xml` using SHA-256. When the local archive is absent, the launcher downloads it from the URL in the manifest. Missing world files come from GitHub.
 
 The seven folders at the root of a layout 2 archive are `audio/`, `models/`, `previews/`, `resources/`, `scripts/`, `surfaces/` and `timelines/`. See [World authoring](../worlds/README.md) for asset conventions.
 
