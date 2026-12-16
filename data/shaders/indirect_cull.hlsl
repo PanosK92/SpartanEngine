@@ -223,6 +223,18 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThread
         if (overflow_u != 0u && WaveIsFirstLane())
             InterlockedMin(triangle_dispatch_args[args_slot].group_count_x, half_cap);
 
+        // Mesh shaders emit these triangles directly. The vertex path has its own
+        // triangle cull and reports its final indirect draw counts instead.
+        if (split_opaque_alpha && pass_bool(pass_indirect_cull::collect_stats) && wave_count != 0u)
+        {
+            uint triangles = 0u;
+            if (is_visible && wave_base + lane_off < half_cap)
+                triangles = min(meshlet_decode_triangle_count(meshlet_bounds[out_mi.meshlet_index]), MESHLET_MAX_TRIANGLES);
+            uint wave_triangles = WaveActiveSum(triangles);
+            if (WaveIsFirstLane())
+                InterlockedAdd(triangle_dispatch_args[GEOMETRY_STATS_SLOT].group_count_z, wave_triangles);
+        }
+
         if (is_visible)
         {
             uint slot = write_base + wave_base + lane_off;

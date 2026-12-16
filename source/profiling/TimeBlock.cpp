@@ -66,7 +66,7 @@ namespace spartan
         {
             m_calibration = Profiler::GetGpuCalibration(queue_type);
             m_timestamp_sample = cmd_list->GetTimestampSample();
-            m_timestamp_index_start = cmd_list->begin_timestamp();
+            m_timestamp_index_start = m_calibration.valid_bits ? cmd_list->begin_timestamp() : UINT32_MAX;
         }
     }
 
@@ -78,7 +78,8 @@ namespace spartan
         }
         else if (m_type == TimeBlockType::Gpu)
         {
-            m_timestamp_index_end = m_cmd_list->end_timestamp();
+            // A rejected start skipped the pair. Never spend a reserved closing query on it.
+            m_timestamp_index_end = m_timestamp_index_start != UINT32_MAX ? m_cmd_list->end_timestamp() : UINT32_MAX;
         }
 
         // compute duration and timeline offsets
@@ -106,6 +107,12 @@ namespace spartan
         m_end_ms   = static_cast<float>(m_end - frame_start_ms);
     }
 
+    const RHI_SubmissionSync& TimeBlock::GetSubmissionSync() const
+    {
+        static const RHI_SubmissionSync empty;
+        return m_is_submission && m_timestamp_sample ? m_timestamp_sample->sync : empty;
+    }
+
     bool TimeBlock::TryResolveGpu()
     {
         if (!m_timestamp_sample) return true;
@@ -116,7 +123,7 @@ namespace spartan
 
     uint64_t TimeBlock::GetTimestampRawTick(uint32_t index) const
     {
-        return m_timestamp_sample && m_timestamp_sample->ready && index < m_timestamp_sample->ticks.size()
+        return m_timestamp_sample && m_timestamp_sample->ready && index < m_timestamp_sample->count && m_timestamp_sample->available[index]
             ? m_timestamp_sample->ticks[index] : 0;
     }
 

@@ -543,7 +543,7 @@ namespace spartan::d3d12_barriers
                 mask_texture_barrier(type, b);
                 if (b.LayoutBefore != b.LayoutAfter)
                 {
-                    Profiler::m_rhi_layout_barriers++;
+                    Profiler::m_rhi.layout_transitions++;
                 }
                 masked_textures.push_back(b);
             }
@@ -577,7 +577,7 @@ namespace spartan::d3d12_barriers
         if (group_count > 0)
         {
             cmd_list_7->Barrier(group_count, groups);
-            Profiler::m_rhi_pipeline_barriers++;
+            Profiler::m_rhi.barrier_batches++;
         }
     }
 

@@ -81,8 +81,11 @@ namespace spartan
 
     struct RHI_TimestampSample
     {
-        std::array<uint64_t, 256> ticks = {};
-        std::array<bool, 256> available = {};
+        static constexpr uint32_t capacity = 256;
+        std::array<uint64_t, capacity> ticks = {};
+        std::array<bool, capacity> available = {};
+        RHI_SubmissionSync sync;
+        uint32_t pending_ends = 0;
         uint32_t count = 0;
         bool ready = false;
     };
@@ -139,8 +142,8 @@ namespace spartan
         void* GetRhiState() const    { return m_rhi_state; }
         uint32_t GetMaxSrvSlots() const { UpdateBindingMasks(); return m_max_srv_slots; }
         uint32_t GetMaxUavSlots() const { UpdateBindingMasks(); return m_max_uav_slots; }
-        uint32_t begin_timestamp();
-        uint32_t end_timestamp();
+        uint32_t begin_timestamp() { return write_timestamp(true); }
+        uint32_t end_timestamp()   { return write_timestamp(false); }
         void ReadbackTimestampsForProfiler();
         std::shared_ptr<RHI_TimestampSample> GetTimestampSample()
         {
@@ -411,9 +414,8 @@ namespace spartan
         RHI_CommandList* m_previous_binding = nullptr;
         uint32_t m_timestamp_index                           = 0;
 
-        // per-command-list timestamp storage (avoids cross-queue data corruption)
-        static constexpr uint32_t m_max_timestamps           = 256;
-        std::array<uint64_t, m_max_timestamps> m_timestamp_data = {};
+        uint32_t write_timestamp(bool begin);
+        uint32_t reserve_timestamp(bool begin, uint32_t query_count = 1);
         RHI_Pipeline* m_pipeline                             = nullptr;
 #if defined(API_GRAPHICS_VULKAN)
         RHI_DescriptorSetLayout* m_descriptor_layout_current = nullptr;

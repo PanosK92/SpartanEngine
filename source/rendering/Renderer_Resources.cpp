@@ -27,6 +27,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../profiling/Profiler.h"
 #include "../xr/Xr.h"
 #include "../core/ThreadPool.h"
+#include "../core/Timer.h"
 #include <fstream>
 #ifdef _MSC_VER
 #include "../rhi/RHI_VendorTechnology.h"
@@ -2405,7 +2406,26 @@ namespace spartan
             );
             fr.completion_timeline = nullptr;
             fr.completion_value    = 0;
+
+            // Retiring this slot already guarantees the small readback has completed.
+            if (fr.geometry_pending)
+            {
+                const auto* counts = static_cast<const Sb_IndirectDispatchArgs*>(fr.geometry_readback->GetMappedData());
+                GeometryStats& stats = state().geometry_stats;
+                stats = {};
+                if (counts && fr.geometry_candidates && counts->group_count_x <= fr.geometry_candidates)
+                {
+                    stats.instances = counts->group_count_x;
+                    stats.meshlets = counts->group_count_y;
+                    stats.triangles = counts->group_count_z;
+                    stats.culled_percent = 100.0f * (fr.geometry_candidates - stats.instances) / fr.geometry_candidates;
+                    stats.valid = true;
+                    state().last_geometry_result_sec = Timer::GetTimeSec();
+                }
+            }
         }
+        fr.geometry_candidates = 0;
+        fr.geometry_pending = false;
 
         // the secondary slot of the same ring position completes with this frame
         for (const uint32_t index : { m_frame_resource_index, m_frame_resource_index + renderer_draw_data_buffer_count })

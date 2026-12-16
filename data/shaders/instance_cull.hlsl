@@ -359,6 +359,15 @@ void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
     if (!WaveActiveAnyTrue(survives))
         return;
 
+    // Count the first survival of each candidate. A late replay of an early survivor
+    // can add meshlets, and an impostor crossfade can emit two draws for one candidate.
+    if (pass_bool(pass_instance_cull::collect_stats))
+    {
+        uint first_count = WaveActiveCountBits(survives && !drawn_early);
+        if (WaveIsFirstLane() && first_count != 0u)
+            InterlockedAdd(triangle_dispatch_args[GEOMETRY_STATS_SLOT].group_count_x, first_count);
+    }
+
     // impostor survivors bypass phase-b meshlet expansion and compact straight into impostor_instances
     bool impostor_survives = survives && (is_impostor_batch || (crossfade_impostor && !(late && drawn_early)));
     uint imp_count         = WaveActiveCountBits(impostor_survives);

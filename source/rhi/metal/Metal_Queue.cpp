@@ -162,7 +162,7 @@ namespace spartan
     uint64_t RHI_Queue::Submit(
         void* cmd_buffer, const uint32_t wait_flags,
         RHI_SyncPrimitive* semaphore_wait, RHI_SyncPrimitive* semaphore_signal, RHI_SyncPrimitive* semaphore_timeline_signal,
-        RHI_SyncPrimitive* semaphore_timeline_wait, uint64_t timeline_wait_value, uint64_t* submission_order
+        RHI_SyncPrimitive* semaphore_timeline_wait, uint64_t timeline_wait_value, uint64_t* submission_order, RHI_SubmissionSync* sync
     )
     {
         ScopedTimeBlock time_block("queue_submit");
@@ -174,13 +174,20 @@ namespace spartan
         // allocations created since the last commit become resident
         metal_residency::Commit();
 
+        if (sync)
+            sync->submitted_ms = RHI_Device::GetCpuTimestampMs();
         if (semaphore_wait)
         {
-            queue->wait(static_cast<MTL::SharedEvent*>(semaphore_wait->GetRhiResource()), semaphore_wait->GetValue());
+            const uint64_t value = semaphore_wait->GetValue();
+            queue->wait(static_cast<MTL::SharedEvent*>(semaphore_wait->GetRhiResource()), value);
+            if (sync && value)
+                sync->waits[1] = { semaphore_wait->GetObjectId(), value };
         }
         if (semaphore_timeline_wait && timeline_wait_value > 0)
         {
             queue->wait(static_cast<MTL::SharedEvent*>(semaphore_timeline_wait->GetRhiResource()), timeline_wait_value);
+            if (sync)
+                sync->waits[0] = { semaphore_timeline_wait->GetObjectId(), timeline_wait_value };
         }
 
         // metal 4 reports gpu faults only through commit feedback
@@ -198,7 +205,10 @@ namespace spartan
 
         if (semaphore_signal)
         {
-            queue->signalEvent(static_cast<MTL::SharedEvent*>(semaphore_signal->GetRhiResource()), semaphore_signal->GetNextSignalValue());
+            const uint64_t value = semaphore_signal->GetNextSignalValue();
+            queue->signalEvent(static_cast<MTL::SharedEvent*>(semaphore_signal->GetRhiResource()), value);
+            if (sync)
+                sync->signals[1] = { semaphore_signal->GetObjectId(), value };
         }
 
         uint64_t timeline_signal_value = 0;
@@ -206,6 +216,8 @@ namespace spartan
         {
             timeline_signal_value = semaphore_timeline_signal->GetValue();
             queue->signalEvent(static_cast<MTL::SharedEvent*>(semaphore_timeline_signal->GetRhiResource()), timeline_signal_value);
+            if (sync)
+                sync->signals[0] = { semaphore_timeline_signal->GetObjectId(), timeline_signal_value };
         }
 
         if (submission_order)
@@ -213,6 +225,8 @@ namespace spartan
             *submission_order = ++m_submission_order;
         }
 
+        if (sync)
+            sync->order = m_submission_order;
         return timeline_signal_value;
     }
 

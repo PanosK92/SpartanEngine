@@ -26,7 +26,8 @@ namespace spartan
         uint64_t Submit(
             void* cmd_buffer, const uint32_t wait_flags,
             RHI_SyncPrimitive* semaphore_wait, RHI_SyncPrimitive* semaphore_signal, RHI_SyncPrimitive* semaphore_timeline_signal,
-            RHI_SyncPrimitive* semaphore_timeline_wait = nullptr, uint64_t timeline_wait_value = 0, uint64_t* submission_order = nullptr
+            RHI_SyncPrimitive* semaphore_timeline_wait = nullptr, uint64_t timeline_wait_value = 0, uint64_t* submission_order = nullptr,
+            RHI_SubmissionSync* sync = nullptr
         );
         bool Present(void* swapchain, const uint32_t image_index, RHI_SyncPrimitive* semaphore_wait);
         RHI_CommandList* NextCommandList();

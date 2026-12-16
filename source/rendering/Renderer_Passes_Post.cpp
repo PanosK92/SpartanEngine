@@ -43,6 +43,9 @@ namespace spartan
         TConsoleVar<float> grade_highlights("r.grade.highlights", 0.0f, "Highlight brightness above middle grey. Negative values also soften the GT7 shoulder");
         TConsoleVar<float> grade_saturation("r.grade.saturation", 1.0f, "Colour saturation, 0 for greyscale");
 
+        // The render thread can fall back after the main thread selects a method.
+        atomic<Renderer_AntiAliasing_Upsampling> active_upscaler{Renderer_AntiAliasing_Upsampling::AA_Off_Upscale_Linear};
+
         struct cinematic_overlay
         {
             float fade     = 0.0f;
@@ -636,6 +639,11 @@ namespace spartan
         pass.Dispatch(tex_reactivity, GetResolutionScale());
     }
 
+    Renderer_AntiAliasing_Upsampling Renderer::GetActiveUpscaler()
+    {
+        return active_upscaler.load(memory_order_relaxed);
+    }
+
     void Renderer::Pass_AA_Upscale(uint32_t eye_layer /*= rhi_all_mips*/)
     {
         RHI_Texture* tex_in          = GetRenderTarget(Renderer_RenderTarget::frame_render);
@@ -801,6 +809,7 @@ namespace spartan
             }
             else
             {
+                method = Renderer_AntiAliasing_Upsampling::AA_Off_Upscale_Linear;
                 RHI_CommandList::Blit(tex_in, tex_out, false, resolution_scale);
             }
 
@@ -822,6 +831,7 @@ namespace spartan
 
         if (!IsSecondaryViewActive() && eye_layer != 1)
         {
+            active_upscaler.store(method, memory_order_relaxed);
             m_pass_state.reactivity_history.Advance();
         }
     }

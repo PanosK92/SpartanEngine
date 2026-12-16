@@ -6,6 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "pch.h"
+#include "../editor/widgets/ProfilerPasses.cpp"
 #include "../editor/widgets/ProfilerWidget.cpp"
 #include "../editor/widgets/Console.cpp"
 #include "../editor/widgets/MemoryViewer.cpp"

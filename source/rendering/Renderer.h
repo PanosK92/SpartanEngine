@@ -66,6 +66,7 @@ namespace spartan
     extern TConsoleVar<float> cvar_render_thread;
     extern TConsoleVar<float> cvar_text_3d;
     extern TConsoleVar<float> cvar_performance_metrics;
+    extern TConsoleVar<float> cvar_performance_gpu_passes;
     extern TConsoleVar<float> cvar_screenshot_ui;
     extern TConsoleVar<float> cvar_screenshot_exr;
     extern TConsoleVar<float> cvar_watermark;
@@ -392,6 +393,7 @@ namespace spartan
         // ray traced shadows are live this frame, the shadow atlas is neither rendered nor read
         bool IsRestirActive();
         bool IsRayTracedGiActive();
+        bool IsRayTracedReflectionsActive();
         bool IsRayTracedShadowsActive();
         void InvalidateSecondaryView();
         // a capture is waiting on a secondary render, issuing a new request would change what it grabs
@@ -410,6 +412,7 @@ namespace spartan
         void SetResolutionOutput(uint32_t width, uint32_t height, bool recreate_resources = true);
         float GetResolutionScale();
         uint32_t GetScaledDimension(uint32_t dimension, float scale = -1.0f);
+        Renderer_AntiAliasing_Upsampling GetActiveUpscaler();
 
         // force render target recreation (e.g. when xr stereo mode changes)
         void RecreateRenderTargets();
@@ -433,6 +436,18 @@ namespace spartan
 
         // cluster shading telemetry, last frame's count of clusters that exceeded CLUSTER_MAX_LIGHTS
         uint32_t GetClusterOverflowCount();
+
+        // Completed main-view GPU cull. Instances count submitted cluster ranges, not unique entities.
+        struct GeometryStats
+        {
+            uint32_t instances = 0;
+            uint32_t meshlets = 0;
+            uint32_t triangles = 0;
+            float culled_percent = -1.0f;
+            bool valid = false;
+        };
+        GeometryStats GetGeometryStats();
+
         std::shared_ptr<Mesh>& GetStandardMesh(const MeshType type);
         std::shared_ptr<Font>& GetFont(Renderer_Font font = Renderer_Font::Standard);
         std::shared_ptr<Material>& GetStandardMaterial();

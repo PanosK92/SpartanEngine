@@ -3000,6 +3000,7 @@ namespace spartan
         // group_count_x is bumped by the meshlet cull, group_count_y/z fixed at 1, slots 4 to 7 are the mesh grids cull_phase writes,
         // slots 8 to 11 are the batched impostor counts and 16-quad-per-group mesh grids
         Sb_IndirectDispatchArgs dispatch_args[TRIANGLE_DISPATCH_ARGS_COUNT] = {};
+        dispatch_args[GEOMETRY_STATS_SLOT] = { 0, 0, 0 };
         RHI_Buffer* dispatch_args_buffer         = GetBuffer(Renderer_Buffer::TriangleDispatchArgs);
         dispatch_args_buffer->ResetOffset();
         dispatch_args_buffer->Update(&dispatch_args[0], sizeof(dispatch_args));
@@ -3124,6 +3125,11 @@ namespace spartan
     bool Renderer::IsRayTracedGiActive()
     {
         return (view().frame.options & (1u << 4)) != 0;
+    }
+
+    bool Renderer::IsRayTracedReflectionsActive()
+    {
+        return (view().frame.options & (1u << 0)) != 0;
     }
 
     bool Renderer::IsRayTracedShadowsActive()
@@ -6736,6 +6742,15 @@ namespace spartan
         }
         SP_PROFILE_CPU_END();
 
+        // Each expanded cluster range contributes its own set of instance tests.
+        // Sample at overlay cadence, keeping the denominator with the matching frame slot.
+        if (!secondary_render_root_active && expected_instances_worst_case && cvar_performance_metrics.GetValue() == 1.0f &&
+            Timer::GetTimeSec() >= state().next_geometry_sample_sec && (!Engine::IsHeadless() || Engine::HasArgument("--headless-ui")))
+        {
+            m_frame_resources[m_frame_resource_index].geometry_candidates = static_cast<uint32_t>(expected_instances_worst_case);
+            state().next_geometry_sample_sec = Timer::GetTimeSec() + 0.25;
+        }
+
         // Report the conservative pre-cull meshlet bound once per session.
         EnsureCullingBufferCapacity(m_indirect_draw_count, expected_instances_worst_case, expected_survivors_worst_case);
         const uint32_t meshlet_instance_capacity = GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount();
@@ -8816,6 +8831,16 @@ namespace spartan
             save_sdr_screenshot_async(request, copy_texture_to_staging(tex_sdr), tex_sdr->GetWidth(),
                 tex_sdr->GetHeight(), tex_sdr->GetChannelCount(), tex_sdr->GetBitsPerChannel());
         }
+    }
+
+    Renderer::GeometryStats Renderer::GetGeometryStats()
+    {
+        // A view change or a pipeline still compiling can interrupt sampling. Retire stale counts.
+        if (!m_frame_packet.has_camera || !m_cull_task_count || IsPathTracingActive() ||
+            Timer::GetTimeSec() - state().last_geometry_result_sec > 1.0)
+            return {};
+
+        return state().geometry_stats;
     }
 
     uint32_t Renderer::GetClusterOverflowCount()

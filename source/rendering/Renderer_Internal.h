@@ -86,6 +86,9 @@ namespace spartan
             std::shared_ptr<RHI_Buffer> impostor_instances;
             std::shared_ptr<RHI_Buffer> tree_wind_cache;
             std::shared_ptr<RHI_Buffer> instance_dispatch_args;
+            std::shared_ptr<RHI_Buffer> geometry_readback;
+            uint32_t geometry_candidates = 0;
+            bool geometry_pending = false;
             RHI_SyncPrimitive* completion_timeline = nullptr;
             uint64_t completion_value = 0;
         };
@@ -595,6 +598,9 @@ namespace spartan
             std::vector<uint32_t> m_tessellated_draws; // indices into m_draw_calls, args slot is the position in this list
             bool m_tessellated_gpu_culled = false;
             std::array<FrameResource, renderer_frame_resource_count> m_frame_resources;
+            GeometryStats geometry_stats;
+            double last_geometry_result_sec = 0.0;
+            double next_geometry_sample_sec = 0.0;
             uint32_t m_frame_resource_index;
             uint32_t m_cpu_indirect_draw_arg_count;
             std::array<Sb_DrawData, renderer_max_draw_calls> m_draw_data_cpu;

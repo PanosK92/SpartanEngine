@@ -871,7 +871,11 @@ namespace
                 row_end();
             }
 
-            cvar_combo("Performance overlay", "r.performance_metrics", { "Off", "Full", "Compact" }, "Frame time, GPU and memory statistics over the viewport. F7 toggles it, hovering it shows close and compact buttons.");
+            cvar_combo("Performance overlay", "r.performance_metrics", { "Off", "Full", "Compact" }, "F7 toggles the overlay. Frame times and lows track rendered frames over the last 10 seconds. Late frames exceed the target by more than 5%.");
+            if (cvar_performance_metrics.GetValue() == 1.0f)
+            {
+                cvar_toggle("Top GPU passes", "r.performance_gpu_passes", "Show the three longest individual GPU passes in the latest timing sample. Concurrent passes can overlap.", 1);
+            }
         }
         section_end();
     }

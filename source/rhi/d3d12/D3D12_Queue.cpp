@@ -282,20 +282,27 @@ namespace spartan
 
     // Uploads execute on graphics. Only other queues need to consult the
     // shared upload tracker, and only while the upload is still in flight.
-    static void wait_for_pending_upload(ID3D12CommandQueue* queue, RHI_Queue_Type type)
+    static void wait_for_pending_upload(ID3D12CommandQueue* queue, RHI_Queue_Type type, RHI_SubmissionSync* sync = nullptr)
     {
         if (type == RHI_Queue_Type::Graphics)
             return;
 
         const RHI_Work upload = RHI_CommandList::GetPendingUpload();
         if (upload.timeline && !upload.timeline->IsSignaled(upload.value))
+        {
             queue->Wait(static_cast<ID3D12Fence*>(upload.timeline->GetRhiResource()), upload.value);
+            if (sync)
+            {
+                auto& point = sync->waits[upload.timeline->GetObjectId() == sync->waits[0].id ? 0 : 2];
+                point = { upload.timeline->GetObjectId(), max(point.value, upload.value) };
+            }
+        }
     }
 
     uint64_t RHI_Queue::Submit(
         void* cmd_buffer, const uint32_t wait_flags,
         RHI_SyncPrimitive* semaphore_wait, RHI_SyncPrimitive* semaphore_signal, RHI_SyncPrimitive* semaphore_timeline_signal,
-        RHI_SyncPrimitive* semaphore_timeline_wait, uint64_t timeline_wait_value, uint64_t* submission_order
+        RHI_SyncPrimitive* semaphore_timeline_wait, uint64_t timeline_wait_value, uint64_t* submission_order, RHI_SubmissionSync* sync
     )
     {
         ScopedTimeBlock time_block(
@@ -311,17 +318,25 @@ namespace spartan
             return timeline_signal_value;
         }
 
+        if (sync)
+            sync->submitted_ms = RHI_Device::GetCpuTimestampMs();
+
         // gpu-side wait, queue->Wait blocks the queue until the fence reaches value, mirrors vulkan binary/timeline waits
         if (semaphore_wait && semaphore_wait->GetRhiResource())
         {
-            d3d12_queue->Wait(static_cast<ID3D12Fence*>(semaphore_wait->GetRhiResource()), semaphore_wait->GetValue());
+            const uint64_t value = semaphore_wait->GetValue();
+            d3d12_queue->Wait(static_cast<ID3D12Fence*>(semaphore_wait->GetRhiResource()), value);
+            if (sync && value)
+                sync->waits[1] = { semaphore_wait->GetObjectId(), value };
         }
         if (semaphore_timeline_wait && semaphore_timeline_wait->GetRhiResource() && timeline_wait_value > 0)
         {
             d3d12_queue->Wait(static_cast<ID3D12Fence*>(semaphore_timeline_wait->GetRhiResource()), timeline_wait_value);
+            if (sync)
+                sync->waits[0] = { semaphore_timeline_wait->GetObjectId(), timeline_wait_value };
         }
 
-        wait_for_pending_upload(d3d12_queue, m_type);
+        wait_for_pending_upload(d3d12_queue, m_type, sync);
 
         ID3D12CommandList* cmd_lists[] = { d3d12_cmd_list };
         d3d12_queue->ExecuteCommandLists(1, cmd_lists);
@@ -331,14 +346,20 @@ namespace spartan
         {
             uint64_t next_value = semaphore_signal->GetNextSignalValue();
             SP_ASSERT(d3d12_utility::error::check(d3d12_queue->Signal(static_cast<ID3D12Fence*>(semaphore_signal->GetRhiResource()), next_value)));
+            if (sync)
+                sync->signals[1] = { semaphore_signal->GetObjectId(), next_value };
         }
         if (semaphore_timeline_signal && semaphore_timeline_signal->GetRhiResource())
         {
             timeline_signal_value = semaphore_timeline_signal->GetValue();
             SP_ASSERT(d3d12_utility::error::check(d3d12_queue->Signal(static_cast<ID3D12Fence*>(semaphore_timeline_signal->GetRhiResource()), timeline_signal_value)));
+            if (sync)
+                sync->signals[0] = { semaphore_timeline_signal->GetObjectId(), timeline_signal_value };
         }
 
         if (submission_order) *submission_order = ++m_submission_order;
+        if (sync)
+            sync->order = m_submission_order;
         return timeline_signal_value;
     }
 

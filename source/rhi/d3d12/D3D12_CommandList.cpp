@@ -1068,7 +1068,7 @@ namespace spartan
     // timestamp heaps keyed by command list, so the d3d12 handles stay out of the rhi header
     namespace queries
     {
-        constexpr uint32_t timestamp_count = 256;
+        constexpr uint32_t timestamp_count = RHI_TimestampSample::capacity;
 
         struct CmdListQueries
         {
@@ -1481,7 +1481,8 @@ namespace spartan
 
         SP_ASSERT_MSG(d3d12_utility::error::check(cmd_list->Close()), "Failed to close command list");
 
-        m_last_timeline_signal_value = m_queue->Submit(cmd_list, 0, semaphore_wait, semaphore_signal, m_rendering_complete_semaphore_timeline.get(), semaphore_timeline_wait, timeline_wait_value, &m_submission_order);
+        m_last_timeline_signal_value = m_queue->Submit(cmd_list, 0, semaphore_wait, semaphore_signal, m_rendering_complete_semaphore_timeline.get(), semaphore_timeline_wait, timeline_wait_value,
+            &m_submission_order, m_timestamp_sample ? &m_timestamp_sample->sync : nullptr);
         SP_ASSERT(m_last_timeline_signal_value != 0);
         CommitTrackedResources();
 
@@ -1594,13 +1595,12 @@ namespace spartan
             if (pso.IsRayTracing())
             {
                 static_cast<ID3D12GraphicsCommandList7*>(cmd_list)->SetPipelineState1(static_cast<ID3D12StateObject*>(pipeline->GetRhiResource()));
-                Profiler::m_rhi_bindings_pipeline++;
             }
             else
             {
                 cmd_list->SetPipelineState(static_cast<ID3D12PipelineState*>(pipeline->GetRhiResource()));
-                Profiler::m_rhi_bindings_pipeline++;
             }
+            Profiler::m_rhi.pipeline_binds++;
 
             auto& b = cmd_state::get(this);
             bool root_signature_changed = false;
@@ -2019,7 +2019,7 @@ namespace spartan
         SynchronizeResources();
         flush_pending_bindings(cmd_list, this, false);
         cmd_list->DrawInstanced(vertex_count, 1, vertex_start_index, 0);
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indexed(const uint32_t index_count, const uint32_t index_offset, const uint32_t vertex_offset, const uint32_t instance_start_index, const uint32_t instance_count)
@@ -2038,8 +2038,7 @@ namespace spartan
         SynchronizeResources();
         flush_pending_bindings(cmd_list, this, false);
         cmd_list->DrawIndexedInstanced(index_count, instance_count, index_offset, vertex_offset, instance_start_index);
-        Profiler::m_rhi_draw++;
-        Profiler::m_rhi_instance_count += instance_count == 1 ? 0 : instance_count;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indexed_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset, const uint32_t draw_count)
@@ -2088,7 +2087,7 @@ namespace spartan
             args_resource, static_cast<UINT64>(args_offset),
             nullptr,       0u
         );
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z)
@@ -2107,6 +2106,7 @@ namespace spartan
         SynchronizeResources();
         flush_pending_bindings(cmd_list, this, true);
         cmd_list->Dispatch(x, y, z);
+        Profiler::m_rhi.dispatches++;
     }
 
     void RHI_CommandList::draw_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -2152,7 +2152,7 @@ namespace spartan
             args_resource, static_cast<UINT64>(args_offset),
             nullptr, 0
         );
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_mesh_tasks_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -2199,7 +2199,7 @@ namespace spartan
             args_resource, static_cast<UINT64>(args_offset),
             nullptr, 0
         );
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::dispatch_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -2245,6 +2245,7 @@ namespace spartan
             args_resource, static_cast<UINT64>(args_offset),
             nullptr, 0
         );
+        Profiler::m_rhi.dispatches++;
     }
 
     void RHI_CommandList::trace_rays(const uint32_t width, const uint32_t height)
@@ -2919,7 +2920,7 @@ namespace spartan
         {
             ID3D12GraphicsCommandList* cmd_list = static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource);
             cmd_list->SetPipelineState(static_cast<ID3D12PipelineState*>(pipeline->GetRhiResource()));
-            Profiler::m_rhi_bindings_pipeline++;
+            Profiler::m_rhi.pipeline_binds++;
 
             // keep state in sync so the next SetPipelineState diff detection stays correct
             m_pso      = pso_variant;
@@ -2968,7 +2969,6 @@ namespace spartan
         {
             static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource)->IASetVertexBuffers(0, num_views, views);
             m_buffer_id_vertex = new_buffer_id;
-            Profiler::m_rhi_bindings_buffer_vertex++;
         }
     }
 
@@ -2995,7 +2995,6 @@ namespace spartan
 
         static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource)->IASetIndexBuffer(&view);
         m_buffer_id_index = buffer->GetObjectId();
-        Profiler::m_rhi_bindings_buffer_index++;
     }
 
     void RHI_CommandList::set_constant_buffer(const uint32_t slot, RHI_Buffer* constant_buffer)
@@ -3480,54 +3479,21 @@ namespace spartan
         }
     }
 
-    uint32_t RHI_CommandList::begin_timestamp()
+    uint32_t RHI_CommandList::write_timestamp(bool begin)
     {
         SP_ASSERT(m_state == RHI_CommandListState::Recording);
         if (!cvar_debug_gpu_timing.GetValue() || !m_rhi_query_pool_timestamps)
-        {
             return UINT32_MAX;
-        }
-        if (m_timestamp_index >= m_max_timestamps)
-        {
-            Profiler::m_rhi_timestamps_dropped++;
-            return UINT32_MAX;
-        }
 
-        // d3d12 timestamp queries use only EndQuery, write 'ticks-at-this-point-in-the-stream' to the slot
-        ID3D12GraphicsCommandList* cmd_list = static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource);
-        ID3D12QueryHeap* heap = static_cast<ID3D12QueryHeap*>(m_rhi_query_pool_timestamps);
+        const uint32_t slot = reserve_timestamp(begin);
+        if (slot == UINT32_MAX)
+            return slot;
 
-        uint32_t slot = m_timestamp_index;
+        // Both ends of a D3D12 interval are point samples recorded with EndQuery.
+        auto* cmd_list = static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource);
+        auto* heap = static_cast<ID3D12QueryHeap*>(m_rhi_query_pool_timestamps);
         cmd_list->EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, slot);
-        m_timestamp_index++;
-
-        queries::CmdListQueries& q = queries::get(this);
-        q.timestamps_used = m_timestamp_index;
-        return slot;
-    }
-
-    uint32_t RHI_CommandList::end_timestamp()
-    {
-        SP_ASSERT(m_state == RHI_CommandListState::Recording);
-        if (!cvar_debug_gpu_timing.GetValue() || !m_rhi_query_pool_timestamps)
-        {
-            return UINT32_MAX;
-        }
-        if (m_timestamp_index >= m_max_timestamps)
-        {
-            Profiler::m_rhi_timestamps_dropped++;
-            return UINT32_MAX;
-        }
-
-        ID3D12GraphicsCommandList* cmd_list = static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource);
-        ID3D12QueryHeap* heap = static_cast<ID3D12QueryHeap*>(m_rhi_query_pool_timestamps);
-
-        uint32_t slot = m_timestamp_index;
-        cmd_list->EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, slot);
-        m_timestamp_index++;
-
-        queries::CmdListQueries& q = queries::get(this);
-        q.timestamps_used = m_timestamp_index;
+        queries::get(this).timestamps_used = m_timestamp_index;
         return slot;
     }
 
@@ -3537,12 +3503,11 @@ namespace spartan
             return;
         if (m_timestamp_index > 0)
         {
-            queries::CmdListQueries& q = queries::get(this);
-            const bool available = queries::readback_data(q.readback_timestamp, m_timestamp_data.data(), std::min<uint32_t>(m_timestamp_index, m_max_timestamps));
-            m_timestamp_sample->ticks = m_timestamp_data;
-            m_timestamp_sample->count = min(m_timestamp_index, m_max_timestamps);
-            for (uint32_t i = 0; i < m_timestamp_sample->count; i++)
-                m_timestamp_sample->available[i] = available;
+            auto& sample = *m_timestamp_sample;
+            const auto& q = queries::get(this);
+            sample.count = m_timestamp_index;
+            const bool available = queries::readback_data(q.readback_timestamp, sample.ticks.data(), sample.count);
+            std::fill_n(sample.available.begin(), sample.count, available);
         }
         m_timestamp_sample->ready = true;
     }

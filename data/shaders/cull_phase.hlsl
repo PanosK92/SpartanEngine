@@ -46,6 +46,17 @@ void main_cs()
 {
     uint mode = pass_uint(pass_cull_phase::mode);
 
+    // Slots 0 and 1 already include the late additions. Only the vertex path
+    // fills the indirect draw counts, only the mesh path emits batched quads.
+    if (pass_bool(pass_cull_phase::finish_stats))
+    {
+        triangle_dispatch_args[GEOMETRY_STATS_SLOT].group_count_y =
+            triangle_dispatch_args[0].group_count_x + triangle_dispatch_args[1].group_count_x;
+        triangle_dispatch_args[GEOMETRY_STATS_SLOT].group_count_z +=
+            (indirect_draw_args[0].index_count + indirect_draw_args[1].index_count) / 3u +
+            2u * triangle_dispatch_args[IMPOSTOR_ARGS_SLOT].group_count_x;
+    }
+
     // Vertex-pulling fallback. The triangle cull runs after the meshlet cull.
     if (mode == CULL_PHASE_MODE_LATE_TRIANGLES)
     {

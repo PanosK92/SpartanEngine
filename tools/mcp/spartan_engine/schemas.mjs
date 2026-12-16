@@ -8,6 +8,12 @@ Commercial use requires written permission and negotiated payment terms.
 import { z } from "zod";
 
 const any_object = z.record(z.string(), z.any());
+const profiler_state = z.looseObject({
+  paused: z.boolean(), remote_continuous: z.boolean(), editor_continuous: z.boolean(),
+  update_interval_sec: z.number(), spike_ms: z.number(), history_count: z.number().int(),
+  selected_frame: z.number().int().nullable(), latest_frame: z.number().int().nullable(),
+  baseline_frame: z.number().int().nullable(),
+});
 const vector3 = z.array(z.number()).length(3);
 const source_match = z.object({
   score: z.number(),
@@ -105,6 +111,10 @@ export const output_schemas = {
     working_threads: z.number().int().nonnegative().optional(),
   }),
   profiler_snapshot: with_error_fields({
+    available: z.boolean().optional(),
+    state: profiler_state.optional(),
+    frame: z.number().int().optional(),
+    capture_id: z.number().int().optional(),
     fps: z.number().optional(),
     frame_ms: z.number().optional(),
     cpu_ms: z.number().optional(),
@@ -115,8 +125,55 @@ export const output_schemas = {
     update_interval_sec: z.number().optional(),
     visualized: z.boolean().optional(),
     rhi: any_object.optional(),
+    confidence: z.looseObject({
+      has_gpu: z.boolean(), calibrated: z.boolean(), reliable: z.boolean(),
+      calibration_deviation_ms: z.number().nullable(), incomplete: z.number().int(),
+      invalid_gpu: z.number().int(), timestamps_dropped: z.number().int(),
+    }).optional(),
+    lanes: z.record(z.string(), z.looseObject({
+      covered_ms: z.number(), active_ms: z.number().optional(), wait_ms: z.number().optional(),
+    })).optional(),
+    budget_ms: z.number().optional(),
+    pacing_ms: z.number().optional(),
+    gpu_span_ms: z.number().nullable().optional(),
+    overlap_valid: z.boolean().optional(),
+    queue_overlap_ms: z.number().nullable().optional(),
+    frame_overlap_ms: z.number().nullable().optional(),
+    uncovered_ms: z.number().nullable().optional(),
+    baseline_comparable: z.boolean().optional(),
+    findings: z.array(z.looseObject({
+      kind: z.string(), title: z.string(), detail: z.string(), scope_id: z.number().int(),
+      lane: z.string().nullable(), duration_ms: z.number(), occurrences: z.number().int(), samples: z.number().int(),
+    })).optional(),
+    edges: z.array(z.looseObject({
+      producer_frame: z.number().int(), producer_id: z.number().int(), producer_lane: z.string(),
+      consumer_frame: z.number().int(), consumer_id: z.number().int(), consumer_lane: z.string(),
+      submitted_ms: z.number().nullable(), signal_ms: z.number(), start_ms: z.number(),
+    })).optional(),
+    passes: z.array(z.looseObject({
+      name: z.string(), lane: z.string(), scope_id: z.number().int(), calls: z.number().int(),
+      total_ms: z.number(), self_ms: z.number(), samples: z.number().int(),
+      median_ms: z.number().nullable(), p95_ms: z.number().nullable(), worst_ms: z.number().nullable(),
+      baseline_ms: z.number().nullable(), delta_ms: z.number().nullable(),
+    })).optional(),
+    history: z.array(z.looseObject({
+      frame: z.number().int(), frame_ms: z.number(), main_ms: z.number(), render_ms: z.number(),
+      gpu_ms: z.number().nullable(), reliable: z.boolean(),
+    })).optional(),
+    next_offset: z.number().int().nullable().optional(),
     time_block_count: z.number().int().optional(),
-    time_blocks: z.array(any_object).optional(),
+    time_blocks: z.array(z.looseObject({
+      name: z.string(), type: z.string(), queue: z.string(), tree_depth: z.number().int(),
+      duration_ms: z.number(), start_ms: z.number(), end_ms: z.number(),
+      lane: z.string().optional(), id: z.number().int().optional(), parent_id: z.number().int().optional(),
+      self_ms: z.number().optional(), wait: z.boolean().optional(), submission: z.boolean().optional(),
+      origin_frame: z.number().int().optional(),
+    })).optional(),
+  }),
+  profiler_control: with_error_fields({ state: profiler_state.optional() }),
+  profiler_record: with_error_fields({
+    recording: z.boolean().optional(), stopping: z.boolean().optional(),
+    frames: z.number().int().optional(), path: z.string().optional(), recording_error: z.string().optional(),
   }),
   camera_snapshot: with_error_fields({
     entity_id: z.string().optional(),

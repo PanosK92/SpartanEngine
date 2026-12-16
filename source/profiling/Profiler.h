@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES =========
 #include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 #include "TimeBlock.h"
 #include <algorithm>
@@ -56,7 +57,20 @@ namespace spartan
         // absolute cpu time (ms) the captured frame started at, places consecutive captures on one timeline
         static double GetCapturedFrameStartMs();
         static uint32_t GetCapturedIncompleteCount();
-        static uint32_t GetCapturedDroppedTimestamps();
+        // Captured alongside the scopes, so delayed GPU readback and paused frames keep their original context.
+        struct FrameMetadata
+        {
+            float target_hz = 0, budget_ms = 0;
+            float fps_rendered = 0, fps_generated = 0;
+            float latency_ms = 0, fg_latency_ms = 0;
+            float ram_used_mb = 0, vram_used_mb = 0, vram_budget_mb = 0;
+            uint32_t presents = 1, width = 0, height = 0;
+            bool latency_valid = false, vsync = false, unlocked = false;
+            bool render_thread = false, dynamic_resolution = false;
+            bool path_tracing = false, restir = false;
+            bool rt_gi = false, rt_reflections = false, rt_shadows = false;
+        };
+        static const FrameMetadata& GetCapturedMetadata();
         // rendered frames per second, frame generation adds the generated ones on top of these for the display
         static float GetFps();
         static float GetFpsGenerated();
@@ -103,73 +117,25 @@ namespace spartan
         static void CommitRenderThreadBlocks();
         static float GetTimeRenderThreadActiveLast();
         
-        // metrics - rhi
-        static uint32_t m_rhi_draw;
-        static uint32_t m_rhi_instance_count;
-        static uint32_t m_rhi_timeblock_count;
-        static uint32_t m_rhi_pipeline_barriers;
-        static uint32_t m_rhi_layout_barriers;
-        // last completed frame snapshot (retained across ClearRhiMetrics for diagnostics/MCP queries)
-        static uint32_t m_rhi_draw_last;
-        static uint32_t m_rhi_instance_count_last;
-        static uint32_t m_rhi_timeblock_count_last;
-        static uint32_t m_rhi_pipeline_barriers_last;
-        static uint32_t m_rhi_layout_barriers_last;
-        static uint32_t m_rhi_bindings_pipeline_last;
-        static uint32_t m_rhi_descriptor_set_count_last;
-        static uint32_t m_rhi_bindings_buffer_index;
-        static uint32_t m_rhi_bindings_buffer_vertex;
-        static uint32_t m_rhi_bindings_buffer_constant;
-        static uint32_t m_rhi_bindings_buffer_structured;
-        static uint32_t m_rhi_bindings_sampler;
-        static uint32_t m_rhi_bindings_texture_sampled;
-        static uint32_t m_rhi_bindings_shader_vertex;
-        static uint32_t m_rhi_bindings_shader_pixel;
-        static uint32_t m_rhi_bindings_shader_compute;
-        static uint32_t m_rhi_bindings_render_target;
-        static uint32_t m_rhi_bindings_texture_storage;
-        static uint32_t m_rhi_bindings_pipeline;
-        static uint32_t m_rhi_descriptor_set_count;
-        static uint32_t m_rhi_timestamps_dropped;
+        // Count issued commands. One indirect batch is one draw, even when it contains many draws.
+        struct RhiMetrics
+        {
+            uint32_t draws              = 0;
+            uint32_t dispatches         = 0;
+            uint32_t barrier_batches    = 0;
+            uint32_t layout_transitions = 0;
+            uint32_t pipeline_binds     = 0;
+            uint32_t pipeline_count     = 0;
+            uint32_t timestamps_dropped = 0;
+        };
+        static thread_local RhiMetrics m_rhi;
+        static const RhiMetrics& GetCapturedRhiMetrics();
+        static bool TracksBarriersAndPipelineBinds();
 
     private:
         static void ReadTimeBlocks();
-
-        static void ClearRhiMetrics()
-        {
-            m_rhi_draw                       = 0;
-            m_rhi_instance_count             = 0;
-            m_rhi_timeblock_count            = 0;
-            m_rhi_pipeline_barriers          = 0;
-            m_rhi_layout_barriers            = 0;
-            m_rhi_bindings_buffer_index      = 0;
-            m_rhi_bindings_buffer_vertex     = 0;
-            m_rhi_bindings_buffer_constant   = 0;
-            m_rhi_bindings_buffer_structured = 0;
-            m_rhi_bindings_sampler           = 0;
-            m_rhi_bindings_texture_sampled   = 0;
-            m_rhi_bindings_shader_vertex     = 0;
-            m_rhi_bindings_shader_pixel      = 0;
-            m_rhi_bindings_shader_compute    = 0;
-            m_rhi_bindings_render_target     = 0;
-            m_rhi_bindings_texture_storage   = 0;
-            m_rhi_bindings_pipeline          = 0;
-            m_rhi_descriptor_set_count       = 0;
-            m_rhi_timestamps_dropped         = 0;
-        }
-
         static void DrawPerformanceMetrics();
         static void DrawCompilationProgress();
-        static TimeBlock* GetLastIncompleteTimeBlock(
-            TimeBlockType type,
-            RHI_CommandList* cmd_list = nullptr,
-            bool allow_cpu_root = false
-        );
-        static TimeBlock* GetLastIncompleteRenderThreadTimeBlock(
-            TimeBlockType type,
-            RHI_CommandList* cmd_list = nullptr,
-            bool allow_cpu_root = false
-        );
     };
 
     class ScopedTimeBlock

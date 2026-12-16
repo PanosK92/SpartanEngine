@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES =========================
 #include "pch.h"
 #include "Profiler.h"
+#include "ProfilerTrace.h"
 #include "../rhi/RHI_Device.h"
 #include "../rhi/RHI_CommandList.h"
 #include "../rhi/RHI_SwapChain.h"
@@ -29,6 +30,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <charconv>
 #include <fstream>
 #include <thread>
+#include <unordered_set>
 #ifdef _WIN32
 #include <Windows.h>
 #include <dwmapi.h>
@@ -45,33 +47,7 @@ using namespace std;
 
 namespace spartan
 {
-    // metrics - rhi
-    uint32_t Profiler::m_rhi_draw                       = 0;
-    uint32_t Profiler::m_rhi_instance_count             = 0;
-    uint32_t Profiler::m_rhi_timeblock_count            = 0;
-    uint32_t Profiler::m_rhi_pipeline_barriers          = 0;
-    uint32_t Profiler::m_rhi_layout_barriers            = 0;
-    uint32_t Profiler::m_rhi_draw_last                  = 0;
-    uint32_t Profiler::m_rhi_instance_count_last        = 0;
-    uint32_t Profiler::m_rhi_timeblock_count_last       = 0;
-    uint32_t Profiler::m_rhi_pipeline_barriers_last     = 0;
-    uint32_t Profiler::m_rhi_layout_barriers_last       = 0;
-    uint32_t Profiler::m_rhi_bindings_pipeline_last     = 0;
-    uint32_t Profiler::m_rhi_descriptor_set_count_last  = 0;
-    uint32_t Profiler::m_rhi_bindings_buffer_index      = 0;
-    uint32_t Profiler::m_rhi_bindings_buffer_vertex     = 0;
-    uint32_t Profiler::m_rhi_bindings_buffer_constant   = 0;
-    uint32_t Profiler::m_rhi_bindings_buffer_structured = 0;
-    uint32_t Profiler::m_rhi_bindings_sampler           = 0;
-    uint32_t Profiler::m_rhi_bindings_texture_sampled   = 0;
-    uint32_t Profiler::m_rhi_bindings_shader_vertex     = 0;
-    uint32_t Profiler::m_rhi_bindings_shader_pixel      = 0;
-    uint32_t Profiler::m_rhi_bindings_shader_compute    = 0;
-    uint32_t Profiler::m_rhi_bindings_render_target     = 0;
-    uint32_t Profiler::m_rhi_bindings_texture_storage   = 0;
-    uint32_t Profiler::m_rhi_bindings_pipeline          = 0;
-    uint32_t Profiler::m_rhi_descriptor_set_count       = 0;
-    uint32_t Profiler::m_rhi_timestamps_dropped         = 0;
+    thread_local Profiler::RhiMetrics Profiler::m_rhi;
 
     namespace
     {
@@ -113,17 +89,17 @@ namespace spartan
         float latency_published_ms     = 0.0f;
         float latency_hold_published_ms = 0.0f;
 
-        // every presented frame, including pacing, feeds the overlay graph and the percentile lows
-        const uint32_t frame_history_size = 512;
-        array<float, frame_history_size> frame_history_ms = {};
-        uint32_t frame_history_head  = 0;
-        uint32_t frame_history_count = 0;
+        // The overlay counts real frame boundaries, including pacing. Generated frames have no separate CPU tick.
+        constexpr double history_window_ms = 10000.0;
+        deque<float> frame_history_ms;
+        double history_elapsed_ms = 0.0;
+        double pacing_elapsed_ms = 0.0;
+        float pacing_avg_ms = 0.0f;
 
         // where the performance overlay landed in viewport pixels, zero sized when it was not drawn
         array<float, 4> performance_metrics_rect = {};
 
         // time blocks (double buffered)
-        int m_time_block_index = -1;
         vector<int> open_time_blocks;
         vector<TimeBlock> m_time_blocks_write;
         vector<TimeBlock> m_time_blocks_read;
@@ -135,7 +111,6 @@ namespace spartan
         vector<TimeBlock> m_rt_time_blocks_write;
         vector<TimeBlock> m_rt_completed_blocks;
         mutex m_rt_blocks_mutex;
-        uint32_t m_rt_timeblock_count = 0;
         bool rt_poll = false;
         bool rt_capture_gpu_sample = false;
         float time_rt_active_last = 0.0f;
@@ -146,13 +121,20 @@ namespace spartan
         uint64_t captured_engine_frame = 0;
         double captured_frame_start_ms = 0.0;
         uint32_t captured_incomplete = 0;
-        uint32_t captured_dropped = 0;
+        Profiler::RhiMetrics captured_rhi;
+        Profiler::FrameMetadata captured_metadata;
+        Profiler::FrameMetadata dispatched_view;
+        Profiler::RhiMetrics rt_completed_rhi;
+        uint32_t rt_incomplete_cpu = 0;
+        uint32_t rt_incomplete_gpu = 0;
+        uint32_t joined_incomplete_cpu = 0;
         // neighbouring frames are what show overlap between frames, so the profiler window samples every frame by default
         bool continuous = true;
         bool timeline_needs_wall = false;
         array<RHI_TimestampCalibration, static_cast<size_t>(RHI_Queue_Type::Max)> gpu_calibrations;
         decltype(gpu_calibrations) rt_gpu_calibrations;
         double rt_frame_start_cpu = 0.0;
+        uint64_t rt_frame_number = 0;
         double joined_frame_start = -1.0;
         uint64_t joined_frame_number = 0;
         bool rt_recording = false;
@@ -175,8 +157,9 @@ namespace spartan
             float pacing;
             uint64_t engine_frame;
             uint32_t incomplete;
-            uint32_t dropped;
+            Profiler::RhiMetrics rhi;
             double frame_start;
+            Profiler::FrameMetadata metadata;
         };
         deque<PendingTimeline> pending_timelines;
 
@@ -230,11 +213,13 @@ namespace spartan
                 captured_engine_frame = frame.engine_frame;
                 captured_frame_start_ms = frame.frame_start;
                 captured_incomplete = frame.incomplete;
-                captured_dropped = frame.dropped;
+                captured_rhi = frame.rhi;
+                captured_metadata = frame.metadata;
                 ++capture_revision;
                 captured_frame_duration_ms = frame.duration;
                 captured_pacing_time_ms = frame.pacing;
                 pending_timelines.pop_front();
+                ProfilerTrace::Publish();
             }
         }
 
@@ -270,6 +255,9 @@ namespace spartan
             return
                 strcmp(name, "frame_slot_wait") == 0 ||
                 strcmp(name, "render_thread_wait") == 0 ||
+                strcmp(name, "physics_wait") == 0 ||
+                strcmp(name, "rt_collect_wait") == 0 ||
+                strcmp(name, "indirect_upload_wait") == 0 ||
                 strcmp(name, "frame_acquire") == 0 ||
                 strcmp(name, "acquire_semaphore_wait") == 0 ||
                 strcmp(name, "acquire_image_wait") == 0 ||
@@ -353,22 +341,10 @@ namespace spartan
             CaptureColumn_GpuStutter,
             CaptureColumn_IncompleteBlocks,
             CaptureColumn_RhiDraws,
-            CaptureColumn_RhiInstances,
-            CaptureColumn_RhiTimeblocks,
+            CaptureColumn_RhiDispatches,
             CaptureColumn_RhiBarriers,
-            CaptureColumn_RhiBindIndex,
-            CaptureColumn_RhiBindVertex,
-            CaptureColumn_RhiBindConstant,
-            CaptureColumn_RhiBindStructured,
-            CaptureColumn_RhiBindSampler,
-            CaptureColumn_RhiBindTextureSampled,
-            CaptureColumn_RhiBindShaderVertex,
-            CaptureColumn_RhiBindShaderPixel,
-            CaptureColumn_RhiBindShaderCompute,
-            CaptureColumn_RhiBindRenderTarget,
-            CaptureColumn_RhiBindTextureStorage,
+            CaptureColumn_RhiLayoutTransitions,
             CaptureColumn_RhiBindPipeline,
-            CaptureColumn_RhiDescriptorSets,
             CaptureColumn_RhiTimestampsDropped,
             CaptureColumn_RhiPipelineCount,
             CaptureColumn_VramAllocatedMb,
@@ -399,6 +375,7 @@ namespace spartan
         struct PendingCapture
         {
             CaptureRow frame;
+            Profiler::RhiMetrics rhi;
             vector<TimeBlock> blocks;
             bool resolved = false;
         };
@@ -591,6 +568,17 @@ namespace spartan
                 // table of mostly empty strings before the next simulation tick.
                 static string block_rows;
                 block_rows.clear();
+                const auto& rhi = capture.rhi;
+                capture.frame[CaptureColumn_RhiDraws]             = to_string(rhi.draws);
+                capture.frame[CaptureColumn_RhiDispatches]        = to_string(rhi.dispatches);
+                capture.frame[CaptureColumn_RhiPipelineCount]     = to_string(rhi.pipeline_count);
+                capture.frame[CaptureColumn_RhiTimestampsDropped] = to_string(rhi.timestamps_dropped);
+                if (Profiler::TracksBarriersAndPipelineBinds())
+                {
+                    capture.frame[CaptureColumn_RhiBarriers]          = to_string(rhi.barrier_batches);
+                    capture.frame[CaptureColumn_RhiLayoutTransitions] = to_string(rhi.layout_transitions);
+                    capture.frame[CaptureColumn_RhiBindPipeline]      = to_string(rhi.pipeline_binds);
+                }
                 CaptureRow row;
                 for (auto column : {CaptureColumn_CaptureFrame, CaptureColumn_EngineFrame, CaptureColumn_Api, CaptureColumn_Mode,
                     CaptureColumn_GpuTimingEnabled, CaptureColumn_RhiTimestampsDropped})
@@ -606,7 +594,7 @@ namespace spartan
                     row[CaptureColumn_Name] = block.GetName() ? block.GetName() : "";
                     row[CaptureColumn_BlockType] = block.GetType() == TimeBlockType::Cpu ? "cpu" : "gpu";
                     row[CaptureColumn_Queue] = queue_name(block.GetQueueType());
-                    row[CaptureColumn_CpuScope] = (block.GetId() & rt_timeblock_id_bit) ? "render_thread" : "main_thread";
+                    row[CaptureColumn_CpuScope] = block.IsRenderThread() ? "render_thread" : "main_thread";
                     row[CaptureColumn_StartMs] = format_float(block.GetStartMs());
                     row[CaptureColumn_EndMs] = format_float(block.GetEndMs());
                     row[CaptureColumn_DurationMs] = format_float(block.GetDuration());
@@ -681,7 +669,7 @@ namespace spartan
             float cpu_elapsed_ms = 0.0f;
             for (const auto& block : m_time_blocks_read)
             {
-                if (block.GetType() != TimeBlockType::Cpu || (block.GetId() & rt_timeblock_id_bit)) continue;
+                if (block.GetType() != TimeBlockType::Cpu || block.IsRenderThread()) continue;
                 if (!block.HasParent()) cpu_elapsed_ms += block.GetDuration();
                 else if (is_cpu_wait(block.GetName())) waits.emplace_back(block.GetStartMs(), block.GetEndMs());
             }
@@ -800,105 +788,9 @@ namespace spartan
                 is_stuttering_gpu ? "1" : "0";
             fields[CaptureColumn_IncompleteBlocks] =
                 to_string(incomplete_blocks_last);
-            fields[CaptureColumn_RhiDraws] =
-                to_string(Profiler::m_rhi_draw);
-            fields[CaptureColumn_RhiInstances] =
-                to_string(
-                    Profiler::m_rhi_instance_count
-                );
-            fields[CaptureColumn_RhiTimeblocks] =
-                to_string(
-                    Profiler::m_rhi_timeblock_count
-                );
-            fields[CaptureColumn_RhiBarriers] =
-                to_string(
-                    Profiler::m_rhi_pipeline_barriers
-                );
-            fields[CaptureColumn_RhiBindIndex] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_buffer_index
-                );
-            fields[CaptureColumn_RhiBindVertex] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_buffer_vertex
-                );
-            fields[CaptureColumn_RhiBindConstant] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_buffer_constant
-                );
-            fields[CaptureColumn_RhiBindStructured] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_buffer_structured
-                );
-            fields[CaptureColumn_RhiBindSampler] =
-                to_string(
-                    Profiler::m_rhi_bindings_sampler
-                );
-            fields[CaptureColumn_RhiBindTextureSampled] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_texture_sampled
-                );
-            fields[CaptureColumn_RhiBindShaderVertex] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_shader_vertex
-                );
-            fields[CaptureColumn_RhiBindShaderPixel] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_shader_pixel
-                );
-            fields[CaptureColumn_RhiBindShaderCompute] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_shader_compute
-                );
-            fields[CaptureColumn_RhiBindRenderTarget] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_render_target
-                );
-            fields[CaptureColumn_RhiBindTextureStorage] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_texture_storage
-                );
-            fields[CaptureColumn_RhiBindPipeline] =
-                to_string(
-                    Profiler::
-                        m_rhi_bindings_pipeline
-                );
-            fields[CaptureColumn_RhiDescriptorSets] =
-                to_string(
-                    Profiler::
-                        m_rhi_descriptor_set_count
-                );
-            fields[CaptureColumn_RhiTimestampsDropped] =
-                to_string(
-                    Profiler::
-                        m_rhi_timestamps_dropped
-                );
-            fields[CaptureColumn_RhiPipelineCount] =
-                to_string(
-                    RHI_Device::GetPipelineCount()
-                );
-            fields[CaptureColumn_VramAllocatedMb] =
-                format_float(
-                    static_cast<double>(
-                        RHI_Device::MemoryGetAllocatedMb()
-                    )
-                );
-            fields[CaptureColumn_VramAvailableMb] =
-                format_float(
-                    static_cast<double>(
-                        RHI_Device::MemoryGetAvailableMb()
-                    )
-                );
+            const auto& metadata = pending_timelines.back().metadata;
+            fields[CaptureColumn_VramAllocatedMb] = format_float(metadata.vram_used_mb);
+            fields[CaptureColumn_VramAvailableMb] = format_float(metadata.vram_budget_mb);
             fields[CaptureColumn_VramTotalMb] =
                 format_float(
                     static_cast<double>(
@@ -914,10 +806,7 @@ namespace spartan
                     Allocator::
                         GetMemoryAllocatedPeakMb()
                 );
-            fields[CaptureColumn_RamProcessMb] =
-                format_float(
-                    Allocator::GetMemoryProcessUsedMb()
-                );
+            fields[CaptureColumn_RamProcessMb] = format_float(metadata.ram_used_mb);
             fields[CaptureColumn_RamAvailableMb] =
                 format_float(
                     Allocator::GetMemoryAvailableMb()
@@ -935,6 +824,7 @@ namespace spartan
                 "main_thread";
 
             capture.frame = move(fields);
+            capture.rhi = Profiler::m_rhi;
             capture.blocks = move(m_time_blocks_read);
             pending_captures.push_back(move(capture));
             capture_frame_count++;
@@ -1312,6 +1202,71 @@ namespace spartan
         };
 
         InputLatency input_latency;
+        int64_t sampled_input_qpc = 0;
+
+        // Freeze the input that produced this frame before the main thread can sample the next one.
+        void prepare_present()
+        {
+            input_latency.input_qpc = sampled_input_qpc;
+            input_latency.input_valid = sampled_input_qpc != 0;
+            input_latency.hold_ms = m_fps_generated > 0.0f && m_fps > 0.0f ? 500.0f / m_fps : 0.0f;
+        }
+
+        // Only read the presentation clock synchronously or after joining the render thread.
+        void publish_latency()
+        {
+            latency_published_ms      = input_latency.valid ? input_latency.milliseconds : 0.0f;
+            latency_hold_published_ms = input_latency.hold_ms;
+        }
+
+        void capture_latency(Profiler::FrameMetadata& metadata)
+        {
+            metadata.latency_valid = latency_published_ms > 0.0f;
+            metadata.latency_ms    = latency_published_ms;
+            metadata.fg_latency_ms = latency_hold_published_ms;
+        }
+
+        float target_refresh_rate()
+        {
+            const float hz = Timer::GetFpsLimitType() == FpsLimitType::Unlocked ? Display::GetRefreshRate() : Timer::GetFpsLimit();
+            return hz > 0.0f ? hz : 60.0f;
+        }
+
+        Profiler::FrameMetadata capture_view()
+        {
+            Profiler::FrameMetadata meta;
+            meta.path_tracing       = Renderer::IsPathTracingActive();
+            meta.dynamic_resolution = !meta.path_tracing && cvar_dynamic_resolution.GetValueAs<bool>() && !Renderer::IsStereoView();
+            meta.restir             = !meta.path_tracing && Renderer::IsRestirActive();
+            meta.rt_gi              = !meta.path_tracing && Renderer::IsRayTracedGiActive();
+            meta.rt_reflections     = !meta.path_tracing && Renderer::IsRayTracedReflectionsActive();
+            meta.rt_shadows         = !meta.path_tracing && Renderer::IsRayTracedShadowsActive();
+            const auto& resolution  = meta.path_tracing ? Renderer::GetResolutionOutput() : Renderer::GetResolutionRender();
+            const float scale       = meta.path_tracing ? 1.0f : Renderer::GetResolutionScale();
+            meta.width              = Renderer::GetScaledDimension(static_cast<uint32_t>(resolution.x), scale);
+            meta.height             = Renderer::GetScaledDimension(static_cast<uint32_t>(resolution.y), scale);
+            return meta;
+        }
+
+        Profiler::FrameMetadata capture_metadata()
+        {
+            const bool dispatched   = rt_frame_start_cpu == frame_start_cpu;
+            auto meta               = dispatched ? dispatched_view : capture_view();
+            meta.render_thread      = dispatched;
+            meta.target_hz          = target_refresh_rate();
+            meta.presents           = Timer::GetPresentsPerFrame();
+            meta.budget_ms          = 1000.0f * static_cast<float>(meta.presents) / meta.target_hz;
+            meta.unlocked           = Timer::GetFpsLimitType() == FpsLimitType::Unlocked;
+            meta.vsync              = cvar_vsync.GetValueAs<bool>();
+            meta.fps_rendered       = m_fps;
+            meta.fps_generated      = m_fps_generated;
+            meta.ram_used_mb        = Allocator::GetMemoryProcessUsedMb();
+            meta.vram_used_mb       = static_cast<float>(RHI_Device::MemoryGetAllocatedMb());
+            meta.vram_budget_mb     = static_cast<float>(RHI_Device::MemoryGetAvailableMb());
+            if (!dispatched)
+                capture_latency(meta);
+            return meta;
+        }
 
     }
 
@@ -1339,6 +1294,7 @@ namespace spartan
         }
         read_pending_captures();
         pending_timelines.clear();
+        ProfilerTrace::Reset();
         if (capture_writer.valid() || capture_stream.is_open())
         {
             close_capture();
@@ -1396,18 +1352,8 @@ namespace spartan
             "cpu_min_ms,cpu_max_ms,gpu_avg_ms,"
             "gpu_min_ms,gpu_max_ms,fps,fps_limit,"
             "cpu_stutter,gpu_stutter,incomplete_blocks,"
-            "rhi_draws,rhi_instances,"
-            "rhi_timeblocks,rhi_barriers,rhi_bind_index,"
-            "rhi_bind_vertex,rhi_bind_constant,"
-            "rhi_bind_structured,rhi_bind_sampler,"
-            "rhi_bind_texture_sampled,"
-            "rhi_bind_shader_vertex,"
-            "rhi_bind_shader_pixel,"
-            "rhi_bind_shader_compute,"
-            "rhi_bind_render_target,"
-            "rhi_bind_texture_storage,"
-            "rhi_bind_pipeline,rhi_descriptor_sets,"
-            "rhi_timestamps_dropped,"
+            "rhi_draws,rhi_dispatches,rhi_barriers,"
+            "rhi_layout_transitions,rhi_bind_pipeline,rhi_timestamps_dropped,"
             "rhi_pipeline_count,vram_allocated_mb,"
             "vram_available_mb,vram_total_mb,"
             "ram_allocated_mb,ram_peak_mb,"
@@ -1473,20 +1419,18 @@ namespace spartan
         input_latency.ensure_frequency();
         LARGE_INTEGER tick;
         QueryPerformanceCounter(&tick);
-        input_latency.input_qpc = tick.QuadPart;
-        input_latency.input_valid = true;
+        sampled_input_qpc = tick.QuadPart;
 #endif
     }
 
     void Profiler::MarkPresented(uint32_t image_index, void* dxgi_swapchain)
     {
+        if (this_thread::get_id() == profiling_thread_id)
+            prepare_present();
         if (!input_latency.input_valid)
         {
             return;
         }
-        input_latency.hold_ms     = m_fps_generated > 0.0f && m_fps > 0.0f ? 500.0f / m_fps : 0.0f;
-        latency_published_ms      = input_latency.valid ? input_latency.milliseconds : 0.0f;
-        latency_hold_published_ms = input_latency.hold_ms;
         input_latency.remember_image(image_index);
 #if defined(API_GRAPHICS_D3D12)
         // the ffx proxy swapchain presents from its own thread, its present counts do not match ours
@@ -1507,17 +1451,17 @@ namespace spartan
 
     float Profiler::GetInputLatencyMs()
     {
-        return input_latency.milliseconds;
+        return latency_published_ms;
     }
 
     bool Profiler::HasInputLatency()
     {
-        return input_latency.valid;
+        return latency_published_ms > 0.0f;
     }
 
     float Profiler::GetFrameGenerationLatencyMs()
     {
-        return input_latency.hold_ms;
+        return latency_hold_published_ms;
     }
 
     void Profiler::FrameStart()
@@ -1543,7 +1487,7 @@ namespace spartan
         capture_this_frame = capture_requested;
         // Consecutive GPU samples are necessary for diagnosing short stalls.
         capture_gpu_sample_this_frame = capture_this_frame && cvar_debug_gpu_timing.GetValue();
-        if (capture_this_frame || (continuous && is_visualized)) poll = true;
+        if (capture_this_frame || (continuous && is_visualized) || (ProfilerTrace::RemoteContinuous() && !ProfilerTrace::IsPaused())) poll = true;
         if (poll && cvar_debug_gpu_timing.GetValue())
         {
             for (RHI_Queue_Type queue : {RHI_Queue_Type::Graphics, RHI_Queue_Type::Compute, RHI_Queue_Type::Copy})
@@ -1573,7 +1517,14 @@ namespace spartan
     uint64_t Profiler::GetCapturedFrameNumber() { return captured_engine_frame; }
     double Profiler::GetCapturedFrameStartMs() { return captured_frame_start_ms; }
     uint32_t Profiler::GetCapturedIncompleteCount() { return captured_incomplete; }
-    uint32_t Profiler::GetCapturedDroppedTimestamps() { return captured_dropped; }
+    const Profiler::RhiMetrics& Profiler::GetCapturedRhiMetrics() { return captured_rhi; }
+    const Profiler::FrameMetadata& Profiler::GetCapturedMetadata() { return captured_metadata; }
+
+    bool Profiler::TracksBarriersAndPipelineBinds()
+    {
+        const RHI_Api_Type api = RHI_Device::GetApiType();
+        return api == RHI_Api_Type::Vulkan || api == RHI_Api_Type::D3d12;
+    }
 
     float Profiler::GetFrameDurationMs()
     {
@@ -1598,25 +1549,26 @@ namespace spartan
         if (delta_sec > 0.0)
         {
             fps_elapsed_sec += delta_sec;
+            pacing_elapsed_ms += Timer::GetPacingTimeMs();
             fps_frame_count++;
             if (fps_elapsed_sec >= fps_update_interval_sec)
             {
                 const uint64_t generated = RHI_FrameGeneration::GetGeneratedFrameCount();
                 m_fps                    = static_cast<float>(fps_frame_count / fps_elapsed_sec);
+                pacing_avg_ms            = static_cast<float>(pacing_elapsed_ms / fps_frame_count);
+                pacing_elapsed_ms        = 0.0;
                 m_fps_generated          = static_cast<float>(static_cast<double>(generated - fps_generated_start) / fps_elapsed_sec);
                 fps_generated_start      = generated;
                 fps_elapsed_sec          = 0.0;
                 fps_frame_count          = 0;
             }
-
-            frame_history_ms[frame_history_head] = static_cast<float>(delta_sec * 1000.0);
-            frame_history_head                   = (frame_history_head + 1) % frame_history_size;
-            frame_history_count                  = min(frame_history_count + 1, frame_history_size);
         }
 
         // measure frame duration for timeline
         frame_duration_ms = GetCpuOffsetMs(RHI_Device::GetCpuTimestampMs());
 
+        if (rt_frame_start_cpu != frame_start_cpu)
+            publish_latency();
         if (joined_frame_start != frame_start_cpu)
             resolve_pending_samples();
         read_pending_captures();
@@ -1665,7 +1617,7 @@ namespace spartan
                         TimeBlockType::Cpu
                 )
                 {
-                    const bool is_rt_block = (time_block.GetId() & rt_timeblock_id_bit) != 0;
+                    const bool is_rt_block = time_block.IsRenderThread();
                     if (!time_block.HasParent())
                     {
                         if (is_rt_block)
@@ -1805,9 +1757,7 @@ namespace spartan
                     max(time_cpu_max, time_cpu_last);
                 if (has_gpu_sample)
                 {
-                    time_gpu_avg =
-                        time_gpu_avg * weight_history +
-                        time_gpu_last * weight_delta;
+                    time_gpu_avg = time_gpu_avg > 0.0f ? time_gpu_avg * weight_history + time_gpu_last * weight_delta : time_gpu_last;
                     time_gpu_min =
                         min(time_gpu_min, time_gpu_last);
                     time_gpu_max =
@@ -1849,48 +1799,51 @@ namespace spartan
             time_since_profiling_sec = 0.0f;
         }
 
-        // nobody watches a headless frame, the overlay would only cover agent screenshots, profiler_snapshot has the numbers
+        // Keep ordinary headless captures free of UI.
         if (!Engine::IsHeadless())
         {
             DrawCompilationProgress();
         }
 
         performance_metrics_rect = {};
-        if (cvar_performance_metrics.GetValueAs<bool>() && !Engine::IsHeadless())
+        if (cvar_performance_metrics.GetValueAs<bool>() && (!Engine::IsHeadless() || Engine::HasArgument("--headless-ui")))
         {
             DrawPerformanceMetrics();
         }
 
-        m_rhi_draw_last                 = m_rhi_draw;
-        m_rhi_instance_count_last       = m_rhi_instance_count;
-        m_rhi_timeblock_count_last      = m_rhi_timeblock_count;
-        m_rhi_pipeline_barriers_last    = m_rhi_pipeline_barriers;
-        m_rhi_layout_barriers_last      = m_rhi_layout_barriers;
-        m_rhi_bindings_pipeline_last    = m_rhi_bindings_pipeline;
-        m_rhi_descriptor_set_count_last = m_rhi_descriptor_set_count;
-        ClearRhiMetrics();
+        m_rhi = {};
     }
 
     void Profiler::ReadTimeBlocks()
     {
         vector<TimeBlock> blocks;
         blocks.reserve(m_time_blocks_write.size());
-        incomplete_blocks_last = 0;
-        for (const TimeBlock& block : m_time_blocks_write)
+        // The frame number is stable after joining the previous render. Early main-thread
+        // scopes start before that join, so assign their origin here rather than at Begin.
+        const uint64_t frame_number = profiled_frame_number();
+        incomplete_blocks_last = joined_frame_start == frame_start_cpu ? joined_incomplete_cpu : 0;
+        for (TimeBlock& block : m_time_blocks_write)
         {
             if (!block.GetName()) continue;
-            if (block.IsComplete()) blocks.push_back(block);
-            else incomplete_blocks_last++;
+            if (!block.IsComplete())
+            {
+                incomplete_blocks_last++;
+                continue;
+            }
+            if (!block.IsRenderThread())
+                block.SetOrigin(frame_number, false);
+            blocks.push_back(block);
         }
         m_time_blocks_write.clear();
         open_time_blocks.clear();
-        m_time_block_index = -1;
         // Keep a separate published snapshot: the UI never sees unresolved GPU
         // placeholders, including while CSV recording is active.
         if (pending_timelines.size() >= 120) pending_timelines.pop_front();
         timeline_needs_wall = true;
+        if (rt_frame_start_cpu != frame_start_cpu)
+            m_rhi.pipeline_count = RHI_Device::GetPipelineCount();
         pending_timelines.push_back({blocks, frame_duration_ms, static_cast<float>(Timer::GetPacingTimeMs()),
-            profiled_frame_number(), incomplete_blocks_last, m_rhi_timestamps_dropped, frame_start_cpu});
+            frame_number, incomplete_blocks_last, m_rhi, frame_start_cpu, capture_metadata()});
         if (capture_this_frame) m_time_blocks_read = move(blocks);
     }
 
@@ -1903,12 +1856,16 @@ namespace spartan
     {
         m_rt_time_blocks_write.clear();
         open_rt_time_blocks.clear();
-        m_rt_timeblock_count = 0;
+        prepare_present();
+        // Resolution limits can query the vendor upscaler. Snapshot before handing it to the worker.
+        if (poll)
+            dispatched_view = capture_view();
         // snapshot main thread's poll & gpu-sample flags at frame dispatch (happens-before via RenderThread::Submit)
         rt_poll               = poll || poll_next_frame;
         rt_capture_gpu_sample = poll && (!capture_this_frame || capture_gpu_sample_this_frame);
         // FrameStart can refresh both clocks while the worker is still recording.
         rt_frame_start_cpu    = frame_start_cpu;
+        rt_frame_number       = profiled_frame_number();
         rt_gpu_calibrations   = gpu_calibrations;
         rt_recording          = capture_this_frame;
 
@@ -1920,6 +1877,7 @@ namespace spartan
             TimeBlock& block = m_time_blocks_write[idx];
             if (block.IsSubmission() && !block.IsComplete())
             {
+                block.SetOrigin(rt_frame_number, false);
                 m_rt_time_blocks_write.push_back(block);
                 open_rt_time_blocks.push_back(static_cast<int>(m_rt_time_blocks_write.size()) - 1);
                 block = TimeBlock{};
@@ -1935,14 +1893,22 @@ namespace spartan
     void Profiler::EndRenderThreadFrame()
     {
         lock_guard<mutex> lock(m_rt_blocks_mutex);
+        rt_completed_rhi = m_rhi;
+        m_rhi = {};
         m_rt_completed_blocks.clear();
         m_rt_completed_blocks.reserve(m_rt_time_blocks_write.size());
+        rt_incomplete_cpu = 0;
+        rt_incomplete_gpu = 0;
         for (const TimeBlock& block : m_rt_time_blocks_write)
         {
             if (block.IsComplete())
             {
                 m_rt_completed_blocks.push_back(block);
             }
+            else if (block.GetType() == TimeBlockType::Cpu)
+                ++rt_incomplete_cpu;
+            else
+                ++rt_incomplete_gpu;
         }
         m_rt_time_blocks_write.clear();
         open_rt_time_blocks.clear();
@@ -1953,10 +1919,37 @@ namespace spartan
         joined_frame_start  = frame_start_cpu;
         joined_frame_number = Renderer::GetFrameNumber();
         lock_guard<mutex> lock(m_rt_blocks_mutex);
+        publish_latency();
+        // Incomplete scopes follow the same frame as their completed siblings.
+        joined_incomplete_cpu = rt_incomplete_cpu;
+        rt_incomplete_cpu = 0;
         // The previous frame is still pending at the join. Keep its GPU work
         // together, including submissions opened on main and closed by the worker.
         PendingTimeline* submitted = !pending_timelines.empty() && pending_timelines.back().frame_start == rt_frame_start_cpu
             ? &pending_timelines.back() : nullptr;
+        // Main and render threads record concurrently. Merge their counters only after
+        // the join, into the same frame as the worker's GPU scopes.
+        if (submitted)
+        {
+            submitted->incomplete += rt_incomplete_gpu;
+            capture_latency(submitted->metadata);
+            auto& rhi = submitted->rhi;
+            rhi.draws              += rt_completed_rhi.draws;
+            rhi.dispatches         += rt_completed_rhi.dispatches;
+            rhi.barrier_batches    += rt_completed_rhi.barrier_batches;
+            rhi.layout_transitions += rt_completed_rhi.layout_transitions;
+            rhi.pipeline_binds     += rt_completed_rhi.pipeline_binds;
+            rhi.timestamps_dropped += rt_completed_rhi.timestamps_dropped;
+            rhi.pipeline_count      = RHI_Device::GetPipelineCount();
+            if (rt_recording && !pending_captures.empty())
+            {
+                auto& capture = pending_captures.back();
+                capture.rhi = rhi;
+                capture.frame[CaptureColumn_IncompleteBlocks] = to_string(submitted->incomplete);
+                capture.frame[CaptureColumn_InputLatencyMs] = format_float(latency_published_ms);
+                capture.frame[CaptureColumn_FrameGenerationLatencyMs] = format_float(latency_hold_published_ms);
+            }
+        }
         for (TimeBlock& block : m_rt_completed_blocks)
         {
             if (block.GetType() == TimeBlockType::Gpu)
@@ -1974,12 +1967,28 @@ namespace spartan
             }
         }
         m_rt_completed_blocks.clear();
+        rt_incomplete_gpu = 0;
+        rt_frame_start_cpu = 0.0;
         resolve_pending_samples();
     }
 
     float Profiler::GetTimeRenderThreadActiveLast()
     {
         return time_rt_active_last;
+    }
+
+    namespace
+    {
+        // CPU scopes form one stack per thread, including CPU functions nested inside a render pass.
+        // GPU scopes nest independently on each command list.
+        auto find_open_scope(vector<int>& open, const vector<TimeBlock>& blocks, TimeBlockType type, RHI_CommandList* cmd_list)
+        {
+            return find_if(open.rbegin(), open.rend(), [&](int index)
+            {
+                const auto& block = blocks[index];
+                return block.GetType() == type && (type == TimeBlockType::Cpu || block.GetCmdList() == cmd_list);
+            });
+        }
     }
 
     void Profiler::TimeBlockStart(const char* func_name, TimeBlockType type, RHI_CommandList* cmd_list /*= nullptr*/, RHI_Queue_Type queue_type /*= RHI_Queue_Type::Max*/)
@@ -2022,60 +2031,22 @@ namespace spartan
             return;
         }
 
+        auto& blocks = is_render ? m_rt_time_blocks_write : m_time_blocks_write;
+        auto& open   = is_render ? open_rt_time_blocks : open_time_blocks;
+        const auto parent = find_open_scope(open, blocks, type, cmd_list);
+        const uint32_t parent_id    = parent != open.rend() ? blocks[*parent].GetId() : 0;
+        const uint32_t parent_depth = parent != open.rend() ? blocks[*parent].GetTreeDepth() : 0;
+
+        const int index = static_cast<int>(blocks.size());
+        uint32_t id = static_cast<uint32_t>(index + 1);
         if (is_render)
-        {
-            TimeBlock* time_block_parent = GetLastIncompleteRenderThreadTimeBlock(type, cmd_list, true);
-            const uint32_t parent_id     = time_block_parent ? time_block_parent->GetId() : 0;
-            const uint32_t parent_depth  = time_block_parent ? time_block_parent->GetTreeDepth() : 0;
+            id |= rt_timeblock_id_bit | (type == TimeBlockType::Gpu ? rt_gpu_id_bit : 0u);
 
-            m_rt_time_blocks_write.emplace_back();
-            const int rt_index = static_cast<int>(m_rt_time_blocks_write.size()) - 1;
-            m_rt_time_blocks_write.back().Begin(
-                rt_timeblock_id_bit | (type == TimeBlockType::Gpu ? rt_gpu_id_bit : 0u) | (++m_rt_timeblock_count),
-                func_name,
-                type,
-                parent_id,
-                parent_depth,
-                cmd_list,
-                queue_type
-            );
-            open_rt_time_blocks.push_back(rt_index);
-            return;
-        }
-
-        // last incomplete block of the same type, is the parent
-        TimeBlock* time_block_parent =
-            GetLastIncompleteTimeBlock(
-                type,
-                cmd_list,
-                true
-            );
-
-        const uint32_t parent_id =
-            time_block_parent ?
-                time_block_parent->GetId() :
-                0;
-        const uint32_t parent_tree_depth =
-            time_block_parent ?
-                time_block_parent->GetTreeDepth() :
-                0;
-
-        m_time_blocks_write.emplace_back();
-        m_time_block_index =
-            static_cast<int>(
-                m_time_blocks_write.size()
-            ) -
-            1;
-        m_time_blocks_write.back().Begin(
-            ++m_rhi_timeblock_count,
-            func_name,
-            type,
-            parent_id,
-            parent_tree_depth,
-            cmd_list,
-            queue_type
-        );
-        open_time_blocks.push_back(m_time_block_index);
+        TimeBlock& block = blocks.emplace_back();
+        block.Begin(id, func_name, type, parent_id, parent_depth, cmd_list, queue_type);
+        if (is_render)
+            block.SetOrigin(rt_frame_number, true);
+        open.push_back(index);
     }
 
     void Profiler::TimeBlockEnd(TimeBlockType type /*= TimeBlockType::Max*/, RHI_CommandList* cmd_list /*= nullptr*/)
@@ -2095,22 +2066,13 @@ namespace spartan
             return;
         }
 
-        if (is_render)
+        auto& blocks = is_render ? m_rt_time_blocks_write : m_time_blocks_write;
+        auto& open   = is_render ? open_rt_time_blocks : open_time_blocks;
+        const auto it = find_open_scope(open, blocks, type, cmd_list);
+        if (it != open.rend())
         {
-            if (TimeBlock* time_block = GetLastIncompleteRenderThreadTimeBlock(type, cmd_list))
-            {
-                const int index = static_cast<int>(time_block - m_rt_time_blocks_write.data());
-                time_block->End();
-                open_rt_time_blocks.erase(find(open_rt_time_blocks.begin(), open_rt_time_blocks.end(), index));
-            }
-            return;
-        }
-
-        if (TimeBlock* time_block = GetLastIncompleteTimeBlock(type, cmd_list))
-        {
-            const int index = static_cast<int>(time_block - m_time_blocks_write.data());
-            time_block->End();
-            open_time_blocks.erase(find(open_time_blocks.begin(), open_time_blocks.end(), index));
+            blocks[*it].End();
+            open.erase(next(it).base());
         }
     }
 
@@ -2123,6 +2085,8 @@ namespace spartan
 
         const thread::id current_tid = this_thread::get_id();
         const bool is_render         = render_thread_id != thread::id{} && current_tid == render_thread_id;
+        if (current_tid != profiling_thread_id && !is_render)
+            return;
         vector<TimeBlock>& target    = is_render ? m_rt_time_blocks_write : m_time_blocks_write;
 
         // nests under nothing, so it is the root of every pass recorded into this command list
@@ -2160,14 +2124,19 @@ namespace spartan
 
     void Profiler::ClearMetrics()
     {
-        ClearRhiMetrics();
+        m_rhi = {};
 
         m_fps           = 0.0f;
         fps_elapsed_sec = 0.0;
         fps_frame_count = 0;
 
-        frame_history_head  = 0;
-        frame_history_count = 0;
+        frame_history_ms.clear();
+        history_elapsed_ms = 0.0;
+        pacing_elapsed_ms = 0.0;
+        pacing_avg_ms = 0.0f;
+        m_fps_generated = 0.0f;
+        fps_generated_start = RHI_FrameGeneration::GetGeneratedFrameCount();
+        time_rt_active_last = 0.0f;
 
         time_frame_avg  = 0.0f;
         time_frame_min  = numeric_limits<float>::max();
@@ -2284,72 +2253,6 @@ namespace spartan
         return x1 > x0 && y1 > y0;
     }
 
-    TimeBlock* Profiler::GetLastIncompleteTimeBlock(
-        const TimeBlockType type,
-        RHI_CommandList* cmd_list,
-        const bool allow_cpu_root
-    )
-    {
-        // Completed sibling scopes cannot be parents. Searching the full frame
-        // history made thousands of per-entity scopes quadratic in scene size.
-        for (auto it = open_time_blocks.rbegin(); it != open_time_blocks.rend(); ++it)
-        {
-            TimeBlock& time_block = m_time_blocks_write[*it];
-
-            // if type is max, match any type; otherwise, match the requested type
-            if (type == TimeBlockType::Max || time_block.GetType() == type)
-            {
-                if (!time_block.IsComplete())
-                {
-                    const bool cpu_root =
-                        allow_cpu_root &&
-                        type == TimeBlockType::Cpu &&
-                        time_block.GetCmdList() == nullptr;
-                    const bool same_context =
-                        cmd_list == nullptr ?
-                            time_block.GetCmdList() == nullptr :
-                            time_block.GetCmdList() == cmd_list;
-                    if (same_context || cpu_root)
-                    {
-                        return &time_block;
-                    }
-                }
-            }
-        }
-        return nullptr;
-    }
-
-    TimeBlock* Profiler::GetLastIncompleteRenderThreadTimeBlock(
-        const TimeBlockType type,
-        RHI_CommandList* cmd_list,
-        const bool allow_cpu_root
-    )
-    {
-        for (auto it = open_rt_time_blocks.rbegin(); it != open_rt_time_blocks.rend(); ++it)
-        {
-            TimeBlock& time_block = m_rt_time_blocks_write[*it];
-            if (type == TimeBlockType::Max || time_block.GetType() == type)
-            {
-                if (!time_block.IsComplete())
-                {
-                    const bool cpu_root =
-                        allow_cpu_root &&
-                        type == TimeBlockType::Cpu &&
-                        time_block.GetCmdList() == nullptr;
-                    const bool same_context =
-                        cmd_list == nullptr ?
-                            time_block.GetCmdList() == nullptr :
-                            time_block.GetCmdList() == cmd_list;
-                    if (same_context || cpu_root)
-                    {
-                        return &time_block;
-                    }
-                }
-            }
-        }
-        return nullptr;
-    }
-
     namespace
     {
         // the overlay palette, one hue per meaning so a glance is enough
@@ -2362,12 +2265,12 @@ namespace spartan
             const Color divider = Color(1.0f, 1.0f, 1.0f, 0.06f);
             const Color track   = Color(1.0f, 1.0f, 1.0f, 0.06f);
             const Color text    = Color(0.80f, 0.82f, 0.85f, 1.0f);
-            const Color muted   = Color(0.55f, 0.58f, 0.63f, 1.0f);
-            const Color dim     = Color(0.42f, 0.45f, 0.50f, 1.0f);
-            const Color good    = Color(0.38f, 0.74f, 0.53f, 1.0f);
+            const Color muted   = Color(0.65f, 0.69f, 0.74f, 1.0f);
+            const Color dim     = Color(0.54f, 0.59f, 0.65f, 1.0f);
             const Color warn    = Color(0.88f, 0.66f, 0.32f, 1.0f);
             const Color bad     = Color(0.90f, 0.42f, 0.42f, 1.0f);
             const Color cpu     = accent;
+            const Color render  = Color(0.34f, 0.77f, 0.69f, 1.0f);
             const Color gpu     = Color(0.60f, 0.52f, 0.84f, 1.0f);
             const Color graph   = Color(accent.r, accent.g, accent.b, 0.60f);
             const Color memory  = Color(0.50f, 0.56f, 0.65f, 1.0f);
@@ -2375,18 +2278,27 @@ namespace spartan
             const Color budget  = Color(1.0f, 1.0f, 1.0f, 0.22f);
         }
 
-        // numbers refresh a few times a second so they can be read, the graph moves every frame
+        struct OverlayPass
+        {
+            string name;
+            float ms = 0.0f;
+        };
+
+        // Numbers refresh a few times a second so they can be read. The graph moves every frame.
         struct OverlaySnapshot
         {
             float fps             = 0.0f;
             float frame_ms        = 0.0f;
             float low_1_fps       = 0.0f;
-            float low_01_fps      = 0.0f;
-            float target_hz       = 60.0f;
-            float budget_ms       = 1000.0f / 60.0f;
-            float graph_max_ms    = 1000.0f / 30.0f;
+            float worst_ms        = 0.0f;
+            float late_percent    = 0.0f;
+            float target_hz       = 0.0f;
+            float budget_ms       = 0.0f;
+            float graph_max_ms    = 0.0f;
             float cpu_ms          = 0.0f;
             float cpu_peak_ms     = 0.0f;
+            float render_ms       = 0.0f;
+            float render_peak_ms  = 0.0f;
             float gpu_ms          = 0.0f;
             float gpu_peak_ms     = 0.0f;
             float latency_ms      = 0.0f;
@@ -2396,21 +2308,15 @@ namespace spartan
             float fg_latency_ms   = 0.0f;
             uint32_t presents     = 1;
             bool generating       = false;
+            bool render_thread    = false;
             bool gpu_valid        = false;
             bool capped           = false;
-            uint64_t frame        = 0;
-            uint32_t draws        = 0;
-            uint32_t instances    = 0;
-            uint32_t barriers     = 0;
-            uint32_t layouts      = 0;
-            uint32_t pipelines    = 0;
-            uint32_t pipeline_max = 0;
-            uint32_t descriptors  = 0;
-            uint32_t vertex_binds = 0;
+            uint64_t revision     = 0;
             float vram_used_mb    = 0.0f;
             float vram_budget_mb  = 0.0f;
             float ram_used_mb     = 0.0f;
-            float ram_total_mb    = 0.0f;
+            Renderer::GeometryStats geometry;
+            array<OverlayPass, 3> passes;
         };
 
         void format_count(char* out, const size_t size, const uint64_t value)
@@ -2447,25 +2353,15 @@ namespace spartan
             return color;
         }
 
-        // health follows what the player feels, 60 fps or the pacing target if that is lower is smooth, under 30 is not
-        float comfort_ms(const float budget_ms)
+        // Leave a small margin for scheduler jitter at the cap. The graph and summary use the same thresholds.
+        bool late_frame(const float ms, const float budget_ms)
         {
-            return max(budget_ms, 1000.0f / 60.0f);
+            return ms > budget_ms * 1.05f;
         }
 
-        float struggle_ms(const float budget_ms)
+        Color health_color(const float ms, const float budget_ms)
         {
-            return max(comfort_ms(budget_ms) * 1.5f, 1000.0f / 30.0f);
-        }
-
-        Color health_color(const float value_ms, const float budget_ms)
-        {
-            if (value_ms <= comfort_ms(budget_ms) * 1.05f)
-            {
-                return overlay_color::good;
-            }
-
-            return value_ms <= struggle_ms(budget_ms) ? overlay_color::warn : overlay_color::bad;
+            return ms > budget_ms * 1.5f ? overlay_color::bad : overlay_color::warn;
         }
 
         // brand strings carry trademarks and core counts that only cost width
@@ -2505,89 +2401,109 @@ namespace spartan
             return collapsed;
         }
 
-        // 616.92.0.0 reads as 616.92
-        string clean_driver_version(const char* version)
+        const char* upscaler_name()
         {
-            string cleaned = version ? version : "";
-            while (cleaned.size() > 2 && cleaned.compare(cleaned.size() - 2, 2, ".0") == 0)
+            using Mode = Renderer_AntiAliasing_Upsampling;
+            switch (Renderer::GetActiveUpscaler())
             {
-                cleaned.erase(cleaned.size() - 2);
+                case Mode::AA_Fxaa_Upscale_Linear: return "FXAA";
+                case Mode::AA_Taau_Upscale_Taau:   return "TAAU";
+                case Mode::AA_Xess_Upscale_Xess:   return "XeSS";
+                case Mode::AA_Dlss_Upscale_Dlss:   return "DLSS";
+                case Mode::AA_Fsr_Upscale_Fsr:     return "FSR";
+                case Mode::AA_MetalFx_Upscale_MetalFx: return "MetalFX";
+                default: return "Linear";
             }
-
-            return cleaned;
         }
 
-        void refresh_snapshot(OverlaySnapshot& snapshot, const bool has_samples)
+        void top_gpu_passes(array<OverlayPass, 3>& passes)
         {
-            // the headline is what the display receives, frame time and the meters stay per rendered frame
+            // A submission and its nested scopes cover the same time. Rank only individual leaf passes.
+            unordered_set<uint32_t> parents;
+            for (const TimeBlock& block : published_time_blocks)
+            {
+                if (block.GetType() == TimeBlockType::Gpu && block.HasParent())
+                    parents.insert(block.GetParentId());
+            }
+
+            for (const TimeBlock& block : published_time_blocks)
+            {
+                if (block.GetType() != TimeBlockType::Gpu || block.IsSubmission() || !block.IsComplete() ||
+                    !block.IsTimingValid() || !block.GetName() || parents.contains(block.GetId()))
+                    continue;
+
+                const float ms = block.GetDuration();
+                for (auto it = passes.begin(); it != passes.end(); ++it)
+                {
+                    if (ms > it->ms)
+                    {
+                        move_backward(it, passes.end() - 1, passes.end());
+                        *it = { block.GetName(), ms };
+                        replace(it->name.begin(), it->name.end(), '_', ' ');
+                        break;
+                    }
+                }
+            }
+        }
+
+        void refresh_snapshot(OverlaySnapshot& snapshot, const bool compact)
+        {
             snapshot.generating    = m_fps_generated > 0.0f;
             snapshot.fps_rendered  = m_fps;
             snapshot.fps_generated = m_fps_generated;
             snapshot.fps           = m_fps + m_fps_generated;
             snapshot.frame_ms      = m_fps > 0.0f ? 1000.0f / m_fps : 0.0f;
-            snapshot.frame         = profiled_frame_number();
-            snapshot.presents      = Timer::GetPresentsPerFrame();
-            snapshot.fg_latency_ms = input_latency.hold_ms;
+            snapshot.fg_latency_ms = Profiler::GetFrameGenerationLatencyMs();
+            snapshot.latency_ms    = Profiler::GetInputLatencyMs();
+            snapshot.latency_valid = Profiler::HasInputLatency();
 
-            // the budget is whatever the frame is paced to, an unlocked frame is judged against the display
-            const FpsLimitType limit_type = Timer::GetFpsLimitType();
-            snapshot.target_hz            = limit_type == FpsLimitType::Unlocked ? Display::GetRefreshRate() : Timer::GetFpsLimit();
-            if (snapshot.target_hz <= 0.0f)
-            {
-                snapshot.target_hz = 60.0f;
-            }
-            snapshot.budget_ms = 1000.0f * static_cast<float>(snapshot.presents) / snapshot.target_hz;
-
-            // percentile lows describe stutter far better than a min that is dominated by one hitch
             static vector<float> sorted;
-            sorted.assign(frame_history_ms.begin(), frame_history_ms.begin() + frame_history_count);
-            float p99 = 0.0f;
+            sorted.assign(frame_history_ms.begin(), frame_history_ms.end());
             if (!sorted.empty())
             {
-                auto percentile = [](vector<float>& values, const float fraction)
-                {
-                    const size_t index = min(values.size() - 1, static_cast<size_t>(fraction * static_cast<float>(values.size() - 1) + 0.5f));
-                    nth_element(values.begin(), values.begin() + index, values.end());
-                    return values[index];
-                };
+                snapshot.worst_ms = *max_element(sorted.begin(), sorted.end());
+                const auto late = count_if(sorted.begin(), sorted.end(), [&](float ms) { return late_frame(ms, snapshot.budget_ms); });
+                snapshot.late_percent = 100.0f * static_cast<float>(late) / static_cast<float>(sorted.size());
 
-                p99                 = percentile(sorted, 0.99f);
-                const float p999    = percentile(sorted, 0.999f);
-                snapshot.low_1_fps  = p99 > 0.0f ? 1000.0f / p99 : 0.0f;
-                snapshot.low_01_fps = p999 > 0.0f ? 1000.0f / p999 : 0.0f;
+                const size_t index = static_cast<size_t>(0.99 * static_cast<double>(sorted.size() - 1) + 0.5);
+                nth_element(sorted.begin(), sorted.begin() + index, sorted.end());
+                const float p99 = sorted[index];
+                snapshot.low_1_fps = p99 > 0.0f ? 1000.0f / p99 : 0.0f;
+
+                const float target = max({ snapshot.budget_ms * 2.0f, snapshot.frame_ms * 2.0f, p99 * 1.25f });
+                snapshot.graph_max_ms = target > snapshot.graph_max_ms ? target : lerp(snapshot.graph_max_ms, target, 0.25f);
             }
 
-            // typical frames sit around half height, rare hitches clip at the top where they are already red
-            const float graph_target = max({ snapshot.budget_ms * 2.0f, snapshot.frame_ms * 2.0f, p99 * 1.25f });
-            snapshot.graph_max_ms    = graph_target > snapshot.graph_max_ms ? graph_target : lerp(snapshot.graph_max_ms, graph_target, 0.25f);
+            // Use a short common response time for the three overlapping workloads. Keep the profiler's
+            // longer averages out of the live verdict and never blend a delayed capture more than once.
+            if (snapshot.revision != metrics_revision)
+            {
+                snapshot.revision = metrics_revision;
+                snapshot.render_thread = RenderThread::IsEnabled();
+                snapshot.gpu_valid = cvar_debug_gpu_timing.GetValue() && time_gpu_last > 0.0f;
+                auto update = [](float sample, float& average, float& peak)
+                {
+                    average = average > 0.0f && sample > 0.0f ? lerp(average, sample, 0.5f) : sample;
+                    peak = sample > 0.0f ? max(sample, peak * 0.85f) : 0.0f;
+                };
+                update(time_cpu_last, snapshot.cpu_ms, snapshot.cpu_peak_ms);
+                update(snapshot.render_thread ? time_rt_active_last : 0.0f, snapshot.render_ms, snapshot.render_peak_ms);
+                update(snapshot.gpu_valid ? time_gpu_last : 0.0f, snapshot.gpu_ms, snapshot.gpu_peak_ms);
+            }
+            snapshot.capped        = Timer::GetFpsLimitType() != FpsLimitType::Unlocked &&
+                abs(snapshot.frame_ms - snapshot.budget_ms) <= snapshot.budget_ms * 0.05f &&
+                (pacing_avg_ms > 0.1f || cvar_vsync.GetValueAs<bool>());
 
-            // peak hold like an audio meter, a spike stays visible for a moment and then decays
-            const float peak_decay = 0.85f;
-            snapshot.cpu_ms        = time_cpu_avg;
-            snapshot.cpu_peak_ms   = has_samples ? max(time_cpu_last, snapshot.cpu_peak_ms * peak_decay) : 0.0f;
-            snapshot.gpu_valid     = cvar_debug_gpu_timing.GetValue() && time_gpu_avg > 0.0f;
-            snapshot.gpu_ms        = snapshot.gpu_valid ? time_gpu_avg : 0.0f;
-            snapshot.gpu_peak_ms   = snapshot.gpu_valid && has_samples ? max(time_gpu_last, snapshot.gpu_peak_ms * peak_decay) : 0.0f;
-            snapshot.latency_ms    = input_latency.milliseconds;
-            snapshot.latency_valid = input_latency.valid;
-
-            // the limiter or vsync sets the pace when the frame lands on the limit and neither processor fills it
-            const bool on_limit = snapshot.frame_ms <= snapshot.budget_ms * 1.15f;
-            snapshot.capped     = limit_type != FpsLimitType::Unlocked && on_limit && max(snapshot.cpu_ms, snapshot.gpu_ms) < snapshot.frame_ms * 0.8f;
-
-            snapshot.draws        = Profiler::m_rhi_draw;
-            snapshot.instances    = Profiler::m_rhi_instance_count;
-            snapshot.barriers     = Profiler::m_rhi_pipeline_barriers;
-            snapshot.layouts      = Profiler::m_rhi_layout_barriers;
-            snapshot.pipelines    = Profiler::m_rhi_bindings_pipeline;
-            snapshot.pipeline_max = static_cast<uint32_t>(RHI_Device::GetPipelineCount());
-            snapshot.descriptors  = Profiler::m_rhi_descriptor_set_count;
-            snapshot.vertex_binds = Profiler::m_rhi_bindings_buffer_vertex;
-
-            snapshot.vram_used_mb   = static_cast<float>(RHI_Device::MemoryGetAllocatedMb());
-            snapshot.vram_budget_mb = static_cast<float>(RHI_Device::MemoryGetAvailableMb());
-            snapshot.ram_used_mb    = Allocator::GetMemoryProcessUsedMb();
-            snapshot.ram_total_mb   = Allocator::GetMemoryTotalMb();
+            snapshot.passes = {};
+            if (!compact)
+            {
+                snapshot.vram_used_mb   = static_cast<float>(RHI_Device::MemoryGetAllocatedMb());
+                snapshot.vram_budget_mb = static_cast<float>(RHI_Device::MemoryGetAvailableMb());
+                snapshot.ram_used_mb    = Allocator::GetMemoryProcessUsedMb();
+                snapshot.geometry       = Renderer::GetGeometryStats();
+                if (snapshot.gpu_valid && cvar_performance_gpu_passes.GetValueAs<bool>())
+                    top_gpu_passes(snapshot.passes);
+            }
         }
     }
 
@@ -2606,16 +2522,44 @@ namespace spartan
         }
 
         static OverlaySnapshot snapshot;
-        static double time_since_refresh = fps_update_interval_sec;
-        time_since_refresh += Timer::GetDeltaTimeRealSec();
-        if (time_since_refresh >= fps_update_interval_sec)
+        static double time_since_refresh = 0.0;
+        static bool was_compact = false;
+        const bool compact = cvar_performance_metrics.GetValueAs<float>() >= 2.0f;
+        const uint32_t presents = Timer::GetPresentsPerFrame();
+        const float target_hz = target_refresh_rate();
+
+        // Changing the cap or frame generation invalidates comparisons against the old budget.
+        if (frame_history_ms.empty() || snapshot.target_hz != target_hz || snapshot.presents != presents)
         {
-            time_since_refresh = 0.0;
-            refresh_snapshot(snapshot, timing_sample_count > 0);
+            frame_history_ms.clear();
+            history_elapsed_ms = 0.0;
+            snapshot = {};
+            snapshot.target_hz = target_hz;
+            snapshot.presents = presents;
+            snapshot.budget_ms = 1000.0f * static_cast<float>(presents) / target_hz;
+            snapshot.graph_max_ms = snapshot.budget_ms * 2.0f;
+            time_since_refresh = fps_update_interval_sec;
         }
 
-        // 1 is the full panel, 2 keeps only the headline and the frame time graph
-        const bool compact = cvar_performance_metrics.GetValueAs<float>() >= 2.0f;
+        const double delta_sec = Timer::GetDeltaTimeRealSec();
+        if (delta_sec > 0.0)
+        {
+            frame_history_ms.push_back(static_cast<float>(delta_sec * 1000.0));
+            history_elapsed_ms += frame_history_ms.back();
+            while (frame_history_ms.size() > 1 && history_elapsed_ms - frame_history_ms.front() >= history_window_ms)
+            {
+                history_elapsed_ms -= frame_history_ms.front();
+                frame_history_ms.pop_front();
+            }
+        }
+
+        time_since_refresh += delta_sec;
+        if (time_since_refresh >= fps_update_interval_sec || compact != was_compact)
+        {
+            time_since_refresh = 0.0;
+            was_compact = compact;
+            refresh_snapshot(snapshot, compact);
+        }
 
         const float dpi = Window::GetDpiScale();
         auto px = [dpi](const float value)
@@ -2649,53 +2593,21 @@ namespace spartan
             return floor(mid - font->GetAscent() * 0.58f + 0.5f);
         };
 
-        // system lines, left is the device name and right its details, built first because they decide the panel width
-        struct SystemLine
-        {
-            string left;
-            char right[128];
-        };
-        static array<SystemLine, 3> system_lines;
-        const float system_gap = px(16.0f);
-        float system_width     = 0.0f;
-        if (!compact)
-        {
-            static const string cpu_display_name = clean_cpu_name(cpu_name);
-            const RHI_PhysicalDevice* gpu        = RHI_Device::GetPrimaryPhysicalDevice();
-            static const string driver_version   = clean_driver_version(gpu ? gpu->GetDriverVersion() : nullptr);
-
-            system_lines[0].left = gpu ? gpu->GetName() : "Unknown GPU";
-            snprintf(system_lines[0].right, sizeof(system_lines[0].right), "%s %s  |  %s", RHI_Device::GetApiTypeString(), RHI_Device::GetApiVersionString() ? RHI_Device::GetApiVersionString() : "", driver_version.c_str());
-
-#ifdef __AVX2__
-            const char* avx2 = "  |  AVX2";
-#else
-            const char* avx2 = "";
-#endif
-            system_lines[1].left = cpu_display_name;
-            snprintf(system_lines[1].right, sizeof(system_lines[1].right), "%u threads%s", static_cast<uint32_t>(ThreadPool::GetThreadCount()), avx2);
-
-            system_lines[2].left = Display::GetName();
-            if (RHI_Device::GetSwapChain() && RHI_Device::GetSwapChain()->IsHdr())
-            {
-                snprintf(system_lines[2].right, sizeof(system_lines[2].right), "%.0f Hz  |  HDR %.0f nits", Display::GetRefreshRate(), Display::GetLuminanceMax());
-            }
-            else
-            {
-                snprintf(system_lines[2].right, sizeof(system_lines[2].right), "%.0f Hz  |  SDR", Display::GetRefreshRate());
-            }
-
-            for (SystemLine& line : system_lines)
-            {
-                system_width = max(system_width, font_small->GetTextWidth(line.left.c_str()) + system_gap + font_small->GetTextWidth(line.right));
-            }
-        }
+        static const string cpu_display_name = clean_cpu_name(cpu_name);
+        const RHI_PhysicalDevice* gpu = RHI_Device::GetPrimaryPhysicalDevice();
+        const char* gpu_name = gpu ? gpu->GetName() : "Unknown GPU";
+        const bool hdr = RHI_Device::GetSwapChain() && RHI_Device::GetSwapChain()->IsHdr();
+        char display[48];
+        snprintf(display, sizeof(display), "%.0f Hz  |  %s", Display::GetRefreshRate(), hdr ? "HDR" : "SDR");
+        const float system_width = compact ? 0.0f : px(16.0f) + max(
+            font_small->GetTextWidth(gpu_name) + font_small->GetTextWidth(RHI_Device::GetApiTypeString()),
+            font_small->GetTextWidth(cpu_display_name.c_str()) + font_small->GetTextWidth(display));
 
         // the panel grows to fit the longest device name, so nothing is ever cut off
         const RHI_Viewport& viewport = Renderer::GetViewport();
         const float margin           = px(12.0f);
         const float padding          = px(14.0f);
-        const float panel_width      = ceil(max(px(320.0f), system_width + padding * 2.0f));
+        const float panel_width      = ceil(max(px(compact ? 320.0f : 336.0f), system_width + padding * 2.0f));
         const float panel_x0         = max(margin, viewport.width - margin - panel_width);
         const float panel_x1         = panel_x0 + panel_width;
         const float panel_y0         = margin;
@@ -2707,49 +2619,84 @@ namespace spartan
 
         char buffer[128];
 
-        // headline, frame rate on the left, frame time and the limiting factor on the right
+        // One line with separate space for the frame rate, frame time and limiting factor.
+        const bool healthy = !late_frame(snapshot.frame_ms, snapshot.budget_ms);
         const Color status = health_color(snapshot.frame_ms, snapshot.budget_ms);
-        const bool healthy = snapshot.frame_ms <= comfort_ms(snapshot.budget_ms) * 1.05f;
         {
             // the number only takes a color when something is wrong
             snprintf(buffer, sizeof(buffer), "%.0f", snapshot.fps);
             text(font_large, buffer, left, y, healthy ? col::text : status);
 
             const float baseline = y + font_large->GetAscent();
+            const float mid      = y + font_large->GetAscent() * 0.58f;
             const float fps_x    = left + font_large->GetTextWidth(buffer) + px(5.0f);
+            float rate_end       = fps_x + font_small->GetTextWidth("FPS");
             text(font_small, "FPS", fps_x, baseline - font_small->GetAscent(), col::muted);
             if (snapshot.generating)
             {
-                text(font_small, "FG", fps_x + font_small->GetTextWidth("FPS", false) + px(5.0f), baseline - font_small->GetAscent(), col::accent);
+                text(font_small, "FG", rate_end + px(5.0f), baseline - font_small->GetAscent(), col::accent);
+                rate_end += px(5.0f) + font_small->GetTextWidth("FG");
             }
-
-            snprintf(buffer, sizeof(buffer), "%.2f ms", snapshot.frame_ms);
-            text_right(font_body, buffer, right, y, col::text);
 
             // the chip shares its hue with the meter of whatever limits the frame
             const char* verdict = nullptr;
             Color verdict_color = col::muted;
             if (snapshot.capped)
             {
-                verdict = "FPS CAP";
+                verdict = cvar_vsync.GetValueAs<bool>() ? "VSYNC" : "FPS CAP";
             }
             else if (snapshot.gpu_valid)
             {
-                const bool gpu_bound = snapshot.gpu_ms >= snapshot.cpu_ms;
-                verdict              = gpu_bound ? "GPU BOUND" : "CPU BOUND";
-                verdict_color        = gpu_bound ? col::gpu : col::cpu;
+                // Avoid blaming a processor when times are close or waits account for most of the frame.
+                const float main_ms = snapshot.cpu_ms;
+                const float render_ms = snapshot.render_ms;
+                const float gpu_ms = snapshot.gpu_ms;
+                const float minimum = snapshot.frame_ms * 0.75f;
+                if (gpu_ms > max(minimum, max(main_ms, render_ms) * 1.10f))
+                {
+                    verdict = "GPU BOUND";
+                    verdict_color = col::gpu;
+                }
+                else if (main_ms > max(minimum, max(render_ms, gpu_ms) * 1.10f))
+                {
+                    verdict = "MAIN BOUND";
+                    verdict_color = col::cpu;
+                }
+                else if (render_ms > max(minimum, max(main_ms, gpu_ms) * 1.10f))
+                {
+                    verdict = "RENDER BOUND";
+                    verdict_color = col::render;
+                }
             }
 
-            const float chip_height = font_small->GetLineHeight() + px(4.0f);
+            const float chip_width = verdict ? font_small->GetTextWidth(verdict) + px(12.0f) : 0.0f;
             if (verdict)
             {
-                const float chip_width = font_small->GetTextWidth(verdict, false) + px(12.0f);
-                const float chip_y0    = baseline - chip_height + px(2.0f);
+                const float chip_height = font_small->GetLineHeight() + px(4.0f);
+                const float chip_y0 = floor(mid - chip_height * 0.5f);
                 rect(right - chip_width, chip_y0, right, chip_y0 + chip_height, with_alpha(verdict_color, 0.14f));
-                text(font_small, verdict, right - chip_width + px(6.0f), chip_y0 + px(2.0f), verdict_color);
+                text(font_small, verdict, right - chip_width + px(6.0f), center_top(font_small, mid), verdict_color);
             }
 
+            // Keep the time centered unless a wide number or badge needs more space.
+            const float time_left = rate_end + px(8.0f);
+            const float time_right = right - chip_width - px(8.0f);
+            snprintf(buffer, sizeof(buffer), snapshot.generating ? "%.2f ms/render" : "%.2f ms", snapshot.frame_ms);
+            Font* time_font = font_body->GetTextWidth(buffer) <= time_right - time_left ? font_body : font_small;
+            if (time_font->GetTextWidth(buffer) > time_right - time_left)
+                snprintf(buffer, sizeof(buffer), "%.2f ms", snapshot.frame_ms);
+            const float width = time_font->GetTextWidth(buffer);
             y = baseline + px(14.0f);
+            if (width <= time_right - time_left)
+            {
+                const float x = clamp(left + (inner_width - width) * 0.5f, time_left, time_right - width);
+                text(time_font, buffer, floor(x), center_top(time_font, mid), col::text);
+            }
+            else
+            {
+                text(time_font, buffer, floor(left + (inner_width - width) * 0.5f), y, col::text);
+                y += time_font->GetLineHeight() + px(6.0f);
+            }
         }
 
         // stutter summary, three columns anchored to the left edge, the center and the right edge
@@ -2775,17 +2722,17 @@ namespace spartan
 
             snprintf(buffer, sizeof(buffer), "%.0f", snapshot.low_1_fps);
             stat("1% LOW", buffer, left, 0.0f);
-            snprintf(buffer, sizeof(buffer), "%.0f", snapshot.low_01_fps);
-            stat("0.1% LOW", buffer, left + inner_width * 0.5f, 0.5f);
-            format_count(buffer, sizeof(buffer), snapshot.frame);
-            stat("FRAME", buffer, right, 1.0f);
+            snprintf(buffer, sizeof(buffer), "%.1f ms", snapshot.worst_ms);
+            stat("WORST", buffer, left + inner_width * 0.5f, 0.5f);
+            snprintf(buffer, sizeof(buffer), "%.1f%%", snapshot.late_percent);
+            stat("LATE", buffer, right, 1.0f);
 
             y += font_small->GetLineHeight() + px(12.0f);
         }
 
         // frame time graph, newest frame on the right, bars are only colored when they miss the budget
         {
-            text(font_small, "FRAME TIME", left, y, col::dim);
+            text(font_small, "FRAME TIME   10 s", left, y, col::dim);
             if (snapshot.presents > 1)
             {
                 snprintf(buffer, sizeof(buffer), "budget %.1f ms  |  %.0f Hz / %u", snapshot.budget_ms, snapshot.target_hz, snapshot.presents);
@@ -2801,23 +2748,24 @@ namespace spartan
             const float graph_y1     = y + graph_height;
             rect(left, y, right, graph_y1, col::track);
 
-            // a one pixel gap keeps individual frames readable instead of merging into a block
-            const float pitch      = max(2.0f, px(2.0f));
-            const uint32_t columns = min(static_cast<uint32_t>(inner_width / pitch), frame_history_count);
-            const float warn_ms    = comfort_ms(snapshot.budget_ms) * 1.05f;
-            const float bad_ms     = struggle_ms(snapshot.budget_ms);
-            for (uint32_t i = 0; i < columns; i++)
+            // Keep the highest frame time per column so even a single hitch remains visible.
+            const float pitch = max(2.0f, px(2.0f));
+            const double slice_ms = history_window_ms * pitch / inner_width;
+            auto frame = frame_history_ms.rbegin();
+            double age_ms = 0.0;
+            double end_ms = slice_ms;
+            for (float x1 = right; x1 - pitch >= left && frame != frame_history_ms.rend(); x1 -= pitch, end_ms += slice_ms)
             {
-                const uint32_t index = (frame_history_head + frame_history_size - 1 - i) % frame_history_size;
-                const float value_ms = frame_history_ms[index];
-                const float height   = max(hairline, min(value_ms / snapshot.graph_max_ms, 1.0f) * graph_height);
-                const float x1       = right - static_cast<float>(i) * pitch;
-
-                Color color = col::graph;
-                if (value_ms > warn_ms)
+                float value_ms = 0.0f;
+                while (frame != frame_history_ms.rend() && age_ms < end_ms)
                 {
-                    color = value_ms > bad_ms ? col::bad : col::warn;
+                    value_ms = max(value_ms, *frame);
+                    age_ms += *frame++;
                 }
+                if (value_ms == 0.0f)
+                    continue;
+                const float height = max(hairline, min(value_ms / snapshot.graph_max_ms, 1.0f) * graph_height);
+                const Color color = late_frame(value_ms, snapshot.budget_ms) ? health_color(value_ms, snapshot.budget_ms) : col::graph;
                 rect(x1 - pitch + 1.0f, graph_y1 - height, x1, graph_y1, color);
             }
 
@@ -2846,7 +2794,8 @@ namespace spartan
             {
                 snprintf(buffer, sizeof(buffer), "--");
             }
-            text(font_small, "LATENCY", left, center_top(font_small, mid), col::muted);
+            const char* latency_label = "EST. INPUT LATENCY";
+            text(font_small, latency_label, left, center_top(font_small, mid), col::muted);
             text_right(font_body, buffer, right, center_top(font_body, mid), snapshot.latency_valid ? col::text : col::dim);
 
             // the share frame generation adds by holding each rendered frame back, already part of the total
@@ -2854,15 +2803,15 @@ namespace spartan
             {
                 char hold[32];
                 snprintf(hold, sizeof(hold), "incl. FG +%.1f ms", snapshot.fg_latency_ms);
-                text(font_small, hold, left + font_small->GetTextWidth("LATENCY", false) + px(8.0f), center_top(font_small, mid), col::dim);
+                text(font_small, hold, left + font_small->GetTextWidth(latency_label) + px(8.0f), center_top(font_small, mid), col::dim);
             }
             y += row_height + px(6.0f);
         }
 
         if (!compact)
         {
-            const float label_width = px(40.0f);
-            const float value_width = px(92.0f);
+            const float label_width = px(53.0f);
+            const float value_width = px(106.0f);
             const float track_x0    = left + label_width;
             const float track_x1    = right - value_width;
             const float track_h     = px(6.0f);
@@ -2898,12 +2847,19 @@ namespace spartan
                 y += hairline + px(9.0f);
             };
 
-            // workload, both on the scale of the frame so the longer bar is the bottleneck, with headroom for the peaks
+            // Active times use the same scale. The render thread may be disabled.
             {
-                const float scale = max(snapshot.frame_ms, snapshot.budget_ms) * 1.2f;
+                const float scale = max({ snapshot.frame_ms, snapshot.budget_ms, snapshot.cpu_ms, snapshot.render_ms, snapshot.gpu_ms }) * 1.2f;
                 snprintf(buffer, sizeof(buffer), "%.2f ms", snapshot.cpu_ms);
-                meter("CPU", snapshot.cpu_ms / scale, snapshot.cpu_peak_ms / scale, col::cpu, buffer, col::text);
+                meter("Main", snapshot.cpu_ms / scale, snapshot.cpu_peak_ms / scale, col::cpu, buffer, col::text);
                 y += px(5.0f);
+
+                if (snapshot.render_thread)
+                {
+                    snprintf(buffer, sizeof(buffer), "%.2f ms", snapshot.render_ms);
+                    meter("Render", snapshot.render_ms / scale, snapshot.render_peak_ms / scale, col::render, buffer, col::text);
+                    y += px(5.0f);
+                }
 
                 if (snapshot.gpu_valid)
                 {
@@ -2912,7 +2868,7 @@ namespace spartan
                 }
                 else
                 {
-                    meter("GPU", 0.0f, 0.0f, col::gpu, "timing off", col::dim);
+                    meter("GPU", 0.0f, 0.0f, col::gpu, cvar_debug_gpu_timing.GetValue() ? "--" : "timing off", col::dim);
                 }
             }
 
@@ -2935,80 +2891,82 @@ namespace spartan
                 meter("VRAM", vram_fraction, 0.0f, memory_color(vram_fraction), buffer, col::text);
                 y += px(5.0f);
 
-                const float ram_fraction = snapshot.ram_total_mb > 0.0f ? snapshot.ram_used_mb / snapshot.ram_total_mb : 0.0f;
-                format_memory(buffer, sizeof(buffer), snapshot.ram_used_mb, snapshot.ram_total_mb);
-                meter("RAM", ram_fraction, 0.0f, memory_color(ram_fraction), buffer, col::text);
+                const float mid = y + row_height * 0.5f;
+                snprintf(buffer, sizeof(buffer), "%.1f GB", snapshot.ram_used_mb / 1024.0f);
+                text(font_small, "App RAM", left, center_top(font_small, mid), col::muted);
+                text_right(font_body, buffer, right, center_top(font_body, mid), col::text);
+                y += row_height;
             }
 
-            divider();
-
-            // render statistics, two columns of label and right aligned value
+            auto line = [&](const char* label, const char* value, const Color& label_color = col::muted)
             {
-                const float column_gap   = px(20.0f);
-                const float column_width = (inner_width - column_gap) * 0.5f;
-                const float line_height  = font_body->GetLineHeight() + px(3.0f);
+                text(font_small, label, left, y, label_color);
+                text_right(font_small, value, right, y, col::text);
+                y += font_small->GetLineHeight() + px(3.0f);
+            };
 
-                auto cell = [&](const uint32_t column, const char* label, const char* value, const bool applicable = true)
-                {
-                    const float x0  = left + static_cast<float>(column) * (column_width + column_gap);
-                    const float mid = y + line_height * 0.5f;
-                    text(font_small, label, x0, center_top(font_small, mid), col::muted);
-                    text_right(font_body, applicable ? value : "N/A", x0 + column_width, center_top(font_body, mid), applicable ? col::text : col::dim);
-                };
-
-                const RHI_Api_Type api           = RHI_Device::GetApiType();
-                const bool has_barriers          = api == RHI_Api_Type::Vulkan || api == RHI_Api_Type::D3d12;
-                const bool has_pipeline_binds    = api == RHI_Api_Type::Vulkan || api == RHI_Api_Type::D3d12;
-                const bool has_descriptor_sets   = api == RHI_Api_Type::Vulkan;
-
-                format_count(buffer, sizeof(buffer), snapshot.draws);
-                cell(0, "Draws", buffer);
-                format_count(buffer, sizeof(buffer), snapshot.instances);
-                cell(1, "Instances", buffer);
-                y += line_height;
-
-                format_count(buffer, sizeof(buffer), snapshot.barriers);
-                cell(0, "Barriers", buffer, has_barriers);
-                format_count(buffer, sizeof(buffer), snapshot.layouts);
-                cell(1, "Layouts", buffer, has_barriers);
-                y += line_height;
-
-                format_count(buffer, sizeof(buffer), snapshot.pipeline_max);
-                cell(0, "Pipelines", buffer);
-                format_count(buffer, sizeof(buffer), snapshot.pipelines);
-                cell(1, "Pipeline binds", buffer, has_pipeline_binds);
-                y += line_height;
-
-                format_count(buffer, sizeof(buffer), snapshot.vertex_binds);
-                cell(0, "Vertex binds", buffer);
-                snprintf(buffer, sizeof(buffer), "%u / %u", snapshot.descriptors, rhi_max_descriptor_set_count);
-                cell(1, "Desc. sets", buffer, has_descriptor_sets);
-                y += line_height + px(4.0f);
-
-                const Vector2& render = Renderer::GetResolutionRender();
-                const Vector2& output = Renderer::GetResolutionOutput();
-                snprintf(buffer, sizeof(buffer), "%u x %u  %.0f%%", static_cast<uint32_t>(render.x), static_cast<uint32_t>(render.y), Renderer::GetResolutionScale() * 100.0f);
-                text(font_small, "RENDER", left, y, col::dim);
-                text(font_small, buffer, left + font_small->GetTextWidth("RENDER", false) + px(5.0f), y, col::text);
-                snprintf(buffer, sizeof(buffer), "%u x %u", static_cast<uint32_t>(output.x), static_cast<uint32_t>(output.y));
-                text_right(font_small, buffer, right, y, col::text);
-                text_right(font_small, "OUTPUT", right - font_small->GetTextWidth(buffer) - px(5.0f), y, col::dim);
-                y += font_small->GetLineHeight();
-            }
-
-            divider();
-
-            // system, secondary information in small muted type
+            if (!snapshot.passes.front().name.empty())
             {
-                const float line_height = font_small->GetLineHeight() + px(2.0f);
-                for (const SystemLine& line : system_lines)
+                divider();
+                text(font_small, "TOP GPU PASSES", left, y, col::dim);
+                y += font_small->GetLineHeight() + px(5.0f);
+                for (const OverlayPass& pass : snapshot.passes)
                 {
-                    text(font_small, line.left.c_str(), left, y, col::muted);
-                    text_right(font_small, line.right, right, y, col::dim);
-                    y += line_height;
+                    if (pass.name.empty())
+                        break;
+                    snprintf(buffer, sizeof(buffer), "%.2f ms", pass.ms);
+                    string name = pass.name;
+                    const float available = inner_width - font_small->GetTextWidth(buffer) - px(12.0f);
+                    if (font_small->GetTextWidth(name.c_str()) > available)
+                    {
+                        const float limit = available - font_small->GetTextWidth("...");
+                        while (!name.empty() && font_small->GetTextWidth(name.c_str()) > limit)
+                            name.pop_back();
+                        name += "...";
+                    }
+                    line(name.c_str(), buffer, col::gpu);
                 }
-                y -= px(2.0f);
             }
+
+            const bool path_tracing = Renderer::IsPathTracingActive();
+            const auto& geometry = snapshot.geometry;
+            if (geometry.valid && !path_tracing)
+            {
+                divider();
+                format_count(buffer, sizeof(buffer), geometry.instances);
+                line("Visible instances", buffer);
+                if (geometry.culled_percent >= 0.0f)
+                {
+                    snprintf(buffer, sizeof(buffer), "%.1f%%", geometry.culled_percent);
+                    line("Instances culled", buffer);
+                }
+                format_count(buffer, sizeof(buffer), geometry.meshlets);
+                line("Visible meshlets", buffer);
+                format_count(buffer, sizeof(buffer), geometry.triangles);
+                line("Triangles", buffer);
+            }
+
+            divider();
+
+            const Vector2& render = Renderer::GetResolutionRender();
+            const Vector2& output = Renderer::GetResolutionOutput();
+            const float scale = Renderer::GetResolutionScale();
+            const uint32_t width = Renderer::GetScaledDimension(static_cast<uint32_t>(render.x), scale);
+            const uint32_t height = Renderer::GetScaledDimension(static_cast<uint32_t>(render.y), scale);
+            const bool dynamic = cvar_dynamic_resolution.GetValueAs<bool>() && !Renderer::IsStereoView();
+            const bool ray_tracing = Renderer::IsRayTracedGiActive() || Renderer::IsRayTracedReflectionsActive() || Renderer::IsRayTracedShadowsActive();
+            const char* lighting = path_tracing ? "Path tracing" : Renderer::IsRestirActive() ? "ReSTIR PT" : ray_tracing ? "Ray tracing" : "Raster";
+            snprintf(buffer, sizeof(buffer), "%u x %u  ->  %u x %u", width, height, static_cast<uint32_t>(output.x), static_cast<uint32_t>(output.y));
+            line(buffer, path_tracing ? "Reference" : upscaler_name(), col::text);
+            const float output_scale = output.x > 0.0f ? 100.0f * static_cast<float>(width) / output.x : 0.0f;
+            snprintf(buffer, sizeof(buffer), "%s%.0f%% of output width", dynamic ? "Dynamic  " : "", output_scale);
+            line(buffer, lighting);
+
+            divider();
+
+            line(gpu_name, RHI_Device::GetApiTypeString());
+            line(cpu_display_name.c_str(), display);
+            y -= px(3.0f);
         }
 
         // panel, frosted glass over the frame

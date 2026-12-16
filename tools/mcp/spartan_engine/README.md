@@ -141,7 +141,7 @@ Use these first:
 - `vehicle_list`, `vehicle_get`, `vehicle_enter`, `vehicle_set_input`, `vehicle_shift`, `vehicle_set_view`, `vehicle_reset`, `vehicle_exit`, and `vehicle_telemetry` for driving cars in play mode and reading `car_telemetry.csv`.
   `vehicle_telemetry` includes a live physics skeleton; use `include_csv: false` to inspect it without scanning a recording. Full assembly snapshots are also appended to recorded CSV rows. See [schema and timing](../../car_validation/telemetry.md).
 - `vehicle_validate` runs all local presets through production C++/PhysX without rendering, exporting acceleration, braking, lift-off, cornering, steering recovery and peak engine output. It requires Windows/MSVC and supports `hz` and `tire_temperature_c`; use `async_task_start` for a background run. See [vehicle validation](../../car_validation/README.md) for test conditions, source evidence and calibration limits.
-- `profiler_snapshot` for frame timing, fps, stutter flags, rhi counters, and per-pass CPU/GPU time blocks to find optimization targets.
+- [Profiler](#profiler) tools for frame history, CPU and GPU timings, spike capture, pass comparisons and CSV recording.
 - `selection_update`, `entity_clone`, and `entity_move_index` for editor selection and hierarchy operations.
 - `prefab_types`, `prefab_save`, and `prefab_load` for prefab discovery and file prefab workflows.
 - `screenshot_take` when visual confirmation is useful; it can return image content after the next rendered frame.
@@ -162,6 +162,20 @@ Use these first:
 - `advice_to_maintainers_append` when an engine or tool bug, a missing tool, or an awkward workflow gets in the way.
 
 Live scene edits should route through deterministic tools when one matches. If no deterministic operation matches, the assistant falls back to the Cursor agent, which can perform the edit through the engine MCP tools. Recurring gaps worth a dedicated fast path should be reported with `advice_to_maintainers_append` (kind `ux`).
+
+## Profiler
+
+`profiler_snapshot` reads the same captures as the editor. The default selection usually trails the latest frame by one so both neighbours can contribute to overlap estimates. Set `frame` to `"latest"`, `"selected"` or an engine frame number for a read-only lookup. Both the selection and latest capture freeze when paused. An empty history returns `available: false`. Start sampling with `profiler_control` if needed.
+
+- Request `history` for up to 120 recent samples in chronological order. Increase `history_offset` to skip newer samples. The ring holds up to 600 samples and may evict older frames earlier when scope counts are high.
+- Use `type` (`cpu`, `gpu`, `all`), `lane` (`main`, `render`, `graphics`, `compute`, `copy`, `present`, `other`) and a case-insensitive `filter` substring to narrow scopes and passes. Findings and dependencies describe the whole frame. Use `sort` (`duration`, `self`, `timeline`) to order `time_blocks`. `top` defaults to 32, caps at 200 and accepts zero for a summary. For the next page, pass the returned `frame` and `next_offset` as `offset` with the same filters.
+- `detail_limit` caps each of `findings`, `edges` and `passes`, default 12, maximum 64. Set zero to omit them. Pass totals combine calls by lane and name. The median, p95 and worst use comparable samples from the last 60 captures ending at this frame. A comparable pin puts the largest positive timing changes first. Unavailable comparisons return a null delta.
+- Scope IDs are local to a frame. `origin_frame` follows work across threads. Dependency edges identify explicit cross-queue signals and waits by frame and scope ID. Times are milliseconds from the requested frame start, including negative offsets. A null `submitted_ms` means the CPU enqueue time was unavailable.
+- Check `confidence` before interpreting GPU timings. `gpu_ms` merges measured GPU intervals and `gpu_span_ms` includes gaps. `overlap_valid` requires reliable consecutive samples on both sides. The uncovered interval counts gaps between measured graphics and compute work. Other GPU activity can occur there. `live_fields` identifies legacy counters that continue to update while inspecting older frames.
+
+`profiler_control` affects the shared profiler session. `start` resumes history and requests every-frame sampling even with the editor closed. `stop` releases that request. `pause`, `resume` and `select` control the viewed frame. `pin` copies a baseline and `unpin` removes it. Use `frame` with `select` or `pin`. Use `spike_ms` with `start` or `configure` to freeze at a slow frame after one successor, or zero to disarm. `configure` accepts `interval_sec` from 0.05 to 2 when using periodic sampling. See the [spike capture walkthrough](../../../docs/mcp.md#inspect-a-slow-frame).
+
+`profiler_record` controls an independent CSV recording. **Starting overwrites the executable directory’s profiler.csv.** Send `action` as `start`, `stop` or `status`. After stopping, wait for `stopping` to become false and check `recording_error` before reading `path`.
 
 ## Resources
 

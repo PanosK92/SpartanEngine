@@ -8,10 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 
 #include "Widget.h"
-#include "profiling/TimeBlock.h"
-#include <deque>
-#include <string>
-#include <vector>
+#include "profiling/ProfilerTrace.h"
 
 class Profiler : public Widget
 {
@@ -21,40 +18,10 @@ public:
     void OnTickVisible() override;
 
 private:
-    // Own labels and timings only: history must not retain timestamp queries or command lists.
-    struct Scope
-    {
-        std::string name;
-        float start;
-        float end;
-        float duration;
-        uint32_t depth;
-        int lane;
-        uint32_t id;
-        uint32_t parent_id;
-        float self = 0.0f;
-    };
+    using Trace = spartan::ProfilerTrace;
+    using Capture = Trace::Capture;
+    using Scope = Trace::Scope;
 
-    struct Capture
-    {
-        uint64_t revision = 0;
-        double frame_start = 0.0;
-        float wall = 0.0f;
-        float cpu = 0.0f;
-        float gpu = 0.0f;
-        float pacing = 0.0f;
-        float wait = 0.0f;
-        float gpu_covered = 0.0f;
-        double calibration_deviation_ms = 0.0;
-        bool calibrated = true;
-        bool has_gpu = false;
-        uint32_t invalid_gpu = 0;
-        uint32_t incomplete = 0;
-        uint32_t dropped = 0;
-        std::vector<Scope> scopes;
-    };
-
-    // the selected frame plus its sampled neighbours, placed on the selected frame's clock
     struct ViewScope
     {
         const Scope* scope;
@@ -67,42 +34,37 @@ private:
     struct View
     {
         std::vector<ViewScope> scopes;
-        std::vector<std::pair<float, float>> busy_graphics;
-        std::vector<std::pair<float, float>> busy_compute;
-        std::vector<std::pair<float, float>> busy_any;
         std::vector<std::pair<int, float>> frame_starts;
-        float gpu_first = 0.0f;
-        float gpu_last = 0.0f;
-        float queue_overlap = 0.0f;
-        float frame_overlap = 0.0f;
-        float gpu_idle = 0.0f;
-        float earliest = 0.0f;
-        bool has_neighbours = false;
+        float earliest = 0, latest = 0;
     };
 
-    void CaptureLatest();
-    void BuildView(int capture_index);
-    int LiveCapture() const;
+    void BuildView(int index);
     void DrawHistory();
     void DrawTimeline(const Capture& capture, float height);
     void DrawDetails(const Capture& capture, float height);
+    void DrawFindings(const Capture& capture, float height);
     void DrawToolbar();
     void DrawFooter(const Capture& capture);
     void SelectCapture(int index);
+    void Focus(int lane, int scope, float start, float end);
 
-    std::deque<Capture> m_history;
+    const std::deque<Capture>& m_history = Trace::History();
     View m_view;
-    uint64_t m_last_revision = 0;
     int m_selected_capture = -1;
+    uint64_t m_serial = 0;
     int m_selected_scope = -1;
-    bool m_paused = false;
+    enum class Panel { Findings, Passes, Scopes, Counters };
+    Panel m_panel = Panel::Findings;
     bool m_show_cpu = true;
     bool m_show_gpu = true;
     bool m_inspect_narrow = false;
-    bool m_collapsed[6] = {};
+    bool m_collapsed[Trace::LaneCount] = {};
     bool m_fit = true;
     bool m_auto_fit = true;
+    int m_reveal_lane = -1;
+    float m_highlight_start = 0, m_highlight_end = 0;
     float m_offset_ms = 0.0f;
     float m_range_ms = 16.667f;
+    float m_details_fraction = 0.4f;
     ImGuiTextFilter m_filter;
 };

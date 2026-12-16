@@ -68,6 +68,10 @@ namespace spartan
         uint32_t GetTimestampIndexStart() const { return m_timestamp_index_start; }
         uint32_t GetTimestampIndexEnd()   const { return m_timestamp_index_end; }
         bool IsSubmission()            const { return m_is_submission; }
+        const RHI_SubmissionSync& GetSubmissionSync() const;
+        bool IsRenderThread()         const { return m_render_thread; }
+        uint64_t GetOriginFrame()     const { return m_origin_frame; }
+        void SetOrigin(uint64_t frame, bool render_thread) { m_origin_frame = frame; m_render_thread = render_thread; }
         void SetSubmission(bool value)       { m_is_submission = value; }
 
     private:    
@@ -97,6 +101,8 @@ namespace spartan
         double m_end = 0.0;
         double m_frame_start_ms = 0.0;
         RHI_TimestampCalibration m_calibration;
+        uint64_t m_origin_frame = 0;
+        bool m_render_thread = false;
         bool m_gpu_timing_valid = false;
         bool m_is_submission    = false;
     };

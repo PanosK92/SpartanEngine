@@ -9,7 +9,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../RHI_Compiler.h"
 #include <fstream>
-#include "../../profiling/Profiler.h"
 #include "../rendering/Renderer.h"
 #include "../RHI_Texture.h"
 #include "../RHI_Device.h"
@@ -1141,7 +1140,6 @@ namespace spartan
     namespace descriptors
     {
         mutex descriptor_pipeline_mutex;
-        uint32_t allocated_descriptor_sets = 0;
         struct Pool
         {
             VkDescriptorPool handle = nullptr;
@@ -1257,12 +1255,6 @@ namespace spartan
             descriptor_pools.push_back(pool);
         }
 
-        void create_pool()
-        {
-            grow_pool();
-            Profiler::m_rhi_descriptor_set_count = 0;
-        }
-
         int32_t find_pool_with_room()
         {
             for (int32_t i = static_cast<int32_t>(descriptor_pools.size()) - 1; i >= 0; i--)
@@ -1302,15 +1294,6 @@ namespace spartan
                     entry.allocated--;
                     break;
                 }
-            }
-
-            if (allocated_descriptor_sets > 0)
-            {
-                allocated_descriptor_sets--;
-            }
-            if (Profiler::m_rhi_descriptor_set_count > 0)
-            {
-                Profiler::m_rhi_descriptor_set_count--;
             }
         }
 
@@ -2492,7 +2475,7 @@ namespace spartan
         }
 
         vulkan_memory_allocator::initialize();
-        descriptors::create_pool();
+        descriptors::grow_pool();
         descriptors::create_pipeline_cache();
         descriptors::bindless::initialize();
     }
@@ -2869,8 +2852,6 @@ namespace spartan
         descriptors::descriptor_pools[pool_index].allocated++;
         descriptors::set_to_pool[static_cast<VkDescriptorSet>(resource)] =
             descriptors::descriptor_pools[pool_index].handle;
-        descriptors::allocated_descriptor_sets++;
-        Profiler::m_rhi_descriptor_set_count++;
     }
 
     void* RHI_Device::GetDescriptorSet(const RHI_Device_Bindless_Resource resource_type)

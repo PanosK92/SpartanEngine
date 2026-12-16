@@ -50,7 +50,7 @@ Run `npm install` in `tools/mcp/spartan_engine` once. Server options: `--host`, 
 | Seeing | `camera_set_view`, `screenshot_take`, `screenshot_compare`, `viewpoint_save`, `viewpoint_capture`, `scene_visual_review` |
 | Vehicles | `vehicle_list`, `vehicle_enter`, `vehicle_set_input`, `vehicle_telemetry`, `vehicle_validate`, `vehicle_dyno` |
 | Cinematics | `sequencer_get`, `sequencer_set`, `sequencer_playback`, `sequencer_render` |
-| Diagnostics | `console_read`, `profiler_snapshot`, `gpu_memory_snapshot`, `cvar_get`, `cvar_set`, `shader_reload` |
+| Diagnostics | `console_read`, `profiler_snapshot`, `profiler_control`, `profiler_record`, `gpu_memory_snapshot`, `cvar_get`, `cvar_set`, `shader_reload` |
 | Scripting | `execute_lua` (edit mode only), and the `visual_script_*` bridge commands through `engine_command` to build [visual scripts](visual_scripting.md#using-it-from-tools) |
 | Headless | `headless_start`, `headless_stop`, `headless_smoke_test` run a private hidden instance |
 | Escape hatch | `engine_command` sends any bridge command by name |
@@ -58,6 +58,17 @@ Run `npm install` in `tools/mcp/spartan_engine` once. Server options: `--host`, 
 For a terrain brush stroke, pass `points` as alternating world X and Z coordinates. Choose `tip` from `round`, `ring` and `ridge`, or pass `stamp` with an image file path. `rotation` is in degrees. Use `step_height` with terrace and `feature_size` with noise. Paint and erase take a zero-based `layer` index and `opacity` from 0 to 1. For example, `{"mode":"paint","layer":3,"points":[0,-110,2,-108],"radius":4,"opacity":0.8}` extends the terrain example's dirt trail. Use `terrain_surface_sample` to check the dominant layer and vegetation masks, then `world_save` to keep the edit.
 
 `search_capabilities` finds the right tool for a task. Bugs and UX improvements that agents want fixed are collected in [`ADVICE_TO_MAINTAINERS.md`](../tools/mcp/spartan_engine/ADVICE_TO_MAINTAINERS.md) (`advice_to_maintainers_read`, `advice_to_maintainers_append`, `advice_to_maintainers_resolve`).
+
+### Inspect a slow frame
+
+The editor and MCP share one profiler history. `profiler_snapshot` is read-only and works in headless sessions. `profiler_control` changes the shared selection and sampling settings. Pausing the profiler leaves the simulation running.
+
+1. Call `profiler_control` with `{"action":"start","spike_ms":35}` to sample every frame and freeze on the first frame reaching 35 ms. The profiler waits for one successor to measure overlapping GPU work.
+2. Read `profiler_snapshot` with `{"history":10,"top":8,"sort":"self"}`. When `state.paused` becomes true, the selected frame is the trigger. Inspect `findings`, `lanes`, `edges` and `confidence`.
+3. To compare with a typical frame, call `profiler_control` with `{"action":"pin","frame":1234}`, substituting a frame number from history. Read the snapshot again for the largest comparable increases in `passes[].delta_ms`.
+4. When finished, use `unpin`, `configure` with `spike_ms` set to zero, `stop` and `resume` to remove the baseline, disarm the trigger, release continuous sampling and return to live history.
+
+While live, the selected frame normally trails the newest capture by one frame. Pass `frame` as `"latest"` or an engine frame number to read a different capture without moving the selection. Frozen history also freezes `"latest"`. The [bridge reference](../tools/mcp/spartan_engine/README.md#profiler) explains filtering, pagination and timing confidence.
 
 ### Working rules for agents
 

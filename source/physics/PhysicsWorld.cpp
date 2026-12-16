@@ -948,7 +948,7 @@ namespace spartan
             return;
         }
 
-        SP_PROFILE_CPU();
+        ScopedTimeBlock wait("physics_wait");
         const auto wait_start = chrono::steady_clock::now();
         simulation_thread::batch_done.wait(lock, [] { return !simulation_thread::in_flight; });
         step_statistics.wait_ms = static_cast<float>(simulation_thread::elapsed_ms(wait_start));

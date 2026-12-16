@@ -267,7 +267,7 @@ namespace spartan
     uint64_t RHI_Queue::Submit(
         void* cmd_buffer, const uint32_t wait_flags,
         RHI_SyncPrimitive* semaphore_wait, RHI_SyncPrimitive* semaphore_signal, RHI_SyncPrimitive* semaphore_timeline_signal,
-        RHI_SyncPrimitive* semaphore_timeline_wait, uint64_t timeline_wait_value, uint64_t* submission_order
+        RHI_SyncPrimitive* semaphore_timeline_wait, uint64_t timeline_wait_value, uint64_t* submission_order, RHI_SubmissionSync* sync
     )
     {
         ScopedTimeBlock time_block(
@@ -276,6 +276,9 @@ namespace spartan
         lock_guard<mutex> lock(get_mutex(this));
         uint64_t timeline_signal_value = 0;
     
+        if (sync)
+            sync->submitted_ms = RHI_Device::GetCpuTimestampMs();
+
         // wait semaphore setup (binary + optional timeline)
         VkSemaphoreSubmitInfo semaphores_list_wait[3] = {};
         uint32_t wait_semaphore_count = 0;
@@ -285,6 +288,8 @@ namespace spartan
             semaphores_list_wait[wait_semaphore_count].semaphore = static_cast<VkSemaphore>(semaphore_wait->GetRhiResource());
             semaphores_list_wait[wait_semaphore_count].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
             semaphores_list_wait[wait_semaphore_count].value     = 0; // ignored for binary semaphores
+            if (sync)
+                sync->waits[1] = { semaphore_wait->GetObjectId(), semaphore_wait->GetValue() };
             wait_semaphore_count++;
         }
         if (semaphore_timeline_wait)
@@ -293,6 +298,8 @@ namespace spartan
             semaphores_list_wait[wait_semaphore_count].semaphore = static_cast<VkSemaphore>(semaphore_timeline_wait->GetRhiResource());
             semaphores_list_wait[wait_semaphore_count].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
             semaphores_list_wait[wait_semaphore_count].value     = timeline_wait_value;
+            if (sync && timeline_wait_value)
+                sync->waits[0] = { semaphore_timeline_wait->GetObjectId(), timeline_wait_value };
             wait_semaphore_count++;
         }
     
@@ -310,6 +317,11 @@ namespace spartan
                 wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
                 wait.value = upload.value;
             }
+            if (sync)
+            {
+                auto& point = sync->waits[upload.timeline.get() == semaphore_timeline_wait ? 0 : 2];
+                point = { upload.timeline->GetObjectId(), max(point.value, upload.value) };
+            }
         }
 
         // signal semaphores setup
@@ -321,6 +333,10 @@ namespace spartan
             semaphores_list_signal[signal_semaphore_count].semaphore = static_cast<VkSemaphore>(semaphore_signal->GetRhiResource());
             semaphores_list_signal[signal_semaphore_count].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
             semaphores_list_signal[signal_semaphore_count].value     = 0; // ignored for binary semaphores
+            // Number reuses on the CPU only. Vulkan always receives zero for binary semaphores.
+            const uint64_t generation = semaphore_signal->GetNextSignalValue();
+            if (sync)
+                sync->signals[1] = { semaphore_signal->GetObjectId(), generation };
             signal_semaphore_count++;
         }
         if (semaphore_timeline_signal)
@@ -330,6 +346,8 @@ namespace spartan
             semaphores_list_signal[signal_semaphore_count].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
             timeline_signal_value = semaphore_timeline_signal->GetValue();
             semaphores_list_signal[signal_semaphore_count].value = timeline_signal_value;
+            if (sync)
+                sync->signals[0] = { semaphore_timeline_signal->GetObjectId(), timeline_signal_value };
             signal_semaphore_count++;
         }
     
@@ -355,6 +373,8 @@ namespace spartan
         }
 
         if (submission_order) *submission_order = ++m_submission_order;
+        if (sync)
+            sync->order = m_submission_order;
         return timeline_signal_value;
     }
 

@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 
 //= INCLUDES ==================
+#include <array>
 #include <cstdint>
 #include <cassert>
 #include <limits>
@@ -27,6 +28,22 @@ namespace spartan
         double deviation_ms = 0.0;
         uint32_t valid_bits = 64;
         bool calibrated = false;
+    };
+
+    // Captures outlive their command lists. A timeline value identifies one signal
+    // on one primitive, including when a list is reused in a later frame.
+    struct RHI_SyncPoint
+    {
+        uint64_t id    = 0;
+        uint64_t value = 0;
+    };
+
+    struct RHI_SubmissionSync
+    {
+        uint64_t order = 0;        // queue-local submission order
+        double submitted_ms = 0.0; // absolute CPU time before enqueueing waits
+        std::array<RHI_SyncPoint, 2> signals = {}; // completion timeline, binary
+        std::array<RHI_SyncPoint, 3> waits   = {}; // timeline, binary, pending upload
     };
 
     class RHI_Context;

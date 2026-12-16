@@ -224,6 +224,7 @@ namespace spartan
     TConsoleVar<float> cvar_render_thread                  ("r.render_thread",                  1.0f,   "execute gpu command recording and presentation on a dedicated render thread (0 = main thread, 1 = dedicated render thread)");
     TConsoleVar<float> cvar_text_3d                        ("r.text_3d",                        1.0f,   "draw 3d text meshes in the world");
     TConsoleVar<float> cvar_performance_metrics            ("r.performance_metrics",            1.0f,   "performance overlay, 1 full, 2 compact", on_performance_metrics_change);
+    TConsoleVar<float> cvar_performance_gpu_passes         ("r.performance_gpu_passes",         0.0f,   "show the three most expensive timed GPU passes in the full performance overlay");
     TConsoleVar<float> cvar_screenshot_ui                  ("r.screenshot_ui",                  0.0f,   "screenshots capture the whole editor window, ui included");
     TConsoleVar<float> cvar_screenshot_exr                 ("r.screenshot_exr",                 0.0f,   "screenshots also save the frame as a linear float exr, a large file for compositing tools, not for viewing");
     TConsoleVar<float> cvar_watermark                      ("r.watermark",                      0.0f,   "draw the author watermark over the final image, renders and screenshots included, reset on every world load so only worlds that ask for it get it");

@@ -1041,12 +1041,12 @@ namespace spartan
         render_pass_end();
         m_flushing_barriers = false;
         vkCmdPipelineBarrier2(static_cast<VkCommandBuffer>(m_rhi_resource), &dependency_info);
-        Profiler::m_rhi_pipeline_barriers++;
+        Profiler::m_rhi.barrier_batches++;
         for (const VkImageMemoryBarrier2& barrier : image_barriers)
         {
             if (barrier.oldLayout != barrier.newLayout)
             {
-                Profiler::m_rhi_layout_barriers++;
+                Profiler::m_rhi.layout_transitions++;
             }
         }
         if (need_memory_sync)
@@ -1158,51 +1158,23 @@ namespace spartan
     {
         namespace timestamp
         {
-            const uint32_t query_count = 256;
-            array<uint64_t, query_count> timestamps;
-            array<uint64_t, query_count> availability;
-
-            void update(void* query_pool, uint32_t query_count_to_read, const bool wait_for_results = false)
+            void readback(void* query_pool, uint32_t count, RHI_TimestampSample& sample)
             {
-                timestamps.fill(0);
-                availability.fill(0);
+                // Each list owns its results. A second queue may read back concurrently.
+                array<uint64_t, RHI_TimestampSample::capacity * 2> interleaved = {};
+                const VkResult result = vkGetQueryPoolResults(
+                    RHI_Context::device, static_cast<VkQueryPool>(query_pool), 0, count,
+                    count * sizeof(uint64_t) * 2, interleaved.data(), sizeof(uint64_t) * 2,
+                    VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT
+                );
+                if (result != VK_SUCCESS && result != VK_NOT_READY)
+                    return;
 
-                if (cvar_debug_gpu_timing.GetValue())
+                sample.count = count;
+                for (uint32_t i = 0; i < count; ++i)
                 {
-                    query_count_to_read = min(query_count_to_read, query_count);
-                    if (query_count_to_read == 0)
-                    {
-                        return;
-                    }
-
-                    // each query writes a (timestamp, availability) pair, hence the doubled size and stride
-                    array<uint64_t, query_count * 2> interleaved = {};
-                    VkResult result = vkGetQueryPoolResults(
-                        RHI_Context::device,                  // device
-                        static_cast<VkQueryPool>(query_pool), // queryPool
-                        0,                                    // firstQuery
-                        query_count_to_read,                  // queryCount
-                        query_count_to_read * sizeof(uint64_t) * 2, // dataSize
-                        interleaved.data(),                   // pData
-                        sizeof(uint64_t) * 2,                // stride
-                        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT | (wait_for_results ? VK_QUERY_RESULT_WAIT_BIT : 0) // flags
-                    );
-
-                    if (wait_for_results)
-                    {
-                        SP_ASSERT_VK(result);
-                    }
-
-                    for (uint32_t i = 0; i < query_count_to_read; i++)
-                    {
-                        timestamps[i]   = interleaved[i * 2];
-                        availability[i] = interleaved[i * 2 + 1];
-
-                        if (!availability[i])
-                        {
-                            timestamps[i] = 0;
-                        }
-                    }
+                    sample.available[i] = interleaved[i * 2 + 1] != 0;
+                    sample.ticks[i] = sample.available[i] ? interleaved[i * 2] : 0;
                 }
             }
 
@@ -1210,7 +1182,7 @@ namespace spartan
             {
                 if (cvar_debug_gpu_timing.GetValue())
                 {
-                    vkCmdResetQueryPool(static_cast<VkCommandBuffer>(cmd_list), static_cast<VkQueryPool>(query_pool), 0, query_count);
+                    vkCmdResetQueryPool(static_cast<VkCommandBuffer>(cmd_list), static_cast<VkQueryPool>(query_pool), 0, RHI_TimestampSample::capacity);
                 }
             }
         }
@@ -1223,13 +1195,11 @@ namespace spartan
                 VkQueryPoolCreateInfo query_pool_info = {};
                 query_pool_info.sType                 = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
                 query_pool_info.queryType             = VK_QUERY_TYPE_TIMESTAMP;
-                query_pool_info.queryCount            = timestamp::query_count;
+                query_pool_info.queryCount            = RHI_TimestampSample::capacity;
 
                 auto query_pool = reinterpret_cast<VkQueryPool*>(&pool_timestamp);
                 SP_ASSERT_VK(vkCreateQueryPool(RHI_Context::device, &query_pool_info, nullptr, query_pool));
                 RHI_Device::SetResourceName(pool_timestamp, RHI_Resource_Type::QueryPool, "query_pool_timestamp");
-
-                timestamp::timestamps.fill(0);
             }
         }
 
@@ -1331,14 +1301,6 @@ namespace spartan
         // queries
         if (m_queue->GetType() != RHI_Queue_Type::Copy)
         {
-            if (m_timestamp_index != 0)
-            {
-                queries::timestamp::update(m_rhi_query_pool_timestamps, m_timestamp_index);
-
-                // store per-command-list copy so other queues don't overwrite our results
-                m_timestamp_data = queries::timestamp::timestamps;
-            }
-    
             // timestamp queries are reset before first use
             m_timestamp_index = 0;
             queries::timestamp::reset(m_rhi_resource, m_rhi_query_pool_timestamps);
@@ -1369,7 +1331,8 @@ namespace spartan
             m_rendering_complete_semaphore_timeline.get(), // signal semaphore (timeline)
             semaphore_timeline_wait,                      // wait semaphore (timeline, for cross-queue sync)
             timeline_wait_value,                          // value to wait on
-            &m_submission_order
+            &m_submission_order,
+            m_timestamp_sample ? &m_timestamp_sample->sync : nullptr
         );
         CommitTrackedResources();
 
@@ -1504,7 +1467,7 @@ namespace spartan
             pipeline_bind_point                     = m_pso.IsGraphics()   ? VK_PIPELINE_BIND_POINT_GRAPHICS        : pipeline_bind_point;
             pipeline_bind_point                     = m_pso.IsRayTracing() ? VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR : pipeline_bind_point;
             vkCmdBindPipeline(static_cast<VkCommandBuffer>(m_rhi_resource), pipeline_bind_point, vk_pipeline);
-            Profiler::m_rhi_bindings_pipeline++;
+            Profiler::m_rhi.pipeline_binds++;
 
             // set some dynamic states
             if (m_pso.IsGraphics())
@@ -1874,7 +1837,7 @@ namespace spartan
             vertex_start_index,                           // firstVertex
             0                                             // firstInstance
         );
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indexed(const uint32_t index_count, const uint32_t index_offset, const uint32_t vertex_offset, const uint32_t instance_index, const uint32_t instance_count)
@@ -1893,8 +1856,7 @@ namespace spartan
             vertex_offset,                                // vertexOffset
             instance_index                                // firstInstance
         );
-        Profiler::m_rhi_draw++;
-        Profiler::m_rhi_instance_count += instance_count == 1 ? 0 : instance_count;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indexed_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset, const uint32_t draw_count)
@@ -1917,7 +1879,7 @@ namespace spartan
             sizeof(uint32_t) * 5
         );
 
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -1939,7 +1901,7 @@ namespace spartan
             sizeof(uint32_t) * 4
         );
 
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_mesh_tasks_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -1976,7 +1938,7 @@ namespace spartan
             sizeof(uint32_t) * 3
         );
 
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z /*= 1*/)
@@ -1993,6 +1955,7 @@ namespace spartan
         }
 
         vkCmdDispatch(static_cast<VkCommandBuffer>(m_rhi_resource), x, y, z);
+        Profiler::m_rhi.dispatches++;
         m_mesh_cull_barrier_satisfied = false;
     }
 
@@ -2012,6 +1975,7 @@ namespace spartan
             static_cast<VkBuffer>(args_buffer->GetRhiResource()),
             static_cast<VkDeviceSize>(args_offset)
         );
+        Profiler::m_rhi.dispatches++;
         m_mesh_cull_barrier_satisfied = false;
     }
 
@@ -2483,7 +2447,7 @@ namespace spartan
         dependency_info.bufferMemoryBarrierCount = 1;
         dependency_info.pBufferMemoryBarriers    = &buffer_barrier;
         vkCmdPipelineBarrier2(static_cast<VkCommandBuffer>(GetRhiResource()), &dependency_info);
-        Profiler::m_rhi_pipeline_barriers++;
+        Profiler::m_rhi.barrier_batches++;
     }
 
     void RHI_CommandList::copy_buffer(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size)
@@ -2541,7 +2505,7 @@ namespace spartan
                 ),
                 &dependency_info
             );
-            Profiler::m_rhi_pipeline_barriers++;
+            Profiler::m_rhi.barrier_batches++;
         }
     }
 
@@ -2658,7 +2622,6 @@ namespace spartan
             // track currently bound buffers
             m_buffer_id_vertex   = vertex->GetObjectId();
             m_buffer_id_instance = instance->GetObjectId();
-            Profiler::m_rhi_bindings_buffer_vertex++;
         }
     }
 
@@ -2693,7 +2656,6 @@ namespace spartan
         );
 
         m_buffer_id_index = buffer->GetObjectId();
-        Profiler::m_rhi_bindings_buffer_index++;
     }
 
     void RHI_CommandList::push_constants(const uint32_t offset, const uint32_t size, const void* data)
@@ -2955,73 +2917,25 @@ namespace spartan
         vkCmdPipelineBarrier2(cmd, &dep);
     }
     
-    uint32_t RHI_CommandList::begin_timestamp()
+    uint32_t RHI_CommandList::write_timestamp(bool begin)
     {
         SP_ASSERT(m_state == RHI_CommandListState::Recording);
-        if (
-            !cvar_debug_gpu_timing.GetValue() ||
-            !m_rhi_query_pool_timestamps
-        )
-        {
+        if (!cvar_debug_gpu_timing.GetValue() || !m_rhi_query_pool_timestamps)
             return UINT32_MAX;
-        }
-        // Vulkan writes one query per view inside multiview rendering.
+
+        // Multiview writes one query per view. Leave dynamic rendering intact.
         const uint32_t query_count = m_render_pass_active && m_pso.is_multiview ? 2u : 1u;
-        if (m_timestamp_index + query_count > m_max_timestamps)
-        {
-            Profiler::m_rhi_timestamps_dropped++;
-            return UINT32_MAX;
-        }
-
-        // Timestamp commands are legal inside dynamic rendering. Ending the
-        // render pass here changes the workload being measured.
-
-        uint32_t timestamp_index = m_timestamp_index;
-
-        // top-of-pipe bunches timestamps at command buffer start, all-commands gives a point after recorded work completed
-        vkCmdWriteTimestamp2(
-            static_cast<VkCommandBuffer>(m_rhi_resource),
-            VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            static_cast<VkQueryPool>(m_rhi_query_pool_timestamps),
-            m_timestamp_index
-        );
-
-        m_timestamp_index += query_count;
-        return timestamp_index;
-    }
-
-    uint32_t RHI_CommandList::end_timestamp()
-    {
-        SP_ASSERT(m_state == RHI_CommandListState::Recording);
-        if (
-            !cvar_debug_gpu_timing.GetValue() ||
-            !m_rhi_query_pool_timestamps
-        )
-        {
-            return UINT32_MAX;
-        }
-        // Vulkan writes one query per view inside multiview rendering.
-        const uint32_t query_count = m_render_pass_active && m_pso.is_multiview ? 2u : 1u;
-        if (m_timestamp_index + query_count > m_max_timestamps)
-        {
-            Profiler::m_rhi_timestamps_dropped++;
-            return UINT32_MAX;
-        }
-
-        // Timestamp commands are legal inside dynamic rendering. Ending the
-        // render pass here changes the workload being measured.
-
-        uint32_t timestamp_index = m_timestamp_index;
+        const uint32_t slot = reserve_timestamp(begin, query_count);
+        if (slot == UINT32_MAX)
+            return slot;
 
         vkCmdWriteTimestamp2(
             static_cast<VkCommandBuffer>(m_rhi_resource),
             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
             static_cast<VkQueryPool>(m_rhi_query_pool_timestamps),
-            m_timestamp_index
+            slot
         );
-
-        m_timestamp_index += query_count;
-        return timestamp_index;
+        return slot;
     }
 
     void RHI_CommandList::ReadbackTimestampsForProfiler()
@@ -3029,14 +2943,7 @@ namespace spartan
         if (!m_timestamp_sample || m_timestamp_sample->ready || !GetWork().IsComplete())
             return;
         if (m_timestamp_index > 0)
-        {
-            queries::timestamp::update(m_rhi_query_pool_timestamps, m_timestamp_index);
-            m_timestamp_data = queries::timestamp::timestamps;
-            m_timestamp_sample->ticks = m_timestamp_data;
-            m_timestamp_sample->count = min(m_timestamp_index, m_max_timestamps);
-            for (uint32_t i = 0; i < m_timestamp_sample->count; i++)
-                m_timestamp_sample->available[i] = queries::timestamp::availability[i] != 0;
-        }
+            queries::timestamp::readback(m_rhi_query_pool_timestamps, m_timestamp_index, *m_timestamp_sample);
         m_timestamp_sample->ready = true;
     }
 

@@ -514,7 +514,7 @@ namespace spartan
         m_rhi_fence_value = 0;
 
         // gpu timing, a range of a shared timestamp heap, resolved once the list's work has completed
-        m_rhi_query_pool_timestamps = timestamps::allocate(m_max_timestamps, state->timestamp_base);
+        m_rhi_query_pool_timestamps = timestamps::allocate(RHI_TimestampSample::capacity, state->timestamp_base);
 
         m_state = RHI_CommandListState::Idle;
         m_rendering_complete_semaphore_timeline = make_shared<RHI_SyncPrimitive>(RHI_SyncPrimitive_Type::SemaphoreTimeline, (string(name) + "_timeline").c_str());
@@ -606,7 +606,8 @@ namespace spartan
         Profiler::SubmissionEnd(this);
         static_cast<MTL4::CommandBuffer*>(m_rhi_resource)->endCommandBuffer();
 
-        m_last_timeline_signal_value = m_queue->Submit(m_rhi_resource, 0, semaphore_wait, semaphore_signal, m_rendering_complete_semaphore_timeline.get(), semaphore_timeline_wait, timeline_wait_value, &m_submission_order);
+        m_last_timeline_signal_value = m_queue->Submit(m_rhi_resource, 0, semaphore_wait, semaphore_signal, m_rendering_complete_semaphore_timeline.get(), semaphore_timeline_wait, timeline_wait_value,
+            &m_submission_order, m_timestamp_sample ? &m_timestamp_sample->sync : nullptr);
         CommitTrackedResources();
 
         // a private event, the list knows when its allocator can be reset without asking the timeline
@@ -888,7 +889,7 @@ namespace spartan
         const uint32_t arguments[4]         = { vertex_count, 1, vertex_start_index, 0 };
         bind_draw_arguments(state, upload(state, arguments, sizeof(arguments)), 0);
         encoder->drawPrimitives(state.pipeline->primitive_type, vertex_start_index, vertex_count);
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indexed(const uint32_t index_count, const uint32_t index_offset, const uint32_t vertex_offset, const uint32_t instance_start_index, const uint32_t instance_count)
@@ -908,7 +909,7 @@ namespace spartan
         const uint64_t index_size = state.index_type == MTL::IndexTypeUInt16 ? 2 : 4;
         const uint64_t offset     = index_offset * index_size;
         encoder->drawIndexedPrimitives(state.pipeline->primitive_type, index_count, state.index_type, state.index_buffer + offset, state.index_buffer_size - offset, instance_count, static_cast<int32_t>(vertex_offset), instance_start_index);
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indexed_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset, const uint32_t draw_count)
@@ -930,7 +931,7 @@ namespace spartan
             bind_draw_arguments(state, arguments + i * stride, to_ir_index_type(state.index_type));
             encoder->drawIndexedPrimitives(state.pipeline->primitive_type, state.index_type, state.index_buffer, state.index_buffer_size, arguments + i * stride);
         }
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z)
@@ -943,6 +944,7 @@ namespace spartan
         metal_encoder::State& state          = get_state(m_rhi_state);
         MTL4::ComputeCommandEncoder* encoder = static_cast<MTL4::ComputeCommandEncoder*>(state.encoder);
         encoder->dispatchThreadgroups(MTL::Size(x, y, z), state.pipeline->threadgroup_size);
+        Profiler::m_rhi.dispatches++;
     }
 
     void RHI_CommandList::draw_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -959,7 +961,7 @@ namespace spartan
         const uint64_t arguments            = static_cast<MTL::Buffer*>(args_buffer->GetRhiResource())->gpuAddress() + args_offset;
         bind_draw_arguments(state, arguments, 0);
         encoder->drawPrimitives(state.pipeline->primitive_type, arguments);
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_mesh_tasks_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -976,7 +978,7 @@ namespace spartan
         MTL4::RenderCommandEncoder* encoder = static_cast<MTL4::RenderCommandEncoder*>(state.encoder);
         const uint64_t arguments            = static_cast<MTL::Buffer*>(args_buffer->GetRhiResource())->gpuAddress() + args_offset;
         encoder->drawMeshThreadgroups(arguments, MTL::Size(1, 1, 1), state.pipeline->threadgroup_size);
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::dispatch_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -992,6 +994,7 @@ namespace spartan
         MTL4::ComputeCommandEncoder* encoder = static_cast<MTL4::ComputeCommandEncoder*>(state.encoder);
         const uint64_t arguments             = static_cast<MTL::Buffer*>(args_buffer->GetRhiResource())->gpuAddress() + args_offset;
         encoder->dispatchThreadgroups(arguments, state.pipeline->threadgroup_size);
+        Profiler::m_rhi.dispatches++;
     }
 
     void RHI_CommandList::trace_rays(const uint32_t width, const uint32_t height)
@@ -1187,7 +1190,6 @@ namespace spartan
         state.vertex_buffers[1]     = instance && instance->GetRhiResource() ? static_cast<MTL::Buffer*>(instance->GetRhiResource())->gpuAddress() : 0;
         m_buffer_id_vertex          = vertex->GetObjectId();
         m_buffer_id_instance        = instance ? instance->GetObjectId() : 0;
-        Profiler::m_rhi_bindings_buffer_vertex++;
     }
 
     void RHI_CommandList::set_buffer_index(const RHI_Buffer* buffer)
@@ -1201,7 +1203,6 @@ namespace spartan
         state.index_buffer_size     = buffer->GetObjectSize();
         state.index_type            = buffer->GetStride() == sizeof(uint16_t) ? MTL::IndexTypeUInt16 : MTL::IndexTypeUInt32;
         m_buffer_id_index           = buffer->GetObjectId();
-        Profiler::m_rhi_bindings_buffer_index++;
     }
 
     void RHI_CommandList::set_constant_buffer(const uint32_t slot, RHI_Buffer* constant_buffer)
@@ -1284,31 +1285,23 @@ namespace spartan
         table[slot] = metal_bindings::texture(metal_texture::GetView(texture, mip_first, mip_count, array_layer, uav));
     }
 
-    uint32_t RHI_CommandList::begin_timestamp()
+    uint32_t RHI_CommandList::write_timestamp(bool begin)
     {
         SP_ASSERT(m_state == RHI_CommandListState::Recording);
         if (!cvar_debug_gpu_timing.GetValue() || !m_rhi_query_pool_timestamps)
             return UINT32_MAX;
 
-        if (m_timestamp_index >= m_max_timestamps)
-        {
-            Profiler::m_rhi_timestamps_dropped++;
-            return UINT32_MAX;
-        }
+        const uint32_t slot = reserve_timestamp(begin);
+        if (slot == UINT32_MAX)
+            return slot;
 
         // written between encoders, timestamps written inside one sometimes never land, a pass interrupted
         // here continues in a new encoder that loads its attachments
         metal_encoder::State& state = get_state(m_rhi_state);
         metal_encoder::end(state);
-        static_cast<MTL4::CommandBuffer*>(m_rhi_resource)->writeTimestampIntoHeap(static_cast<MTL4::CounterHeap*>(m_rhi_query_pool_timestamps), state.timestamp_base + m_timestamp_index);
+        static_cast<MTL4::CommandBuffer*>(m_rhi_resource)->writeTimestampIntoHeap(static_cast<MTL4::CounterHeap*>(m_rhi_query_pool_timestamps), state.timestamp_base + slot);
 
-        return m_timestamp_index++;
-    }
-
-    // a timestamp is a point in time, beginning and ending a block write the same kind
-    uint32_t RHI_CommandList::end_timestamp()
-    {
-        return begin_timestamp();
+        return slot;
     }
 
     void RHI_CommandList::ReadbackTimestampsForProfiler()
@@ -1316,7 +1309,7 @@ namespace spartan
         if (!m_timestamp_sample || m_timestamp_sample->ready || !GetWork().IsComplete())
             return;
 
-        const uint32_t count = min(m_timestamp_index, m_max_timestamps);
+        const uint32_t count = m_timestamp_index;
         if (count > 0)
         {
             // resolving returns autoreleased data, engine threads have no pool to drain it into

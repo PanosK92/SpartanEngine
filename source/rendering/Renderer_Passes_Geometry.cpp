@@ -1570,6 +1570,8 @@ namespace spartan
             pass.Set(pass_instance_cull::late, late);
             pass.Set(pass_instance_cull::history_hiz, history_hiz);
             pass.Set(pass_instance_cull::max_impostors, use_mesh_shaders() ? GetBuffer(Renderer_Buffer::ImpostorInstances)->GetElementCount() : 0u);
+            FrameResource& frame = m_frame_resources[m_frame_resource_index];
+            pass.Set(pass_instance_cull::collect_stats, frame.geometry_candidates != 0);
 
             uint32_t groups = m_cull_task_count;
         #if defined(API_GRAPHICS_D3D12)
@@ -1579,6 +1581,8 @@ namespace spartan
             const uint32_t groups_x = min(groups, INSTANCE_CULL_DISPATCH_WIDTH);
             const uint32_t groups_y = (groups + INSTANCE_CULL_DISPATCH_WIDTH - 1u) / INSTANCE_CULL_DISPATCH_WIDTH;
             pass.Dispatch(groups_x, groups_y, 1);
+            if (frame.geometry_candidates && !pass.Ready())
+                frame.geometry_candidates = 0;
         }
 
         Pass_IndirectCull_Meshlets(late);
@@ -1600,6 +1604,7 @@ namespace spartan
         RHI_Texture* tex_hiz     = late ? GetRenderTarget(Renderer_RenderTarget::gbuffer_depth_hiz_early) : tex_history;
         const float max_hiz_mip  = static_cast<float>(tex_hiz->GetMipCount() - 1);
         const bool history_hiz   = m_pass_state.hiz_history_valid && cvar_hiz_occlusion.GetValueAs<bool>() && !m_is_hiz_suppressed;
+        FrameResource& frame     = m_frame_resources[m_frame_resource_index];
 
         // phase b, expand the meshlets of the surviving instances, per-meshlet cone + frustum + hi-z, one workgroup per survivor
         {
@@ -1620,8 +1625,11 @@ namespace spartan
             pass.Set(pass_indirect_cull::wind_cache_limit, static_cast<uint32_t>(clamp(cvar_tree_wind_cache_entries.GetValueAs<float>(), 0.0f, static_cast<float>(GetBuffer(Renderer_Buffer::TreeWindCache)->GetElementCount()))));
             pass.Set(pass_indirect_cull::late, late);
             pass.Set(pass_indirect_cull::history_hiz, history_hiz);
+            pass.Set(pass_indirect_cull::collect_stats, frame.geometry_candidates != 0);
 
             pass.DispatchIndirect(Renderer_Buffer::InstanceDispatchArgs);
+            if (frame.geometry_candidates && !pass.Ready())
+                frame.geometry_candidates = 0;
         }
 
         // the late meshlets the late cull appended get their own dispatch args in slots 2 and 3
@@ -1635,7 +1643,6 @@ namespace spartan
         if (!use_mesh_shaders())
         {
             // The vertex-pulling fallback needs this storage; the mesh shader path never reads or writes it.
-            FrameResource& frame = m_frame_resources[m_frame_resource_index];
             const bool reduced = cvar_debug_renderdoc.GetValue() || m_frame_resource_index >= renderer_draw_data_buffer_count;
             const uint32_t capacity = reduced ? 8 * 1024 * 1024 : renderer_max_visible_triangles;
             if (frame.visible_triangles->GetElementCount() < capacity)
@@ -1659,6 +1666,8 @@ namespace spartan
                 pass.Set(pass_indirect_cull_triangle::late, late);
 
                 pass.DispatchIndirect(Renderer_Buffer::TriangleDispatchArgs, late ? 2u * static_cast<uint32_t>(sizeof(Sb_IndirectDispatchArgs)) : 0u);
+                if (frame.geometry_candidates && !pass.Ready())
+                    frame.geometry_candidates = 0;
             }
 
             if (late)
@@ -1676,12 +1685,31 @@ namespace spartan
 
     void Renderer::Pass_CullPhase(uint32_t mode)
     {
+        FrameResource& frame = m_frame_resources[m_frame_resource_index];
+        const bool finish_stats = frame.geometry_candidates && (mode == CULL_PHASE_MODE_SNAPSHOT
+            ? !cvar_hiz_occlusion.GetValueAs<bool>() || m_is_hiz_suppressed
+            : mode == CULL_PHASE_MODE_LATE_TRIANGLES || use_mesh_shaders());
+
         RenderPass pass("cull_phase", Renderer_Shader::cull_phase_c);
         pass.Bind(Renderer_BindingsUav::cull_phase, Renderer_Buffer::CullPhase);
         pass.Bind(Renderer_BindingsUav::triangle_dispatch_args, Renderer_Buffer::TriangleDispatchArgs);
         pass.Bind(Renderer_BindingsUav::indirect_draw_args, Renderer_Buffer::IndirectDrawArgs);
         pass.Set(pass_cull_phase::mode, mode);
+        pass.Set(pass_cull_phase::finish_stats, finish_stats);
         pass.Dispatch(1, 1, 1);
+
+        if (frame.geometry_candidates && !pass.Ready())
+            frame.geometry_candidates = 0;
+        else if (finish_stats)
+        {
+            constexpr uint32_t size = sizeof(Sb_IndirectDispatchArgs);
+            if (!frame.geometry_readback)
+                frame.geometry_readback = make_shared<RHI_Buffer>(RHI_Buffer_Type::Readback, size, 1, nullptr, true, "geometry_stats");
+
+            RHI_CommandList::CopyBufferRegion(frame.triangle_dispatch_args.get(), GEOMETRY_STATS_SLOT * size,
+                frame.geometry_readback.get(), 0, size);
+            frame.geometry_pending = true;
+        }
     }
 
     void Renderer::Pass_Cull_Early()

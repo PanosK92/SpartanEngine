@@ -445,6 +445,7 @@ namespace pass_instance_cull
     static const SHARED_UINT late           = 4; // bool
     static const SHARED_UINT history_hiz    = 5; // bool
     static const SHARED_UINT max_impostors  = 6; // uint, 0 disables direct impostor batching
+    static const SHARED_UINT collect_stats  = 7; // bool
 }
 
 namespace pass_indirect_cull
@@ -456,6 +457,7 @@ namespace pass_indirect_cull
     static const SHARED_UINT wind_cache_limit      = 4; // uint
     static const SHARED_UINT late                  = 5; // bool
     static const SHARED_UINT history_hiz           = 6; // bool
+    static const SHARED_UINT collect_stats         = 7; // bool
 }
 
 namespace pass_indirect_cull_triangle
@@ -469,6 +471,7 @@ namespace pass_indirect_cull_triangle
 namespace pass_cull_phase
 {
     static const SHARED_UINT mode = 0; // uint, CULL_PHASE_MODE_*
+    static const SHARED_UINT finish_stats = 1; // bool, final cull of a sampled frame
 }
 
 // visibility_classify.hlsl / visibility_resolve.hlsl, tile classification and compute material resolve
@@ -1258,7 +1261,9 @@ struct SurvivingInstance
 #define VIS_MATERIAL_FLAG_TERRAIN       (1u << 8)
 // water, road, road paint, car paint, these always need the full resolve
 #define VIS_MATERIAL_FULL_FLAGS         ((1u << 13) | (1u << 22) | (1u << 23) | (1u << 25))
-#define TRIANGLE_DISPATCH_ARGS_COUNT    12u
+// The last slot is never dispatched. It holds surviving instances, meshlets and submitted triangles.
+#define GEOMETRY_STATS_SLOT             12u
+#define TRIANGLE_DISPATCH_ARGS_COUNT    (GEOMETRY_STATS_SLOT + 1u)
 
 // gpu-driven shadow maps, one record per shadow casting draw, culled per (atlas slice, instance) by shadow_cull.hlsl
 // the lod geometry is stored twice because directional cascades bias the lod one step coarser than local lights

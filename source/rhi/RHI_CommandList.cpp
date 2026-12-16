@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #endif
 #include "RHI_Descriptor.h"
 #include "RHI_Device.h"
+#include "../profiling/Profiler.h"
 #include <bit>
 #include <stack>
 #include <unordered_set>
@@ -32,6 +33,27 @@ namespace spartan
     {
         // pair begin and end to the same list if bind changes mid block
         thread_local stack<RHI_CommandList*> timeblock_cmd_lists;
+    }
+
+    uint32_t RHI_CommandList::reserve_timestamp(bool begin, uint32_t query_count)
+    {
+        // Keep one closing slot for every open scope, including the submission
+        // itself. Multiview writes can consume more than one slot per command.
+        if (!m_timestamp_sample || (!begin && !m_timestamp_sample->pending_ends))
+            return UINT32_MAX;
+        auto& pending_ends = m_timestamp_sample->pending_ends;
+        if (!begin)
+            --pending_ends;
+        if (m_timestamp_index + query_count + pending_ends + (begin ? 1u : 0u) > RHI_TimestampSample::capacity)
+        {
+            Profiler::m_rhi.timestamps_dropped += begin ? 2u : 1u;
+            return UINT32_MAX;
+        }
+        if (begin)
+            ++pending_ends;
+        const uint32_t index = m_timestamp_index;
+        m_timestamp_index += query_count;
+        return index;
     }
 
     namespace resource_tracker

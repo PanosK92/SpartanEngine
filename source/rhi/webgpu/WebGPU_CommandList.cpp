@@ -1736,7 +1736,7 @@ namespace spartan
             return;
 
         wgpuRenderPassEncoderDraw(get_state(m_rhi_state).render, vertex_count, 1, vertex_start_index, 0);
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indexed(const uint32_t index_count, const uint32_t index_offset, const uint32_t vertex_offset, const uint32_t instance_start_index, const uint32_t instance_count)
@@ -1751,7 +1751,7 @@ namespace spartan
             return;
 
         wgpuRenderPassEncoderDrawIndexed(state.render, index_count, instance_count, index_offset, static_cast<int32_t>(vertex_offset), instance_start_index);
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_indexed_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset, const uint32_t draw_count)
@@ -1775,7 +1775,7 @@ namespace spartan
         {
             wgpuRenderPassEncoderDrawIndexedIndirect(state.render, arguments, args_offset + i * stride);
         }
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z)
@@ -1786,6 +1786,7 @@ namespace spartan
             return;
 
         wgpuComputePassEncoderDispatchWorkgroups(get_state(m_rhi_state).compute, x, y, z);
+        Profiler::m_rhi.dispatches++;
     }
 
     void RHI_CommandList::draw_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -1800,7 +1801,7 @@ namespace spartan
         State& state = get_state(m_rhi_state);
         state.touched.insert(args_buffer);
         wgpuRenderPassEncoderDrawIndirect(state.render, static_cast<WGPUBuffer>(args_buffer->GetRhiResource()), args_offset);
-        Profiler::m_rhi_draw++;
+        Profiler::m_rhi.draws++;
     }
 
     void RHI_CommandList::draw_mesh_tasks_indirect(RHI_Buffer* args_buffer, const uint32_t args_offset)
@@ -1820,6 +1821,7 @@ namespace spartan
         State& state = get_state(m_rhi_state);
         state.touched.insert(args_buffer);
         wgpuComputePassEncoderDispatchWorkgroupsIndirect(state.compute, static_cast<WGPUBuffer>(args_buffer->GetRhiResource()), args_offset);
+        Profiler::m_rhi.dispatches++;
     }
 
     void RHI_CommandList::trace_rays(const uint32_t width, const uint32_t height)
@@ -2039,7 +2041,6 @@ namespace spartan
         {
             wgpuRenderPassEncoderSetVertexBuffer(state.render, 0, state.vertex_buffer, 0, state.vertex_size);
         }
-        Profiler::m_rhi_bindings_buffer_vertex++;
     }
 
     void RHI_CommandList::set_buffer_index(const RHI_Buffer* buffer)
@@ -2058,7 +2059,6 @@ namespace spartan
         {
             wgpuRenderPassEncoderSetIndexBuffer(state.render, state.index_buffer, state.index_format, 0, state.index_size);
         }
-        Profiler::m_rhi_bindings_buffer_index++;
     }
 
     void RHI_CommandList::set_constant_buffer(const uint32_t slot, RHI_Buffer* constant_buffer)
@@ -2153,14 +2153,9 @@ namespace spartan
         }
     }
 
-    uint32_t RHI_CommandList::begin_timestamp()
+    uint32_t RHI_CommandList::write_timestamp(bool)
     {
         // timestamp queries need an optional feature, the profiler shows cpu time only
-        return UINT32_MAX;
-    }
-
-    uint32_t RHI_CommandList::end_timestamp()
-    {
         return UINT32_MAX;
     }
 

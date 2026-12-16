@@ -93,7 +93,7 @@ export const engine_overview = [
   "Read spartan://engine/parametric-modeling before generating detailed furniture; it defines dimensions, budgets, shape selection, and reusable patterns.",
   "Use undo_redo for editor command-stack undo and redo.",
   "Use viewport_frame to frame a complete hierarchy from perspective, front, back, left, right, or top views. It computes descendant render bounds and does not use keyboard focus. Use camera_set_view only for a deliberate custom pose.",
-  "Use profiler_snapshot to read frame timing, fps, stutter flags, rhi counters, and per-pass CPU/GPU time blocks; sort by duration and inspect the top blocks to find optimization targets.",
+  "Use profiler_snapshot for the selected frame's lane timings, waits, scope costs, queue dependencies and findings. Check confidence and overlap_valid before interpreting GPU gaps. Use profiler_control to sample every frame, freeze on a spike or pin a baseline. Release remote sampling with stop after profiling.",
   "Use selection_update, entity_clone, entity_move_index, prefab_types, prefab_save, and prefab_load before Lua for common editor hierarchy and prefab workflows.",
   "Use scene_visual_review for visual verification. It captures perspective and top views by default; add a front or side view when checking facades, support, or alignment.",
   "Before destructive rebuilds that should preserve appearance, call entity_render_materials and reuse the returned material names on new render geometry.",

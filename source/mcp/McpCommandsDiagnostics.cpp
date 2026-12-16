@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../core/Settings.h"
 #include "../logging/Log.h"
 #include "../profiling/Profiler.h"
+#include "../profiling/ProfilerTrace.h"
 #include "../memory/Allocator.h"
 #include "../memory/FrameAllocator.h"
 #include "../memory/GpuMemory.h"
@@ -26,7 +27,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rhi/RHI_Device.h"
 #include "../rhi/RHI_Shader.h"
 #include "../rendering/Renderer.h"
-#include "../rendering/RenderThread.h"
 #include <algorithm>
 #include <fstream>
 #include <initializer_list>
@@ -177,21 +177,70 @@ namespace spartan::mcp_diagnostics
             return "[\"aabb\",\"volumes\",\"picking_ray\",\"grid\",\"transform_handle\",\"selection_outline\",\"entity_icons\",\"text_3d\",\"performance_metrics\",\"physics\",\"ragdoll\",\"wireframe\",\"meshlet_visualize\",\"cluster_visualize\"]";
         }
 
-        const char* queue_type_to_name(RHI_Queue_Type type)
+        int profiler_frame(const McpRequest& request)
         {
-            switch (type)
+            const auto frame = get_argument(request, "frame").value_or("selected");
+            if (frame == "selected") return ProfilerTrace::Selected();
+            if (frame == "latest") return static_cast<int>(ProfilerTrace::History().size()) - 1;
+            uint64_t number = 0;
+            return parse_uint64(frame, number) ? ProfilerTrace::Find(number) : -1;
+        }
+
+        std::string profiler_state()
+        {
+            const auto& history = ProfilerTrace::History();
+            const auto* baseline = ProfilerTrace::Baseline();
+            const int selected = ProfilerTrace::Selected();
+            std::string state = "{\"paused\":" + json_bool(ProfilerTrace::IsPaused());
+            state += ",\"remote_continuous\":" + json_bool(ProfilerTrace::RemoteContinuous());
+            state += ",\"editor_continuous\":" + json_bool(Profiler::IsContinuous());
+            state += ",\"update_interval_sec\":" + json_number(Profiler::GetUpdateInterval());
+            state += ",\"spike_ms\":" + json_number(ProfilerTrace::SpikeMs());
+            state += ",\"history_count\":" + std::to_string(history.size());
+            state += ",\"selected_frame\":" + (selected >= 0 ? std::to_string(history[selected].revision) : "null");
+            state += ",\"latest_frame\":" + (history.empty() ? "null" : std::to_string(history.back().revision));
+            state += ",\"baseline_frame\":" + (baseline ? std::to_string(baseline->revision) : "null");
+            return state + "}";
+        }
+
+        std::string command_profiler_control(const McpRequest& request)
+        {
+            const auto action = get_argument(request, "action").value_or("");
+            const auto threshold = get_argument(request, "spike_ms");
+            const auto interval = get_argument(request, "interval_sec");
+            float spike_ms = 0, interval_sec = 0;
+            if (threshold && (action != "start" && action != "configure"))
+                return json_error("spike_ms requires start or configure");
+            if (threshold && (!parse_float(*threshold, spike_ms) || spike_ms < 0))
+                return json_error("spike_ms must be non-negative, zero disables the trigger");
+            if (interval && (action != "configure" || !parse_float(*interval, interval_sec) || interval_sec < 0.05f || interval_sec > 2.0f))
+                return json_error("interval_sec requires configure and a value between 0.05 and 2 seconds");
+            if (get_argument(request, "frame") && action != "pin" && action != "select")
+                return json_error("frame requires select or pin");
+
+            if (action == "start")
             {
-            case RHI_Queue_Type::Graphics:
-                return "graphics";
-            case RHI_Queue_Type::Compute:
-                return "compute";
-            case RHI_Queue_Type::Copy:
-                return "copy";
-            case RHI_Queue_Type::Present:
-                return "present";
-            default:
-                return "none";
+                ProfilerTrace::SetPaused(false);
+                ProfilerTrace::SetRemoteContinuous(true);
             }
+            else if (action == "stop")
+                ProfilerTrace::SetRemoteContinuous(false);
+            else if (action == "pause" || action == "resume")
+                ProfilerTrace::SetPaused(action == "pause");
+            else if (action == "select" || action == "pin")
+            {
+                const int index = profiler_frame(request);
+                if (index < 0 || !(action == "select" ? ProfilerTrace::Select(index) : ProfilerTrace::Pin(index)))
+                    return json_error("frame unavailable, read profiler_snapshot with history to choose a retained frame");
+            }
+            else if (action == "unpin")
+                ProfilerTrace::Pin(-1);
+            else if (action != "configure" || (!interval && !threshold))
+                return json_error("expected start, stop, pause, resume, select, pin, unpin, or configure with spike_ms or interval_sec");
+
+            if (threshold) ProfilerTrace::SetSpikeMs(spike_ms);
+            if (interval) Profiler::SetUpdateInterval(interval_sec);
+            return "{\"ok\":true,\"state\":" + profiler_state() + "}";
         }
 
         std::string command_profiler_record(const McpRequest& request)
@@ -199,7 +248,8 @@ namespace spartan::mcp_diagnostics
             const std::string action = get_argument(request, "action").value_or("status");
             if (action == "start")
             {
-                if (!Profiler::StartRecording()) return json_error("profiler is already recording or stopping");
+                if (!Profiler::StartRecording())
+                    return json_error(Profiler::GetRecordingError().empty() ? "profiler is already recording or stopping" : Profiler::GetRecordingError());
             }
             else if (action == "stop")
             {
@@ -210,7 +260,10 @@ namespace spartan::mcp_diagnostics
                 return json_error("action must be start, stop or status");
             }
             return "{\"ok\":true,\"recording\":" + json_bool(Profiler::IsRecording()) +
-                ",\"stopping\":" + json_bool(Profiler::IsRecordingStopping()) + "}";
+                ",\"stopping\":" + json_bool(Profiler::IsRecordingStopping()) +
+                ",\"frames\":" + std::to_string(Profiler::GetRecordedFrameCount()) +
+                ",\"path\":" + json_string(Profiler::GetRecordingFilePath()) +
+                ",\"recording_error\":" + json_string(Profiler::GetRecordingError()) + "}";
         }
 
         std::string command_meshlet_snapshot(const McpRequest& request)
@@ -428,131 +481,261 @@ namespace spartan::mcp_diagnostics
             return json;
         }
 
+        struct ProfilerQuery
+        {
+            std::string type, lane, filter, sort;
+            uint32_t top = 32, offset = 0, details = 12, history = 0, history_offset = 0;
+
+            bool parse(const McpRequest& request)
+            {
+                type = to_lower_copy(get_argument(request, "type").value_or("all"));
+                lane = to_lower_copy(get_argument(request, "lane").value_or(""));
+                filter = to_lower_copy(get_argument(request, "filter").value_or(""));
+                sort = to_lower_copy(get_argument(request, "sort").value_or("duration"));
+                bool known_lane = lane.empty();
+                for (int i = 0; i < ProfilerTrace::LaneCount; ++i)
+                    known_lane |= lane == ProfilerTrace::LaneName(i);
+                auto count = [&](const char* field, uint32_t& value)
+                {
+                    const auto arg = get_argument(request, field);
+                    return !arg || parse_uint32(*arg, value);
+                };
+                if (!known_lane || (type != "all" && type != "cpu" && type != "gpu") ||
+                    (sort != "duration" && sort != "timeline" && sort != "self") ||
+                    !count("top", top) || !count("offset", offset) || !count("detail_limit", details) ||
+                    !count("history", history) || !count("history_offset", history_offset))
+                    return false;
+
+                top = std::min(top, 200u);
+                return history <= 120 && details <= 64;
+            }
+
+            bool matches(int track, const std::string& name) const
+            {
+                return (type == "all" || (type == "cpu") == ProfilerTrace::IsCpu(track)) &&
+                    (lane.empty() || lane == ProfilerTrace::LaneName(track)) &&
+                    (filter.empty() || to_lower_copy(name).find(filter) != std::string::npos);
+            }
+        };
+
+        // Scope IDs are local to one captured frame. Edges carry both frame and scope IDs.
+        void append_profiler_analysis(std::string& json, int index, const ProfilerQuery& query)
+        {
+            const auto& analysis = ProfilerTrace::Analyze(index);
+            json += ",\"has_neighbours\":" + json_bool(analysis.has_neighbours);
+            json += ",\"overlap_valid\":" + json_bool(analysis.overlap_valid);
+            json += ",\"queue_overlap_ms\":" + (analysis.overlap_valid ? json_number(analysis.queue_overlap) : "null");
+            json += ",\"frame_overlap_ms\":" + (analysis.overlap_valid ? json_number(analysis.frame_overlap) : "null");
+            json += ",\"uncovered_ms\":" + (analysis.overlap_valid ? json_number(analysis.gap) : "null");
+            json += ",\"baseline_comparable\":" + json_bool(analysis.comparable);
+            if (!query.details) return;
+
+            json += ",\"finding_count\":" + std::to_string(analysis.findings.size()) + ",\"findings\":[";
+            for (size_t i = 0; i < analysis.findings.size() && i < query.details; ++i)
+            {
+                const auto& f = analysis.findings[i];
+                if (i) json += ",";
+                json += "{\"kind\":" + json_string(f.kind) + ",\"title\":" + json_string(f.title) + ",\"detail\":" + json_string(f.detail);
+                json += ",\"lane\":" + (f.lane >= 0 && f.lane < ProfilerTrace::LaneCount ? json_string(ProfilerTrace::LaneName(f.lane)) : "null");
+                json += ",\"scope_id\":" + std::to_string(f.scope_id);
+                json += ",\"start_ms\":" + json_number(f.start) + ",\"end_ms\":" + json_number(f.end) + ",\"duration_ms\":" + json_number(f.duration);
+                json += ",\"occurrences\":" + std::to_string(f.occurrences) + ",\"samples\":" + std::to_string(f.samples) + "}";
+            }
+            json += "],\"edge_count\":" + std::to_string(analysis.edges.size()) + ",\"edges\":[";
+            for (size_t i = 0; i < analysis.edges.size() && i < query.details; ++i)
+            {
+                const auto& e = analysis.edges[i];
+                if (i) json += ",";
+                json += "{\"producer_frame\":" + std::to_string(e.producer_frame) + ",\"producer_id\":" + std::to_string(e.producer_id);
+                json += ",\"producer_lane\":" + json_string(ProfilerTrace::LaneName(e.producer_lane));
+                json += ",\"consumer_frame\":" + std::to_string(e.consumer_frame) + ",\"consumer_id\":" + std::to_string(e.consumer_id);
+                json += ",\"consumer_lane\":" + json_string(ProfilerTrace::LaneName(e.consumer_lane));
+                json += ",\"signal_ms\":" + json_number(e.signal_ms) + ",\"start_ms\":" + json_number(e.start_ms);
+                json += ",\"submitted_ms\":" + (e.submit_known ? json_number(e.submitted_ms) : "null") + "}";
+            }
+
+            std::vector<const ProfilerTrace::Pass*> passes;
+            for (const auto& pass : analysis.passes)
+                if (query.matches(pass.lane, pass.name)) passes.push_back(&pass);
+            const auto& capture = ProfilerTrace::History()[index];
+            const auto* baseline = ProfilerTrace::Baseline();
+            auto comparable = [&](const ProfilerTrace::Pass& p)
+            {
+                return analysis.comparable && p.has_baseline && baseline && !baseline->incomplete && !capture.incomplete &&
+                    (ProfilerTrace::IsCpu(p.lane) || (baseline->Reliable() && capture.Reliable()));
+            };
+            // With a comparable pin, put the biggest regressions first even if a small pass caused them.
+            std::stable_sort(passes.begin(), passes.end(), [&](const auto* a, const auto* b)
+            {
+                if (analysis.comparable)
+                {
+                    if (comparable(*a) != comparable(*b)) return comparable(*a);
+                    if (comparable(*a) && a->delta != b->delta) return a->delta > b->delta;
+                }
+                return query.sort == "self" ? a->self > b->self : a->total > b->total;
+            });
+            json += "],\"pass_count\":" + std::to_string(passes.size()) + ",\"passes\":[";
+            for (size_t i = 0; i < passes.size() && i < query.details; ++i)
+            {
+                const auto& p = *passes[i];
+                if (i) json += ",";
+                json += "{\"name\":" + json_string(p.name) + ",\"lane\":" + json_string(ProfilerTrace::LaneName(p.lane));
+                json += ",\"scope_id\":" + std::to_string(p.scope_id) + ",\"calls\":" + std::to_string(p.calls);
+                json += ",\"total_ms\":" + json_number(p.total) + ",\"self_ms\":" + json_number(p.self);
+                json += ",\"samples\":" + std::to_string(p.samples) + ",\"median_ms\":" + (p.samples ? json_number(p.median) : "null");
+                json += ",\"p95_ms\":" + (p.samples ? json_number(p.p95) : "null") + ",\"worst_ms\":" + (p.samples ? json_number(p.worst) : "null");
+                json += ",\"baseline_ms\":" + (p.has_baseline ? json_number(p.baseline) : "null");
+                json += ",\"delta_ms\":" + (comparable(p) ? json_number(p.delta) : "null") + "}";
+            }
+            json += "]";
+        }
+
         std::string command_profiler_snapshot(const McpRequest& request)
         {
-            // optional filters, type is cpu, gpu or all, sort is duration or timeline
-            std::string type_filter = "all";
-            if (const std::optional<std::string> value = get_argument(request, "type"))
-            {
-                type_filter = to_lower_copy(*value);
-            }
+            ProfilerQuery query;
+            if (!query.parse(request))
+                return json_error("invalid profiler filter, sort or page size, use history 0..120 and detail_limit 0..64");
+            const auto& history = ProfilerTrace::History();
+            const int index = profiler_frame(request);
+            if (index < 0 && (!history.empty() || get_argument(request, "frame")))
+                return json_error("frame unavailable, read profiler_snapshot with history to choose a retained frame");
 
-            bool sort_by_duration = true;
-            if (const std::optional<std::string> value = get_argument(request, "sort"))
-            {
-                sort_by_duration = to_lower_copy(*value) != "timeline";
-            }
+            std::string json = "{\"ok\":true,\"state\":" + profiler_state();
+            if (index < 0)
+                return json + ",\"available\":false,\"time_block_count\":0,\"time_blocks\":[],\"history\":[]}";
 
-            uint32_t top = 0;
-            if (const std::optional<std::string> value = get_argument(request, "top"))
+            const auto& capture = history[index];
+            const auto& meta = capture.meta;
+            const bool aligned = capture.has_gpu && capture.calibrated;
+            json += ",\"available\":true,\"frame\":" + std::to_string(capture.revision) + ",\"capture_id\":" + std::to_string(capture.serial);
+            json += ",\"frame_start_ms\":" + json_number(capture.frame_start);
+            json += ",\"fps\":" + json_number(meta.fps_rendered);
+            json += ",\"fps_generated\":" + json_number(meta.fps_generated);
+            json += ",\"fps_presented\":" + json_number(meta.fps_rendered + meta.fps_generated);
+            json += ",\"frame_generation\":" + json_bool(meta.fps_generated > 0);
+            json += ",\"input_latency_ms\":" + json_number(meta.latency_valid ? meta.latency_ms : 0.0f);
+            json += ",\"latency_valid\":" + json_bool(meta.latency_valid);
+            json += ",\"frame_generation_latency_ms\":" + json_number(meta.fg_latency_ms);
+            json += ",\"frame_ms\":" + json_number(capture.wall) + ",\"frame_ms_last\":" + json_number(capture.wall);
+            json += ",\"cpu_ms\":" + json_number(capture.main_active);
+            json += ",\"gpu_ms\":" + json_number(aligned ? capture.gpu_covered : 0.0f);
+            json += ",\"gpu_span_ms\":" + (aligned ? json_number(capture.gpu) : "null");
+            json += ",\"pacing_ms\":" + json_number(capture.pacing);
+            json += ",\"target_hz\":" + json_number(meta.target_hz) + ",\"budget_ms\":" + json_number(meta.budget_ms);
+            json += ",\"presents_per_frame\":" + std::to_string(meta.presents);
+            json += ",\"vsync\":" + json_bool(meta.vsync) + ",\"unlocked\":" + json_bool(meta.unlocked);
+            json += ",\"render\":{\"width\":" + std::to_string(meta.width) + ",\"height\":" + std::to_string(meta.height);
+            json += ",\"dynamic_resolution\":" + json_bool(meta.dynamic_resolution) + ",\"path_tracing\":" + json_bool(meta.path_tracing);
+            json += ",\"restir\":" + json_bool(meta.restir) + ",\"rt_gi\":" + json_bool(meta.rt_gi);
+            json += ",\"rt_reflections\":" + json_bool(meta.rt_reflections) + ",\"rt_shadows\":" + json_bool(meta.rt_shadows) + "}";
+            json += ",\"confidence\":{\"has_gpu\":" + json_bool(capture.has_gpu) + ",\"calibrated\":" + json_bool(aligned);
+            json += ",\"reliable\":" + json_bool(capture.Reliable()) + ",\"calibration_deviation_ms\":" + (aligned ? json_number(capture.calibration_deviation_ms) : "null");
+            json += ",\"incomplete\":" + std::to_string(capture.incomplete) + ",\"invalid_gpu\":" + std::to_string(capture.invalid_gpu);
+            json += ",\"timestamps_dropped\":" + std::to_string(capture.rhi.timestamps_dropped) + "}";
+
+            json += ",\"lanes\":{";
+            for (int lane = 0; lane < ProfilerTrace::LaneCount; ++lane)
             {
-                uint64_t parsed = 0;
-                if (parse_uint64(*value, parsed))
+                if (lane) json += ",";
+                json += json_string(ProfilerTrace::LaneName(lane)) + ":{\"covered_ms\":" + json_number(capture.covered[lane]);
+                if (ProfilerTrace::IsCpu(lane))
                 {
-                    top = static_cast<uint32_t>(parsed);
+                    json += ",\"active_ms\":" + json_number(lane == ProfilerTrace::Main ? capture.main_active : capture.render_active);
+                    json += ",\"wait_ms\":" + json_number(lane == ProfilerTrace::Main ? capture.main_wait : capture.render_wait);
                 }
+                json += "}";
             }
+            json += "}";
 
-            std::vector<const TimeBlock*> blocks;
-            for (const TimeBlock& block : Profiler::GetTimeBlocks())
+            std::vector<const ProfilerTrace::Scope*> blocks;
+            float join_ms = 0;
+            for (const auto& block : capture.scopes)
             {
-                if (!block.IsComplete())
-                {
-                    continue;
-                }
-
-                const bool is_cpu = block.GetType() == TimeBlockType::Cpu;
-                if (type_filter == "cpu" && !is_cpu)
-                {
-                    continue;
-                }
-                if (type_filter == "gpu" && is_cpu)
-                {
-                    continue;
-                }
-
-                blocks.push_back(&block);
+                if (block.lane == ProfilerTrace::Main && block.name == "render_thread_wait") join_ms += block.duration;
+                if (query.matches(block.lane, block.name)) blocks.push_back(&block);
             }
-
-            if (sort_by_duration)
+            std::stable_sort(blocks.begin(), blocks.end(), [&](const auto* a, const auto* b)
             {
-                std::sort(blocks.begin(), blocks.end(), [](const TimeBlock* a, const TimeBlock* b)
-                {
-                    return a->GetDuration() > b->GetDuration();
-                });
-            }
-
-            std::string json = "{\"ok\":true";
-            json += ",\"fps\":" + std::to_string(Profiler::GetFps());
-            json += ",\"fps_generated\":" + std::to_string(Profiler::GetFpsGenerated());
-            json += ",\"fps_presented\":" + std::to_string(Profiler::GetFpsPresented());
-            json += ",\"frame_generation\":" + json_bool(Profiler::IsFrameGenerating());
-            json += ",\"input_latency_ms\":" + std::to_string(Profiler::HasInputLatency() ? Profiler::GetInputLatencyMs() : 0.0f);
-            json += ",\"frame_generation_latency_ms\":" + std::to_string(Profiler::GetFrameGenerationLatencyMs());
-            json += ",\"frame_ms\":" + std::to_string(Profiler::GetFrameDurationMs());
-            json += ",\"cpu_ms\":" + std::to_string(Profiler::GetTimeCpuLast());
-            json += ",\"gpu_ms\":" + std::to_string(Profiler::GetTimeGpuLast());
-            const bool rt_enabled = RenderThread::IsEnabled();
-            json += ",\"render_thread_enabled\":" + json_bool(rt_enabled);
-            json += ",\"render_thread_ms\":" + std::to_string(rt_enabled ? RenderThread::GetLastFrameMs() : 0.0f);
-            json += ",\"render_thread_active_ms\":" + std::to_string(rt_enabled ? Profiler::GetTimeRenderThreadActiveLast() : 0.0f);
-            json += ",\"render_thread_wait_ms\":" + std::to_string(rt_enabled ? RenderThread::GetLastWaitMs() : 0.0f);
-            json += ",\"render_thread_overlap_ms\":" + std::to_string(rt_enabled ? RenderThread::GetLastOverlapMs() : 0.0f);
-            json += ",\"frame_ms_last\":" + std::to_string(Profiler::GetTimeFrameLast());
+                if (query.sort == "timeline") return a->start < b->start;
+                if (query.sort == "self") return a->self > b->self;
+                return a->duration > b->duration;
+            });
+            // Legacy wait is the main thread joining the worker, distinct from the worker's own waits.
+            const float render_ms = capture.covered[ProfilerTrace::Render];
+            json += ",\"render_thread_enabled\":" + json_bool(meta.render_thread);
+            json += ",\"render_thread_ms\":" + json_number(render_ms);
+            json += ",\"render_thread_active_ms\":" + json_number(capture.render_active);
+            json += ",\"render_thread_wait_ms\":" + json_number(join_ms);
+            json += ",\"render_thread_overlap_ms\":" + json_number(std::max(0.0f, render_ms - join_ms));
             json += ",\"cpu_stuttering\":" + json_bool(Profiler::IsCpuStuttering());
             json += ",\"gpu_stuttering\":" + json_bool(Profiler::IsGpuStuttering());
-            json += ",\"update_interval_sec\":" + std::to_string(Profiler::GetUpdateInterval());
+            json += ",\"update_interval_sec\":" + json_number(Profiler::GetUpdateInterval());
             json += ",\"visualized\":" + json_bool(Profiler::IsVisualized());
 
+            const auto& rhi = capture.rhi;
+            json += ",\"rhi\":{\"draw_calls\":" + std::to_string(rhi.draws);
+            json += ",\"compute_dispatches\":" + std::to_string(rhi.dispatches);
+            json += ",\"pipeline_count\":" + std::to_string(rhi.pipeline_count);
+            if (Profiler::TracksBarriersAndPipelineBinds())
+            {
+                json += ",\"pipeline_barriers\":" + std::to_string(rhi.barrier_batches);
+                json += ",\"layout_barriers\":" + std::to_string(rhi.layout_transitions);
+                json += ",\"pipeline_bindings\":" + std::to_string(rhi.pipeline_binds);
+            }
+            json += ",\"timestamps_dropped\":" + std::to_string(rhi.timestamps_dropped) + "}";
+
+            // These legacy diagnostics aren't stored per frame. Keep their time domain explicit.
+            json += ",\"live_fields\":[\"cpu_stuttering\",\"gpu_stuttering\",\"geometry_pages\",\"memory.heap_allocated_mb\",\"memory.heap_peak_mb\","
+                    "\"memory.live_allocations\",\"memory.allocations_last_frame\",\"memory.frame_allocator_bytes_last_frame\"]";
             const auto pages = GeometryBuffer::GetPageStatistics();
             json += ",\"geometry_pages\":{\"resident\":" + std::to_string(pages.resident);
             json += ",\"pending\":" + std::to_string(pages.pending);
             json += ",\"requested\":" + std::to_string(pages.requested);
             json += ",\"uploads\":" + std::to_string(pages.uploads);
             json += ",\"evictions\":" + std::to_string(pages.evictions) + "}";
-
-            json += ",\"rhi\":{";
-            json += "\"draw_calls\":" + std::to_string(Profiler::m_rhi_draw_last);
-            json += ",\"instance_count\":" + std::to_string(Profiler::m_rhi_instance_count_last);
-            json += ",\"timeblock_count\":" + std::to_string(Profiler::m_rhi_timeblock_count_last);
-            json += ",\"pipeline_barriers\":" + std::to_string(Profiler::m_rhi_pipeline_barriers_last);
-            json += ",\"layout_barriers\":" + std::to_string(Profiler::m_rhi_layout_barriers_last);
-            json += ",\"pipeline_bindings\":" + std::to_string(Profiler::m_rhi_bindings_pipeline_last);
-            json += ",\"descriptor_set_count\":" + std::to_string(Profiler::m_rhi_descriptor_set_count_last);
-            json += "}";
-
-            json += ",\"memory\":{";
-            json += "\"heap_allocated_mb\":" + std::to_string(Allocator::GetMemoryAllocatedMb());
-            json += ",\"heap_peak_mb\":" + std::to_string(Allocator::GetMemoryAllocatedPeakMb());
-            json += ",\"process_mb\":" + std::to_string(Allocator::GetMemoryProcessUsedMb());
+            json += ",\"memory\":{\"heap_allocated_mb\":" + json_number(Allocator::GetMemoryAllocatedMb());
+            json += ",\"heap_peak_mb\":" + json_number(Allocator::GetMemoryAllocatedPeakMb());
+            json += ",\"process_mb\":" + json_number(meta.ram_used_mb);
+            json += ",\"vram_used_mb\":" + json_number(meta.vram_used_mb) + ",\"vram_budget_mb\":" + json_number(meta.vram_budget_mb);
             json += ",\"live_allocations\":" + std::to_string(Allocator::GetAllocationCount());
             json += ",\"allocations_last_frame\":" + std::to_string(Allocator::GetAllocationsLastFrame());
-            json += ",\"frame_allocator_bytes_last_frame\":" + std::to_string(FrameAllocator::GetBytesLastFrame());
-            json += "}";
+            json += ",\"frame_allocator_bytes_last_frame\":" + std::to_string(FrameAllocator::GetBytesLastFrame()) + "}";
 
-            const size_t limit = (top > 0 && top < blocks.size()) ? top : blocks.size();
+            const size_t begin = std::min<size_t>(query.offset, blocks.size());
+            const size_t end = std::min(blocks.size(), begin + query.top);
             json += ",\"time_block_count\":" + std::to_string(blocks.size());
+            json += ",\"next_offset\":" + (end < blocks.size() && end > begin ? std::to_string(end) : "null");
             json += ",\"time_blocks\":[";
-            for (size_t i = 0; i < limit; i++)
+            for (size_t i = begin; i < end; i++)
             {
-                const TimeBlock* block = blocks[i];
-                if (i != 0)
-                {
-                    json += ",";
-                }
-
-                json += "{\"name\":" + json_string(block->GetName() ? block->GetName() : "");
-                json += ",\"type\":" + json_string(block->GetType() == TimeBlockType::Cpu ? "cpu" : "gpu");
-                json += ",\"queue\":" + json_string(queue_type_to_name(block->GetQueueType()));
-                json += ",\"duration_ms\":" + std::to_string(block->GetDuration());
-                json += ",\"start_ms\":" + std::to_string(block->GetStartMs());
-                json += ",\"end_ms\":" + std::to_string(block->GetEndMs());
-                json += ",\"tree_depth\":" + std::to_string(block->GetTreeDepth());
-                json += "}";
+                const auto& b = *blocks[i];
+                if (i != begin) json += ",";
+                const bool cpu = ProfilerTrace::IsCpu(b.lane);
+                const char* lane = ProfilerTrace::LaneName(b.lane);
+                json += "{\"name\":" + json_string(b.name) + ",\"type\":" + json_string(cpu ? "cpu" : "gpu");
+                json += ",\"lane\":" + json_string(lane) + ",\"queue\":" + json_string(cpu ? "none" : lane);
+                json += ",\"id\":" + std::to_string(b.id) + ",\"parent_id\":" + std::to_string(b.parent_id);
+                json += ",\"origin_frame\":" + std::to_string(b.origin_frame);
+                json += ",\"duration_ms\":" + json_number(b.duration) + ",\"self_ms\":" + json_number(b.self);
+                json += ",\"start_ms\":" + json_number(b.start) + ",\"end_ms\":" + json_number(b.end);
+                json += ",\"tree_depth\":" + std::to_string(b.depth) + ",\"wait\":" + json_bool(b.wait);
+                json += ",\"submission\":" + json_bool(b.submission) + "}";
+            }
+            json += "],\"history\":[";
+            const size_t last = history.size() - std::min<size_t>(history.size(), query.history_offset);
+            const size_t first = last - std::min<size_t>(last, query.history);
+            for (size_t i = first; i < last; ++i)
+            {
+                if (i != first) json += ",";
+                const auto& h = history[i];
+                json += "{\"frame\":" + std::to_string(h.revision) + ",\"frame_ms\":" + json_number(h.wall);
+                json += ",\"main_ms\":" + json_number(h.main_active) + ",\"render_ms\":" + json_number(h.render_active);
+                json += ",\"gpu_ms\":" + (h.has_gpu && h.calibrated ? json_number(h.gpu_covered) : "null");
+                json += ",\"reliable\":" + json_bool(h.Reliable()) + "}";
             }
             json += "]";
-            json += "}";
-            return json;
+            append_profiler_analysis(json, index, query);
+            return json + "}";
         }
 
         // action start records every allocation of min_size bytes or more (default 0), report lists the busiest call sites, stop ends recording
@@ -992,6 +1175,7 @@ namespace spartan::mcp_diagnostics
     void Register()
     {
         RegisterMcpCommand("profiler_snapshot", command_profiler_snapshot);
+        RegisterMcpCommand("profiler_control", command_profiler_control);
         RegisterMcpCommand("memory_allocation_sites", command_memory_allocation_sites);
         RegisterMcpCommand("gpu_memory_snapshot", command_gpu_memory_snapshot);
         RegisterMcpCommand("profiler_record", command_profiler_record);
