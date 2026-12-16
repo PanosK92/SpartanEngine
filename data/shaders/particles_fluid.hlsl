@@ -32,11 +32,9 @@ Texture3D<float>  tex_fluid_pressure : register(t54);
 [[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_scalar_uav   : register(u78);
 [[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_aux_uav      : register(u79);
 [[vk::image_format("unknown")]] RWTexture3D<float>  tex_fluid_pressure_uav : register(u80);
-RWStructuredBuffer<ParticleFluidRecord> particle_fluid_scene : register(u81);
 [[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_color_uav    : register(u82);
 
 // keep in sync with the record layout of particle_fluid in ParticleFluid.h and Renderer::Pass_Particles_Fluid
-static const uint fluid_body_offset   = 0u;  // two records per box
 static const uint fluid_wheel_offset  = 16u;
 static const uint fluid_source_offset = 32u;
 

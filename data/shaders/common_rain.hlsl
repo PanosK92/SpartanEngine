@@ -462,7 +462,7 @@ float rain_drops(float3 p, float3 n, float density, float footprint, float time,
     return coverage;
 }
 
-// the occupied car's water, the state of a drop by drop simulation on the cpu (CarRain.cpp)
+// the occupied car's water, produced by car_rain.hlsl
 // the body is baked into six orthographic height maps packed in one atlas, a pixel finds its texel through the map its
 // normal looks along, and anything the maps do not see (the cabin behind the glass, a door jamb, the wheels) stays dry
 // every texel holds micro droplets, too small to ever slide, and the id of the drop covering it
@@ -485,7 +485,7 @@ bool rain_car_active()
     return buffer_frame.rain_car_atlas.w > 0.0f;
 }
 
-// Reconstruct the line swept by a moving drop (CarRain::drop_sweep).
+// Reconstruct the line swept by a moving drop (rain_sweep).
 // Project its gradient onto the actual panel to keep the width in metres
 // even on a raked screen. A fresh ridge drains into a much flatter film.
 float4 rain_car_trail(int2 texel, float2 delta, uint axis, float3 n, float footprint)
@@ -503,7 +503,10 @@ float4 rain_car_trail(int2 texel, float2 delta, uint axis, float3 n, float footp
     // Capillary breakup leaves a few pinned bulges as the thinner parts
     // drain. Anchor them to the surface so they never swim with the view.
     float pin   = rain_hash(texel, 76u);
-    float fresh = exp2(-age * lerp(0.65f, 0.22f, pin));
+    // The evaporation clock already accelerates in moving air. Thicker,
+    // replenished channels remain raised longer than their thin tributaries.
+    float radius = (1.0f + float((bits >> 13) & 7u)) * 0.0005f;
+    float fresh = exp2(-age * lerp(0.46f, 0.16f, pin) / (0.5f + radius * 320.0f));
     float tilt  = float(bits & 31u) / 15.0f - 1.0f;
     float2 perp = (bits & 32u) != 0u ? float2(tilt, 1.0f) : float2(1.0f, tilt);
     float bias  = (float((bits >> 6) & 127u) - 63.0f) / 42.0f;
@@ -511,7 +514,7 @@ float4 rain_car_trail(int2 texel, float2 delta, uint axis, float3 n, float footp
     grad       -= n * dot(grad, n);
     float inv   = rsqrt(max(dot(grad, grad), 1e-5f));
     float x     = (dot(delta, perp) + bias) * buffer_frame.rain_car_box.w * inv;
-    float width = (1.0f + float((bits >> 13) & 7u)) * 0.00025f * lerp(0.45f, 0.8f, fresh) * (0.65f + 0.7f * pin);
+    float width = radius * lerp(0.21f, 0.43f, fresh) * (0.65f + 0.7f * pin);
     float half_pixel = max(footprint * 0.5f, 0.00005f);
     float cover = (1.0f - smoothstep(width - half_pixel, width + half_pixel, abs(x))) * saturate(width / half_pixel);
     float t     = clamp(x / max(width, half_pixel), -1.0f, 1.0f);
@@ -603,7 +606,7 @@ bool rain_car(float3 offset, float3 geometric_normal, float footprint, out float
     for (uint i = 0; i < 5; i++)
     {
         uint index = ids[i] & 0x1ffffu;
-        if (index == 0u)
+        if (index == 0u || index > CAR_RAIN_CAPACITY)
             continue;
         bool seen = false;
         for (uint j = 0; j < i; j++)
@@ -613,7 +616,7 @@ bool rain_car(float3 offset, float3 geometric_normal, float footprint, out float
         if (seen)
             continue;
 
-        CarRainDrop drop = car_rain_drops[uint(buffer_frame.rain_car_atlas.z) + index - 1u];
+        CarRainDrop drop = car_rain_drops[index - 1u];
         if (drop.radius <= 0.0f)
             continue;
 
@@ -669,6 +672,17 @@ float2 rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout
     float3 n   = s.geometric_normal;
     float up   = n.y;
 
+    // The body hierarchy includes the seats and trim. Only its outside shell
+    // can carry the wet coating, even when the entire vehicle is in heavy rain.
+    bool simulated = s.vehicle && rain_car_active();
+    float bead, bead_rim, film;
+    float3 bead_slope, film_slope;
+    if (simulated)
+    {
+        if (!rain_car(s.offset, n, s.footprint, bead, bead_slope, bead_rim, film, film_slope))
+            return 0.0f;
+    }
+
     // soaked, pores fill with water so the diffuse darkens, a film tightens the specular lobe
     // a sealed surface carries a glossy film, soil and grass drink the water so they mostly darken and stay matte
     float dry_roughness = roughness;
@@ -715,29 +729,24 @@ float2 rain_apply(RainSurface s, inout float3 albedo, inout float3 normal, inout
     }
 
     // the occupied car carries the water its simulation put there, nothing procedural
-    if (s.vehicle && rain_car_active())
+    if (simulated)
     {
-        float coverage, rim, film;
-        float3 slope, film_slope;
-        if (rain_car(s.offset, n, s.footprint, coverage, slope, rim, film, film_slope))
+        if (film > 0.0f)
         {
-            if (film > 0.0f)
+            normal    = normalize(normal + film_slope * 0.32f);
+            roughness = lerp(roughness, min(roughness, 0.06f), film * 0.5f);
+            if (!transparent)
             {
-                normal    = normalize(normal + film_slope * 0.32f);
-                roughness = lerp(roughness, min(roughness, 0.06f), film * 0.5f);
-                if (!transparent)
-                {
-                    albedo *= lerp(1.0f, 0.96f, film);
-                }
-                water = film;
+                albedo *= lerp(1.0f, 0.96f, film);
             }
+            water = film;
+        }
 
-            if (coverage > 0.0f)
-            {
-                rain_apply_bead(n, slope, coverage, rim, transparent, albedo, normal, roughness, metalness);
-                water = max(water, coverage);
-                contact = rim;
-            }
+        if (bead > 0.0f)
+        {
+            rain_apply_bead(n, bead_slope, bead, bead_rim, transparent, albedo, normal, roughness, metalness);
+            water = max(water, bead);
+            contact = bead_rim;
         }
         return float2(max(water, s.water), contact);
     }

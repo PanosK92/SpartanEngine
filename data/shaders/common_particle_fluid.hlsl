@@ -28,6 +28,12 @@ Texture3D<float4> tex_fluid_velocity : register(t51); // xyz = metres per second
 Texture3D<float4> tex_fluid_scalar   : register(t52); // r = density, g = heat, b = density weighted age, a = density weighted shade
 Texture3D<float4> tex_fluid_color    : register(t55); // rgb = smoke and dust albedo
 
+// Rigid bodies are also rain occluders while the air grid is idle.
+#if defined(SIMULATE) || defined(FLUID_ADVECT)
+RWStructuredBuffer<ParticleFluidRecord> particle_fluid_scene : register(u81);
+static const uint fluid_body_offset = 0u; // shape and motion records per body
+#endif
+
 float3 fluid_origin()
 {
     return pass_float3(pass_particles_fluid::origin);

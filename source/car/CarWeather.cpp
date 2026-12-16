@@ -323,7 +323,6 @@ namespace spartan
         if (!simulation)
         {
             CarRain::Tick(nullptr, CarRain::Conditions(), delta_time);
-            CarDirt::Tick(delta_time, CarRain::Conditions());
             return;
         }
 
@@ -370,7 +369,6 @@ namespace spartan
         conditions.rain         = rain;
         conditions.exposure     = exposure;
         CarRain::Tick(occupied, conditions, delta_time);
-        CarDirt::Tick(delta_time, conditions);
     }
 
     // Submitted afresh by the wash animation each frame. Never write soap or
@@ -395,7 +393,6 @@ namespace spartan
         lens_tracking = false;
         CarLens::Clear();
         CarRain::Dry();
-        CarDirt::ClearDropCarry();
     }
 
     void ClearCarWeather()

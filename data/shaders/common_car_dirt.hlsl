@@ -5,7 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-// the dirt on the occupied car, deposited grain by grain on the cpu (CarDirt.cpp) into the texels of its rain atlas
+// the dirt on the occupied car, deposited in the rain atlas by car_dirt.hlsl and carried by car_rain_sediment.hlsl
 // a texel is a few millimetres of paint holding a deposit, the pixel resolves it into grains finer than the texel, so the
 // dirt reads as overspray: a few specks where little landed, a speckled haze, and a crust once enough has built up
 // requires common_rain.hlsl, the atlas mapping is the one the car's water uses

@@ -125,6 +125,14 @@ bool under_cover(float3 position)
     return position.y < cover_height(position) - 0.25;
 }
 
+// The streak the rasterizer draws during one exposure, including camera motion.
+static const float rain_exposure_seconds = 1.0 / 60.0;
+float3 rain_camera_velocity(float3 velocity)
+{
+    float3 camera = (buffer_frame.camera_position - buffer_frame.camera_position_previous) / max(buffer_frame.delta_time, 1e-4);
+    return velocity - ((buffer_frame.delta_time > 0.0 && length(camera) < 150.0) ? camera : 0.0);
+}
+
 #ifdef EMIT
 
 // Use the source crown's albedo atlas, material multiplier and instance tint.
@@ -315,6 +323,45 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 }
 
 #elif defined(SIMULATE)
+
+// Segment against a centred box, using its three axes and their cross products
+// with the segment. A stationary drop or motion parallel to a panel needs no special case.
+bool rain_hits_box(float3 head, float3 travel, float3 extent)
+{
+    float3 half_step = travel * 0.5;
+    float3 center    = head - half_step;
+    float3 span      = abs(half_step);
+    if (any(abs(center) > extent + span))
+        return false;
+    return all(abs(cross(center, half_step)) <= extent.yzx * span.zxy + extent.zxy * span.yzx);
+}
+
+// Static roof heights cannot stop drops crossing the glass of a moving car.
+// Sweep in each chassis's own frame so fast cars cannot pass through a drop in one tick.
+bool rain_hits_vehicle(float3 position, float3 velocity, float dt, float radius, out bool hide_streak)
+{
+    hide_streak = false;
+    float3 streak = rain_camera_velocity(velocity) * rain_exposure_seconds;
+    [loop]
+    for (uint i = 0; i < pass_uint(pass_particles_fluid::body_count); ++i)
+    {
+        ParticleFluidRecord box = particle_fluid_scene[fluid_body_offset + i * 2u];
+        ParticleFluidRecord motion = particle_fluid_scene[fluid_body_offset + i * 2u + 1u];
+        float3x3 axes = float3x3(box.b.xyz, box.c.xyz, box.d.xyz);
+        float3 local = mul(axes, position - box.a.xyz);
+        float3 extent = float3(box.b.w, box.c.w, box.d.w) + radius;
+        float3 body_velocity = motion.a.xyz + cross(motion.b.xyz, position - motion.c.xyz);
+        float3 travel = mul(axes, (velocity - body_velocity) * dt);
+        if (rain_hits_box(local, travel, extent))
+            return true;
+
+        // The camera can sweep a visible trail farther than the drop actually
+        // travelled. Suppress that exposure only, leaving the physical drop alive.
+        if (rain_hits_box(local, mul(axes, streak), extent))
+            hide_streak = true;
+    }
+    return false;
+}
 
 static const float collision_restitution = 0.3;  // velocity retained after bounce
 static const float collision_offset      = 0.05; // push off surface, must exceed depth buffer precision to prevent re-triggering
@@ -1384,11 +1431,10 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     p.velocity += wake_velocity;
     float3 new_pos = p.position + p.velocity * dt;
 
-    // a drop ends on the first thing above it, the ground in the open, a roof over a garage
+    bool hide_streak = false;
     if (emitter.rain_occluded != 0u)
     {
-        float cell_size = buffer_frame.rain_occlusion.z;
-        if (cell_size > 0.0 && new_pos.y < rain_occluder_height(int2(floor(new_pos.xz / cell_size))))
+        if (new_pos.y < cover_height(new_pos) || rain_hits_vehicle(new_pos, p.velocity, dt, p.size * 0.5, hide_streak))
         {
             p.lifetime = 0.0;
             particle_buffer_a[index] = p;
@@ -1493,7 +1539,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     p.size = entrains ? max(p.size, size_ramp) : size_ramp;
     float dilution = entrains ? pow(saturate(p.start_size / max(p.size, 0.001)), 0.65) : 1.0;
     float fade = entrains ? smoothstep(0.45, 1.0, t) : smoothstep(0.0, 1.0, t);
-    p.color.a = lerp(p.birth_color.a, emitter.end_color.a, fade) * dilution;
+    p.color.a = hide_streak ? 0.0 : lerp(p.birth_color.a, emitter.end_color.a, fade) * dilution;
 
     particle_buffer_a[index] = p;
 }
@@ -1638,9 +1684,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         // toward the lens and stretches it, the same relative velocity that sets how hard the lens and the body get hit
         if (emitter.rain_occluded != 0u)
         {
-            float3 camera_velocity = (buffer_frame.camera_position - buffer_frame.camera_position_previous) / max(buffer_frame.delta_time, 1e-4);
-            camera_velocity       *= (buffer_frame.delta_time > 0.0 && length(camera_velocity) < 150.0) ? 1.0 : 0.0; // paused or teleported
-            flow_velocity          = p.velocity - camera_velocity;
+            flow_velocity = rain_camera_velocity(p.velocity);
         }
         float  velocity_len  = length(flow_velocity);
         float3 velocity_dir  = velocity_len > 0.05 ? flow_velocity / velocity_len : emitter.emission_direction;
@@ -1672,7 +1716,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         float3 streak_center = p.position;
         if (emitter.rain_occluded != 0u)
         {
-            float3 trail     = flow_velocity * (1.0 / 60.0);
+            float3 trail     = flow_velocity * rain_exposure_seconds;
             float3 to_camera = safe_normalize(get_camera_position() - p.position, -buffer_frame.camera_forward);
             right            = safe_normalize(trail, float3(0.0, -1.0, 0.0));
             up               = safe_normalize(cross(right, to_camera), up);
@@ -1761,11 +1805,13 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     o.color     = p.color.rgb;
     o.alpha     = alpha;
     o.lin_depth = linearize_depth(clip_c.z / max(clip_c.w, 1e-6));
-    if (leaf) o.lin_depth = linearize_depth(clip.z / max(clip.w, 1e-6));
+    // A rain streak spans a range of depths. Testing its head alone leaks its
+    // far end through nearby opaque surfaces when looking across a moving car.
+    if (leaf || emitter.rain_occluded != 0u) o.lin_depth = linearize_depth(clip.z / max(clip.w, 1e-6));
     o.rot       = float2(cos(ang), sin(ang));
     o.use_tex   = use_texture;
     o.position_world = p.position;
-    if (leaf) o.position_world = world;
+    if (leaf || emitter.rain_occluded != 0u) o.position_world = world;
     o.age_t     = age_t;
     o.render_params = float4((float)emitter.blend_mode, (float)emitter.lighting_mode, p.birth_effect.w, emitter.soft_depth_scale);
     if (leaf) o.render_params.w = 1000.0;

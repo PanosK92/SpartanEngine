@@ -506,9 +506,13 @@ namespace spartan
         wind_field_c,
         // water on the occupied car
         car_rain_clear_c,
-        car_rain_splat_c,
-        car_rain_texels_c,
-        car_dirt_texels_c,
+        car_rain_simulate_c,
+        car_rain_spawn_c,
+        car_rain_insert_c,
+        car_rain_target_c,
+        car_rain_merge_c,
+        car_dirt_erode_c,
+        car_dirt_deposit_c,
         // fft ocean
         ocean_spectrum_init_c,
         ocean_spectrum_update_c,
@@ -742,9 +746,10 @@ namespace spartan
         wind_field,
         // water on the occupied car, see CarRain.h
         car_rain_surface, // axis coordinate of the paint per atlas texel, uploaded once per bake
-        car_rain_micro,   // micro water mass and clock stamp per texel, patched every frame from the cpu's changes
-        car_rain_ids,     // the drop covering each texel, splatted every frame
-        // dirt on the occupied car in the same atlas, see CarDirt.h, patched every frame from the cpu's changes
+        car_rain_micro,   // bead mass or a sub-texel ridge and its evaporation stamp
+        car_rain_ids,     // the drop covering each texel
+        car_rain_film,    // pending sweeps, committed once per step
+        // soil, wetness and damage share the car's surface coordinates
         car_dirt_color,   // rgb sqrt encoded albedo and coverage, 8 bits each
         car_dirt_state,   // wet until in 1/16 s of the dirt clock << 8 | coarseness
         car_dirt_wear,    // paint cut depth | groove direction << 8 | strands << 16 | rust << 24
@@ -801,9 +806,8 @@ namespace spartan
         VisibilityTiles,           // compacted 8x8 tile coordinates per visibility category for material resolve
         Decals,
         RainOcclusion,             // topmost static surface height per cell around the camera, ring-buffered per frame
-        CarRainDrops,              // the occupied car's drops, ring-buffered per frame
-        CarRainTexels,             // the car's micro water changes this frame, ring-buffered per frame
-        CarDirtTexels,             // the car's dirt changes this frame, ring-buffered per frame
+        CarRainDrops,              // current render data and last frame's wetting targets
+        CarDirtCommands,           // wheel and contact inputs, ring-buffered per frame
         LensDrops,                 // the drops on the camera lens, the live half and the work half, gpu resident
         LensState,                 // their counters, merge grid, merge targets and wet trail
         DrawData,                  // bindless per-draw data (transforms, material index, etc.)

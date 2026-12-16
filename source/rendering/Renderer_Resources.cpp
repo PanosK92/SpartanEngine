@@ -74,6 +74,7 @@ namespace spartan
                 case Renderer_RenderTarget::car_rain_surface:
                 case Renderer_RenderTarget::car_rain_micro:
                 case Renderer_RenderTarget::car_rain_ids:
+                case Renderer_RenderTarget::car_rain_film:
                 case Renderer_RenderTarget::car_dirt_color:
                 case Renderer_RenderTarget::car_dirt_state:
                 case Renderer_RenderTarget::car_dirt_wear:
@@ -274,15 +275,12 @@ namespace spartan
         at(buffers, Renderer_Buffer::RainOcclusion) = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(float)),
             RAIN_OCCLUSION_RESOLUTION * RAIN_OCCLUSION_RESOLUTION * renderer_frame_resource_count, nullptr, true, "rain_occlusion");
+        static_assert(SurfaceWater::drops_max == CAR_RAIN_CAPACITY);
         at(buffers, Renderer_Buffer::CarRainDrops) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(SurfaceWaterDrop)),
-            SurfaceWater::drops_max * renderer_draw_data_buffer_count, nullptr, true, "car_rain_drops");
-        at(buffers, Renderer_Buffer::CarRainTexels) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(SurfaceWaterTexel)),
-            SurfaceWater::texels_max * renderer_frame_resource_count, nullptr, true, "car_rain_texels");
-        at(buffers, Renderer_Buffer::CarDirtTexels) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(SurfaceDirtTexel)),
-            SurfaceWater::dirt_texels_max * renderer_frame_resource_count, nullptr, true, "car_dirt_texels");
+            RHI_Buffer_Type::Storage, 8 * sizeof(float), SurfaceWater::drops_max, nullptr, false, "car_rain_drops");
+        at(buffers, Renderer_Buffer::CarDirtCommands) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, sizeof(SurfaceDirtCommand), SurfaceWater::dirt_commands_max * renderer_frame_resource_count,
+            nullptr, true, "car_dirt_commands");
         at(buffers, Renderer_Buffer::LensDrops) = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(LensDrop)), LENS_DROPS_MAX * 2, nullptr, false, "lens_drops");
         {
@@ -1409,8 +1407,7 @@ namespace spartan
             at(render_targets, Renderer_RenderTarget::wind_field) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 256, 256, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ConcurrentSharing, "wind_field");
 
             // the car's water atlas, a placeholder until a car is baked, then sized to it
-            CreateCarRainTargets(4, 4, nullptr, nullptr);
-            CreateCarDirtTargets(4, 4, nullptr, nullptr, nullptr);
+            CreateCarRainTargets(4, 4, nullptr);
         };
 
         auto create_ocean = [&]()
@@ -1815,9 +1812,13 @@ namespace spartan
 
             // water on the occupied car
             { Renderer_Shader::car_rain_clear_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "CLEAR"                          },
-            { Renderer_Shader::car_rain_splat_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "SPLAT"                          },
-            { Renderer_Shader::car_rain_texels_c,                     RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "TEXELS"                         },
-            { Renderer_Shader::car_dirt_texels_c,                     RHI_Shader_Type::Compute, "car_dirt.hlsl",                              RHI_Vertex_Type::Max, nullptr                          },
+            { Renderer_Shader::car_rain_simulate_c,                   RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "SIMULATE"                       },
+            { Renderer_Shader::car_rain_spawn_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "SPAWN"                          },
+            { Renderer_Shader::car_rain_insert_c,                     RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "INSERT"                         },
+            { Renderer_Shader::car_rain_target_c,                     RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "TARGET"                         },
+            { Renderer_Shader::car_rain_merge_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "MERGE"                          },
+            { Renderer_Shader::car_dirt_erode_c,                      RHI_Shader_Type::Compute, "car_dirt.hlsl",                              RHI_Vertex_Type::Max, "CAR_ERODE"                      },
+            { Renderer_Shader::car_dirt_deposit_c,                    RHI_Shader_Type::Compute, "car_dirt.hlsl",                              RHI_Vertex_Type::Max, "CAR_DEPOSIT"                    },
 
             // fft ocean
             { Renderer_Shader::ocean_spectrum_init_c,                 RHI_Shader_Type::Compute, "ocean/ocean_spectrum.hlsl",                  RHI_Vertex_Type::Max, "INIT"                           },
@@ -2227,7 +2228,7 @@ namespace spartan
         standard_material = nullptr;
     }
 
-    void Renderer::CreateCarRainTargets(uint32_t width, uint32_t height, const float* surface, const float* micro)
+    void Renderer::CreateCarRainTargets(uint32_t width, uint32_t height, const float* surface)
     {
         const size_t texels = static_cast<size_t>(width) * height;
 
@@ -2244,37 +2245,18 @@ namespace spartan
             memcpy(surface_slices[0].mips[0].bytes.data(), none.data(), texels * sizeof(float));
         }
 
-        vector<RHI_Texture_Slice> micro_slices(1);
-        micro_slices[0].mips.resize(1);
-        micro_slices[0].mips[0].bytes.resize(texels * sizeof(float) * 2);
-        if (micro)
-        {
-            memcpy(micro_slices[0].mips[0].bytes.data(), micro, texels * sizeof(float) * 2);
-        }
-
         at(render_targets, Renderer_RenderTarget::car_rain_surface) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R32_Float, RHI_Texture_Srv, "car_rain_surface", move(surface_slices));
-        at(render_targets, Renderer_RenderTarget::car_rain_micro)   = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R32G32_Float, RHI_Texture_Uav | RHI_Texture_Srv, "car_rain_micro", move(micro_slices));
-        at(render_targets, Renderer_RenderTarget::car_rain_ids)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R32_Uint, RHI_Texture_Uav | RHI_Texture_Srv, "car_rain_ids");
-    }
-
-    void Renderer::CreateCarDirtTargets(uint32_t width, uint32_t height, const uint32_t* color, const uint32_t* state, const uint32_t* wear)
-    {
-        const size_t texels = static_cast<size_t>(width) * height;
-        auto slices = [texels](const uint32_t* data)
+        // The reset kernel clears these in place, including independent soil and paint resets.
+        auto create = [=](Renderer_RenderTarget target, RHI_Format format, const char* name)
         {
-            vector<RHI_Texture_Slice> result(1);
-            result[0].mips.resize(1);
-            result[0].mips[0].bytes.resize(texels * sizeof(uint32_t));
-            if (data)
-            {
-                memcpy(result[0].mips[0].bytes.data(), data, texels * sizeof(uint32_t));
-            }
-            return result;
+            at(render_targets, target) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, format, RHI_Texture_Uav | RHI_Texture_Srv, name);
         };
-
-        at(render_targets, Renderer_RenderTarget::car_dirt_color) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R32_Uint, RHI_Texture_Uav | RHI_Texture_Srv, "car_dirt_color", slices(color));
-        at(render_targets, Renderer_RenderTarget::car_dirt_state) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R32_Uint, RHI_Texture_Uav | RHI_Texture_Srv, "car_dirt_state", slices(state));
-        at(render_targets, Renderer_RenderTarget::car_dirt_wear)  = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R32_Uint, RHI_Texture_Uav | RHI_Texture_Srv, "car_dirt_wear", slices(wear));
+        create(Renderer_RenderTarget::car_rain_micro, RHI_Format::R32G32_Float, "car_rain_micro");
+        create(Renderer_RenderTarget::car_rain_ids,   RHI_Format::R32_Uint, "car_rain_ids");
+        create(Renderer_RenderTarget::car_rain_film,  RHI_Format::R32_Uint, "car_rain_film");
+        create(Renderer_RenderTarget::car_dirt_color, RHI_Format::R32_Uint, "car_dirt_color");
+        create(Renderer_RenderTarget::car_dirt_state, RHI_Format::R32_Uint, "car_dirt_state");
+        create(Renderer_RenderTarget::car_dirt_wear,  RHI_Format::R32_Uint, "car_dirt_wear");
     }
 
     array<shared_ptr<RHI_Texture>, static_cast<uint32_t>(Renderer_RenderTarget::max)>& Renderer::GetRenderTargets()

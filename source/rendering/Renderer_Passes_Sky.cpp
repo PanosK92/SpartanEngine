@@ -531,133 +531,183 @@ namespace spartan
     void Renderer::Pass_CarRain()
     {
         SurfaceWaterState& state = m_pass_state.surface_water;
-        const SurfaceWater& water = Renderer::GetSurfaceWater();
-        if (!water.width || !water.height)
+        const SurfaceWater& water = state.frame;
+        if (!water.width || !water.height || water.paint.empty())
             return;
 
-        // A prepared atlas has no viewed vehicle yet. Upload it once and reuse
-        // the same version when the camera switches to that car.
-        const bool changed_car = state.entity_id && water.entity_id && state.entity_id != water.entity_id;
-        if (!state.uploaded || water.version != state.version || changed_car)
+        // Upload the immutable car geometry only when the body changes. The
+        // simulation buffers stay resident across frames and camera changes.
+        if (!state.geometry || state.version != water.version)
         {
             state.version = water.version;
-            state.uploaded = true;
-            CreateCarRainTargets(water.width, water.height, water.surface.data(), water.micro.data());
-
-            // Initialize dirt from its CPU copy directly, avoiding a second full upload.
-            const size_t count = static_cast<size_t>(water.width) * water.height;
-            state.dirt_uploaded = water.dirt_color.size() == count && water.dirt_state.size() == count && water.dirt_wear.size() == count;
-            state.dirt_version = water.dirt_version;
-            state.dirt_width = water.width;
-            state.dirt_height = water.height;
-            CreateCarDirtTargets(water.width, water.height, state.dirt_uploaded ? water.dirt_color.data() : nullptr,
-                state.dirt_uploaded ? water.dirt_state.data() : nullptr, state.dirt_uploaded ? water.dirt_wear.data() : nullptr);
+            state.initialized = false;
+            CreateCarRainTargets(water.width, water.height, water.surface.data());
+            state.geometry = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 8, water.width * water.height, water.geometry.data(), false, "rain_geometry");
+            state.paint = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, static_cast<uint32_t>(water.paint.size()), water.paint.data(), false, "rain_paint");
         }
-        state.entity_id = water.entity_id;
         if (!water.active)
             return;
 
-        RHI_Texture* tex_micro     = GetRenderTarget(Renderer_RenderTarget::car_rain_micro);
-        RHI_Texture* tex_ids       = GetRenderTarget(Renderer_RenderTarget::car_rain_ids);
-        RHI_Shader* shader_clear   = GetShader(Renderer_Shader::car_rain_clear_c);
-        RHI_Shader* shader_splat   = GetShader(Renderer_Shader::car_rain_splat_c);
-        RHI_Shader* shader_texels  = GetShader(Renderer_Shader::car_rain_texels_c);
-        if (!tex_micro || !tex_ids || !shader_clear || !shader_clear->IsCompiled() || !shader_splat || !shader_splat->IsCompiled() || !shader_texels || !shader_texels->IsCompiled())
+        // Once both the coating and the last film have dried, wipe the pool
+        // once and let dry cars skip all water dispatches until the next shower.
+        const bool raining     = water.rain > 0.0f && water.exposure > 0.0f;
+        const bool dried       = state.wet && !raining && water.wetness <= 0.0f && water.clock - state.last_rain >= water.micro_life;
+        const bool reset_water = !state.initialized || state.reset != water.reset || dried;
+        const bool reset_dirt  = !state.initialized || state.dirt_version != water.dirt_version;
+        const bool reset_wear  = !state.initialized || state.wear_version != water.wear_version;
+        const uint32_t reset   = (reset_water ? 1u : 0u) | (reset_dirt ? 2u : 0u) | (reset_wear ? 4u : 0u);
+        const bool warmup      = reset_water && water.prewarm && raining;
+        const float dt         = clamp(water.delta_time, 0.0f, 0.05f);
+        if (!reset && !state.command_count && (dt == 0.0f || (!raining && !state.wet && !water.dirt_dirty)))
             return;
 
-        const uint32_t width       = Renderer::GetSurfaceWater().width;
-        const uint32_t height      = Renderer::GetSurfaceWater().height;
-        const uint32_t drop_count  = min(static_cast<uint32_t>(Renderer::GetSurfaceWater().drops.size()), SurfaceWater::drops_max);
-        const uint32_t texel_count = min(static_cast<uint32_t>(Renderer::GetSurfaceWater().texels.size()), SurfaceWater::texels_max);
-
+        RHI_Shader* clear    = GetShader(Renderer_Shader::car_rain_clear_c);
+        RHI_Shader* move     = GetShader(Renderer_Shader::car_rain_simulate_c);
+        RHI_Shader* spawn    = GetShader(Renderer_Shader::car_rain_spawn_c);
+        RHI_Shader* insert   = GetShader(Renderer_Shader::car_rain_insert_c);
+        RHI_Shader* target   = GetShader(Renderer_Shader::car_rain_target_c);
+        RHI_Shader* merge    = GetShader(Renderer_Shader::car_rain_merge_c);
+        RHI_Shader* erode    = GetShader(Renderer_Shader::car_dirt_erode_c);
+        RHI_Shader* deposit  = GetShader(Renderer_Shader::car_dirt_deposit_c);
+        for (RHI_Shader* shader : { clear, move, spawn, insert, target, merge, erode, deposit })
         {
-            RenderPass pass("car_rain");
-
-            // which drop covers each texel, from scratch every frame
-            pass.Shader(shader_clear);
-            pass.Bind("tex_car_rain_ids_uav", tex_ids);
-            pass.Set(pass_car_rain::atlas_width, width);
-            pass.Set(pass_car_rain::atlas_height, height);
-            pass.Dispatch((width + 7) / 8, (height + 7) / 8);
-
-            if (drop_count > 0)
-            {
-                pass.Shader(shader_splat);
-                pass.Bind("tex_car_rain_ids_uav", tex_ids);
-                pass.Bind("car_rain_drops", Renderer_Buffer::CarRainDrops);
-                pass.Set(pass_car_rain::offset, (m_frame_resource_index % renderer_draw_data_buffer_count) * SurfaceWater::drops_max);
-                pass.Set(pass_car_rain::count, drop_count);
-                pass.Set(pass_car_rain::atlas_width, width);
-                pass.Set(pass_car_rain::atlas_height, height);
-                pass.Set(pass_car_rain::texel_size, Renderer::GetSurfaceWater().texel_size);
-                pass.Dispatch((drop_count + 63) / 64, 1);
-            }
-
-            // the micro water the simulation changed this frame
-            if (texel_count > 0)
-            {
-                pass.Shader(shader_texels);
-                pass.Bind("tex_car_rain_micro_uav", tex_micro);
-                pass.Bind("car_rain_texels", Renderer_Buffer::CarRainTexels);
-                pass.Set(pass_car_rain::offset, m_frame_resource_index * SurfaceWater::texels_max);
-                pass.Set(pass_car_rain::count, texel_count);
-                pass.Set(pass_car_rain::atlas_width, width);
-                pass.Set(pass_car_rain::atlas_height, height);
-                pass.Dispatch((texel_count + 63) / 64, 1);
-            }
-        }
-
-        // the dirt and the paint damage in the same atlas, rebuilt from the cpu copy after a wash or a new bake, patched with this frame's changes otherwise
-        if (!water.dirt_active || water.dirt_color.size() != static_cast<size_t>(width) * height || water.dirt_state.size() != water.dirt_color.size() || water.dirt_wear.size() != water.dirt_color.size())
-            return;
-
-        if (!state.dirt_uploaded || water.dirt_version != state.dirt_version || state.dirt_width != width || state.dirt_height != height)
-        {
-            state.dirt_version  = water.dirt_version;
-            state.dirt_width    = width;
-            state.dirt_height   = height;
-            state.dirt_uploaded = true;
-
-            RHI_Texture* targets[] = { GetRenderTarget(Renderer_RenderTarget::car_dirt_color), GetRenderTarget(Renderer_RenderTarget::car_dirt_state), GetRenderTarget(Renderer_RenderTarget::car_dirt_wear) };
-            const uint32_t* sources[] = { water.dirt_color.data(), water.dirt_state.data(), water.dirt_wear.data() };
-            for (RHI_Texture* target : targets)
-            {
-                if (!target || target->GetWidth() != width || target->GetHeight() != height)
-                {
-                    state.dirt_uploaded = false;
-                    return;
-                }
-            }
-            for (uint32_t i = 0; i < 3; i++)
-            {
-                targets[i]->UpdateRegion(0, 0, width, height, sources[i], true);
-            }
-            return;
-        }
-
-        RHI_Texture* tex_dirt_color = GetRenderTarget(Renderer_RenderTarget::car_dirt_color);
-        RHI_Texture* tex_dirt_state = GetRenderTarget(Renderer_RenderTarget::car_dirt_state);
-        RHI_Texture* tex_dirt_wear  = GetRenderTarget(Renderer_RenderTarget::car_dirt_wear);
-        RHI_Shader* shader_dirt     = GetShader(Renderer_Shader::car_dirt_texels_c);
-        const uint32_t dirt_count   = min(state.dirt_texels_staged, SurfaceWater::dirt_texels_max);
-        if (dirt_count == 0 || !tex_dirt_color || !tex_dirt_state || !tex_dirt_wear || !shader_dirt || !shader_dirt->IsCompiled())
-            return;
-
-        for (RHI_Texture* texture : { tex_dirt_color, tex_dirt_state, tex_dirt_wear })
-        {
-            if (texture->GetWidth() != width || texture->GetHeight() != height)
+            if (!shader || !shader->IsCompiled())
                 return;
         }
 
-        RenderPass pass("car_dirt", shader_dirt);
-        pass.Bind("tex_car_dirt_color_uav", tex_dirt_color);
-        pass.Bind("tex_car_dirt_state_uav", tex_dirt_state);
-        pass.Bind("tex_car_dirt_wear_uav",  tex_dirt_wear);
-        pass.Bind("car_dirt_texels", Renderer_Buffer::CarDirtTexels);
-        pass.Set(pass_car_rain::offset, m_frame_resource_index * SurfaceWater::dirt_texels_max);
-        pass.Set(pass_car_rain::count, dirt_count);
-        pass.Set(pass_car_rain::atlas_width, width);
-        pass.Set(pass_car_rain::atlas_height, height);
-        pass.Dispatch((dirt_count + 63) / 64, 1);
+        if (!state.particles)
+        {
+            // RainParticle, free stack and spatial hash, neighbour/merge lists, RainLoad.
+            state.particles = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 64, CAR_RAIN_CAPACITY, nullptr, false, "rain_particles");
+            state.pool      = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, 1u + CAR_RAIN_CAPACITY + CAR_RAIN_GRID_SIZE, nullptr, false, "rain_pool");
+            state.links     = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 16, CAR_RAIN_CAPACITY, nullptr, false, "rain_links");
+            state.loads     = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 20, CAR_RAIN_CAPACITY, nullptr, false, "rain_loads");
+        }
+
+        state.reset        = water.reset;
+        state.dirt_version = water.dirt_version;
+        state.wear_version = water.wear_version;
+        state.initialized  = true;
+        if (reset_water)
+            state.wet = false;
+        if (raining)
+        {
+            state.last_rain = water.clock;
+            state.wet = true;
+        }
+
+        const uint32_t paint_count = static_cast<uint32_t>(water.paint.size());
+        constexpr uint32_t groups = (CAR_RAIN_CAPACITY + 63u) / 64u;
+        RenderPass pass("car_rain");
+        ++state.seed;
+        auto begin = [&](RHI_Shader* shader)
+        {
+            pass.Shader(shader);
+            pass.Set(pass_car_rain::specific, water.specific);
+            pass.Set(pass_car_rain::dt, dt);
+            pass.Set(pass_car_rain::air, water.air);
+            pass.Set(pass_car_rain::dryness, water.dryness);
+            pass.Set(pass_car_rain::gravity, water.gravity);
+            pass.Set(pass_car_rain::rain, water.rain);
+            pass.Set(pass_car_rain::exposure, water.exposure);
+            pass.Set(pass_car_rain::seed, state.seed);
+            pass.Set(pass_car_rain::paint_count, paint_count);
+            pass.Set(pass_car_rain::dirty, water.dirt_dirty ? 1u : 0u);
+        };
+        auto bind_dirt = [&]()
+        {
+            pass.Bind("tex_car_dirt_color_uav", Renderer_RenderTarget::car_dirt_color);
+            pass.Bind("tex_car_dirt_state_uav", Renderer_RenderTarget::car_dirt_state);
+            pass.Bind("tex_car_dirt_wear_uav", Renderer_RenderTarget::car_dirt_wear);
+        };
+        auto bind_drops = [&]()
+        {
+            pass.Bind("rain_particles", state.particles.get());
+            pass.Bind("rain_pool", state.pool.get());
+        };
+        auto bind_film = [&]()
+        {
+            pass.Bind("tex_car_rain_micro_uav", Renderer_RenderTarget::car_rain_micro);
+            pass.Bind("tex_car_rain_ids_uav", Renderer_RenderTarget::car_rain_ids);
+            pass.Bind("rain_film", Renderer_RenderTarget::car_rain_film);
+        };
+
+        if (state.wet && !reset_water && !reset_dirt && dt > 0.0f)
+        {
+            begin(move);
+            bind_drops();
+            pass.Bind("rain_links", state.links.get());
+            bind_dirt();
+            bind_film();
+            pass.Bind("rain_geometry", state.geometry.get());
+            pass.Bind("rain_draw", Renderer_Buffer::CarRainDrops);
+            pass.Bind("rain_loads", state.loads.get());
+            pass.Dispatch(groups, 1);
+        }
+        if (state.wet || reset)
+        {
+            begin(clear);
+            bind_drops();
+            bind_dirt();
+            bind_film();
+            pass.Bind("rain_loads", state.loads.get());
+            pass.Set(pass_car_rain::reset, reset);
+            // Even a tiny test panel must clear the whole particle free list and grid.
+            const uint32_t columns = (water.width + 7u) / 8u;
+            pass.Dispatch(columns, max((water.height + 7u) / 8u, (CAR_RAIN_GRID_SIZE + columns * 64u - 1u) / (columns * 64u)));
+        }
+
+        if (raining && (dt > 0.0f || warmup))
+        {
+            begin(spawn);
+            bind_drops();
+            pass.Bind("rain_geometry", state.geometry.get());
+            pass.Bind("rain_paint", state.paint.get());
+            pass.Bind("rain_loads", state.loads.get());
+            pass.Bind("tex_car_rain_micro_uav", Renderer_RenderTarget::car_rain_micro);
+            const uint32_t samples = min(paint_count, warmup ? 524288u : 8192u);
+            pass.Set(pass_car_rain::count, samples);
+            pass.Set(pass_car_rain::warmup, warmup ? 1u : 0u);
+            pass.Dispatch((samples + 63u) / 64u, 1);
+        }
+        if (state.wet)
+        {
+            for (RHI_Shader* shader : { insert, target, merge })
+            {
+                begin(shader);
+                bind_drops();
+                pass.Bind("rain_links", state.links.get());
+                if (shader == insert)
+                    pass.Set(pass_car_rain::reset, reset);
+                if (shader == merge)
+                {
+                    pass.Bind("rain_geometry", state.geometry.get());
+                    pass.Bind("rain_draw", Renderer_Buffer::CarRainDrops);
+                    pass.Bind("rain_loads", state.loads.get());
+                    pass.Bind("tex_car_rain_ids_uav", Renderer_RenderTarget::car_rain_ids);
+                }
+                pass.Dispatch(groups, 1);
+            }
+        }
+
+        if (water.dirt_dirty && dt > 0.0f)
+        {
+            begin(erode);
+            bind_dirt();
+            pass.Bind("rain_geometry", state.geometry.get());
+            pass.Bind("rain_paint", state.paint.get());
+            pass.Dispatch((paint_count + 2047u) / 2048u, 1);
+        }
+        if (state.command_count)
+        {
+            begin(deposit);
+            bind_dirt();
+            pass.Bind("rain_geometry", state.geometry.get());
+            pass.Bind("rain_paint", state.paint.get());
+            pass.Bind("car_dirt_commands", Renderer_Buffer::CarDirtCommands);
+            pass.Set(pass_car_rain::offset, m_frame_resource_index * SurfaceWater::dirt_commands_max);
+            pass.Set(pass_car_rain::count, state.command_count);
+            pass.Dispatch(state.command_count, water.soil_body ? 128u : 1u);
+        }
     }
 }

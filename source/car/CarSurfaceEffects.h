@@ -10,7 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 namespace spartan
 {
     class Entity;
-    // GPU spray and a bounded ballistic deposition simulation share the wheel's launch conditions.
+    // The GPU plume and the dirt tracers share each wheel's launch conditions.
     class CarSurfaceEffects
     {
     public:

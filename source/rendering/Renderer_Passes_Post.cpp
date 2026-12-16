@@ -1015,7 +1015,7 @@ namespace spartan
             };
 
             // steps the air around the watched car by one frame, returns false while the fluid is not running
-            bool step_particle_fluid(const vector<ParticleFluidSource>& sources, const float delta_time)
+            bool step_particle_fluid(const vector<ParticleFluidSource>& sources, const float delta_time, const bool has_rain)
             {
                 auto& state = m_pass_state.particle_fluid;
                 const particle_fluid::Scene& scene = particle_fluid::scene;
@@ -1046,6 +1046,30 @@ namespace spartan
                     state.quiet_time = sources.empty() ? state.quiet_time + delta_time : 0.0f;
                 }
                 const bool wanted = ready && scene.valid && (!sources.empty() || (state.valid && state.quiet_time < particle_fluid_quiet_limit));
+                // Rain shares the moving chassis with smoke. Keep the body records current
+                // even when the solver sleeps, without allocating or stepping its grid.
+                if (!state.scene)
+                {
+                    state.scene = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(Sb_ParticleFluidRecord), particle_fluid_record_count, nullptr, false, "particle_fluid_scene");
+                }
+                array<Sb_ParticleFluidRecord, particle_fluid_record_count> records{};
+                for (uint32_t i = 0; i < scene.box_count; ++i)
+                {
+                    const particle_fluid::Box& box = scene.boxes[i];
+                    Sb_ParticleFluidRecord& shape  = records[particle_fluid_box_offset + i * 2];
+                    Sb_ParticleFluidRecord& motion = records[particle_fluid_box_offset + i * 2 + 1];
+                    shape.a  = Vector4(box.center.x, box.center.y, box.center.z, 0.0f);
+                    shape.b  = Vector4(box.right.x, box.right.y, box.right.z, box.extents.x);
+                    shape.c  = Vector4(box.up.x, box.up.y, box.up.z, box.extents.y);
+                    shape.d  = Vector4(box.forward.x, box.forward.y, box.forward.z, box.extents.z);
+                    motion.a = Vector4(box.velocity.x, box.velocity.y, box.velocity.z, 0.0f);
+                    motion.b = Vector4(box.angular_velocity.x, box.angular_velocity.y, box.angular_velocity.z, 0.0f);
+                    motion.c = Vector4(box.pivot.x, box.pivot.y, box.pivot.z, 0.0f);
+                }
+                if (has_rain && scene.box_count && (!wanted || frozen))
+                {
+                    RHI_CommandList::UpdateBuffer(state.scene.get(), 0, sizeof(Sb_ParticleFluidRecord) * scene.box_count * 2, records.data(), false);
+                }
                 if (!wanted)
                 {
                     state.valid     = false;
@@ -1079,11 +1103,6 @@ namespace spartan
                     RHI_CommandList::ClearTexture(state.aux.get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
                     state.valid = false;
                 }
-                if (!state.scene)
-                {
-                    state.scene = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(Sb_ParticleFluidRecord), particle_fluid_record_count, nullptr, false, "particle_fluid_scene");
-                }
-
                 // Keep an unused grid idle and paused air readable.
                 if (!wanted || frozen)
                 {
@@ -1110,20 +1129,6 @@ namespace spartan
                 // a teleport leaves nothing in common with the previous box
                 const bool history = state.valid && (origin - state.origin).LengthSquared() < size.x * size.x * 0.25f;
 
-                array<Sb_ParticleFluidRecord, particle_fluid_record_count> records{};
-                for (uint32_t i = 0; i < scene.box_count; ++i)
-                {
-                    const particle_fluid::Box& box = scene.boxes[i];
-                    Sb_ParticleFluidRecord& shape  = records[particle_fluid_box_offset + i * 2];
-                    Sb_ParticleFluidRecord& motion = records[particle_fluid_box_offset + i * 2 + 1];
-                    shape.a  = Vector4(box.center.x, box.center.y, box.center.z, 0.0f);
-                    shape.b  = Vector4(box.right.x, box.right.y, box.right.z, box.extents.x);
-                    shape.c  = Vector4(box.up.x, box.up.y, box.up.z, box.extents.y);
-                    shape.d  = Vector4(box.forward.x, box.forward.y, box.forward.z, box.extents.z);
-                    motion.a = Vector4(box.velocity.x, box.velocity.y, box.velocity.z, 0.0f);
-                    motion.b = Vector4(box.angular_velocity.x, box.angular_velocity.y, box.angular_velocity.z, 0.0f);
-                    motion.c = Vector4(box.pivot.x, box.pivot.y, box.pivot.z, 0.0f);
-                }
                 for (uint32_t i = 0; i < scene.wheel_count; ++i)
                 {
                     const particle_fluid::Wheel& wheel = scene.wheels[i];
@@ -1305,6 +1310,7 @@ namespace spartan
                 bool has_work                   = false;
                 bool volume_ready               = false;
                 bool volume_present             = false;
+                bool has_rain                   = false;
                 bool volume_resolved            = false;
                 bool volume_rect_full           = false;
                 uint32_t emitter_count          = 0;
@@ -1418,6 +1424,7 @@ namespace spartan
         vector<uint32_t>& emit_counts = s_particle_frame.emit_counts;
         emit_counts.assign(emitter_count, 0);
         bool volume_present = false;
+        bool has_rain = false;
         uint64_t requested_particles[2] = {};
         uint32_t nonempty_emitters[2]   = {};
         for (uint32_t i = 0; i < emitter_count; ++i)
@@ -1530,6 +1537,7 @@ namespace spartan
             params.emitter_velocity     = emitter->GetEmitterVelocity();
             params.ground_plane         = emitter->GetGroundPlane();
             params.rain_occluded        = emitter->GetRainOccluded() ? 1u : 0u;
+            has_rain                    |= emitter->GetRainOccluded() && emitter->HasLiveParticles();
             params.leaf_material        = emitter->GetLeafMaterial();
             params.leaf_instance        = emitter->GetLeafInstance();
             params.seed_visible         = emitter->GetSeedVisible() ? 1u : 0u;
@@ -1686,6 +1694,7 @@ namespace spartan
         s_particle_frame.has_work         = true;
         s_particle_frame.volume_ready     = volume_shaders_ready;
         s_particle_frame.volume_present   = volume_present;
+        s_particle_frame.has_rain         = has_rain;
         s_particle_frame.volume_rect_full = volume_rect_full;
         s_particle_frame.volume_uv_min    = volume_uv_min;
         s_particle_frame.volume_uv_max    = volume_uv_max;
@@ -1725,6 +1734,7 @@ namespace spartan
         const uint32_t total_particles      = s_particle_frame.total_particles;
         const bool volume_shaders_ready     = s_particle_frame.volume_ready;
         bool volume_present                 = s_particle_frame.volume_present;
+        const bool has_rain                 = s_particle_frame.has_rain;
         bool volume_rect_full               = s_particle_frame.volume_rect_full;
         math::Vector2 volume_uv_min         = s_particle_frame.volume_uv_min;
         math::Vector2 volume_uv_max         = s_particle_frame.volume_uv_max;
@@ -1804,7 +1814,7 @@ namespace spartan
             RenderPass pass_particles("particles");
 
             // the air moves first, so the particles ride this frame's flow and the march reads this frame's smoke
-            fluid_running           = step_particle_fluid(fluid_sources, delta_time);
+            fluid_running           = step_particle_fluid(fluid_sources, delta_time, has_rain);
             const Vector3 fluid_org = fluid_running ? fluid.origin : Vector3::Zero;
             const float fluid_cell  = fluid_running ? fluid.cell_size : 0.0f;
 
@@ -1862,6 +1872,8 @@ namespace spartan
                 pass.Bind(Renderer_BindingsUav::particle_counter,  buf_counter);
                 pass.Bind(Renderer_BindingsUav::particle_emitter,  buf_emitter);
                 pass.Bind(Renderer_BindingsUav::particle_wake,     buf_wake);
+                pass.Bind("particle_fluid_scene", fluid.scene.get());
+                pass.Set(pass_particles_fluid::body_count, has_rain ? particle_fluid::scene.box_count : 0u);
                 pass.Bind(Renderer_BindingsSrv::gbuffer_depth,     Renderer_RenderTarget::gbuffer_depth);
                 pass.Bind(Renderer_BindingsSrv::gbuffer_normal,    Renderer_RenderTarget::gbuffer_normal);
                 if (tlas_collision)

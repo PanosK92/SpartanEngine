@@ -245,10 +245,10 @@ struct FrameBufferData
     SHARED_FLOAT4 rain_vehicle;
     // its x, y and z axes in world space, the frame its water is simulated in
     SHARED_FLOAT4 rain_vehicle_axis[3];
-    // its water, simulated drop by drop on the cpu (CarRain.h)
+    // the GPU simulates water on the baked body and glass (car_rain.hlsl)
     // origin xyz = world position of the car's frame, w = the evaporation clock
     // box xyz = car local min corner of the atlas, w = texel size in metres
-    // atlas x = width, y = height, z = element offset of this frame's drops, w = 1 while the simulation runs
+    // atlas xy = dimensions in texels, z reserved, w = 1 after initialization
     // micro x = how long micro water lasts on the clock, y = milligrams of residue a sliding drop leaves per texel
     // faces[f] xy = origin of map f in the atlas, zw = its size, texels, the maps are +x -x +y -y +z -z
     SHARED_FLOAT4 rain_car_origin;
@@ -642,13 +642,24 @@ namespace pass_clouds
     static const SHARED_UINT environment_row = 0; // uint, environment, first pixel row of the strip
 }
 
+#define CAR_RAIN_CAPACITY 131000u
+#define CAR_RAIN_GRID_SIZE 262144u
 namespace pass_car_rain
 {
-    static const SHARED_UINT offset       = 0; // uint, first element of this frame's drops or texels
-    static const SHARED_UINT count        = 1; // uint
-    static const SHARED_UINT atlas_width  = 2; // uint
-    static const SHARED_UINT atlas_height = 3; // uint
-    static const SHARED_UINT texel_size   = 4; // float, metres
+    static const SHARED_UINT specific     = 0;  // float3, gravity minus acceleration in car space
+    static const SHARED_UINT dt           = 3;
+    static const SHARED_UINT air          = 4;  // float3, relative to the moving car
+    static const SHARED_UINT dryness      = 7;
+    static const SHARED_UINT gravity      = 8;  // float3
+    static const SHARED_UINT rain         = 11;
+    static const SHARED_UINT exposure     = 12;
+    static const SHARED_UINT seed         = 13;
+    static const SHARED_UINT paint_count  = 14;
+    static const SHARED_UINT dirty        = 15;
+    static const SHARED_UINT offset       = 16; // first dirt command
+    static const SHARED_UINT count        = 17; // commands or impact samples
+    static const SHARED_UINT reset        = 18; // water, dirt, paint
+    static const SHARED_UINT warmup       = 19;
 }
 
 // every ocean shader through ocean_common.hlsl

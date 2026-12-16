@@ -2921,31 +2921,21 @@ namespace spartan
             else
                 RHI_CommandList::UpdateBuffer(buffer, offset, size, Weather::GetOcclusionHeights());
         }
-        m_pass_state.surface_water.dirt_texels_staged = 0;
-        if (Renderer::GetSurfaceWater().active && !secondary_render_root_active)
+        // No per-drop or per-texel uploads. Only the current frame's wheel and
+        // collision inputs cross to the renderer, in the car's coordinate frame.
+        SurfaceWaterState& water = m_pass_state.surface_water;
+        water.frame = Renderer::GetSurfaceWater();
+        water.command_count = 0;
+        if (water.frame.active && !secondary_render_root_active && !water.frame.dirt_commands.empty())
         {
-            auto upload = [](RHI_Buffer* buffer, uint32_t offset, uint32_t size, const void* data)
-            {
-                if (size == 0)
-                    return;
-                if (void* mapped = buffer->GetMappedData())
-                    memcpy(static_cast<char*>(mapped) + offset, data, size);
-                else
-                    RHI_CommandList::UpdateBuffer(buffer, offset, size, data);
-            };
-
-            const auto& drops = Renderer::GetSurfaceWater().drops;
-            const uint32_t drop_count           = min(static_cast<uint32_t>(drops.size()), SurfaceWater::drops_max);
-            upload(GetBuffer(Renderer_Buffer::CarRainDrops), (m_frame_resource_index % renderer_draw_data_buffer_count) * SurfaceWater::drops_max * sizeof(SurfaceWaterDrop), drop_count * sizeof(SurfaceWaterDrop), drops.data());
-
-            const auto& texels = Renderer::GetSurfaceWater().texels;
-            const uint32_t texel_count            = min(static_cast<uint32_t>(texels.size()), SurfaceWater::texels_max);
-            upload(GetBuffer(Renderer_Buffer::CarRainTexels), m_frame_resource_index * SurfaceWater::texels_max * sizeof(SurfaceWaterTexel), texel_count * sizeof(SurfaceWaterTexel), texels.data());
-
-            const auto& dirt_texels      = Renderer::GetSurfaceWater().dirt_texels;
-            const uint32_t dirt_count    = min(static_cast<uint32_t>(dirt_texels.size()), SurfaceWater::dirt_texels_max);
-            upload(GetBuffer(Renderer_Buffer::CarDirtTexels), m_frame_resource_index * SurfaceWater::dirt_texels_max * sizeof(SurfaceDirtTexel), dirt_count * sizeof(SurfaceDirtTexel), dirt_texels.data());
-            m_pass_state.surface_water.dirt_texels_staged = dirt_count;
+            RHI_Buffer* buffer = GetBuffer(Renderer_Buffer::CarDirtCommands);
+            water.command_count = min(static_cast<uint32_t>(water.frame.dirt_commands.size()), SurfaceWater::dirt_commands_max);
+            const uint32_t offset = m_frame_resource_index * SurfaceWater::dirt_commands_max * sizeof(SurfaceDirtCommand);
+            const uint32_t size = water.command_count * sizeof(SurfaceDirtCommand);
+            if (void* mapped = buffer->GetMappedData())
+                memcpy(static_cast<char*>(mapped) + offset, water.frame.dirt_commands.data(), size);
+            else
+                RHI_CommandList::UpdateBuffer(buffer, offset, size, water.frame.dirt_commands.data());
         }
         // mark synced even when empty so later imgui/editor WriteDrawData can stage mid-frame on d3d12
         m_draw_data_gpu_synced = true;
@@ -3609,13 +3599,16 @@ namespace spartan
             }
 
             Entity* car           = World::GetEntityById(Renderer::GetSurfaceWater().entity_id);
-            const bool car_water  = car && Renderer::GetSurfaceWater().active && !secondary_render_root_active;
+            // The draw may precede the first successful clear during shader compilation.
+            const auto& atlas = m_pass_state.surface_water;
+            const bool car_water = car && Renderer::GetSurfaceWater().active && !secondary_render_root_active &&
+                atlas.initialized && atlas.version == Renderer::GetSurfaceWater().version;
             Renderer::view().frame.rain_car_origin = Vector4(car ? car->GetPosition() : Vector3::Zero, Renderer::GetSurfaceWater().clock);
             Renderer::view().frame.rain_car_box    = Vector4(Renderer::GetSurfaceWater().box_min, Renderer::GetSurfaceWater().texel_size);
             Renderer::view().frame.rain_car_atlas  = Vector4(
                 static_cast<float>(Renderer::GetSurfaceWater().width),
                 static_cast<float>(Renderer::GetSurfaceWater().height),
-                static_cast<float>((m_frame_resource_index % renderer_draw_data_buffer_count) * SurfaceWater::drops_max),
+                0.0f,
                 car_water ? 1.0f : 0.0f
             );
             // Pack the temporary wash film into the spare channels of the car's water and dirt.

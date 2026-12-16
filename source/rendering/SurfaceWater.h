@@ -12,43 +12,21 @@ Commercial use requires written permission and negotiated payment terms.
 #include <span>
 namespace spartan
 {
-    // one drop as the gpu sees it
-    struct SurfaceWaterDrop
+    // Matches DirtCommand in car_dirt.hlsl. Each command is in vehicle space.
+    struct SurfaceDirtCommand
     {
-        float u      = 0.0f; // atlas texel coordinates of the centre
-        float v      = 0.0f;
-        float radius = 0.0f; // contact radius in metres, 0 for a free slot
-        float seed   = 0.0f;
-        float lean_x = 0.0f; // car local, the force along the paint over the pinning force, what deforms the cap
-        float lean_y = 0.0f;
-        float lean_z = 0.0f;
-        float speed  = 0.0f; // m/s
+        math::Vector4 position; // xyz origin, w command kind
+        math::Vector4 normal;   // xyz normal (scaled by tread width for spray), w amount
+        math::Vector4 velocity; // xyz travel, w moisture or scrape length
+        math::Vector4 color;    // rgb dry albedo, w coarseness or scrape width
     };
-
-    // a texel whose micro water changed this frame
-    struct SurfaceWaterTexel
-    {
-        uint32_t texel = 0;    // atlas index
-        float mass     = 0.0f; // milligrams of micro droplets, or a negative packed residue and trail (CarRain.cpp)
-        float stamp    = 0.0f; // evaporation clock at the change
-        float padding  = 0.0f;
-    };
-
-    // a texel whose dirt or paint changed this frame, the packed values the gpu stores (CarDirt.h)
-    struct SurfaceDirtTexel
-    {
-        uint32_t texel = 0;
-        uint32_t color = 0; // rgb sqrt encoded albedo and coverage, 8 bits each
-        uint32_t state = 0; // wet until in 1/16 s of the dirt clock << 8 | coarseness
-        uint32_t wear  = 0; // cut depth | groove direction << 8 | strands << 16 | rust << 24, 8 bits each
-    };
+    static_assert(sizeof(SurfaceDirtCommand) == 64);
 
     // Borrowed CPU payloads remain alive and immutable until rendering finishes this frame.
     struct SurfaceWater
     {
         static constexpr uint32_t drops_max = 131000;
-        static constexpr uint32_t texels_max = 65536;
-        static constexpr uint32_t dirt_texels_max = 65536;
+        static constexpr uint32_t dirt_commands_max = 256;
         uint64_t entity_id = 0; // physics root, supplies the atlas coordinate frame
         uint64_t body_id = 0;   // only this model's subtree is in the atlas
         bool active = false;
@@ -58,16 +36,26 @@ namespace spartan
         float texel_size = 0, clock = 0, micro_life = 0, residue_mass = 0;
         math::Vector3 origin, box_min;
         std::array<math::Vector4, 6> faces{};
-        std::span<const float> surface, micro;
-        std::span<const SurfaceWaterDrop> drops;
-        std::span<const SurfaceWaterTexel> texels;
+        // Immutable for the lifetime of an atlas version. The shader samples the
+        // owning face for shading and uses all six projections for motion across seams.
+        std::span<const float> surface;
+        std::span<const uint32_t> geometry; // pairs of float height bits and snorm8 xyz | kind:2 | shelter:3 | convexity:3
+        std::span<const uint32_t> paint;    // face << 24 | texel
+
+        // Per-frame input to the GPU simulation in the car's coordinate frame.
+        math::Vector3 specific, air, gravity;
+        float rain = 0, exposure = 0, dryness = 0, delta_time = 0;
+        uint32_t reset = 0; // separate from version so drying the car preserves its dirt
+        bool prewarm = false;
 
         // the dirt and the paint damage on the same car, in the same atlas
         bool dirt_active = false;
-        uint32_t dirt_version = 0;
+        bool dirt_dirty = false;
+        bool soil_body = false; // a whole-body authoring command needs more than one group
+        uint32_t dirt_version = 0; // wash clears deposits and sediment carried by drops
+        uint32_t wear_version = 0; // only repair or changing bodies clears scratches
         float dirt_clock = 0;
-        std::span<const uint32_t> dirt_color, dirt_state, dirt_wear;
-        std::span<const SurfaceDirtTexel> dirt_texels;
+        std::span<const SurfaceDirtCommand> dirt_commands;
         math::Vector4 wash_film; // this frame only, foam, water, car-local Z of the gantry, wash stage
     };
 

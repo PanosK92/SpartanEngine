@@ -162,14 +162,17 @@ namespace spartan
 
         struct SurfaceWaterState
         {
-            uint64_t entity_id = 0;
+            SurfaceWater frame;
+            std::shared_ptr<RHI_Buffer> geometry, paint, particles, pool, links, loads;
             uint32_t version = 0;
-            bool uploaded = false;
+            uint32_t reset = 0;
             uint32_t dirt_version = 0;
-            uint32_t dirt_width = 0;
-            uint32_t dirt_height = 0;
-            bool dirt_uploaded = false;
-            uint32_t dirt_texels_staged = 0; // patches written to this frame's buffer slice, the dispatch must not read past them
+            uint32_t wear_version = 0;
+            uint32_t seed = 0;
+            uint32_t command_count = 0;
+            float last_rain = 0.0f;
+            bool wet = false;
+            bool initialized = false;
         };
 
         // Keep the probe layout with the history swapped for each view.

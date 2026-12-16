@@ -25,9 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../physics/PhysicsWorld.h"
 #include <atomic>
 #include <map>
-#include "../math/Ray.h"
 #include <array>
-#include <numeric>
 
 namespace spartan
 {
@@ -185,21 +183,6 @@ namespace spartan
                 nodes[index].left = left; nodes[index].right = right;
                 return index;
             }
-            void Trace(uint32_t index, const Ray& ray, float& distance, Vector3& normal) const
-            {
-                const auto& node = nodes[index];
-                if (ray.HitDistance(node.box) > distance) return;
-                if (!node.count) { Trace(node.left, ray, distance, normal); Trace(node.right, ray, distance, normal); return; }
-                for (uint32_t i = node.first; i < node.first + node.count; ++i)
-                {
-                    const auto& t = triangles[i];
-                    Vector3 n;
-                    float hit = ray.HitDistance(t.a, t.b, t.c, &n);
-                    // Imported body panels can have mirrored winding. The first physical surface still blocks spray.
-                    if (!std::isfinite(hit)) hit = ray.HitDistance(t.c, t.b, t.a, &n);
-                    if (hit < distance) { distance = hit; normal = n.Normalized(); }
-                }
-            }
 
             void Nearest(uint32_t index, const Vector3& query, const Matrix& world,
                 float& distance_squared, Vector3& point, Vector3& normal) const
@@ -245,28 +228,16 @@ namespace spartan
             uint64_t entity_id = 0, mesh_id = 0;
             uint32_t sub_mesh = 0;
             std::shared_ptr<CollisionMesh> collision;
-            Matrix previous, world, inverse, old_inverse;
-            Render* frame_render = nullptr;
         };
         // Accessed only from the world thread; expired entries do not retain world assets.
         static std::map<std::pair<uint64_t, uint32_t>, std::weak_ptr<CollisionMesh>> collision_cache;
-
-        struct Drop
-        {
-            Vector3 position, velocity;
-            Surface surface;
-            float age = 0.0f, seed = 0.0f;
-            Vector3 ground_point = Vector3::Zero, ground_normal = Vector3::Up;
-        };
     }
 
     struct CarSurfaceEffects::State
     {
         // 0..3: tire_debris, 4..7: tire_dust, 8..11: brake_sparks, 12..15: brake_dust
         std::array<uint64_t, 16> emitters = {};
-        std::array<float, 4> remainder = {};
         std::vector<Receiver> receivers;
-        std::vector<Drop> drops;
         Vector3 previous_position;
         bool active = false;
         float scratch_cooldown = 0.0f;
@@ -296,7 +267,6 @@ namespace spartan
                 receiver.entity_id = entity->GetObjectId();
                 receiver.mesh_id = render->GetMesh()->GetObjectId();
                 receiver.sub_mesh = render->GetSubMeshIndex();
-                receiver.previous = entity->GetMatrix();
                 auto& cached = collision_cache[{receiver.mesh_id, receiver.sub_mesh}];
                 receiver.collision = cached.lock();
                 if (!receiver.collision)
@@ -461,10 +431,14 @@ namespace spartan
                 Render* target = nullptr;
                 Vector3 point, normal;
                 float closest = 0.45f * 0.45f;
+                // A physics contact still needs the nearest mesh to distinguish
+                // painted panels from glass and trim. Spray uses the GPU atlas.
                 for (const auto& receiver : receivers)
                 {
-                    Render* render = receiver.frame_render;
-                    if (!render || !receiver.collision->ready.load(std::memory_order_acquire) || receiver.collision->nodes.empty()) continue;
+                    if (!receiver.collision->ready.load(std::memory_order_acquire) || receiver.collision->nodes.empty()) continue;
+                    Entity* entity = World::GetEntityById(receiver.entity_id);
+                    Render* render = entity ? entity->GetComponent<Render>() : nullptr;
+                    if (!render) continue;
                     const math::BoundingBox& box = render->GetBoundingBox();
                     const Vector3 clamped(
                         std::clamp(contact_position.x, box.GetMin().x, box.GetMax().x),
@@ -474,7 +448,7 @@ namespace spartan
                     if ((contact_position - clamped).LengthSquared() >= closest) continue;
                     float distance = closest;
                     Vector3 p, n;
-                    receiver.collision->Nearest(0, contact_position, receiver.world, distance, p, n);
+                    receiver.collision->Nearest(0, contact_position, entity->GetMatrix(), distance, p, n);
                     if (distance >= closest) continue;
                     closest = distance;
                     target = render;
@@ -509,57 +483,6 @@ namespace spartan
                 break;
             }
         }
-
-        bool Deposit(Entity* vehicle, const Drop& drop, const Vector3& next, float fraction_start, float fraction_end, float step)
-        {
-            float closest = 1.0f;
-            Render* target = nullptr;
-            Vector3 point, normal, impact_velocity;
-            const Vector3 seg_min(std::min(drop.position.x, next.x) - 0.15f, std::min(drop.position.y, next.y) - 0.15f, std::min(drop.position.z, next.z) - 0.15f);
-            const Vector3 seg_max(std::max(drop.position.x, next.x) + 0.15f, std::max(drop.position.y, next.y) + 0.15f, std::max(drop.position.z, next.z) + 0.15f);
-            for (auto& receiver : receivers)
-            {
-                Render* render = receiver.frame_render;
-                if (!render || !receiver.collision->ready.load(std::memory_order_acquire) || receiver.collision->nodes.empty()) continue;
-                const math::BoundingBox& box = render->GetBoundingBox();
-                if (seg_max.x < box.GetMin().x || seg_min.x > box.GetMax().x ||
-                    seg_max.y < box.GetMin().y || seg_min.y > box.GetMax().y ||
-                    seg_max.z < box.GetMin().z || seg_min.z > box.GetMax().z)
-                {
-                    continue;
-                }
-                // Relative segment includes body translation/rotation, so sideways/yaw motion can catch spray.
-                const Matrix& inverse = receiver.inverse;
-                const Matrix& old_inverse = receiver.old_inverse;
-                const Vector3 a_old = old_inverse * drop.position;
-                const Vector3 b_old = old_inverse * next;
-                const Vector3 a = a_old + (inverse * drop.position - a_old) * fraction_start;
-                const Vector3 b = b_old + (inverse * next - b_old) * fraction_end;
-                const float length = (b-a).Length();
-                if (length < 0.000001f) continue;
-                Ray ray(a, b-a);
-                float distance = length * closest;
-                Vector3 n;
-                receiver.collision->Trace(0, ray, distance, n);
-                if (distance >= length * closest) continue;
-                closest = distance / length;
-                target = render;
-                impact_velocity = (receiver.world * b - receiver.world * a) / step;
-                point = receiver.world * (a + ray.GetDirection() * distance);
-                if (n.Dot(ray.GetDirection()) > 0.0f) n = -n;
-                const Matrix normal_matrix = inverse.Transposed();
-                normal = (normal_matrix * n - normal_matrix * Vector3::Zero).Normalized();
-
-            }
-            if (!target) return false;
-            // the clump bursts into specks on the paint; thrown soil is damp even off a dry track
-            CarDirt::Deposit deposit;
-            deposit.color      = drop.surface.dirt;
-            deposit.moisture   = std::clamp(0.3f + 0.7f * drop.surface.wet, 0.0f, 1.0f);
-            deposit.coarseness = drop.surface.coarse;
-            CarDirt::Splat(vehicle, point, normal, impact_velocity, deposit, 0.5f + drop.seed / 100.0f);
-            return true;
-        }
     };
 
     CarSurfaceEffects::CarSurfaceEffects() : m_state(std::make_unique<State>()) {}
@@ -584,18 +507,16 @@ namespace spartan
                         if (auto* r = e->GetComponent<Render>()) r->ClearDecals();
                 if (vehicle == CarRain::GetBakedRoot()) CarDirt::Clear();
             }
-            s.active = false; s.scratch_cooldown = 0.0f; s.drops.clear(); s.remainder.fill(0.0f); return;
+            s.active = false;
+            s.scratch_cooldown = 0.0f;
+            return;
         }
-        // Traffic vehicles can be simulated across the island. Build mesh BVHs and
-        // trace deposits only near the camera; preserve existing dirt when out of range.
+        // Traffic vehicles across the island only need detailed effects near the camera.
         if (auto* camera = World::GetCamera())
         {
             if ((camera->GetEntity()->GetPosition() - vehicle->GetPosition()).LengthSquared() > 60.0f * 60.0f)
             {
-                s.drops.clear(); s.remainder.fill(0.0f);
                 s.previous_position = vehicle->GetPosition();
-                for (auto& receiver : s.receivers)
-                    if (Entity* e = World::GetEntityById(receiver.entity_id)) receiver.previous = e->GetMatrix();
                 return;
             }
         }
@@ -613,72 +534,20 @@ namespace spartan
         if (s.receivers.empty() || mesh_changed)
             s.CacheReceivers(vehicle, physics);
         if (teleport || mesh_changed)
-        {
             s.scratch_cooldown = 0.0f;
-            s.drops.clear(); s.remainder.fill(0.0f);
-            for (auto& receiver : s.receivers)
-                if (Entity* e = World::GetEntityById(receiver.entity_id)) receiver.previous = e->GetMatrix();
-        }
-        s.active = true; s.previous_position = vehicle->GetPosition();
-        const bool need_scratch = !teleport && !mesh_changed && s.scratch_cooldown <= dt && !PhysicsWorld::GetFrameContacts().empty();
-        const bool need_drops   = !s.drops.empty();
-        if (need_scratch || need_drops)
-        {
-            for (auto& receiver : s.receivers)
-                if (Entity* e = World::GetEntityById(receiver.entity_id))
-                {
-                    receiver.frame_render = e->GetComponent<Render>();
-                    receiver.world = e->GetMatrix();
-                    if (need_drops)
-                    {
-                        receiver.inverse = receiver.world.Inverted();
-                        receiver.old_inverse = receiver.previous.Inverted();
-                    }
-                }
-        }
-        if (!teleport && !mesh_changed) s.Scratch(vehicle, dt);
-        // Existing droplets land before this frame's newly launched particles; no instant appearance.
-        if (need_drops)
-        {
-            const int steps = std::clamp(static_cast<int>(ceilf(dt * 45.0f)), 1, 2);
-            const float step = dt / steps;
-            for (int k = 0; k < steps; ++k)
-            {
-                for (size_t j = 0; j < s.drops.size();)
-                {
-                    auto& drop = s.drops[j];
-                    drop.velocity.y -= 9.81f * step;
-                    drop.velocity *= expf(-0.8f * step);
-                    Vector3 next = drop.position + drop.velocity * step;
-                    const float ground_distance = (next - drop.ground_point).Dot(drop.ground_normal);
-                    const bool landed = ground_distance < 0.0f;
-                    if (landed)
-                    {
-                        const float previous_distance = std::max(0.0f, (drop.position - drop.ground_point).Dot(drop.ground_normal));
-                        next = drop.position + (next - drop.position) * (previous_distance / std::max(previous_distance - ground_distance, 0.00001f));
-                    }
-                    const bool hit = s.Deposit(vehicle, drop, next, static_cast<float>(k) / steps, static_cast<float>(k+1) / steps, step);
-                    drop.position = next; drop.age += step;
-                    if (hit || landed || drop.age > 0.55f) { s.drops[j] = s.drops.back(); s.drops.pop_back(); }
-                    else ++j;
-                }
-            }
-        }
-        for (auto& receiver : s.receivers)
-            if (Entity* e = World::GetEntityById(receiver.entity_id)) receiver.previous = e->GetMatrix();
-        // only the car that carries a dirt atlas needs tracers, the rest keep the gpu plume
-        const bool collects_dirt = vehicle == CarRain::GetBakedRoot();
-        Vector3 dust_contacts[4];
-        uint32_t dust_wheel_count = 0;
-        float dust_grains_total   = 0.0f;
-        Vector3 dust_color_sum    = Vector3::Zero;
-        Vector3 dust_vel_sum      = Vector3::Zero;
+        else
+            s.Scratch(vehicle, dt);
+        s.active = true;
+        s.previous_position = vehicle->GetPosition();
+
+        const bool collects_dirt = vehicle == CarRain::GetBakedRoot() && CarDirt::IsActive();
+        const Vector3 body_velocity = collects_dirt ? physics->GetLinearVelocity() : Vector3::Zero;
         const float brake_pedal = sim->get_brake();
         const float handbrake   = sim->get_handbrake();
         for (int i = 0; i < 4; ++i)
         {
             const auto& wheel = sim->get_wheel_state(i);
-            if (!wheel.grounded || wheel.tire_load < 50.0f) { s.remainder[i] = 0; continue; }
+            if (!wheel.grounded || wheel.tire_load < 50.0f) continue;
             const auto wi = static_cast<WheelIndex>(i);
             const Vector3 point = CarPhysics::Get(*physics).GetWheelContactPoint(wi);
             const Vector3 normal = CarPhysics::Get(*physics).GetWheelContactNormal(wi).Normalized();
@@ -744,7 +613,7 @@ namespace spartan
             }
 
             Surface surface = sample_surface(wheel, point);
-            if (surface.loose <= 0.0f) { s.remainder[i] = 0; continue; }
+            if (surface.loose <= 0.0f) continue;
             const float load = std::clamp(wheel.tire_load / 3500.0f, 0.0f, 1.5f);
             const float rate = std::clamp((motion - 0.8f) * 1.5f + slip_speed * 3.8f, 0.0f, 95.0f) * surface.loose * load;
             if (rate <= 0.0f) continue;
@@ -781,36 +650,24 @@ namespace spartan
             dust->SetEndSize(2.35f);
             dust->SetStartColor(Color(surface.dust.x, surface.dust.y, surface.dust.z, 0.62f));
             dust->SetEndColor(Color(surface.dust.x * 1.05f, surface.dust.y * 1.05f, surface.dust.z * 1.05f, 0.0f));
-            if (!collects_dirt) { s.remainder[i] = 0; continue; }
-            // The dust the tire raises settles on the body grain by grain, the drier and the less grassy the more of it.
+            if (!collects_dirt) continue;
+
+            // Keep the ground material and launch direction of each wheel.
+            // The GPU distributes the powder and traces a sample of the plume.
             const float dust_rate = rate * (1.0f - surface.wet) * (1.0f - surface.grass * 0.8f) * 0.6f;
             if (dust_rate > 0.0f)
             {
-                const float grains = dust_rate * 60000.0f * dt;
-                dust_contacts[dust_wheel_count++] = point;
-                dust_grains_total                += grains;
-                dust_color_sum                   += surface.dust * grains;
-                dust_vel_sum                     += hub_velocity * grains;
+                CarDirt::Deposit powder;
+                powder.color = surface.dust;
+                CarDirt::Dust(vehicle, point, hub_velocity, powder, dust_rate * 60000.0f * dt);
             }
-            // A representative subset of the spray is traced against a cached triangle BVH.
-            // The GPU keeps the full plume; deposition cost stays bounded even in a four-wheel burnout.
-            s.remainder[i] += std::min(rate * 0.4f, 24.0f) * dt;
-            while (s.remainder[i] >= 1.0f && s.drops.size() < 48)
-            {
-                s.remainder[i] -= 1.0f;
-                const Vector3 jitter = axle * ((s.Random()-0.5f) * 0.36f) + normal * ((s.Random()-0.5f) * 0.16f);
-                const Vector3 velocity = (launch.Normalized() + jitter).Normalized() * launch.Length() * (0.7f + s.Random()*0.5f) + hub_velocity;
-                s.drops.push_back({origin + axle * ((s.Random()-0.5f) * width),velocity,surface,0.0f,s.Random()*100.0f,point,normal});
-            }
-            s.remainder[i] = std::min(s.remainder[i], 1.0f);
-        }
-        if (dust_wheel_count > 0 && dust_grains_total > 0.0f)
-        {
-            CarDirt::Deposit powder;
-            powder.color      = dust_color_sum / dust_grains_total;
-            powder.moisture   = 0.0f;
-            powder.coarseness = 0.0f;
-            CarDirt::Dust(vehicle, dust_contacts, dust_wheel_count, dust_vel_sum / dust_grains_total, powder, dust_grains_total);
+
+            CarDirt::Deposit slurry;
+            slurry.color      = surface.dirt;
+            slurry.moisture   = std::clamp(0.3f + 0.7f * surface.wet, 0.0f, 1.0f);
+            slurry.coarseness = surface.coarse;
+            const float tracers = std::min(rate * 0.4f, 24.0f) * dt;
+            CarDirt::Spray(vehicle, origin, normal, width, launch + (hub_velocity - body_velocity), slurry, tracers);
         }
     }
 }
