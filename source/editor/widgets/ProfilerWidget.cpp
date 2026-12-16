@@ -72,9 +72,12 @@ Profiler::Profiler(Editor* editor) : Widget(editor)
     m_visible = false;
     m_toolbar_order = 1;
     m_toolbar_icon = static_cast<int>(spartan::IconType::Profiler);
-    const float dpi = spartan::Window::GetDpiScale();
-    m_size_initial = spartan::math::Vector2(min(1180 * dpi, spartan::Display::GetWidth() * 0.9f),
-                                           min(800 * dpi, spartan::Display::GetHeight() * 0.85f));
+    if (!spartan::Engine::IsStartupSmokeTest())
+    {
+        const float dpi = spartan::Window::GetDpiScale();
+        m_size_initial = spartan::math::Vector2(min(1180 * dpi, spartan::Display::GetWidth() * 0.9f),
+                                               min(800 * dpi, spartan::Display::GetHeight() * 0.85f));
+    }
     m_size_min = spartan::math::Vector2(600, 500);
     fill(begin(m_collapsed), end(m_collapsed), true);
 }
