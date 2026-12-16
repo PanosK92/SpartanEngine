@@ -34,6 +34,8 @@ SP_WARNINGS_ON
 #include "../RHI_Texture.h"
 #include "../RHI_Nrd.h"
 #include "D3D12_Internal.h"
+#include "../../core/ThreadPool.h"
+#include "../../core/Window.h"
 #include "../../rendering/Renderer.h"
 #include "../../rendering/Renderer_Internal.h"
 #include "../../rendering/Renderer_Buffers.h"
@@ -924,7 +926,18 @@ namespace spartan
     void RHI_VendorTechnology::Initialize()
     {
     #ifdef _WIN32
-        dlss::sdk_init();
+        if (!Window::IsSplashScreenVisible())
+        {
+            dlss::sdk_init();
+            return;
+        }
+
+        // Driver initialization can outlast the entire intro. Keep the window
+        // thread servicing the splash until the SDK is ready for the renderer.
+        auto initialization = ThreadPool::RunDetached(dlss::sdk_init);
+        while (initialization.wait_for(chrono::milliseconds(8)) != future_status::ready)
+            Window::PumpEvents();
+        initialization.get();
     #endif
     }
 

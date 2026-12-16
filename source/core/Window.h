@@ -59,6 +59,7 @@ namespace spartan
         static void PumpEvents();
 
         // splash screen
+        static bool IsSplashScreenVisible();
         static void SetSplashScreenVisible(bool visible);
 
     private:

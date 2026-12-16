@@ -1854,6 +1854,17 @@ namespace spartan
         }
     }
 
+    static void update_display_constants(Cb_Frame& frame)
+    {
+        // 0 = sdr, 1 = hdr10 pq, 2 = hdr scrgb (fp16 swapchain)
+        RHI_SwapChain* swapchain = RHI_Device::GetSwapChain();
+        frame.hdr_enabled = 0.0f;
+        if (swapchain && swapchain->IsHdr())
+            frame.hdr_enabled = swapchain->GetFormat() == RHI_Format::R16G16B16A16_Float ? 2.0f : 1.0f;
+        frame.hdr_max_nits       = Display::GetLuminanceMax();
+        frame.hdr_sdr_white_nits = Display::GetSdrWhiteNits();
+    }
+
     void Renderer::PrepareFrame(bool& out_can_run_async)
     {
         out_can_run_async = false;
@@ -1916,6 +1927,16 @@ namespace spartan
         // reads stale transforms from the rotating frame slots and draws can
         // disappear, exposing old swapchain contents.
         m_draw_data_gpu_synced = !render_world;
+        if (can_render)
+        {
+            TickAdvanceFrameConstantBufferRing();
+            if (m_bindless_samplers_dirty)
+            {
+                RHI_Device::UpdateBindlessSamplers(GetSamplers().data(), static_cast<uint32_t>(GetSamplers().size()));
+                m_bindless_samplers_dirty = false;
+            }
+        }
+
         Entity* secondary_camera_entity = nullptr;
         Entity* secondary_render_root_entity = nullptr;
         bool render_secondary_view = false;
@@ -1988,7 +2009,6 @@ namespace spartan
             // one material layout serves both views, so neither invalidates the other's indices
             collect_secondary_entities();
             TickUploadMaterials();
-            TickAdvanceFrameConstantBufferRing();
 
             if (render_secondary_view)
             {
@@ -2065,6 +2085,15 @@ namespace spartan
             UpdateFrameConstantBuffer();
             SP_PROFILE_CPU_END();
             draw_watermark();
+        }
+        else if (can_render)
+        {
+            // Loading frames still need the correct UI color space. The world
+            // and its camera may be changing on a worker, so leave them alone.
+            Cb_Frame ui_frame = {};
+            update_display_constants(ui_frame);
+            ui_frame.frame = static_cast<uint32_t>(m_frame_num);
+            GetBuffer(Renderer_Buffer::ConstantFrame)->Update(&ui_frame);
         }
 
         PrepareFramePacket(can_render, render_world, xr_should_render);
@@ -2867,12 +2896,6 @@ namespace spartan
         }
         SP_PROFILE_CPU_END();
 
-        if (m_bindless_samplers_dirty)
-        {
-            RHI_Device::UpdateBindlessSamplers(Renderer::GetSamplers().data(), static_cast<uint32_t>(Renderer::GetSamplers().size()));
-            m_bindless_samplers_dirty = false;
-        }
-
         // aabbs change every frame with entity transforms
         SP_PROFILE_CPU_START("bindless_aabbs");
         UpdateBoundingBoxes();
@@ -2942,12 +2965,6 @@ namespace spartan
         }
         // mark synced even when empty so later imgui/editor WriteDrawData can stage mid-frame on d3d12
         m_draw_data_gpu_synced = true;
-        static bool draw_data_descriptor_set = false;
-        if (!draw_data_descriptor_set)
-        {
-            RHI_Device::UpdateBindlessDrawData(GetBuffer(Renderer_Buffer::DrawData));
-            draw_data_descriptor_set = true;
-        }
 
         // geometry buffers, vertex pulling via bindless structured buffers
         // the bindless set is shared by every frame in flight and written in place, a buffer that grew mid session
@@ -3544,17 +3561,7 @@ namespace spartan
         Renderer::view().frame.resolution_scale_previous = Renderer::view().frame.resolution_scale;
         Renderer::view().frame.resolution_scale      = GetResolutionScale();
         Renderer::view().frame.restir_pt_scale       = cvar_restir_pt_scale.GetValue();
-        // 0 = sdr, 1 = hdr10 pq, 2 = hdr scrgb (fp16 swapchain)
-        Renderer::view().frame.hdr_enabled = 0.0f;
-        if (RHI_SwapChain* swapchain = RHI_Device::GetSwapChain())
-        {
-            if (swapchain->IsHdr())
-            {
-                Renderer::view().frame.hdr_enabled = (swapchain->GetFormat() == RHI_Format::R16G16B16A16_Float) ? 2.0f : 1.0f;
-            }
-        }
-        Renderer::view().frame.hdr_max_nits       = Display::GetLuminanceMax();
-        Renderer::view().frame.hdr_sdr_white_nits = Display::GetSdrWhiteNits();
+        update_display_constants(Renderer::view().frame);
 
         // the whole hdr encode hangs off these three, log them once per change so a washed out image can be told
         // apart from a wrong nits level without a gpu capture

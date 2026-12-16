@@ -255,9 +255,12 @@ void Editor::Tick()
             spartan::TimeBlockType::Cpu
         );
 
-        spartan::World::ProcessPendingLoad();
-
         const bool render_editor = spartan::Engine::IsFlagSet(spartan::EngineMode::EditorVisible) && (!spartan::Engine::IsHeadless() || spartan::Engine::HasArgument("--headless-ui"));
+        // A requested world already has a progress task. Show the editor with
+        // that task before starting the load. A player needs the world to open.
+        if (!render_editor || !spartan::Window::IsSplashScreenVisible())
+            spartan::World::ProcessPendingLoad();
+
         // Runtime HUDs also use ImGui. Keep its frame and presentation alive
         // when the editor panels are hidden.
         spartan::Renderer::SetPresentInRenderer(false);

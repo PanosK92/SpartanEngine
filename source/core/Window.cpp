@@ -54,7 +54,7 @@ namespace spartan
         SDL_Window* window             = nullptr;
 
         // splash-screen
-        bool m_show_splash_screen          = true;
+        bool game_splash                   = false;
         SDL_Window* m_splash_screen_window = nullptr;
         atomic<bool> first_frame_ready     = false;
         uint64_t next_progress_update      = 0;
@@ -65,6 +65,7 @@ namespace spartan
         namespace wrl = Microsoft::WRL;
         struct IntroEvents final : wrl::RuntimeClass<wrl::RuntimeClassFlags<wrl::ClassicCom>, IMFPMediaPlayerCallback>
         {
+            atomic<bool> playing  = false;
             atomic<bool> finished = false;
 
             void STDMETHODCALLTYPE OnMediaPlayerEvent(MFP_EVENT_HEADER* event) override
@@ -73,12 +74,17 @@ namespace spartan
                 {
                     finished = true;
                 }
+                else if (event->eEventType == MFP_EVENT_TYPE_PLAY)
+                {
+                    playing = true;
+                }
             }
         };
 
         wrl::ComPtr<IMFPMediaPlayer> intro_player;
         wrl::ComPtr<IntroEvents> intro_events;
         HWND intro_view = nullptr;
+        bool intro_pending = false;
         uint64_t intro_deadline = 0;
         bool intro_com_initialized = false;
 
@@ -125,7 +131,7 @@ namespace spartan
             if (GetClientRect(handle, &area))
             {
                 intro_view = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", nullptr,
-                    WS_CHILD | WS_VISIBLE | WS_DISABLED | SS_BLACKRECT, 0, 0, area.right, area.bottom,
+                    WS_CHILD | WS_DISABLED | SS_OWNERDRAW, 0, 0, area.right, area.bottom,
                     handle, nullptr, GetModuleHandleW(nullptr), nullptr);
             }
             intro_events = wrl::Make<IntroEvents>();
@@ -138,14 +144,40 @@ namespace spartan
             return true;
         }
 
+        void draw_loading_progress();
+
         void update_intro()
         {
-            if (intro_player && (intro_events.Get()->finished || SDL_GetTicks() >= intro_deadline ||
-                SDL_HasEvent(SDL_EVENT_KEY_DOWN) || SDL_HasEvent(SDL_EVENT_MOUSE_BUTTON_DOWN) || SDL_HasEvent(SDL_EVENT_QUIT)))
+            // Start once the window thread is pumping again after device creation.
+            if (intro_pending)
             {
+                intro_pending = false;
+                // A launch click or key queued on the static banner isn't a request to skip the movie.
+                SDL_FlushEvent(SDL_EVENT_KEY_DOWN);
+                SDL_FlushEvent(SDL_EVENT_MOUSE_BUTTON_DOWN);
+                const filesystem::path path = filesystem::path(FileSystem::GetExecutableDirectory()) / "data" / "intro.mp4";
+                error_code ec;
+                if (!filesystem::is_regular_file(path, ec) || !start_intro(path))
+                    SP_LOG_WARNING("Cannot play the startup video, using the static banner");
+            }
+
+            if (!intro_player)
+                return;
+
+            if (intro_events->finished || SDL_GetTicks() >= intro_deadline ||
+                SDL_HasEvent(SDL_EVENT_KEY_DOWN) || SDL_HasEvent(SDL_EVENT_MOUSE_BUTTON_DOWN) || SDL_HasEvent(SDL_EVENT_QUIT))
+            {
+                // Cover the video surface before the blocking player shutdown.
+                ShowWindow(intro_view, SW_HIDE);
+                if (!first_frame_ready)
+                    draw_loading_progress();
                 stop_intro();
-                if (!SDL_UpdateWindowSurface(m_splash_screen_window))
-                    SP_LOG_WARNING("Could not refresh the splash after the intro: %s", SDL_GetError());
+            }
+            else if (intro_events->playing.exchange(false))
+            {
+                // Leave the banner visible while Media Foundation opens the file.
+                ShowWindow(intro_view, SW_SHOWNOACTIVATE);
+                intro_player->UpdateVideo();
             }
         }
         #endif
@@ -220,8 +252,7 @@ namespace spartan
             FT_Done_FreeType(library);
         }
 
-        // The first frame can arrive while the world is still preparing. Keep servicing
-        // the engine and draw the current load step without blocking the simulation.
+        // The standalone player has no editor progress dialog.
         void draw_loading_progress()
         {
             const uint64_t now = SDL_GetTicks();
@@ -233,7 +264,7 @@ namespace spartan
                 return;
 
             const bool first_update = next_progress_update == 0;
-            if (first_update && GameManifest::IsPackaged())
+            if (first_update)
             {
                 // Games can supply their own artwork for the wait after the engine intro.
                 const string artwork = FileSystem::GetExecutableDirectory() + "/data/textures/loading.bmp";
@@ -251,7 +282,7 @@ namespace spartan
             const ProgressSnapshot& task = progress.tasks[0];
             const SDL_Rect band = {0, surface->h - 44, surface->w, 44};
             SDL_FillSurfaceRect(surface, &band, SDL_MapSurfaceRGB(surface, 4, 8, 17));
-            draw_splash_text(surface, task.step.empty() ? "Preparing first frame" : task.step.c_str());
+            draw_splash_text(surface, task.step.empty() ? "Loading" : task.step.c_str());
             if (task.fraction >= 0.0f)
             {
                 const SDL_Rect bar = {0, band.y, static_cast<int>(task.fraction * surface->w), 3};
@@ -414,14 +445,16 @@ namespace spartan
         #endif
         sdl_initialize_video();
 
-        const bool headless  = Engine::IsHeadless();
-        m_show_splash_screen = !headless;
+        const bool headless = Engine::IsHeadless();
+        bool show_splash_screen = !headless;
         #if defined(__EMSCRIPTEN__)
         // every sdl window in the browser is the one canvas, a software splash would claim it before webgpu can
-        m_show_splash_screen = false;
+        show_splash_screen = false;
         #endif
-        if (m_show_splash_screen)
+        if (show_splash_screen)
         {
+            // Decide once at launch, before play or fullscreen can change editor visibility.
+            game_splash = !Engine::IsFlagSet(EngineMode::EditorVisible);
             CreateAndShowSplashScreen();
         }
         Engine::LogStartupStep("splash screen");
@@ -450,22 +483,24 @@ namespace spartan
         if (headless)
         {
             flags |= SDL_WINDOW_HIDDEN;
-            if (Engine::HasArgument("--headless-ui"))
-            {
-                SDL_Rect usable_bounds = {};
-                if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable_bounds) && usable_bounds.w > 0 && usable_bounds.h > 0)
-                {
-                    width  = static_cast<uint32_t>(usable_bounds.w);
-                    height = static_cast<uint32_t>(usable_bounds.h);
-                }
-            }
         }
         else if (!packaged || game.window_mode != GameWindowMode::Windowed)
         {
             flags |= SDL_WINDOW_MAXIMIZED;
         }
 
-        if (packaged && game.window_mode == GameWindowMode::Windowed)
+        // SDL defers maximization of a hidden window until Show(). Render the
+        // borderless editor at its final size so that show doesn't discard its first frame.
+        if ((headless && Engine::HasArgument("--headless-ui")) || (!packaged && !headless && m_splash_screen_window))
+        {
+            SDL_Rect usable_bounds = {};
+            if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable_bounds) && usable_bounds.w > 0 && usable_bounds.h > 0)
+            {
+                width  = static_cast<uint32_t>(usable_bounds.w);
+                height = static_cast<uint32_t>(usable_bounds.h);
+            }
+        }
+        else if (packaged && game.window_mode == GameWindowMode::Windowed)
         {
             width  = max(game.window_width, 640u);
             height = max(game.window_height, 360u);
@@ -510,7 +545,7 @@ namespace spartan
             SP_LOG_WARNING("Failed to set window hit test callback: %s", SDL_GetError());
         }
 
-        if (m_show_splash_screen)
+        if (show_splash_screen)
         {
             // Keep splash updates and media teardown on the window thread.
             first_frame_ready = false;
@@ -536,16 +571,10 @@ namespace spartan
 
     void Window::Tick()
     {
-        #ifdef _WIN32
-        update_intro();
-        if (!intro_player)
-        #endif
-        {
-            if (first_frame_ready)
-                OnFirstFrameCompleted();
-            else if (m_splash_screen_window && (next_progress_update || ProgressTracker::IsLoading(ProgressType::World)))
-                draw_loading_progress();
-        }
+        if (m_splash_screen_window && game_splash)
+            PumpEvents();
+        if (first_frame_ready)
+            OnFirstFrameCompleted();
 
         // process events
         SDL_Event sdl_event;
@@ -878,7 +907,7 @@ namespace spartan
 
         int splash_width  = image->w;
         int splash_height = image->h;
-        if (GameManifest::IsPackaged())
+        if (game_splash)
         {
             SDL_Rect area = {};
             int units = 80;
@@ -894,7 +923,7 @@ namespace spartan
             "splash_screen",
             splash_width,
             splash_height,
-            SDL_WINDOW_BORDERLESS | (GameManifest::IsPackaged() ? 0 : SDL_WINDOW_ALWAYS_ON_TOP)
+            SDL_WINDOW_BORDERLESS | (game_splash ? 0 : SDL_WINDOW_ALWAYS_ON_TOP)
         );
         if (!m_splash_screen_window)
         {
@@ -903,7 +932,10 @@ namespace spartan
             return;
         }
 
-        // get window surface
+        #ifdef _WIN32
+        // Keep the banner and loading art in a software surface across video playback.
+        SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+        #endif
         SDL_Surface* window_surface = SDL_GetWindowSurface(m_splash_screen_window);
         if (!window_surface)
         {
@@ -928,15 +960,8 @@ namespace spartan
         }
 
         SDL_DestroySurface(image);
-        if (!GameManifest::IsPackaged())
+        if (!game_splash)
             draw_splash_text(window_surface, version::c_str());
-
-        #ifdef _WIN32
-        const filesystem::path path = data_directory + "intro.mp4";
-        error_code ec;
-        if (GameManifest::IsPackaged() && filesystem::is_regular_file(path, ec) && start_intro(path))
-            return;
-        #endif
 
         // update window surface to display the image
         if (!SDL_UpdateWindowSurface(m_splash_screen_window))
@@ -949,11 +974,18 @@ namespace spartan
         {
             // Let the window manager paint the banner before device and SDK startup.
             SDL_PumpEvents();
+            #ifdef _WIN32
+            intro_pending = game_splash;
+            #endif
         }
     }
 
     void Window::OnFirstFrameCompleted()
     {
+        #ifdef _WIN32
+        if (intro_player)
+            return;
+        #endif
         first_frame_ready = false;
 
         // show engine window
@@ -968,6 +1000,11 @@ namespace spartan
         }
 
         sdl_initialize_gamepads();
+    }
+
+    bool Window::IsSplashScreenVisible()
+    {
+        return m_splash_screen_window != nullptr;
     }
 
     void Window::SetSplashScreenVisible(bool visible)
@@ -990,9 +1027,19 @@ namespace spartan
     void Window::PumpEvents()
     {
         SDL_PumpEvents();
+        if (!m_splash_screen_window || !game_splash)
+            return;
+
         #ifdef _WIN32
-        update_intro();
+        if (intro_pending || intro_player)
+            update_intro();
+        if (intro_player)
+            return;
         #endif
+
+        // Replace the final movie frame even if the renderer is still starting.
+        if (!first_frame_ready)
+            draw_loading_progress();
     }
 
     void Window::SetTitleBarHeight(float height)

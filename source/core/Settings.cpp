@@ -403,7 +403,8 @@ namespace spartan
 
             // load settings
             {
-                if ((root.child("FullScreen").text().as_bool()))
+                // Restoring a fullscreen play session would hide the editor and its loading UI.
+                if (!Engine::IsFlagSet(EngineMode::EditorVisible) && root.child("FullScreen").text().as_bool())
                 {
                     Window::FullScreen();
                 }

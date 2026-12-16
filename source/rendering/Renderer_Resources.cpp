@@ -261,6 +261,8 @@ namespace spartan
             renderer_max_draw_calls * renderer_frame_resource_count, nullptr, true,
             "draw_data"
         );
+        // ImGui reads its projection here before the first scene upload.
+        RHI_Device::UpdateBindlessDrawData(at(buffers, Renderer_Buffer::DrawData).get());
         at(buffers, Renderer_Buffer::AABBs) = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_Aabb)),
             renderer_max_aabbs * renderer_frame_resource_count, nullptr, true,
