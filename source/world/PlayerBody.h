@@ -44,7 +44,7 @@ namespace spartan::player_body
 {
     namespace detail
     {
-        constexpr const char* default_model_path = "project/models/human_male/human_male.gltf";
+        constexpr const char* default_model_path = "models/human_male/human_male.gltf";
 
         // the model, in its own space: y up, he faces -z as an imported gltf does
         constexpr float eye_up          = 0.092f; // the eye from the head joint

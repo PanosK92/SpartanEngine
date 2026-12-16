@@ -52,6 +52,7 @@ namespace spartan
     namespace
     {
         // profiling
+        TConsoleVar<float> cvar_performance_usage("r.performance_usage", 1.0f, "sample CPU and GPU utilization for the full overlay and profiler captures");
         const uint32_t initial_timeblock_capacity = 1024;
         bool profile_cpu               = true;
         bool profile_gpu               = true;
@@ -368,6 +369,10 @@ namespace spartan
             CaptureColumn_FpsPresented,
             CaptureColumn_InputLatencyMs,
             CaptureColumn_FrameGenerationLatencyMs,
+            CaptureColumn_CpuProcessPct,
+            CaptureColumn_CpuSystemPct,
+            CaptureColumn_GpuProcessPct,
+            CaptureColumn_GpuSystemPct,
             CaptureColumn_Count
         };
 
@@ -789,6 +794,11 @@ namespace spartan
             fields[CaptureColumn_IncompleteBlocks] =
                 to_string(incomplete_blocks_last);
             const auto& metadata = pending_timelines.back().metadata;
+            const auto& usage = metadata.usage;
+            if (usage.cpu_process >= 0.0f) fields[CaptureColumn_CpuProcessPct] = format_float(usage.cpu_process);
+            if (usage.cpu_system >= 0.0f)  fields[CaptureColumn_CpuSystemPct]  = format_float(usage.cpu_system);
+            if (usage.gpu_process >= 0.0f) fields[CaptureColumn_GpuProcessPct] = format_float(usage.gpu_process);
+            if (usage.gpu_system >= 0.0f)  fields[CaptureColumn_GpuSystemPct]  = format_float(usage.gpu_system);
             fields[CaptureColumn_VramAllocatedMb] = format_float(metadata.vram_used_mb);
             fields[CaptureColumn_VramAvailableMb] = format_float(metadata.vram_budget_mb);
             fields[CaptureColumn_VramTotalMb] =
@@ -1263,6 +1273,7 @@ namespace spartan
             meta.ram_used_mb        = Allocator::GetMemoryProcessUsedMb();
             meta.vram_used_mb       = static_cast<float>(RHI_Device::MemoryGetAllocatedMb());
             meta.vram_budget_mb     = static_cast<float>(RHI_Device::MemoryGetAvailableMb());
+            meta.usage              = hardware_monitor::GetUsage();
             if (!dispatched)
                 capture_latency(meta);
             return meta;
@@ -1285,6 +1296,7 @@ namespace spartan
 
     void Profiler::Shutdown()
     {
+        hardware_monitor::Shutdown();
         // Shutdown is allowed to drain GPU work; the render loop never waits for profiling.
         if (!pending_captures.empty())
         {
@@ -1361,7 +1373,8 @@ namespace spartan
             "ram_total_mb,api,capture_mode,"
             "gpu_timing_enabled,gpu_timing_valid,"
             "cpu_scope,gpu_span_ms,gpu_calibrated,calibration_deviation_ms,invalid_gpu_scopes,"
-            "fps_generated,fps_presented,input_latency_ms,frame_generation_latency_ms\n";
+            "fps_generated,fps_presented,input_latency_ms,frame_generation_latency_ms,"
+            "cpu_process_pct,cpu_system_pct,gpu_process_pct,gpu_system_pct\n";
         if (!write_capture_buffer())
         {
             close_capture();
@@ -1806,7 +1819,10 @@ namespace spartan
         }
 
         performance_metrics_rect = {};
-        if (cvar_performance_metrics.GetValueAs<bool>() && (!Engine::IsHeadless() || Engine::HasArgument("--headless-ui")))
+        const bool overlay = cvar_performance_metrics.GetValueAs<bool>() && (!Engine::IsHeadless() || Engine::HasArgument("--headless-ui"));
+        const bool profiling = capture_requested || ((is_visualized || ProfilerTrace::RemoteContinuous()) && !ProfilerTrace::IsPaused());
+        hardware_monitor::SetEnabled(cvar_performance_usage.GetValueAs<bool>() && (profiling || (overlay && cvar_performance_metrics.GetValue() < 2.0f)));
+        if (overlay)
         {
             DrawPerformanceMetrics();
         }
@@ -2315,6 +2331,7 @@ namespace spartan
             float vram_used_mb    = 0.0f;
             float vram_budget_mb  = 0.0f;
             float ram_used_mb     = 0.0f;
+            HardwareUsage usage;
             Renderer::GeometryStats geometry;
             array<OverlayPass, 3> passes;
         };
@@ -2500,6 +2517,7 @@ namespace spartan
                 snapshot.vram_used_mb   = static_cast<float>(RHI_Device::MemoryGetAllocatedMb());
                 snapshot.vram_budget_mb = static_cast<float>(RHI_Device::MemoryGetAvailableMb());
                 snapshot.ram_used_mb    = Allocator::GetMemoryProcessUsedMb();
+                snapshot.usage          = hardware_monitor::GetUsage();
                 snapshot.geometry       = Renderer::GetGeometryStats();
                 if (snapshot.gpu_valid && cvar_performance_gpu_passes.GetValueAs<bool>())
                     top_gpu_passes(snapshot.passes);
@@ -2873,6 +2891,45 @@ namespace spartan
             }
 
             divider();
+
+            // The colored part belongs to this process. The lighter extension is
+            // other processes using the same CPU capacity or GPU engine.
+            const HardwareUsage& usage = snapshot.usage;
+            if (cvar_performance_usage.GetValueAs<bool>() &&
+                (usage.cpu_process >= 0 || usage.cpu_system >= 0 || usage.gpu_process >= 0 || usage.gpu_system >= 0))
+            {
+                const float app_right = right - px(74.0f);
+                const float bar_width = app_right - px(63.0f) - track_x0;
+                text(font_small, "UTILIZATION", left, y, col::dim);
+                text_right(font_small, "SPARTAN", app_right, y, col::dim);
+                text_right(font_small, "SYSTEM", right, y, col::dim);
+                y += font_small->GetLineHeight() + px(3.0f);
+
+                auto utilization = [&](const char* label, float app, float system, const Color& color)
+                {
+                    if (app < 0 && system < 0)
+                        return;
+                    const float mid = y + row_height * 0.5f;
+                    const float top = floor(mid - track_h * 0.5f);
+                    text(font_small, label, left, center_top(font_small, mid), col::muted);
+                    rect(track_x0, top, track_x0 + bar_width, top + track_h, col::track);
+                    if (system > 0)
+                        rect(track_x0, top, track_x0 + bar_width * system * 0.01f, top + track_h, col::peak);
+                    if (app > 0)
+                        rect(track_x0, top, track_x0 + bar_width * app * 0.01f, top + track_h, color);
+                    auto percent = [&](float value, float x)
+                    {
+                        snprintf(buffer, sizeof(buffer), "%.0f%%", value);
+                        text_right(font_body, value >= 0 ? buffer : "--", x, center_top(font_body, mid), col::text);
+                    };
+                    percent(app, app_right);
+                    percent(system, right);
+                    y += row_height;
+                };
+                utilization("CPU", usage.cpu_process, usage.cpu_system, col::cpu);
+                utilization("GPU", usage.gpu_process, usage.gpu_system, col::gpu);
+                divider();
+            }
 
             // memory, colored as it approaches the budget
             {

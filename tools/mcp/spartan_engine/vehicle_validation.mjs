@@ -6,6 +6,7 @@ import path from "node:path";
 import { parse_csv } from "./validation_csv.mjs";
 import { compare_tire_bench } from "./tire_validation.mjs";
 import { compare_handwheel_dwell } from "./handwheel_dwell.mjs";
+import { local_asset_path } from "./world_resources.mjs";
 
 const execute = promisify(execFile);
 let running = false;
@@ -456,27 +457,30 @@ export async function test_setup(project_root, { car, test_payload_kg, use_placa
 // Validation is offline, so use the configured startup world. Without one,
 // a project may have a shared fleet or a single world-specific catalogue.
 export async function vehicle_catalogue(project_root, engine_root, start_world = null) {
-  const assets = path.join(project_root, "binaries", "project");
-  const shared = path.join(assets, "models", "cars");
+  const shared = local_asset_path(project_root, "models/cars");
   if (!path.relative(engine_root, project_root)) return shared;
 
   const directory = async candidate => (await fs.stat(candidate)
     .catch(error => { if (error.code !== "ENOENT") throw error; }))?.isDirectory();
+  const primary = local_asset_path(project_root, "cars");
+  const resources = local_asset_path(project_root, "resources");
   if (start_world) {
-    const local = path.join(assets, path.parse(start_world).name + "_resources", "cars");
+    const name = path.parse(start_world).name;
+    const local = name === "game" ? primary : local_asset_path(project_root, "resources/" + name + "/cars");
     if (await directory(local)) return local;
   }
   if (await directory(shared)) return shared;
-  const catalogues = [];
-  for (const entry of await fs.readdir(assets, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.endsWith("_resources")) continue;
-    const candidate = path.join(assets, entry.name, "cars");
+  const catalogues = await directory(primary) ? [primary] : [];
+  const entries = await directory(resources) ? await fs.readdir(resources, { withFileTypes: true }) : [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    const candidate = local_asset_path(project_root, "resources/" + entry.name + "/cars");
     if (await directory(candidate)) catalogues.push(candidate);
   }
   if (catalogues.length === 1) return catalogues[0];
   throw new Error(catalogues.length
     ? "Set SPARTAN_START_WORLD to select a world with a car catalogue."
-    : "No car catalogue found under project/models/cars or project/<world>_resources/cars.");
+    : "No car catalogue found under cars/, models/cars/ or resources/<world>/cars/.");
 }
 
 // Runs the actual C++ vehicle model. The renderer and live engine are not involved.
@@ -510,7 +514,7 @@ export async function run_vehicle_validation(project_root, {
     }
     if (use_exported_chassis) {
       const snapshot = path.join(output, "chassis.csv");
-      const source = path.join(project_root, "binaries", "car_validation_hulls.csv");
+      const source = path.join(project_root, "car_validation_hulls.csv");
       await fs.copyFile(source, snapshot);
       const [header, first] = (await fs.readFile(snapshot, "utf8")).split(/\r?\n/, 2);
       if (header !== "hull,x,y,z,vertices,car" || first?.split(",")[5] !== car)

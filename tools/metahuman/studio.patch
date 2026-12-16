@@ -1,5 +1,5 @@
---- a/binaries/project/human_example_resources/scripts/human_example.lua
-+++ b/binaries/project/human_example_resources/scripts/human_example.lua
+--- a/resources/human_example/scripts/human_example.lua
++++ b/resources/human_example/scripts/human_example.lua
 @@ -24,11 +24,11 @@
  }
  local active_mode_idx = 1

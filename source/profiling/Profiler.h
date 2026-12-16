@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <string>
 #include <thread>
 #include <vector>
+#include "HardwareMonitor.h"
 #include "TimeBlock.h"
 #include <algorithm>
 //====================
@@ -64,6 +65,7 @@ namespace spartan
             float fps_rendered = 0, fps_generated = 0;
             float latency_ms = 0, fg_latency_ms = 0;
             float ram_used_mb = 0, vram_used_mb = 0, vram_budget_mb = 0;
+            HardwareUsage usage;
             uint32_t presents = 1, width = 0, height = 0;
             bool latency_valid = false, vsync = false, unlocked = false;
             bool render_thread = false, dynamic_resolution = false;

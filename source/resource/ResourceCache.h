@@ -210,8 +210,6 @@ namespace spartan
         // directories
         static void AddResourceDirectory(ResourceDirectory type, const std::string& directory);
         static std::string GetResourceDirectory(ResourceDirectory type);
-        static void SetProjectDirectory(const char* directory);
-        static std::string GetProjectDirectoryAbsolute();
         static const char* GetProjectDirectory();
         static const char* GetDataDirectory();
 
@@ -221,8 +219,6 @@ namespace spartan
         // Reserve a material name while concurrent model imports are still loading it.
         static bool ReserveMaterialName(const std::string& name, const std::string& path);
         static bool IsShuttingDown();
-        static bool GetUseRootShaderDirectory();
-        static void SetUseRootShaderDirectory(const bool use_root_shader_directory);
         static const Icon& GetIcon(IconType type);
 
     private:

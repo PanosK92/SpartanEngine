@@ -38,8 +38,9 @@ namespace spartan
         // append meshlet bounds to the global buffer, returns the base meshlet offset
         static uint32_t AppendMeshletBounds(const Sb_MeshletBounds* data, uint32_t count);
 
-        // append meshlet unique-vertex remaps, returns the base offset
-        static uint32_t AppendMeshletVertices(const uint32_t* data, uint32_t count);
+        // A compact remap base counts halfwords, with bit 31 set. Raw bases count words.
+        static constexpr uint32_t packed_remap_bit = 1u << 31;
+        static uint32_t AppendMeshletVertices(const uint32_t* data, uint32_t count, const uint32_t* packed = nullptr);
 
         // append meshlet micro-indices, returns the base offset
         static uint32_t AppendMeshletMicroIndices(const uint32_t* data, uint32_t count);
@@ -84,6 +85,8 @@ namespace spartan
         struct PageStatistics
         {
             uint32_t resident = 0, pending = 0, requested = 0;
+            uint32_t medium_resident = 0, medium_peak = 0;
+            uint32_t large_resident = 0, large_peak = 0;
             uint64_t uploads = 0, evictions = 0;
         };
         static PageStatistics GetPageStatistics();
@@ -102,7 +105,7 @@ namespace spartan
 
         // Capacity hints only: stale/missing hints never affect geometry or offsets.
         using Capacity = std::array<uint32_t, 6>; // Reserve order, excluding streaming pages
-        static void ReserveForWorldLoad(const std::string& resources, const Capacity& minimum);
+        static void ReserveForWorldLoad(const std::string& resources, const Capacity& minimum, float world_page_budget = 0.0f);
         static void SaveWorldLoadCapacity(const std::string& resources);
 
         // destroy gpu buffers and clear cpu data

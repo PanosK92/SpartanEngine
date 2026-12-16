@@ -1,4 +1,4 @@
-"""Summarize binaries/ai_driver_trace.csv (written by a verbose AiDriver): where a lap loses time and why.
+"""Summarize ai_driver_trace.csv (written by a verbose AiDriver): where a lap loses time and why.
 
 usage: python tools/ai_driver/analyze_trace.py [trace.csv] [--lap N] [--bin 50] [--from M] [--to M]
 """
@@ -16,7 +16,7 @@ def load(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("path", nargs="?", default="binaries/ai_driver_trace.csv")
+    parser.add_argument("path", nargs="?", default="ai_driver_trace.csv")
     parser.add_argument("--lap", type=int)
     parser.add_argument("--bin", type=float, default=50.0, dest="bin_size")
     parser.add_argument("--from", type=float, default=-math.inf, dest="start")

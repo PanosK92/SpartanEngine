@@ -1451,10 +1451,13 @@ namespace
     struct PerformanceOverlayControls
     {
         bool hovered = false;
+        bool compact = false;
         ImVec2 close_min;
         ImVec2 close_max;
         ImVec2 layout_min;
         ImVec2 layout_max;
+        ImVec2 usage_min;
+        ImVec2 usage_max;
     };
 
     PerformanceOverlayControls performance_overlay_controls(const ImVec2& image_min, const ImVec2& image_max)
@@ -1487,10 +1490,14 @@ namespace
         controls.close_max  = ImVec2(right, panel_min.y + size);
         controls.layout_min = ImVec2(controls.close_min.x, controls.close_max.y + gap);
         controls.layout_max = ImVec2(right, controls.layout_min.y + size);
+        controls.compact    = cvar_performance_metrics.GetValueAs<float>() >= 2.0f;
+        controls.usage_min  = ImVec2(controls.close_min.x, controls.layout_max.y + gap);
+        controls.usage_max  = ImVec2(right, controls.usage_min.y + size);
 
         // the gap between the column and the panel stays live so the buttons do not vanish on the way over
+        const float bottom   = controls.compact ? controls.layout_max.y : controls.usage_max.y;
         const bool in_panel  = ImGui::IsMouseHoveringRect(panel_min, panel_max, false);
-        const bool in_column = ImGui::IsMouseHoveringRect(ImVec2(controls.close_min.x, panel_min.y), ImVec2(panel_min.x, controls.layout_max.y), false);
+        const bool in_column = ImGui::IsMouseHoveringRect(controls.close_min, ImVec2(panel_min.x, bottom), false);
         controls.hovered     = in_panel || in_column;
 
         return controls;
@@ -1510,7 +1517,7 @@ namespace
         const float rounding = ui::scaled(3.0f);
         const float inset    = ui::scaled(7.0f);
         const float stroke   = ui::scaled(1.5f);
-        const bool compact   = cvar_performance_metrics.GetValueAs<float>() >= 2.0f;
+        const bool compact   = controls.compact;
 
         auto button = [&](const ImVec2& min, const ImVec2& max, const char* tooltip)
         {
@@ -1549,6 +1556,22 @@ namespace
                 const float mid = IM_ROUND((a.y + b.y) * 0.5f);
                 draw->AddLine(ImVec2(a.x, mid), ImVec2(b.x, mid), glyph, stroke);
             }
+        }
+
+        // Keep the switch accessible even when the utilization rows are hidden.
+        if (!compact)
+        {
+            auto& registry = ConsoleRegistry::Get();
+            const bool enabled = registry.GetAs<float>("r.performance_usage") != 0.0f;
+            const bool hovered = button(controls.usage_min, controls.usage_max,
+                enabled ? "Turn off CPU and GPU usage sampling" : "Turn on CPU and GPU usage sampling");
+            const ImVec2 size = ImGui::CalcTextSize("%");
+            const ImVec2 pos(IM_ROUND((controls.usage_min.x + controls.usage_max.x - size.x) * 0.5f),
+                             IM_ROUND((controls.usage_min.y + controls.usage_max.y - size.y) * 0.5f));
+            const ImVec4& tint = enabled ? style::color_accent_hi : style::color_text_muted;
+            draw->AddText(pos, ui::color(hovered ? style::color_text : tint), "%");
+            if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                registry.SetValueFromString("r.performance_usage", enabled ? "0" : "1");
         }
 
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))

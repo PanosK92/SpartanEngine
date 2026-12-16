@@ -67,7 +67,7 @@ The `Network` table exposes the functions above, with events returned as
 `{ type = "connected" | "disconnected" | "failed" | "message", peer, data }`, and
 `ComponentType.NetworkSync` exposes `Get/SetNetworkId`, `Get/SetOwner`, `Get/SetInterpolate` and
 `IsLocallyOwned`. See [Lua scripting](../../docs/scripting.md) and
-`project/multiplayer_example_resources/scripts/multiplayer_example.lua`.
+`resources/multiplayer_example/scripts/multiplayer_example.lua`.
 
 ## Example
 

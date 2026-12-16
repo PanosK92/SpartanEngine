@@ -193,14 +193,7 @@ namespace asset_viewer_common
     {
         const auto engine_relative = [](const string& path_value)
         {
-            const string normalized = normalized_path(path_value);
-            const size_t cache_pos = normalized.find("cache/");
-            if (cache_pos != string::npos)
-            {
-                return normalized.substr(cache_pos);
-            }
-            const size_t project = normalized.find("project/");
-            return project == string::npos ? normalized : normalized.substr(project);
+            return normalized_path(spartan::FileSystem::GetRelativePath(path_value));
         };
         const string relative_value =
             engine_relative(value);

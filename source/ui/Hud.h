@@ -21,7 +21,7 @@ namespace spartan::hud
     // relative to the game view, -1 when there is no game view
     math::Vector2 get_mouse_position();
 
-    // path is relative to the working directory (binaries), the name is what text and text_width take
+    // path is relative to the project root, the name is what text and text_width take
     bool load_font(const std::string& name, const std::string& path);
 
     void rect(float x, float y, float w, float h, const math::Vector4& color, float rounding);

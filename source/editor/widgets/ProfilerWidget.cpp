@@ -723,6 +723,13 @@ void Profiler::DrawFindings(const Capture& capture, float height)
     for (size_t i = 0; i < analysis.findings.size(); ++i)
     {
         const auto& f = analysis.findings[i];
+        if (f.kind == "gpu_contention")
+        {
+            ImGui::TextColored(ImGui::Style::color_warning, "%s", f.title.c_str());
+            ImGui::TextWrapped("%s", f.detail.c_str());
+            if (i + 1 < analysis.findings.size()) ImGui::Separator();
+            continue;
+        }
         ImGui::PushID(static_cast<int>(i));
         const bool active = m_highlight_end > m_highlight_start && m_highlight_start == f.start && m_highlight_end == f.end;
         char text[512];

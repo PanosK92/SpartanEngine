@@ -93,7 +93,7 @@ render_menu() {
     printf "  %s│%s   %s%s[4]%s  %s%sXcode · Metal%s                     %srecommended (macOS)%s           %s│%s\n" "$C_CYAN" "$C_RST" "$C_BOLD" "$C_ACCENT" "$C_RST" "$C_BOLD" "$C_TEXT" "$C_RST" "$C_OK" "$C_RST" "$C_CYAN" "$C_RST"
     printf "  %s│%s                                                                        %s│%s\n" "$C_CYAN" "$C_RST" "$C_CYAN" "$C_RST"
     printf "  %s├────────────────────────────────────────────────────────────────────────┤%s\n" "$C_CYAN" "$C_RST"
-    printf "  %s│%s   %s%s[S]%s  %sSync dependencies only%s  %sStage data & runtime libraries%s          %s│%s\n" "$C_CYAN" "$C_RST" "$C_BOLD" "$C_TEXT" "$C_RST" "$C_TEXT" "$C_RST" "$C_MUTED" "$C_RST" "$C_CYAN" "$C_RST"
+    printf "  %s│%s   %s%s[S]%s  %sSync dependencies only%s  %sStage runtime libraries%s                 %s│%s\n" "$C_CYAN" "$C_RST" "$C_BOLD" "$C_TEXT" "$C_RST" "$C_TEXT" "$C_RST" "$C_MUTED" "$C_RST" "$C_CYAN" "$C_RST"
     printf "  %s│%s   %s%s[F]%s  %sFast regenerate%s         %s%s│%s\n" "$C_CYAN" "$C_RST" "$C_BOLD" "$C_TEXT" "$C_RST" "$C_TEXT" "$C_RST" "$fast_badge" "$C_CYAN" "$C_RST"
     printf "  %s│%s   %s%s[0]%s  %sExit%s                                                            %s│%s\n" "$C_CYAN" "$C_RST" "$C_BOLD" "$C_MUTED" "$C_RST" "$C_MUTED" "$C_RST" "$C_CYAN" "$C_RST"
     printf "  %s╰────────────────────────────────────────────────────────────────────────╯%s\n\n" "$C_CYAN" "$C_RST"

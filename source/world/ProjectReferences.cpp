@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "ProjectReferences.h"
+#include "resource/ProjectPaths.h"
 #include "../mcp/McpJson.h"
 #include <charconv>
 
@@ -39,8 +40,9 @@ namespace spartan::project_health::detail
         bool rooted(string_view s)
         {
             if (s.starts_with("./") || s.starts_with(".\\")) s.remove_prefix(2);
-            return s.starts_with("project/") || s.starts_with("project\\") || s.starts_with("data/") || s.starts_with("Data/") ||
-                   s.starts_with("binaries/project/") || s.starts_with("/") || (s.size() > 2 && s[1] == ':' && s[2] == '/');
+            return (s.find_first_of("/\\") != string_view::npos && project_paths::is_content(s)) ||
+                   s.starts_with("data/") || s.starts_with("Data/") || s.starts_with("worlds/") ||
+                   s.starts_with("/") || (s.size() > 2 && s[1] == ':' && s[2] == '/');
         }
 
         bool has_extension(string_view s)
@@ -67,11 +69,7 @@ namespace spartan::project_health::detail
                     target.find("://") != string::npos || target.find('\0') != string::npos)
                     return;
                 replace(target.begin(), target.end(), '\\', '/');
-                if (kind != Kind::relative)
-                {
-                    if (target.starts_with("binaries/project/")) target.erase(0, 9);
-                    if (target.starts_with("Data/")) target[0] = 'd';
-                }
+                if (kind != Kind::relative && target.starts_with("Data/")) target[0] = 'd';
                 if (kind == Kind::path && !rooted(target)) kind = Kind::relative;
                 if (seen.insert(target + static_cast<char>(kind)).second)
                     result.links.push_back({move(target), detail, kind});
@@ -346,7 +344,7 @@ namespace spartan::project_health::detail
                 }
                 if (value.empty()) continue;
                 // An escaped byte or newline in a UI label is not a path separator.
-                if (value.find('\\') != string::npos && value.find("\\\\") == string::npos && !value.starts_with("project\\"))
+                if (value.find('\\') != string::npos && value.find("\\\\") == string::npos && !rooted(value))
                     continue;
                 replace(value.begin(), value.end(), '\\', '/');
                 const bool assigned = (i == 2 || (i == 3 && tokens[0].value == "local")) && tokens[i - 1].value == "=";
@@ -398,24 +396,29 @@ namespace spartan::project_health::detail
                 else if (before.ends_with("GetByName<Mesh>(")) out.add(string(value) + ".mesh", detail, Kind::fallback);
                 else if (before.ends_with("GetByName<RHI_Texture>(")) out.add(string(value) + ".texture", detail, Kind::fallback);
             }
-            for (size_t pos = 0; (pos = line.find("project", pos)) != string_view::npos; )
+            // Find a complete content folder before the first slash, including in
+            // single-quoted scripts and documentation outside a string literal.
+            for (size_t pos = 0; (pos = line.find_first_of("/\\", pos)) != string_view::npos; )
             {
-                const size_t start = pos;
-                pos += 7;
-                if (pos == line.size() || (line[pos] != '/' && line[pos] != '\\')) continue;
-                const char before = start ? line[start - 1] : ' ';
-                if (isalnum(static_cast<unsigned char>(before)) || before == '_') continue;
+                const size_t slash = pos++;
+                size_t start = slash;
+                while (start && (isalnum(static_cast<unsigned char>(line[start - 1])) || line[start - 1] == '_')) --start;
+                if (start == slash || !project_paths::is_content(line.substr(start, slash - start))) continue;
+                size_t prefix = start;
+                if (prefix >= 2 && line.substr(prefix - 2, 2) == "./") prefix -= 2;
+                const char before = prefix ? line[prefix - 1] : ' ';
+                if (before == '/' || before == '\\') continue;
                 const bool quoted = before == '"' || before == '\'';
                 size_t end = line.find_first_of(quoted ? "\"'\r\n" : " \t\r\n'\"<>;()[]", pos);
                 if (end == string_view::npos) end = line.size();
                 string path(line.substr(start, end - start));
                 pos = end;
                 if (const size_t marker = path.find_first_of("*%{"); marker != string::npos) path.resize(marker);
-                if (path.size() <= 8) continue;
+                if (path.size() <= slash - start + 1) continue;
                 if (has_extension(path)) out.add(path, detail, Kind::optional);
                 // Code mentions top-level roots (including this scanner's own rules) frequently.
                 // A partial string must identify something inside the root to protect a subtree.
-                else if (quoted && path.find_first_of("/\\", 8) < path.size() - 1)
+                else if (quoted)
                     out.add(path, detail, Kind::prefix);
             }
         }
@@ -446,7 +449,7 @@ namespace spartan::project_health::detail
                     else if (command == "newmtl")
                         out.add(FileSystem::ToSnakeCase(string(value)) + ".xml", "material", Kind::optional);
                 }
-                else if (line.find("project") != string_view::npos || line.find("GetByName<") != string_view::npos ||
+                else if (line.find_first_of("/\\") != string_view::npos || line.find("GetByName<") != string_view::npos ||
                          line.find(".xml") != string_view::npos || line.find(".mesh") != string_view::npos ||
                          line.find(".texture") != string_view::npos)
                     source_line(out, line, "line " + to_string(number));
@@ -598,14 +601,13 @@ namespace spartan::project_health::detail
             {
                 scan_xml(out, document.document_element());
                 if (document.child("Material")) packed_slots(out, path);
-                const string stem = utf8(path.stem());
-                if (stem.starts_with("sequencer_"))
+                if (path.parent_path().filename() == "timelines")
                 {
                     for (auto take : document.document_element().children("race_take"))
                     {
                         const string name = take.attribute("name").value();
                         if (!name.empty())
-                            out.add(stem.substr(10) + "_resources/race_" + name + ".take", "race_take.name", Kind::relative);
+                            out.add("race_" + name + ".take", "race_take.name", Kind::relative);
                     }
                 }
             }

@@ -1185,19 +1185,9 @@ void Documentation::load_library()
     m_root.clear();
     m_remote = false;
 
-    // the engine runs from binaries/, the docs ship with the repository one level up
-    for (const char* candidate : { "../", "./", "../../" })
-    {
-        if (fs::exists(fs::path(candidate) / "docs" / "README.md"))
-        {
-            m_root = normalize_path(candidate);
-            if (m_root.empty() || m_root.back() != '/')
-            {
-                m_root += '/';
-            }
-            break;
-        }
-    }
+    const string root = FileSystem::GetExecutableDirectory();
+    if (fs::exists(fs::path(root) / "docs" / "README.md"))
+        m_root = normalize_path(root) + "/";
 
     // without a repository the pages come from github, the copy from an earlier session shows while this one refreshes it
     if (m_root.empty())
@@ -1847,11 +1837,11 @@ void Documentation::OnTickVisible()
     {
         if (download == download_running)
         {
-            ImGui::TextWrapped("There is no repository next to binaries/, downloading the documentation from GitHub...");
+            ImGui::TextWrapped("Downloading documentation from GitHub...");
         }
         else
         {
-            ImGui::TextWrapped("There is no repository next to binaries/ and the documentation could not be downloaded from GitHub.");
+            ImGui::TextWrapped("Documentation is unavailable locally and could not be downloaded from GitHub.");
             if (ImGui::Button("Retry"))
             {
                 start_download();

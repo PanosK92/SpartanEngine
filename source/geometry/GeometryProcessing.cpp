@@ -400,6 +400,11 @@ namespace spartan::geometry_processing
         }
     }
 
+    size_t meshlet_count_bound(size_t index_count)
+    {
+        return meshopt_buildMeshletsBound(index_count, meshlet_max_vertices, meshlet_max_triangles);
+    }
+
     void build_meshlets(
         const std::vector<RHI_Vertex_PosTexNorTan>& vertices,
         std::vector<uint32_t>& indices,
@@ -428,7 +433,7 @@ namespace spartan::geometry_processing
         const float diagonal = extent.Length();
 
         // worst case meshlet count, used for buffer allocation
-        const size_t max_meshlets = meshopt_buildMeshletsBound(index_count, meshlet_max_vertices, meshlet_max_triangles);
+        const size_t max_meshlets = meshlet_count_bound(index_count);
 
         std::vector<meshopt_Meshlet> meshlets(max_meshlets);
         // meshoptimizer emits a contiguous remap and one byte per input index.

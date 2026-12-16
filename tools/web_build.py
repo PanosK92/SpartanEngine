@@ -5,8 +5,8 @@
 
 # builds spartan for the browser, webgpu through emscripten
 #   python tools/web_build.py deps    fetches and builds the wasm dependencies into third_party/libraries/web
-#   python tools/web_build.py engine  compiles and links binaries/web/spartan.html
-#   python tools/web_build.py serve   serves binaries/web on http://localhost:8080
+#   python tools/web_build.py engine  compiles and links web/spartan.html
+#   python tools/web_build.py serve   serves web on http://localhost:8080
 #   python tools/web_build.py all     deps, engine, then serve
 # needs emsdk (EMSDK or ~/emsdk), cmake, ninja and git
 
@@ -27,8 +27,8 @@ ROOT      = Path(__file__).resolve().parent.parent
 THIRD     = ROOT / "third_party"
 DEPS_SRC  = Path(os.environ.get("SPARTAN_WEB_DEPS", Path.home() / "spartan_web_deps"))
 LIB_DIR   = THIRD / "libraries" / "web"
-BUILD_DIR = ROOT / "binaries" / "build" / "web"
-OUT_DIR   = ROOT / "binaries" / "web"
+BUILD_DIR = ROOT / "build" / "web"
+OUT_DIR   = ROOT / "web"
 
 PHYSX_REPO     = "https://github.com/NVIDIA-Omniverse/PhysX.git"
 PHYSX_REF      = "b97365c6ddb32fda8469bc788ec18024862b0368" # 5.12, the commit third_party/physx headers come from
@@ -456,14 +456,14 @@ def write_engine(ninja, object_root, libraries):
         objects.append(obj)
 
     shell = BUILD_DIR / "shell.html"
-    data = OUT_DIR / "spartan.data.stamp"
+    data = BUILD_DIR / "spartan.data.stamp"
     # lz4 keeps the package small, models and shaders are text and static hosts cap file sizes (github pages at 100 MB)
     link_flags = COMMON_FLAGS + PORT_FLAGS + [
         "-sLZ4=1", "-sALLOW_MEMORY_GROWTH=1", "-sINITIAL_MEMORY=128MB", "-sMAXIMUM_MEMORY=2GB", "-sSTACK_SIZE=16MB",
         "-sENVIRONMENT=web", "-sEXIT_RUNTIME=0", "-sASSERTIONS=1", "-sFORCE_FILESYSTEM=1", "-sEXPORTED_RUNTIME_METHODS=FS",
         "-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$Browser,$UTF8ToString,$WebGPU",
         "-sEXPORTED_FUNCTIONS=_main,_emwgpuCreateAdapter,_emwgpuCreateDevice,_emwgpuCreateQueue",
-        "--shell-file", str(shell), "--preload-file", str(BUILD_DIR / "data") + "@/data", "--preload-file", str(BUILD_DIR / "cache") + "@/cache", "--preload-file", str(BUILD_DIR / "worlds") + "@/worlds", "--preload-file", str(BUILD_DIR / "project") + "@/project", "--preload-file", str(BUILD_DIR / "root") + "@/"
+        "--shell-file", str(shell), "--preload-file", str(BUILD_DIR / "root") + "@/"
     ]
     output = OUT_DIR / "spartan.html"
     ninja.build([output], "link", objects + libraries, implicit=[shell, data], variables={"flags": flags_string(link_flags)})
@@ -473,59 +473,46 @@ def write_engine(ninja, object_root, libraries):
 # data -------------------------------------------------------------------------------------------
 
 def stage_data(world, shader_cache, game):
-    # the browser preloads data/ into its in-memory file system, the shader cache rides along so nothing compiles at runtime
-    data = BUILD_DIR / "data"
-    source = ROOT / "binaries" / "data"
-    if data.is_dir():
-        shutil.rmtree(data)
-    ignore = shutil.ignore_patterns("*.pdb", "*.dll", "*.exe", "intro.mp4")
-    shutil.copytree(source, data, ignore=ignore)
-    # the shaders resolve their cache next to the executable, which is / in the browser
-    cache = BUILD_DIR / "cache"
-    if cache.is_dir():
-        shutil.rmtree(cache)
-    if shader_cache.is_dir():
-        shutil.copytree(shader_cache, cache / "generated_cache" / "webgpu_shaders")
-    else:
-        print("warning: no webgpu shader cache, run the desktop webgpu build once so the browser has shaders", flush=True)
-    worlds = BUILD_DIR / "worlds"
-    if worlds.is_dir():
-        shutil.rmtree(worlds)
-    worlds.mkdir(parents=True)
-    project = BUILD_DIR / "project"
-    if project.is_dir():
-        shutil.rmtree(project)
-    project.mkdir(parents=True)
-    if world:
-        world_path = ROOT / "worlds" / world
-        shutil.copy2(world_path, worlds / world_path.name)
-        assets = world_path.with_suffix("")
-        if assets.is_dir():
-            shutil.copytree(assets, worlds / assets.name)
-        # the world's own scripts, the companion <world>.lua among them is not named by the world
-        scripts = ROOT / "binaries" / "project" / (world_path.stem + "_resources") / "scripts"
-        if scripts.is_dir():
-            shutil.copytree(scripts, project / scripts.parent.name / "scripts")
-        for path in project_references(world_path, scripts):
-            source_path = ROOT / "binaries" / path
-            target_path = BUILD_DIR / path
-            if source_path.suffix.lower() in MODEL_EXTENSIONS:
-                shutil.copytree(source_path.parent, target_path.parent, dirs_exist_ok=True)
-            elif source_path.is_dir():
-                shutil.copytree(source_path, target_path, dirs_exist_ok=True)
-            else:
-                target_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source_path, target_path)
-    # name.web.ext is the lighter browser copy of name.ext (tools/web/make_web_variant.py), it ships under the original name
-    for variant in sorted(project.rglob("*.web.*")):
-        original = variant.with_name(variant.name.replace(".web.", ".", 1))
-        variant.replace(original)
-        print(f"packaging the web variant of {original.relative_to(BUILD_DIR).as_posix()}", flush=True)
-    # files next to the executable, a game.xml there boots the world as a shipped game: no editor, play mode from the first frame
+    # Mount one tree at / so browser and desktop resolve the same project-relative paths.
     root = BUILD_DIR / "root"
     if root.is_dir():
         shutil.rmtree(root)
-    root.mkdir(parents=True)
+    source = ROOT / "data"
+    ignore = shutil.ignore_patterns("*.pdb", "*.dll", "*.exe", "intro.mp4", "__pycache__", "generated_cache", "sources")
+    shutil.copytree(source, root / "data", ignore=ignore)
+    if shader_cache.is_dir():
+        shutil.copytree(shader_cache, root / "cache" / "shaders" / "webgpu")
+    else:
+        print("warning: no webgpu shader cache, run the desktop webgpu build once so the browser has shaders", flush=True)
+    if world:
+        if Path(world).name != world or Path(world).suffix != ".world":
+            raise ValueError("--world needs a filename under worlds/")
+        world_path = ROOT / "worlds" / world
+        (root / "worlds").mkdir()
+        shutil.copy2(world_path, root / "worlds" / world)
+        assets = Path() if world_path.stem == "game" else Path("resources") / world_path.stem
+        scripts = assets / "scripts"
+        if (ROOT / scripts).is_dir():
+            shutil.copytree(ROOT / scripts, root / scripts, ignore=ignore)
+        companions = [Path("timelines") / (world_path.stem + ".xml"), assets / "terrain" / "terrain_sculpt.bin"]
+        model_folders = set()
+        for path in project_references(world_path, ROOT / scripts, companions):
+            source_path = ROOT / path
+            target_path = root / path
+            if source_path.suffix.lower() in MODEL_EXTENSIONS:
+                # Keep external buffers, textures and web variants alongside the imported model.
+                if path.parent not in model_folders:
+                    shutil.copytree(source_path.parent, target_path.parent, ignore=ignore, dirs_exist_ok=True)
+                    model_folders.add(path.parent)
+            else:
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                variant = source_path.with_suffix(".web" + source_path.suffix)
+                shutil.copy2(variant if variant.is_file() else source_path, target_path)
+    # name.web.ext is the lighter browser copy of name.ext (tools/web/make_web_variant.py), it ships under the original name
+    for variant in sorted(root.rglob("*.web.*")):
+        original = variant.with_name(variant.name.replace(".web.", ".", 1))
+        variant.replace(original)
+        print(f"packaging the web variant of {original.relative_to(root).as_posix()}", flush=True)
     if game:
         start_world = "worlds/" + Path(world).name
         (root / "game.xml").write_text(f'<?xml version="1.0"?>\n<Game name="Spartan Engine" start_world="{start_world}">\n  <Window mode="maximized" />\n</Game>\n', encoding="utf-8")
@@ -538,27 +525,39 @@ def stage_data(world, shader_cache, game):
     shell = shell.replace("SPARTAN_LOGO_PNG", logo)
     # a game loads its start world itself, passing --world as well would load it twice
     write_if_changed(BUILD_DIR / "shell.html", shell.replace("SPARTAN_DEFAULT_WORLD", "worlds/" + Path(world).name if world and not game else ""))
-    staged = sorted((str(f.relative_to(BUILD_DIR)), f.stat().st_size) for folder in (data, cache, worlds, project, root) for f in folder.rglob("*") if f.is_file())
-    write_if_changed(OUT_DIR / "spartan.data.stamp", str(world) + (" game" if game else "") + "\n" + "\n".join(f"{name} {size}" for name, size in staged))
+    # copy2 preserves modification times, including edits that leave a file the same size.
+    staged = sorted(f"{f.relative_to(root).as_posix()} {f.stat().st_size} {f.stat().st_mtime_ns}"
+                    for f in root.rglob("*") if f.is_file() and f != root / "game.xml")
+    write_if_changed(BUILD_DIR / "spartan.data.stamp", str(world) + (" game" if game else "") + "\n" + "\n".join(staged))
 
 
-MODEL_EXTENSIONS = {".gltf", ".glb", ".obj", ".fbx", ".dae", ".blend", ".mesh"}
+MODEL_EXTENSIONS = {".gltf", ".glb", ".obj", ".fbx", ".dae", ".blend"}
+# Same project asset roots as source/resource/ProjectPaths.h.
+CONTENT_FOLDERS = {
+    "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps", "locations", "materials",
+    "meshes", "models", "music", "particles", "prefabs", "previews", "resources", "scripts", "surfaces",
+    "terrain", "textures", "timelines", "trees", "wildlife",
+}
 
 
-def project_references(world_path, scripts):
-    # a world pulls project assets in through its xml and the lua scripts it attaches, those scripts load further assets
-    pattern = re.compile(r"project/[A-Za-z0-9_\-./]+\.[A-Za-z0-9]+")
-    found, pending, visited = set(), [world_path] + sorted(scripts.glob("*.lua")), set()
+def project_references(world_path, scripts, companions):
+    # Only follow runtime asset paths. The desktop project root also contains the engine source and SDKs.
+    pattern = re.compile(r"""["'](?:\./)?([a-z_]+/[^"'<>\r\n:*?]+?\.[a-zA-Z0-9]+)["']""")
+    found = {path for path in companions if (ROOT / path).is_file()}
+    pending = [world_path] + sorted(scripts.rglob("*.lua")) + [ROOT / path for path in found if path.suffix == ".xml"]
+    visited = set()
     while pending:
         file = pending.pop()
-        if file in visited or not file.is_file():
+        if file in visited:
             continue
         visited.add(file)
-        for match in pattern.findall(file.read_text(encoding="utf-8", errors="ignore")):
-            if (ROOT / "binaries" / match).exists():
-                found.add(match)
-                if match.endswith(".lua"):
-                    pending.append(ROOT / "binaries" / match)
+        for match in pattern.findall(file.read_text(encoding="utf-8", errors="ignore").replace("\\", "/")):
+            path = Path(match)
+            if path.parts[0] not in CONTENT_FOLDERS or ".." in path.parts or path in found or not (ROOT / path).is_file():
+                continue
+            found.add(path)
+            if path.suffix.lower() in {".lua", ".xml", ".prefab", ".car"}:
+                pending.append(ROOT / path)
     for match in sorted(found):
         print(f"packaging {match}", flush=True)
     return sorted(found)
@@ -621,7 +620,7 @@ def main():
     parser = argparse.ArgumentParser(description="build spartan for the web")
     parser.add_argument("command", choices=["deps", "engine", "serve", "all"])
     parser.add_argument("--world", default="", help="world file under worlds/ to package, empty packages none")
-    parser.add_argument("--shader-cache", type=Path, default=ROOT / "binaries" / "cache" / "generated_cache" / "webgpu_shaders", help="wgsl cache the desktop webgpu build wrote")
+    parser.add_argument("--shader-cache", type=Path, default=ROOT / "cache" / "shaders" / "webgpu", help="wgsl cache the desktop webgpu build wrote")
     parser.add_argument("--game", action="store_true", help="ship --world as a game, without the editor and in play mode from the start")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--jobs", type=int, default=0)

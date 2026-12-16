@@ -45,9 +45,19 @@ namespace spartan::layered_road_surface
             prefix=layer==0 ? "asphalt_" : "paint_";
             suffix=".jpg";
         }
-        auto path_for = [&](const char* channel)
+        // Projects without a separate road bake use the shared asphalt scan.
+        const bool use_scan = layer != 2 && config.layered_roads_baked_dir.empty()
+            && !std::filesystem::is_regular_file(directory/(prefix+"diff"+suffix));
+        if (use_scan)
         {
-            return (directory/(prefix+channel+suffix)).generic_string();
+            directory = config.layered_roads_material_dir;
+            prefix = "asphalt_track_";
+            suffix = "_4k.jpg";
+        }
+        auto path_for = [&](const std::string& channel)
+        {
+            const auto extension = use_scan && channel == "height" ? "_4k.png" : suffix;
+            return (directory/(prefix+channel+extension)).generic_string();
         };
         material->SetTexture(MaterialTextureType::Color, path_for("diff"));
         material->SetTexture(MaterialTextureType::Normal, path_for("nor_gl"));

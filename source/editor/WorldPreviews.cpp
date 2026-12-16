@@ -99,7 +99,7 @@ namespace
     constexpr auto preview_refresh_max_age        = chrono::hours(24 * 7);
     constexpr uint32_t max_concurrent_loads       = 8;
     constexpr uint32_t max_gpu_uploads_per_frame  = 4;
-    constexpr const char* preview_cache_directory = "cache/generated_cache/world_previews";
+    constexpr const char* preview_cache_directory = "cache/world_previews";
 
     void downscale_preview(spartan::RHI_Texture* texture)
     {
@@ -309,7 +309,7 @@ namespace
 
     string get_preview_directory()
     {
-        return string(spartan::ResourceCache::GetProjectDirectory()) + "/previews";
+        return "previews";
     }
 
     string get_authored_preview_path(const string& world_file_path)

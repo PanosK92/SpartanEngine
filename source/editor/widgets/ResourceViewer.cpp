@@ -59,20 +59,12 @@ namespace
         }
     }
 
-    // "./project/car_playground_example_resources/albedo.texture" reads as "car_playground_example_resources/albedo.texture",
-    // every path starts in the project folder so the prefix carries no information
     string readable_path(const string& path)
     {
         string result = path;
         replace(result.begin(), result.end(), '\\', '/');
-        for (const char* prefix : { "./project/", "project/", "./" })
-        {
-            if (result.rfind(prefix, 0) == 0)
-            {
-                result = result.substr(strlen(prefix));
-                break;
-            }
-        }
+        if (result.starts_with("./"))
+            result.erase(0, 2);
         return result;
     }
 

@@ -994,12 +994,17 @@ namespace spartan
         bool ray_tracing_pending_blas = false;
         bool ray_tracing_membership_dirty = false;
 
-        bool needs_finest_blas(bool reference)
+        TConsoleVar<float> cvar_rt_resident_scenery("r.rt_resident_scenery", 0.0f,
+            "Trace resident terrain and roadside meshes in real time. Path tracing always uses full detail.");
+
+        bool needs_finest_blas(bool reference, const Render* render)
         {
             // A detailed raster receiver inside its coarse ray proxy shadows itself.
             // ReSTIR PT and screen-probe RT GI trace bounces and visibility from the detailed raster G-buffer,
             // so clustered opaque meshes (e.g. concave arches/vaults) need their finest BLAS too.
-            return reference || cvar_restir_pt.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>();
+            if (reference || cvar_restir_pt.GetValueAs<bool>()) return true;
+            return cvar_ray_traced_gi.GetValueAs<bool>() &&
+                !(render->HasFlag(RenderFlags::ResidentRayProxy) && cvar_rt_resident_scenery.GetValueAs<bool>());
         }
 
         void prepare_ray_tracing_renders()
@@ -1013,7 +1018,6 @@ namespace spartan
             ray_tracing_instanced_renders.clear();
             ray_tracing_pending_blas = false;
             const bool reference = Renderer::IsPathTracingActive();
-            const bool finest = needs_finest_blas(reference);
             const bool full_transport = reference || (cvar_restir_pt.GetValueAs<bool>() && !Renderer::IsStereoView());
             const bool show_text_3d = cvar_text_3d.GetValueAs<bool>();
             const Entity* ocean_entity = Renderer::m_pass_state.ocean ? Renderer::m_pass_state.ocean->GetEntity() : nullptr;
@@ -1062,7 +1066,7 @@ namespace spartan
                     // Prepare resident geometry independently of TLAS visibility. Otherwise
                     // travelling across a culling boundary starts another BLAS burst and
                     // temporarily disables ray-traced lighting for the whole frame.
-                    const bool missing = !render->HasAccelerationStructure(finest);
+                    const bool missing = !render->HasAccelerationStructure(needs_finest_blas(reference, render));
                     batch.missing |= missing;
                     if (missing) batch.builds.push_back(render);
                     // Keep the same off-screen shadow/reflection visibility budget.
@@ -2015,7 +2019,10 @@ namespace spartan
                 RenderSecondaryView(secondary_camera_entity, secondary_render_root_entity, secondary_width, secondary_height);
             }
 
-            UpdateDrawCalls();
+            ray_tracing_prepared_at = -1.0;
+            future<void> rt_candidates;
+            const bool collect_rt = m_tlas && !Xr::IsSessionRunning() && !secondary_render_root_active && !IsPathTracingActive();
+            UpdateDrawCalls(collect_rt ? &rt_candidates : nullptr);
 
             // This slot has retired and UpdateDrawCalls has finished sizing its buffers.
             // Copy only the mapped bytes while the main thread prepares lights and the TLAS.
@@ -2055,13 +2062,9 @@ namespace spartan
                     }
                 }
             }
-            // The scene is stable here. Gather TLAS candidates while the main thread
-            // uploads draw buffers, then join before frame constants consume the result.
-            ray_tracing_prepared_at = -1.0;
-            future<void> rt_candidates;
-            if (m_tlas && !Xr::IsSessionRunning() && !secondary_render_root_active && !IsPathTracingActive())
-                rt_candidates = ThreadPool::AddTask(prepare_ray_tracing_renders);
             TickUploadBindlessDependencies(indirect_upload.valid());
+
+            // Join before frame constants consume the TLAS candidate list.
             if (rt_candidates.valid())
             {
                 SP_PROFILE_CPU_START("rt_collect_wait");
@@ -6547,6 +6550,7 @@ namespace spartan
         // the cull pipeline drops survivors silently once a budget is hit, tracked so the log below can name the culprit
         uint64_t expected_survivors_worst_case = 0;
         uint64_t expected_instances_worst_case = 0;
+        uint64_t expected_impostors_worst_case = 0;
 
         struct IndirectPlan
         {
@@ -6721,7 +6725,13 @@ namespace spartan
                 PlanExpandedCommit(plan.dc->render, p, plan.task_base, plan.dc->instance_count,
                     indirect_draw_capacity, expected_instances_worst_case, expected_survivors_worst_case,
                     expanded, commit_slots[p]);
-                m_has_impostor_indirect |= commit_slots[p].canopy;
+                // Only a canopy's first range can emit its proxy. Extra ranges suppress it
+                // and the late cull skips crossfades already emitted in the early pass.
+                if (commit_slots[p].canopy)
+                {
+                    m_has_impostor_indirect = true;
+                    expected_impostors_worst_case += plan.dc->instance_count;
+                }
                 if (commit_slots[p].commit_clusters || commit_slots[p].attach_proxy)
                 {
                     active_expand_plans.push_back(static_cast<uint32_t>(p));
@@ -6761,7 +6771,7 @@ namespace spartan
         }
 
         // Report the conservative pre-cull meshlet bound once per session.
-        EnsureCullingBufferCapacity(m_indirect_draw_count, expected_instances_worst_case, expected_survivors_worst_case);
+        EnsureCullingBufferCapacity(m_indirect_draw_count, expected_instances_worst_case, expected_survivors_worst_case, expected_impostors_worst_case);
         const uint32_t meshlet_instance_capacity = GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount();
         static bool s_logged_survivor_overflow   = false;
         if (!s_logged_survivor_overflow && expected_survivors_worst_case > meshlet_instance_capacity)
@@ -6776,12 +6786,18 @@ namespace spartan
 
     }
 
-    void Renderer::UpdateDrawCalls()
+    void Renderer::UpdateDrawCalls(future<void>* rt_candidates)
     {
         SP_PROFILE_CPU();
         UpdateDrawCalls_ResetCounts();
         GeometryBuffer::SnapshotVertexHistory();
         UpdateDrawCalls_CollectAndSort();
+
+        // Collection has finished updating visibility and the shared scene list.
+        // TLAS selection can now read it alongside prepass and indirect draw preparation.
+        if (rt_candidates)
+            *rt_candidates = ThreadPool::AddTask(prepare_ray_tracing_renders);
+
         UpdateDrawCalls_BuildPrepass();
         UpdateDrawCalls_BuildIndirectAndCullTasks();
     }
@@ -7230,7 +7246,7 @@ namespace spartan
 
             for (Render* render : ray_tracing_build_work)
             {
-                const bool finest = needs_finest_blas(reference);
+                const bool finest = needs_finest_blas(reference, render);
                 if (!render->HasAccelerationStructure(finest))
                 {
                     if (vb_address != 0 && ib_address != 0)
@@ -7277,7 +7293,7 @@ namespace spartan
                 for (const PendingBlasEntry& entry : batch_entries)
                 {
                     entry.render->FinalizeBlasBuild(entry.used_detail);
-                    if (entry.render->HasAccelerationStructure(needs_finest_blas(reference)))
+                    if (entry.render->HasAccelerationStructure(needs_finest_blas(reference, entry.render)))
                     {
                         blas_built++;
                     }
@@ -9169,7 +9185,7 @@ namespace spartan
         RHI_CommandList::EndMarker();
     }
 
-    bool Renderer::Pass_ComputeBatchB(bool include_gi)
+    bool Renderer::Pass_ComputeBatchB(bool include_gi, bool trace_shadows_on_graphics)
     {
         bool denoise_on_graphics = false;
         RHI_CommandList::BeginMarker("compute_batch_b");
@@ -9177,7 +9193,7 @@ namespace spartan
         {
             Pass_ScreenSpaceAmbientOcclusion();
             Pass_ScreenSpaceShadows();
-            if (Pass_RayTracedShadows())
+            if (!trace_shadows_on_graphics && Pass_RayTracedShadows())
             {
                 // Keep SIGMA on one queue across camera moves. Switching queues
                 // forces NRD to drain both queues and recreate its history.
@@ -10132,12 +10148,22 @@ namespace spartan
                 RHI_Device::IsAsyncComputeConcurrent() &&
                 m_pass_state.restir.reservoirs_initialized;
 
+            const bool xr_stereo           = IsStereoView();
+            const bool early_work_recorded = !xr_stereo;
+            const bool rt_gi_async         = !IsRestirActive() && IsRayTracedGiActive() && !xr_stereo && RHI_Device::IsAsyncComputeConcurrent();
+
+            // Reflection shading and GI both update the radiance cache. Keep the
+            // graphics signal between them, then overlap independent shadow rays with GI.
+            const bool gi_after_reflections = rt_gi_async && !water_visible && fog_prepared_async &&
+                cvar_ray_traced_reflections.GetValueAs<bool>();
+            const bool trace_shadows_on_graphics = concurrent_d3d12 && gi_after_reflections;
+
             // Keep ComputeB from binding ocean textures while Graphics runs Pass_Ocean concurrently with it.
             const bool ocean_overlap_graphics = !secondary_render_root_active && ocean_prepared_async && water_visible;
             m_ocean_async_in_flight = ocean_overlap_graphics;
             RHI_Device::Bind(RHI_Frame_List::ComputeB);
-            const bool denoise_shadows = Pass_ComputeBatchB(!restir_async);
-            if (concurrent_d3d12 && cvar_ssao.GetValueAs<bool>() && !IsRestirActive() && !IsStereoView())
+            bool denoise_shadows = Pass_ComputeBatchB(!restir_async, trace_shadows_on_graphics);
+            if (concurrent_d3d12 && cvar_ssao.GetValueAs<bool>() && !IsRestirActive() && !xr_stereo)
                 RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(Renderer_RenderTarget::ssao));
             RHI_Work batch_b = RHI_Device::Submit(
                 RHI_Frame_List::ComputeB,
@@ -10171,23 +10197,9 @@ namespace spartan
                 Pass_GraphicsPhase2_ShadowsAndRT();
             }
 
-            // Clouds, particles, ocean FFT and volumetric fog run on Graphics while ComputeB executes SSAO + RT shadows,
-            // so ComputeB starts immediately after phase1 without stalling behind ocean/fog on the single Compute queue.
-            const bool xr_stereo           = IsStereoView();
-            const bool early_work_recorded = !xr_stereo;
-            const bool rt_gi_async         =
-                !IsRestirActive() &&
-                IsRayTracedGiActive() &&
-                !xr_stereo &&
-                early_work_recorded &&
-                RHI_Device::IsAsyncComputeConcurrent();
-            bool clouds_prepared_early     = false;
+            // Keep clouds, particles and ocean work on graphics so ComputeB can start after phase 1.
+            bool clouds_prepared_early = false;
             RHI_Work rt_gi_work;
-            // Inland, shade reflections while compute traces shadows. Both GI
-            // and reflection shading write the radiance cache, so start GI
-            // after shading and overlap it with lighting and denoising instead.
-            const bool gi_after_reflections = rt_gi_async && !water_visible && fog_prepared_async &&
-                cvar_ray_traced_reflections.GetValueAs<bool>();
             const bool gi_after_clouds = rt_gi_async && !gi_after_reflections;
             auto submit_gi = [&](const RHI_Work& dependency)
             {
@@ -10302,6 +10314,8 @@ namespace spartan
 
             // This batch waits for ComputeB. GI does not sample the shadow mask,
             // so it can run concurrently with SIGMA and the lighting passes.
+            if (trace_shadows_on_graphics)
+                denoise_shadows = Pass_RayTracedShadows();
             if (denoise_shadows)
                 Pass_Denoise_RayTracedShadows();
 

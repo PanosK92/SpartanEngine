@@ -157,7 +157,7 @@ namespace spartan::mcp_texture_kernel
         float normal_bevel      = 3.0f;
         float base_roughness    = 0.75f;
         float base_metalness    = 0.0f;
-        std::string font_directory = "data/fonts";
+        std::string font_directory;
         std::vector<layer> layers;
     };
 

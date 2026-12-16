@@ -36,7 +36,8 @@ namespace spartan
         PreserveCollisionGeometry = 1U << 3, // thin authored surfaces must survive physics cooking intact
         IsText3D = 1U << 4, // runtime marker for Text3D meshes so r.text_3d can hide them without mutating entity active state
         ExcludeFromPrimaryCamera = 1U << 5, // hidden from primary camera raster/PT rays, still rendered in shadows, reflections, GI and secondary views
-        OceanHull = 1U << 6 // open displacement hull, local +Z bow and +Y up, bounds exclude fittings
+        OceanHull = 1U << 6, // open displacement hull, local +Z bow and +Y up, bounds exclude fittings
+        ResidentRayProxy = 1U << 7 // generated scenery suitable for a resident real-time ray tracing proxy
     };
 
     // per-render uv overrides, each field defaults to nan meaning inherit from the material asset at draw time

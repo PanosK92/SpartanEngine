@@ -58,7 +58,7 @@ namespace spartan
     // ranges are soft, weight ramps in over the first half of the band and out over the second half
     struct TerrainLayerRule
     {
-        // folder under project/materials, textures are albedo/normal/roughness/occlusion/height .png
+        // folder under surfaces, textures are albedo/normal/roughness/occlusion/height .png
         std::string name;
 
         // slope band in degrees from horizontal
@@ -142,7 +142,7 @@ namespace spartan
         // density budget is partitioned between them, never multiplied.
         std::string mesh_variants;
         uint32_t habitat            = 0; // 0 any, 1 woodland, 2 olive grove, 3 scrub, 4 rock band
-        // optional folder under project/materials, when set it replaces the imported materials
+        // optional folder under surfaces, when set it replaces the imported materials
         std::string material_folder;
         bool enabled                = false;
         TerrainScatterKind kind     = TerrainScatterKind::Mesh;

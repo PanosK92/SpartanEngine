@@ -338,7 +338,7 @@ namespace spartan
                     p->SetThermalStrength(0.35f);
                     p->SetChurnStrength(0.045f);
                     p->SetSoftDepthScale(3.5f);
-                    p->SetTexture("project/materials/smoke/tire_smoke.png");
+                    p->SetTexture("surfaces/smoke/tire_smoke.png");
                 }
             }
             return e->GetComponent<ParticleSystem>();
@@ -367,12 +367,12 @@ namespace spartan
                     p->SetLifetime(0.48f);
                     p->SetEmissionRadius(0.07f);
                     p->SetEmissionConeAngle(0.40f);
-                    p->SetStartSize(0.026f);
+                    p->SetStartSize(0.012f);
                     p->SetEndSize(0.002f);
                     p->SetStartColor(Color(1.0f, 0.88f, 0.58f, 1.0f));
                     p->SetEndColor(Color(1.0f, 0.22f, 0.02f, 0.0f));
                     p->SetEmissiveStrength(9.0f);
-                    p->SetVelocityStretch(1.85f);
+                    p->SetVelocityStretch(0.6f);
                     p->SetVelocityInheritance(0.35f);
                     p->SetGravityModifier(-1.15f);
                     p->SetDrag(0.70f);
@@ -404,7 +404,7 @@ namespace spartan
                     p->SetWindInfluence(0.70f);
                     p->SetChurnStrength(0.04f);
                     p->SetSoftDepthScale(4.0f);
-                    p->SetTexture("project/materials/smoke/tire_smoke.png");
+                    p->SetTexture("surfaces/smoke/tire_smoke.png");
                 }
             }
             return e->GetComponent<ParticleSystem>();
@@ -542,8 +542,6 @@ namespace spartan
 
         const bool collects_dirt = vehicle == CarRain::GetBakedRoot() && CarDirt::IsActive();
         const Vector3 body_velocity = collects_dirt ? physics->GetLinearVelocity() : Vector3::Zero;
-        const float brake_pedal = sim->get_brake();
-        const float handbrake   = sim->get_handbrake();
         for (int i = 0; i < 4; ++i)
         {
             const auto& wheel = sim->get_wheel_state(i);
@@ -567,46 +565,54 @@ namespace spartan
 
             // Per-wheel GPU brake particles: incandescent bouncing rotor sparks + dark charcoal volumetric brake dust/pad smoke
             {
-                const float wheel_brake = (i >= 2) ? std::max(brake_pedal, handbrake) : brake_pedal;
                 const float wheel_speed = fabsf(tread);
                 const float brake_temp  = sim->get_wheel_brake_temp(i);
-                const float front_bias  = (i < 2) ? 1.0f : 0.65f;
                 const Vector3 wheel_hub = point + normal * radius;
                 const Vector3 outboard  = (wheel_hub - vehicle->GetPosition()).Dot(axle) >= 0.0f ? axle : -axle;
                 const Vector3 caliper   = wheel_hub - forward * sign * (radius * 0.42f) - normal * (radius * 0.35f) + outboard * (width * 0.24f);
 
-                if (wheel_brake > 0.35f && wheel_speed > 5.0f)
+                // Pad dust follows actual friction work, so regenerative braking
+                // and a stationary locked rotor cannot manufacture a dark plume.
+                const float brake_power = fabsf(wheel.force_debug.brake_torque * wheel.angular_velocity);
+                const float dust = std::clamp((brake_power - 30000.0f) / 100000.0f, 0.0f, 1.0f);
+
+                // A fading hot disc continues to smoke after the pedal is released.
+                const auto& spec = sim->get_spec();
+                const float onset = std::max(340.0f, spec.brake_optimal_temp);
+                const float heat = std::clamp((brake_temp - onset) / std::max(spec.brake_fade_temp - onset, 1.0f), 0.0f, 1.0f);
+                const float fade = std::clamp((0.90f - wheel.brake_efficiency) / 0.30f, 0.0f, 1.0f);
+                const float haze = heat * fade;
+                const float dry = 1.0f - std::clamp(wheel.water_depth / 0.01f, 0.0f, 1.0f);
+
+                // Line lock can hold one axle while the other spins freely.
+                const float glow = std::clamp((brake_temp - std::max(480.0f, onset)) / 200.0f, 0.0f, 1.0f);
+                const float spark_rate = 65.0f * glow * dust * dry;
+                if (spark_rate > 1.0f && wheel_speed > 5.0f)
                 {
-                    const float brake_energy = std::clamp((wheel_brake - 0.32f) / 0.68f, 0.0f, 1.0f) * std::clamp((wheel_speed - 4.5f) / 26.0f, 0.0f, 1.0f);
-                    const float heat_boost   = 0.55f + 1.45f * std::clamp((brake_temp - 120.0f) / 480.0f, 0.0f, 1.0f);
-                    const float spark_rate   = brake_energy * heat_boost * front_bias * 220.0f;
-                    if (spark_rate > 1.0f)
-                    {
-                        auto* sparks = s.BrakeEmitter(vehicle, 8 + i, true);
-                        const Vector3 dir = (-forward * sign * (0.85f + wheel_speed * 0.015f) - normal * 0.24f + outboard * 0.30f).Normalized();
-                        sparks->GetEntity()->SetPosition(caliper);
-                        sparks->SetEmissionDirection(dir);
-                        sparks->SetStartSpeed(std::clamp(6.5f + wheel_speed * 0.42f, 6.5f, 24.0f));
-                        sparks->SetEmissionRate(spark_rate);
-                        sparks->SetGroundPlane(Vector4(normal.x, normal.y, normal.z, -normal.Dot(point)));
-                        const float hot_t = std::clamp((brake_temp - 180.0f) / 520.0f, 0.0f, 1.0f);
-                        sparks->SetStartColor(Color(1.0f, 0.86f + 0.12f * hot_t, 0.52f + 0.35f * hot_t, 1.0f));
-                        sparks->SetEmissiveStrength(8.0f + 5.0f * hot_t);
-                    }
+                    auto* sparks = s.BrakeEmitter(vehicle, 8 + i, true);
+                    const Vector3 dir = (-forward * sign * (0.85f + wheel_speed * 0.015f) - normal * 0.24f + outboard * 0.30f).Normalized();
+                    sparks->GetEntity()->SetPosition(caliper);
+                    sparks->SetEmissionDirection(dir);
+                    sparks->SetStartSpeed(std::clamp(6.5f + wheel_speed * 0.42f, 6.5f, 24.0f));
+                    sparks->SetEmissionRate(spark_rate);
+                    sparks->SetGroundPlane(Vector4(normal.x, normal.y, normal.z, -normal.Dot(point)));
+                    const float hot_t = std::clamp((brake_temp - 180.0f) / 520.0f, 0.0f, 1.0f);
+                    sparks->SetStartColor(Color(1.0f, 0.86f + 0.12f * hot_t, 0.52f + 0.35f * hot_t, 1.0f));
+                    sparks->SetEmissiveStrength(8.0f + 5.0f * hot_t);
                 }
 
-                const float active_dust   = (wheel_brake > 0.30f && wheel_speed > 3.5f)
-                    ? std::clamp((wheel_brake - 0.25f) / 0.75f, 0.0f, 1.0f) * std::clamp((wheel_speed - 3.0f) / 22.0f, 0.0f, 1.0f) * 58.0f : 0.0f;
-                const float hot_pad_smoke = (brake_temp > 260.0f)
-                    ? std::clamp((brake_temp - 260.0f) / 450.0f, 0.0f, 1.0f) * 28.0f : 0.0f;
-                const float pad_rate      = (active_dust + hot_pad_smoke) * front_bias;
+                const float pad_rate = (dust * 8.0f + haze * 58.0f) * dry;
                 if (pad_rate > 1.0f)
                 {
                     auto* pad = s.BrakeEmitter(vehicle, 12 + i, false);
-                    const Vector3 pad_dir = (-forward * sign * 0.65f + normal * 0.35f + outboard * 0.45f).Normalized();
+                    const float throw_speed = std::min(wheel_speed * 0.14f, 4.5f);
+                    const Vector3 launch = -forward * sign * throw_speed + normal * (0.25f + haze * 0.65f) + outboard * (0.22f + throw_speed * 0.35f);
+                    const float shade = 0.20f + 0.30f * haze;
                     pad->GetEntity()->SetPosition(caliper + outboard * 0.08f);
-                    pad->SetEmissionDirection(pad_dir);
-                    pad->SetStartSpeed(std::clamp(1.6f + wheel_speed * 0.14f, 1.6f, 6.5f));
+                    pad->SetEmissionDirection(launch.Normalized());
+                    pad->SetStartSpeed(launch.Length());
+                    pad->SetStartColor(Color(shade, shade, shade + 0.02f, 0.14f + 0.27f * haze));
+                    pad->SetThermalStrength(0.25f + haze * 1.65f);
                     pad->SetEmissionRate(pad_rate);
                     pad->SetGroundPlane(Vector4::Zero);
                 }

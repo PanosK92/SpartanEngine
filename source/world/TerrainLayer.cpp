@@ -219,7 +219,7 @@ namespace spartan
         {
             TerrainScatterLayer& s = layers[0];
             s.name                 = "trees";
-            s.mesh_path            = "project/models/forest/pine/pine_a.gltf";
+            s.mesh_path            = "models/forest/pine/pine_a.gltf";
             s.enabled              = true;
             s.density              = 9.0f;
             s.slope_max            = 36.0f;
@@ -257,7 +257,7 @@ namespace spartan
             s.formation_jitter     = 15.0f;
             s.embed_fraction       = 0.45f;
             s.coating              = 0.65f;
-            s.mesh_path            = "project/models/rock_2/model.obj";
+            s.mesh_path            = "models/rock_2/model.obj";
             s.enabled              = true;
             s.density              = 4.0f;
             s.max_per_tile         = 400;
@@ -292,7 +292,7 @@ namespace spartan
         {
             TerrainScatterLayer& s = layers[2];
             s.name                 = "rock_debris";
-            s.mesh_path            = "project/models/rock_2/model.obj";
+            s.mesh_path            = "models/rock_2/model.obj";
             s.enabled              = true;
             s.density              = 44.8f;
             s.max_per_tile         = 3000;
@@ -373,7 +373,7 @@ namespace spartan
             s.mesh_path              = "builtin/pebble";
             // the same folder the gravel surface layer reads, so a chip and the ground it sits on are
             // made of the same stone. falls back to rock, then to a flat tint, if the folder is missing
-            s.material_folder        = "project/materials/gravel";
+            s.material_folder        = "surfaces/gravel";
             // off by default, the surface layers carve their own stones with parallax now, which reads
             // better up close and costs no instances, the slot stays for a world that wants loose chips
             s.enabled                = false;

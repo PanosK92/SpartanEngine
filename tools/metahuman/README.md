@@ -4,9 +4,9 @@ For the default Hair_S_Messy cut, the bake groups fibers longer than 27 mm into 
 
 The editor commandlet reads the installed UE 5.9 MetaHuman Character groom library and skin textures. The baker binds the curves to the Human example's existing glTF using its face UVs. The source character project is unnecessary. The generated groom belongs beside the model in the local project resources and depends on that specific head mesh.
 
-When the example's `mh_face.xml` is present, the baker copies three PNGs next to it. Normal slots 1 and 2 hold tiled microstructure and the finer pore pattern. Color slot 3 preserves the face mask's pore, lip and eye channels. The original base normal stays in slot 0. If the material is missing, open the Human example once to generate it before baking. The script expects the standard `binaries/project` hierarchy for texture paths.
+When the example's `mh_face.xml` is present, the baker copies three PNGs next to it. Normal slots 1 and 2 hold tiled microstructure and the finer pore pattern. Color slot 3 preserves the face mask's pore, lip and eye channels. The original base normal stays in slot 0. If the material is missing, open the Human example once to generate it before baking. The script stores texture paths relative to the directory containing `worlds/`.
 
-For an installed shared preset, `shared_preset.patch` points the example at `project/models/human_male/human_male.gltf`. The preset must include the studio chair and door clips. Weather changes use the original fabric colors and only affect runtime materials. Apply the patch once when installing the shared preset. Keep the standalone example's default model path when using the bake instructions below.
+For an installed shared preset, `shared_preset.patch` points the example at `models/human_male/human_male.gltf`. The preset must include the studio chair and door clips. Weather changes use the original fabric colors and only affect runtime materials. Apply the patch once when installing the shared preset. Keep the standalone example's default model path when using the bake instructions below.
 
 The baker also writes `mh_scalp_density.png` to color slot 1. This optional pigment layer replaces the stepped hair shadow at the forehead and nape using the density of the bound roots. Its UV extent and colors are specific to the Human example head. The original albedo stays untouched. Rebuild the layer alongside the groom when changing hairstyles.
 
@@ -22,7 +22,7 @@ $project = "$work/StrandExport.uproject"
 if ($LASTEXITCODE) { throw 'Editor build failed' }
 & "$engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project -run=CurveDump -unattended -nop4 -nullrhi -nosound -nosplash -NoShaderCompile -stdout -FullStdOutLogOutput
 if ($LASTEXITCODE) { throw 'Curve export failed' }
-python "$work/bake.py" $work binaries/project/human_example_resources/models/metahuman/metahuman.gltf
+python "$work/bake.py" $work resources/human_example/models/metahuman/metahuman.gltf
 if ($LASTEXITCODE) { throw 'Groom bake failed' }
 ```
 

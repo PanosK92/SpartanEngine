@@ -140,7 +140,7 @@ export async function analyze_temporal_directory(directory, options, codecs)
 
 export function register_temporal_capture(context, codecs)
 {
-  const { register_local_tool, send_engine_command, tool_result, structured_error, edit_tool, read_only, read_only_mode, binaries_directory } = context;
+  const { register_local_tool, send_engine_command, tool_result, structured_error, edit_tool, read_only, read_only_mode, project_root } = context;
   let capturing = false;
   const analysis_schema = {
     max_shift: z.number().int().min(0).max(16).optional().describe("translation search radius in the 256-pixel analysis image; 0 for stationary-camera noise tests"),
@@ -167,12 +167,12 @@ export function register_temporal_capture(context, codecs)
     description: "Measure consecutive frame deltas and translation-aligned residuals in a captured frame_NNNNN.png sequence. Returns contact sheet, worst residual heatmap and JSON report with per-pair metrics. These are RGB differences, not a definitive ghosting/noise score. Stationary takes with max_shift 0 isolate temporal instability better. No engine connection required.",
     inputSchema: { directory: z.string().min(1), ...analysis_schema }, annotations: read_only,
   }, async (args) => {
-    try { return await analyze(path.resolve(binaries_directory, args.directory), args); }
+    try { return await analyze(path.resolve(project_root, args.directory), args); }
     catch (error) { return tool_result(structured_error(error.message, { code: "temporal_analysis_failed" })); }
   });
   register_local_tool("screenshot_sequence", {
     title: "capture consecutive screenshots",
-    description: "Capture 2-240 consecutive rendered frames of the configured sequencer camera move, then analyze temporal residuals. Configure motion with sequencer_event_add (position_start/end, look_start/end, ease linear); a fixed shot tests noise. Uses native fixed-timestep rendering with stride 1, never an MCP camera/screenshot loop. Requires paused sequencer and a loaded world. Replays from time 0 with preroll, restores camera and timeline time/preview afterwards; simulated world state is not rewound. Each run creates a unique folder under binaries/temporal_captures. For long runs use async_task_start. Reports missing/dropped frames as errors.",
+    description: "Capture 2-240 consecutive rendered frames of the configured sequencer camera move, then analyze temporal residuals. Configure motion with sequencer_event_add (position_start/end, look_start/end, ease linear); a fixed shot tests noise. Uses native fixed-timestep rendering with stride 1, never an MCP camera/screenshot loop. Requires paused sequencer and a loaded world. Replays from time 0 with preroll, restores camera and timeline time/preview afterwards; simulated world state is not rewound. Each run creates a unique folder under temporal_captures. For long runs use async_task_start. Reports missing/dropped frames as errors.",
     inputSchema: {
       frames: z.number().int().min(2).max(240).default(32), fps: z.number().min(1).max(120).default(60),
       start: z.number().min(0).default(0), preroll: z.number().min(0).max(5).default(1),
@@ -197,7 +197,7 @@ export function register_temporal_capture(context, codecs)
       const end = args.start + (args.frames - 1) / args.fps;
       if (end > state.duration) throw new Error("requested frames extend past the sequence duration");
       camera = await command("camera_snapshot");
-      const root = path.join(binaries_directory, "temporal_captures");
+      const root = path.join(project_root, "temporal_captures");
       await fs.mkdir(root, { recursive: true });
       directory = await fs.mkdtemp(path.join(root, "take-"));
       const world = await command("world_summary");

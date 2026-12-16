@@ -106,7 +106,7 @@ namespace spartan
 
                     // the raw bake has texel-rate edges that moire against the screen grid, blur and mips remove them
                     // One texel covers the same 62.5 m penumbra at 256x256.
-                    Pass_Blur(tex_cloud_shadow, 1.0f, 0);
+                    Pass_Blur(tex_cloud_shadow, GetRenderTarget(Renderer_RenderTarget::blur), 1.0f, 0);
                     Pass_Downscale(tex_cloud_shadow, Renderer_DownsampleFilter::Average);
                 }
 

@@ -10,6 +10,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import os from "node:os";
+import { local_asset_path, world_resource_directory } from "./world_resources.mjs";
 
 const catalog_version = 2;
 const asset_types = new Set([
@@ -96,11 +97,10 @@ function normalize_engine_path(value)
 {
   const normalized = String(value ?? "")
     .replaceAll("\\", "/")
-    .replace(/^(?:\.\/)+/g, "")
-    .replace(/^\/+/g, "");
+    .replace(/^(?:\.\/)+/g, "");
   if (
     !normalized ||
-    normalized.includes("\0") ||
+    /[:\0]/.test(normalized) ||
     normalized.split("/").includes("..") ||
     path.posix.isAbsolute(normalized)
   )
@@ -112,24 +112,10 @@ function normalize_engine_path(value)
 
 function local_path(project_root, engine_path)
 {
-  const relative = normalize_engine_path(engine_path);
-  const repository_root = path.resolve(project_root);
-  const root = path.join(
-    repository_root,
-    "binaries",
-  );
-  const resolved = path.resolve(root, ...relative.split("/"));
-  if (
-    resolved !== root &&
-    !resolved.startsWith(`${root}${path.sep}`)
-  )
-  {
-    throw new Error("asset path escapes the project root");
-  }
-  return resolved;
+  return local_asset_path(project_root, normalize_engine_path(engine_path));
 }
 
-const default_blockout_root = "cache/mcp/blockout";
+const default_blockout_root = world_resource_directory();
 const viewer_library_root = "cache/mcp/library";
 
 function normalize_engine_root(value)
@@ -141,15 +127,11 @@ function normalize_engine_root(value)
 
 function library_paths(project_root, resource_directory)
 {
-  const directory = "project";
   const requested = normalize_engine_root(resource_directory);
-  // mcp writes meshes into blockout. the asset viewer catalog is mcp/library.
-  const engine_root =
-    requested && requested !== directory
-      ? requested
-      : default_blockout_root;
+  // A world may own assets at "./". Catalog writes always stay in the cache.
+  const engine_root = requested === viewer_library_root ? viewer_library_root : default_blockout_root;
   return {
-    directory,
+    directory: ".",
     engine_root,
     local_root: local_path(project_root, engine_root),
     catalog_path: `${engine_root}/catalog.json`,
@@ -1324,7 +1306,7 @@ async function copy_candidate_prefab_dependencies(
       return null;
     }
     await assert_safe_existing_path(
-      path.resolve(project_root, "binaries"),
+      project_root,
       source_local,
       "file",
     );
@@ -1559,7 +1541,7 @@ async function world_asset_candidate_create_unlocked(
     source_path,
   );
   await assert_safe_existing_path(
-    path.resolve(project_root, "binaries"),
+    project_root,
     source_local,
     "file",
   );
@@ -2423,23 +2405,15 @@ export async function world_asset_candidate_process_requests(
   );
 }
 
-export async function resolve_world_resource_directory(
-  _send_command,
-  world = null,
-)
+export async function resolve_world_resource_directory(_send_command, world = null)
 {
-  const provided_directory =
-    world?.mcp?.root ??
-    world?.mcp_resource_directory ??
-    world?.resource_directory;
-  if (provided_directory)
+  // Only MCP blockout is disposable. A world's resource_directory can be the whole checkout.
+  const supplied = world?.mcp?.blockout?.root ?? world?.mcp?.root ?? world?.mcp_resource_directory;
+  if (supplied && normalize_engine_root(supplied).replace(/^\.\//, "") !== default_blockout_root)
   {
-    return normalize_engine_path(
-      provided_directory,
-    ).replace(/\/+$/g, "");
+    throw new Error("expected generated resources under " + default_blockout_root);
   }
-
-  return "cache/mcp/blockout";
+  return default_blockout_root;
 }
 
 export async function world_asset_catalog_entries(

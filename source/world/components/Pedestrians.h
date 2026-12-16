@@ -114,7 +114,7 @@ namespace spartan
         std::shared_ptr<Mesh> m_crowd_geometry;
         math::Vector3 m_bounds_min = math::Vector3(454.5f, -10.0f, -793.9f);
         math::Vector3 m_bounds_max = math::Vector3(1414.5f, 80.0f, 166.1f);
-        std::string m_model_file = "project/models/mannequiny/mannequiny.glb";
+        std::string m_model_file = "models/mannequiny/mannequiny.glb";
         uint32_t m_count = 100;
         uint32_t m_max_animated = 32;
         float m_animation_radius = 120.0f;

@@ -244,16 +244,16 @@ A full vehicle dynamics model running inside the PhysX fixed-timestep loop. Not 
 ## Quick start
 
 > [!TIP]
-> **Just want to try it?** Prebuilt binaries ship with every **[release](https://github.com/PanosK92/SpartanEngine/releases)**; on first launch the World Launcher downloads the project assets and the worlds. Building from source? **[Getting started](docs/getting_started.md)** has the details.
+> **Just want to try it?** Download a [release](https://github.com/PanosK92/SpartanEngine/releases) and run the executable in the extracted folder. The World Launcher helps install the examples. See [Getting started](docs/getting_started.md#world-assets) for the matching asset package.
 
 #### <img src=".github/images/platforms/windows.svg" height="16" alt=""/>&nbsp; Windows &nbsp;<sub>DirectX 12 recommended</sub>
 
 ```powershell
 # interactive launcher (press 1 for DirectX 12, 2 for Vulkan, 3 for WebGPU, O to open spartan.slnx)
-generate_project_files.bat
+.\generate_project_files.bat
 
 # or non-interactive (d3d12 is recommended on Windows; use vulkan or webgpu for the other backends)
-generate_project_files.bat vs2026 d3d12
+.\generate_project_files.bat vs2026 d3d12
 ```
 
 #### <img src=".github/images/platforms/linux.svg" height="16" alt=""/>&nbsp; Linux &nbsp;<sub>Vulkan recommended</sub>
@@ -277,8 +277,9 @@ To just try it: download `spartan_web_webgpu_*.zip` from the releases, unzip, ru
 ```powershell
 # the browser can't compile hlsl: build the windows webgpu backend and bake the WGSL shader cache once
 # (setup downloads Dawn; or press [3] in generate_project_files.bat)
-generate_project_files.bat vs2026 webgpu
-.\binaries\spartan_webgpu_development.exe --bake-shaders
+.\generate_project_files.bat vs2026 webgpu
+msbuild spartan.vcxproj /p:Configuration=development /p:Platform=x64 /m
+.\spartan_webgpu_development.exe --bake-shaders
 # needs emsdk (EMSDK or ~/emsdk), cmake, ninja and git, then open http://localhost:8080/spartan.html in a WebGPU browser
 python tools/web_build.py deps
 python tools/web_build.py engine --world pbr_materials_example.world
@@ -288,7 +289,9 @@ python tools/web_build.py serve
 <details>
 <summary><b>Build targets and architecture notes</b></summary>
 
-The `binaries/` folder keeps executables at the top level. Windows vendor DLLs live in `third_party/` (Direct3D Agility components in `third_party/d3d12/`), compiler intermediates and Windows symbols in `build/`, preferences in `settings/`, diagnostics in `logs/`, and engine-wide generated data in `cache/`. Existing preferences, logs, and engine caches migrate on first launch without replacing files already at the new locations. World-specific bake caches remain alongside their world resources. `data/`, `project/`, and `crashes/` retain their existing roles. `steam_appid.txt` stays beside the executable for local Steam development. Ship the vendor folder with the executable; game exports and Windows release archives preserve its structure. Python bytecode caches are excluded from game exports.
+The executable sits at the project root beside `worlds/`, `scripts/`, `models/` and `data/`. The main `game.world` uses those folders directly. Other worlds keep private assets in `resources/<name>/`. The editor uses `build/` for compiler output, `cache/` for generated files, `settings/` for preferences and `logs/` for diagnostics.
+
+Use **Build Game** to export a standalone folder with the executable, `game.xml`, the selected worlds and their assets. Windows exports include only runtime DLLs from `third_party/` and `third_party/d3d12/`. The [project layout](docs/getting_started.md#project-layout) explains what belongs where.
 
 
 <br/>
@@ -314,7 +317,7 @@ tools/premake5.exe --file=tools/premake.lua --skip-setup vs2026 d3d12
 tools/premake5 --file=tools/premake.lua --skip-setup xcode4 metal
 ```
 
-**Engine and world boundary.** There is no game layer in C++. `source/world/WorldSystems.cpp` installs the world lifecycle hooks: camera controls, vehicle render submissions, breakable trees and the optional world systems (ambient wildlife, ambient atmosphere, road details, layered road surfaces). Vehicle physics and state live under `source/car`, vehicle MCP commands in `source/mcp/McpCommandsCar.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are regular components in `source/world/components`. The optional world systems are off by default; a world turns them on through the `WorldSystems` Lua table from its companion script, the `.lua` with the same name in the world's resource folder (`project/physics_example_resources/scripts/physics_example.lua` for `physics_example.world`), which runs on every load before the roads are built. Worker model imports publish their entity hierarchy through `World::EntityBatch::Commit()` after construction succeeds.
+**Engine and world boundary.** There is no game layer in C++. `source/world/WorldSystems.cpp` installs the world lifecycle hooks: camera controls, vehicle render submissions, breakable trees and the optional world systems (ambient wildlife, ambient atmosphere, road details, layered road surfaces). Vehicle physics and state live under `source/car`, vehicle MCP commands in `source/mcp/McpCommandsCar.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are regular components in `source/world/components`. The optional world systems are off by default; a world turns them on through the `WorldSystems` Lua table from its companion script, the `.lua` with the same name in the world's resource folder (`resources/physics_example/scripts/physics_example.lua` for `physics_example.world`), which runs on every load before the roads are built. Worker model imports publish their entity hierarchy through `World::EntityBatch::Commit()` after construction succeeds.
 
 **Physics.** Scene stepping and contact observation use game-independent callbacks; the game installs vehicle contact handling. Vehicle state is opaque to engine consumers, while the existing `Physics` authoring and Lua API remains compatible.
 
@@ -330,7 +333,7 @@ tools/premake5 --file=tools/premake.lua --skip-setup xcode4 metal
 
 <table>
   <tr>
-    <td width="25%" valign="top"><b><a href="docs/getting_started.md">Getting started</a></b><br/><sub>Build, run, command-line flags and the <code>binaries/</code> layout</sub></td>
+    <td width="25%" valign="top"><b><a href="docs/getting_started.md">Getting started</a></b><br/><sub>Build, run, command-line flags and the project layout</sub></td>
     <td width="25%" valign="top"><b><a href="docs/architecture.md">Architecture</a></b><br/><sub>The engine loop, subsystems, threading, events and profiling</sub></td>
     <td width="25%" valign="top"><b><a href="docs/world.md">Worlds and entities</a></b><br/><sub>Components, the <code>.world</code> format, prefabs and resources</sub></td>
     <td width="25%" valign="top"><b><a href="docs/scripting.md">Lua scripting</a></b><br/><sub>Script lifecycle, companion scripts, the full API and <a href="docs/visual_scripting.md">visual scripting</a></sub></td>

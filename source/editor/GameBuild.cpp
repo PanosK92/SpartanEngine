@@ -9,7 +9,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "GameBuild.h"
 #include "world/World.h"
-#include "resource/ResourceCache.h"
+#include "resource/ProjectPaths.h"
+#include "geometry/GeneratedCache.h"
 SP_WARNINGS_OFF
 #include "io/pugixml.hpp"
 #include <SDL3/SDL_misc.h>
@@ -32,6 +33,7 @@ SP_WARNINGS_ON
 //= NAMESPACES ============
 using namespace std;
 namespace fs = std::filesystem;
+namespace paths = spartan::project_paths;
 //=========================
 
 namespace game_build
@@ -40,7 +42,7 @@ namespace game_build
     {
         const char* options_file_name = "settings/game_build.xml";
 
-        // These ship with the engine. An external project's staged data can predate the installed player.
+        // Startup assets must match the installed engine.
         constexpr string_view branding_files[] =
         {
             "data/logo.ico", "data/intro.mp4", "data/spartan_engine_shield.png",
@@ -62,15 +64,15 @@ namespace game_build
         {
             static const vector<DefaultAssetRule> rules =
             {
-                { "<terrain",       { "project/materials", "project/models/forest", "project/models/rock_2" } },
-                { "<pedestrians",   { "project/models/mannequiny" } },
-                { "body_type=\"6\"", { "project/models/human_male" } },
-                { "<spline",        { "project/materials/sidewalk" } },
-                { "<traffic",       { "project/models/cars/shared/sounds", "project/models/cars/packaging.xml" } },
-                { "project/models/cars/", { "project/models/cars/packaging.xml", "project/models/cars/shared/sounds" } },
-                { "<race_driver",  { "project/models/cars/ferrari_laferrari/ferrari_laferrari.car", "project/models/cars/shared/sounds" } },
-                { "<route_driver", { "project/models/cars/ferrari_laferrari/ferrari_laferrari.car", "project/models/cars/shared/sounds" } },
-                { "<prefab type=\"car\"", { "project/models/cars/ferrari_laferrari/ferrari_laferrari.car", "project/models/cars/shared/sounds" } }
+                { "<terrain",       { "surfaces", "models/forest", "models/rock_2" } },
+                { "<pedestrians",   { "models/mannequiny" } },
+                { "body_type=\"6\"", { "models/human_male" } },
+                { "<spline",        { "surfaces/sidewalk" } },
+                { "<traffic",       { "models/cars/shared/sounds", "models/cars/packaging.xml" } },
+                { "models/cars/", { "models/cars/packaging.xml", "models/cars/shared/sounds" } },
+                { "<race_driver",  { "models/cars/ferrari_laferrari/ferrari_laferrari.car", "models/cars/shared/sounds" } },
+                { "<route_driver", { "models/cars/ferrari_laferrari/ferrari_laferrari.car", "models/cars/shared/sounds" } },
+                { "<prefab type=\"car\"", { "models/cars/ferrari_laferrari/ferrari_laferrari.car", "models/cars/shared/sounds" } }
             };
             return rules;
         }
@@ -93,11 +95,9 @@ namespace game_build
         struct Plan
         {
             fs::path engine_directory;
-            fs::path project_directory; // the project's binaries, also the editor's working directory
-            fs::path root_directory;    // the project repository, including worlds/
+            fs::path project_directory;
             fs::path output_directory;
             map<string, fs::path> files;                        // destination inside the package -> source
-            map<string, vector<pair<string, string>>> rewrites; // destination -> text replacements
             set<string> scanned;
             set<string> directories;
             set<string> warned_prefixes;
@@ -197,22 +197,19 @@ namespace game_build
             return canonical_path(value.is_absolute() ? value : engine / value);
         }
 
-        // files outside the engine folder keep their place relative to the repository, so ../worlds/x becomes worlds/x
+        // The project can be an engine checkout. Never traverse it as a content directory.
         bool destination_for(const Plan& plan, const fs::path& source, string& destination)
         {
-            if (is_within(source, plan.project_directory))
+            if (is_within(source, plan.engine_directory / "data"))
             {
-                destination = source.lexically_relative(plan.project_directory).generic_string();
-                return true;
+                destination = source.lexically_relative(plan.engine_directory).generic_string();
+                return destination != "data/project_package.xml";
             }
 
-            if (is_within(source, plan.root_directory))
-            {
-                destination = source.lexically_relative(plan.root_directory).generic_string();
-                return true;
-            }
-
-            return false;
+            destination = source.lexically_relative(plan.project_directory).generic_string();
+            return paths::is_content(destination)
+                || (destination.starts_with("worlds/") && source.extension() == ".world")
+                || (plan.include_cache && is_within(source, plan.project_directory / "cache/generated"));
         }
 
         bool is_scannable(const fs::path& source)
@@ -241,7 +238,7 @@ namespace game_build
             string destination;
             if (!destination_for(plan, source, destination))
             {
-                warn("Skipped a file outside the project: " + source.generic_string());
+                if (scan) warn("Skipped a file outside the project asset folders: " + source.generic_string());
                 return false;
             }
 
@@ -256,7 +253,8 @@ namespace game_build
         void add_directory(Plan& plan, const fs::path& source_in, const bool scan)
         {
             const fs::path source = canonical_path(source_in);
-            if (!plan.directories.insert(source.generic_string()).second)
+            string destination;
+            if (!destination_for(plan, source, destination) || !plan.directories.insert(source.generic_string()).second)
             {
                 return;
             }
@@ -275,11 +273,10 @@ namespace game_build
                     check_cancel();
                 }
 
-                // bake caches are keyed by content hash and rebuilt on a miss, the editor's copy also holds
-                // entries for every asset any world ever loaded, so it only ships when asked for
                 if (it->is_directory(ec))
                 {
-                    if (it->path().filename() == "__pycache__" || (!plan.include_cache && it->path().filename() == "generated_cache"))
+                    const auto name = it->path().filename();
+                    if (name == "__pycache__" || name == "sources" || name == "generated_cache")
                     {
                         it.disable_recursion_pending();
                     }
@@ -288,6 +285,11 @@ namespace game_build
 
                 if (it->is_regular_file(ec))
                 {
+                    const auto name = it->path().filename();
+                    if (!plan.include_cache && (name == "terrain_cache.bin" || name == "terrain_maps_cache.bin"))
+                    {
+                        continue;
+                    }
                     add_file(plan, it->path(), scan);
                 }
             }
@@ -303,7 +305,7 @@ namespace game_build
             }
 
             const fs::path parent = source.parent_path();
-            if (depth(fs::path(destination).parent_path()) >= 3)
+            if (depth(fs::path(destination).parent_path()) >= 2)
             {
                 add_directory(plan, parent, false);
                 return;
@@ -329,7 +331,7 @@ namespace game_build
             return c == '"' || c == '\'' || c == '<' || c == '>' || c == '\r' || c == '\n' || c == '\t' || c == ';' || c == '|' || c == '*' || c == '?' || c == '\0';
         }
 
-        void handle_token(Plan& plan, const string& token, const fs::path& referrer, vector<pair<string, string>>& rewrites)
+        void handle_token(Plan& plan, const string& token, const fs::path& referrer)
         {
             string path = token;
             while (!path.empty() && (path.back() == ' ' || path.back() == ')' || path.back() == ',' || path.back() == ']'))
@@ -341,7 +343,7 @@ namespace game_build
             {
                 path = path.substr(2);
             }
-            if (path.empty())
+            if (!paths::is_content(path))
             {
                 return;
             }
@@ -358,7 +360,7 @@ namespace game_build
                     string piece;
                     while (pieces >> piece)
                     {
-                        handle_token(plan, piece, referrer, rewrites);
+                        handle_token(plan, piece, referrer);
                     }
                 }
                 return;
@@ -371,21 +373,10 @@ namespace game_build
                 return;
             }
 
-            // a path that climbs out of the engine folder would climb out of the package too
-            if (as_written.compare(0, 3, "../") == 0)
-            {
-                string replacement = destination;
-                if (is_directory && as_written.back() == '/' && (replacement.empty() || replacement.back() != '/'))
-                {
-                    replacement += '/';
-                }
-                rewrites.emplace_back(as_written, replacement);
-            }
-
             if (is_directory)
             {
-                // a bare root like project/models/ is a prefix a script completes at runtime, copying it would drag gigabytes along
-                if (depth(fs::path(destination)) <= 2)
+                // a bare root like models/ is a prefix a script completes at runtime, copying it would drag gigabytes along
+                if (depth(fs::path(destination)) <= 1 || (destination.starts_with("resources/") && depth(fs::path(destination)) <= 2))
                 {
                     if (plan.warned_prefixes.insert(destination).second)
                     {
@@ -405,7 +396,7 @@ namespace game_build
             }
         }
 
-        void scan_file(Plan& plan, const fs::path& source, const string& destination)
+        void scan_file(Plan& plan, const fs::path& source)
         {
             string content;
             if (!spartan::FileSystem::ReadFile(source.string(), content))
@@ -426,50 +417,28 @@ namespace game_build
                 }
             }
 
-            vector<pair<string, string>> rewrites;
-            const size_t size = content.size();
-            for (size_t i = 0; i < size; ++i)
+            replace(content.begin(), content.end(), '\\', '/');
+            const string_view text(content);
+            for (size_t i = 0; i < text.size(); ++i)
             {
-                const char c = content[i];
-                if (c != 'p' && c != 'd' && c != '.')
+                if (i > 0 && !is_token_boundary(text[i - 1]))
                 {
                     continue;
                 }
-
-                const bool match =
-                    content.compare(i, 8, "project/") == 0 ||
-                    content.compare(i, 5, "data/") == 0 ||
-                    content.compare(i, 3, "../") == 0;
-                if (!match)
+                const size_t start = text.substr(i).starts_with("./") ? i + 2 : i;
+                // Limit the prefix search even for long lines of serialized numeric data.
+                const string_view prefix = text.substr(start, 32);
+                if (prefix.find('/') == string_view::npos || !paths::is_content(prefix))
                 {
                     continue;
                 }
-
-                size_t start = i;
-                if (c != '.' && start >= 2 && content[start - 1] == '/' && content[start - 2] == '.')
-                {
-                    start -= 2;
-                }
-                if (start > 0 && !is_token_boundary(content[start - 1]))
-                {
-                    continue;
-                }
-
                 size_t end = start;
-                while (end < size && !is_token_end(content[end]))
+                while (end < text.size() && !is_token_end(text[end]))
                 {
                     end++;
                 }
-
-                handle_token(plan, content.substr(start, end - start), source, rewrites);
+                handle_token(plan, content.substr(start, end - start), source);
                 i = end;
-            }
-
-            if (!rewrites.empty())
-            {
-                sort(rewrites.begin(), rewrites.end());
-                rewrites.erase(unique(rewrites.begin(), rewrites.end()), rewrites.end());
-                plan.rewrites[destination] = move(rewrites);
             }
         }
 
@@ -481,13 +450,18 @@ namespace game_build
                 const auto [source, destination] = plan.scan_queue.back();
                 plan.scan_queue.pop_back();
                 set_detail(destination, 0.05f);
-                scan_file(plan, source, destination);
+                scan_file(plan, source);
             }
         }
 
         void add_path(Plan& plan, const string& path, const bool required)
         {
             const fs::path source = resolve(plan.project_directory, path);
+            if (!paths::is_content(source.lexically_relative(plan.project_directory).generic_string()))
+            {
+                if (required) warn("Extra files must be in a project asset folder: " + path);
+                return;
+            }
             error_code ec;
             if (!fs::exists(source, ec))
             {
@@ -520,7 +494,7 @@ namespace game_build
             return include_symbols || name != "d3d12sdklayers.dll";
 #else
             (void)include_symbols;
-            return name.find(".so") != string::npos;
+            return name.ends_with(".so") || name.find(".so.") != string::npos || name.ends_with(".dylib");
 #endif
         }
 
@@ -531,70 +505,41 @@ namespace game_build
             plan.files[executable_file] = binary;
 
             error_code ec;
-            for (const fs::directory_entry& entry : fs::directory_iterator(plan.engine_directory, ec))
+            // Only the staged runtime libraries belong in the game. third_party also contains entire SDKs.
+#ifdef _WIN32
+            const auto runtime = plan.engine_directory / "third_party";
+            for (const auto& directory : { runtime, runtime / "d3d12" })
+#else
+            for (const auto& directory : { plan.engine_directory })
+#endif
             {
-                if (entry.is_regular_file(ec) && is_runtime_library(entry.path(), options.include_symbols))
+                for (const auto& entry : fs::directory_iterator(directory, ec))
                 {
-                    plan.files[entry.path().filename().string()] = entry.path();
-                }
-            }
-
-            const fs::path runtime_directory = plan.engine_directory / "third_party";
-            if (fs::is_directory(runtime_directory, ec))
-            {
-                for (const fs::directory_entry& entry : fs::recursive_directory_iterator(runtime_directory))
-                {
-                    if (entry.is_regular_file() && is_runtime_library(entry.path(), options.include_symbols))
+                    if (entry.is_regular_file(ec) && is_runtime_library(entry.path(), options.include_symbols))
+                    {
                         plan.files[entry.path().lexically_relative(plan.engine_directory).generic_string()] = entry.path();
+                    }
                 }
             }
-
+#ifdef _WIN32
+            if (binary.stem().string().starts_with("spartan_webgpu"))
+            {
+                plan.files["tint.exe"] = plan.engine_directory / "tint.exe";
+            }
             if (options.include_symbols)
             {
-                fs::path symbols = plan.engine_directory / "build" / binary.filename();
-                symbols.replace_extension(".pdb");
-                if (fs::exists(symbols, ec))
+                const auto symbols = binary.stem().string() + ".pdb";
+                for (const auto& entry : fs::recursive_directory_iterator(plan.engine_directory / "build", ec))
                 {
-                    plan.files["build/" + symbols.filename().string()] = symbols;
-                }
-            }
-
-            // development builds compile shaders from the source tree, the copy in data/ can be stale and
-            // no longer match the engine's constant buffers, so ship the directory the engine actually reads
-            const fs::path data_directory    = plan.project_directory / "data";
-            const fs::path shaders_in_data   = canonical_path(data_directory / "shaders");
-            const fs::path shaders_in_use    = canonical_path(resolve(plan.project_directory, spartan::ResourceCache::GetResourceDirectory(spartan::ResourceDirectory::Shaders)));
-            const bool shaders_from_source   = shaders_in_use != shaders_in_data && fs::is_directory(shaders_in_use, ec);
-            for (const fs::directory_entry& entry : fs::directory_iterator(data_directory, ec))
-            {
-                if (shaders_from_source && canonical_path(entry.path()) == shaders_in_data)
-                {
-                    continue;
-                }
-                if (entry.is_directory(ec))
-                {
-                    add_directory(plan, entry.path(), false);
-                }
-                else if (entry.is_regular_file(ec))
-                {
-                    add_file(plan, entry.path(), false);
-                }
-            }
-            if (shaders_from_source)
-            {
-                error_code walk_ec;
-                for (fs::recursive_directory_iterator it(shaders_in_use, fs::directory_options::skip_permission_denied, walk_ec), end; it != end; it.increment(walk_ec))
-                {
-                    if (walk_ec)
+                    if (entry.is_regular_file(ec) && entry.path().filename() == symbols)
                     {
+                        plan.files[symbols] = entry.path();
                         break;
                     }
-                    if (it->is_regular_file(walk_ec))
-                    {
-                        plan.files["data/shaders/" + fs::relative(it->path(), shaders_in_use, walk_ec).generic_string()] = it->path();
-                    }
                 }
             }
+#endif
+            add_directory(plan, plan.engine_directory / "data", false);
 
             set_step("Collecting worlds", 0.03f);
             for (size_t i = 0; i < options.worlds.size(); ++i)
@@ -611,34 +556,45 @@ namespace game_build
                     plan.start_world = destination;
                 }
 
-                // a <world>.lua runs on every load without being named anywhere, it ships with the resource folder below,
-                // only project packages from before the scripts moved still keep it beside the world
-                fs::path companion = world;
-                companion.replace_extension(".lua");
-                if (fs::is_regular_file(companion, ec))
+                const string stem = world.stem().string();
+                add_path(plan, "timelines", false);
+                if (options.include_cache)
                 {
-                    add_file(plan, companion);
+                    const auto cache = spartan::generated_cache::Root(paths::resources(stem));
+                    add_directory(plan, plan.project_directory / cache, false);
                 }
-
-                // materials and textures here are found by the scan, but nothing names the folder's other files
-                const fs::path resources = resolve(plan.project_directory, spartan::World::GetResourceDirectory(options.worlds[i]));
-                if (fs::is_directory(resources, ec))
+                if (stem == "game")
                 {
-                    add_directory(plan, resources, true);
+                    // The primary world's private assets live directly under the project root.
+                    // Shared models, surfaces and audio are followed by reference below.
+                    for (const char* folder : paths::content_folders)
+                    {
+                        if (find(begin(paths::example_folders), end(paths::example_folders), string_view(folder)) == end(paths::example_folders))
+                        {
+                            add_path(plan, folder, false);
+                        }
+                    }
+                    add_path(plan, "scripts", false);
+                }
+                else
+                {
+                    add_path(plan, paths::resources(stem), false);
                 }
             }
 
-            // shared scripts are small and may dofile each other, but only the ones a world names are followed,
-            // the rest belong to other worlds and would drag their assets along
-            const fs::path scripts = plan.project_directory / "project" / "scripts";
+            if (options.asset_mode == AssetMode::EntireProject)
+            {
+                set_step("Collecting project assets", 0.04f);
+                for (const char* folder : paths::content_folders)
+                {
+                    add_path(plan, folder, false);
+                }
+            }
+            // Shared scripts may dofile one another by name.
+            const auto scripts = plan.project_directory / "scripts";
             if (fs::is_directory(scripts, ec))
             {
                 add_directory(plan, scripts, false);
-            }
-            if (options.asset_mode == AssetMode::EntireProject)
-            {
-                set_step("Collecting the project folder", 0.04f);
-                add_directory(plan, plan.project_directory / "project", true);
             }
             for (const string& folder : options.extra_folders)
             {
@@ -671,19 +627,6 @@ namespace game_build
                     throw BuildFailed{ "Missing engine startup asset: " + source.generic_string() };
                 }
                 plan.files[string(file)] = source;
-            }
-        }
-
-        void apply_rewrites(string& content, const vector<pair<string, string>>& rewrites)
-        {
-            for (const auto& [from, to] : rewrites)
-            {
-                size_t position = 0;
-                while ((position = content.find(from, position)) != string::npos)
-                {
-                    content.replace(position, from.size(), to);
-                    position += to.size();
-                }
             }
         }
 
@@ -720,27 +663,8 @@ namespace game_build
                 fs::create_directories(target.parent_path(), ec);
 
                 bool copied = false;
-                const auto rewrite = plan.rewrites.find(destination);
-                if (rewrite != plan.rewrites.end())
-                {
-                    string content;
-                    string existing;
-                    if (!spartan::FileSystem::ReadFile(source.string(), content))
-                    {
-                        throw BuildFailed{ "Could not read " + source.generic_string() };
-                    }
-                    apply_rewrites(content, rewrite->second);
-                    if (!spartan::FileSystem::ReadFile(target.string(), existing) || existing != content)
-                    {
-                        if (!spartan::FileSystem::WriteFile(target.string(), content))
-                        {
-                            throw BuildFailed{ "Could not write " + target.generic_string() };
-                        }
-                        copied = true;
-                    }
-                }
                 // A stale banner can have the same dimensions and a newer timestamp.
-                else if (find(begin(branding_files), end(branding_files), destination) != end(branding_files) || !is_up_to_date(source, target))
+                if (find(begin(branding_files), end(branding_files), destination) != end(branding_files) || !is_up_to_date(source, target))
                 {
                     if (!fs::copy_file(source, target, fs::copy_options::overwrite_existing, ec))
                     {
@@ -925,7 +849,6 @@ namespace game_build
             Plan plan;
             plan.engine_directory = engine_directory();
             plan.project_directory = project_directory();
-            plan.root_directory   = plan.project_directory.parent_path();
             plan.output_directory = canonical_path(fs::path(options.output_directory));
             plan.include_cache    = options.include_cache;
 
@@ -1054,7 +977,12 @@ namespace game_build
         error_code ec;
         for (const string& world : options.worlds)
         {
-            if (!fs::is_regular_file(resolve(project, world), ec))
+            const auto path = resolve(project, world);
+            if (path.parent_path() != project / "worlds" || path.extension() != ".world")
+            {
+                return "Choose a .world file in the project's worlds folder.";
+            }
+            if (!fs::is_regular_file(path, ec))
             {
                 return "World not found: " + world;
             }
@@ -1073,7 +1001,7 @@ namespace game_build
 
         if (is_within(output, engine) || is_within(engine, output) || is_within(output, project) || is_within(project, output))
         {
-            return "Keep the output folder separate from the engine and project binaries.";
+            return "Keep the output folder separate from the engine and project roots.";
         }
 
         if (fs::exists(output, ec))
@@ -1164,7 +1092,7 @@ namespace game_build
     {
         Options options;
         const fs::path project = project_directory();
-        options.output_directory = (project.parent_path().parent_path() / "spartan_game").generic_string();
+        options.output_directory = (project.parent_path() / "spartan_game").generic_string();
 
         pugi::xml_document document;
         if (!document.load_file((project / options_file_name).string().c_str()))
@@ -1276,21 +1204,12 @@ namespace game_build
         };
 
         error_code ec;
-        for (const fs::path& directory : { project.parent_path() / "worlds", project / "project" })
+        for (const auto& entry : fs::directory_iterator(project / "worlds", ec))
         {
-            for (const fs::directory_entry& entry : fs::directory_iterator(directory, ec))
+            if (entry.is_regular_file(ec) && entry.path().extension() == ".world")
             {
-                if (entry.is_regular_file(ec) && to_lower(entry.path().extension().string()) == ".world")
-                {
-                    add(entry.path());
-                }
+                add(entry.path());
             }
-        }
-
-        const string& current = spartan::World::GetFilePath();
-        if (!current.empty())
-        {
-            add(resolve(project, current));
         }
 
         sort(worlds.begin(), worlds.end());
@@ -1336,6 +1255,8 @@ namespace game_build
         wchar_t path[MAX_PATH];
         const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
         return length == 0 || length >= MAX_PATH ? string() : fs::path(path).filename().string();
+#elif defined(__APPLE__)
+        return fs::path(spartan::FileSystem::GetExecutablePath()).filename().string();
 #else
         error_code ec;
         return fs::read_symlink("/proc/self/exe", ec).filename().string();

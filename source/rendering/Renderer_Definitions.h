@@ -646,7 +646,6 @@ namespace spartan
         overlay_backdrop,
         // half resolution, the water on the lens in focus and premultiplied, then spread over the circle of confusion
         lens_rain_layer,
-        lens_rain_scratch,
         outline,
         shading_rate,
         shadow_atlas,

@@ -99,10 +99,18 @@ namespace spartan::generated_cache
         }
     };
 
+    inline std::filesystem::path Root(const std::string& resources)
+    {
+        std::filesystem::path folder(resources);
+        if (folder.filename().empty())
+            folder = folder.parent_path();
+        return std::filesystem::path("cache/generated") / (folder == "." ? "game" : folder.filename());
+    }
+
     inline std::filesystem::path Path(const std::string& world_resources, const char* category, uint64_t key)
     {
         if (world_resources.empty()) return {};
-        return std::filesystem::path(world_resources) / "generated_cache" / category / (std::to_string(key) + ".bin");
+        return Root(world_resources) / category / (std::to_string(key) + ".bin");
     }
 
     inline constexpr uint64_t maximum_payload_size = 512ull * 1024 * 1024 - 16;

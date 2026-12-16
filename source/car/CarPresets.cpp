@@ -1203,7 +1203,7 @@ namespace car
         {
             // Standalone vehicle tools also load this catalogue without an active World.
             const string placeholder = (filesystem::path(path).parent_path().parent_path() / "ferrari_laferrari/scene.gltf").generic_string();
-            definition.body_model          = spartan::FileSystem::Exists(placeholder) ? placeholder : "project/models/cars/ferrari_laferrari/scene.gltf";
+            definition.body_model          = spartan::FileSystem::Exists(placeholder) ? placeholder : "models/cars/ferrari_laferrari/scene.gltf";
             definition.body_is_placeholder = true;
             definition.body_scale          = 2.0f;
             definition.body_forward_z      = -1.0f;

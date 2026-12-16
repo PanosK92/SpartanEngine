@@ -429,7 +429,7 @@ namespace spartan
     void McpServer::Initialize(const std::vector<std::string>& args)
     {
         // the library is registered whether or not the server comes up, the editor can start one later
-        // keep mcp cache under binaries/cache/mcp/ so it never pollutes binaries/project/
+        // keep temporary MCP assets in cache/mcp/
         World::SetGeneratedResourceDirectory("cache/mcp/blockout/");
         World::SetLibraryResourceDirectory("cache/mcp/library/");
 

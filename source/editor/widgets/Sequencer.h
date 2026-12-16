@@ -320,7 +320,7 @@ public:
     void LoadSequence(const std::string& file_path);
     std::vector<std::string> GetSequenceFiles() const;
 
-    // gameplay cutscenes, project/sequencer_<name>.xml played over the world's own sequence and handed back on stop.
+    // gameplay cutscenes, timelines/<name>.xml played over the world's own sequence and handed back on stop.
     // the car the drive events were authored with stands in for car_entity_id, in the drives and in the shots that
     // target or ride it. once the timeline ends the last shot holds until StopCutscene
     bool PlayCutscene(const std::string& name, uint64_t car_entity_id);

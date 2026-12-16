@@ -983,77 +983,25 @@ async function calibrate_lights(run, args) {
 }
 
 async function wait_for_screenshot(file_path, wait_ms = 5000) {
-  const requested_path = String(file_path ?? "")
-    .replaceAll("\\", "/");
-  const possible_paths = path.isAbsolute(requested_path)
-    ? [requested_path]
-    : [
-        path.resolve(
-          get_project_root(),
-          "binaries",
-          requested_path,
-        ),
-        path.resolve(
-          get_project_root(),
-          requested_path,
-        ),
-      ];
+  const requested_path = await screenshot_file_path(file_path);
   const deadline = Date.now() + wait_ms;
   while (Date.now() < deadline)
   {
-    for (const possible_path of possible_paths)
+    try
     {
-      try
-      {
-        const stats = await fs.stat(possible_path);
-        if (stats.size > 0)
-        {
-          return true;
-        }
-      }
-      catch
-      {
-      }
+      if ((await fs.stat(requested_path)).size > 0) return true;
     }
-    await new Promise(
-      (resolve) => setTimeout(resolve, 100),
-    );
+    catch
+    {
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return false;
 }
 
 async function screenshot_file_path(file_path)
 {
-  const requested_path = String(file_path ?? "")
-    .replaceAll("\\", "/");
-  const possible_paths = path.isAbsolute(requested_path)
-    ? [requested_path]
-    : [
-        path.resolve(
-          get_project_root(),
-          "binaries",
-          requested_path,
-        ),
-        path.resolve(
-          get_project_root(),
-          requested_path,
-        ),
-      ];
-  for (const possible_path of possible_paths)
-  {
-    try
-    {
-      const stats = await fs.stat(possible_path);
-      if (stats.size > 0)
-      {
-        return possible_path;
-      }
-    }
-    catch
-    {
-    }
-  }
-  return resolve_readable_path(requested_path);
+  return resolve_readable_path(String(file_path ?? "").replaceAll("\\", "/"));
 }
 
 async function capture_asset_viewer_review(run, root_id, label)
@@ -5314,7 +5262,7 @@ function build_prompt(
       "For every new build, design directly from the current request and prepared context. Do not search for persisted layouts, build definitions, or prior generated instructions.",
       "Before you build any recognisable object, ask the library for it first. Call world_asset_search with the plain object name, then with semantic aliases, tags, dimensions, style, and material constraints.",
       "For an environment build, reuse current library assets where they fit.",
-      "Every MCP scratch resource lands in binaries/cache/mcp/blockout (never under binaries/project/mcp/). When a world is saved, any referenced MCP asset is promoted into that world's project/<world>_resources/ directory.",
+      "Every MCP scratch resource lands in cache/mcp/blockout. When a world is saved, any referenced MCP asset is promoted into the world's own asset folders.",
       "Use primitive-only single-area construction only when the user explicitly asks for a greybox. Normal environments require semantic planning, generated or compound geometry, materials, calibrated lighting, and correction audits.",
       ...scene_quality_prompt_lines(prompt, intent),
     );

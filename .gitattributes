@@ -15,6 +15,7 @@
 # scripts keep their native line endings
 *.bat text eol=crlf
 *.sh text eol=lf
+*.patch text eol=lf
 
 # binaries
 *.png binary

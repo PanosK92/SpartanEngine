@@ -39,7 +39,8 @@ public:
     static void CheckNow();
     static CheckStatus GetCheckStatus();
 
-    // first run, the launcher asks for whatever is missing on disk
+    // Install the engine's example folders from project.7z and fetch missing worlds separately.
+    // External projects and packaged games own their content and skip these updates.
     static void InstallContent(bool install_project, bool install_worlds);
     static InstallResult TakeInstallResult();
     // why the last install failed (the step, the file and the system or curl error), empty when it did not fail
@@ -47,6 +48,7 @@ public:
 
     static bool IsBusy();
     static bool IsPromptVisible();
+    // Check only the package's asset folders. Other checkout files tell us nothing about installation.
     static bool IsProjectInstalled();
     static bool IsWorldsDirectoryAClone();
 };

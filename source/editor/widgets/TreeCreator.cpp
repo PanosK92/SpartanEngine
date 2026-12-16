@@ -45,7 +45,7 @@ namespace
 
     string preview_directory()
     {
-        return string(ResourceCache::GetProjectDirectory()) + "previews/trees/";
+        return "previews/trees/";
     }
 
     string preview_texture_directory()
@@ -60,7 +60,7 @@ namespace
 
     string export_root()
     {
-        return string(ResourceCache::GetProjectDirectory()) + "models/trees/";
+        return "models/trees/";
     }
 
     // file and folder names stay lowercase ascii so a prefab reads the same on every file system

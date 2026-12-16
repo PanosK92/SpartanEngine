@@ -25,11 +25,11 @@ static const float fluid_fade_far   = 3.5f;
 static const float fluid_fade_top   = 1.5f;
 
 Texture3D<float4> tex_fluid_velocity : register(t51); // xyz = metres per second, w = one inside a solid
-Texture3D<float4> tex_fluid_scalar   : register(t52); // r = density, g = heat, b = density weighted age, a = density weighted shade
+Texture3D<float4> tex_fluid_scalar   : register(t52); // r = total density, g = heat, b = density weighted age, a = density still on a tread
 Texture3D<float4> tex_fluid_color    : register(t55); // rgb = smoke and dust albedo
 
 // Rigid bodies are also rain occluders while the air grid is idle.
-#if defined(SIMULATE) || defined(FLUID_ADVECT)
+#if defined(SIMULATE) || defined(FLUID_ADVECT) || defined(VOLUME_COMPOSITE)
 RWStructuredBuffer<ParticleFluidRecord> particle_fluid_scene : register(u81);
 static const uint fluid_body_offset = 0u; // shape and motion records per body
 #endif
@@ -112,23 +112,6 @@ float fluid_sample_density(float3 position)
     }
 
     return max(fluid_sample_scalar(position).r, 0.0f) * weight;
-}
-
-// the smoke standing at a point in the units the volumetric march works in
-// r = shade, g = age from zero to one, a = density
-float4 fluid_sample_medium(float3 position)
-{
-    float weight = fluid_weight(position);
-    if (weight <= 0.0f)
-    {
-        return 0.0f;
-    }
-
-    float4 scalar  = fluid_sample_scalar(position);
-    float  density = max(scalar.r, 0.0f);
-    float  inverse = 1.0f / max(density, 0.0001f);
-
-    return float4(saturate(scalar.a * inverse), saturate(scalar.b * inverse), 0.0f, density * weight);
 }
 
 void fluid_sample_medium_rgb(float3 position, out float3 albedo, out float age, out float density)

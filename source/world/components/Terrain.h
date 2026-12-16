@@ -290,7 +290,7 @@ namespace spartan
         float ResolveSeaLevelWorld() const;
         // baked analysis and biome mask at a world xz, false when nothing is baked yet
         bool SampleSurface(float world_x, float world_z, TerrainSurfaceSample& sample_out) const;
-        // reload the layer materials from project/materials and hand the whole set to the renderer
+        // reload the layer materials from surfaces and hand the whole set to the renderer
         void RefreshLayers();
         // hand the current layer set, analysis maps and world mapping to the renderer
         void PushToRenderer() const;

@@ -11,7 +11,7 @@ and checks their SHA-256 hashes. To use a persistent source cache or supply
 your own copies of these exact recordings, pass a directory as the first
 argument. Files should have their original names, for example `35_01.bvh`.
 
-The installed files under `binaries/project` are ignored by Git. Package the
+The installed files under `resources/human_example` and `models` are ignored by Git. Package the
 updated Lua files and both glTF models with their original and motion buffers.
 The animation tool keeps the original clips for compatibility. It replaces
 its own motion tracks on subsequent runs.

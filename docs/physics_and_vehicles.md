@@ -53,7 +53,7 @@ A `Sphere` body takes its radius from the `Render` mesh's bounds, so it matches 
 
 In play mode, a plain **left click** presses the button you are looking at, **Alt + left click** grabs a body or a cloth, and holding the right mouse button with **Alt** and left clicking shoots a cube.
 
-The companion script `project/physics_example_resources/scripts/physics_example.lua` (see [World companion scripts](scripting.md#world-companion-scripts)) spawns the dummies, drives the sweeper, the lift and the cannon, and runs the buttons. Its `experiments` table maps each podium under the `buttons` root to the bodies and cloths it owns, matched by name prefix. At the start of play it records the pose of those bodies and makes the ones that would otherwise fall or roll static, so nothing has already happened by the time you arrive. A press puts every body back, makes the held ones dynamic again and calls `ResetCloth` on the sheets. The script finds the button with `World.Pick` along the cursor ray, or the camera centre while the right mouse button is held, and outlines the podium with `World.SetHighlight`. To add an experiment, clone a podium, rename it and its `<podium>_button` child, and add a row to the table.
+The companion script `resources/physics_example/scripts/physics_example.lua` (see [World companion scripts](scripting.md#world-companion-scripts)) spawns the dummies, drives the sweeper, the lift and the cannon, and runs the buttons. Its `experiments` table maps each podium under the `buttons` root to the bodies and cloths it owns, matched by name prefix. At the start of play it records the pose of those bodies and makes the ones that would otherwise fall or roll static, so nothing has already happened by the time you arrive. A press puts every body back, makes the held ones dynamic again and calls `ResetCloth` on the sheets. The script finds the button with `World.Pick` along the cursor ray, or the camera centre while the right mouse button is held, and outlines the podium with `World.SetHighlight`. To add an experiment, clone a podium, rename it and its `<podium>_button` child, and add a row to the table.
 
 ### Cloth
 
@@ -112,9 +112,9 @@ The [`Destructible`](../source/world/components/Destructible.h) component turns 
 - **Explosions** (`Destructible::ApplyExplosion(origin, radius, force)`): applies a true radial shockwave to destructibles inside the blast sphere, sorted nearest-first.
 - **Secondary fracturing** (`max_depth > 1`): large detached shards that strike the ground or another body above the secondary impact threshold cleave into smaller sub-shards.
 
-**Runtime performance and reset.** Runtime shard meshes set `MeshFlags::PostProcessSkipCache` and `MeshFlags::PostProcessMeshletsScan`, and transient convex bodies bypass `generated_cache/` entirely so fracturing never performs synchronous filesystem I/O. Primary and secondary fractures are budgeted per frame (`max_primary_per_frame = 2`, `max_secondary_per_frame = 1`, debris cap `320` shards) with excess blast targets queued cleanly across subsequent frames. When an intact entity fractures, its original `Physics` actor is suppressed via `Physics::SetInstanceSuppressed(0, true)` so distance streaming cannot re-add the invisible static collider on top of live debris. Calling `Reset()` (or `Destructible::ResetAll()`) removes all transient shards, unsuppresses the intact collider, and restores the original mesh and transform immediately; the **Properties** inspector also exposes live integrity readout plus **Fracture Now** and **Reset Intact** buttons during play.
+**Runtime performance and reset.** Runtime shard meshes set `MeshFlags::PostProcessSkipCache` and `MeshFlags::PostProcessMeshletsScan`, and transient convex bodies bypass `cache/generated/<world>/` entirely so fracturing never performs synchronous filesystem I/O. Primary and secondary fractures are budgeted per frame (`max_primary_per_frame = 2`, `max_secondary_per_frame = 1`, debris cap `320` shards) with excess blast targets queued cleanly across subsequent frames. When an intact entity fractures, its original `Physics` actor is suppressed via `Physics::SetInstanceSuppressed(0, true)` so distance streaming cannot re-add the invisible static collider on top of live debris. Calling `Reset()` (or `Destructible::ResetAll()`) removes all transient shards, unsuppresses the intact collider, and restores the original mesh and transform immediately; the **Properties** inspector also exposes live integrity readout plus **Fracture Now** and **Reset Intact** buttons during play.
 
-**Example world.** [`worlds/destruction_example.world`](../worlds/destruction_example.world) (companion script `project/destruction_example_resources/scripts/destruction_example.lua`) is a six-station proving ground. Press **LMB** (or **G**) to fire the active weapon, **1–4** to switch weapons (Iron Cannonball, Explosive Shell, Glass Buckshot, Wrecking Boulder), **T** to toggle 0.22× slow-motion, **R** to rebuild everything, and click or press **E** on any red podium button to trigger or reset its spectacle:
+**Example world.** [`worlds/destruction_example.world`](../worlds/destruction_example.world) (companion script `resources/destruction_example/scripts/destruction_example.lua`) is a six-station proving ground. Press **LMB** (or **G**) to fire the active weapon, **1–4** to switch weapons (Iron Cannonball, Explosive Shell, Glass Buckshot, Wrecking Boulder), **T** to toggle 0.22× slow-motion, **R** to rebuild everything, and click or press **E** on any red podium button to trigger or reset its spectacle:
 
 | Station | What it shows |
 | ------- | ------------- |
@@ -153,19 +153,19 @@ PhysX then integrates the chassis. Traffic uses a cheaper mode (`VehicleSimMode:
 
 ### Defining a car
 
-Cars are `.car` XML files, loaded by `car::load_car_file` in [`CarPresets.cpp`](../source/car/CarPresets.cpp) and validated by `validate_preset`. Every car owns a folder, `binaries/project/models/cars/<car>/`, holding `<car>.car` and, when the car has one, its body model (part of the downloaded project, not in Git). A `.car` file describes:
+Cars are `.car` XML files, loaded by `car::load_car_file` in [`CarPresets.cpp`](../source/car/CarPresets.cpp) and validated by `validate_preset`. Every car owns a folder, `models/cars/<car>/`, holding `<car>.car` and, when the car has one, its body model (part of the downloaded project, not in Git). A `.car` file describes:
 
 - `body`: the model, scale, orientation and parts to hide.
 - `wheels`: wheel meshes and materials.
 - Tuning sections for the engine, gearbox, differentials, suspension, tires, brakes, aerodynamics and mass.
-- `packaging`: powertrain layout. When missing, `binaries/project/models/cars/packaging.xml` supplies estimates per car file.
+- `packaging`: powertrain layout. When missing, `models/cars/packaging.xml` supplies estimates per car file.
 
-The drivable car, with its paint, lights, exhaust and tire effects, is wrapped in a prefab that lives in the car's own folder next to its `.car` preset and model, `project/models/cars/ferrari_laferrari/ferrari_laferrari.prefab`. The showroom and driving playground use per-scene overrides.
+The drivable car, with its paint, lights, exhaust and tire effects, is wrapped in a prefab that lives in the car's own folder next to its `.car` preset and model, `models/cars/ferrari_laferrari/ferrari_laferrari.prefab`. The showroom and driving playground use per-scene overrides.
 
 To add a car:
 
-1. Write `project/models/cars/<car>/<car>.car` with its tuning, and put its body model in the same folder.
-2. Add a `packaging` section, or an entry in `binaries/project/models/cars/packaging.xml`.
+1. Write `models/cars/<car>/<car>.car` with its tuning, and put its body model in the same folder.
+2. Add a `packaging` section, or an entry in `models/cars/packaging.xml`.
 3. Make a prefab for it (copy the existing one), or reference the `.car` from `RaceDriver`, `RouteDriver` or `Traffic`.
 4. Validate it through the MCP bridge with `vehicle_validate` and `vehicle_dyno`, then drive it.
 

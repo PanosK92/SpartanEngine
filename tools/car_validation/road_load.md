@@ -6,7 +6,7 @@ Use separate temporary build directories for the current model and the previous 
 
 ```powershell
 $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
-$cars = 'binaries/project/models/cars'
+$cars = 'models/cars'
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/current"
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/constant" -ConstantRolling
 foreach ($mode in 'current','constant') {
@@ -101,7 +101,7 @@ Build both variants and run one preset per process. Replace the single preset wi
 
 ```powershell
 $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
-$cars = 'binaries/project/models/cars'
+$cars = 'models/cars'
 $car = 'porsche_911_gt3'
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/current"
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/previous" -LegacyLaunchClutch

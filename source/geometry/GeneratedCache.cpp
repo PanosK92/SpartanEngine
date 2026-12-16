@@ -715,7 +715,7 @@ namespace spartan::generated_cache
         {
             return;
         }
-        const std::filesystem::path cache_root = std::filesystem::path(resources) / "generated_cache";
+        const std::filesystem::path cache_root = Root(resources);
         OpenPackFile(cache_root, active_pack);
     }
 
@@ -869,7 +869,7 @@ namespace spartan::generated_cache
         }
         try
         {
-            const auto root = std::filesystem::path(world_resources) / "generated_cache";
+            const auto root = Root(world_resources);
             std::error_code error;
             if (!std::filesystem::is_directory(root, error) || std::filesystem::is_symlink(std::filesystem::symlink_status(root, error)) || error) return result;
             std::unordered_set<uint64_t> touched_snapshot;

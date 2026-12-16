@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/TerrainLayer.h"
 #include <array>
 #include <atomic>
+#include <future>
 #include <memory>
 #include <string>
 #include <vector>
@@ -472,7 +473,7 @@ namespace spartan
         // resources
         void CreateBuffers();
         void CreateFrameResources(uint32_t index);
-        void EnsureCullingBufferCapacity(uint32_t draws, uint64_t instances, uint64_t meshlets);
+        void EnsureCullingBufferCapacity(uint32_t draws, uint64_t instances, uint64_t meshlets, uint64_t impostors);
         void CreateShaders();
         void CreateSamplers();
         void CreateRenderTargets(const bool create_render, const bool create_output, const bool create_dynamic);
@@ -499,7 +500,7 @@ namespace spartan
             uint64_t upload_value              = 0
         );
         void Pass_GraphicsPhase1_Geometry(bool cull_prepared_async, bool scatter_prepared_async);
-        bool Pass_ComputeBatchB(bool include_gi);
+        bool Pass_ComputeBatchB(bool include_gi, bool trace_shadows_on_graphics);
         bool Pass_ReSTIR_CopyGBuffer();
         void Pass_ReSTIR_WithHistory(bool use_current_copy);
         void Pass_GraphicsPhase2_ShadowsAndRT();
@@ -621,7 +622,7 @@ namespace spartan
         // passes - utility
         void Pass_Blit(RHI_Texture* tex_in, RHI_Texture* tex_out, const bool gpu_timing = true);
         void Pass_Downscale(RHI_Texture* tex, const Renderer_DownsampleFilter filter, RHI_Texture* tex_mip_0 = nullptr);
-        void Pass_Blur(RHI_Texture* tex_in, const float radius, const uint32_t mip = rhi_all_mips);
+        void Pass_Blur(RHI_Texture* tex_in, RHI_Texture* tex_blur, const float radius, const uint32_t mip = rhi_all_mips);
         // restir denoising fallback, history clear plus blit raw to denoised
         void Pass_BlitRestirFallback(RHI_Texture* tex_raw, RHI_Texture* tex_denoised);
 
@@ -666,7 +667,7 @@ namespace spartan
         void Pass_ScreenshotXr();
         void Pass_XrMirror();
         void FinalizeScreenshotReadback();
-        void UpdateDrawCalls();
+        void UpdateDrawCalls(std::future<void>* rt_candidates = nullptr);
         void UpdateDrawCalls_ResetCounts();
         void UpdateDrawCalls_CollectAndSort();
         void UpdateDrawCalls_BuildPrepass();

@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==============================
 #include "pch.h"
+#include "resource/ProjectPaths.h"
 #include <chrono>
 #include <filesystem>
 #include "FileDialog.h"
@@ -270,7 +271,7 @@ return MyScript
         return low;
     }
 
-    // splits a name over two lines, breaking after _ - . or a space so "car_playground_example_resources" reads as words,
+    // splits a name over two lines, breaking after _ - . or a space so "car_playground_example" reads as words,
     // returns where the second line starts, or the end when the name fits on one line
     const char* wrap_break(const char* begin, const char* end, const float width)
     {
@@ -353,8 +354,8 @@ FileDialog::FileDialog(const bool standalone_window, const FileDialog_Type type,
     m_selection_made                  = false;
     m_callback_on_item_clicked        = nullptr;
     m_callback_on_item_double_clicked = nullptr;
-    m_current_path                    = ResourceCache::GetProjectDirectory();
-    m_root_path                       = "..";
+    m_current_path                    = filter == FileDialog_Filter_World && FileSystem::IsDirectory("worlds") ? "worlds" : "./";
+    m_root_path                       = ".";
     m_sort_column                     = Sort_Name;
     m_sort_ascending                  = true;
     m_view_mode                       = View_Grid;
@@ -1485,7 +1486,7 @@ void FileDialog::RenderGridView()
             );
         }
 
-        // name, two lines broken at word boundaries, so "car_playground_example_resources" is read, not guessed from "car_playg..."
+        // name, two lines broken at word boundaries, so "car_playground_example" is read, not guessed from "car_playg..."
         const string& label     = item.GetLabel();
         const float inner_width = card_width - grid_item_padding * 2;
         const float label_y     = card_min.y + grid_item_padding + icon_area + 4;
@@ -1975,7 +1976,7 @@ void FileDialog::ItemDrag(FileDialogItem* item)
         if (FileSystem::IsEngineMaterialFile(path_full))  { set_payload(ImGuiSp::DragPayloadType::Material, path_full, path_relative); }
         if (FileSystem::IsEngineLuaFile(path_full))       { set_payload(ImGuiSp::DragPayloadType::Lua,      path_full, path_relative); }
         if (FileSystem::IsEnginePrefabFile(path_full))    { set_payload(ImGuiSp::DragPayloadType::Prefab,   path_full, path_relative); }
-        if (FileSystem::GetExtensionFromFilePath(path_full) == ".xml" && FileSystem::GetFileNameFromFilePath(path_full).rfind("sequencer_", 0) == 0)
+        if (FileSystem::GetExtensionFromFilePath(path_full) == ".xml" && std::filesystem::path(path_full).parent_path().filename() == "timelines")
         {
             set_payload(ImGuiSp::DragPayloadType::Sequence, path_full, path_relative);
         }
@@ -2111,15 +2112,21 @@ void FileDialog::DialogUpdateFromDirectory(const string& file_path)
     m_rename_select_pending = false;
     m_rename_item_id        = UINT32_MAX;
 
-    // directories first
+    // Show the authored folders at the top of the asset browser. File pickers can
+    // still navigate anywhere for imports.
+    const auto relative = filesystem::path(FileSystem::GetRelativePath(file_path)).lexically_normal();
+    const bool content_only = !m_is_window && (relative.empty() || relative == ".");
     auto directories = FileSystem::GetDirectoriesInDirectory(file_path);
     for (const string& directory : directories)
     {
+        const string name = filesystem::path(directory).filename().string();
+        if (content_only && name != "worlds" && !spartan::project_paths::is_content(name))
+            continue;
         m_items.emplace_back(directory, spartan::ResourceCache::GetIcon(spartan::IconType::Folder));
     }
 
     // then files based on filter
-    vector<string> paths_anything = FileSystem::GetFilesInDirectory(file_path);
+    vector<string> paths_anything = content_only ? vector<string>{} : FileSystem::GetFilesInDirectory(file_path);
 
     if (m_filter == FileDialog_Filter_All)
     {

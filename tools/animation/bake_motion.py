@@ -12,7 +12,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation as R
 
-PROJECT = Path(__file__).resolve().parents[2] / "binaries/project"
+PROJECT = Path(__file__).resolve().parents[2]
 CMU = "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/"
 STYLE = "https://drive.usercontent.google.com/download?export=download&confirm=t&id="
 # Source identifiers and checksums pin both the skeleton and the frame selections.
@@ -422,12 +422,12 @@ def main():
     for filename in ("human_example.patch", "rubra.patch"):
         patch = Path(__file__).with_name(filename).resolve()
         apply = ["git", "apply", "--ignore-space-change", str(patch)]
-        installed = subprocess.run(apply + ["--reverse", "--check"], cwd=PROJECT.parents[1],
+        installed = subprocess.run(apply + ["--reverse", "--check"], cwd=PROJECT,
                                    stderr=subprocess.DEVNULL).returncode == 0
         if not installed:
-            subprocess.run(apply + ["--check"], cwd=PROJECT.parents[1], check=True)
+            subprocess.run(apply + ["--check"], cwd=PROJECT, check=True)
             pending.append(apply)
-    human = PROJECT / "human_example_resources/models/metahuman/metahuman.gltf"
+    human = PROJECT / "resources/human_example/models/metahuman/metahuman.gltf"
     player = PROJECT / "models/human_male/human_male.gltf"
     reference = Rig(human)
     with tempfile.TemporaryDirectory() as tmp:
@@ -437,7 +437,7 @@ def main():
         for rig in rigs:
             rig.save()
     for command in pending:
-        subprocess.run(command, cwd=PROJECT.parents[1], check=True)
+        subprocess.run(command, cwd=PROJECT, check=True)
 
 
 if __name__ == "__main__":

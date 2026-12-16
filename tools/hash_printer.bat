@@ -8,7 +8,7 @@ setlocal enableextensions
 pushd "%~dp0\.."
 
 set "libraries=%USERPROFILE%\Dropbox\libraries.7z"
-set "project=%USERPROFILE%\Dropbox\project.7z"
+set "project=%CD%\project.7z"
 
 echo local file hashes:
 echo.

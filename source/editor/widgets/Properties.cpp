@@ -5471,7 +5471,7 @@ void Properties::ShowParticleSystem(spartan::ParticleSystem* particle_system) co
                     }
                 });
             }
-            // a new effect belongs to the world it was authored in, <world>_resources/particles/
+            // a new effect belongs to the world it was authored in, in particles/
             const string new_effect_path = World::GetResourceDirectory() + "particles/custom.particle";
             if (trailing_button("Save", particle_system->GetEffectPath().empty() ? ("Save to " + new_effect_path + ".").c_str() : "Save over the effect file."))
             {
@@ -5901,7 +5901,7 @@ void Properties::ShowSaveAsPrefabPopup(spartan::Entity* entity) const
         ImGui::BeginDisabled(!name_valid);
         if (primary_button("Save", ImVec2(80.0f, 0)))
         {
-            string file_path = string(ResourceCache::GetProjectDirectory()) + "/prefabs/" + prefab_name + ".prefab";
+            string file_path = string("prefabs/") + prefab_name + ".prefab";
             if (Prefab::SaveToFile(entity, file_path))
             {
                 // tag the entity as a file prefab so future world saves reference the file

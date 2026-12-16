@@ -20,7 +20,7 @@ import { adopt_engine_process, find_engine_executable, find_free_port, read_log_
 import { append_debug_log, debug_log_path, read_debug_log } from "./debug_log.mjs";
 import { get_shared_codebase } from "./shared_codebase.mjs";
 import {
-  binaries_directory, engine_binaries, engine_root, project_arguments, project_root,
+  engine_root, project_arguments, project_root,
   project_selected, startup_world, start_world, world_path as absolute_world,
 } from "./project_paths.mjs";
 import { component_schema_markdown, construction_grammar_guide, edit_rules, engine_overview, parametric_modeling_guide, scene_planning_guide, search_capability_catalog } from "./knowledge.mjs";
@@ -48,6 +48,7 @@ import {
 import {
   constrain_generated_resources,
   generated_resource_command,
+  local_asset_path,
   material_file_name,
   world_resource_directory,
 } from "./world_resources.mjs";
@@ -71,15 +72,7 @@ import {
 
 // The client may start us in a different checkout. Relative captures and world
 // summaries use the same working directory as the selected editor.
-if (project_selected)
-{
-  process.chdir(binaries_directory);
-}
-else
-{
-  try { process.cwd(); }
-  catch { process.chdir(engine_root); }
-}
+process.chdir(project_root);
 
 const defaults = {
   host: process.env.SPARTAN_ENGINE_HOST ?? "127.0.0.1",
@@ -1813,7 +1806,7 @@ register_local_tool("engine_command", {
 
 // a headless engine owned by this server, while it runs every engine tool talks to it instead of --port
 // the instance outlives a server restart, the next server process with the same --port adopts it from this file
-const headless_state_path = path.join(binaries_directory, "logs", `mcp_headless_${engine_port}.json`);
+const headless_state_path = path.join(project_root, "logs", `mcp_headless_${engine_port}.json`);
 let headless = null;
 
 function set_engine_target(port)
@@ -1912,7 +1905,7 @@ function headless_summary()
     adopted: Boolean(headless.adopted),
     target_port: engine.port,
     default_port: engine_port,
-    log: path.join(binaries_directory, "logs/log_headless.txt"),
+    log: path.join(project_root, "logs/log_headless.txt"),
   };
 }
 
@@ -1968,7 +1961,7 @@ async function stop_headless(timeout_ms = 20000)
 
 register_local_tool("headless_start", {
   title: "Headless Start",
-  description: "Start a private headless Spartan instance (hidden window, no editor ui, no steam, no gamepads, real mouse and keyboard ignored, user settings and log.txt untouched) on a free port. By default every engine tool of this MCP server then targets it until headless_stop; this server is shared by every chat of the workspace, so pass retarget false to leave the shared target alone and address the instance with target_port (the returned port) on each call instead. It survives an MCP server restart: the next server process adopts it. Use it to run something quickly without the user's editor: load a world, set cvars, screenshot_take, input_inject, profiler_snapshot. world is an optional absolute .world path loaded before returning. The newest spartan executable in binaries/ is used unless executable is given. Only one per server; its log is binaries/logs/log_headless.txt.",
+  description: "Start a private headless Spartan instance (hidden window, no editor ui, no steam, no gamepads, real mouse and keyboard ignored, user settings and log.txt untouched) on a free port. By default every engine tool of this MCP server then targets it until headless_stop; this server is shared by every chat of the workspace, so pass retarget false to leave the shared target alone and address the instance with target_port (the returned port) on each call instead. It survives an MCP server restart: the next server process adopts it. Use it to run something quickly without the user's editor: load a world, set cvars, screenshot_take, input_inject, profiler_snapshot. world is an optional absolute .world path loaded before returning. The newest spartan executable at the engine root is used unless executable is given. Only one per server; its log is logs/log_headless.txt.",
   inputSchema: {
     world: z.string().min(1).optional(),
     port: z.number().int().min(1024).max(65535).optional(),
@@ -1996,7 +1989,7 @@ register_local_tool("headless_start", {
   try
   {
     launch_world = startup_world(world);
-    resolved_executable = await find_engine_executable(engine_binaries, executable);
+    resolved_executable = await find_engine_executable(engine_root, executable);
     resolved_port = port ?? await find_free_port(engine_host, 47900);
   }
   catch (error)
@@ -2005,7 +1998,7 @@ register_local_tool("headless_start", {
   }
 
   const args = ["--headless", "--mcp-control", `--mcp-port=${resolved_port}`, "--no-steam", ...project_arguments(launch_world)];
-  const child = spawn_engine(resolved_executable, binaries_directory, args, { detached: true });
+  const child = spawn_engine(resolved_executable, project_root, args, { detached: true });
   headless = { child, port: resolved_port, executable: resolved_executable, started_at: new Date().toISOString(), retarget };
   const status = await wait_for_bridge(engine_host, resolved_port, child, timeout_ms);
   if (!status.ok)
@@ -2015,7 +2008,7 @@ register_local_tool("headless_start", {
       child.kill();
     }
     headless = null;
-    return tool_result({ ...status, log_tail: await read_log_lines(binaries_directory, /error|fail/i, 20) });
+    return tool_result({ ...status, log_tail: await read_log_lines(project_root, /error|fail/i, 20) });
   }
 
   await write_headless_state();
@@ -2069,7 +2062,7 @@ register_local_tool("headless_status", {
 
 register_local_tool("headless_smoke_test", {
   title: "Headless Smoke Test",
-  description: "Run the engine smoke test (-ci_test) in a separate headless instance that exits when done: RHI, shaders, pipeline states, threading, a rendered emissive cube read back from the gpu, play mode restore. Returns passed, the failures from binaries/logs/ci_test.txt and the result lines from log_headless.txt. Does not touch the instance the tools target. Needs a gpu, so it is for local and self-hosted runs.",
+  description: "Run the engine smoke test (-ci_test) in a separate headless instance that exits when done: RHI, shaders, pipeline states, threading, a rendered emissive cube read back from the gpu, play mode restore. Returns passed, the failures from logs/ci_test.txt and the result lines from log_headless.txt. Does not touch the instance the tools target. Needs a gpu, so it is for local and self-hosted runs.",
   inputSchema: {
     executable: z.string().min(1).optional(),
     timeout_s: z.number().min(10).max(900).optional(),
@@ -2080,17 +2073,17 @@ register_local_tool("headless_smoke_test", {
   let resolved_executable;
   try
   {
-    resolved_executable = await find_engine_executable(engine_binaries, executable);
+    resolved_executable = await find_engine_executable(engine_root, executable);
   }
   catch (error)
   {
     return tool_result(structured_error(error.message, { code: "smoke_test_failed" }));
   }
 
-  const result_path = path.join(binaries_directory, "logs/ci_test.txt");
+  const result_path = path.join(project_root, "logs/ci_test.txt");
   await fs.rm(result_path, { force: true });
   const started = Date.now();
-  const child = spawn_engine(resolved_executable, binaries_directory, ["--headless", "-ci_test", "--ci-exit", "--no-steam", ...project_arguments()]);
+  const child = spawn_engine(resolved_executable, project_root, ["--headless", "-ci_test", "--ci-exit", "--no-steam", ...project_arguments()]);
   const exited = await wait_for_exit(child, (timeout_s ?? 300) * 1000);
   if (!exited)
   {
@@ -2117,7 +2110,7 @@ register_local_tool("headless_smoke_test", {
     exit_code: child.exitCode,
     duration_s: Math.round((Date.now() - started) / 100) / 10,
     executable: resolved_executable,
-    log: await read_log_lines(binaries_directory, /PASSED|FAILED|Running:|Smoke Tests|center RGB/),
+    log: await read_log_lines(project_root, /PASSED|FAILED|Running:|Smoke Tests|center RGB/),
   });
 });
 
@@ -2249,7 +2242,7 @@ register_tool(
 register_tool(
   server,
   "cvar_set",
-  "Set a guarded console variable by name. The change lasts for this engine session only: binaries/settings/spartan.xml keeps the value it had before the first MCP change, so nothing needs restoring. Pass persist true only when the user wants the setting kept across launches.",
+  "Set a guarded console variable by name. The change lasts for this engine session only: settings/spartan.xml keeps the value it had before the first MCP change, so nothing needs restoring. Pass persist true only when the user wants the setting kept across launches.",
   {
     name: z.string(),
     value: z.string(),
@@ -2955,7 +2948,7 @@ register_tool(server, "sequencer_get", "Read the sequencer state: duration, loop
 register_tool(
   server,
   "sequencer_set",
-  "Set sequencer duration in seconds, loop flag, playhead time, widget visibility, or preview. preview true keeps the shot under the playhead driving the render camera while paused, so camera shots can be framed with sequencer_set time + screenshot_take. file opens another sequence first (a name like plan or sequencer_plan.xml from the project folder, or a path), the same as picking it in the toolbar list or dropping it on the sequencer; the reply lists file and every sequence in the project. A world load returns to the world's own sequencer_<world>.xml. Only the arguments you pass change.",
+  "Set sequencer duration in seconds, loop flag, playhead time, widget visibility, or preview. preview true keeps the shot under the playhead driving the render camera while paused, so camera shots can be framed with sequencer_set time + screenshot_take. file opens another sequence first (a name like plan or plan.xml from timelines/, or a path), the same as picking it in the toolbar list or dropping it on the sequencer; the reply lists file and every sequence in the project. A world load returns to the world's own timelines/<world>.xml. Only the arguments you pass change.",
   {
     file: z.string().optional(),
     duration: z.number().min(1).max(3600).optional(),
@@ -3124,7 +3117,7 @@ register_tool(
   [
     "Render the sequence to a png frame sequence (frame_00000.png ...) at a fixed timestep: every frame advances simulation, physics and rain by exactly 1/fps however long it takes to draw,",
     "text and editor overlays are left out, and the playback restarts from a preroll before time 0 so staged cars settle. Drive events need play mode (unpaused).",
-    "action start returns immediately, poll with action status or sequencer_get until render.active is false. directory is relative to the engine working directory (binaries). stride keeps every nth frame for quick previews; start/end capture a sub range but always simulate from 0.",
+    "action start returns immediately, poll with action status or sequencer_get until render.active is false. directory is relative to the project root. stride keeps every nth frame for quick previews; start/end capture a sub range but always simulate from 0.",
   ].join(" "),
   {
     action: z.enum(["start", "stop", "status"]),
@@ -3203,7 +3196,7 @@ register_tool(
   [
     "Mix the showcase audio over time. Curves: gain_vehicle (engine, tyres, wind on the car), gain_ambience (rain, wind, ocean), gain_sfx (everything else), gain_music, each 0-4 with 1 neutral, and muffle 0-1 (a low pass on the world groups, the underwater or dream feel).",
     "group can stand in for channel (vehicle, ambience, sfx, music). Typical cut: span gain_vehicle down and gain_music up under a montage, then swap back for an engine moment.",
-    "action music sets the music clip (path relative to binaries or absolute, start = timeline second the song starts, offset = seconds into the song, volume); it plays in sync with the playhead during live playback only, not in sequencer_render or capture stills.",
+    "action music sets the music clip (path relative to the project root or absolute, start = timeline second the song starts, offset = seconds into the song, volume); it plays in sync with the playhead during live playback only, not in sequencer_render or capture stills.",
     "action slowmo_audio (enabled) toggles the pitch and muffle that follow time_scale. action meter returns each group's peak (and dB) since the previous meter call plus its gain, muffle and pitch, call it twice during playback to check the mix.",
     "action group (entity + group) assigns every audio source under an entity to a mixer group when auto detection got it wrong.",
     sequencer_curve_text,
@@ -3266,7 +3259,7 @@ register_tool(
   ].join(" "),
   {
     action: z.enum(["list", "set", "remove", "grid", "resolve", "analyze"]).optional(),
-    path: z.string().optional().describe("analyze: mp3 or wav, absolute or relative to the binaries folder, defaults to the music clip"),
+    path: z.string().optional().describe("analyze: mp3 or wav, absolute or relative to the project root, defaults to the music clip"),
     apply: z.boolean().optional().describe("analyze: set the grid and section markers, default true"),
     name: z.string().optional(),
     time: sequencer_time.optional(),
@@ -3686,9 +3679,7 @@ register_local_tool("screenshot_take", {
   let requested_path = args.path?.replaceAll("\\", "/");
   if (
     requested_path &&
-    !requested_path.toLowerCase().startsWith(
-      "cache/mcp/blockout/thumbnails/",
-    )
+    (!requested_path.startsWith("cache/mcp/blockout/thumbnails/") || requested_path.split("/").includes(".."))
   )
   {
     requested_path =
@@ -3706,7 +3697,7 @@ register_local_tool("screenshot_take", {
   {
     try
     {
-      const stat = await fs.stat(path.join(binaries_directory, requested_path));
+      const stat = await fs.stat(local_asset_path(project_root, requested_path));
       previous_file = {
         modified_ms: stat.mtimeMs,
         size: stat.size,
@@ -4179,7 +4170,7 @@ register_tool(
 register_tool(
   server,
   "world_save",
-  "Save the current world and automatically prune files in its managed resources directory that are not referenced by live world components.",
+  "Save the current world and automatically prune owned meshes, materials and textures that the world no longer references.",
   {
     path: z.string().optional(),
   },
@@ -4190,7 +4181,7 @@ register_tool(
 register_tool(
   server,
   "world_resources_clean",
-  "Save the current world, remove unreferenced files from its managed resources directory, include removals from the immediately preceding automatic save, and report any files that could not be deleted.",
+  "Save the current world, remove unreferenced assets owned by this world, include removals from the immediately preceding automatic save, and report any files that could not be deleted.",
   {},
   "world_resources_clean",
   {
@@ -5947,7 +5938,7 @@ register_local_tool("tree_preview_capture", {
     return tool_result(result);
   }
 
-  const file_path = path.isAbsolute(result.path) ? result.path : path.join(binaries_directory, result.path);
+  const file_path = path.isAbsolute(result.path) ? result.path : path.join(project_root, result.path);
   const deadline = Date.now() + (wait_ms ?? 8000);
   let image_buffer = null;
   while (Date.now() <= deadline)
@@ -5985,7 +5976,7 @@ register_local_tool("tree_preview_capture", {
 register_tool(
   server,
   "tree_export",
-  "Generate a tree (same controls as tree_generate) and export it to project/models/trees/<name>/ as a .prefab with a .mesh (streamable virtual geometry), bark and foliage materials, textures and a trunk capsule collider. variations exports several seeds at once. Load the result with prefab_load or scatter it by prefab path.",
+  "Generate a tree (same controls as tree_generate) and export it to models/trees/<name>/ as a .prefab with a .mesh (streamable virtual geometry), bark and foliage materials, textures and a trunk capsule collider. variations exports several seeds at once. Load the result with prefab_load or scatter it by prefab path.",
   {
     ...tree_controls_schema,
     name: z.string().optional().describe("folder and file name, defaults to <species>_<seed>"),
@@ -7045,7 +7036,7 @@ register_local_tool("vehicle_validate", {
     car: z.string().regex(/^[a-z0-9_]+$/).optional().describe("Optional car file stem, e.g. rubra, for a single preset with detailed telemetry and a countersteer repeat."),
     test_payload_kg: z.number().min(0).max(500).optional().describe("Use published test-car curb mass plus this payload where available. Omit for preset mass."),
     use_placard_pressures: z.boolean().optional().describe("Use documented front and rear cold inflation pressures where available. Defaults to the preset."),
-    use_exported_chassis: z.boolean().optional().describe("Use the matching vehicle_export_hull snapshot from binaries for this single car. Re-export after changing the chassis."),
+    use_exported_chassis: z.boolean().optional().describe("Use the matching vehicle_export_hull snapshot from the project root for this single car. Re-export after changing the chassis."),
   },
   annotations: edit_tool,
 }, async (args) => tool_result(await run_vehicle_validation(project_root, args, engine_root, start_world)));
@@ -7334,7 +7325,7 @@ const agent_toolkit = register_agent_toolkit({
   read_only,
   edit_tool,
   read_only_mode,
-  binaries_directory,
+  project_root,
   current_engine,
   engine_host,
   find_engine_executable,

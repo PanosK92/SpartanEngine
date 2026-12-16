@@ -16,7 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 //==========================
 
 // a species is the full recipe of a real tree, every number a tree creator usually exposes lives here so the
-// window only has to offer a handful of growth controls, the files are json under project/models/trees/species/<region>/
+// window only has to offer a handful of growth controls, the files are json under models/trees/species/<region>/
 namespace spartan::trees
 {
     // the silhouette the first branch level grows into, the ratio is 1 at the crown base and 0 at the top

@@ -7,9 +7,7 @@ local setup = {}
 local ui    = dofile(path.join(_MAIN_SCRIPT_DIR or _SCRIPT_DIR, "console_ui.lua"))
 
 local PROJECT_ROOT     = path.getabsolute(path.join(_MAIN_SCRIPT_DIR or _SCRIPT_DIR, ".."))
-local BINARIES_DIR     = path.join(PROJECT_ROOT, "binaries")
-local RUNTIME_DIR      = path.join(BINARIES_DIR, "third_party")
-local DATA_DIR         = path.join(PROJECT_ROOT, "data")
+local RUNTIME_DIR      = path.join(PROJECT_ROOT, "third_party")
 local LIBRARIES_DIR    = path.join(PROJECT_ROOT, "third_party", "libraries")
 local ARCHIVE_PATH     = path.join(LIBRARIES_DIR, "libraries.7z")
 -- portable 7zr, fetched on demand only for libraries.7z (zips use tar)
@@ -530,7 +528,7 @@ local function stage_agility_runtime()
 
     if staged > 0 then
         local state = updated > 0 and string.format("%d copied, %d up to date", updated, staged - updated) or "up to date"
-        ui.item_ok("D3D12 Agility runtime", string.format("%d dlls in binaries/third_party/d3d12/ (%s)", staged, state))
+        ui.item_ok("D3D12 Agility runtime", string.format("%d dlls in third_party/d3d12/ (%s)", staged, state))
     else
         ui.item_warn("D3D12 Agility runtime", "sdk not found, using in-box d3d12")
     end
@@ -624,7 +622,7 @@ local function ensure_dawn()
 
     -- the shader compiler runs tint next to the executable
     local c1 = copy_file(dll, path.join(RUNTIME_DIR, "webgpu_dawn.dll"))
-    local c2 = copy_file(tint, path.join(BINARIES_DIR, "tint.exe"))
+    local c2 = copy_file(tint, path.join(PROJECT_ROOT, "tint.exe"))
     local state = (c1 or c2) and "staged" or "up to date"
     ui.item_ok("WebGPU runtime", "webgpu_dawn.dll + tint.exe (" .. state .. ")")
 end
@@ -825,21 +823,15 @@ local function run_linux()
     local libraries    = is_macos and MACOS_RUNTIME_LIBRARIES or LINUX_RUNTIME_LIBRARIES
     local dependencies = is_macos and "tools/macos_dependencies.sh" or "tools/linux_dependencies.sh"
 
-    ui.step_begin(1, 2, "Sync Engine Data")
-    local t_data = os.clock()
-    ui.activity_start("data/", "copying into binaries/data/...")
-    copy_dir(DATA_DIR, path.join(BINARIES_DIR, "data"))
-    ui.activity_done("ok", "Engine data", "synced into binaries/data/ (" .. ui.format_duration(os.clock() - t_data) .. ")")
-
-    ui.step_begin(2, 2, "Stage Runtime Libraries")
+    ui.step_begin(1, 1, "Stage Runtime Libraries")
     for _, so in ipairs(libraries) do
         local source = path.join(library_dir, so)
         if file_exists(source) then
-            local copied = copy_file(source, path.join(BINARIES_DIR, so))
+            local copied = copy_file(source, path.join(PROJECT_ROOT, so))
             if copied then
-                ui.item_ok(so, "copied to binaries/")
+                ui.item_ok(so, "copied to project root")
             else
-                ui.item_cached(so, "up to date in binaries/")
+                ui.item_cached(so, "up to date in project root")
             end
         else
             ui.item_warn(so, "missing — run " .. dependencies .. " first")
@@ -857,19 +849,13 @@ function setup.run()
     end
 
     local is_webgpu   = ARG_API_GRAPHICS == "webgpu"
-    local total_steps = is_webgpu and 8 or 7
+    local total_steps = is_webgpu and 7 or 6
     local step        = 0
 
     local function next_step(title)
         step = step + 1
         ui.step_begin(step, total_steps, title)
     end
-
-    next_step("Sync Engine Data")
-    local t_data = os.clock()
-    ui.activity_start("data/", "copying into binaries/data/...")
-    copy_dir(DATA_DIR, path.join(BINARIES_DIR, "data"))
-    ui.activity_done("ok", "Engine data", "synced into binaries/data/ (" .. ui.format_duration(os.clock() - t_data) .. ")")
 
     next_step("Core Libraries Archive")
     ensure_archive()
@@ -938,7 +924,7 @@ function setup.run()
     if file_exists(STEAM_DLL) then
         local steam_copied = copy_file(STEAM_DLL, path.join(RUNTIME_DIR, path.getname(STEAM_DLL)))
 
-        local appid_path = path.join(BINARIES_DIR, "steam_appid.txt")
+        local appid_path = path.join(PROJECT_ROOT, "steam_appid.txt")
         if not file_exists(appid_path) then
             local f = io.open(appid_path, "wb")
             f:write(STEAM_APP_ID)

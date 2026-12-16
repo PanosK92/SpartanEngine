@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "ProjectHealth.h"
 #include "ProjectReferences.h"
 #include "WorldResources.h"
+#include "resource/ProjectPaths.h"
 #include "../resource/ResourceCache.h"
 
 namespace spartan::project_health
@@ -50,9 +51,7 @@ namespace spartan::project_health
 
         fs::path resource_directory(const Roots& roots, const fs::path& world)
         {
-            const auto local = world.lexically_relative(roots.project);
-            const bool embedded = !local.empty() && *local.begin() != "..";
-            return (embedded ? world.parent_path() : roots.project) / (world.stem() += "_resources");
+            return trim_directory(roots.project / from_utf8(project_paths::resources(text(world.stem()))));
         }
 
         // Old worlds stored only the resource name. Prefer the current type folder,
@@ -76,10 +75,8 @@ namespace spartan::project_health
             if (reference.kind == Kind::relative)
                 return (source.parent_path() / path).lexically_normal();
             const auto first = *path.begin();
-            if (key(first) == "project")
-                return (roots.project / path.lexically_relative(first)).lexically_normal();
-            if (key(first) == "data")
-                return (roots.project.parent_path() / path).lexically_normal();
+            if (project_paths::is_content(key(first)) || key(first) == "data")
+                return roots.project / path;
             if (key(first) == "worlds")
                 return (roots.worlds.parent_path() / path).lexically_normal();
             return (source.parent_path() / path).lexically_normal();
@@ -111,13 +108,13 @@ namespace spartan::project_health
                 {
                     asset.bytes = fs::file_size(file);
                     asset.modified = fs::last_write_time(file);
-                    if (label.starts_with("project/")) report.total_bytes += asset.bytes;
+                    if (project_paths::is_content(label)) report.total_bytes += asset.bytes;
                     if (key(file.extension()) == ".world")
                     {
                         worlds.push_back(it->second);
                         world_names.insert(key(file.stem()));
                     }
-                    if (label.starts_with("project/") && world_resources::IsOwnedFileName(text(file.filename())))
+                    if (project_paths::is_content(label) && world_resources::IsOwnedFileName(text(file.filename())))
                         stems.emplace(key(file.stem()), it->second);
                 }
                 return it->second;
@@ -164,43 +161,36 @@ namespace spartan::project_health
             void inventory()
             {
                 const Roots& roots = report.roots;
-                if (!fs::is_directory(roots.project)) throw runtime_error("The project directory is missing.");
-                auto gather_worlds = [&](const fs::path& folder, const string& base)
+                if (!fs::is_directory(roots.project) || detail::IsLink(roots.project))
+                    throw runtime_error("Expected a local project directory.");
+                walk(roots.worlds, [&](const fs::path& file)
                 {
-                    walk(folder, [&](const fs::path& file)
-                    {
-                        if (key(file.extension()) == ".world") add(file, base + text(file.lexically_relative(folder)));
-                    });
-                };
-                gather_worlds(roots.worlds, "worlds/");
-                const auto local = roots.project.parent_path() / "worlds";
-                if (local != roots.worlds) gather_worlds(local, "binaries/worlds/");
-                walk(roots.project, [&](const fs::path& file)
-                {
-                    add(file, "project/" + text(file.lexically_relative(roots.project)));
+                    if (key(file.extension()) == ".world") add(file, "worlds/" + text(file.lexically_relative(roots.worlds)));
                 });
+                for (const auto* folder : project_paths::content_folders)
+                {
+                    walk(roots.project / folder, [&](const fs::path& file)
+                    {
+                        add(file, text(file.lexically_relative(roots.project)));
+                    });
+                }
                 if (worlds.empty()) report.errors.emplace_back("No saved worlds were found.");
 
                 // A cache key is not a path reference. Never infer that individual entries in
                 // a live world's cache are unused. Only retire known outputs of removed worlds.
-                for (const auto& entry : fs::directory_iterator(roots.project))
+                const auto generated = roots.project / "cache/generated";
+                if (!fs::is_directory(generated) || detail::IsLink(generated.parent_path()) || detail::IsLink(generated)) return;
+                for (const auto& entry : fs::directory_iterator(generated))
                 {
-                    const auto folder = entry.path();
-                    const string name = key(folder.filename());
-                    constexpr string_view suffix = "_resources";
-                    if (!name.ends_with(suffix) || world_names.contains(name.substr(0, name.size() - suffix.size())) ||
-                        detail::IsLink(folder) || !entry.is_directory())
+                    const auto cache = entry.path();
+                    if (world_names.contains(key(cache.filename())) || detail::IsLink(cache) || !entry.is_directory())
                         continue;
-                    const auto cache = folder / "generated_cache";
                     walk(cache, [&](const fs::path& file)
                     {
-                        const string stem = text(file.stem());
-                        const bool hashed = file.parent_path().parent_path() == cache &&
-                            (file.extension() == ".bin" || file.extension() == ".mesh") && !stem.empty() &&
-                            stem.find_first_not_of("0123456789") == string::npos;
-                        if (hashed || file == cache / "world.pack")
+                        const auto relative = file.lexically_relative(roots.project);
+                        if (detail::IsGeneratedCacheFile(relative))
                         {
-                            const size_t id = add(file, "project/" + text(file.lexically_relative(roots.project)));
+                            const size_t id = add(file, text(relative));
                             orphan_cache.insert(id);
                             managed.insert(id);
                         }
@@ -212,7 +202,7 @@ namespace spartan::project_health
             {
                 const Roots& roots = report.roots;
                 const auto world = report.assets[index].absolute_path;
-                const bool editable = !report.assets[index].path.starts_with("binaries/worlds/");
+                const bool editable = report.assets[index].path.starts_with("worlds/");
                 const auto parent = resource_directory(roots, world);
                 for (const auto& name : names)
                 {
@@ -222,7 +212,14 @@ namespace spartan::project_health
                         continue;
                     }
                     const auto file = parent / from_utf8(name);
-                    const auto id = add(file, "project/" + text(file.lexically_relative(roots.project)), false);
+                    const string relative = text(file.lexically_relative(roots.project));
+                    // A legacy bare XML name must never grant ownership of a root file such as game.xml.
+                    if (!project_paths::is_content(relative))
+                    {
+                        report.errors.push_back("Ownership outside content folders: " + relative);
+                        continue;
+                    }
+                    const auto id = add(file, relative, false);
                     report.assets[id].owners.push_back({index, name});
                     report.assets[index].owned_files.push_back(id);
                     if (!editable) unsafe.insert(id);
@@ -237,7 +234,6 @@ namespace spartan::project_health
                 if (refs.links.empty() && refs.owned.empty()) return;
                 const auto& roots = report.roots;
                 const string root = key(roots.project) + "/";
-                const string data = key(roots.project.parent_path() / "data") + "/";
                 const bool world = key(source.extension()) == ".world";
                 const auto local = world ? resource_directory(roots, source) : source.parent_path();
                 size_t from = SIZE_MAX;
@@ -276,7 +272,7 @@ namespace spartan::project_health
                         if (!found && ref.kind == Kind::name && world)
                         {
                             const auto expected = native_path(local, ref.target, [&](const auto& p) { return files.contains(key(p)); });
-                            const auto id = add(expected, "project/" + text(expected.lexically_relative(roots.project)), false);
+                            const auto id = add(expected, text(expected.lexically_relative(roots.project)), false);
                             connect(id, ref.detail);
                         }
                         continue;
@@ -296,9 +292,11 @@ namespace spartan::project_health
                     auto it = files.find(lookup);
                     if (it == files.end())
                     {
-                        if (optional || (!lookup.starts_with(root) && !lookup.starts_with(data))) continue;
+                        if (optional || !lookup.starts_with(root)) continue;
+                        const string relative = text(target.lexically_relative(roots.project));
+                        if (!project_paths::is_content(relative) && !relative.starts_with("data/") && !relative.starts_with("worlds/")) continue;
                         const bool found = fs::is_regular_file(target);
-                        const auto id = add(target, text(target.lexically_relative(roots.project.parent_path())), found);
+                        const auto id = add(target, relative, found);
                         connect(id, ref.detail);
                     }
                     else if (!optional || report.assets[it->second].exists)
@@ -357,9 +355,9 @@ namespace spartan::project_health
                     const auto stem = text(world.stem());
                     link(dir / "scripts" / (world.stem() += ".lua"), "World companion script");
                     link(report.roots.project / "previews" / (world.stem() += ".png"), "World launcher preview");
-                    link(report.roots.project / ("sequencer_" + stem + ".xml"), "World timeline");
+                    link(report.roots.project / from_utf8(project_paths::timeline(stem)), "World timeline");
                     for (const char* file : {"terrain_cache.bin", "terrain_maps_cache.bin", "terrain_sculpt.bin"})
-                        link(dir / file, "Terrain data");
+                        link(dir / "terrain" / file, "Terrain data");
                     for (const char* area : {"wildlife", "guardrail", "brushes"})
                     {
                         const string prefix = key(dir / area) + "/";
@@ -391,19 +389,19 @@ namespace spartan::project_health
             void plan_repairs()
             {
                 if (!report.errors.empty()) return;
-                const fs::path recovery = report.roots.project.parent_path() / "project_recovery";
+                const fs::path recovery = report.roots.project / "project_recovery";
                 vector<fs::path> backups;
                 if (fs::is_directory(recovery) && !detail::IsLink(recovery))
                 {
                     for (const auto& run : fs::directory_iterator(recovery))
                         if (run.is_directory() && !detail::IsLink(run.path()))
-                            backups.push_back(run.path() / "project");
+                            backups.push_back(run.path());
                 }
                 map<size_t, vector<size_t>> images;
                 for (size_t i = 0; i < report.assets.size(); ++i)
                 {
                     auto& asset = report.assets[i];
-                    if (asset.exists || asset.incoming.empty() || !asset.path.starts_with("project/") || unsafe.contains(i))
+                    if (asset.exists || asset.incoming.empty() || !project_paths::is_content(asset.path) || unsafe.contains(i))
                         continue;
                     const auto& path = asset.absolute_path;
                     // Only restore a native file at its exact previous path. Two versions
@@ -423,7 +421,7 @@ namespace spartan::project_health
                     if (asset.restore || asset.incoming.size() != 1) continue;
                     const Link& link = asset.incoming.front();
                     const auto& doc = report.assets[link.asset];
-                    if (doc.path.starts_with("project/") && doc.absolute_path.extension() == ".gltf" &&
+                    if (project_paths::is_content(doc.path) && doc.absolute_path.extension() == ".gltf" &&
                         link.detail.starts_with("images[") && path.parent_path() == doc.absolute_path.parent_path() / "textures" &&
                         files.contains(key(doc.absolute_path.parent_path() / path.filename())))
                         images[link.asset].push_back(i);
@@ -499,13 +497,13 @@ namespace spartan::project_health
                         mark(Status::referenced, "Used by the files listed below.");
                     else if (asset.absolute_path.extension() == ".world")
                         mark(Status::referenced, "Saved world.");
-                    else if (!asset.path.starts_with("project/"))
+                    else if (!project_paths::is_content(asset.path))
                         mark(Status::referenced, "Engine or tool source.");
                     else if (unsafe.contains(id))
                         mark(Status::protected_asset, "Ownership is outside the main worlds folder.");
-                    else if (asset.path.starts_with("project/previews/") || asset.path.starts_with("project/models/") ||
-                             asset.path.starts_with("project/materials/") || asset.path.starts_with("project/audio/") ||
-                             asset.path.starts_with("project/sequencer_") || asset.path.find("/sources/") != string::npos ||
+                    else if (asset.path.starts_with("previews/") || asset.path.starts_with("models/") ||
+                             asset.path.starts_with("surfaces/") || asset.path.starts_with("audio/") ||
+                             asset.path.starts_with("timelines/") || asset.path.find("/sources/") != string::npos ||
                              asset.path.find("/concept/") != string::npos || asset.path.ends_with(".car") ||
                              asset.path.ends_with(".blend") || asset.path.ends_with(".md") || asset.path.ends_with(".py") ||
                              asset.path.ends_with(".txt") || asset.path.ends_with(".json") || asset.path.ends_with(".lua"))
@@ -519,11 +517,8 @@ namespace spartan::project_health
 
     Roots GetRoots()
     {
-        const fs::path project = trim_directory(ResourceCache::GetProjectDirectory());
-        const fs::path repo = project.parent_path().parent_path();
-        fs::path worlds = repo / "worlds";
-        if (!fs::is_directory(worlds)) worlds = project.parent_path() / "worlds";
-        return {project, worlds, repo};
+        const fs::path project = trim_directory(fs::current_path());
+        return {project, project / "worlds", trim_directory(FileSystem::GetExecutableDirectory())};
     }
 
     Report Scan(const Roots& roots)

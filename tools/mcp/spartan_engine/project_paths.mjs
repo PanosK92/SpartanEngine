@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 
 // Keep the source tree and editor installation independent of the selected world's files.
 export const engine_root = fileURLToPath(new URL("../../../", import.meta.url)).replace(/[\\/]$/, "");
-export const engine_binaries = path.join(engine_root, "binaries");
 
 function requested_root()
 {
@@ -36,13 +35,10 @@ function checked_root(value)
     throw new Error("SPARTAN_PROJECT_ROOT or --project-root must be an absolute directory");
   }
   const root = fs.realpathSync.native(value);
-  for (const name of ["binaries/project", "worlds"])
+  const worlds = path.join(root, "worlds");
+  if (!fs.lstatSync(worlds).isDirectory())
   {
-    const dir = path.join(root, name);
-    if (!fs.statSync(dir).isDirectory() || !contains(root, fs.realpathSync.native(dir)))
-    {
-      throw new Error("expected project directory " + dir);
-    }
+    throw new Error("expected a local worlds directory in " + root);
   }
   return root;
 }
@@ -50,23 +46,21 @@ function checked_root(value)
 const requested = requested_root();
 export const project_selected = requested !== undefined;
 export const project_root = project_selected ? checked_root(requested) : engine_root;
-export const binaries_directory = path.join(project_root, "binaries");
+const worlds = path.join(project_root, "worlds");
 
 export function world_path(file)
 {
-  // User configuration can name a world from the checkout or the editor working directory.
-  const from = /^(?:\.[\\/])?(?:worlds|binaries)[\\/]/i.test(file) ? project_root : binaries_directory;
-  return path.resolve(from, file);
+  return path.resolve(project_root, file);
 }
 
 export function checked_world(file, must_exist = true)
 {
   const resolved = world_path(file);
-  const existing = must_exist || fs.existsSync(resolved) ? resolved : path.dirname(resolved);
-  if (path.extname(resolved).toLowerCase() !== ".world" || !contains(project_root, resolved) ||
-      !contains(project_root, fs.realpathSync.native(existing)) || (must_exist && !fs.statSync(resolved).isFile()))
+  const existing = must_exist || fs.lstatSync(resolved, { throwIfNoEntry: false }) ? resolved : path.dirname(resolved);
+  if (path.extname(resolved).toLowerCase() !== ".world" || !contains(worlds, resolved) ||
+      !contains(worlds, fs.realpathSync.native(existing)) || (must_exist && !fs.statSync(resolved).isFile()))
   {
-    throw new Error("expected a .world file in " + project_root);
+    throw new Error("expected a .world file in " + worlds);
   }
   return resolved;
 }
@@ -85,7 +79,7 @@ export function project_arguments(world = null)
   const args = project_selected ? ["--project-root=" + project_root] : [];
   if (world)
   {
-    args.push("--world", path.relative(binaries_directory, world).replaceAll("\\", "/"));
+    args.push("--world", path.relative(project_root, world_path(world)).replaceAll("\\", "/"));
   }
   return args;
 }

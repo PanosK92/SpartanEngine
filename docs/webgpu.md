@@ -18,7 +18,7 @@ The browser can't run DXC, so shaders follow one path and are cached:
 1. The engine preprocesses the HLSL (includes, defines), the same as on every backend.
 2. DXC compiles it to SPIR-V (`-fvk-use-gl-layout`, `-Zpc`).
 3. Tint converts the SPIR-V to WGSL, and the backend rewrites the parts WGSL can't express (see `rewrite_source` in [`WebGPU_Shader.cpp`](../source/rhi/webgpu/WebGPU_Shader.cpp)).
-4. The WGSL and its reflected bindings are written to `binaries/cache/generated_cache/webgpu_shaders`, keyed by a hash of the preprocessed source, defines, stage, entry point and profile.
+4. The WGSL and its reflected bindings are written to `cache/shaders/webgpu`, keyed by a hash of the preprocessed source, defines, stage, entry point and profile.
 
 The browser build only reads that cache. A shader missing from it logs `isn't in the shader cache` and the pass is skipped. After a shader edit, run the native WebGPU build once so it recompiles, then rebuild the web package. Line endings are stripped before hashing, so a cache filled on Windows matches the browser's lookups.
 
@@ -47,18 +47,18 @@ The release web package boots the editor with an empty world. CI has no copy of 
 ## Native build (Windows)
 
 ```powershell
-generate_project_files.bat vs2026 webgpu
+.\generate_project_files.bat vs2026 webgpu
 ```
 
 Or run `generate_project_files.bat` and press `[3]` (**Visual Studio 2026 · WebGPU**) in the interactive launcher. Setup ([`tools/setup.lua`](../tools/setup.lua)) only fetches Dawn when the API is `webgpu`:
 
 1. It downloads the pinned Dawn release from GitHub (`DAWN_VERSION`, sha256-checked, about 120 MB).
 2. It links `webgpu_dawn.dll` from Dawn's static library with the MSVC linker, using the export list in `third_party/webgpu/webgpu_dawn.def`. Dawn ships `/MD` and the engine is `/MT`, so the DLL keeps the two runtimes apart.
-3. It stages the DLL in `binaries/third_party` and `tint.exe` in `binaries`.
+3. It stages the DLL in `third_party` and `tint.exe` in the project root.
 
 The headers in `third_party/webgpu` are vendored and match that version. To update Dawn, change `DAWN_VERSION`, `DAWN_FOLDER` and `DAWN_HASH` together with the headers and the `.def`.
 
-Open `spartan.slnx` and build `development` or `release`; the executable is `binaries/spartan_webgpu_development.exe` (`spartan_webgpu.exe` in release). The first load of a world compiles every pipeline through Tint, which takes about a minute.
+Open `spartan.slnx` and build `development` or `release`; the executable is `spartan_webgpu_development.exe` (`spartan_webgpu.exe` in release). The first load of a world compiles every pipeline through Tint, which takes about a minute.
 
 `--software-gpu` makes Dawn use WARP, the D3D12 software rasterizer that every Windows machine has. On a machine without a GPU, Dawn falls back to WARP on its own. CI uses this together with `--bake-shaders` to compile the browser's shaders. `spartan_webgpu.exe --bake-shaders` is also the fastest way to refresh the cache locally after a shader edit.
 
@@ -71,33 +71,34 @@ The MCP bridge works as on the other backends (`--mcp-control --mcp-port=<port>`
 | Command | What it does |
 | ------- | ------------ |
 | `python tools/web_build.py deps` | Fetches and builds the wasm32 libraries (PhysX, Assimp, FreeImage, Lua, meshoptimizer) into `third_party/libraries/web`; sources go to `~/spartan_web_deps` (`SPARTAN_WEB_DEPS` overrides it) |
-| `python tools/web_build.py engine --world <name>.world` | Fetches and builds anything `deps` hasn't yet, generates `binaries/build/web/build.ninja`, compiles the engine and links `binaries/web/spartan.html`, `.js`, `.wasm` and `.data`; without `--world` the package has no world |
-| `python tools/web_build.py serve [--port 8080]` | Serves `binaries/web` with the cross-origin isolation headers |
+| `python tools/web_build.py engine --world <name>.world` | Fetches and builds anything `deps` hasn't yet, generates `build/web/build.ninja`, compiles the engine and links `web/spartan.html`, `.js`, `.wasm` and `.data`; without `--world` the package has no world |
+| `python tools/web_build.py serve [--port 8080]` | Serves `web` with the cross-origin isolation headers |
 | `python tools/web_build.py all` | `deps`, `engine`, then `serve` |
 
-`--shader-cache <folder>` packages a WGSL cache from somewhere other than `binaries/cache/generated_cache/webgpu_shaders`.
+`--shader-cache <folder>` packages a WGSL cache from somewhere other than `cache/shaders/webgpu`.
 
 From a fresh clone:
 
 ```powershell
-generate_project_files.bat vs2026 webgpu        # dawn, data and the native project
+.\generate_project_files.bat vs2026 webgpu        # Dawn and the native project
 # build release or development, then run the exe once (or open a world) so the shader cache fills
 python tools/web_build.py engine --world pbr_materials_example.world
 python tools/web_build.py serve
 ```
 
-Then open `http://localhost:8080/spartan.html` in a browser with WebGPU (Chrome, Edge and Brave on Windows have it on by default). The editor opens straight into the packaged world. `?world=worlds/<name>.world` picks another world if more than one was packaged. `binaries/web` also gets a copy of `serve.py`, so the folder can be zipped and served anywhere.
+Then open `http://localhost:8080/spartan.html` in a browser with WebGPU (Chrome, Edge and Brave on Windows have it on by default). The editor opens straight into the packaged world. `?world=worlds/<name>.world` picks another world if more than one was packaged. `web` also gets a copy of `serve.py`, so the folder can be zipped and served anywhere.
 
 The first build of the dependencies and the engine takes a while; after that Ninja only rebuilds what changed.
 
 ### What gets packaged
 
-Everything is preloaded into the browser's in-memory file system:
+The browser mounts the project at `/`. The package contains the following files.
 
-- `binaries/data` (without executables and symbols) as `/data`;
-- the WGSL shader cache as `/cache/generated_cache/webgpu_shaders`, next to the executable, which is `/` in the browser;
-- the chosen world, its asset folder and companion scripts as `/worlds`;
-- every `project/...` asset that the world and its Lua scripts reference, as `/project`. Model files bring their whole folder so textures and buffers come along.
+- `data/` without executables, symbols or the intro video
+- `cache/shaders/webgpu/` from the desktop shader bake
+- The chosen `worlds/<name>.world`, its timeline and terrain edits, when present
+- Companion scripts from `resources/<name>/scripts/` or `scripts/` for `game.world`
+- Assets referenced by the world, scripts, materials and prefabs at their desktop paths. Imported model folders include their textures and buffers.
 
 Native bake caches (meshlets, LODs, collision) aren't shipped; the browser bakes them on load. Nothing written at runtime persists between page loads.
 

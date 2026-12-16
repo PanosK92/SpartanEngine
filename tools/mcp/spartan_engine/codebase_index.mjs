@@ -9,7 +9,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 const source_extensions = new Set([".h", ".hpp", ".cpp", ".c", ".mjs", ".js", ".lua", ".cs", ".md"]);
-const skipped_directories = new Set([".git", ".vs", "binaries", "node_modules", "third_party"]);
+const skipped_directories = new Set([".git", ".vs", "build", "node_modules", "third_party"]);
 
 function tokenize(text) {
   return String(text ?? "")

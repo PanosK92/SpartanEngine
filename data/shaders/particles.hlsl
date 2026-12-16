@@ -287,6 +287,9 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     p.color         = emitter.start_color;
     p.size          = emitter.start_size * r_size;
     p.emitter_index = emitter_index;
+    // Small bursts below the injection threshold and parcels born outside the box
+    // have no corresponding density in it. They must stay visible on entering it.
+    p.fluid_deposited = emitter.fluid_tracer != 0u && fluid_weight(p.position) > 0.0 ? 1u : 0u;
     p.owner_id_low = emitter.owner_id_low;
     p.owner_id_high = emitter.owner_id_high;
     p.start_size    = emitter.start_size * r_size;
@@ -326,7 +329,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 
 // Segment against a centred box, using its three axes and their cross products
 // with the segment. A stationary drop or motion parallel to a panel needs no special case.
-bool rain_hits_box(float3 head, float3 travel, float3 extent)
+bool particle_segment_hits_box(float3 head, float3 travel, float3 extent)
 {
     float3 half_step = travel * 0.5;
     float3 center    = head - half_step;
@@ -334,6 +337,51 @@ bool rain_hits_box(float3 head, float3 travel, float3 extent)
     if (any(abs(center) > extent + span))
         return false;
     return all(abs(cross(center, half_step)) <= extent.yzx * span.zxy + extent.zxy * span.yzx);
+}
+
+// The velocity grid excludes solids, but a tracer can coast into one when
+// a bumper moves several cells per tick. Sweep in the chassis frame and
+// preserve tangential motion so the displaced gas flows round the panel.
+void deflect_vehicle_smoke(inout Particle p, inout float3 next, float dt)
+{
+    [loop]
+    for (uint i = 0; i < pass_uint(pass_particles_fluid::body_count); ++i)
+    {
+        ParticleFluidRecord body = particle_fluid_scene[fluid_body_offset + i * 2u];
+        float3 relative = next - body.a.xyz;
+        if (dot(relative, relative) > 64.0f)
+            continue;
+
+        ParticleFluidRecord motion = particle_fluid_scene[fluid_body_offset + i * 2u + 1u];
+        float3 wall = motion.a.xyz + cross(motion.b.xyz, next - motion.c.xyz);
+        float3x3 axes = float3x3(body.b.xyz, body.c.xyz, body.d.xyz);
+        float3 local = mul(axes, relative);
+        float3 extent = float3(body.b.w, body.c.w, body.d.w);
+        // The wheel cylinders and arches own the outer corners below the sill.
+        if (local.y < 0.12f * extent.y && abs(local.z) > extent.z * 0.4f)
+            extent.x *= 0.55f;
+        float3 travel = mul(axes, next - p.position - wall * dt);
+        float3 start = local - travel;
+        if (!particle_segment_hits_box(start, travel, extent))
+            continue;
+
+        float3 face = abs(start) - extent;
+        float3 entry = (face / max(abs(travel), 0.0001f));
+        if (all(face < 0.0f))
+            entry = face;
+        uint axis = entry.x > entry.y ? 0u : 1u;
+        if (entry.z > entry[axis])
+            axis = 2u;
+
+        float side = start[axis] >= 0.0f ? 1.0f : -1.0f;
+        float3 normal = axes[axis] * side;
+        float intrusion = extent[axis] - side * local[axis];
+        if (intrusion > 0.0f)
+        {
+            next += normal * (intrusion + 0.015f);
+            p.velocity -= normal * min(dot(p.velocity - wall, normal), 0.0f);
+        }
+    }
 }
 
 // Static roof heights cannot stop drops crossing the glass of a moving car.
@@ -352,12 +400,12 @@ bool rain_hits_vehicle(float3 position, float3 velocity, float dt, float radius,
         float3 extent = float3(box.b.w, box.c.w, box.d.w) + radius;
         float3 body_velocity = motion.a.xyz + cross(motion.b.xyz, position - motion.c.xyz);
         float3 travel = mul(axes, (velocity - body_velocity) * dt);
-        if (rain_hits_box(local, travel, extent))
+        if (particle_segment_hits_box(local, travel, extent))
             return true;
 
         // The camera can sweep a visible trail farther than the drop actually
         // travelled. Suppress that exposure only, leaving the physical drop alive.
-        if (rain_hits_box(local, mul(axes, streak), extent))
+        if (particle_segment_hits_box(local, mul(axes, streak), extent))
             hide_streak = true;
     }
     return false;
@@ -505,7 +553,8 @@ void apply_depth_collision(inout Particle p, inout float3 new_pos, EmitterParams
     float linear_particle = linearize_depth(ndc_new.z);
     float linear_scene    = linearize_depth(scene_depth_raw);
     float penetration     = linear_particle - linear_scene;
-    float surface_band    = max(p.size * 0.75, 0.18);
+    bool smoke = emitter.render_mode == 1u;
+    float surface_band = smoke ? clamp(p.size * 0.25, 0.04, 0.16) : max(p.size * 0.75, 0.18);
     float collision_thickness = length(p.velocity) * emitter.delta_time + surface_band + 0.35;
     if (penetration <= -surface_band || penetration >= collision_thickness)
     {
@@ -529,10 +578,10 @@ void apply_depth_collision(inout Particle p, inout float3 new_pos, EmitterParams
         float into_surface = dot(p.velocity, surface_normal);
         if (into_surface < 0.0)
         {
-            p.velocity -= surface_normal * into_surface * (1.0 + collision_restitution);
+            p.velocity -= surface_normal * into_surface * (smoke ? 1.0 : 1.0 + collision_restitution);
         }
 
-        new_pos = surface_pos + surface_normal * (collision_offset + p.size * 0.35);
+        new_pos = surface_pos + surface_normal * (collision_offset + (smoke ? surface_band : p.size * 0.35));
     }
     else
     {
@@ -579,7 +628,7 @@ float trace_surface_distance(float3 origin, float3 direction, float max_distance
 void apply_traced_collision(inout Particle p, inout float3 new_pos, EmitterParams emitter)
 {
     float dt     = emitter.delta_time;
-    float radius = max(p.size * 0.5, 0.05);
+    float radius = emitter.render_mode == 1u ? clamp(p.size * 0.25, 0.04, 0.16) : max(p.size * 0.5, 0.05);
     float travel = distance(new_pos, p.position);
 
     // the reach covers this frame's travel as well as the particle itself, so a fast puff cannot tunnel
@@ -1356,8 +1405,8 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     // a parcel born under the tread starts in one, and it coasts on what it was launched with until it
     // is out, riding the surface instead would take it along with the car and let it out at the nose
     float  fluid_weight_here = fluid_zone * saturate(1.0 - fluid_air.w * 1.5);
-    float  tracer            = emitter.fluid_tracer != 0u ? fluid_weight_here : 0.0;
-    float  tracer_zone       = emitter.fluid_tracer != 0u ? fluid_zone : 0.0;
+    float  tracer            = p.fluid_deposited != 0u ? fluid_weight_here : 0.0;
+    float  tracer_zone       = p.fluid_deposited != 0u ? fluid_zone : 0.0;
     body_flow               *= 1.0 - tracer_zone;
 
     // integrate gravity
@@ -1442,7 +1491,6 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         }
     }
 
-    // fresh puffs need a short grace period to leave tight emitters such as exhaust tips
     if (ballistic)
     {
         bool  is_spark    = emitter.lighting_mode == particle_lighting_emissive && emitter.blend_mode == particle_blend_additive;
@@ -1488,11 +1536,11 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
     // Tire smoke is born against the road. A lifetime-relative grace period can
     // leave it without collision for a full second, allowing the wake to bury it.
-    bool collision_ready = p.birth_effect.z > 0.0 ? age_seconds > 0.03 : age_for_collision > 0.18;
-    if (!ballistic && emitter.rain_occluded == 0u && collision_ready && distance(p.position, emitter.position) > emitter.collision_clearance)
+    bool collision_ready = (emitter.render_mode == 1u || p.birth_effect.z > 0.0) ? age_seconds > 0.03 : age_for_collision > 0.18;
+    if (!ballistic && emitter.rain_occluded == 0u && collision_ready && tracer_zone < 0.5 && distance(p.position, emitter.position) > emitter.collision_clearance)
     {
     #ifdef RAY_TRACING_ENABLED
-        bool run_traced = emitter.collision_traced != 0u && tracer_zone < 0.5 && distance(p.position, get_camera_position()) < 28.0 && (((emitter.frame + index) & 1u) == 0u);
+        bool run_traced = emitter.collision_traced != 0u && distance(p.position, get_camera_position()) < 28.0 && (((emitter.frame + index) & 1u) == 0u);
         if (run_traced)
         {
             apply_traced_collision(p, new_pos, emitter);
@@ -1500,9 +1548,27 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         else
     #endif
         {
-            apply_depth_collision(p, new_pos, emitter);
+            if (emitter.collision_traced == 0u || emitter.render_mode != 1u)
+                apply_depth_collision(p, new_pos, emitter);
         }
     }
+
+    // Tracer particles carry the trail past the fluid boundary. Sweep the actual
+    // segment so even a thin oblique wall between alternating radial probes stops it.
+    if (emitter.render_mode == 1u && !ballistic && collision_ready && emitter.collision_traced != 0u &&
+        distance(p.position, emitter.position) > emitter.collision_clearance)
+    {
+        float3 contact, normal;
+        if (leaf_trace_contact(p.position, new_pos, emitter, contact, normal))
+        {
+            float3 remaining = new_pos - contact;
+            new_pos = contact + normal * collision_offset + remaining - normal * dot(remaining, normal);
+            p.velocity -= normal * min(dot(p.velocity, normal), 0.0);
+        }
+    }
+
+    if (!ballistic && emitter.render_mode == 1u && dt > 0.0 && collision_ready)
+        deflect_vehicle_smoke(p, new_pos, dt);
 
     // commit the new position
     p.position = new_pos;

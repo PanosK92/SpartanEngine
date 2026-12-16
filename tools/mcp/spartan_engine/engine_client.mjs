@@ -83,13 +83,14 @@ export class EngineClient {
     const finish = (result, phase = "response") => {
       if (project_selected && command === "engine_status" && result?.ok)
       {
-        const root = result.project_root;
-        if (typeof root !== "string" || !path.isAbsolute(root) || path.relative(project_root, root) !== "")
+        const matches = value => typeof value === "string" && path.isAbsolute(value) && path.relative(project_root, value) === "";
+        if (!matches(result.project_root) || !matches(result.working_directory))
         {
           this.verified_socket = null;
           result = {
             ...result, ok: false, code: "project_mismatch", retryable: false,
-            error: 'expected project ' + project_root + ', bridge reported ' + (root || 'no project root'),
+            error: 'expected project and working directory ' + project_root + ', bridge reported ' +
+              (result.project_root || 'no project root') + ' and ' + (result.working_directory || 'no working directory'),
             suggested_action: "use a matching editor with --project-root on the selected port",
           };
         }

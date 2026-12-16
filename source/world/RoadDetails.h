@@ -121,6 +121,7 @@ namespace spartan::road_details
         render->SetMaxShadowDistance(finish==Galvanized ? 120.0f : 45.0f);
         if (finish!=Galvanized && finish!=ReflectiveAmber) render->SetFlag(RenderFlags::ExcludeFromRayTracing);
         render->SetFlag(RenderFlags::ExcludeFromTerrainBlend);
+        render->SetFlag(RenderFlags::ResidentRayProxy);
         return part;
     }
 

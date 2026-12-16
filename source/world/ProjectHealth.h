@@ -50,7 +50,7 @@ namespace spartan::project_health
 
     struct Asset
     {
-        std::string path; // display path, e.g. project/models/...
+        std::string path; // display path relative to the checkout, e.g. models/...
         std::filesystem::path absolute_path;
         uint64_t bytes = 0;
         std::filesystem::file_time_type modified{};
@@ -94,6 +94,7 @@ namespace spartan::project_health
     namespace detail
     {
         bool IsLink(const std::filesystem::path& path);
+        bool IsGeneratedCacheFile(const std::filesystem::path& relative);
         CleanupResult ApplyCleanup(const Report& verified);
     }
 }

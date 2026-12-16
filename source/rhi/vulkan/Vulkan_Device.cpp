@@ -529,7 +529,7 @@ namespace spartan
             }
 
             key = hash.value;
-            return generated_cache::Path(executable_directory + "/cache", "ngx", key);
+            return filesystem::path(executable_directory) / "cache/ngx" / (to_string(key) + ".bin");
         }
 
         void append_device_extensions()

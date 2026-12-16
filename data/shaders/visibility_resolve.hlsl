@@ -367,9 +367,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
 
     const uint first_vertex = draw.meshlet_vertex_base + meshlet_decode_first_vertex(mb);
     const uint corner       = draw.meshlet_micro_base + mb.first_micro + tri_id * 3u;
-    const uint vid0         = meshlet_vertices[first_vertex + meshlet_micro_index_load(corner + 0u)] + draw.geometry_vertex_offset;
-    const uint vid1         = meshlet_vertices[first_vertex + meshlet_micro_index_load(corner + 1u)] + draw.geometry_vertex_offset;
-    const uint vid2         = meshlet_vertices[first_vertex + meshlet_micro_index_load(corner + 2u)] + draw.geometry_vertex_offset;
+    const uint vid0         = meshlet_vertex_load(first_vertex + meshlet_micro_index_load(corner + 0u)) + draw.geometry_vertex_offset;
+    const uint vid1         = meshlet_vertex_load(first_vertex + meshlet_micro_index_load(corner + 1u)) + draw.geometry_vertex_offset;
+    const uint vid2         = meshlet_vertex_load(first_vertex + meshlet_micro_index_load(corner + 2u)) + draw.geometry_vertex_offset;
 
     VisTriVertex v0 = transform_vis_vertex(vid0, draw, material, surface, xform, xform_prev, xform_rel, xform_rel_prev, cofactor, orientation, has_wind);
     VisTriVertex v1 = transform_vis_vertex(vid1, draw, material, surface, xform, xform_prev, xform_rel, xform_rel_prev, cofactor, orientation, has_wind);

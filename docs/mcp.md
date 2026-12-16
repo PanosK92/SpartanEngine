@@ -8,7 +8,6 @@ Spartan can be driven from outside while it runs: AI agents, scripts and tools l
 ## Starting the bridge
 
 ```powershell
-cd binaries
 .\spartan_d3d12_development.exe --mcp-control --mcp-port=47777 --no-steam
 ```
 
@@ -72,12 +71,12 @@ While live, the selected frame normally trails the newest capture by one frame. 
 
 ### Working rules for agents
 
-- DirectX 12 (`d3d12`, `binaries/spartan_d3d12_development.exe`) is the primary graphics API on Windows; use it by default for building, launching, and testing unless specifically targeting Vulkan, Metal, or WebGPU.
+- DirectX 12 (`d3d12`, `spartan_d3d12_development.exe`) is the primary graphics API on Windows; use it by default for building, launching, and testing unless specifically targeting Vulkan, Metal, or WebGPU.
 - Mutations require edit mode (`engine_set_mode`); camera moves also work while paused.
 - Look before and after every change: frame the area with `camera_set_view` and capture with `screenshot_take`.
 - Do not hand-edit `.world` files; use the bridge, then `world_save` only when the change should be kept.
 - Never close an engine instance you did not start; another agent may be using it.
-- MCP scratch files, screenshots (`thumbnails/`), catalogs and `viewpoints.json` live in `binaries/cache/mcp/` — never create or write to `binaries/project/mcp/`. When `world_save` runs, any MCP cache mesh, material, texture or prefab referenced by the world is promoted automatically into `project/<world>_resources/` so worlds and `project.7z` never depend on MCP's cache.
+- MCP scratch files, screenshots (`thumbnails/`), catalogs and `viewpoints.json` live in `cache/mcp/`. On `world_save`, a referenced MCP mesh, material, texture or prefab moves into the world's asset folders. For `game.world` those folders live at the project root. For other worlds they live under `resources/<world>/`.
 
 ## Protocol
 

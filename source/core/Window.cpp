@@ -191,7 +191,7 @@ namespace spartan
                 return;
             }
 
-            if (FT_New_Face(library, "data/fonts/OpenSans/OpenSans-Bold.ttf", 0, &face) != 0)
+            if (FT_New_Face(library, (FileSystem::GetExecutableDirectory() + "/data/fonts/OpenSans/OpenSans-Bold.ttf").c_str(), 0, &face) != 0)
             {
                 FT_Done_FreeType(library);
                 return;

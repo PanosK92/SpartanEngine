@@ -8,8 +8,8 @@ SOLUTION_NAME    = "spartan"
 EXECUTABLE_NAME  = "spartan"
 SOURCE_DIR       = "../source"
 LIBRARY_DIR      = "../third_party/libraries"
-OBJ_DIR          = "../binaries/build/obj"
-TARGET_DIR       = "../binaries"
+ROOT_DIR         = ".."
+BUILD_DIR        = ROOT_DIR .. "/build"
 API_CPP_DEFINE   = ""
 ARG_API_GRAPHICS = _ARGS[1]
 
@@ -52,7 +52,7 @@ local function show_run_banner()
         table.insert(meta, { "Mode", "Fast regenerate (--skip-setup)", ui.ansi.warn })
     end
     if BUILD_TAG then
-        table.insert(meta, { "Build tag", BUILD_TAG .. " (binaries/build/" .. BUILD_TAG .. ")", ui.ansi.muted })
+        table.insert(meta, { "Build tag", BUILD_TAG .. " (build/" .. BUILD_TAG .. ")", ui.ansi.muted })
     end
     ui.banner("SPARTAN ENGINE", "Project Generator", meta)
 end
@@ -70,17 +70,17 @@ newaction {
 }
 
 newoption { trigger = "skip-setup", description = "Generate projects using already staged dependencies" }
-newoption { trigger = "build-tag", value = "NAME", description = "Private build for one agent or experiment: project files and objects under binaries/build/NAME and an executable named spartan_<api>_NAME, so a running instance's exe and the shared .lib, .exp and .pdb stay untouched" }
+newoption { trigger = "build-tag", value = "NAME", description = "Generate a separate project under build/NAME and a root executable named spartan_<api>_NAME" }
 
 -- generated project files live here, the repository root unless a build tag asks for a private folder
-PROJECT_DIR = ".."
+PROJECT_DIR = ROOT_DIR
 BUILD_TAG   = _OPTIONS["build-tag"]
 if BUILD_TAG then
     if not BUILD_TAG:match("^[%w_]+$") then
         error("build-tag may only contain letters, digits and underscores")
     end
-    PROJECT_DIR = "../binaries/build/" .. BUILD_TAG
-    OBJ_DIR     = PROJECT_DIR .. "/obj"
+    BUILD_DIR   = BUILD_DIR .. "/" .. BUILD_TAG
+    PROJECT_DIR = BUILD_DIR
 end
 
 local generation_actions = { vs2026 = true, vs2022 = true, gmake2 = true, gmake = true, codelite = true, xcode4 = true }
@@ -114,7 +114,7 @@ if generation_actions[_ACTION] then
             ui.item_warn("D3D12 Agility SDK", "not found, falling back to in-box d3d12 runtime")
         end
     end
-    ui.item_info("Output directory", BUILD_TAG and ("binaries/build/" .. BUILD_TAG) or "repository root")
+    ui.item_info("Output directory", BUILD_TAG and ("build/" .. BUILD_TAG) or "repository root")
     if setup.elapsed and setup.elapsed > 0 then
         ui.item_ok("Setup elapsed", ui.format_duration(setup.elapsed))
     end
@@ -165,7 +165,7 @@ local function link_windows_libraries(configs, suffix)
         -- webgpu has no vendor upscalers or denoisers, it compiles hlsl through dxc to spir-v and links dawn
         if ARG_API_GRAPHICS == "webgpu" then
             links { "dxcompiler", "dxguid", "steam_api64", "delayimp", "webgpu_dawn" }
-            -- dawn lives in binaries/third_party next to dxcompiler.dll and dxil.dll, it only loads them from its own directory
+            -- dawn lives in third_party next to dxcompiler.dll and dxil.dll, it only loads them from its own directory
             linkoptions { "/DELAYLOAD:dxcompiler.dll", "/DELAYLOAD:steam_api64.dll", "/DELAYLOAD:webgpu_dawn.dll" }
             links(suffixed(LIBS_COMMON, suffix))
             links(suffixed({ "Recast", "Detour", "DetourCrowd" }, suffix))
@@ -270,7 +270,9 @@ function spartan_project_configuration()
     local executable = EXECUTABLE_NAME
     project(SOLUTION_NAME)
         location(PROJECT_DIR)
-        objdir(OBJ_DIR .. "/editor/" .. ARG_API_GRAPHICS)
+        targetdir(ROOT_DIR)
+        debugdir(ROOT_DIR)
+        objdir(BUILD_DIR .. "/obj/" .. ARG_API_GRAPHICS)
         cppdialect(CPP_VERSION)
         kind "WindowedApp"
         staticruntime "On"
@@ -403,8 +405,6 @@ function spartan_project_configuration()
             }
             links { "Ws2_32", "oleaut32", "ole32", "d3d12", "dxgi" }
             buildoptions { "/bigobj" }
-            symbolspath(TARGET_DIR .. "/build/%{cfg.buildtarget.basename}.pdb")
-            linkoptions { "/IMPLIB:\"" .. path.getabsolute(TARGET_DIR) .. "/build/%{cfg.buildtarget.basename}.lib\"" }
 
             if ARG_API_GRAPHICS == "vulkan" then
                 includedirs { "../third_party/spirv_cross", "../third_party/vulkan", "../third_party/vulkan_memory_allocator" }
@@ -444,7 +444,7 @@ function spartan_project_configuration()
             linkoptions { "-Wl,-rpath,'$$ORIGIN'" }
 
         -- libraries built by tools/macos_dependencies.sh, freeimage comes from homebrew
-        -- a plain executable instead of a bundle, so it runs from binaries/ next to data/ like the other platforms
+        -- a plain executable in the project root beside data/, like the other platforms
         filter { "system:macosx" }
             kind "ConsoleApp"
             -- premake hands xcode the include dirs as quote-only user paths, angled includes need them too
@@ -472,10 +472,6 @@ function spartan_project_configuration()
             -- libdxcompiler.dylib and libmetalirconverter.dylib ship next to the executable
             linkoptions { "-Wl,-rpath,@executable_path" }
 
-        filter { "configurations:release or development" }
-            targetdir(TARGET_DIR)
-            debugdir(TARGET_DIR)
-
         local tag = BUILD_TAG and ("_" .. BUILD_TAG) or ""
 
         filter { "configurations:release" }
@@ -486,8 +482,6 @@ function spartan_project_configuration()
 
         filter { "configurations:debug" }
             targetname(executable .. tag .. "_debug")
-            targetdir(TARGET_DIR)
-            debugdir(TARGET_DIR)
 
         filter { "configurations:debug", "system:windows" }
             linkoptions { "/IGNORE:4099" }
@@ -523,6 +517,9 @@ if generation_actions[_ACTION] then
             end
         end)
         premake.override(vc, "optimizeReferences", function(base, cfg)
+            -- Keep linker intermediates with their configuration's object files.
+            vc.element("ProgramDatabaseFile", nil, "$(IntDir)$(TargetName).pdb")
+            vc.element("ImportLibrary", nil, "$(IntDir)$(TargetName).lib")
             if cfg.buildcfg == "development" then
                 vc.element("EnableCOMDATFolding", nil, "false")
                 vc.element("OptimizeReferences", nil, "false")

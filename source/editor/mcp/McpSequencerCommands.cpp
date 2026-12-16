@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==================================
 #include "pch.h"
+#include "resource/ProjectPaths.h"
 #include "EditorMcpCommands.h"
 #include "Editor.h"
 #include "widgets/Sequencer.h"
@@ -1266,14 +1267,14 @@ namespace editor_mcp
                     return failure(missing_panel);
                 }
 
-                // a bare name means sequencer_<name>.xml in the project folder, the same files the toolbar picker lists
+                // a bare name means timelines/<name>.xml, the same files the toolbar picker lists
                 if (const string* file = find(request, "file"))
                 {
                     string file_path = *file;
                     if (file_path.find('/') == string::npos && file_path.find('\\') == string::npos)
                     {
                         const string name = file_path.ends_with(".xml") ? FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path) : file_path;
-                        file_path         = string(ResourceCache::GetProjectDirectory()) + (name.rfind("sequencer_", 0) == 0 ? name : "sequencer_" + name) + ".xml";
+                        file_path         = spartan::project_paths::timeline(name);
                     }
                     if (!FileSystem::Exists(file_path))
                     {
@@ -1740,7 +1741,7 @@ namespace editor_mcp
                     {
                         if (!path->empty() && !FileSystem::Exists(*path))
                         {
-                            return failure("no audio file at '" + *path + "', paths are relative to the binaries folder or absolute");
+                            return failure("no audio file at '" + *path + "', paths are relative to the project root or absolute");
                         }
                         settings.music.path = *path;
                     }
@@ -2035,7 +2036,7 @@ namespace editor_mcp
                     const string* path = find(request, "path");
                     if (path && !path->empty() && !FileSystem::Exists(*path))
                     {
-                        return failure("no audio file at '" + *path + "', paths are relative to the binaries folder or absolute");
+                        return failure("no audio file at '" + *path + "', paths are relative to the project root or absolute");
                     }
                     const bool apply                          = as_bool(find(request, "apply")).value_or(true);
                     const sequencer_music::Analysis& analysis = sequencer->AnalyzeMusic(path ? *path : string(), apply);

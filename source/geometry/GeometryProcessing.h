@@ -94,6 +94,8 @@ namespace spartan::geometry_processing
         std::vector<uint32_t>& indices
     );
 
+    size_t meshlet_count_bound(size_t index_count);
+
     // builds per-lod meshlets and repacks the indices in meshlet order
     // also emits unique vertex remaps + micro-indices for the mesh shader path
     // the returned bounds match that order and reference the packed unique/micro outputs

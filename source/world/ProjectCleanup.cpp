@@ -7,6 +7,8 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "ProjectHealth.h"
+#include "WorldResources.h"
+#include "resource/ProjectPaths.h"
 #include <ctime>
 #include <stdexcept>
 #ifdef _WIN32
@@ -21,6 +23,18 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace spartan::project_health::detail
 {
+    bool IsGeneratedCacheFile(const std::filesystem::path& relative)
+    {
+        // Restrict cleanup to world packs and hashed files one directory below a world cache.
+        const std::filesystem::path generated = "cache/generated";
+        const auto parent = relative.parent_path();
+        if (parent.parent_path() == generated) return relative.filename() == "world.pack";
+        const auto stem = relative.stem().generic_string();
+        return parent.parent_path().parent_path() == generated &&
+               (relative.extension() == ".bin" || relative.extension() == ".mesh") &&
+               !stem.empty() && stem.find_first_not_of("0123456789") == std::string::npos;
+    }
+
     bool IsLink(const std::filesystem::path& path)
     {
 #ifdef _WIN32
@@ -172,13 +186,9 @@ namespace spartan::project_health::detail
             return result;
         }
 
-        fs::path recovery_directory(fs::path project)
+        fs::path recovery_directory(const fs::path& project)
         {
-            if (!project.has_filename())
-                project = project.parent_path();
-            const auto parent = project.parent_path() / "project_recovery";
-            if (parent == project)
-                throw runtime_error("The recovery directory must be outside the project.");
+            const auto parent = project / "project_recovery";
             if (!exists_without_links(parent))
                 fs::create_directory(parent);
             const time_t now = time(nullptr);
@@ -235,16 +245,20 @@ namespace spartan::project_health::detail
                 {
                     const auto relative = relative_to(asset.absolute_path, roots.project);
                     const auto extension = relative.extension();
-                    if (!asset.exists || (extension != ".gltf" && extension != ".xml"))
+                    if (!asset.exists || !project_paths::is_content(relative.generic_string()) ||
+                        (extension != ".gltf" && extension != ".xml"))
                         throw runtime_error("Unsupported document repair for " + asset.path);
                     verify(asset);
-                    changes.push_back({&asset, "project" / relative, "repair_" + to_string(documents) + ".pending", asset.replacement});
+                    changes.push_back({&asset, relative, "repair_" + to_string(documents) + ".pending", asset.replacement});
                     ++documents;
                     continue;
                 }
                 if (!asset.cleanable)
                     continue;
                 const auto relative = relative_to(asset.absolute_path, roots.project);
+                const bool cache = IsGeneratedCacheFile(relative) && asset.exists && asset.status == Status::unused;
+                if (!cache && !project_paths::is_content(relative.generic_string()))
+                    throw runtime_error("Outside the content folders: " + asset.path);
                 verify(asset);
                 if (!asset.exists && asset.status == Status::missing)
                 {
@@ -258,20 +272,19 @@ namespace spartan::project_health::detail
                     // Recovered files and corrected links keep their ownership records.
                     continue;
                 }
-                if (asset.exists && asset.status == Status::unused)
-                    changes.push_back({&asset, "project" / relative, {}, {}});
+                if (asset.exists && asset.status == Status::unused && (cache || !asset.owners.empty()))
+                    changes.push_back({&asset, relative, {}, {}});
                 else if (asset.exists || asset.status != Status::stale || asset.owners.empty())
                     throw runtime_error("Invalid cleanup candidate: " + asset.path);
 
                 for (const auto& owner : asset.owners)
                 {
                     const auto& world = verified.assets.at(owner.world);
-                    const auto embedded = world.absolute_path.lexically_relative(roots.project);
-                    const bool in_project = !embedded.empty() && *embedded.begin() != "..";
-                    fs::path expected = in_project ? embedded.parent_path() / world.absolute_path.stem() : world.absolute_path.stem();
-                    expected += "_resources";
-                    expected /= u8string(owner.name.begin(), owner.name.end());
-                    if (!world.exists || world.absolute_path.extension() != ".world" || expected != relative)
+                    const auto stem = world.absolute_path.stem().generic_u8string();
+                    const auto directory = project_paths::resources(string(stem.begin(), stem.end()));
+                    const fs::path expected = fs::path(u8string(directory.begin(), directory.end())) / u8string(owner.name.begin(), owner.name.end());
+                    if (!world.exists || world.absolute_path.extension() != ".world" ||
+                        !world_resources::IsOwnedFileName(owner.name) || expected.lexically_normal() != relative)
                         throw runtime_error("Ownership does not match " + asset.path);
                     edits[owner.world].insert(owner.name);
                 }
@@ -280,9 +293,7 @@ namespace spartan::project_health::detail
             for (const auto& [index, names] : edits)
             {
                 const auto& world = verified.assets.at(index);
-                const auto backup = world.path.starts_with("project/")
-                    ? "project" / relative_to(world.absolute_path, roots.project)
-                    : "worlds" / relative_to(world.absolute_path, roots.worlds);
+                const auto backup = "worlds" / relative_to(world.absolute_path, roots.worlds);
                 verify(world);
                 changes.push_back({&world, backup, to_string(index) + ".pending",
                                    without_retired_entries(read_document(world.absolute_path), names)});
@@ -291,7 +302,7 @@ namespace spartan::project_health::detail
                 return {true, "Nothing to repair or clean.", {}};
 
             // Finish all preparation before touching any original. The recovery
-            // tree mirrors both roots so the user can copy individual files back.
+            // tree mirrors the checkout so the user can copy individual files back.
             if (!changes.empty())
                 result.recovery = recovery_directory(roots.project);
             for (Change& change : changes)

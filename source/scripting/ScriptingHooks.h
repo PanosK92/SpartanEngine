@@ -16,7 +16,7 @@ namespace spartan::scripting
     // cutscenes authored in the editor's sequencer, the editor installs these and a build without it leaves them empty
     struct SequencerHooks
     {
-        // plays project/sequencer_<name>.xml, the car its drive events were authored with stands in for car_entity_id
+        // plays timelines/<name>.xml, the car its drive events were authored with stands in for car_entity_id
         std::function<bool(const std::string& name, uint64_t car_entity_id)> play;
         // hands the camera and the cars back, a finished cutscene holds its last shot until this is called
         std::function<void()> stop;

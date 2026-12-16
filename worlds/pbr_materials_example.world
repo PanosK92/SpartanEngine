@@ -35,558 +35,558 @@
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
-   <render mesh_name="standard_quad" mesh_path="" sub_mesh_index="0" material_name="material_floor_grey" material_path="project/pbr_materials_example_resources/materials/material_floor_grey.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <render mesh_name="standard_quad" mesh_path="" sub_mesh_index="0" material_name="material_floor_grey" material_path="resources/pbr_materials_example/materials/material_floor_grey.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="Weathered metal" id="7008400000000000001" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000002" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="2.07 0.16 1.76">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000003" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="2.35 0.78 2">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000004" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="2.39 0.06 2.04">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Weathered metal" id="7008400000000000005" active="true" position="0 0.46 -1.018" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Weathered metal" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="damaged_helmet" id="13026811976824191597" active="true" position="0 1.64 0" rotation="-0.707107 0 0 0.707107" scale="0.71 0.71 0.71">
-    <render mesh_name="DamagedHelmet" mesh_path="project/pbr_materials_example_resources/models/damaged_helmet/DamagedHelmet.gltf" sub_mesh_index="0" material_name="material_mr" material_path="project/pbr_materials_example_resources/models/damaged_helmet/material_mr.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="DamagedHelmet" mesh_path="resources/pbr_materials_example/models/damaged_helmet/DamagedHelmet.gltf" sub_mesh_index="0" material_name="material_mr" material_path="resources/pbr_materials_example/models/damaged_helmet/material_mr.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Metalness and roughness" id="7008400000000000006" active="true" position="-5 0.1 0" rotation="0 -0.366501 0 0.930418" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000007" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000008" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000009" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Metalness and roughness" id="7008400000000000010" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Metalness and roughness" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="Dielectric" id="7008400000000000011" active="true" position="-1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_52" material_path="project/pbr_materials_example_resources/models/metal_rough_spheres_no_textures/mat_52.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_52" material_path="resources/pbr_materials_example/models/metal_rough_spheres_no_textures/mat_52.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Metal" id="7008400000000000012" active="true" position="0 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_94" material_path="project/pbr_materials_example_resources/models/metal_rough_spheres_no_textures/mat_94.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_94" material_path="resources/pbr_materials_example/models/metal_rough_spheres_no_textures/mat_94.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Polished metal" id="7008400000000000013" active="true" position="1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_91" material_path="project/pbr_materials_example_resources/models/metal_rough_spheres_no_textures/mat_91.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_91" material_path="resources/pbr_materials_example/models/metal_rough_spheres_no_textures/mat_91.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Clear coat" id="7008400000000000014" active="true" position="5 0.1 0" rotation="0 0.366501 0 0.930418" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000015" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000016" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000017" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Clear coat" id="7008400000000000018" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Clear coat" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="Bare lacquer" id="7008400000000000019" active="true" position="-0.65 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="simple_base" material_path="project/pbr_materials_example_resources/models/clear_coat_test/simple_base.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="simple_base" material_path="resources/pbr_materials_example/models/clear_coat_test/simple_base.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Coated lacquer" id="7008400000000000020" active="true" position="0.65 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="simple_coated" material_path="project/pbr_materials_example_resources/models/clear_coat_test/simple_coated.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="simple_coated" material_path="resources/pbr_materials_example/models/clear_coat_test/simple_coated.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Mirrored tangents" id="7008400000000000021" active="true" position="-5 0.1 5" rotation="0 -0.461749 0 0.887011" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000022" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000023" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000024" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Mirrored tangents" id="7008400000000000025" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Mirrored tangents" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="normal_tangent_mirror_test" id="11601289930534820693" active="true" position="0 2.14 0" rotation="0 0 0 1" scale="0.95 0.95 0.95">
-    <render mesh_name="NormalTangentMirrorTest" mesh_path="project/pbr_materials_example_resources/models/normal_tangent_mirror_test/NormalTangentMirrorTest.gltf" sub_mesh_index="0" material_name="normal_tangent_mirror_test_0" material_path="project/pbr_materials_example_resources/models/normal_tangent_mirror_test/normal_tangent_mirror_test_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="NormalTangentMirrorTest" mesh_path="resources/pbr_materials_example/models/normal_tangent_mirror_test/NormalTangentMirrorTest.gltf" sub_mesh_index="0" material_name="normal_tangent_mirror_test_0" material_path="resources/pbr_materials_example/models/normal_tangent_mirror_test/normal_tangent_mirror_test_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Fabric sheen" id="7008400000000000026" active="true" position="5 0.1 5" rotation="0 0.461749 0 0.887011" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000027" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000028" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000029" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Fabric sheen" id="7008400000000000030" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Fabric sheen" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="sheen_color0_sheen_rough0" id="7008400000000000031" active="true" position="-1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="sheen_color0_sheen_rough0" material_path="project/pbr_materials_example_resources/models/sheen_test_grid/sheen_color0_sheen_rough0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="sheen_color0_sheen_rough0" material_path="resources/pbr_materials_example/models/sheen_test_grid/sheen_color0_sheen_rough0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="sheen_color1_sheen_rough0" id="7008400000000000032" active="true" position="0 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="sheen_color1_sheen_rough0" material_path="project/pbr_materials_example_resources/models/sheen_test_grid/sheen_color1_sheen_rough0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="sheen_color1_sheen_rough0" material_path="resources/pbr_materials_example/models/sheen_test_grid/sheen_color1_sheen_rough0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="sheen_color1_sheen_rough1" id="7008400000000000033" active="true" position="1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="sheen_color1_sheen_rough1" material_path="project/pbr_materials_example_resources/models/sheen_test_grid/sheen_color1_sheen_rough1.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="sheen_color1_sheen_rough1" material_path="resources/pbr_materials_example/models/sheen_test_grid/sheen_color1_sheen_rough1.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Anisotropy strength" id="7008400000000000034" active="true" position="-5 0.1 10" rotation="0 -0.461749 0 0.887011" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000035" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000036" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000037" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Anisotropy strength" id="7008400000000000038" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Anisotropy strength" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="anisotropy_strength_test_14" id="7008400000000000039" active="true" position="-1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="anisotropy_strength_test_14" material_path="project/pbr_materials_example_resources/models/anisotropy_strength_test/anisotropy_strength_test_14.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="anisotropy_strength_test_14" material_path="resources/pbr_materials_example/models/anisotropy_strength_test/anisotropy_strength_test_14.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="anisotropy_strength_test_17" id="7008400000000000040" active="true" position="0 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="anisotropy_strength_test_17" material_path="project/pbr_materials_example_resources/models/anisotropy_strength_test/anisotropy_strength_test_17.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="anisotropy_strength_test_17" material_path="resources/pbr_materials_example/models/anisotropy_strength_test/anisotropy_strength_test_17.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="anisotropy_strength_test_20" id="7008400000000000041" active="true" position="1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="anisotropy_strength_test_20" material_path="project/pbr_materials_example_resources/models/anisotropy_strength_test/anisotropy_strength_test_20.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="anisotropy_strength_test_20" material_path="resources/pbr_materials_example/models/anisotropy_strength_test/anisotropy_strength_test_20.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Emission strength" id="7008400000000000042" active="true" position="5 0.1 10" rotation="0 0.461749 0 0.887011" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000043" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000044" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000045" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Emission strength" id="7008400000000000046" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Emission strength" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="emit1" id="7008400000000000047" active="true" position="-1.3 1.5 0" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="emit1" material_path="project/pbr_materials_example_resources/models/emissive_strength_test/emit1.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="emit1" material_path="resources/pbr_materials_example/models/emissive_strength_test/emit1.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="emit4" id="7008400000000000048" active="true" position="0 1.5 0" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="emit4" material_path="project/pbr_materials_example_resources/models/emissive_strength_test/emit4.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="emit4" material_path="resources/pbr_materials_example/models/emissive_strength_test/emit4.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="emit16" id="7008400000000000049" active="true" position="1.3 1.5 0" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="emit16" material_path="project/pbr_materials_example_resources/models/emissive_strength_test/emit16.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="emit16" material_path="resources/pbr_materials_example/models/emissive_strength_test/emit16.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Anisotropy rotation" id="7008400000000000050" active="true" position="-5 0.1 15" rotation="0 -0.461749 0 0.887011" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000051" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000052" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000053" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Anisotropy rotation" id="7008400000000000054" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Anisotropy rotation" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="anisotropy_rotation_test" id="18355640590154194460" active="true" position="-0.19 2.26 0" rotation="0 0 0 1" scale="0.355 0.355 0.355">
     <Entity name="Band 1L" id="18355628200795884472" active="true" position="-1.5 -2 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 2L" id="18355653211461797963" active="true" position="-1.5 -1 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="1" material_name="aniso_tan_rotation" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tan_rotation.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="1" material_name="aniso_tan_rotation" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tan_rotation.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 4L" id="18355659675605595870" active="true" position="-1.5 1 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="2" material_name="aniso_tan_texture" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tan_texture.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="2" material_name="aniso_tan_texture" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tan_texture.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 5L" id="18355651255321671954" active="true" position="-1.5 2 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 1R" id="18355590606904035756" active="true" position="1.5 -2 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 2R" id="18355588348310502589" active="true" position="1.5 -1 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="3" material_name="aniso_tan_rotation_texture" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tan_rotation_texture.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="3" material_name="aniso_tan_rotation_texture" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tan_rotation_texture.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 4R" id="18355596441507830653" active="true" position="1.5 1 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="4" material_name="simulation_via_normal" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/simulation_via_normal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="4" material_name="simulation_via_normal" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/simulation_via_normal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 5R" id="18355590917193287634" active="true" position="1.5 2 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 3L" id="18355577508738243083" active="true" position="-1.5 0 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Band 3R" id="18355586893320515212" active="true" position="1.5 0 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="0" material_name="aniso_tangents" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/aniso_tangents.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Labels" id="18355582232580710660" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AnisotropyRotationTest" mesh_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="5" material_name="label_mat" material_path="project/pbr_materials_example_resources/models/anisotropy_rotation_test/label_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AnisotropyRotationTest" mesh_path="resources/pbr_materials_example/models/anisotropy_rotation_test/AnisotropyRotationTest.gltf" sub_mesh_index="5" material_name="label_mat" material_path="resources/pbr_materials_example/models/anisotropy_rotation_test/label_mat.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
    </Entity>
   </Entity>
   <Entity name="Alpha modes" id="7008400000000000055" active="true" position="5 0.1 15" rotation="0 0.461749 0 0.887011" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000056" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="5.02 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000057" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="5.3 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000058" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="5.34 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Alpha modes" id="7008400000000000059" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Alpha modes" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="alpha_blend_mode_test" id="1783324783794708849" active="true" position="0 1.06 0" rotation="0 0 0 1" scale="0.6 0.6 0.6">
     <Entity name="GreenArrows" id="1783378941481209767" active="true" position="0.5 1.06815 -0.005" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="0" material_name="mat_opaque" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_opaque.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="0" material_name="mat_opaque" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_opaque.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="DecalBlend" id="1783221076934277992" active="true" position="0 0 -0.409021" rotation="0.471859 0 0 0.881674" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="1" material_name="mat_blend" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_blend.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="1" material_name="mat_blend" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_blend.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="DecalOpaque" id="1783215860925533984" active="true" position="0 0 -0.409021" rotation="0.471859 0 0 0.881674" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="2" material_name="mat_opaque" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_opaque.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="2" material_name="mat_opaque" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_opaque.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="TestCutoff75" id="1783217971898793633" active="true" position="3 0 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="3" material_name="mat_cutoff75" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_cutoff75.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="3" material_name="mat_cutoff75" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_cutoff75.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="TestCutoffDefault" id="1783269208547015920" active="true" position="1.5 0 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="4" material_name="mat_cutoff_default" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_cutoff_default.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="4" material_name="mat_cutoff_default" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_cutoff_default.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="TestCutoff25" id="1783271361940439674" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="5" material_name="mat_cutoff25" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_cutoff25.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="5" material_name="mat_cutoff25" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_cutoff25.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="TestBlend" id="1783280111766485787" active="true" position="-1.5 0 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="6" material_name="mat_blend" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_blend.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="6" material_name="mat_blend" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_blend.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="TestOpaque" id="1783281901228827119" active="true" position="-3 0 -0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="7" material_name="mat_opaque" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_opaque.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="7" material_name="mat_opaque" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_opaque.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Bed" id="1783234345392043705" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-     <render mesh_name="AlphaBlendModeTest" mesh_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="8" material_name="mat_bed" material_path="project/pbr_materials_example_resources/models/alpha_blend_mode_test/mat_bed.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="AlphaBlendModeTest" mesh_path="resources/pbr_materials_example/models/alpha_blend_mode_test/AlphaBlendModeTest.gltf" sub_mesh_index="8" material_name="mat_bed" material_path="resources/pbr_materials_example/models/alpha_blend_mode_test/mat_bed.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
    </Entity>
   </Entity>
   <Entity name="Volume absorption" id="7008400000000000060" active="true" position="-5.2 0.1 21" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000061" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000062" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000063" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Volume absorption" id="7008400000000000064" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Volume absorption" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="r5_attenuation_0_25" id="7008400000000000065" active="true" position="-1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="r5_attenuation_0_25" material_path="project/pbr_materials_example_resources/models/attenuation_test/r5_attenuation_0_25.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="r5_attenuation_0_25" material_path="resources/pbr_materials_example/models/attenuation_test/r5_attenuation_0_25.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="r5_attenuation_0_50" id="7008400000000000066" active="true" position="0 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="r5_attenuation_0_50" material_path="project/pbr_materials_example_resources/models/attenuation_test/r5_attenuation_0_50.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="r5_attenuation_0_50" material_path="resources/pbr_materials_example/models/attenuation_test/r5_attenuation_0_50.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="r5_attenuation_2_0" id="7008400000000000067" active="true" position="1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="r5_attenuation_2_0" material_path="project/pbr_materials_example_resources/models/attenuation_test/r5_attenuation_2_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="r5_attenuation_2_0" material_path="resources/pbr_materials_example/models/attenuation_test/r5_attenuation_2_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Optical target" id="7008400000000000068" active="true" position="0 1.65 0.76" rotation="0 0 0 1" scale="4.46 1.3 0.08">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000069" active="true" position="-1.92 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000070" active="true" position="-1.28 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000071" active="true" position="-0.64 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000072" active="true" position="0 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000073" active="true" position="0.64 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000074" active="true" position="1.28 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000075" active="true" position="1.92 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Index of refraction" id="7008400000000000076" active="true" position="0 0.1 21" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000077" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000078" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000079" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Index of refraction" id="7008400000000000080" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Index of refraction" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="mat_ior_1_0" id="7008400000000000081" active="true" position="-1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_ior_1_0" material_path="project/pbr_materials_example_resources/models/transmission_roughness_test/mat_ior_1_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_ior_1_0" material_path="resources/pbr_materials_example/models/transmission_roughness_test/mat_ior_1_0.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="mat_ior_1_50" id="7008400000000000082" active="true" position="0 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_ior_1_50" material_path="project/pbr_materials_example_resources/models/transmission_roughness_test/mat_ior_1_50.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_ior_1_50" material_path="resources/pbr_materials_example/models/transmission_roughness_test/mat_ior_1_50.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="mat_ior_2_42" id="7008400000000000083" active="true" position="1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_ior_2_42" material_path="project/pbr_materials_example_resources/models/transmission_roughness_test/mat_ior_2_42.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="mat_ior_2_42" material_path="resources/pbr_materials_example/models/transmission_roughness_test/mat_ior_2_42.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Optical target" id="7008400000000000084" active="true" position="0 1.65 0.76" rotation="0 0 0 1" scale="4.46 1.3 0.08">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000085" active="true" position="-1.92 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000086" active="true" position="-1.28 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000087" active="true" position="-0.64 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000088" active="true" position="0 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000089" active="true" position="0.64 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000090" active="true" position="1.28 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000091" active="true" position="1.92 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Transmission" id="7008400000000000092" active="true" position="5.2 0.1 21" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Recessed footing" id="7008400000000000093" active="true" position="0 0.08 0" rotation="0 0 0 1" scale="4.32 0.16 1.56">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Display plinth" id="7008400000000000094" active="true" position="0 0.55 0" rotation="0 0 0 1" scale="4.6 0.78 1.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Stone cap" id="7008400000000000095" active="true" position="0 0.97 0" rotation="0 0 0 1" scale="4.64 0.06 1.84">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Transmission" id="7008400000000000096" active="true" position="0 0.46 -0.918" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="Transmission" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.24" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
    <Entity name="yellow_trans" id="7008400000000000097" active="true" position="-1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="yellow_trans" material_path="project/pbr_materials_example_resources/models/transmission_test/yellow_trans.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="yellow_trans" material_path="resources/pbr_materials_example/models/transmission_test/yellow_trans.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="yellow_trans_rough" id="7008400000000000098" active="true" position="0 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="yellow_trans_rough" material_path="project/pbr_materials_example_resources/models/transmission_test/yellow_trans_rough.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="yellow_trans_rough" material_path="resources/pbr_materials_example/models/transmission_test/yellow_trans_rough.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="red_trans_texture" id="7008400000000000099" active="true" position="1.3 1.5 0" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="red_trans_texture" material_path="project/pbr_materials_example_resources/models/transmission_test/red_trans_texture.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="red_trans_texture" material_path="resources/pbr_materials_example/models/transmission_test/red_trans_texture.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Optical target" id="7008400000000000100" active="true" position="0 1.65 0.76" rotation="0 0 0 1" scale="4.46 1.3 0.08">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000101" active="true" position="-1.92 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000102" active="true" position="-1.28 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000103" active="true" position="-0.64 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000104" active="true" position="0 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000105" active="true" position="0.64 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000106" active="true" position="1.28 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Target stripe" id="7008400000000000107" active="true" position="1.92 1.65 0.71" rotation="0 0 0 1" scale="0.2 1.3 0.02">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Gallery court" id="7008400000000000108" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="North wall" id="7008400000000000109" active="true" position="0 2.55 22.6" rotation="0 0 0 1" scale="17.2 5.1 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="zth_render_white" material_path="project/pbr_materials_example_resources/materials/zth_render_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="zth_render_white" material_path="resources/pbr_materials_example/materials/zth_render_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Side wall" id="7008400000000000110" active="true" position="-8.4 1.76 10" rotation="0 0 0 1" scale="0.4 3.52 25">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="zth_render_white" material_path="project/pbr_materials_example_resources/materials/zth_render_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="zth_render_white" material_path="resources/pbr_materials_example/materials/zth_render_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Aisle inlay" id="7008400000000000111" active="true" position="-2.48 0.007 6" rotation="0 0 0 1" scale="0.045 0.014 29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Side wall" id="7008400000000000112" active="true" position="8.4 1.76 10" rotation="0 0 0 1" scale="0.4 3.52 25">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="zth_render_white" material_path="project/pbr_materials_example_resources/materials/zth_render_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="zth_render_white" material_path="resources/pbr_materials_example/materials/zth_render_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" />
    </Entity>
    <Entity name="Aisle inlay" id="7008400000000000113" active="true" position="2.48 0.007 6" rotation="0 0 0 1" scale="0.045 0.014 29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="project/pbr_materials_example_resources/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_concrete" material_path="resources/pbr_materials_example/materials/car_wash_concrete.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Gallery nameplate" id="7008400000000000114" active="true" position="0 4.58 22.36" rotation="0 0 0 1" scale="6.2 0.78 0.1">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="MATERIAL GALLERY" id="7008400000000000115" active="true" position="0 4.44 22.295" rotation="0 0 0 1" scale="1 1 1">
-    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <text_3d text="MATERIAL GALLERY" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.39" depth="0.008" weight="0" letter_spacing="0" line_spacing="1.2" resolution="64" alignment="1" />
    </Entity>
   </Entity>
   <Entity name="Daylight gallery" id="6829112000000140000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Parapet" id="6829112000000140001" active="true" position="-8.4 3.59 10" rotation="0 0 -0 1" scale="0.59 0.16 25">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140002" active="true" position="-8.13 2.22 -2.24" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140003" active="true" position="-8.13 3.24 -2.24" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140004" active="true" position="-7.22 4.38 -2.24" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140005" active="true" position="-8.13 2.22 2.58" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140006" active="true" position="-8.13 3.24 2.58" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140007" active="true" position="-7.22 4.38 2.58" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140008" active="true" position="-8.13 2.22 7.4" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140009" active="true" position="-8.13 3.24 7.4" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140010" active="true" position="-7.22 4.38 7.4" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140011" active="true" position="-8.13 2.22 12.22" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140012" active="true" position="-8.13 3.24 12.22" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140013" active="true" position="-7.22 4.38 12.22" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140014" active="true" position="-8.13 2.22 17.04" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140015" active="true" position="-8.13 3.24 17.04" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140016" active="true" position="-7.22 4.38 17.04" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140017" active="true" position="-8.13 2.22 21.86" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140018" active="true" position="-8.13 3.24 21.86" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140019" active="true" position="-7.22 4.38 21.86" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Picture rail" id="6829112000000140020" active="true" position="-8.16 1 10" rotation="0 0 -0 1" scale="0.12 0.14 25">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Parapet" id="6829112000000140021" active="true" position="8.4 3.59 10" rotation="0 0 -0 1" scale="0.59 0.16 25">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140022" active="true" position="8.13 2.22 -2.24" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140023" active="true" position="8.13 3.24 -2.24" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140024" active="true" position="7.22 4.38 -2.24" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140025" active="true" position="8.13 2.22 2.58" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140026" active="true" position="8.13 3.24 2.58" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140027" active="true" position="7.22 4.38 2.58" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140028" active="true" position="8.13 2.22 7.4" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140029" active="true" position="8.13 3.24 7.4" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140030" active="true" position="7.22 4.38 7.4" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140031" active="true" position="8.13 2.22 12.22" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140032" active="true" position="8.13 3.24 12.22" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140033" active="true" position="7.22 4.38 12.22" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140034" active="true" position="8.13 2.22 17.04" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140035" active="true" position="8.13 3.24 17.04" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140036" active="true" position="7.22 4.38 17.04" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Pier" id="6829112000000140037" active="true" position="8.13 2.22 21.86" rotation="0 0 -0 1" scale="0.23 4.26 0.24">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Return" id="6829112000000140038" active="true" position="8.13 3.24 21.86" rotation="0 0 -0 1" scale="0.26 0.12 0.28">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light baffle" id="6829112000000140039" active="true" position="7.22 4.38 21.86" rotation="0 0 -0 1" scale="2.08 0.14 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="project/pbr_materials_example_resources/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cp_paint_white" material_path="resources/pbr_materials_example/materials/cp_paint_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Picture rail" id="6829112000000140040" active="true" position="8.16 1 10" rotation="0 0 -0 1" scale="0.12 0.14 25">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="project/pbr_materials_example_resources/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="car_wash_black_plastic" material_path="resources/pbr_materials_example/materials/car_wash_black_plastic.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

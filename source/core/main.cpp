@@ -33,8 +33,7 @@ static void set_working_directory_to_executable()
     }
 }
 
-// Resolve a project root against the caller's directory before changing it. World and
-// asset paths then have their usual layout relative to the project's binaries folder.
+// Resolve against the caller before switching to the project root.
 static std::string select_working_directory(const std::vector<std::string>& args)
 {
     namespace fs = std::filesystem;
@@ -66,12 +65,8 @@ static std::string select_working_directory(const std::vector<std::string>& args
         const fs::path relative = fs::canonical(path, ec).lexically_relative(root);
         return !ec && !relative.empty() && *relative.begin() != "..";
     };
-    if (ec || !inside_project(root / "binaries/project") || !fs::is_directory(root / "binaries/project", ec) ||
-        !inside_project(root / "worlds") || !fs::is_directory(root / "worlds", ec))
-        return "Invalid --project-root. Expected binaries/project and worlds directories inside the project.";
-    const fs::path binaries = root / "binaries";
-    if (!fs::is_directory(binaries / "data/shaders", ec))
-        return "Missing project runtime data. Stage the engine data in <project-root>/binaries/data.";
+    if (ec || !inside_project(root / "worlds") || !fs::is_directory(root / "worlds", ec))
+        return "Invalid --project-root. Expected a worlds directory inside the project.";
 
     for (size_t i = 0; i < args.size(); ++i)
     {
@@ -79,14 +74,14 @@ static std::string select_working_directory(const std::vector<std::string>& args
             continue;
         if (++i == args.size())
             return "Expected a file after --world.";
-        const fs::path world = binaries / std::u8string(args[i].begin(), args[i].end());
+        const fs::path world = root / std::u8string(args[i].begin(), args[i].end());
         if (!inside_project(world) || !fs::is_regular_file(world, ec))
             return "The --world file must exist inside the selected project: " + args[i];
     }
 
-    fs::current_path(binaries, ec);
+    fs::current_path(root, ec);
     if (ec)
-        return "Could not open the selected project's binaries directory.";
+        return "Could not open the selected project directory.";
     return {};
 }
 

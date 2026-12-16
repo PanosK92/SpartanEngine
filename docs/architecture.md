@@ -150,7 +150,7 @@ The main thread owns the world, the renderer and the Lua state. Bridge commands 
 
 ## Settings
 
-All console variables are persisted to `binaries/settings/spartan.xml` on shutdown and loaded before the GPU is created. Worlds can override cvars for themselves in their `<ConsoleVariables>` block. See [Console variables](console_variables.md).
+All console variables are persisted to `settings/spartan.xml` on shutdown and loaded before the GPU is created. Worlds can override cvars for themselves in their `<ConsoleVariables>` block. See [Console variables](console_variables.md).
 
 ## Logging
 

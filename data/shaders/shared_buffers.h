@@ -834,14 +834,15 @@ namespace pass_particles
 namespace pass_particles_volumetric
 {
     static const SHARED_UINT reset_history = 0; // bool
-    static const SHARED_UINT tile_offset_x = 1; // uint, 16x16 pixel tile offset for tight screen-space composite
-    static const SHARED_UINT tile_offset_y = 2; // uint
+    static const SHARED_UINT subsampled    = 1; // bool, accumulate rotating splats only when needed
 }
 
 // particles_fluid.hlsl, and every particle kernel that samples the fluid grid through common_particle_fluid.hlsl
 // the grid mapping keeps its slots clear of the two tables above, a zero cell size means the fluid is not running
 namespace pass_particles_fluid
 {
+    static const SHARED_UINT trace_scene     = 2;  // bool, TLAS available
+    static const SHARED_UINT fade_rate       = 3;  // float, additional dissipation before sleep
     static const SHARED_UINT origin          = 4;  // float3, world position of the grid's minimum corner
     static const SHARED_UINT cell_size       = 7;  // float, metres
     static const SHARED_UINT origin_previous = 8;  // float3, solver kernels only from here on
@@ -1483,7 +1484,7 @@ struct Particle
     // Stable owner identity prevents recycled emitter indices adopting old particles.
     SHARED_UINT owner_id_low  SHARED_DEFAULT(0);
     SHARED_UINT owner_id_high SHARED_DEFAULT(0);
-    SHARED_UINT owner_padding_0 SHARED_DEFAULT(0);
+    SHARED_UINT fluid_deposited SHARED_DEFAULT(0); // this parcel also fed the Eulerian grid at birth
     SHARED_UINT owner_padding_1 SHARED_DEFAULT(0);
 };
 

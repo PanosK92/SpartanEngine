@@ -1393,7 +1393,7 @@ namespace spartan::car_hud
 
     namespace
     {
-        // radians per second, project/scripts/turntable.lua reads it every frame so any turntable in a showroom follows the panel
+        // radians per second, scripts/turntable.lua reads it every frame so any turntable in a showroom follows the panel
         TConsoleVar<float> cvar_turntable_speed("showroom.turntable_speed", 0.175f, "spin rate of showroom turntables in radians per second, negative spins the other way, 0 stops them");
         constexpr float turntable_default_speed = 0.175f;
         float turntable_resume_speed            = turntable_default_speed;

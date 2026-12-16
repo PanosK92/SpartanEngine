@@ -18,6 +18,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rendering/Renderer.h"
 #include "../rendering/Renderer_Buffers.h"
 #include "../resource/import/ImageImporter.h"
+#include "../resource/ProjectPaths.h"
 #include "../core/ProgressTracker.h"
 #include "../error_handling/Breadcrumbs.h"
 #include "../geometry/GeneratedCache.h"
@@ -37,39 +38,24 @@ namespace spartan
     {
         static string resolve_texture_cache_directory(const string& file_path)
         {
-            const string& world_dir = World::GetResourceDirectory();
-            if (file_path.empty())
+            const string& resources = World::GetResourceDirectory();
+            if (!resources.empty())
             {
-                return world_dir;
-            }
-
-            if (!world_dir.empty())
-            {
-                auto normalize = [](const string& path)
+                const auto file = filesystem::path(file_path).lexically_normal().generic_string();
+                const bool local = resources == "./" ? project_paths::is_content(file) : file.starts_with(resources);
+                if (file.empty() || local)
                 {
-                    string normalized = filesystem::path(path).lexically_normal().generic_string();
-                    transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
-                    if (normalized.rfind("./", 0) == 0)
-                    {
-                        normalized.erase(0, 2);
-                    }
-                    return normalized;
-                };
-
-                string norm_world = normalize(world_dir);
-                if (!norm_world.empty() && norm_world.back() != '/')
-                {
-                    norm_world.push_back('/');
-                }
-                const string norm_file = normalize(file_path);
-                if (norm_file.rfind(norm_world, 0) == 0)
-                {
-                    return world_dir;
+                    return generated_cache::Root(resources).generic_string();
                 }
             }
 
-            const string exe_dir = FileSystem::GetExecutableDirectory();
-            return exe_dir.empty() ? world_dir : (exe_dir + "/cache");
+            // Shared textures are reused across worlds, independently of the active world's bake cache.
+            return (filesystem::path(FileSystem::GetExecutableDirectory()) / "cache/textures").generic_string();
+        }
+
+        static filesystem::path texture_cache_path(const string& directory, const char* category, uint64_t key)
+        {
+            return filesystem::path(directory) / category / (to_string(key) + ".bin");
         }
 
         static mutex compress_mutex;
@@ -919,7 +905,7 @@ namespace spartan
                     src_key.Add(m_flags & key_flags_mask);
                     src_key.Add(requested_target);
 
-                    const auto cache_path = generated_cache::Path(cache_dir, "source_texture_mips", src_key.value);
+                    const auto cache_path = gpu_compression::texture_cache_path(cache_dir, "source_texture_mips", src_key.value);
                     vector<uint32_t> meta;
                     vector<uint8_t> bytes;
                     if (generated_cache::Load(cache_path, src_key.value, meta, bytes) && meta.size() == 5)
@@ -1330,7 +1316,7 @@ namespace spartan
             {
                 bake_key.Add(uint32_t{1}); // coverage preserving alpha mips, bump when that filter changes
             }
-            bake_path = generated_cache::Path(bake_cache_dir, "texture_mips", bake_key.value);
+            bake_path = gpu_compression::texture_cache_path(bake_cache_dir, "texture_mips", bake_key.value);
             vector<uint8_t> bytes;
             const uint32_t mip_count = mips::compute_count(m_width, m_height);
             size_t expected_size = 0;
@@ -1432,7 +1418,7 @@ namespace spartan
                 const auto* first = reinterpret_cast<const uint8_t*>(mip.bytes.data());
                 bytes.insert(bytes.end(), first, first + mip.bytes.size());
             }
-            const auto cache_path = generated_cache::Path(m_source_mips_cache_dir, "source_texture_mips", m_source_mips_key);
+            const auto cache_path = gpu_compression::texture_cache_path(m_source_mips_cache_dir, "source_texture_mips", m_source_mips_key);
             generated_cache::Save(cache_path, m_source_mips_key, meta, bytes);
             m_source_mips_key = 0;
             m_source_mips_cache_dir.clear();

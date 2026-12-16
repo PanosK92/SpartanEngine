@@ -5,15 +5,15 @@ Gameplay in Spartan is written in **Lua 5.4**, bound with sol2. There is one Lua
 There are two ways to run Lua:
 
 - A **Script component** on an entity, for behavior that belongs to that entity.
-- A **world companion script**, `project/<world>_resources/scripts/<world>.lua`, for world-wide setup and game flow.
+- A **world companion script**, `resources/<world>/scripts/<world>.lua`, for world-wide setup and game flow.
 
-Scripts are project assets: they live in the `scripts/` folder of the world that owns them, `binaries/project/<world>_resources/scripts/`, and ship in the project package, not in Git.
+For `worlds/game.world` use `scripts/game.lua` and keep game scripts under `scripts/`. Additional worlds use `resources/<world>/scripts/`. The example scripts ship in `project.7z`.
 
 Script components can also run [visual scripts](visual_scripting.md): node graphs built in the editor that compile to Lua.
 
 ## Script components
 
-Add a **Script** component to an entity and point its `file_path` at a `.lua` file (paths are relative to `binaries/`, e.g. `project/my_world_resources/scripts/my_world_door.lua`). Right-clicking in the **Assets** panel and choosing **New Lua script** creates this template:
+Add a **Script** component to an entity and point its `file_path` at a `.lua` file (paths are relative to the project root, e.g. `resources/my_world/scripts/my_world_door.lua`). Right-clicking in the **Assets** panel and choosing **New Lua script** creates this template:
 
 ```lua
 MyScript = {
@@ -82,7 +82,7 @@ Every callback runs in protected mode. A Lua error is logged to the console with
 
 ## World companion scripts
 
-The engine looks for `project/<world>_resources/scripts/<world>.lua` when a world loads. For example, `physics_example.world` uses `project/physics_example_resources/scripts/physics_example.lua`. Top-level code runs before entity scripts and road generation. If the script returns a table, its callbacks run during play.
+The engine looks for `resources/<world>/scripts/<world>.lua` when an additional world loads. For example, `physics_example.world` uses `resources/physics_example/scripts/physics_example.lua`. Top-level code runs before entity scripts and road generation. If the script returns a table, its callbacks run during play.
 
 | Callback | When |
 | -------- | ---- |
@@ -112,11 +112,11 @@ return scene
 
 Split large worlds into `<world>_<part>.lua` files loaded with `dofile`. If an entity in the world already uses the companion file as a Script component, it is not loaded a second time.
 
-`project/physics_example_resources/scripts/physics_example.lua` is a small, self-contained companion script to read first. It moves kinematic bodies with `SetPosition` and `SetRotation`, fires a ball with `Physics:SetBodyTransform` and `SetLinearVelocity`, spawns animated ragdoll dummies, and records the dynamic bodies in `Start` so it can put them back later. It also shows how to make something clickable: `World.Pick` finds the podium button under the cursor, `World.SetHighlight` outlines it, and a left click resets and replays that experiment. The world is described in [Physics and vehicles](physics_and_vehicles.md#example-world).
+`resources/physics_example/scripts/physics_example.lua` is a small, self-contained companion script to read first. It moves kinematic bodies with `SetPosition` and `SetRotation`, fires a ball with `Physics:SetBodyTransform` and `SetLinearVelocity`, spawns animated ragdoll dummies, and records the dynamic bodies in `Start` so it can put them back later. It also shows how to make something clickable: `World.Pick` finds the podium button under the cursor, `World.SetHighlight` outlines it, and a left click resets and replays that experiment. The world is described in [Physics and vehicles](physics_and_vehicles.md#example-world).
 
-`project/navigation_example_resources/scripts/navigation_example.lua` drives [`navigation_example.world`](../worlds/navigation_example.world), a top-down arena. It fixes the view with `World.SetActiveCamera`, spawns crowd agents with `Navigation:AddAgent` and lets them wander. A click on the floor sends every agent there and draws their `FindPath` routes with `Debug.DrawTriangle`. A click on an orange door opens or closes it and calls `Navigation:Refresh`, so the agents reroute. C releases a chaser that hunts the others, N toggles the navmesh overlay and R respawns.
+`resources/navigation_example/scripts/navigation_example.lua` drives [`navigation_example.world`](../worlds/navigation_example.world), a top-down arena. It fixes the view with `World.SetActiveCamera`, spawns crowd agents with `Navigation:AddAgent` and lets them wander. A click on the floor sends every agent there and draws their `FindPath` routes with `Debug.DrawTriangle`. A click on an orange door opens or closes it and calls `Navigation:Refresh`, so the agents reroute. C releases a chaser that hunts the others, N toggles the navmesh overlay and R respawns.
 
-`project/multiplayer_example_resources/scripts/multiplayer_example.lua` drives [`multiplayer_example.world`](../worlds/multiplayer_example.world), a server and client in one script. Run two instances and press play in both: H calls `Network.Host`, J calls `Network.Connect`. The server spawns a player for each `connected` event from `Network.Poll` and tells everyone with reliable `"spawn|id|x|z"` messages. Every peer clones the player template and adds a `NetworkSync` whose owner is that player's id. The owner moves its player with WASD and everyone else receives the transform. Space sends a pulse that the server relays to the other clients with `Network.Broadcast(data, true, peer)`. See [Networking](../source/network/README.md).
+`resources/multiplayer_example/scripts/multiplayer_example.lua` drives [`multiplayer_example.world`](../worlds/multiplayer_example.world), a server and client in one script. Run two instances and press play in both: H calls `Network.Host`, J calls `Network.Connect`. The server spawns a player for each `connected` event from `Network.Poll` and tells everyone with reliable `"spawn|id|x|z"` messages. Every peer clones the player template and adds a `NetworkSync` whose owner is that player's id. The owner moves its player with WASD and everyone else receives the transform. Space sends a pulse that the server relays to the other clients with `Network.Broadcast(data, true, peer)`. See [Networking](../source/network/README.md).
 
 A few more small worlds each show one system from Lua, with the keys listed at the top of their scripts:
 
@@ -211,7 +211,7 @@ The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table`
 | `Text(text, x, y, size, color, font, align, spacing)` | Returns the drawn width |
 | `TextWidth(text, size, font, spacing)` | Measures text |
 
-See `project/ui_example_resources/scripts/ui_example.lua` for an example.
+See `resources/ui_example/scripts/ui_example.lua` for an example.
 
 ### World configuration
 

@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "Renderer.h"
 #include <map>
 #include "../geometry/GeneratedCache.h"
+#include "../geometry/GeometryProcessing.h"
 #include "../geometry/Mesh.h"
 #include "../core/ThreadPool.h"
 #include "../rhi/RHI_CommandList.h"
@@ -402,18 +403,30 @@ namespace spartan
         return base_offset;
     }
 
-    uint32_t GeometryBuffer::AppendMeshletVertices(const uint32_t* data, uint32_t count)
+    uint32_t GeometryBuffer::AppendMeshletVertices(const uint32_t* data, uint32_t count, const uint32_t* packed)
     {
         lock_guard<mutex> lock(buffer_mutex);
 
-        uint32_t base_offset = meshlet_vertices.size();
+        // Choose the format under the append lock so the last mesh-local index cannot
+        // carry into the tag. Large arenas can still use full-width word offsets.
+        const uint32_t base_offset = meshlet_vertices.size();
+        const bool compact = packed && uint64_t(base_offset) * 2 + count <= packed_remap_bit;
+        if (compact)
+        {
+            data = packed;
+            count = (count + 1) / 2;
+        }
+        else if (uint64_t(base_offset) + count > packed_remap_bit)
+        {
+            throw overflow_error("Meshlet vertex buffer exceeds the 31-bit remap address space");
+        }
         if (count > 0)
         {
             meshlet_vertices.tail.insert(meshlet_vertices.tail.end(), data, data + count);
             dirty = true;
         }
 
-        return base_offset;
+        return compact ? packed_remap_bit | (base_offset * 2) : base_offset;
     }
 
     uint32_t GeometryBuffer::AppendMeshletMicroIndices(const uint32_t* data, uint32_t count)
@@ -630,16 +643,71 @@ namespace spartan
 
     namespace
     {
+        // Vertices and remaps vary with vertex sharing. Recycle their slices
+        // independently so every topology slot can accept any page size.
+        struct PageVertexPool
+        {
+            uint32_t capacity;
+            uint32_t allocated = 0;
+            vector<pair<uint32_t, uint32_t>> available = {};
+
+            void upload(GeometryPage& page, ResidentGeometryPage& address)
+            {
+                if (available.empty())
+                {
+                    page.vertices.resize(capacity);
+                    page.remaps.resize(capacity);
+                    address.vertices = GeometryBuffer::AppendVertices(page.vertices.data(), capacity);
+                    address.remaps = GeometryBuffer::AppendMeshletVertices(page.remaps.data(), capacity);
+                    ++allocated;
+                }
+                else
+                {
+                    address.vertices = available.back().first;
+                    address.remaps = available.back().second;
+                    available.pop_back();
+                    GeometryBuffer::UpdateVertices(page.vertices.data(), address.vertices, address.vertex_count);
+                    GeometryBuffer::UpdateMeshletVertices(page.remaps.data(), address.remaps, static_cast<uint32_t>(page.remaps.size()));
+                }
+            }
+        };
+        PageVertexPool regular_pages{448};
+        PageVertexPool medium_pages{800};
+        PageVertexPool large_pages{GeometryPage::max_corners};
+
+        // Dense foliage and road details often need the middle size. Reserve
+        // a quarter of the pool for those and a further 1/32 for full-size
+        // slices. All three pools can append more slices on demand.
+        uint32_t page_vertex_reserve(uint32_t slots)
+        {
+            return slots * regular_pages.capacity + ((slots + 3) / 4) * medium_pages.capacity +
+                ((slots + 31) / 32) * large_pages.capacity;
+        }
+
+        uint32_t allocated_page_vertices()
+        {
+            return regular_pages.allocated * regular_pages.capacity + medium_pages.allocated * medium_pages.capacity +
+                large_pages.allocated * large_pages.capacity;
+        }
+
+        // One atomic stamp per page, shared by parallel view/instance selection.
+        // Keep the worst projected error across all requests in the same frame.
+        struct PageUse
+        {
+            uint32_t frame;
+            float error;
+        };
+        static_assert(atomic<PageUse>::is_always_lock_free);
+
         struct GeometryPageSlot
         {
             shared_ptr<const GeometryPageSource> source;
             shared_ptr<GeometryPage> decoded;
             future<void> read;
             ResidentGeometryPage address = {};
-            atomic<uint64_t> last_request{0};
-            atomic<uint64_t> last_counted_frame{0};
-            bool allocated = false;
-            bool uploaded = false;
+            atomic<PageUse> last_use{PageUse{0, 0.0f}};
+            PageVertexPool* vertex_pool = nullptr;
+            bool topology_allocated = false;
             bool failed = false;
 
             GeometryPageSlot() = default;
@@ -648,10 +716,9 @@ namespace spartan
                 , decoded(move(other.decoded))
                 , read(move(other.read))
                 , address(other.address)
-                , last_request(other.last_request.load(memory_order_relaxed))
-                , last_counted_frame(other.last_counted_frame.load(memory_order_relaxed))
-                , allocated(other.allocated)
-                , uploaded(other.uploaded)
+                , last_use(other.last_use.load(memory_order_relaxed))
+                , vertex_pool(other.vertex_pool)
+                , topology_allocated(other.topology_allocated)
                 , failed(other.failed)
             {
             }
@@ -663,10 +730,9 @@ namespace spartan
                     decoded = move(other.decoded);
                     read = move(other.read);
                     address = other.address;
-                    last_request.store(other.last_request.load(memory_order_relaxed), memory_order_relaxed);
-                    last_counted_frame.store(other.last_counted_frame.load(memory_order_relaxed), memory_order_relaxed);
-                    allocated = other.allocated;
-                    uploaded = other.uploaded;
+                    last_use.store(other.last_use.load(memory_order_relaxed), memory_order_relaxed);
+                    topology_allocated = other.topology_allocated;
+                    vertex_pool = other.vertex_pool;
                     failed = other.failed;
                 }
                 return *this;
@@ -675,6 +741,8 @@ namespace spartan
         // One pool shared by all cameras. Only the render thread mutates the slots.
         TConsoleVar<float> page_budget("r.geometry_page_budget", 8192.0f, "Maximum active streamed geometry pages; pool storage is reclaimed on world unload");
         constexpr size_t geometry_reads_in_flight = 16;
+        // Reserve the generator's worst case for a full page (25 meshlets for 512 triangles).
+        const uint32_t page_meshlet_capacity = static_cast<uint32_t>(geometry_processing::meshlet_count_bound(GeometryPage::max_corners));
         vector<GeometryPageSlot> page_slots;
         struct PageRequest
         {
@@ -694,12 +762,25 @@ namespace spartan
         future<void> capacity_write;
         GeometryBuffer::PageStatistics page_statistics;
 
+        void evict_page(GeometryPageSlot& slot)
+        {
+            slot.source->slot_index = UINT32_MAX;
+            slot.source.reset();
+            if (slot.vertex_pool)
+            {
+                slot.vertex_pool->available.emplace_back(slot.address.vertices, slot.address.remaps);
+                slot.vertex_pool = nullptr;
+                --resident_page_count;
+            }
+            ++page_statistics.evictions;
+        }
+
         uint64_t cached_frame = 0;
         size_t cached_budget = 6144;
         uint32_t cached_resident_vertices = 0;
         uint32_t cached_resident_indices  = 0;
 
-        size_t effective_page_budget()
+        size_t effective_page_budget(float requested = page_budget.GetValue())
         {
             static uint64_t cached_vram_mb = 0;
             if (cached_vram_mb == 0)
@@ -708,7 +789,6 @@ namespace spartan
             }
             const uint64_t total_vram_mb = cached_vram_mb;
             const float max_budget = (total_vram_mb > 0 && total_vram_mb < 10000) ? 4096.0f : ((total_vram_mb >= 14000) ? 12288.0f : 8192.0f);
-            float requested = page_budget.GetValue();
             // Upgrade legacy 4096/6144 defaults on high-VRAM GPUs to reduce evictions in dense worlds.
             if (requested == 4096.0f || requested == 6144.0f)
             {
@@ -743,13 +823,15 @@ namespace spartan
         void reserve_remaining_pages()
         {
             const uint32_t slots = page_pool_reserve_slots(effective_page_budget());
-            if (slots <= allocated_page_count) return;
-            const uint32_t remaining = slots - allocated_page_count;
+            const uint32_t remaining = slots - min(slots, allocated_page_count);
+            const uint32_t reserved = page_vertex_reserve(slots);
+            const uint32_t remaining_vertices = reserved - min(reserved, allocated_page_vertices());
+            if (!remaining && !remaining_vertices) return;
             const uint32_t corners = remaining * GeometryPage::max_corners;
-            vertex_reserve         = max(vertex_reserve,         vertices.size() + corners);
+            vertex_reserve         = max(vertex_reserve,         vertices.size() + remaining_vertices);
             index_reserve          = max(index_reserve,          indices.size() + corners);
-            meshlet_bounds_reserve = max(meshlet_bounds_reserve, meshlet_bounds.size() + remaining * GeometryPage::max_triangles);
-            meshlet_vertex_reserve = max(meshlet_vertex_reserve, meshlet_vertices.size() + corners);
+            meshlet_bounds_reserve = max(meshlet_bounds_reserve, meshlet_bounds.size() + remaining * page_meshlet_capacity);
+            meshlet_vertex_reserve = max(meshlet_vertex_reserve, meshlet_vertices.size() + remaining_vertices);
             meshlet_micro_reserve  = max(meshlet_micro_reserve,  meshlet_micro_indices.size() + corners);
         }
 
@@ -757,13 +839,14 @@ namespace spartan
         {
             // The next run adds its own pool budget. Only persist actual non-pool geometry.
             const uint32_t corners = allocated_page_count * GeometryPage::max_corners;
-            return {vertices.size() - corners, indices.size() - corners,
-                meshlet_bounds.size() - allocated_page_count * GeometryPage::max_triangles,
-                meshlet_vertices.size() - corners, meshlet_micro_indices.size() - corners, instances.size()};
+            const uint32_t page_vertices = allocated_page_vertices();
+            return {vertices.size() - page_vertices, indices.size() - corners,
+                meshlet_bounds.size() - allocated_page_count * page_meshlet_capacity,
+                meshlet_vertices.size() - page_vertices, meshlet_micro_indices.size() - corners, instances.size()};
         }
 
         // Version 2 counts shared scatter transforms once per range.
-        constexpr uint64_t capacity_cache_key = 2;
+        constexpr uint64_t capacity_cache_key = 3; // shared resident roots and compact spline layers
 
         void save_capacity(const string& resources, const vector<uint32_t>& counts)
         {
@@ -810,10 +893,28 @@ namespace spartan
         if (cluster.refinements.empty() || projected_error <= 1.0f) return 0;
         size_t choice = 0;
         while (choice + 1 < cluster.refinements.size() && cluster.refinements[choice + 1].error * density <= 1.0f) ++choice;
-        const uint64_t frame = cached_frame;
+        const uint32_t frame = static_cast<uint32_t>(cached_frame);
         const size_t budget  = cached_budget;
+        auto mark_used = [frame](GeometryPageSlot& slot, float priority)
+        {
+            PageUse use = slot.last_use.load(memory_order_relaxed);
+            while (use.frame != frame || priority > use.error)
+            {
+                if (slot.last_use.compare_exchange_weak(use, PageUse{frame, priority}, memory_order_relaxed))
+                {
+                    if (priority > 0.0f && (use.frame != frame || use.error == 0.0f))
+                        resident_requests_this_frame.fetch_add(1, memory_order_relaxed);
+                    break;
+                }
+            }
+        };
+
+        // Walk from the root towards the requested detail. Only a drawable page
+        // reduces the screen-space error that the next refinement would replace.
+        float priority = projected_error;
+        GeometryPageSlot* fallback = nullptr;
         uint32_t count = 0;
-        for (size_t i = choice; i < cluster.refinements.size(); ++i)
+        for (size_t i = cluster.refinements.size(); i-- > choice; )
         {
             const auto& level = cluster.refinements[i];
             const size_t slot_idx = find_page_slot(level.page.get());
@@ -823,30 +924,28 @@ namespace spartan
                 auto& slot = page_slots[slot_idx];
                 if (!slot.failed)
                 {
-                    // Stamp resident slots in-place without pushing shared_ptr requests or sorting 4k entries/frame.
-                    if (want_request)
-                    {
-                        if (slot.last_request.load(memory_order_relaxed) != frame)
-                        {
-                            slot.last_request.store(frame, memory_order_relaxed);
-                        }
-                        if (slot.last_counted_frame.load(memory_order_relaxed) != frame)
-                        {
-                            if (slot.last_counted_frame.exchange(frame, memory_order_relaxed) != frame)
-                            {
-                                resident_requests_this_frame.fetch_add(1, memory_order_relaxed);
-                            }
-                        }
-                    }
-                    if (!slot.uploaded ||
-                        slot.address.vertices + GeometryPage::max_corners > cached_resident_vertices ||
+                    if (want_request) mark_used(slot, priority);
+                    if (!slot.vertex_pool ||
+                        slot.address.vertices + slot.address.vertex_count > cached_resident_vertices ||
                         slot.address.indices + GeometryPage::max_corners > cached_resident_indices) continue;
-                    pages[count] = slot.address;
-                    if (!errors) return 1;
-                    errors[count++] = level.error;
+                    if (errors)
+                    {
+                        pages[count] = slot.address;
+                        errors[count++] = level.error;
+                    }
+                    else if (i == choice)
+                    {
+                        pages[0] = slot.address;
+                        return 1;
+                    }
+                    else
+                    {
+                        fallback = &slot;
+                    }
+                    priority = level.error * density;
                     continue;
                 }
-                else if (want_request && frame - slot.last_request.load(memory_order_relaxed) < 120)
+                else if (want_request && frame - slot.last_use.load(memory_order_relaxed).frame < 120)
                 {
                     continue;
                 }
@@ -854,7 +953,6 @@ namespace spartan
 
             if (want_request)
             {
-                const float priority = i + 1 < cluster.refinements.size() ? cluster.refinements[i + 1].error * density : projected_error;
                 if (local_requests)
                 {
                     local_requests->push_back({ level.page, priority });
@@ -871,6 +969,20 @@ namespace spartan
                     }
                 }
             }
+        }
+        if (fallback)
+        {
+            // Retain the displayed fallback ahead of unused pages, but let the
+            // requested refinement replace it even when every slot is visible.
+            mark_used(*fallback, 0.0f);
+            pages[0] = fallback->address;
+            return 1;
+        }
+        // Instance draws consume the available levels finest first.
+        if (count > 1)
+        {
+            reverse(pages, pages + count);
+            reverse(errors, errors + count);
         }
         return count;
     }
@@ -984,7 +1096,8 @@ namespace spartan
                 catch (const exception&) { slot.decoded->meshlets.clear(); }
                 --pending_page_reads;
                 auto data = move(slot.decoded);
-                if (data->meshlets.empty())
+                // A page cooked with different meshlet limits must fit before we allocate or reuse a slot.
+                if (data->meshlets.empty() || data->meshlets.size() > page_meshlet_capacity)
                 {
                     slot.failed = true;
                     SP_LOG_WARNING("Failed to load virtual geometry page, retaining its coarse surface");
@@ -994,7 +1107,7 @@ namespace spartan
                 address.vertex_count = static_cast<uint32_t>(data->vertices.size());
                 address.meshlet_count = static_cast<uint32_t>(data->meshlets.size());
                 address.index_count = static_cast<uint32_t>(data->indices.size());
-                if (!slot.allocated)
+                if (!slot.topology_allocated)
                 {
                     if (!page_pool_reserved)
                     {
@@ -1002,32 +1115,26 @@ namespace spartan
                         page_pool_reserved = true;
                         reserve_remaining_pages();
                     }
-                    data->vertices.resize(GeometryPage::max_corners);
                     data->indices.resize(GeometryPage::max_corners);
-                    data->meshlets.resize(GeometryPage::max_triangles);
-                    data->remaps.resize(GeometryPage::max_corners);
+                    data->meshlets.resize(page_meshlet_capacity);
                     data->micro.resize(GeometryPage::max_corners);
-                    address.vertices = AppendVertices(data->vertices.data(), GeometryPage::max_corners);
                     address.indices = AppendIndices(data->indices.data(), GeometryPage::max_corners);
-                    address.meshlets = AppendMeshletBounds(data->meshlets.data(), GeometryPage::max_triangles);
-                    address.remaps = AppendMeshletVertices(data->remaps.data(), GeometryPage::max_corners);
+                    address.meshlets = AppendMeshletBounds(data->meshlets.data(), page_meshlet_capacity);
                     address.micro = AppendMeshletMicroIndices(data->micro.data(), GeometryPage::max_corners);
-                    slot.allocated = true;
+                    slot.topology_allocated = true;
                     ++allocated_page_count;
                 }
                 else
                 {
-                    UpdateVertices(data->vertices.data(), address.vertices, static_cast<uint32_t>(data->vertices.size()));
                     UpdateIndices(data->indices.data(), address.indices, static_cast<uint32_t>(data->indices.size()));
                     UpdateMeshletBounds(data->meshlets.data(), address.meshlets, address.meshlet_count);
-                    UpdateMeshletVertices(data->remaps.data(), address.remaps, static_cast<uint32_t>(data->remaps.size()));
                     UpdateMeshletMicroIndices(data->micro.data(), address.micro, static_cast<uint32_t>(data->micro.size()));
                 }
-                if (!slot.uploaded)
-                {
-                    slot.uploaded = true;
-                    ++resident_page_count;
-                }
+                const size_t required = max(data->vertices.size(), data->remaps.size());
+                slot.vertex_pool = required <= regular_pages.capacity ? &regular_pages :
+                    required <= medium_pages.capacity ? &medium_pages : &large_pages;
+                slot.vertex_pool->upload(*data, address);
+                ++resident_page_count;
                 ++page_statistics.uploads;
             }
         }
@@ -1036,97 +1143,58 @@ namespace spartan
             auto& slot = page_slots[i];
             if (!slot.read.valid() && slot.source)
             {
-                slot.source->slot_index = UINT32_MAX;
-                slot.source.reset();
-                if (slot.uploaded)
-                {
-                    slot.uploaded = false;
-                    if (resident_page_count > 0) --resident_page_count;
-                }
-                ++page_statistics.evictions;
+                evict_page(slot);
             }
         }
         if (!wanted.empty() && pending_page_reads < geometry_reads_in_flight)
         {
             page_slots.reserve(budget);
             const size_t max_new_reads = geometry_reads_in_flight - pending_page_reads;
-            if (wanted.size() > max_new_reads)
+            // Prefer the highest screen-space error and break ties by content, independent of allocation order.
+            const size_t reads = min(wanted.size(), max_new_reads);
+            partial_sort(wanted.begin(), wanted.begin() + reads, wanted.end(), [](const PageRequest& a, const PageRequest& b)
             {
-                auto higher_priority = [](const PageRequest& a, const PageRequest& b)
-                {
-                    return a.error == b.error ? less<const GeometryPageSource*>{}(a.source.get(), b.source.get()) : a.error > b.error;
-                };
-                partial_sort(wanted.begin(), wanted.begin() + max_new_reads, wanted.end(), higher_priority);
-            }
-            else if (wanted.size() > 1)
-            {
-                auto higher_priority = [](const PageRequest& a, const PageRequest& b)
-                {
-                    return a.error == b.error ? less<const GeometryPageSource*>{}(a.source.get(), b.source.get()) : a.error > b.error;
-                };
-                sort(wanted.begin(), wanted.end(), higher_priority);
-            }
+                return a.error == b.error ? a.source->checksum < b.source->checksum : a.error > b.error;
+            });
 
-            // Gather up to max_new_reads oldest evictable slots in ONE linear pass instead of scanning all 6k slots per read.
-            size_t evict_candidates[geometry_reads_in_flight];
-            uint64_t evict_ages[geometry_reads_in_flight];
+            // Prefer unused pages, oldest first. When the visible set itself exceeds
+            // the budget, replace its lowest-error pages first. The render thread
+            // consumes the previous frame's requests before recording this frame.
+            struct Candidate
+            {
+                size_t index;
+                uint32_t age;
+                float error;
+            };
+            auto preferred = [](const Candidate& a, const Candidate& b)
+            {
+                return a.age != b.age ? a.age > b.age : a.error < b.error;
+            };
+            array<Candidate, geometry_reads_in_flight> candidates;
             size_t evict_count = 0;
             size_t evict_cursor = 0;
-            bool evict_scanned = false;
-            auto gather_evict_candidates = [&]()
+            if (page_slots.size() + reads > budget)
             {
-                if (evict_scanned) return;
-                evict_scanned = true;
-                size_t worst_pos = 0;
-                uint64_t worst_age = 0;
-                const size_t limit = min(budget, page_slots.size());
-                for (size_t i = 0; i < limit; ++i)
+                for (size_t i = 0; i < min(budget, page_slots.size()); ++i)
                 {
-                    const auto& s = page_slots[i];
-                    if (s.read.valid()) continue;
-                    const uint64_t age = s.source ? s.last_request.load(memory_order_relaxed) : 0ull;
-                    if (s.source && age >= frame) continue;
-                    if (evict_count < max_new_reads)
+                    const auto& slot = page_slots[i];
+                    if (slot.read.valid()) continue;
+                    const PageUse use = slot.last_use.load(memory_order_relaxed);
+                    const uint32_t age = slot.source ? static_cast<uint32_t>(frame) - use.frame : UINT32_MAX;
+                    if (!age) continue;
+                    const Candidate candidate{i, age, use.error};
+                    // Only maintain a heap of the few slots we might actually reuse.
+                    if (evict_count == reads)
                     {
-                        evict_candidates[evict_count] = i;
-                        evict_ages[evict_count] = age;
-                        if (age >= worst_age)
-                        {
-                            worst_age = age;
-                            worst_pos = evict_count;
-                        }
-                        ++evict_count;
-                        if (evict_count == max_new_reads)
-                        {
-                            worst_pos = 0;
-                            worst_age = evict_ages[0];
-                            for (size_t k = 1; k < evict_count; ++k)
-                            {
-                                if (evict_ages[k] > worst_age)
-                                {
-                                    worst_age = evict_ages[k];
-                                    worst_pos = k;
-                                }
-                            }
-                        }
+                        if (!preferred(candidate, candidates.front())) continue;
+                        pop_heap(candidates.begin(), candidates.begin() + evict_count, preferred);
+                        --evict_count;
                     }
-                    else if (age < worst_age)
-                    {
-                        evict_candidates[worst_pos] = i;
-                        evict_ages[worst_pos] = age;
-                        worst_pos = 0;
-                        worst_age = evict_ages[0];
-                        for (size_t k = 1; k < evict_count; ++k)
-                        {
-                            if (evict_ages[k] > worst_age)
-                            {
-                                worst_age = evict_ages[k];
-                                worst_pos = k;
-                            }
-                        }
-                    }
+                    candidates[evict_count++] = candidate;
+                    push_heap(candidates.begin(), candidates.begin() + evict_count, preferred);
                 }
-            };
+                sort_heap(candidates.begin(), candidates.begin() + evict_count, preferred);
+            }
 
             for (const auto& request : wanted)
             {
@@ -1135,7 +1203,7 @@ namespace spartan
                 if (found_idx != SIZE_MAX)
                 {
                     auto& slot = page_slots[found_idx];
-                    if (!slot.failed || frame - slot.last_request < 120) continue;
+                    if (!slot.failed || static_cast<uint32_t>(frame) - slot.last_use.load(memory_order_relaxed).frame < 120) continue;
                     slot.source->slot_index = UINT32_MAX;
                     slot.source.reset();
                 }
@@ -1143,26 +1211,21 @@ namespace spartan
                 if (index < budget) page_slots.emplace_back();
                 else
                 {
-                    gather_evict_candidates();
                     if (evict_cursor >= evict_count) break;
-                    index = evict_candidates[evict_cursor++];
+                    const Candidate& victim = candidates[evict_cursor++];
+                    // Require a meaningful improvement to evict an actively requested page.
+                    if (victim.age == 1 && request.error <= victim.error * 1.1f) break;
+                    index = victim.index;
                 }
                 auto& slot = page_slots[index];
                 if (slot.source)
                 {
-                    slot.source->slot_index = UINT32_MAX;
-                    if (slot.uploaded)
-                    {
-                        slot.uploaded = false;
-                        if (resident_page_count > 0) --resident_page_count;
-                    }
-                    ++page_statistics.evictions;
+                    evict_page(slot);
                 }
                 slot.source = request.source;
                 slot.source->slot_index = static_cast<uint32_t>(index);
-                slot.last_request = frame;
-                slot.last_counted_frame = frame;
-                slot.uploaded = slot.failed = false;
+                slot.last_use.store(PageUse{static_cast<uint32_t>(frame), request.error}, memory_order_relaxed);
+                slot.failed = false;
                 slot.decoded = make_shared<GeometryPage>();
                 slot.read = ThreadPool::AddTask([source = slot.source, page = slot.decoded]()
                 {
@@ -1174,6 +1237,10 @@ namespace spartan
             }
         }
         page_statistics.resident = resident_page_count;
+        page_statistics.medium_resident = medium_pages.allocated - static_cast<uint32_t>(medium_pages.available.size());
+        page_statistics.medium_peak = medium_pages.allocated;
+        page_statistics.large_resident = large_pages.allocated - static_cast<uint32_t>(large_pages.available.size());
+        page_statistics.large_peak = large_pages.allocated;
         page_statistics.pending = static_cast<uint32_t>(pending_page_reads);
         page_requests.clear();
     }
@@ -1262,7 +1329,7 @@ namespace spartan
 
         if (needs_full_rebuild)
         {
-            if (page_pool_reserved)
+            if (page_pool_reserved && vertex_buffer)
                 reserve_remaining_pages();
 
             // allocate with headroom so late-arriving meshes don't trigger another rebuild
@@ -1279,7 +1346,10 @@ namespace spartan
                 return static_cast<uint32_t>(default_grown_count);
             };
 
-            const uint64_t max_slack_bytes = RHI_Device::MemoryGetTotalMb() >= 10000 ? (64ull * 1024ull * 1024ull) : (16ull * 1024ull * 1024ull);
+            // A learned or authored world reserve already covers late meshes and the page pool.
+            // Only pay the full growth allowance when we actually outgrow that estimate.
+            const uint64_t max_slack_bytes = !vertex_buffer && !capacity_hint.empty() ? 4ull * 1024 * 1024 :
+                (RHI_Device::MemoryGetTotalMb() >= 10000 ? 64ull : 16ull) * 1024 * 1024;
             uint32_t new_vertex_capacity         = max(add_headroom(max(vertex_count, vertex_reserve), sizeof(RHI_Vertex_PosTexNorTan), max_slack_bytes), vertex_capacity);
             uint32_t new_index_capacity          = max(add_headroom(max(index_count, index_reserve), sizeof(uint32_t), max_slack_bytes), index_capacity);
             uint32_t new_meshlet_bounds_capacity = max(add_headroom(max(meshlet_bounds_count, meshlet_bounds_reserve), sizeof(Sb_MeshletBounds), max_slack_bytes), max(meshlet_bounds_capacity, 1u));
@@ -1501,7 +1571,7 @@ namespace spartan
         instance_reserve       = max(instance_reserve,       instance_count);
     }
 
-    void GeometryBuffer::ReserveForWorldLoad(const string& resources, const Capacity& minimum)
+    void GeometryBuffer::ReserveForWorldLoad(const string& resources, const Capacity& minimum, float world_page_budget)
     {
         vector<uint32_t> counts;
         if (!generated_cache::Load(generated_cache::Path(resources, "geometry_capacity", capacity_cache_key), capacity_cache_key, counts) || counts.size() != minimum.size())
@@ -1513,16 +1583,17 @@ namespace spartan
         // meshes (e.g. a race grid) without letting a smaller subsequent session lose that floor.
         for (size_t i = 0; i < counts.size(); ++i)
             counts[i] = max(counts[i], minimum[i]);
-        const size_t budget = effective_page_budget();
+        const size_t budget = world_page_budget > 0.0f ? effective_page_budget(world_page_budget) : effective_page_budget();
         const uint32_t reserve_slots = page_pool_reserve_slots(budget);
         const uint32_t pool_corners = reserve_slots * GeometryPage::max_corners;
-        const uint32_t pool_meshlets = reserve_slots * GeometryPage::max_triangles;
+        const uint32_t pool_vertices = page_vertex_reserve(reserve_slots);
+        const uint32_t pool_meshlets = reserve_slots * page_meshlet_capacity;
         for (uint32_t count : counts)
-            if (count > UINT32_MAX - pool_corners) return;
-        const uint32_t v_cap = counts[0] + pool_corners;
+            if (count > UINT32_MAX - max(pool_corners, pool_vertices)) return;
+        const uint32_t v_cap = counts[0] + pool_vertices;
         const uint32_t i_cap = counts[1] + pool_corners;
         const uint32_t mb_cap = counts[2] + pool_meshlets;
-        const uint32_t mv_cap = counts[3] + pool_corners;
+        const uint32_t mv_cap = counts[3] + pool_vertices;
         const uint32_t mm_cap = counts[4] + pool_corners;
         const uint64_t bytes = uint64_t(v_cap) * sizeof(RHI_Vertex_PosTexNorTan) +
             uint64_t(i_cap) * sizeof(uint32_t) + uint64_t(mb_cap) * sizeof(Sb_MeshletBounds) +
@@ -1570,6 +1641,10 @@ namespace spartan
         pending_page_reads = 0;
         resident_page_count = 0;
         allocated_page_count = 0;
+        regular_pages.allocated = medium_pages.allocated = large_pages.allocated = 0;
+        regular_pages.available.clear();
+        medium_pages.available.clear();
+        large_pages.available.clear();
         resident_requests_this_frame = 0;
         page_pool_reserved = false;
         building_blas = false;

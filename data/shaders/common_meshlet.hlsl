@@ -26,7 +26,7 @@ bool meshlet_skip_backface(DrawData draw)
 
 gbuffer_vertex meshlet_vertex(uint instance_id, uint first_vertex, uint v_index, out float3 position_world)
 {
-    uint vertex_id = meshlet_vertices[first_vertex + v_index] + _draw.geometry_vertex_offset;
+    uint vertex_id = meshlet_vertex_load(first_vertex + v_index) + _draw.geometry_vertex_offset;
     return transform_draw_vertex(pull_vertex_cached(vertex_id), instance_id, 0u, position_world);
 }
 

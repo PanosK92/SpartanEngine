@@ -108,7 +108,7 @@ private:
 
     std::string m_root; // repository root, absolute with a trailing slash, or the local copy of the online docs
     bool m_library_loaded = false;
-    bool m_remote         = false; // no repository next to binaries/, the pages come from github
+    bool m_remote         = false; // no local documentation, the pages come from github
     bool m_download_ran   = false;
     std::shared_ptr<std::atomic<int>> m_download_state = std::make_shared<std::atomic<int>>(0);
     std::vector<std::shared_ptr<doc::page>> m_library;

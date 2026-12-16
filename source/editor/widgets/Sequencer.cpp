@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ===========================
 #include "pch.h"
+#include "resource/ProjectPaths.h"
 #include "../../car/CarPhysics.h"
 #include "../../car/CarSimulation.h"
 #include "Sequencer.h"
@@ -792,7 +793,7 @@ bool Sequencer::PlayCutscene(const string& name, uint64_t car_entity_id)
         return false;
     }
 
-    const string file_path = string(ResourceCache::GetProjectDirectory()) + "sequencer_" + name + ".xml";
+    const string file_path = spartan::project_paths::timeline(name);
     if (!FileSystem::Exists(file_path))
     {
         SP_LOG_WARNING("sequencer: no cutscene at '%s'", file_path.c_str());
@@ -1364,9 +1365,10 @@ string Sequencer::RaceCommand(const string& action, const string& name, optional
             return "End recording or leave replay before loading a different take.";
         if (name.empty() || name.size() > 64 || name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != string::npos)
             return "Use letters, digits, underscores or hyphens for a take name.";
-        const string path = World::GetResourceDirectory() + "race_" + name + ".take";
+        const string path = "timelines/race_" + name + ".take";
         if (action == "save")
         {
+            FileSystem::CreateDirectory_("timelines");
             if (filesystem::exists(path)) return "A take with that name already exists.";
             if (!m_take.Save(path)) return "Could not write the take. Record at least two frames first.";
         }
@@ -3497,7 +3499,7 @@ void Sequencer::DrawSequencePicker(const float width)
     auto display_name = [](const string& file_path)
     {
         string name = FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path);
-        return name.rfind("sequencer_", 0) == 0 ? name.substr(10) : name;
+        return name;
     };
 
     const string current      = GetFilePath();
@@ -3573,7 +3575,7 @@ void Sequencer::DrawSequencePicker(const float width)
                 c = '_';
             }
         }
-        const string file_path = string(ResourceCache::GetProjectDirectory()) + "sequencer_" + name + ".xml";
+        const string file_path = spartan::project_paths::timeline(name);
         const bool exists      = !name.empty() && FileSystem::Exists(file_path);
         if (exists)
         {
@@ -5760,7 +5762,7 @@ string Sequencer::GetDefaultFilePath() const
         return "";
     }
     // one timeline per world, entity ids only mean something inside the world they came from
-    return string(ResourceCache::GetProjectDirectory()) + "sequencer_" + FileSystem::GetFileNameWithoutExtensionFromFilePath(world_path) + ".xml";
+    return spartan::project_paths::timeline(FileSystem::GetFileNameWithoutExtensionFromFilePath(world_path));
 }
 
 string Sequencer::GetFilePath() const
@@ -5966,6 +5968,7 @@ void Sequencer::Save() const
         }
     }
     SaveTracks(root);
+    FileSystem::CreateDirectory_("timelines");
     doc.save_file(file_path.c_str());
 }
 
@@ -5994,9 +5997,11 @@ void Sequencer::LoadSequence(const string& file_path)
 vector<string> Sequencer::GetSequenceFiles() const
 {
     vector<string> files;
-    for (const string& file : FileSystem::GetFilesInDirectory(ResourceCache::GetProjectDirectory()))
+    if (!FileSystem::IsDirectory("timelines"))
+        return files;
+    for (const string& file : FileSystem::GetFilesInDirectory("timelines"))
     {
-        if (FileSystem::GetExtensionFromFilePath(file) == ".xml" && FileSystem::GetFileNameFromFilePath(file).rfind("sequencer_", 0) == 0)
+        if (FileSystem::GetExtensionFromFilePath(file) == ".xml")
         {
             files.push_back(file);
         }
@@ -6057,7 +6062,7 @@ void Sequencer::Load()
         const string name = track.attribute("name").as_string();
         if (!name.empty() && name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == string::npos)
         {
-            const string path = World::GetResourceDirectory() + "race_" + name + ".take";
+            const string path = "timelines/race_" + name + ".take";
             if (path != m_clip_path)
             {
                 m_clip_take = {};

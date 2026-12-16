@@ -17,7 +17,7 @@ namespace spartan::project_health::detail
 {
     enum class Kind
     {
-        path,       // explicit runtime path (project/..., data/... or absolute)
+        path,       // explicit runtime path (models/..., data/... or absolute)
         relative,   // resolved against the referring file
         name,       // legacy name-only lookup, with the expected native extension
         fallback,   // alternate name used only if the explicit path fails

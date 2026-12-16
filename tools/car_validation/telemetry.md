@@ -35,7 +35,7 @@ From the repository root, build the renderer and pass the vehicle file and a mat
 
 ```powershell
 pwsh -File tools/engine_sound/build.ps1
-& tools/engine_sound/bin/engine_sound_render.exe --car=binaries/project/models/cars/rubra/rubra.car --telemetry=drive.csv --out=rubra-drive
+& tools/engine_sound/bin/engine_sound_render.exe --car=models/cars/rubra/rubra.car --telemetry=drive.csv --out=rubra-drive
 ```
 
 The renderer uses the recorded timestep, RPM, limiter, gear, shift state, gearbox speed, demand, boost and gross torque. Older traces fall back to throttle for demand. Replay starts with an already running engine and a fixed listener. Hybrid motor inputs remain approximate. Audio block timing and camera motion can differ in the game.

@@ -137,7 +137,8 @@ namespace spartan
         hash.Add(compiler_version);
         hash.Add(source);
         for (const string& argument : arguments) hash.Add(argument);
-        const auto cache_path = compiler_version.empty() ? filesystem::path{} : generated_cache::Path(FileSystem::GetExecutableDirectory() + "/cache", "shaders", hash.value);
+        const auto cache_path = compiler_version.empty() ? filesystem::path{} :
+            filesystem::path(FileSystem::GetExecutableDirectory()) / "cache/shaders/dxc" / (to_string(hash.value) + ".bin");
         vector<uint8_t> bytecode;
         if (generated_cache::Load(cache_path, hash.value, bytecode) && !bytecode.empty())
         {

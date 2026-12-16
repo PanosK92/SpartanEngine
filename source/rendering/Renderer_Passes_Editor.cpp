@@ -32,6 +32,14 @@ namespace spartan
 {
     namespace
     {
+        // The final image has already been copied to tex_out. A screenshot is composited
+        // mid-frame and has its own ping-pong pair, since both live frame targets can still be in use.
+        RHI_Texture* overlay_scratch(RHI_Texture* tex_out)
+        {
+            return Renderer::GetRenderTarget(tex_out == Renderer::GetRenderTarget(Renderer_RenderTarget::screenshot_sdr)
+                ? Renderer_RenderTarget::screenshot_sdr_2 : Renderer_RenderTarget::frame_output_2);
+        }
+
         // pick one gizmo for an entity, lights win, render-only meshes are skipped
         RHI_Texture* entity_gizmo_texture(Entity* entity)
         {
@@ -516,6 +524,18 @@ namespace spartan
         RHI_Shader* shader_p = GetShader(Renderer_Shader::outline_p);
         RHI_Shader* shader_c = GetShader(Renderer_Shader::outline_c);
 
+        // Retain the silhouette across selections and drop it with the other output targets on resize.
+        auto get_outline = [tex_out]()
+        {
+            auto& target = GetRenderTargets()[static_cast<uint32_t>(Renderer_RenderTarget::outline)];
+            if (!target)
+            {
+                target = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, tex_out->GetWidth(), tex_out->GetHeight(), 1, 1,
+                    RHI_Format::R8G8B8A8_Unorm, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv, "outline");
+            }
+            return target.get();
+        };
+
         if (m_frame_packet.icons_prepared)
         {
             if (m_frame_packet.rt_outline_draws.empty())
@@ -524,7 +544,7 @@ namespace spartan
             }
 
             RenderPass pass_outline("outline");
-            RHI_Texture* tex_outline = GetRenderTarget(Renderer_RenderTarget::outline);
+            RHI_Texture* tex_outline = get_outline();
             bool any_rendered        = false;
             {
                 RenderPass pass("color_silhouette", shader_v, shader_p);
@@ -549,7 +569,7 @@ namespace spartan
 
             if (any_rendered)
             {
-                Pass_Blur(tex_outline, 30.0f);
+                Pass_Blur(tex_outline, overlay_scratch(tex_out), 30.0f);
 
                 RenderPass pass("composition", shader_c);
                 pass.Bind(Renderer_BindingsUav::tex, tex_out);
@@ -574,7 +594,7 @@ namespace spartan
             if (!selected_entities.empty())
             {
                 RenderPass pass_outline("outline");
-                RHI_Texture* tex_outline = GetRenderTarget(Renderer_RenderTarget::outline);
+                RHI_Texture* tex_outline = get_outline();
 
                 // the outline is a selection affordance, but it writes into the draw data buffer that
                 // the world and imgui share, and a subtree can be enormous, selecting a terrain pulls
@@ -678,7 +698,7 @@ namespace spartan
                 {
                     {
                         const float radius = 30.0f;
-                        Pass_Blur(tex_outline, radius);
+                        Pass_Blur(tex_outline, overlay_scratch(tex_out), radius);
                     }
 
                     RenderPass pass("composition", shader_c);
@@ -729,7 +749,7 @@ namespace spartan
 
         // frosted glass behind overlay panels, the frame is blurred once at quarter resolution and copied under every panel
         RHI_Texture* tex_backdrop     = GetRenderTarget(Renderer_RenderTarget::overlay_backdrop);
-        RHI_Texture* tex_blur         = GetRenderTarget(Renderer_RenderTarget::blur);
+        RHI_Texture* tex_blur         = overlay_scratch(tex_out);
         RHI_Shader* shader_composite  = GetShader(Renderer_Shader::blur_c);
         const bool backdrop_supported =
             !cinematic_only && tex_backdrop && tex_backdrop->GetRhiResource() && tex_blur && tex_blur->GetRhiResource() && shader_composite && shader_composite->IsCompiled() &&
@@ -752,8 +772,8 @@ namespace spartan
                     if (!captured)
                     {
                         RHI_CommandList::Blit(tex_out, tex_backdrop, false);
-                        Pass_Blur(tex_backdrop, 10.0f);
-                        Pass_Blur(tex_backdrop, 10.0f);
+                        Pass_Blur(tex_backdrop, tex_blur, 10.0f);
+                        Pass_Blur(tex_backdrop, tex_blur, 10.0f);
                         captured = true;
                     }
 

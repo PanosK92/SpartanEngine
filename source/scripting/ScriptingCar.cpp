@@ -8,11 +8,13 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ===================
 #include "pch.h"
 #include <sol/sol.hpp>
+#include <tuple>
 #include "ScriptingInternal.h"
 #include "visual/VisualApiReflection.h"
 #include "../car/Car.h"
 #include "../car/CarPhysics.h"
 #include "../car/CarSimulation.h"
+#include "../physics/PhysicsWorld.h"
 #include "../world/Entity.h"
 //==============================
 
@@ -87,6 +89,25 @@ namespace spartan::scripting
         type["GetWheelAngularVelocity"] = vehicle_method(&CarPhysics::GetWheelAngularVelocity);
         type["GetWheelRPM"] = vehicle_method(&CarPhysics::GetWheelRPM);
         type["GetWheelTemperature"] = vehicle_method(&CarPhysics::GetWheelTemperature);
+        // Sample the same loaded radius, friction work (W) and tread sector (C) as the tire solver.
+        // A locked wheel can cook one patch while the rest of the belt stays cold.
+        type["GetWheelTreadState"] = [](Physics& self, WheelIndex wheel)
+            -> std::tuple<float, math::Vector3, float, float, bool, float, math::Vector3>
+        {
+            const CarPhysics& car_physics = CarPhysics::Get(self);
+            const auto* simulation = car_physics.GetVehicleSimulation();
+            const int i = static_cast<int>(wheel);
+            if (!simulation || !car_physics.IsVehicleSimulationActive() || i < 0 || i >= ::car::wheel_count)
+                return {};
+
+            const auto& state = simulation->get_wheel_state(i);
+            const auto& velocity = state.hub_linear_velocity;
+            const auto& hub = state.hub_position;
+            const auto center = car_physics.TransformVehiclePointToRender(PhysicsWorld::ToWorldPosition(math::Vector3(hub.x, hub.y, hub.z)));
+            const bool dry_pavement = state.contact_surface == ::car::surface_asphalt || state.contact_surface == ::car::surface_concrete;
+            return { state.effective_radius, math::Vector3(velocity.x, velocity.y, velocity.z), state.slip_power,
+                state.thermal.contact_average(state.tread_phase), dry_pavement, state.water_depth, center };
+        };
         type["GetWheelTempGripFactor"] = vehicle_method(&CarPhysics::GetWheelTempGripFactor);
         type["GetWheelBrakeTemp"] = vehicle_method(&CarPhysics::GetWheelBrakeTemp);
         type["GetWheelBrakeEfficiency"] = vehicle_method(&CarPhysics::GetWheelBrakeEfficiency);
@@ -122,6 +143,17 @@ namespace spartan::scripting
         type["GetCurrentGearString"] = vehicle_method(&CarPhysics::GetCurrentGearString);
         type["GetEngineRPM"] = vehicle_method(&CarPhysics::GetEngineRPM);
         type["IsCombustionEngineRunning"] = vehicle_method(&CarPhysics::IsCombustionEngineRunning);
+        // Firing demand includes ignition cuts that are invisible at the pedal.
+        type["GetExhaustState"] = [](Physics& self) -> std::tuple<float, float, bool, bool>
+        {
+            const auto* simulation = CarPhysics::Get(self).GetVehicleSimulation();
+            if (!simulation)
+                return {};
+
+            const auto& spec = simulation->get_spec();
+            return { simulation->get_exhaust_load(), simulation->get_condition().oil_temperature,
+                spec.catalytic_converter, spec.particulate_filter };
+        };
         type["GetEngineTorque"] = vehicle_method(&CarPhysics::GetEngineTorque);
         type["GetMotorTorque"] = vehicle_method(&CarPhysics::GetMotorTorque);
         type["GetIdleRPM"] = vehicle_method(&CarPhysics::GetIdleRPM);

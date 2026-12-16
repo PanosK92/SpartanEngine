@@ -17,6 +17,7 @@ namespace spartan::vehicle_particle_wake
     struct Trail
     {
         Vector3 previous = Vector3::Zero;
+        Vector3 velocity = Vector3::Zero;
         float clock = 0;
         bool observed = false;
         std::array<particle_wake::Source, 6> samples = {};
@@ -71,10 +72,12 @@ namespace spartan::vehicle_particle_wake
             if (inserted || displacement.Length() > std::max(10.0f, 100.0f * dt))
             {
                 trail->samples = {};
+                trail->velocity = Vector3::Zero;
                 trail->clock = 0.3f;
                 continue;
             }
-            Vector3 velocity = displacement / dt;
+            trail->velocity = displacement / dt;
+            Vector3 velocity = trail->velocity;
             velocity.y = 0;
             const float speed = velocity.Length();
             if (speed < 2.0f) continue;

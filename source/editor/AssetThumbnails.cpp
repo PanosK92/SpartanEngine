@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ============================
 #include "pch.h"
+#include "resource/ProjectPaths.h"
 #include "AssetThumbnails.h"
 #include "Editor.h"
 #include "widgets/AssetViewer.h"
@@ -69,7 +70,7 @@ namespace
     constexpr chrono::milliseconds settle_timeout(6000);
     constexpr chrono::milliseconds capture_timeout(3000);
     constexpr chrono::milliseconds write_timeout(4000);
-    const char* cache_directory_name = "cache/generated_cache/thumbnails/";
+    const char* cache_directory_name = "cache/thumbnails/";
 
     enum class asset_kind
     {
@@ -212,30 +213,9 @@ namespace
         return asset_kind::none;
     }
 
-    // images live beside what they depict, in the generated cache of the top level project folder the asset
-    // sits in, which is disposable and never packaged, an asset outside the project gets no thumbnail
     string cache_directory_for(const string& key)
     {
-        string project = normalize(ResourceCache::GetProjectDirectory());
-        while (!project.empty() && project.back() == '/')
-        {
-            project.pop_back();
-        }
-        if (project.empty() || key.size() <= project.size() + 1 || key.compare(0, project.size() + 1, project + "/") != 0)
-        {
-            return "";
-        }
-
-        const size_t folder_begin = project.size() + 1;
-        const size_t folder_end = key.find('/', folder_begin);
-        if (folder_end == string::npos)
-        {
-            return "";
-        }
-
-        // the path's own casing is kept for the folder, the key is lowercase
-        const string original = loadable_path(key);
-        return original.substr(0, folder_end) + "/" + cache_directory_name;
+        return spartan::project_paths::is_content(key) ? cache_directory_name : "";
     }
 
     string read_stamp(const string& path)

@@ -1,19 +1,36 @@
 # Worlds and their resources
 
-This directory holds one thing: the `<world>.world` XML files (and this README). It is
-version controlled and flat; the Git ignore rules allow only `*.world` and `README.md`.
+Start the editor from the Spartan folder. Choose an example in the launcher or pass
+`--world worlds/empty_example.world`. A game uses the same layout.
 
-Everything else a world needs lives in `binaries/project/<world>_resources/`, the folder
-named after the world file plus `_resources` (`physics_example.world` -> `physics_example_resources/`):
-its Lua scripts in `scripts/`, engine baked `meshes/`, `materials/` and `textures/`,
-audio, authored areas with their own pipelines, the offline generators under `sources/`
-and the disposable `generated_cache/`. `binaries/` is excluded from Git and distributed
-through the Dropbox `project.7z` download.
+| Path from the project root | Purpose |
+| --- | --- |
+| worlds/game.world | Primary game scene. Its assets live in scripts/, meshes/, materials/, textures/ and other folders beside the executable. |
+| worlds/&lt;name&gt;.world | An additional scene or example. The filename selects resources/&lt;name&gt;/ for its private assets. |
+| scripts/, audio/, models/, surfaces/ | Shared scripts, sounds, models and surface libraries. Keep each car preset beside its model and prefab in models/cars/&lt;car&gt;/. |
+| previews/, timelines/ | Scene previews, sequence XML files and recorded takes. |
+| cache/generated/&lt;name&gt;/ | Disposable bakes. Authored terrain sculpt data belongs in the scene's terrain/ folder. |
 
-`binaries/project/README.md` is the layout contract: where every kind of file goes, how
-cars are organised (`models/cars/<car>/` holds the car's preset, model and
-prefab), which folders are shared, how to move or delete assets safely and how to
-publish the package. Read it before touching assets.
+Use lowercase snake_case and forward slashes in saved paths. A script in
+`resources/roads_example/scripts/roads_example.lua` can load a file under `surfaces/`
+directly. An external editor uses the project's content and its own data/ folder.
+The engine repository tracks the world XML files. The example archive supplies their assets.
+
+## Packaging the example library
+
+1. Close the editor. Check that each example has a matching resources/ folder and that all files are public.
+2. From the repository root, run `powershell.exe -NoProfile -File tools\package_project.ps1`.
+   This creates a fresh `project.7z`, tests it and prints its SHA-256. It includes only audio/,
+   models/, previews/, resources/, scripts/, surfaces/ and timelines/.
+3. Set the layout 2 digest in [the manifest](../data/project_package.xml). Test an offline
+   install with the archive beside the executable in a checkout containing worlds/.
+4. Publish the new archive at its own URL. Download it anonymously and verify the digest
+   before setting the URL, removing the Import entry and publishing the matching worlds.
+   Keep the previous download available for older releases.
+
+While the URL is empty, a fresh install can import the previous public package identified
+by the Import digest. Spartan verifies it and converts it in staging. All installed paths
+follow the same conventions.
 
 ## The worlds
 
@@ -44,25 +61,12 @@ publish the package. Read it before touching assets.
 
 Each one is covered in more depth in the docs: [scripting](../docs/scripting.md#world-companion-scripts), [systems](../docs/systems.md), [terrain](../docs/terrain.md), [physics and vehicles](../docs/physics_and_vehicles.md#example-world) and [networking](../source/network/README.md).
 
-The short version:
+## Authoring
 
-- World scripts are `project/<world>_resources/scripts/<world>.lua` (the companion script,
-  run by the engine on every load) and `<world>_<part>.lua` for the rest, for example
-  `liminal_space_example.lua`, `liminal_space_stalker.lua` and `liminal_space_soundscape.lua`.
-  Do not put Lua in this directory.
-- Do not put one world's content in shared folders, in another world's folder, in
-  `project/mcp/` (which must not exist), in new top-level `project/` folders or in
-  `tools/`. `tools/` is for engine and project tooling; generators of a single world's
-  assets go in `<world>_resources/sources/`.
-- MCP tools keep their scratch cache, screenshots (`thumbnails/`), catalogs and
-  `viewpoints.json` in `binaries/cache/mcp/` (never under `binaries/project/`). When a
-  world is saved, any referenced MCP cache mesh, material, texture or prefab is
-  automatically promoted into that world's `<world>_resources/` folder. The folder a
-  world uses is reported by `world_resource_directory_get`.
-- The engine runs from `binaries/`, so references in worlds and scripts use paths such as
-  `project/liminal_space_example_resources/audio/door_slam.wav` and
-  `project/liminal_space_example_resources/scripts/liminal_space_example.lua`, in script components and in
-  `dofile`. Tools run from the repository root use `binaries/project/...` for the same files.
+- The engine loads the script named after the world from its scripts/ folder.
+  Keep related modules beside it and put scene-specific asset generators under sources/.
+- MCP uses cache/mcp/ for scratch assets. Saving a world promotes the resources it uses.
+  The MCP tool world_resource_directory_get reports the active resource directory.
 - When adding or moving an asset, update its references and the tools that generate or load
   it, then load the world in the engine and check the log. A local change does not reach
   anyone else until the project package is published again.
@@ -106,7 +110,7 @@ A companion script can use [WorldMap](../docs/scripting.md#world-maps-and-road-r
 ## Vehicle prefabs
 
 Example cars keep the preset, model and prefab together under
-`project/models/cars/<car>/`. The prefab defines body fit, paint, lights,
+`models/cars/<car>/`. The prefab defines body fit, paint, lights,
 exhaust and tire effects. An instance can override camera and display options
 and add components such as the playground's `car_reset`.
 See [Defining a car](../docs/physics_and_vehicles.md#defining-a-car).

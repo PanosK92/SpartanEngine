@@ -11,7 +11,7 @@ The fastest way to learn it is the tutorial world, [`worlds/visual_scripting_exa
 | 3, Input | `visual_scripting_input.lua` | On Key and Flip Flop: Space toggles a cube between two sizes (play mode) |
 | 4, Branch | `visual_scripting_branch.lua` | Branch (if / else) and reading a component: a lamp blinks |
 
-The graphs ship in the project package, in `binaries/project/visual_scripting_example_resources/scripts/`. Load the world, select an object, find its **Script** component in the inspector and press **Edit graph**. Press play to see the graphs run.
+The graphs ship in the project package, in `resources/visual_scripting_example/scripts/`. Load the world, select an object, find its **Script** component in the inspector and press **Edit graph**. Press play to see the graphs run.
 
 ## How it works
 

@@ -3,10 +3,10 @@
 ## Start-up smoke test
 
 ```bash
-python tools/ci_smoke_test.py binaries/spartan_d3d12.exe
+python tools/ci_smoke_test.py spartan_d3d12.exe
 ```
 
-[`tools/ci_smoke_test.py`](../tools/ci_smoke_test.py) runs the executable with `--ci-smoke-test`. In that mode the engine starts without a window or GPU, initializes the CPU-side systems (resources, thread pool, physics, world), runs ten idle ticks and exits, logging `STARTUP_SMOKE_TEST_PASSED`. The script passes when the process exits cleanly, the marker is in the log and no `Error:` lines were written. It saves the log to `binaries/logs/smoke_test_*.txt`. This is what CI runs on every platform, since CI machines have no GPU.
+[`tools/ci_smoke_test.py`](../tools/ci_smoke_test.py) runs the executable with `--ci-smoke-test`. In that mode the engine starts without a window or GPU, initializes the CPU-side systems (resources, thread pool, physics, world), runs ten idle ticks and exits, logging `STARTUP_SMOKE_TEST_PASSED`. The script passes when the process exits cleanly, the marker is in the log and no `Error:` lines were written. It saves the log to `logs/smoke_test_*.txt`. This is what CI runs on every platform, since CI machines have no GPU.
 
 ## GPU smoke tests
 

@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ====================
 #include "pch.h"
+#include "resource/ProjectPaths.h"
 #include <algorithm>
 #include "MenuBar.h"
 #include "FileDialog.h"
@@ -108,17 +109,26 @@ namespace
                 // get the world name and construct paths
                 std::string world_name     = spartan::FileSystem::GetFileNameWithoutExtensionFromFilePath(world_file_path);
                 std::string world_dir      = spartan::FileSystem::GetDirectoryFromFilePath(world_file_path);
-                std::string resources_dir  = world_dir + world_name + "_resources";
+                std::string resources_dir  = spartan::World::GetResourceDirectory(world_file_path);
                 std::string archive_path   = world_dir + world_name + ".7z";
 
                 // collect paths to include in the archive
                 std::vector<std::string> paths_to_include;
                 paths_to_include.push_back(world_file_path);
 
-                // add resources directory if it exists
-                if (spartan::FileSystem::Exists(resources_dir))
+                if (resources_dir == "./")
                 {
-                    paths_to_include.push_back(resources_dir);
+                    for (const char* folder : spartan::project_paths::content_folders)
+                        if (spartan::FileSystem::IsDirectory(folder))
+                            paths_to_include.emplace_back(folder);
+                }
+                else
+                {
+                    if (spartan::FileSystem::IsDirectory(resources_dir))
+                        paths_to_include.push_back(resources_dir);
+                    const auto timeline = spartan::project_paths::timeline(world_name);
+                    if (spartan::FileSystem::Exists(timeline))
+                        paths_to_include.push_back(timeline);
                 }
 
                 // create the archive

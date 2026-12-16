@@ -6,7 +6,7 @@ Spartan was documented by its code for twelve years. These pages are the map: th
 
 | Page | Read it when you want to |
 | ---- | ------------------------ |
-| [Getting started](getting_started.md) | Build the engine, run it, and learn the command-line flags and the `binaries/` layout |
+| [Getting started](getting_started.md) | Build the engine, run it, and learn the command-line flags and the project layout |
 | [Architecture](architecture.md) | Understand the engine loop, the subsystems, threading, events, logging and profiling |
 | [Worlds, entities and components](world.md) | Build scenes: the entity model, every component, the `.world` format, prefabs and resources |
 | [Lua scripting](scripting.md) | Write gameplay: script lifecycle, world companion scripts and the full Lua API |

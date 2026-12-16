@@ -171,7 +171,7 @@ namespace spartan
         shared_ptr<Mesh> build_flower_mesh()
         {
             shared_ptr<Mesh> mesh   = make_shared<Mesh>();
-            const string cache_path = string(ResourceCache::GetProjectDirectory()) + "models/flower/standard_flower" + EXTENSION_MESH;
+            const string cache_path = string("models/flower/standard_flower") + EXTENSION_MESH;
             if (FileSystem::Exists(cache_path))
             {
                 mesh->LoadFromFile(cache_path);
@@ -629,7 +629,7 @@ namespace spartan
             string directory = FileSystem::GetDirectoryFromFilePath(source->GetResourceFilePath());
             if (directory.empty())
             {
-                directory = string(ResourceCache::GetProjectDirectory()) + "materials/";
+                directory = "materials/";
             }
             owned->SetResourceFilePath(directory + file_name);
             owned->SetPersistent(false);
@@ -1148,7 +1148,7 @@ namespace spartan
             {
                 // a chip only needs stone, so any of the ground materials will do, this is what keeps
                 // micro detail textured on a project that never made a gravel folder
-                for (const char* folder : { "project/materials/rock", "project/materials/dirt" })
+                for (const char* folder : { "surfaces/rock", "surfaces/dirt" })
                 {
                     material = resolve_folder_material(folder);
                     if (material)

@@ -9,6 +9,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { local_asset_path } from "./world_resources.mjs";
 
 const supported_roles = new Set([
   "surface",
@@ -74,17 +75,9 @@ export function make_scene_plan_namespace({
     .slice(0, 20);
   const namespace =
     `${safe_namespace(path.basename(project_root))}_${hash}`;
-  const storage_root = world_path
-    ? path.dirname(path.resolve(world_path))
-    : path.resolve(project_root);
   scene_plan_directories.set(
     namespace,
-    path.join(
-      storage_root,
-      ".spartan",
-      "scene_plans",
-      namespace,
-    ),
+    local_asset_path(project_root, "cache/mcp/scene_plans/" + namespace),
   );
   return namespace;
 }

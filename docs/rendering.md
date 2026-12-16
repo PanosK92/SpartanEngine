@@ -88,9 +88,9 @@ All shaders are HLSL in [`data/shaders`](../data/shaders):
 | Ocean | `ocean/` |
 | Post | `taau.hlsl`, `bloom.hlsl`, `auto_exposure.hlsl`, `output.hlsl`, `amd_fidelity_fx/` |
 
-Shaders compile asynchronously at start-up; compiled results are cached in `binaries/cache/`. They hot reload: edit a file (in the editor's **Shader Editor**, or externally followed by the MCP `shader_reload` command) and the new version is swapped in at the start of the next frame. ReSTIR shaders reload as a group and reset their history.
+Shaders compile asynchronously at start-up; compiled results are cached in `cache/`. They hot reload: edit a file (in the editor's **Shader Editor**, or externally followed by the MCP `shader_reload` command) and the new version is swapped in at the start of the next frame. ReSTIR shaders reload as a group and reset their history.
 
-When the executable sits inside a source tree, the engine compiles straight from the repository's `data/shaders`, so edits there need no setup step. This is the `UseRootShaderDirectory` entry in `settings/spartan.xml` (on by default); turn it off to use the copy in `binaries/data/shaders`. Packaged games always use their own copy.
+The engine reads shaders from `data/shaders/` beside the executable. Edits in a source checkout require no setup step. Packaged games ship their own copy.
 
 ## Lights
 

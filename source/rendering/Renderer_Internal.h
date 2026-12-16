@@ -82,6 +82,7 @@ namespace spartan
             std::shared_ptr<RHI_Buffer> cull_tasks;
             std::shared_ptr<RHI_Buffer> instance_dispatch_args;
             std::shared_ptr<RHI_Buffer> geometry_readback;
+            std::shared_ptr<RHI_Texture> retired_taau_history;
             uint32_t geometry_candidates = 0;
             bool geometry_pending = false;
             RHI_SyncPrimitive* completion_timeline = nullptr;

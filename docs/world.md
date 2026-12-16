@@ -1,6 +1,6 @@
 # Worlds, entities and components
 
-A **world** is a tree of **entities**. An entity has a transform, children and at most one component of each type. Components hold all behavior and data. Worlds are saved as XML `.world` files in `worlds/`, with their assets in `binaries/project/<world>_resources/`.
+A **world** is a tree of **entities**. An entity has a transform, children and at most one component of each type. Components hold all behavior and data. Worlds are saved as XML `.world` files in `worlds/`, with the main `game.world` using project-root asset folders and other worlds using `resources/<world>/`.
 
 Key files: [`World.h`](../source/world/World.h), [`Entity.h`](../source/world/Entity.h), [`components/Component.h`](../source/world/components/Component.h).
 
@@ -22,7 +22,7 @@ There is no find-by-name on `World` in C++; walk `GetEntities()` or use `Entity:
 
 ### Loading
 
-`LoadFromFile` only records the path. On the next frame `World::ProcessPendingLoad` clears the current world and a worker parses the XML. Entities are committed on the main thread, deferred script initialization runs, and the world enters **preparation**: terrain, road meshes, road details and other expensive generated data are built (and cached in `generated_cache/`). When preparation finishes `WorldLoaded` fires.
+`LoadFromFile` only records the path. On the next frame `World::ProcessPendingLoad` clears the current world and a worker parses the XML. Entities are committed on the main thread, deferred script initialization runs, and the world enters **preparation**: terrain, road meshes, road details and other expensive generated data are built (and cached in `cache/generated/<world>/`). When preparation finishes `WorldLoaded` fires.
 
 ### Ticking
 
@@ -128,7 +128,7 @@ Editable fields are registered as **attributes** (`SP_REGISTER_ATTRIBUTE_*` macr
  <Entities>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics body_type="2" is_static="true" ... />
-   <render mesh_name="standard_quad" material_path="./project/empty_example_resources/materials/material_ground.xml" ... />
+   <render mesh_name="standard_quad" material_path="resources/empty_example/materials/material_ground.xml" ... />
    <Entity ...> <!-- children nest -->
   </Entity>
  </Entities>
@@ -148,18 +148,18 @@ A floor that a player walks on should not be one `standard_quad` scaled to hundr
 
 ### Asset ownership
 
-On save the world records the native assets it references in `OwnedResources` and deletes unreferenced files that were previously recorded there. Files never recorded (shared libraries, sculpt data, caches) are left alone, and older worlds adopt only the assets they reference on their first save. `generated_cache/` is trimmed to 2 GiB, least recently used first.
+On save the world records the native assets it references in `OwnedResources` and deletes unreferenced files that were previously recorded there. Files never recorded (shared libraries, sculpt data, caches) are left alone, and older worlds adopt only the assets they reference on their first save. `cache/generated/<world>/` is trimmed to 2 GiB, least recently used first.
 
 ## World companion scripts and world systems
 
-If `project/<name>_resources/scripts/<name>.lua` exists for `<name>.world`, it runs on every load, before the entity scripts and before roads are built. If it returns a table, the engine calls its optional `Start`, `Input`, `Tick(dt)`, `Draw` and `Stop` methods during play. Enable optional systems at the top level of the script.
+If a world companion script exists (`scripts/game.lua` for `game.world` or `resources/<name>/scripts/<name>.lua` for other worlds), it runs on every load, before the entity scripts and before roads are built. If it returns a table, the engine calls its optional `Start`, `Input`, `Tick(dt)`, `Draw` and `Stop` methods during play. Enable optional systems at the top level of the script.
 
 ```lua
 WorldSystems.SetAmbientWildlife(true)
 WorldSystems.SetWildlifePopulation("songbird", 6)
 WorldSystems.SetAmbientAtmosphere(true)
 WorldSystems.SetRoadDetails(true)
-WorldSystems.SetLayeredRoads("roads", "project/materials/island_roads/", "island")
+WorldSystems.SetLayeredRoads("roads", "surfaces/island_roads/", "island")
 ```
 
 These features are off by default. Ambient wildlife requires explicit populations. Worlds with a Traffic component also need a fleet. See [world configuration](scripting.md#world-configuration).
@@ -168,17 +168,17 @@ These features are off by default. Ambient wildlife requires explicit population
 
 [`source/world/Prefab.h`](../source/world/Prefab.h) supports two kinds:
 
-- **File prefabs** (`.prefab`): an entity subtree saved with `Prefab::SaveToFile` and instanced with `<prefab file="project/models/cars/ferrari_laferrari/ferrari_laferrari.prefab" .../>`. Attributes on the instance node become overrides, and components or children added to an instance are saved as `prefab_override` entries. Ids are regenerated on load.
+- **File prefabs** (`.prefab`): an entity subtree saved with `Prefab::SaveToFile` and instanced with `<prefab file="models/cars/ferrari_laferrari/ferrari_laferrari.prefab" .../>`. Attributes on the instance node become overrides, and components or children added to an instance are saved as `prefab_override` entries. Ids are regenerated on load.
 - **Code prefabs**: a type name registered with `Prefab::Register(name, create_fn)` and instanced with `<prefab type="car" .../>`.
 
-A car's prefab lives in its own folder next to its physics preset and model, `project/models/cars/<car>/<car>.prefab`. The showroom uses `ferrari_laferrari.prefab` with per-scene overrides.
+A car's prefab lives in its own folder next to its physics preset and model, `models/cars/<car>/<car>.prefab`. The showroom uses `ferrari_laferrari.prefab` with per-scene overrides.
 
 ## Resources
 
 [`ResourceCache`](../source/resource/ResourceCache.h) loads and deduplicates resources by path:
 
 ```cpp
-std::shared_ptr<Material> material = ResourceCache::Load<Material>("project/my_world_resources/brick.xml");
+std::shared_ptr<Material> material = ResourceCache::Load<Material>("resources/my_world/brick.xml");
 ```
 
 | Type | Class | Source formats |
@@ -192,4 +192,4 @@ std::shared_ptr<Material> material = ResourceCache::Load<Material>("project/my_w
 
 Importing a model creates an entity hierarchy with `Render` components and, if the file has a skeleton, an `Animator`. Resources that are generated at runtime are marked non-persistent and skipped on save.
 
-Paths are relative to `binaries/`: `project/...` for assets, `data/...` for engine data. The rules for which folder an asset belongs in are in [`worlds/README.md`](../worlds/README.md).
+Asset paths are relative to the project root. The engine reads `data/` beside its executable. See [world authoring conventions](../worlds/README.md).

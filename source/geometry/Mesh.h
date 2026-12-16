@@ -130,12 +130,14 @@ namespace spartan
 
         bool HasGeometry() const { return root.vertex_count && root.index_count; }
         std::vector<GeometryCluster> clusters;
+        bool has_refinements = false; // computed at upload for the per-frame BLAS check
         bool HasResidentRootOnly() const
         {
             return clusters.size() == 1 && clusters.front().refinements.empty();
         }
         void SetResidentRoot()
         {
+            has_refinements = false;
             clusters.resize(1);
             clusters.front() = {0, root.meshlet_count, root.index_count, root.aabb, 0, {}};
         }
@@ -156,6 +158,7 @@ namespace spartan
         // CPU-only, validated generated geometry. GPU resources are created after scene publication.
         bool LoadPrepared(const std::string& path, uint64_t key);
         bool LoadPrepared(std::span<const uint8_t> bytes, bool* recooked = nullptr);
+        bool WeldPreparedVertices();
         std::vector<uint8_t> SerializePrepared() const;
         void SavePrepared(const std::string& path, uint64_t key) const;
         void AppendPrepared(const Mesh& tile, uint32_t sub_mesh_index);

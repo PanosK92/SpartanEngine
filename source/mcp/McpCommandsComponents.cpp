@@ -1890,7 +1890,7 @@ namespace spartan::mcp_components
                 add({ "draw_distance", "", "float", true, "meters", range_json(0.0f, std::nullopt), "", { "affects light icon and debug drawing visibility" }, "", "60" });
                 add({ "shadow_distance", "", "float", true, "meters", range_json(0.0f, std::nullopt), "", { "affects shadow rendering distance" }, "", "45" });
                 add({ "volumetric_distance", "", "float", true, "meters", range_json(0.0f, std::nullopt), "", { "affects volumetric contribution distance" }, "", "0" });
-                add({ "ies_profile", "", "string", true, "path relative to binaries", "", "", { "spot lights take the measured ies lm-63 distribution instead of the cone, angle becomes the profile extent, intensity stays lumens (ies_lumens is the file's flux)" }, "", json_string("") });
+                add({ "ies_profile", "", "string", true, "path relative to the project root", "", "", { "spot lights take the measured ies lm-63 distribution instead of the cone, angle becomes the profile extent, intensity stays lumens (ies_lumens is the file's flux)" }, "", json_string("") });
             }
             else if (type == ComponentType::Camera)
             {

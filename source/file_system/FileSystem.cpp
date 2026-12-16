@@ -16,6 +16,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cctype>
 #ifdef _WIN32
 #include <Windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
 #endif
 SP_WARNINGS_OFF
 #include <SDL3/SDL_stdinc.h>
@@ -751,7 +753,7 @@ namespace spartan
         // find out where the two paths diverge
         filesystem::path::const_iterator itr_path = p.begin();
         filesystem::path::const_iterator itr_relative_to = r.begin();
-        while( *itr_path == *itr_relative_to && itr_path != p.end() && itr_relative_to != r.end() )
+        while (itr_path != p.end() && itr_relative_to != r.end() && *itr_path == *itr_relative_to)
         {
             ++itr_path;
             ++itr_relative_to;
@@ -783,6 +785,24 @@ namespace spartan
         return filesystem::current_path().generic_string();
     }
 
+#ifdef __APPLE__
+    string FileSystem::GetExecutablePath()
+    {
+        // dyld can report a symlink or a path longer than PATH_MAX.
+        uint32_t size = 1024;
+        vector<char> path(size);
+        if (_NSGetExecutablePath(path.data(), &size) != 0)
+        {
+            path.resize(size);
+            if (_NSGetExecutablePath(path.data(), &size) != 0)
+                return {};
+        }
+        error_code ec;
+        const auto executable = filesystem::canonical(path.data(), ec);
+        return ec ? string(path.data()) : executable.generic_string();
+    }
+#endif
+
     string FileSystem::GetExecutableDirectory()
     {
 #ifdef _WIN32
@@ -793,6 +813,9 @@ namespace spartan
             return GetWorkingDirectory();
         }
         return filesystem::path(path).parent_path().generic_string();
+#elif defined(__APPLE__)
+        const auto executable = GetExecutablePath();
+        return executable.empty() ? GetWorkingDirectory() : filesystem::path(executable).parent_path().generic_string();
 #else
         error_code ec;
         filesystem::path exe = filesystem::canonical("/proc/self/exe", ec);

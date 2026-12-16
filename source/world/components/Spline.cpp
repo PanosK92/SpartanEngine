@@ -2666,6 +2666,7 @@ namespace spartan
                         mesh = make_shared<Mesh>();
                         bool recooked = false;
                         const bool ok = mesh->LoadPrepared(bytes, &recooked);
+                        if (ok && mesh->WeldPreparedVertices()) recooked = true;
                         any_recooked |= recooked;
                         return ok;
                     };
@@ -4153,6 +4154,7 @@ namespace spartan
                 mesh = make_shared<Mesh>();
                 bool recooked = false;
                 const bool ok = mesh->LoadPrepared(bytes, &recooked);
+                if (ok && mesh->WeldPreparedVertices()) recooked = true;
                 any_recooked |= recooked;
                 return ok;
             };
@@ -4188,6 +4190,7 @@ namespace spartan
                     mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale), false);
                     mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessSkipCache), true);
                     mesh->AddGeometry(points, triangles);
+                    mesh->WeldPreparedVertices();
                 }
                 return mesh;
             };
@@ -4614,7 +4617,7 @@ namespace spartan
                 material->SetObjectName("spline_concrete_pavers");
                 material->SetProperty(MaterialProperty::Roughness, 0.92f);
                 material->SetProperty(MaterialProperty::Metalness, 0.0f);
-                material->SetTexture(MaterialTextureType::Color, World::ResolveResourcePath("textures/sidewalk/concrete_pavers.png", "materials/sidewalk/concrete_pavers.png"));
+                material->SetTexture(MaterialTextureType::Color, World::ResolveResourcePath("textures/sidewalk/concrete_pavers.png", "surfaces/sidewalk/concrete_pavers.png"));
             }
             Render* paving = sidewalk->AddComponent<Render>();
             paving->SetOwnedMesh(mesh);

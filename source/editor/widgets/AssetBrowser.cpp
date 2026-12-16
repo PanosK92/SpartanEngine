@@ -55,10 +55,6 @@ namespace
             if (request->path)
             {
                 string path = *request->path;
-                if (!FileSystem::IsDirectory(path))
-                {
-                    path = ResourceCache::GetProjectDirectory() + path;
-                }
                 if (FileSystem::IsDirectory(path))
                 {
                     file_dialog_view->SetCurrentPath(path);

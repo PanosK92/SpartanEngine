@@ -874,6 +874,7 @@ namespace
             cvar_combo("Performance overlay", "r.performance_metrics", { "Off", "Full", "Compact" }, "F7 toggles the overlay. Frame times and lows track rendered frames over the last 10 seconds. Late frames exceed the target by more than 5%.");
             if (cvar_performance_metrics.GetValue() == 1.0f)
             {
+                cvar_toggle("CPU and GPU usage", "r.performance_usage", "Sample every half second for the overlay and profiler. Spartan and System share the same scale. GPU usage covers Spartan's busiest GPU engine.", 1);
                 cvar_toggle("Top GPU passes", "r.performance_gpu_passes", "Show the three longest individual GPU passes in the latest timing sample. Concurrent passes can overlap.", 1);
             }
         }

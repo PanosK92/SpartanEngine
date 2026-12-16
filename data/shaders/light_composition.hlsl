@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "fog_volume.hlsl"
 #include "spherical_harmonics.hlsl"
 #include "ocean_whitewater.hlsl"
+#include "common_particle_volume.hlsl"
 //====================
 
 // catmull rom filtered sky panorama fetch, sky pixels magnify the 4k panorama ~2.5x at a
@@ -116,6 +117,22 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     {
         float4 lighting = tex3.Load(int3(thread_id.xy, 0));
         light_specular = lighting.a >= 0.0f ? lighting.rgb : 0.0f;
+        // ReSTIR replaces opaque direct lighting and traces before the fluid
+        // update. Limit the missing sun shadow to the diffuse beam estimate,
+        // leaving emission, sky fill and indirect light intact.
+        if (surface.is_opaque() && buffer_frame.cluster_light_count > 0u &&
+            (fluid_enabled() || pass_bool(pass_particles_fluid::history_valid)))
+        {
+            float3 sun = -light_parameters[0].direction;
+            float cosine = saturate(dot(surface.normal, sun));
+            if (cosine > 0.0f)
+            {
+                float visibility = particle_transmittance(surface.position + 0.015f * surface.normal, sun, 8.0f, 8u,
+                                                          pass_bool(pass_particles_fluid::history_valid));
+                float3 beam = get_sun_radiance() * cosine * INV_PI * surface.albedo * (1.0f - surface.metallic);
+                light_specular -= min(light_specular * 0.8f, beam) * (1.0f - visibility);
+            }
+        }
         if (surface.has_subsurface_profile() && surface.is_opaque())
             light_diffuse = tex6.SampleLevel(samplers[sampler_point_clamp], surface.uv, 0).rgb;
         if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)

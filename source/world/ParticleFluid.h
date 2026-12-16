@@ -35,6 +35,7 @@ namespace spartan::particle_fluid
         float radius     = 0.0f;
         float half_width = 0.0f;
         float spin       = 0.0f; // rad/s
+        float outward    = 1.0f; // sign along the axle towards the outside shoulder
     };
 
     struct Scene

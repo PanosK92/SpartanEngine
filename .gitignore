@@ -14,7 +14,44 @@
 .idea/
 
 # build output
-/binaries/
+/build/
+/web/
+/spartan_*.exe
+/spartan_vulkan
+/spartan_metal
+/spartan_webgpu
+/spartan_d3d12
+/spartan_*_development
+/spartan_*.exp
+/spartan_*.lib
+/steam_appid.txt
+/tint.exe
+/third_party/*.dll
+/third_party/d3d12/
+/*.so*
+/*.dylib
+/cache/
+/crashes/
+/logs/
+/settings/
+/project_recovery/
+/worlds_backup/
+/screenshot_*.jpg
+/sequencer_renders/
+/temporal_captures/
+/project.7z
+/resources/
+/models/
+/surfaces/
+/scripts/
+/audio/
+/previews/
+/timelines/
+/materials/
+/meshes/
+/textures/
+/terrain/
+/prefabs/
 *.pdb
 *.ilk
 *.obj
@@ -45,7 +82,7 @@ MCP_DEBUG.jsonl*
 /tools/map/cache/
 /worlds/*.world.bak
 
-# World XML only; scripts and all supporting assets belong in binaries/project/<world>_resources.
+# Example XML is versioned here. The separate asset package owns resources/<world>/.
 /worlds/*
 !/worlds/*.world
 !/worlds/README.md

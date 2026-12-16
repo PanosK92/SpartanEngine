@@ -1,5 +1,5 @@
---- a/binaries/project/human_example_resources/scripts/human_example.lua
-+++ b/binaries/project/human_example_resources/scripts/human_example.lua
+--- a/resources/human_example/scripts/human_example.lua
++++ b/resources/human_example/scripts/human_example.lua
 @@ -40,14 +40,23 @@
  local camera_target     = Vector3(0.0, 1.73, 0.0)
 

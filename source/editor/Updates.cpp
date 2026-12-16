@@ -11,10 +11,14 @@ Commercial use requires written permission and negotiated payment terms.
 #include "imgui/ImGui_Extension.h"
 #include "imgui/ImGui_Style.h"
 #include "widgets/Viewport.h"
+#include "core/GameManifest.h"
 #include "core/ProgressTracker.h"
 #include "file_system/FileSystem.h"
+#include "resource/ProjectPaths.h"
+#include "world/ProjectHealth.h"
 #include <filesystem>
 #include <mutex>
+#include <stdexcept>
 SP_WARNINGS_OFF
 #include "io/pugixml.hpp"
 SP_WARNINGS_ON
@@ -38,24 +42,25 @@ namespace
     // engine releases
     const char* engine_skip_file = "settings/spartan_update.txt";
 
-    // the project package is hosted on dropbox, the repository only says which archive is current
+    // Example assets can be supplied locally or downloaded using the published manifest.
     const char* package_repository_path = "data/project_package.xml";
     const char* package_file_name       = "project_package.xml";
-    const char* project_install_dir     = "project";
-    const char* project_staging_dir     = "project_staging";
-    const char* project_old_dir         = "project_old";
-    const char* project_archive         = "project/project.7z";
-    const char* project_download_dir    = "cache/project_download/";
+    const char* project_archive         = "project.7z";
+    const char* project_download_dir    = "cache/project_download";
     const char* project_manifest        = "settings/spartan_project_manifest.xml";
 
     // world files are versioned in the repository, not in the project package, so they are fetched file by file
     const char* worlds_staging_dir = "cache/worlds_download/";
-    // the world launcher looks in ../worlds/ relative to the executable, the same layout as a cloned repository
-    const char* worlds_install_dir = "../worlds/";
-    const char* worlds_backup_dir  = "../worlds_backup/";
+    const char* worlds_install_dir = "worlds/";
+    const char* worlds_backup_dir  = "worlds_backup/";
     const char* worlds_manifest    = "settings/spartan_worlds_manifest.xml";
 
     const float status_duration = 3.0f;
+
+    bool manages_examples()
+    {
+        return !spartan::Engine::IsProjectMode() && !spartan::GameManifest::IsPackaged();
+    }
 
     // why the last install failed, the install worker writes it and the prompts show it, so a failure is never just "failed"
     mutex install_error_mutex;
@@ -440,10 +445,29 @@ namespace
 
     namespace project
     {
+        namespace fs = std::filesystem;
+        using spartan::project_health::detail::IsLink;
+
+        // The one published archive supported by the temporary layout importer.
+        constexpr const char* import_sha256 = "3a4bece7b409581696953713fa3710ce6e0f9c2d2a474055f1cfa3e9f336a836";
+
+        bool has_examples(const fs::path& root)
+        {
+            error_code error;
+            for (const char* folder : spartan::project_paths::example_folders)
+            {
+                const auto dir = root / folder;
+                if (!fs::is_directory(dir, error) || IsLink(dir) || fs::is_empty(dir, error) || error)
+                    return false;
+            }
+            return true;
+        }
+
         struct Package
         {
             string url;
             string sha256;
+            string import_url;
 
             bool empty() const
             {
@@ -451,7 +475,7 @@ namespace
             }
         };
 
-        // what the project folder was extracted from, and the update the user said no to
+        // What the example folders were extracted from, and the update the user declined.
         struct Manifest
         {
             string installed;
@@ -473,11 +497,15 @@ namespace
             Package parsed;
             parsed.url    = node.attribute("url").as_string();
             parsed.sha256 = lowercase_copy(node.attribute("sha256").as_string());
-            if (parsed.url.empty() || parsed.sha256.size() != 64)
+            if (string_view(node.attribute("layout").as_string()) != "2" || parsed.sha256.size() != 64 ||
+                parsed.sha256.find_first_not_of("0123456789abcdef") != string::npos)
             {
                 return false;
             }
 
+            const auto fallback = node.child("Import");
+            if (parsed.url.empty() && lowercase_copy(fallback.attribute("sha256").as_string()) == import_sha256)
+                parsed.import_url = fallback.attribute("url").as_string();
             package = parsed;
             return true;
         }
@@ -494,9 +522,14 @@ namespace
         {
             string xml;
             const string url = string(raw_url) + commit + "/" + package_repository_path;
-            if (!spartan::FileSystem::DownloadToString(url, xml) || !parse_package(xml, package))
+            if (!spartan::FileSystem::DownloadToString(url, xml))
             {
                 SP_LOG_ERROR("Failed to read the project package from GitHub: %s", url.c_str());
+                return false;
+            }
+            if (!parse_package(xml, package))
+            {
+                SP_LOG_INFO("Skipping incompatible example package at %s", url.c_str());
                 return false;
             }
             return true;
@@ -519,7 +552,7 @@ namespace
             return manifest;
         }
 
-        void save_manifest(const Manifest& manifest)
+        bool save_manifest(const Manifest& manifest, const string& path = project_manifest)
         {
             pugi::xml_document doc;
             pugi::xml_node root = doc.append_child("ProjectManifest");
@@ -528,19 +561,20 @@ namespace
             root.append_attribute("archive_size").set_value(static_cast<unsigned long long>(manifest.archive_size));
             root.append_attribute("archive_time").set_value(static_cast<long long>(manifest.archive_time));
 
-            spartan::FileSystem::CreateDirectory_(spartan::FileSystem::GetDirectoryFromFilePath(project_manifest));
-            if (!doc.save_file(project_manifest))
+            if (!doc.save_file(path.c_str()))
             {
-                SP_LOG_ERROR("Failed to save the project manifest: %s", project_manifest);
+                SP_LOG_ERROR("Failed to save the project manifest: %s", path.c_str());
+                return false;
             }
+            return true;
         }
 
-        void record_archive(Manifest& manifest)
+        void record_archive(Manifest& manifest, const string& archive = project_archive)
         {
             error_code size_error;
             error_code time_error;
-            const uint64_t size   = filesystem::file_size(project_archive, size_error);
-            const auto time       = filesystem::last_write_time(project_archive, time_error);
+            const uint64_t size   = filesystem::file_size(archive, size_error);
+            const auto time       = filesystem::last_write_time(archive, time_error);
             const bool failed     = size_error || time_error;
             manifest.archive_size = failed ? 0 : size;
             manifest.archive_time = failed ? 0 : static_cast<int64_t>(time.time_since_epoch().count());
@@ -549,7 +583,7 @@ namespace
         // the archive kept in the project is what it was extracted from, one replaced by hand (publishing a package) wins over the record
         string installed_sha(Manifest& manifest)
         {
-            if (!spartan::FileSystem::IsFile(project_archive))
+            if (manifest.installed == import_sha256 || !spartan::FileSystem::IsFile(project_archive))
             {
                 return manifest.installed;
             }
@@ -575,23 +609,16 @@ namespace
         }
 
         // a project of unknown origin (extracted by hand, archive deleted) is left alone, it may hold someone's work
-        bool find_update(const string& commit, bool manual, Package& update)
+        void find_update(const Package& remote, bool manual, Package& update)
         {
-            Package remote;
-            if (!remote_package(commit, remote))
-            {
-                return false;
-            }
-
             Manifest manifest       = load_manifest();
             const string installed = installed_sha(manifest);
-            if (installed.empty() || installed == remote.sha256 || (!manual && manifest.skipped == remote.sha256))
+            if (remote.url.empty() || installed.empty() || installed == remote.sha256 || (!manual && manifest.skipped == remote.sha256))
             {
-                return true;
+                return;
             }
 
             update = remote;
-            return true;
         }
 
         void skip(const Package& package)
@@ -601,94 +628,245 @@ namespace
             save_manifest(manifest);
         }
 
-        bool install(const Package& package, const spartan::ProgressTask& progress)
+        // Run only after verifying import_sha256. Rewrite the isolated extraction once
+        // so the engine and saved worlds need no compatibility paths at runtime.
+        void import_examples(const fs::path& stage)
         {
-            // named after its hash, so a partial download is only ever resumed into the same package
-            const string archive_name = package.sha256.substr(0, 16) + ".7z";
-            const string archive      = string(project_download_dir) + archive_name;
-            if (spartan::FileSystem::IsDirectory(project_download_dir))
+            vector<fs::path> roots;
+            vector<fs::path> documents;
+            for (const auto& entry : fs::recursive_directory_iterator(stage))
             {
-                for (const string& file : spartan::FileSystem::GetFilesInDirectory(project_download_dir))
+                const auto& path = entry.path();
+                if (IsLink(path))
+                    throw runtime_error("Unexpected link in example archive");
+                if (path.parent_path() == stage)
+                    roots.push_back(path);
+                const auto ext = path.extension();
+                if (ext == ".xml" || ext == ".lua" || ext == ".json" || ext == ".car" ||
+                    ext == ".prefab" || ext == ".particle" || ext == ".py")
+                    documents.push_back(path);
+            }
+
+            vector<pair<string, string>> paths = {
+                { "binaries/project/", "project/" }, { "./project/", "project/" },
+                { "project/materials/", "surfaces/" }, { "project/sequencer_", "timelines/" }
+            };
+            for (const auto& root : roots)
+            {
+                const string folder = root.filename().string();
+                if (folder.ends_with("_resources"))
+                    paths.emplace_back("project/" + folder + "/", "resources/" + folder.substr(0, folder.size() - 10) + "/");
+            }
+            paths.emplace_back("project/", "");
+            for (const auto& path : documents)
+            {
+                string text;
+                if (!spartan::FileSystem::ReadFile(path.generic_string(), text))
+                    throw runtime_error("Could not read " + path.generic_string());
+                const string original = text;
+                if (path.extension() == ".xml" && text.find("project\\") != string::npos)
+                    replace(text.begin(), text.end(), '\\', '/');
+                const auto rebase = [&](const string& from, const string& to)
                 {
-                    if (spartan::FileSystem::GetFileNameFromFilePath(file) != archive_name)
+                    for (size_t pos = 0; (pos = text.find(from, pos)) != string::npos; pos += to.size())
+                        text.replace(pos, from.size(), to);
+                };
+                for (const auto& [from, to] : paths)
+                    rebase(from, to);
+                if (path.filename() == "human_example.lua")
+                    rebase("models/human_male/human_male.gltf", "resources/human_example/models/metahuman/metahuman.gltf");
+                if (text != original && !spartan::FileSystem::WriteFile(path.generic_string(), text))
+                    throw runtime_error("Could not rebase " + path.generic_string());
+            }
+
+            fs::create_directory(stage / "resources");
+            fs::create_directory(stage / "timelines");
+            fs::rename(stage / "materials", stage / "surfaces");
+            fs::remove(stage / "README.md"); // obsolete installation instructions
+            for (const auto& root : roots)
+            {
+                const string name = root.filename().string();
+                if (name.starts_with("sequencer_") && root.extension() == ".xml")
+                    fs::rename(root, stage / "timelines" / name.substr(10));
+                if (!name.ends_with("_resources"))
+                    continue;
+                const string stem = name.substr(0, name.size() - 10);
+                if (stem.empty() || stem.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != string::npos)
+                    throw runtime_error("Unexpected world folder in example archive");
+                const auto destination = stage / "resources" / stem;
+                fs::rename(root, destination);
+                for (const char* file : { "terrain_sculpt.bin", "terrain_cache.bin", "terrain_maps_cache.bin" })
+                {
+                    if (fs::exists(destination / file))
                     {
-                        spartan::FileSystem::Delete(file);
+                        fs::create_directory(destination / "terrain");
+                        fs::rename(destination / file, destination / "terrain" / file);
                     }
                 }
             }
+        }
 
-            progress.SetStep("Downloading project", "dropbox.com");
-            string reason;
-            if (!spartan::FileSystem::DownloadFile(package.url, archive, [&progress](float fraction) { progress.SetFraction(fraction); }, &reason))
+        // The package owns just the listed folders. The editor, code and worlds share this root.
+        bool replace_examples(const fs::path& stage, const string& archive, const string& sha256)
+        {
+            if (!has_examples(stage))
             {
-                set_install_error("The project download failed: " + reason);
+                set_install_error("The example archive is missing a required asset folder or contains an empty folder.");
                 return false;
             }
-
-            progress.SetStep("Verifying project");
-            const string archive_sha = lowercase_copy(spartan::FileSystem::ComputeFileSha256(archive));
-            if (archive_sha.size() != 64)
+            for (const auto& entry : fs::directory_iterator(stage))
             {
-                // kept, nothing shows the download to be wrong and the next attempt verifies it again
-                set_install_error("The downloaded project package could not be read back to verify it: " + archive);
-                return false;
-            }
-
-            if (archive_sha != package.sha256)
-            {
-                SP_LOG_ERROR("The downloaded project package has sha256 %s but %s was expected", archive_sha.c_str(), package.sha256.c_str());
-                spartan::FileSystem::Delete(archive);
-                set_install_error("The downloaded project package is not the published one (sha256 " + archive_sha.substr(0, 16) + ", expected " + package.sha256.substr(0, 16) + "), it was deleted so a retry downloads it again");
-                return false;
-            }
-
-            // extracted next to the live project, so a failure leaves the project as it was
-            progress.SetStep("Extracting project");
-            spartan::FileSystem::Delete(project_staging_dir);
-            if (!spartan::FileSystem::ExtractArchive(archive, project_staging_dir, &reason))
-            {
-                spartan::FileSystem::Delete(project_staging_dir);
-                set_install_error("The project extraction failed: " + reason);
-                return false;
-            }
-
-            // replaced rather than extracted over, so assets removed from the package do not linger
-            progress.SetStep("Replacing project");
-            spartan::FileSystem::Delete(project_old_dir);
-            error_code error;
-            if (filesystem::exists(project_install_dir))
-            {
-                filesystem::rename(project_install_dir, project_old_dir, error);
-                if (error)
+                const auto& folders = spartan::project_paths::example_folders;
+                if (find(begin(folders), end(folders), entry.path().filename().generic_string()) == end(folders))
                 {
-                    set_install_error("The current project folder could not be moved aside, a file in it may be open in another program: " + describe_error(error));
-                    spartan::FileSystem::Delete(project_staging_dir);
+                    set_install_error("Unexpected file or folder in the example archive: " + entry.path().filename().generic_string());
                     return false;
                 }
             }
 
-            filesystem::rename(project_staging_dir, project_install_dir, error);
-            if (error)
+            Manifest manifest;
+            manifest.installed = sha256;
+            if (!archive.empty())
+                record_archive(manifest, archive);
+            const fs::path staged_manifest = stage / "spartan_project_manifest.xml";
+            if (!save_manifest(manifest, staged_manifest.generic_string()))
             {
-                set_install_error("The extracted project could not be moved into place: " + describe_error(error));
-                error_code restore_error;
-                filesystem::rename(project_old_dir, project_install_dir, restore_error);
-                spartan::FileSystem::Delete(project_staging_dir);
+                set_install_error("Could not prepare the example installation record.");
                 return false;
             }
 
-            // kept with the project like a manual install, so the archive keeps identifying what is installed
-            filesystem::rename(archive, project_archive, error);
-            spartan::FileSystem::Delete(project_old_dir);
+            const fs::path recovery = fs::path("project_recovery") / stage.filename();
+            vector<pair<fs::path, fs::path>> moves;
+            bool needs_recovery = false;
+            const auto replace = [&](const fs::path& from, const fs::path& to)
+            {
+                if (fs::exists(fs::symlink_status(to)))
+                {
+                    if (IsLink(to) || fs::is_directory(to) != fs::is_directory(from))
+                        throw runtime_error("Unexpected file or link at " + to.generic_string());
+                    moves.emplace_back(to, recovery / to.filename());
+                    needs_recovery = true;
+                }
+                moves.emplace_back(from, to);
+            };
+            for (const char* folder : spartan::project_paths::example_folders)
+                replace(stage / folder, folder);
+            if (!archive.empty() && archive != project_archive)
+                replace(archive, project_archive);
+            replace(staged_manifest, project_manifest);
 
-            Manifest manifest  = load_manifest();
-            manifest.installed = package.sha256;
-            manifest.skipped.clear();
-            record_archive(manifest);
-            save_manifest(manifest);
+            if (needs_recovery)
+            {
+                fs::create_directory("project_recovery");
+                if (IsLink("project_recovery") || !fs::create_directory(recovery))
+                    throw runtime_error("Cannot create " + recovery.generic_string());
+            }
 
-            SP_LOG_INFO("Installed project package %s", package.sha256.c_str());
+            // The plan is complete before the first rename. Undo successful moves in
+            // reverse order on any error, keeping existing files in recovery on success.
+            error_code error;
+            for (size_t i = 0; i < moves.size(); ++i)
+            {
+                fs::rename(moves[i].first, moves[i].second, error);
+                if (!error)
+                    continue;
+
+                string reason = "Could not install " + moves[i].second.generic_string() + ": " + describe_error(error);
+                while (i > 0)
+                {
+                    const auto& [from, to] = moves[--i];
+                    fs::rename(to, from, error);
+                    if (error)
+                        reason += "\nCould not restore " + from.generic_string() + " from " + to.generic_string() + ": " + describe_error(error);
+                }
+                if (needs_recovery)
+                    fs::remove(recovery, error); // only remove an empty directory after a complete rollback
+                set_install_error(reason);
+                return false;
+            }
+            SP_LOG_INFO("Installed example package %s", sha256.c_str());
             return true;
+        }
+
+        bool install(const Package& package, const spartan::ProgressTask& progress)
+        {
+            if (!manages_examples() || package.empty())
+                return false;
+            fs::path stage;
+            try
+            {
+                for (const char* folder : { "cache", project_download_dir, "settings" })
+                {
+                    fs::create_directory(folder);
+                    if (IsLink(folder))
+                        throw runtime_error(string("Expected a local directory at ") + folder);
+                }
+
+                string reason;
+                string archive = project_archive;
+                bool importing = false;
+                progress.SetStep("Verifying local examples");
+                if (!fs::is_regular_file(archive) || IsLink(archive) ||
+                    lowercase_copy(spartan::FileSystem::ComputeFileSha256(archive)) != package.sha256)
+                {
+                    importing = package.url.empty() && !package.import_url.empty();
+                    const string& url = importing ? package.import_url : package.url;
+                    const string digest = importing ? import_sha256 : package.sha256;
+                    if (url.empty())
+                    {
+                        set_install_error("Place the matching project.7z beside the editor. Its SHA-256 must match data/project_package.xml.");
+                        return false;
+                    }
+
+                    // A partial download is only resumed for this exact package.
+                    archive = string(project_download_dir) + "/" + digest + ".7z";
+                    if (fs::exists(fs::symlink_status(archive)) && (IsLink(archive) || !fs::is_regular_file(archive)))
+                        throw runtime_error("Unexpected download target at " + archive);
+                    progress.SetStep("Downloading examples");
+                    const bool cached = fs::is_regular_file(archive) && lowercase_copy(spartan::FileSystem::ComputeFileSha256(archive)) == digest;
+                    if (!cached && !spartan::FileSystem::DownloadFile(url, archive, [&progress](float fraction) { progress.SetFraction(fraction); }, &reason))
+                    {
+                        set_install_error("The example download failed: " + reason);
+                        return false;
+                    }
+
+                    progress.SetStep("Verifying examples");
+                    if (!cached && lowercase_copy(spartan::FileSystem::ComputeFileSha256(archive)) != digest)
+                    {
+                        spartan::FileSystem::Delete(archive);
+                        set_install_error("The downloaded archive failed SHA-256 verification. Retry to download it again.");
+                        return false;
+                    }
+                }
+
+                progress.SetStep("Extracting examples");
+                const fs::path destination = fs::path(project_download_dir) / ("examples-" + to_string(get_current_timestamp()));
+                if (!fs::create_directory(destination))
+                    throw runtime_error("Cannot create " + destination.generic_string());
+                stage = destination;
+                const bool extracted = spartan::FileSystem::ExtractArchive(archive, stage.generic_string(), &reason);
+                bool success = false;
+                if (extracted)
+                {
+                    progress.SetStep("Installing examples");
+                    if (importing)
+                        import_examples(stage);
+                    success = importing ? replace_examples(stage, {}, import_sha256) : replace_examples(stage, archive, package.sha256);
+                }
+                else
+                {
+                    set_install_error("The example extraction failed: " + reason);
+                }
+                spartan::FileSystem::Delete(stage.generic_string());
+                return success;
+            }
+            catch (const exception& error)
+            {
+                if (!stage.empty())
+                    spartan::FileSystem::Delete(stage.generic_string());
+                set_install_error(string("Could not install examples: ") + error.what());
+                return false;
+            }
         }
     }
 
@@ -716,7 +894,7 @@ namespace
 
         bool is_clone()
         {
-            return spartan::FileSystem::Exists("../.git");
+            return spartan::FileSystem::Exists(".git");
         }
 
         // updates only manage the flat folder they install into
@@ -753,7 +931,8 @@ namespace
                 RemoteFile file;
                 file.name = json_string_value(entry, "name");
                 file.sha  = json_string_value(entry, "sha");
-                if (json_string_value(entry, "type") != "file" || file.name.empty() || file.sha.size() != 40)
+                if (json_string_value(entry, "type") != "file" || file.name.empty() || file.sha.size() != 40 ||
+                    file.name.find_first_of("/\\:") != string::npos)
                 {
                     continue;
                 }
@@ -1056,7 +1235,7 @@ namespace
     void start_check(bool manual)
     {
         // An external editor project manages its own engine version, worlds and assets.
-        if (spartan::Engine::IsProjectMode() || check_running.exchange(true))
+        if (!manages_examples() || check_running.exchange(true))
         {
             return;
         }
@@ -1080,15 +1259,17 @@ namespace
 
             if (check_project || check_worlds)
             {
-                if (!fetch_latest_commit(result.content.commit))
+                // World references and assets must use the same layout at the same commit.
+                project::Package remote;
+                if (!fetch_latest_commit(result.content.commit) || !project::remote_package(result.content.commit, remote))
                 {
                     result.failed = true;
                 }
-                else
+                else if (!remote.url.empty())
                 {
-                    if (check_project && !project::find_update(result.content.commit, manual, result.content.project))
+                    if (check_project)
                     {
-                        result.failed = true;
+                        project::find_update(remote, manual, result.content.project);
                     }
                     if (check_worlds && !worlds::find_update(result.content.commit, manual, result.content.worlds))
                     {
@@ -1108,7 +1289,7 @@ namespace
 
     void start_install(bool is_update, const ContentUpdate& content, bool install_project, bool install_worlds)
     {
-        if (spartan::Engine::IsProjectMode() || installing)
+        if (!manages_examples() || installing)
         {
             return;
         }
@@ -1122,19 +1303,25 @@ namespace
         }
         spartan::ThreadPool::AddTask([content, install_project, install_worlds]()
         {
-            auto progress = spartan::ProgressTracker::Begin(spartan::ProgressType::Download, "Project library", install_project ? "Downloading project" : "Downloading worlds");
+            auto progress = spartan::ProgressTracker::Begin(spartan::ProgressType::Download, "Example library", install_project ? "Checking examples" : "Downloading worlds");
 
-            // a first run has no commit yet, an update installs exactly what its check found
-            string commit         = content.commit;
-            const bool has_commit = !commit.empty() || fetch_latest_commit(commit);
+            // A checkout with worlds and the matching root archive installs offline.
+            // An update always uses the exact revision that was checked.
+            string commit = content.commit;
+            project::Package package = content.project;
+            if (package.empty() && install_project && spartan::FileSystem::IsFile(project_archive))
+                project::local_package(package);
+            project::Package remote;
+            const bool need_remote = install_worlds || (install_project && package.empty());
+            const bool has_commit = !commit.empty() || (need_remote && fetch_latest_commit(commit) && project::remote_package(commit, remote));
 
             if (install_project)
             {
-                // the copy that shipped with this build keeps a first run working while github is unreachable or rate limited
-                project::Package package = content.project;
-                if (package.empty() && !(has_commit && project::remote_package(commit, package)) && !project::local_package(package))
+                if (!remote.url.empty())
+                    package = remote;
+                if (package.empty() && !project::local_package(package))
                 {
-                    set_install_error(string("Where to download the project from is unknown, GitHub could not be read and the copy in data/") + package_file_name + " is missing or damaged");
+                    set_install_error("A layout 2 example package is required. Check data/project_package.xml.");
                 }
 
                 if (package.empty() || !project::install(package, progress))
@@ -1148,7 +1335,7 @@ namespace
             {
                 if (!has_commit)
                 {
-                    set_install_error("The latest commit could not be read from GitHub (api.github.com), it may be unreachable, blocked or rate limited, so the worlds cannot be listed");
+                    set_install_error("No compatible starter worlds could be found on GitHub. Check connectivity and the example package layout.");
                 }
                 const bool success = has_commit && (content.worlds.empty() ? worlds::install_missing(commit, progress) : worlds::install(commit, content.worlds, progress));
                 if (!success)
@@ -1216,11 +1403,11 @@ namespace
             lines.push_back(has_project && has_worlds ? "GitHub has a newer project package and " + worlds_text + "." : has_project ? "GitHub has a newer project package." : "GitHub has " + worlds_text + ".");
             if (has_project)
             {
-                lines.push_back("The project folder is deleted and installed fresh, files you added to it are lost.");
+                lines.push_back("Current example folders will be moved to project_recovery before replacement.");
             }
             if (has_worlds)
             {
-                lines.push_back(edited > 0 ? to_string(edited) + " world files have local edits, those get backed up to ../worlds_backup." : "World files you created yourself are never touched.");
+                lines.push_back(edited > 0 ? to_string(edited) + " edited world files will be backed up to worlds_backup." : "World files you created yourself are never touched.");
             }
         }
 
@@ -1356,7 +1543,8 @@ namespace
 void Updates::Initialize(Editor* editor_in)
 {
     editor = editor_in;
-    start_check(false);
+    if (!spartan::Engine::IsHeadless())
+        start_check(false);
 }
 
 void Updates::Tick(bool allow_engine_prompt, bool launcher_visible)
@@ -1418,10 +1606,7 @@ bool Updates::IsPromptVisible()
 
 bool Updates::IsProjectInstalled()
 {
-    const string project_dir = spartan::ResourceCache::GetProjectDirectory();
-    size_t entry_count       = spartan::FileSystem::GetFilesInDirectory(project_dir).size();
-    entry_count             += spartan::FileSystem::GetDirectoriesInDirectory(project_dir).size();
-    return entry_count > 1;
+    return !manages_examples() || project::has_examples(".");
 }
 
 bool Updates::IsWorldsDirectoryAClone()

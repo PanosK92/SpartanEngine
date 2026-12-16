@@ -143,6 +143,7 @@ namespace spartan
                 directory += '/';
             }
 
+            directory += "terrain/";
             FileSystem::CreateDirectory_(directory);
             return directory;
         }
@@ -975,7 +976,7 @@ namespace spartan
         unordered_map<string, size_t> group_by_folder;
         for (uint32_t i = 0; i < terrain_layer_max; ++i)
         {
-            string folder = filesystem::path("project/materials/" + m_layer_rules[i].name).lexically_normal().generic_string();
+            string folder = filesystem::path("surfaces/" + m_layer_rules[i].name).lexically_normal().generic_string();
             transform(folder.begin(), folder.end(), folder.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
             auto [it, inserted] = group_by_folder.emplace(folder, groups.size());
             if (inserted)
@@ -991,7 +992,7 @@ namespace spartan
                 for (uint32_t i : groups[group])
                 {
                     const TerrainLayerRule& rule = m_layer_rules[i];
-                    const string folder          = "project/materials/" + rule.name + "/";
+                    const string folder          = "surfaces/" + rule.name + "/";
                     const string albedo          = folder + "albedo.png";
 
                     if (rule.name.empty() || !FileSystem::Exists(albedo))
@@ -4678,6 +4679,8 @@ namespace spartan
         {
             path += '/';
         }
+        path += "terrain/";
+        FileSystem::CreateDirectory_(path);
         path += terrain_sculpt_file_name;
 
         return [path, m_sculpt = m_sculpt]
@@ -6319,6 +6322,7 @@ namespace spartan
             if (Render* render = entity->AddComponent<Render>())
             {
                 render->SetMesh(m_mesh.get(), tile_index);
+                render->SetFlag(RenderFlags::ResidentRayProxy);
                 render->SetMaterial(m_material);
             }
         }

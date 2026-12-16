@@ -1,6 +1,6 @@
 # Getting started
 
-> **Just want to try Spartan?** Prebuilt binaries for Windows (DirectX 12, Vulkan, WebGPU), Linux, macOS and Web ship with every [GitHub release](https://github.com/PanosK92/SpartanEngine/releases). On first launch, the **World Launcher** downloads the project assets and starter worlds automatically. You can also try the [live WebGPU browser demo](https://panoskarabelas.com/engine/live/) with nothing installed.
+> **Just want to try Spartan?** Prebuilt binaries for Windows (DirectX 12, Vulkan, WebGPU), Linux, macOS and Web ship with every [GitHub release](https://github.com/PanosK92/SpartanEngine/releases). Open the **World Launcher** to install the [example worlds and assets](#world-assets). You can also try the [live WebGPU browser demo](https://panoskarabelas.com/engine/live/) with nothing installed.
 
 ---
 
@@ -11,7 +11,7 @@
 | **Windows 10/11 (x64)** | Visual Studio 2026 (`vs2022` also generates) | AVX2 CPU; D3D12 or Vulkan 1.3 GPU | **DirectX 12** *(recommended on Windows)*, **Vulkan**, **WebGPU** (Dawn) | `spartan.slnx` |
 | **Linux (x64)** | GCC or Clang + `make` | AVX2 / FMA / F16C CPU; Vulkan 1.3 GPU | **Vulkan** *(recommended on Linux & non-Windows)* | `Makefile` |
 | **macOS 26.0+ (Apple silicon)** | Xcode 26, Homebrew `cmake` & `ninja`, [Metal Shader Converter](https://developer.apple.com/metal/shader-converter/) | Apple silicon | **Metal 4** *(recommended on macOS)* | `spartan.xcworkspace` |
-| **Web (Browser)** | [Emscripten](https://emscripten.org/) (`emsdk`), CMake, Ninja, Python 3 | Chrome, Edge or Brave with WebGPU | **WebGPU** (WebAssembly), see [WebGPU and the web](webgpu.md) | `binaries/web/spartan.html` |
+| **Web (Browser)** | [Emscripten](https://emscripten.org/) (`emsdk`), CMake, Ninja, Python 3 | Chrome, Edge or Brave with WebGPU | **WebGPU** (WebAssembly), see [WebGPU and the web](webgpu.md) | `web/spartan.html` |
 
 Hardware ray tracing is optional. Supported GPUs can run [Aether, ReSTIR PT and Reference Path Tracing](rendering.md#global-illumination), as well as ray-traced shadows and reflections. Choose a GI method under **Render Options → Lighting → Global Illumination**.
 
@@ -43,10 +43,10 @@ Pass the Premake action and optionally the graphics backend directly (omitting t
 
 ```powershell
 # Windows: full setup + project generation (d3d12 is default; pass vulkan or webgpu for other backends)
-generate_project_files.bat vs2026 d3d12
+.\generate_project_files.bat vs2026 d3d12
 
 # Windows: fast regenerate without re-running dependency setup
-generate_project_files.bat vs2026 d3d12 --skip-setup
+.\generate_project_files.bat vs2026 d3d12 --skip-setup
 ```
 
 ---
@@ -59,10 +59,10 @@ generate_project_files.bat vs2026 d3d12 --skip-setup
 
    ```powershell
    # interactive launcher (press 1 for DirectX 12, 2 for Vulkan, 3 for WebGPU)
-   generate_project_files.bat
+   .\generate_project_files.bat
 
    # or non-interactive (d3d12 is default; pass vulkan or webgpu for other backends)
-   generate_project_files.bat vs2026 d3d12
+   .\generate_project_files.bat vs2026 d3d12
    ```
 
 2. **Build and run**:
@@ -73,7 +73,7 @@ generate_project_files.bat vs2026 d3d12 --skip-setup
    msbuild spartan.vcxproj /p:Configuration=development /p:Platform=x64 /m
    ```
 
-3. The executable lands in `binaries/` (for example `binaries/spartan_d3d12_development.exe`).
+3. Run `.\spartan_d3d12_development.exe` from the repository root.
 
 ### Linux
 
@@ -105,21 +105,21 @@ Open `spartan.xcworkspace` in Xcode and build.
 1. **Generate and build the native Windows WebGPU backend** (setup automatically downloads and links Google Dawn):
 
    ```powershell
-   generate_project_files.bat vs2026 webgpu   # or press [3] in the interactive menu
+   .\generate_project_files.bat vs2026 webgpu   # or press [3] in the interactive menu
    msbuild spartan.vcxproj /p:Configuration=development /p:Platform=x64 /m
    ```
 
 2. **Populate the WGSL shader cache** (runs headless and exits as soon as all shaders finish compiling; add `--software-gpu` if no GPU is present):
 
    ```powershell
-   .\binaries\spartan_webgpu_development.exe --bake-shaders
+   .\spartan_webgpu_development.exe --bake-shaders
    ```
 
 3. **Build the WebAssembly dependencies, package a world, and serve locally** (requires `emsdk`, CMake, Ninja, Git and Python 3):
 
    ```powershell
    python tools/web_build.py deps                                        # once: wasm32 PhysX, Assimp, FreeImage, Lua, meshoptimizer
-   python tools/web_build.py engine --world pbr_materials_example.world  # outputs binaries/web/spartan.html, .js, .wasm, .data
+   python tools/web_build.py engine --world pbr_materials_example.world  # outputs web/spartan.html, .js, .wasm, .data
    python tools/web_build.py serve                                       # serves http://localhost:8080/spartan.html
    ```
 
@@ -135,8 +135,8 @@ See [WebGPU and the web](webgpu.md) for architecture details, caching rules and 
 | -------- | ------ | ----- |
 | **Action** | `vs2026`, `vs2022`, `gmake`, `gmake2`, `codelite`, `xcode4`, `setup` | `setup` syncs dependencies and runtime files without generating project files |
 | **Graphics API** | `d3d12`, `vulkan`, `metal`, `webgpu` | Defines `API_GRAPHICS_<API>` and selects the matching RHI backend and vendor SDKs (defaults to `d3d12` on Visual Studio, `vulkan` on GNU Make, `metal` on Xcode) |
-| `--skip-setup` | *(flag)* | Regenerates project files using already staged dependencies (same as `[F]` in the launcher) |
-| `--build-tag=<name>` | letters, digits, `_` | Generates an isolated project under `binaries/build/<name>/` with a separate exe name so a running editor binary stays unlocked |
+| `--skip-setup` | *(flag)* | Regenerates project files using already staged dependencies (`[F]` in the launcher) |
+| `--build-tag=<name>` | letters, digits, `_` | Generates an isolated project under `build/<name>/` with a separate exe name so a running editor binary stays unlocked |
 
 ### Build configurations
 
@@ -148,34 +148,33 @@ Generation creates one project, `spartan`, with three configurations:
 | **`debug`** | Stepping & diagnostics | Unoptimized, debug CRT | `spartan_d3d12_debug.exe` |
 | **`release`** | Shipping / benchmarks | Optimized with LTO, symbols kept for crash dumps | `spartan_d3d12.exe` |
 
-Executables are written to `binaries/`; compiler intermediates and symbols go to `binaries/build/`.
+Every configuration writes its executable to the repository root. Object files and Windows symbols go under `build/obj/<api>/`, separated by platform and configuration. For example, `.\generate_project_files.bat vs2026 d3d12 --build-tag=test` puts the solution and intermediates in `build/test/` and produces `spartan_d3d12_test_development.exe` at the root when built in development mode.
 
 ### What setup does
 
 [`tools/setup.lua`](../tools/setup.lua) runs automatically during generation (unless `--skip-setup` is passed). On Windows it executes a verified, cached pipeline:
 
-1. **Sync engine data** — copies `data/` (shaders, fonts, engine textures, prefabs) into `binaries/data/`.
-2. **Core libraries archive** — downloads `libraries.7z` into `third_party/libraries/` and verifies its SHA-256 checksum (skipped automatically when cached).
-3. **Extract libraries** — extracts the archive with 7-Zip, keeping only the files needed for the selected backend.
-4. **Upscaling & frame generation SDKs** *(Vulkan / D3D12)* — verifies or fetches Intel XeSS, NVIDIA DLSS and AMD FidelityFX / FSR runtimes.
-5. **DirectX 12 Agility SDK** *(D3D12 / WebGPU)* — fetches and installs the pinned Agility SDK headers and binaries.
-6. **Steamworks SDK** — fetches the optional Steamworks redistributable headers and binaries.
-7. **Google Dawn** *(WebGPU only)* — downloads Dawn, links `webgpu_dawn.dll`, and stages `tint.exe`.
-8. **Stage runtime binaries** — copies required vendor DLLs into `binaries/third_party/`, Agility DLLs into `binaries/third_party/d3d12/`, and writes `binaries/steam_appid.txt` (Spacewar, app id `480`, for local development).
+1. Download `libraries.7z` into `third_party/libraries/` and verify its SHA-256 checksum, reusing the cached archive if it matches.
+2. Extract the libraries required by the selected backend.
+3. For Vulkan and DirectX 12, prepare Intel XeSS, NVIDIA DLSS and AMD FidelityFX runtimes.
+4. For DirectX 12 and WebGPU, prepare the DirectX 12 Agility SDK.
+5. Prepare the optional Steamworks SDK.
+6. For WebGPU, link `webgpu_dawn.dll` and stage `tint.exe`.
+7. Stage the required DLLs in `third_party/` and Agility components in `third_party/d3d12/`. If Steamworks is available, write `steam_appid.txt` beside the executable for local development.
 
-On Linux and macOS, `tools/linux_dependencies.sh` / `tools/macos_dependencies.sh` build the native third-party libraries, and setup syncs `binaries/data/` and the shader compiler shared libraries.
-
-> **Editing shaders vs other files in `data/`:** when running from a source tree, the engine compiles shaders directly from the repository's `data/shaders/`. After editing non-shader assets in `data/`, re-run setup (`[S]` in the launcher or `generate_project_files.bat setup`) so `binaries/data/` picks up the changes.
+On Linux and macOS, `tools/linux_dependencies.sh` and `tools/macos_dependencies.sh` build dependencies. Setup places runtime libraries beside the executable. All desktop targets read `data/` directly, so editing a shader, font or engine texture requires no setup step.
 
 ### World assets
 
-World definitions (`.world` files) are versioned in `worlds/`. Their binary assets (meshes, textures, materials, audio, scripts and `.car` files) live in `binaries/project/`, which is excluded from Git and downloaded on first launch by the **World Launcher**. See [`worlds/README.md`](../worlds/README.md).
+The repository tracks `worlds/*.world`. Example assets are distributed separately as `project.7z`. Place the matching archive beside the editor and install it in the **World Launcher**. The launcher verifies the archive against `data/project_package.xml` using SHA-256. When the local archive is absent, the launcher uses the published download or converts the previous verified package during installation. Missing world files come from GitHub.
+
+The seven folders at the root of a layout 2 archive are `audio/`, `models/`, `previews/`, `resources/`, `scripts/`, `surfaces/` and `timelines/`. See [World authoring](../worlds/README.md) for asset conventions.
 
 ---
 
 ## Run
 
-By default, the engine switches its working directory to the executable's folder (`binaries/`, see [`source/core/main.cpp`](../source/core/main.cpp)), so resource paths are relative to `binaries/` (`project/...`, `data/...`, `../worlds/...`).
+By default, the executable's directory is the project root. To edit another game, run `.\spartan_d3d12_development.exe --project-root=..\game --world worlds/game.world`. The editor reads assets and writes settings relative to that project's root. The engine still supplies `data/` from beside its executable.
 
 - Launch the executable and choose a world in the **World Launcher**, or press **Ctrl+O**.
 - Press **F5** to play, **F6** to pause, and **Ctrl+P** to search every shortcut.
@@ -184,10 +183,10 @@ By default, the engine switches its working directory to the executable's folder
 
 | Argument | Effect |
 | -------- | ------ |
-| `--world <file>` | Opens a world at startup. Relative paths start in the selected project's `binaries` directory. |
-| `--project-root=<directory>` | Uses an external project containing `worlds`, `binaries/project` and staged engine data in `binaries/data`. |
+| `--world <file>` | Opens a world at startup. Relative paths start at the project root. |
+| `--project-root=<directory>` | Opens a project containing `worlds/`. Relative project paths are resolved from the directory where the command was run. |
 | `-game` | Starts with editor panels hidden (editor code stays in the binary) |
-| `--headless`, `-headless` | Hidden window, no editor UI, no Steam, does not overwrite `spartan.xml`, logs to `binaries/logs/log_headless.txt` |
+| `--headless`, `-headless` | Hidden window, no editor UI, no Steam, does not overwrite `spartan.xml`, logs to `logs/log_headless.txt` |
 | `--mcp-control` | Starts the [MCP bridge](mcp.md) on `127.0.0.1` |
 | `--mcp-port=<n>` | Sets the MCP bridge port (default `47777`) |
 | `--mcp-hidden` | Combined with `--mcp-control`, runs headless |
@@ -201,11 +200,10 @@ By default, the engine switches its working directory to the executable's folder
 Example (driving a live instance through the MCP bridge):
 
 ```powershell
-cd binaries
 .\spartan_d3d12_development.exe --mcp-control --mcp-port=47777 --no-steam
 ```
 
-To open the bundled physics scene at startup, append `--world ../worlds/physics_example.world`. You can also load worlds through the UI or the MCP `world_load` tool.
+To open the bundled physics scene at startup, append `--world worlds/physics_example.world`. You can also load worlds through the UI or the MCP `world_load` tool.
 
 ### Shipping a game
 
@@ -213,21 +211,24 @@ A packaged game is the same executable placed next to a `game.xml` manifest ([`s
 
 ---
 
-## The `binaries/` layout
+## Project layout
+
+A game opens from its root. For `worlds/game.world`, the companion script is `scripts/game.lua` and assets such as `meshes/`, `materials/`, `textures/` and `cars/` live beside `scripts/`. Additional worlds keep private assets in `resources/<name>/`.
 
 | Path | Contents |
 | ---- | -------- |
-| `binaries/` | Executables, `tint.exe` *(WebGPU)*, and `steam_appid.txt` |
-| `binaries/third_party/` | Vendor DLLs (DXC, DLSS, XeSS, FidelityFX, Steam, Dawn); `third_party/d3d12/` holds the Agility SDK. Ship this folder next to the executable |
-| `binaries/data/` | Engine data staged from the repository's `data/` |
-| `binaries/project/` | Project and world assets downloaded by the World Launcher (not in Git) |
-| `binaries/settings/` | `spartan.xml` (persisted cvars), `editor.ini`, game build options |
-| `binaries/logs/` | `log.txt`, `log_headless.txt`, and previous session logs |
-| `binaries/cache/` | Engine-wide generated data (pipeline caches, WebGPU WGSL shader cache) |
-| `binaries/crashes/` | Crash dumps |
-| `binaries/build/` | Compiler intermediates, symbols, and `--build-tag` private builds |
-
-Older layouts that kept settings, logs and caches at the top level migrate automatically on first launch without overwriting existing files.
+| Project root | Executable, `game.xml` for a packaged game, `tint.exe` for WebGPU and optional `steam_appid.txt` |
+| `worlds/` | World definitions |
+| `models/`, `scripts/`, `audio/`, `surfaces/` | Models, Lua scripts, sounds and shared surface textures |
+| `resources/<name>/` | Private assets and scripts for an additional world |
+| `previews/`, `timelines/` | World thumbnails and named sequences |
+| `data/` | Engine shaders, fonts, icons and textures |
+| `third_party/` | Windows runtime DLLs, including Agility under `d3d12/`. In a source checkout this also holds development SDKs, which stay out of exports. |
+| `settings/` | Preferences, editor layout and game build options |
+| `logs/`, `crashes/` | Session logs and crash dumps |
+| `cache/` | Pipeline and shader caches, plus per-world bakes under `generated/<name>/` |
+| `build/` | Compiler intermediates, symbols and tagged projects |
+| `web/` | Browser build output |
 
 ---
 

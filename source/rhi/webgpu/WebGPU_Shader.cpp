@@ -240,7 +240,7 @@ namespace spartan
 
         filesystem::path cache_path(const uint64_t key)
         {
-            return generated_cache::Path(FileSystem::GetExecutableDirectory() + "/cache", "webgpu_shaders", key);
+            return filesystem::path(FileSystem::GetExecutableDirectory()) / "cache/shaders/webgpu" / (to_string(key) + ".bin");
         }
 
         uint64_t to_stage(const RHI_Shader_Type type)

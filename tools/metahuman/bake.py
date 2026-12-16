@@ -251,14 +251,20 @@ def taper_nape(scalp):
     scalp[low, -1] *= 0.30 + 0.70 * blend**2 * (3 - 2*blend)
 
 
+def texture_path(path):
+    path = path.resolve()
+    root = next(folder for folder in path.parents if (folder / "worlds").is_dir())
+    return path.relative_to(root).as_posix()
+
+
 def bake_scalp(model, mesh, scalp, xml):
     """Bake the short-hair underlayer from follicle density in bind space."""
     name = "mh_scalp_density"
     path = model.with_name(name + ".png")
-    relative = path.relative_to(next(p for p in model.parents if p.name.lower() == "project").parent)
+    relative = texture_path(path)
     prefix = '<texture_1 texture_type="0" texture_slot="1" '
     empty = prefix + 'texture_name="" texture_path=""'
-    binding = prefix + f'texture_name="{name}" texture_path="{relative.as_posix()}"'
+    binding = prefix + f'texture_name="{name}" texture_path="{relative}"'
     if binding not in xml.replace("\\", "/") and (empty not in xml or path.exists()):
         raise ValueError("Face color layer 1 or scalp texture is already in use")
 
@@ -300,11 +306,10 @@ def install_skin(folder, model, mesh, scalp):
     textures = ["T_SkinMicro3_N", "T_Pores_Nose_Normal3C", "T_Pores_PoreMask"]
     if not all((folder / (t + ".png")).is_file() for t in textures):
         raise FileNotFoundError("Run the StrandExport commandlet to export the skin layers")
-    project = next(p for p in model.resolve().parents if p.name.lower() == "project")
     xml = material.read_bytes().decode("utf8")
     for slot, name in enumerate(textures, 1):
         path = model.with_name(name + ".png")
-        relative = path.resolve().relative_to(project.parent).as_posix()
+        relative = texture_path(path)
         prefix = f'<texture_{12+slot} texture_type="3" texture_slot="{slot}" '
         if slot == 3:
             # Retain all three mask channels. A normal texture is BC5 and

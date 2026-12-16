@@ -1184,7 +1184,7 @@ namespace spartan
             std::string json = "{\"ok\":true";
             json += ",\"version\":" + json_string(version::c_str());
             const std::filesystem::path working = std::filesystem::current_path();
-            json += ",\"project_root\":" + json_string(working.parent_path().generic_string());
+            json += ",\"project_root\":" + json_string(working.generic_string());
             json += ",\"working_directory\":" + json_string(working.generic_string());
             // The loading worker assigns the new world path. Read it once the world is stable.
             const std::string world = world_io == "idle" ? World::GetFilePath() : std::string();

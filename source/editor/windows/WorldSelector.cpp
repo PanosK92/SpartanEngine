@@ -22,7 +22,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cctype>
 #include <filesystem>
 #include <future>
-#include <unordered_set>
 SP_WARNINGS_OFF
 #include "io/pugixml.hpp"
 SP_WARNINGS_ON
@@ -390,15 +389,9 @@ namespace
         return lowercase_copy(world.name).find("plant") != string::npos;
     }
 
-    string source_label(const string& path)
+    string source_label(const string&)
     {
-        string lowercase_path = lowercase_copy(path);
-        if (lowercase_path.find("project/") != string::npos)
-        {
-            return "project";
-        }
-
-        return "bundled";
+        return spartan::Engine::IsProjectMode() ? "project" : "bundled";
     }
 
     bool world_matches_filter(const spartan::WorldMetadata& world)
@@ -478,114 +471,32 @@ namespace
         return nullptr;
     }
 
-    bool is_asset_only_directory(const string& directory_name)
+    // A world is identified by its filename. Keep the launcher and install check
+    // on the same single directory so nested assets never become launch targets.
+    vector<string> world_paths()
     {
-        string lower = directory_name;
-        transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c)
-        {
-            return static_cast<char>(tolower(c));
-        });
-
-        constexpr const char* resources_suffix = "_resources";
-        constexpr size_t suffix_len            = 10;
-        if (lower.size() >= suffix_len && lower.compare(lower.size() - suffix_len, suffix_len, resources_suffix) == 0)
-        {
-            return true;
-        }
-
-        static const unordered_set<string> skipped =
-        {
-            ".git",
-            "audio",
-            "cache",
-            "fonts",
-            "materials",
-            "meshes",
-            "models",
-            "music",
-            "prefabs",
-            "previews",
-            "scripts",
-            "shaders",
-            "terrain",
-            "textures"
-        };
-
-        return skipped.find(lower) != skipped.end();
-    }
-
-    void scan_directory_recursive(const string& directory, unordered_set<string>& visited, vector<spartan::WorldMetadata>& found)
-    {
+        vector<string> paths;
         error_code error;
-        if (!filesystem::is_directory(directory, error) || error)
+        for (const auto& entry : filesystem::directory_iterator("worlds", error))
         {
-            return;
+            if (!entry.is_regular_file(error) || error)
+                continue;
+            const string path = entry.path().generic_string();
+            if (spartan::FileSystem::IsEngineWorldFile(path))
+                paths.push_back(path);
         }
-
-        // runtime asset junctions can point back into the project, resolve before descending to avoid cycles
-        const auto canonical = filesystem::canonical(directory, error);
-        if (error || !visited.insert(canonical.generic_string()).second)
-        {
-            return;
-        }
-
-        vector<string> subdirectories;
-        for (const auto& entry : filesystem::directory_iterator(directory, filesystem::directory_options::skip_permission_denied, error))
-        {
-            if (error)
-            {
-                break;
-            }
-
-            error_code entry_error;
-            if (entry.is_directory(entry_error))
-            {
-                if (!entry_error && !is_asset_only_directory(entry.path().filename().string()))
-                {
-                    subdirectories.push_back(entry.path().generic_string());
-                }
-            }
-            else if (entry.is_regular_file(entry_error) && !entry_error)
-            {
-                string file_path = entry.path().generic_string();
-                if (spartan::FileSystem::IsEngineWorldFile(file_path))
-                {
-                    spartan::WorldMetadata metadata;
-                    if (spartan::World::ReadMetadata(file_path, metadata))
-                    {
-                        found.push_back(metadata);
-                    }
-                }
-            }
-        }
-
-        for (const string& subdir : subdirectories)
-        {
-            scan_directory_recursive(subdir, visited, found);
-        }
+        return paths;
     }
 
-    // touches no selector state, so the first scan can run on a worker while the editor starts
     vector<spartan::WorldMetadata> collect_world_files()
     {
         vector<spartan::WorldMetadata> found;
-        unordered_set<string> visited;
-
-        vector<string> worlds_dirs = { "worlds", "../worlds" };
-        // an empty worlds/ next to the executable must not hide ../worlds, where downloads install
-        for (const string& worlds_dir : worlds_dirs)
+        for (const string& path : world_paths())
         {
-            const size_t found_before = found.size();
-            scan_directory_recursive(worlds_dir, visited, found);
-            if (found.size() > found_before)
-            {
-                break;
-            }
+            spartan::WorldMetadata metadata;
+            if (spartan::World::ReadMetadata(path, metadata))
+                found.push_back(metadata);
         }
-
-        string project_dir = spartan::ResourceCache::GetProjectDirectory();
-        scan_directory_recursive(project_dir, visited, found);
-
         return found;
     }
 
@@ -708,8 +619,7 @@ namespace
 
     string authored_preview_path(const string& world_file_path)
     {
-        return string(spartan::ResourceCache::GetProjectDirectory()) +
-            "/previews/" +
+        return "previews/" +
             spartan::FileSystem::GetFileNameWithoutExtensionFromFilePath(
                 world_file_path
             ) +
@@ -914,6 +824,11 @@ namespace
             spartan::World::GetResourceDirectory(old_path);
         const string new_resources =
             spartan::World::GetResourceDirectory(new_path);
+        if (old_resources == "./" || new_resources == "./")
+        {
+            SP_LOG_WARNING("The primary game world owns the project folders and cannot be renamed.");
+            return;
+        }
         if (
             !is_same_world_path(old_resources, new_resources) &&
             spartan::FileSystem::Exists(old_resources)
@@ -975,6 +890,8 @@ namespace
 
         const string resources =
             spartan::World::GetResourceDirectory(path);
+        if (resources == "./")
+            return;
         const string preview = authored_preview_path(path);
         const string generated_preview =
             WorldPreviews::GetPreviewPath(path);
@@ -1011,6 +928,8 @@ namespace
             return;
         }
 
+        if (spartan::World::GetResourceDirectory(path) == "./")
+            return;
         const string new_path = unique_copy_world_path(path);
         if (!spartan::FileSystem::CopyFileFromTo(path, new_path))
         {
@@ -1151,11 +1070,12 @@ namespace
         {
             load_selected_world();
         }
-        if (ImGui::MenuItem("Rename", "F2"))
+        const bool can_edit = spartan::World::GetResourceDirectory(world.file_path) != "./";
+        if (ImGui::MenuItem("Rename", "F2", false, can_edit))
         {
             start_world_rename(world_index);
         }
-        if (ImGui::MenuItem("Duplicate"))
+        if (ImGui::MenuItem("Duplicate", nullptr, false, can_edit))
         {
             pending_duplicate_path = world.file_path;
         }
@@ -1185,7 +1105,7 @@ namespace
         }
 
         ImGui::Separator();
-        if (ImGui::MenuItem("Delete", "Del"))
+        if (ImGui::MenuItem("Delete", "Del", false, can_edit))
         {
             pending_delete_path = world.file_path;
         }
@@ -1193,69 +1113,9 @@ namespace
         ImGui::EndPopup();
     }
 
-    // recursive like the launcher scan, so worlds the launcher can list are never reported as missing
-    bool directory_has_world_file(const string& directory, unordered_set<string>& visited)
-    {
-        error_code error;
-        if (!filesystem::is_directory(directory, error) || error)
-        {
-            return false;
-        }
-
-        const auto canonical = filesystem::canonical(directory, error);
-        if (error || !visited.insert(canonical.generic_string()).second)
-        {
-            return false;
-        }
-
-        vector<string> subdirectories;
-        for (const auto& entry : filesystem::directory_iterator(directory, filesystem::directory_options::skip_permission_denied, error))
-        {
-            if (error)
-            {
-                break;
-            }
-
-            error_code entry_error;
-            if (entry.is_regular_file(entry_error) && !entry_error)
-            {
-                if (spartan::FileSystem::IsEngineWorldFile(entry.path().generic_string()))
-                {
-                    return true;
-                }
-            }
-            else if (entry.is_directory(entry_error) && !entry_error)
-            {
-                if (!is_asset_only_directory(entry.path().filename().string()))
-                {
-                    subdirectories.push_back(entry.path().generic_string());
-                }
-            }
-        }
-
-        for (const string& subdirectory : subdirectories)
-        {
-            if (directory_has_world_file(subdirectory, visited))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     bool has_worlds_on_disk()
     {
-        unordered_set<string> visited;
-        for (const char* directory : { "worlds", "../worlds" })
-        {
-            if (directory_has_world_file(directory, visited))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return !world_paths().empty();
     }
 
     void show_world_list()
@@ -1364,13 +1224,13 @@ namespace
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, scaled(panel_rounding));
         const bool project_failed = download_failed && !download_failed_worlds;
-        const char* title         = project_failed ? "Download project assets###download_prompt" : "Download starter worlds###download_prompt";
+        const char* title         = "Install examples###download_prompt";
         if (ImGui::Begin(title, &visible_download_prompt,
             ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoResize))
         {
             draw_panel_background(ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x, ImGui::GetWindowPos().y + ImGui::GetWindowSize().y));
-            const char* body_0 = "No default worlds are present.";
-            const char* body_1 = "Download the project assets and the worlds from GitHub.";
+            const char* body_0 = "The example library is missing.";
+            const char* body_1 = "Place project.7z beside the editor or download the published library.";
             if (project_failed)
             {
                 body_0 = "Installing the project assets failed.";
@@ -1384,9 +1244,9 @@ namespace
             else if (prompt_missing_worlds_only)
             {
                 body_0 = "The world files are missing.";
-                body_1 = "Download them from GitHub into ../worlds, like a clone.";
+                body_1 = "Install the matching world files from GitHub into worlds/.";
             }
-            render_prompt_body(body_0, body_1, reason, download_failed ? "Retry" : "Download", "Not now", download_and_extract, skip_download_prompt);
+            render_prompt_body(body_0, body_1, reason, download_failed ? "Retry" : "Install", "Not now", download_and_extract, skip_download_prompt);
         }
         ImGui::End();
         ImGui::PopStyleVar(2);
@@ -1982,7 +1842,7 @@ namespace
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse;
         if (ImGui::Begin("World Launcher", &visible_world_list, flags))
         {
-            if (spartan::FileSystem::IsDirectoryEmpty(spartan::ResourceCache::GetProjectDirectory()))
+            if (!Updates::IsProjectInstalled())
             {
                 visible_world_list      = false;
                 visible_download_prompt = true;

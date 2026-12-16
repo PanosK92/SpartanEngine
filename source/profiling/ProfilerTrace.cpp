@@ -444,6 +444,17 @@ namespace spartan
             if (costly && costly->duration > budget * 0.15f && (!regression || regression->scope_id != costly->id))
                 add("gpu_pass", costly->name, "Large GPU pass relative to the frame budget. Check its history and overlap before tuning it.",
                     costly->lane, costly->id, costly->start, costly->end);
+
+            // This is context for the capture. The OS sample spans many frames and
+            // cannot identify a specific stall or predict how much time it cost.
+            const auto& usage = c.meta.usage;
+            if (usage.gpu_process > 0 && usage.gpu_system >= 90 && usage.gpu_system - usage.gpu_process >= 15)
+            {
+                char message[192];
+                snprintf(message, sizeof(message), "Spartan used %.0f%% of its busiest GPU engine, %.0f%% total across all processes. Check other GPU workloads before comparing frame times.",
+                    usage.gpu_process, usage.gpu_system);
+                add("gpu_contention", "Possible GPU contention", message, Trace::Other, 0, 0, 0);
+            }
             stable_sort(result.findings.begin(), result.findings.end(), [](const auto& a, const auto& b) { return a.duration > b.duration; });
             stable_sort(result.passes.begin(), result.passes.end(), [](const Pass& a, const Pass& b) { return a.total > b.total; });
         }

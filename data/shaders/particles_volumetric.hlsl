@@ -10,9 +10,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "fog.hlsl"
 #include "shadow_mapping.hlsl"
 #include "light_cluster.hlsl"
-#include "common_particle_fluid.hlsl"
+#include "common_particle_volume.hlsl"
 
 Texture3D<float> tex_volume_age : register(t56);
+Texture3D<float4> tex_volume_noise : register(t86); // tiled Perlin-Worley field shared with clouds
 [[vk::image_format("unknown")]] RWTexture3D<float> tex_volume_age_uav : register(u83);
 
 static const uint particle_render_billboard   = 0u;
@@ -21,53 +22,11 @@ static const uint volume_width                = 160u;
 static const uint volume_height               = 90u;
 static const uint volume_depth                = 64u;
 static const uint volume_voxel_count          = volume_width * volume_height * volume_depth;
-// depth is split exponentially the way the fog volume is, a linear split put the slices a metre and a
-// half apart which is wider than an entire plume, so every particle in it landed in one slice and the
-// march integrated a constant along the ray, which is what made a plume read as a flat screen space
-// blob no matter how much structure the density field carried, exponential spacing spends the slices
-// where the smoke actually is and lands them a fifth of a metre apart at the range a chase camera
-// sits from the wheels
-static const float volume_min_distance        = 0.5f;
-static const float volume_max_distance        = 64.0f;
-static const float volume_density_scale       = 2048.0f;
-static const float volume_color_scale         = 2048.0f;
-// a silhouette only reads when the dense parts go properly opaque while the eroded parts go properly
-// clear, at a third the densest core reached about sixty percent opacity and the whole plume sat in a
-// narrow band of grey, which looks like haze however much structure is in the density field
-static const float volume_extinction_scale    = 1.40f;
-static const float volume_shadow_min_light    = 0.12f;
+static const float volume_density_scale       = 8192.0f;
+static const float volume_color_scale         = 8192.0f;
 // how much of the skylight the medium collects, raise it and smoke goes whiter and flatter, drop it
 // and the warm beam takes over again
-static const float volume_sky_fill            = 0.18f;
-// marching toward the light is what puts a lit face and a shaded core on the plume, and that gradient
-// is the main thing the eye reads as volume, two metres covers a full rolling billow
-static const uint  volume_shadow_taps         = 3u;
-static const uint  volume_shadow_taps_local   = 2u;
-static const float volume_shadow_length       = 2.00f;
-static const float volume_shadow_length_local = 1.65f;
-// a multiplier on the view ray extinction rather than an absolute density, the old three point two was
-// there to make a field clamped at one cast a visible shadow at all, and with the clamp gone it would
-// darken the medium three times harder than the same medium attenuates the camera, which is not a
-// property any medium has
-static const float volume_shadow_density      = 1.15f;
-// the grid is 160x90 across the screen, a twelve pixel block per voxel at 1080p and trilinear
-// filtering smears it wider, so nothing finer can ever live in it and a plume resolves as a smooth
-// ball however many particles feed it, the grid carries the coarse envelope only and these drive the
-// structure carved in per ray sample instead, in world space, at full pixel resolution
-static const float volume_detail_frequency    = 2.75f;
-static const float volume_detail_amount       = 0.58f;
-static const float volume_detail_contrast     = 0.62f;
-static const float volume_detail_drift        = 0.22f;
-static const float3 volume_detail_drift_axis  = float3(0.0f, -1.0f, 0.0f);
-// how far a parcel's noise phase travels over a full lifetime, a little over one cell of the base octave,
-// which is enough that a young parcel and an old one never read the same pattern, and the axis is a
-// diagonal so it never aligns with the drift and beats against it
-static const float3 volume_detail_age_axis    = float3(0.62f, 0.31f, -0.72f);
-static const float  volume_detail_age_span    = 1.30f;
-// the density the erosion is scaled against, the field is no longer capped at one so the threshold it
-// subtracts needs a reference to be a fraction of, this is roughly the density of the thin skirt around
-// a plume, everything below it can be eroded away completely and the core keeps its full range
-static const float volume_detail_reference    = 1.0f;
+static const float volume_sky_fill            = 0.145f;
 // how much of the reprojected grid survives into the next frame, high enough to average the five or so
 // successive splat subsets it takes to cover the live set, low enough that a plume does not tow a ghost,
 // this is the knob for that trade, and a voxel the camera swept across keeps far less because its history
@@ -93,20 +52,6 @@ static const float volume_scatter_gain        = 0.35f;
 uint volume_index(uint3 voxel)
 {
     return voxel.x + voxel.y * volume_width + voxel.z * volume_width * volume_height;
-}
-
-// slice_u runs zero to one across the grid, voxel z holds the range at (z + 0.5) / volume_depth, which
-// is also its texture coordinate, so nothing here needs a half voxel correction
-float volume_slice_to_distance(float slice_u)
-{
-    float k = volume_max_distance / volume_min_distance;
-    return (pow(k, saturate(slice_u)) - 1.0f) / (k - 1.0f) * volume_max_distance;
-}
-
-float volume_distance_to_slice(float dist)
-{
-    float k = volume_max_distance / volume_min_distance;
-    return saturate(log(max(dist, 0.0f) / volume_max_distance * (k - 1.0f) + 1.0f) / log(k));
 }
 
 // metres spanned by one slice at this range, the exponential split makes it a function of distance and
@@ -140,98 +85,28 @@ float volume_phase(float cos_theta, float g)
                 volume_phase_forward_weight);
 }
 
-float volume_noise_hash(float3 p)
+// Two staggered backtraces advect the sub-grid detail with the local flow.
+// Each trace fades out before it resets, bounding stretch inside a vortex.
+float4 volume_turbulence(float3 position, float3 velocity, float time, float age, float footprint)
 {
-    p = frac(p * 0.3183099f + 0.1f);
-    p *= 17.0f;
-    return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-
-float volume_value_noise(float3 p)
-{
-    float3 i = floor(p);
-    float3 f = frac(p);
-    f = f * f * (3.0f - 2.0f * f);
-
-    float2 a = float2(0.0f, 1.0f);
-    return lerp(lerp(lerp(volume_noise_hash(i + a.xxx), volume_noise_hash(i + a.yxx), f.x),
-                     lerp(volume_noise_hash(i + a.xyx), volume_noise_hash(i + a.yyx), f.x), f.y),
-                lerp(lerp(volume_noise_hash(i + a.xxy), volume_noise_hash(i + a.yxy), f.x),
-                     lerp(volume_noise_hash(i + a.xyy), volume_noise_hash(i + a.yyy), f.x), f.y), f.z);
-}
-
-// where in the noise field a parcel of this age, at this point, reads its structure from
-//
-// the field used to be a function of world position and the clock alone, so it slid past the smoke like
-// a projected texture and the eye read the slide rather than the smoke, which is the single thing that
-// most makes a plume look like drifting fog. offsetting the lookup by the parcel's own age fixes the
-// pattern in the parcel's frame instead, so a puff keeps its structure as it travels and two puffs of
-// different ages never share one, and because a parcel's age advances as it lives, the structure inside
-// it evolves on its own without the field having to move at all
-//
-// the clock term is kept but small, in a steady plume the age field stops changing in space, so with the
-// age term alone a burnout that had reached equilibrium would sit there frozen like marble
-float3 volume_detail_phase(float age, float time)
-{
-    return volume_detail_age_axis * age * volume_detail_age_span +
-           volume_detail_drift_axis * time * volume_detail_drift;
-}
-
-// each octave scales the same phase offset with its own frequency, so the whole field shifts with the
-// parcel coherently rather than the octaves sliding apart from one another
-float volume_detail_noise(float3 position, float3 phase)
-{
-    // Bend the detail coordinates into sheets before sampling the small scales.
-    // The low-frequency warp breaks up round noise cells without doubling noise taps.
-    float3 warp = sin(position.yzx * 0.47f + phase.zxy * 0.31f)
-                + sin(position.zxy * 0.31f - phase.yzx * 0.23f);
-    position += warp * 0.42f;
-    float sum  = 0.0f;
-    float amp  = 0.5f;
-    float freq = 1.0f;
-
-    [unroll]
-    for (uint i = 0u; i < 3u; i++)
-    {
-        sum  += amp * volume_value_noise(position * freq + phase * freq);
-        amp  *= 0.5f;
-        freq *= 2.37f;
-    }
-
-    return sum * (1.0f / 0.875f);
-}
-
-// erosion subtracts from the envelope and rescales what survives, so a saturated core comes back out at
-// full strength while the thin skirt around it drops to nothing, that cut edge is what reads as smoke,
-// modulating the density instead would only dim the ball and leave it a ball
-float volume_carve_density(float density, float3 position, float time, float age)
-{
-    float n = volume_detail_noise(position * volume_detail_frequency, volume_detail_phase(age, time));
-    // subtractive in absolute density now that the field is not capped at one, the old form divided by
-    // one minus the threshold and saturated, which put back the exact clip the resolve stopped applying,
-    // so every gain in dynamic range died here
-    float e = (1.0f - n) * volume_detail_amount * volume_detail_reference;
-    // Absolute erosion erased young, sparse smoke behind a moving car. Bound it
-    // by local density so detail can shape a thin wisp without deleting it.
-    float carved = max(density - min(e, density * 0.75f), 0.0f);
-
-    // erosion alone only ever shows around the fringe because the core stands far above the threshold,
-    // so the field needs a multiplicative term as well to break up the middle
-    float filament = smoothstep(0.24f, 0.72f, n);
-    return carved * lerp(1.0f - volume_detail_contrast, 1.15f, filament);
-}
-
-// the shadow ray only needs to know roughly how much medium stands in the way, so it runs the shaping
-// octave alone, the finer ones would not survive a four tap integration anyway
-float volume_carve_density_coarse(float density, float3 position, float time, float age)
-{
-    // the phase is in cells of the base octave, same convention as the full carve
-    float3 p = position * volume_detail_frequency + volume_detail_phase(age, time);
-
-    float n = volume_value_noise(p);
-    float e = (1.0f - n) * volume_detail_amount * volume_detail_reference;
-
-    return max(density - min(e, density * 0.75f), 0.0f);
+    float clock = time * 2.0f + dot(position, float3(0.13f, 0.17f, -0.09f));
+    float2 phase = frac(clock + float2(0.0f, 0.5f));
+    float blend = smoothstep(0.0f, 1.0f, abs(phase.x * 2.0f - 1.0f));
+    float3 p = position * 0.34f + float3(0.15f, -0.27f, 0.18f) * age;
+    float3 flow = velocity * min(1.0f, 3.2f / max(length(velocity), 0.001f)) * 0.17f;
+    float3 a = p - (phase.x - 0.5f) * flow;
+    float3 b = p - (phase.y - 0.5f) * flow;
+    float4 curl = lerp(tex_volume_noise.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), a, 0),
+                       tex_volume_noise.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), b, 0), blend);
+    float3 fold = (curl.gba - 0.48f) * float3(0.35f, -0.18f, 0.10f);
+    // Blend samples, since interpolating the coordinates cancels the flow
+    // and leaves stationary grain when the plume moves past the camera.
+    float4 detail = lerp(tex_volume_noise.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), a.zxy * 2.35f + fold, 0),
+                         tex_volume_noise.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), b.zxy * 2.35f + fold, 0), blend);
+    float band = 1.0f - smoothstep(0.018f, 0.075f, footprint);
+    float coarse = dot(curl.gba, float3(0.63f, 0.26f, 0.11f));
+    float fine = dot(detail.gba - 0.48f, float3(0.65f, 0.28f, 0.14f));
+    return float4(fold, coarse + fine * band);
 }
 
 float3 volume_world_position(uint3 voxel)
@@ -291,6 +166,11 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         return;
     }
 
+    if (index < volume_width * volume_height)
+    {
+        particle_volume_density[volume_voxel_count + 2u * index]      = asuint(volume_max_distance);
+        particle_volume_density[volume_voxel_count + 2u * index + 1u] = 0u;
+    }
     particle_volume_density[index]         = 0u;
     particle_volume_color[index * 4u + 0u] = 0u;
     particle_volume_color[index * 4u + 1u] = 0u;
@@ -415,9 +295,11 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     float want_y       = projected_radius.y * lerp(0.65f, 1.00f, volume_hash(uint3(5u, 23u, 59u), particle_seed));
     float want_d       = radius_world / thickness * lerp(0.78f, 1.16f, volume_hash(uint3(7u, 29u, 67u), particle_seed));
 
-    float radius_x = clamp(want_x, 0.5f, 10.0f);
-    float radius_y = clamp(want_y, 0.5f, 10.0f);
-    float radius_d = clamp(want_d, 0.35f, 6.0f);
+    // Cover neighbouring sample centres even for a sub-voxel puff. The volume
+    // correction below preserves its mass as it moves between depth slices.
+    float radius_x = clamp(sqrt(want_x * want_x + 1.44f), 1.2f, 12.0f);
+    float radius_y = clamp(sqrt(want_y * want_y + 1.44f), 1.2f, 12.0f);
+    float radius_d = clamp(sqrt(want_d * want_d + 1.44f), 1.2f, 6.0f);
     if (!all(isfinite(center)) || !isfinite(radius_x) || !isfinite(radius_y) || !isfinite(radius_d))
     {
         return;
@@ -443,9 +325,13 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 
     // smoke that also lives in the fluid grid is already there as density, inside the grid its particles
     // are only tracers waiting to carry the trail on past the faces, so they come in as the grid goes out
-    if (emitter.fluid_tracer != 0u)
+    if (particle.fluid_deposited != 0u)
     {
-        mass_scale *= 1.0f - fluid_weight(particle.position);
+        // Match the deposited mass of the solver as an expanding tracer
+        // leaves the grid. Otherwise it brightens abruptly at the boundary.
+        float reference = lerp(particle.start_size, particle.end_size, 0.60f);
+        float dilution = pow(saturate(reference / max(particle.size, 0.001f)), 2.35f);
+        mass_scale *= 0.38f * dilution * (1.0f - fluid_weight(particle.position));
         if (mass_scale <= 0.0f)
         {
             return;
@@ -500,6 +386,56 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 
 #elif defined(VOLUME_RESOLVE)
 
+// Positive float distances sort in the same order as their bit patterns. Both
+// grids reduce into these bounds, which are only used to skip empty ray segments.
+void include_volume_interval(uint2 xy, float near_t, float far_t)
+{
+    uint slot = volume_voxel_count + 2u * (xy.x + xy.y * volume_width);
+    InterlockedMin(particle_volume_density[slot], asuint(max(near_t, 0.0f)));
+    InterlockedMax(particle_volume_density[slot + 1u], asuint(min(far_t, volume_max_distance)));
+}
+
+void include_fluid_brick(uint3 brick)
+{
+    // Eight trilinear samples cover every cell of a 4^3 brick. Density cannot
+    // be negative, so an empty brick cannot hide a thin tread jet.
+    float3 corner = float3(brick * 4u);
+    float peak = 0.0f;
+    [unroll]
+    for (uint i = 0; i < 8; ++i)
+    {
+        float3 uvw = (corner + 1.0f + 2.0f * float3(i & 1u, (i >> 1u) & 1u, i >> 2u)) / float3(fluid_resolution);
+        peak = max(peak, tex_fluid_scalar.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0).r);
+    }
+    if (peak < 0.0001f)
+        return;
+
+    // Bound the full trilinear support, including half a cell outside the brick.
+    float3 center = fluid_origin() + (corner + 2.0f) * fluid_cell_size();
+    float radius = 2.5f * sqrt(3.0f) * fluid_cell_size();
+    float dist = distance(center, get_camera_position());
+    float4 clip = mul(float4(center, 1.0f), get_view_projection());
+    float4x4 proj = get_projection();
+    float2 slope = abs(float2(proj[0][0], proj[1][1]));
+    if (clip.w <= -radius || dist - radius >= volume_max_distance ||
+        any(abs(clip.xy) > clip.w + radius * sqrt(1.0f + slope * slope)))
+        return;
+
+    float2 size = float2(volume_width, volume_height);
+    float2 lo = 0.0f, hi = size - 1.0f;
+    if (clip.w > radius)
+    {
+        float2 uv = ndc_to_uv(clip.xy / clip.w);
+        float2 extent = (slope * 0.5f + abs(uv - 0.5f)) * radius / (clip.w - radius);
+        lo = max(lo, floor((uv - extent) * size));
+        hi = min(hi, floor((uv + extent) * size));
+    }
+
+    [loop] for (int y = (int)lo.y; y <= (int)hi.y; ++y)
+    [loop] for (int x = (int)lo.x; x <= (int)hi.x; ++x)
+        include_volume_interval(uint2(x, y), dist - radius, dist + radius);
+}
+
 [numthreads(8, 8, 4)]
 void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
@@ -507,6 +443,9 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     {
         return;
     }
+
+    if (fluid_enabled() && all(dispatch_thread_id < fluid_resolution / 4u))
+        include_fluid_brick(dispatch_thread_id);
 
     uint index = volume_index(dispatch_thread_id);
     uint density_u = particle_volume_density[index];
@@ -528,16 +467,16 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
 
     // rgb albedo, a density; age lives in the companion R8_Unorm volume
-    float4 current     = float4(saturate(rgb), density);
+    float4 current     = float4(saturate(rgb) * density, density);
     float  current_age = saturate(age);
 
     bool reset_history = pass_bool(pass_particles_volumetric::reset_history);
     float4 result     = current;
     float  result_age = current_age;
-    if (!reset_history)
+    if (!reset_history && pass_bool(pass_particles_volumetric::subsampled))
     {
         float3 world_position = volume_world_position(dispatch_thread_id);
-        float4 prev_clip = mul(float4(world_position, 1.0f), get_view_projection_previous_unjittered());
+        float4 prev_clip = mul(float4(world_position, 1.0f), get_view_projection_previous());
         if (prev_clip.w > 0.0f)
         {
             float3 prev_ndc  = prev_clip.xyz / prev_clip.w;
@@ -550,7 +489,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
                 float  history_age = tex_volume_age.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), float3(prev_uv, prev_w), 0.0f);
                 if (all(isfinite(history)) && isfinite(history_age))
                 {
-                    history.rgb = saturate(history.rgb);
+                    history.rgb = max(history.rgb, 0.0f);
                     history.a   = max(history.a, 0.0f);
                     history_age = saturate(history_age);
 
@@ -558,88 +497,87 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
                     float voxel_motion = length(uv_delta * float2((float)volume_width, (float)volume_height));
                     float keep = lerp(volume_history_keep, volume_history_keep_moving, saturate(voxel_motion * 0.5f));
 
-                    float new_density = lerp(current.a, history.a, keep);
-                    float w_cur       = current.a * (1.0f - keep);
-                    float w_hist      = history.a * keep;
-                    float w_sum       = w_cur + w_hist;
-                    float3 blended_rgb = w_sum > 0.0001f ? (current.rgb * w_cur + history.rgb * w_hist) / w_sum : current.rgb;
-                    result     = float4(saturate(blended_rgb), new_density);
+                    // Interpolate premultiplied color so empty neighbours cannot
+                    // turn the edge of a white wisp black during reprojection.
+                    result = lerp(current, history, keep);
+                    float w_cur  = current.a * (1.0f - keep);
+                    float w_hist = history.a * keep;
+                    float w_sum  = w_cur + w_hist;
                     result_age = w_sum > 0.0001f ? (current_age * w_cur + history_age * w_hist) / w_sum : current_age;
                 }
             }
         }
     }
 
+    if (result.a > 0.0005f)
+    {
+        float slice = (float)dispatch_thread_id.z + 0.5f;
+        include_volume_interval(dispatch_thread_id.xy, volume_slice_to_distance((slice - 1.0f) / volume_depth),
+                                volume_slice_to_distance((slice + 1.0f) / volume_depth));
+    }
     tex3d_uav[dispatch_thread_id]          = result;
     tex_volume_age_uav[dispatch_thread_id] = result_age;
 }
 
 #elif defined(VOLUME_COMPOSITE)
 
-// the grid is indexed by screen position and camera distance, so stepping through it toward the light
-// means projecting each step back to where it lands on screen
-float3 volume_uv_from_world(float3 world_position)
+// Smoke may reach the windshield from any side. Start an interior view at
+// the exit of the cabin even if the camera is outside the active fluid grid.
+float volume_cabin_exit(float3 direction)
 {
-    float4 clip = mul(float4(world_position, 1.0f), buffer_frame.view_projection);
-    float2 ndc  = clip.xy / max(clip.w, 0.0001f);
-    float2 uv   = ndc * float2(0.5f, -0.5f) + 0.5f;
-
-    return float3(uv, volume_distance_to_slice(distance(world_position, get_camera_position())));
-}
-
-// the medium at a point: full RGB albedo, parcel age, and combined density from froxels + fluid
-void volume_medium_rgb(float3 uvw, float3 world_position, out float3 albedo, out float age, out float density)
-{
-    float4 froxel = tex3d.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0);
-    float  f_age  = tex_volume_age.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0);
-    if (!all(isfinite(froxel)) || !isfinite(f_age))
-    {
-        albedo  = 0.0f;
-        age     = 0.0f;
-        density = 0.0f;
-    }
-    else
-    {
-        albedo  = saturate(froxel.rgb);
-        age     = saturate(f_age);
-        density = max(froxel.a, 0.0f);
-    }
-
-    float3 fluid_albedo;
-    float  fluid_age;
-    float  fluid_density;
-    fluid_sample_medium_rgb(world_position, fluid_albedo, fluid_age, fluid_density);
-    if (fluid_density > 0.0f)
-    {
-        float total = density + fluid_density;
-        float inv   = 1.0f / max(total, 0.0001f);
-        albedo      = (albedo * density + fluid_albedo * fluid_density) * inv;
-        age         = (age * density + fluid_age * fluid_density) * inv;
-        density     = total;
-    }
-}
-
-float volume_self_shadow_ex(float3 position, float3 light_dir, float time, uint taps, float shadow_len, float jitter)
-{
-    float step_length   = shadow_len / (float)taps;
-    float optical_depth = 0.0f;
-
     [loop]
-    for (uint i = 0u; i < taps; i++)
+    for (uint i = 0; i < pass_uint(pass_particles_fluid::body_count); ++i)
     {
-        float3 p   = position + light_dir * (((float)i + jitter) * step_length);
-        float3 uvw = volume_uv_from_world(p);
-        float3 dummy_albedo;
-        float  s_age;
-        float  s_density;
-        volume_medium_rgb(uvw, p, dummy_albedo, s_age, s_density);
-        if (s_density > 0.0005f)
+        ParticleFluidRecord body = particle_fluid_scene[fluid_body_offset + i * 2u];
+        float3 delta = get_camera_position() - body.a.xyz;
+        if (dot(delta, delta) > 16.0f)
+            continue;
+
+        float3x3 frame = float3x3(body.b.xyz, body.c.xyz, body.d.xyz);
+        float3 local = mul(frame, delta);
+        float3 extents = float3(body.b.w * 0.88f, body.c.w, body.d.w * 0.58f);
+        if (all(abs(local) < extents))
         {
-            optical_depth += volume_carve_density_coarse(s_density, p, time, s_age) * step_length;
+            float3 d = mul(frame, direction);
+            float3 exit_t = (extents - sign(d) * local) / max(abs(d), 0.00001f);
+            return min(exit_t.x, min(exit_t.y, exit_t.z));
         }
     }
+    return 0.0f;
+}
 
-    return exp(-optical_depth * volume_shadow_density * volume_extinction_scale);
+// Premultiplied froxel color and fluid mass are mixed before erosion. The
+// same eddies displace the silhouette and break its thin edges into wisps.
+float volume_medium(float3 uvw, float3 pos, float time, float footprint, out float3 albedo)
+{
+    albedo = 0.0f;
+    float4 froxel = tex3d.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0);
+    float weight = fluid_weight(pos);
+    float4 scalar = weight > 0.0f ? fluid_sample_scalar(pos) : 0.0f;
+    float density = froxel.a + weight * scalar.r;
+    if (density < 0.001f || !all(isfinite(froxel)))
+        return 0.0f;
+
+    float4 air = weight > 0.0f ? fluid_sample_air(pos) : 0.0f;
+    if (air.w >= 0.5f)
+        return 0.0f;
+    float3 drift = lerp(buffer_frame.wind * 0.35f + float3(0.0f, 0.22f, 0.0f), air.xyz, weight);
+    float age = froxel.a > 0.0f ? tex_volume_age.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0) : 0.0f;
+    age = saturate((age * froxel.a + weight * scalar.b) / density);
+    float4 turbulence = volume_turbulence(pos, drift, time, age, footprint);
+    float3 color = froxel.rgb;
+    if (weight * scalar.r > 0.0001f)
+    {
+        float3 folded = pos + turbulence.xyz * (1.0f - air.w) * lerp(0.65f, 1.65f, age);
+        float mass = weight * fluid_sample_scalar(folded).r;
+        color += mass * fluid_sample_color(folded);
+        density = froxel.a + mass;
+    }
+    albedo = saturate(color / max(density, 0.0001f));
+    float core = smoothstep(0.20f, 2.8f, density);
+    float edge = 0.49f + age * 0.10f - core * 0.10f;
+    float filament = smoothstep(edge - 0.13f, edge + 0.15f, turbulence.w);
+    return density * lerp(0.025f + core * 0.06f, 1.85f, filament);
 }
 
 #ifdef RAY_TRACING_ENABLED
@@ -669,7 +607,7 @@ float trace_volume_shadow_ray(Light light, float3 sample_pos, float3 light_dir)
 }
 #endif
 
-float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_direction, uint2 pixel, float2 uv, bool self_shadow, bool local_self_shadow, float time, float jitter)
+float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_direction, uint2 pixel, float2 uv)
 {
     Surface surface = build_volume_surface(sample_pos, ray_direction, pixel, uv);
 
@@ -678,7 +616,7 @@ float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_dir
 
     float3 light_dir;
     float local_atten;
-    compute_volumetric_light_sample(light, sample_pos, light_dir, local_atten);
+    compute_volumetric_light_sample(light, sample_pos, light_dir, local_atten, 0.08f);
     if (local_atten <= 0.0f)
     {
         return 0.0f;
@@ -699,8 +637,8 @@ float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_dir
     #ifdef RAY_TRACING_ENABLED
         if (is_ray_traced_shadows_enabled() || is_restir_pt_enabled())
         {
-            // Keep inline RT occlusion for the dominant directional light; local lights rely on attenuation + self-shadowing
-            visibility = light.is_directional() ? trace_volume_shadow_ray(light, sample_pos, light_dir) : 1.0f;
+            if (pass_bool(pass_particles_fluid::trace_scene))
+                visibility = trace_volume_shadow_ray(light, sample_pos, light_dir);
         }
         else
     #endif
@@ -717,28 +655,30 @@ float3 evaluate_volume_light(uint light_index, float3 sample_pos, float3 ray_dir
 
     float phase = volume_phase(dot(ray_direction, light_dir), light.is_directional() ? volume_phase_directional : volume_phase_local);
 
-    if (self_shadow)
+    float reach = 3.2f;
+    if (!light.is_directional())
     {
-        visibility *= volume_self_shadow_ex(sample_pos, light_dir, time, volume_shadow_taps, volume_shadow_length, jitter);
+        float3 target = light.is_area() ? light.compute_closest_point_on_area(sample_pos) : light.position;
+        reach = min(2.4f, distance(sample_pos, target));
     }
-    else if (local_self_shadow && (local_atten * light.intensity) > 0.04f)
-    {
-        visibility *= volume_self_shadow_ex(sample_pos, light_dir, time, volume_shadow_taps_local, volume_shadow_length_local, jitter);
-    }
+    visibility *= particle_transmittance(sample_pos, light_dir, reach, light.is_directional() ? 5u : 4u, true);
 
     return light.color * light.intensity * local_atten * visibility * phase;
 }
 
-float3 evaluate_volume_lighting(float3 sample_pos, float3 ray_direction, uint2 pixel, float2 uv, float time, float jitter)
+float3 evaluate_volume_lighting(float3 sample_pos, float3 ray_direction, uint2 pixel, float2 uv)
 {
     // skylight plus subtle night sky / stadium-haze ambient floor so unlit night plumes stay softly legible instead of crushing to black
     float3 night    = (night_sky_radiance(0.35f) + night_airglow_rad * 1.15f) * 1.45f;
-    float3 lighting = particle_sky_radiance(get_sky_fill_radiance() * volume_sky_fill) + night;
+    float sky_visibility = particle_transmittance(sample_pos, float3(0, 1, 0), 2.5f, 4u, true);
+    float3 sky = particle_sky_radiance(get_sky_fill_radiance() * volume_sky_fill) + night;
+    // A broad hemisphere still illuminates a core occluded from the zenith.
+    float3 lighting = sky * lerp(0.26f, 1.0f, sky_visibility);
     uint total_lights = buffer_frame.cluster_light_count;
 
     if (total_lights > 0u)
     {
-        lighting += evaluate_volume_light(0u, sample_pos, ray_direction, pixel, uv, true, false, time, jitter);
+        lighting += evaluate_volume_light(0u, sample_pos, ray_direction, pixel, uv);
     }
 
     if (total_lights > 1u)
@@ -748,177 +688,117 @@ float3 evaluate_volume_lighting(float3 sample_pos, float3 ray_direction, uint2 p
         uint flat_id = cluster_flat(cid);
         uint2 range  = cluster_light_grid[flat_id];
 
-        // 4 nearest local lights cover headlights, taillights, brake lights, and nearby floodlights
-        const uint max_local_lights = 4u;
-        uint light_count = min(range.y, max_local_lights);
+        // Clusters are in light ID order. Restrict the expensive visibility work
+        // to lights whose cone and range actually reach the scattering sample.
+        uint light_count = range.y;
 
         [loop]
         for (uint k = 0u; k < light_count; k++)
         {
             uint light_index = cluster_light_indices[range.x + k];
-            lighting += evaluate_volume_light(light_index, sample_pos, ray_direction, pixel, uv, false, k < 2u, time, jitter);
+            lighting += evaluate_volume_light(light_index, sample_pos, ray_direction, pixel, uv);
         }
     }
 
     return lighting;
 }
 
-float4 march_particle_volume(uint2 pixel, float3 scene_pos, float scene_distance)
+// Four columns bound the support of a trilinear froxel sample.
+float2 particle_ray_interval(float2 uv)
 {
-    float2 uv = (float2(pixel) + 0.5f) / buffer_frame.resolution_render;
-    if (scene_distance <= 0.05f)
+    int2 base = int2(floor(uv * float2(volume_width, volume_height) - 0.5f));
+    float2 interval = float2(volume_max_distance, 0.0f);
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
     {
-        return float4(0, 0, 0, 1);
+        uint2 xy = clamp(base + int2(i & 1u, i >> 1u), 0, int2(volume_width, volume_height) - 1);
+        uint slot = volume_voxel_count + 2u * (xy.x + xy.y * volume_width);
+        interval.x = min(interval.x, asfloat(particle_volume_density[slot]));
+        interval.y = max(interval.y, asfloat(particle_volume_density[slot + 1u]));
     }
-
-    float transmittance = 1.0f;
-    float3 scattering = 0.0f;
-    float3 ray_direction = normalize(scene_pos - get_camera_position());
-    float time = fmod((float)buffer_frame.time, 600.0f);
-    float jitter = noise_blue(float2(pixel));
-
-    const uint  max_steps     = 32u;
-    const float enter_density = 0.002f;
-    float initial_step = max(0.38f, volume_slice_thickness(0.0f) * 3.5f);
-
-    float t = jitter * initial_step;
-    float3 lighting = 0.0f;
-    uint light_phase = 0u;
-    bool in_medium = false;
-
-    [loop]
-    for (uint i = 0u; i < max_steps; i++)
-    {
-        if (t >= scene_distance || transmittance < 0.03f)
-        {
-            break;
-        }
-
-        float3 sample_pos = get_camera_position() + ray_direction * t;
-        float3 sample_albedo;
-        float  sample_age;
-        float  sample_density;
-        volume_medium_rgb(float3(uv, volume_distance_to_slice(t)), sample_pos, sample_albedo, sample_age, sample_density);
-        float empty_step = max(0.35f, volume_slice_thickness(t) * 3.2f);
-        if (sample_density <= enter_density)
-        {
-            t += empty_step;
-            light_phase = 0u;
-            in_medium = false;
-            continue;
-        }
-
-        // refine entry boundary on first hit so coarse jitter does not produce 2x2 block halftoning
-        if (!in_medium)
-        {
-            in_medium = true;
-            float back_t = max(t - 0.5f * empty_step, 0.0f);
-            float3 back_pos = get_camera_position() + ray_direction * back_t;
-            float3 back_albedo;
-            float  back_age;
-            float  back_density;
-            volume_medium_rgb(float3(uv, volume_distance_to_slice(back_t)), back_pos, back_albedo, back_age, back_density);
-            if (back_density > enter_density)
-            {
-                t              = back_t;
-                sample_pos     = back_pos;
-                sample_albedo  = back_albedo;
-                sample_age     = back_age;
-                sample_density = back_density;
-            }
-        }
-
-        // Resolve dense billows cleanly while spending fewer samples in thin fringes.
-        float slice_fraction = lerp(1.25f, 0.65f, saturate(sample_density * 2.0f));
-        float fine_step = clamp(volume_slice_thickness(t) * slice_fraction, 0.06f, 0.38f);
-        float density = volume_carve_density(sample_density, sample_pos, time, sample_age);
-
-        if (density > 0.0001f)
-        {
-            if (light_phase == 0u)
-            {
-                lighting = evaluate_volume_lighting(sample_pos, ray_direction, pixel, uv, time, jitter);
-            }
-            light_phase = (light_phase + 1u) % 3u;
-
-            float optical_depth = density * fine_step * volume_extinction_scale;
-
-            float3 in_scatter = 0.0f;
-            float order_extinction = 1.0f;
-            float order_gain = 1.0f;
-
-            [unroll]
-            for (uint o = 0u; o < volume_scatter_octaves; o++)
-            {
-                in_scatter       += lighting * order_gain * (1.0f - exp(-optical_depth * order_extinction));
-                order_extinction *= volume_scatter_falloff;
-                order_gain       *= volume_scatter_gain;
-            }
-
-            FogTransport fog = sample_fog_volume(render_uv_to_screen_uv(uv), t);
-            float step_transmittance = exp(-optical_depth);
-            scattering += transmittance * (fog.transmittance * sample_albedo * in_scatter
-                + fog.scattering * (1.0f - step_transmittance));
-            transmittance *= step_transmittance;
-        }
-
-        t += fine_step;
-    }
-
-    return float4(scattering, transmittance);
-}
-
-float3 particle_scene_position(uint2 pixel)
-{
-    float2 uv = (float2(pixel) + 0.5f) / buffer_frame.resolution_render;
-    return get_position(tex_depth.Load(int3(pixel, 0)).r, render_uv_to_screen_uv(uv));
+    return interval;
 }
 
 [numthreads(8, 8, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
-    uint2 tile_offset = uint2(pass_uint(pass_particles_volumetric::tile_offset_x), pass_uint(pass_particles_volumetric::tile_offset_y));
-    uint2 base = (thread_id.xy + tile_offset * 8u) * 2u;
-    uint2 dimensions = uint2(get_render_resolution_active());
-    if (any(base >= dimensions)) return;
-    uint phase = buffer_frame.frame & 3u;
-    uint2 origin = min(base + uint2(phase & 1u, phase >> 1u), dimensions - 1u);
-    float3 scene = particle_scene_position(origin);
-    float distance0 = min(length(scene - get_camera_position()), volume_max_distance);
-    float4 shared_medium = march_particle_volume(origin, scene, distance0);
-    bool shared_empty = !any(shared_medium.rgb > 0.0f) && shared_medium.a >= 0.999f;
-    // The 3D density grid varies slowly over a pixel quad. At silhouettes,
-    // integrate to the actual receiver so foreground objects still clip smoke.
-    [unroll] for (uint i = 0u; i < 4u; ++i)
-    {
-        uint2 pixel = base + uint2(i & 1u, i >> 1u);
-        if (any(pixel >= dimensions)) continue;
-        float4 medium = shared_medium;
-        if (any(pixel != origin))
-        {
-            float3 other = particle_scene_position(pixel);
-            float d = min(length(other - get_camera_position()), volume_max_distance);
-            if (abs(d - distance0) > max(0.03f, 0.005f * min(d, distance0)))
-            {
-                // If the ray up to distance0 contained zero smoke, any strictly closer silhouette
-                // prefix along the same 2x2 pixel quad is also empty; skip redundant raymarching.
-                if (!(shared_empty && d <= distance0))
-                {
-                    medium = march_particle_volume(pixel, other, d);
-                }
-            }
-        }
-        if (!any(medium.rgb > 0.0f) && medium.a >= 0.999f) continue;
-        float4 frame = tex_uav[pixel];
-        frame.rgb = frame.rgb * medium.a + medium.rgb;
-        tex_uav[pixel] = frame;
+    uint2 pixel = thread_id.xy;
+    float2 resolution = get_render_resolution_active();
+    if (any(pixel >= uint2(resolution)))
+        return;
 
-        float4 bias    = tex_uav2[pixel];
-        float vol_mask = saturate(1.0f - medium.a);
-        bias.r         = max(bias.r, vol_mask);
-        bias.g         = max(bias.g, vol_mask);
-        tex_uav2[pixel] = bias;
+    float2 uv = (float2(pixel) + 0.5f) / resolution;
+    float2 interval = particle_ray_interval(uv);
+    if (interval.y <= interval.x)
+        return;
+
+    float depth = tex_depth.Load(int3(pixel, 0)).r;
+    float3 ray = get_position(max(depth, 0.000001f), uv) - get_camera_position();
+    float scene_distance = length(ray);
+    float end = min(interval.y, scene_distance);
+    if (end <= interval.x || scene_distance < 0.001f)
+        return;
+
+    float3 direction = ray / scene_distance;
+    float time = fmod((float)buffer_frame.time, 600.0f);
+    float jitter = lerp(0.32f, 0.68f, noise_blue(float2(pixel)));
+    float pixel_width = 2.0f / (resolution.y * abs(get_projection()[1][1]));
+    float transmittance = 1.0f;
+    float3 scattering = 0.0f;
+    float3 lighting = 0.0f;
+    float next_light = -1.0f;
+    FogTransport fog = (FogTransport)0;
+    // Anchor the integration lattice to the camera, not to a varying column
+    // bound. Always integrate the final partial step up to the actual surface.
+    float t = max(floor(interval.x * 10.0f) * 0.1f, volume_cabin_exit(direction));
+    const uint max_steps = 96u;
+    [loop]
+    for (uint i = 0u; i < max_steps && t < end && transmittance > 0.008f; ++i)
+    {
+        float step = clamp(t * 0.0125f, 0.10f, 0.42f);
+        step = min(end - t, max(step, (end - t) / float(max_steps - i)));
+        float sample_t = t + jitter * step;
+        t += step;
+        float3 pos = get_camera_position() + direction * sample_t;
+        float3 albedo;
+        float density = volume_medium(float3(uv, volume_distance_to_slice(sample_t)), pos, time, sample_t * pixel_width, albedo);
+        if (density < 0.001f)
+            continue;
+
+        if (sample_t >= next_light)
+        {
+            lighting = evaluate_volume_lighting(pos, direction, pixel, uv);
+            fog = sample_fog_volume(uv, sample_t);
+            next_light = sample_t + max(0.32f, step * 2.9f);
+        }
+
+        float optical_depth = density * step * volume_extinction_scale;
+        float step_transmittance = exp(-optical_depth);
+        float scattered = 1.0f - step_transmittance;
+        float order_gain = volume_scatter_gain;
+        [unroll]
+        for (uint order = 1u; order < volume_scatter_octaves; ++order)
+        {
+            optical_depth *= volume_scatter_falloff;
+            scattered += order_gain * (1.0f - exp(-optical_depth));
+            order_gain *= volume_scatter_gain;
+        }
+
+        scattering += transmittance * (fog.transmittance * albedo * lighting * scattered
+                    + fog.scattering * (1.0f - step_transmittance));
+        transmittance *= step_transmittance;
     }
+
+    if (transmittance >= 0.9999f)
+        return;
+
+    float4 frame = tex_uav[pixel];
+    frame.rgb = frame.rgb * transmittance + scattering;
+    tex_uav[pixel] = frame;
+
+    float4 bias = tex_uav2[pixel];
+    bias.rg = max(bias.rg, 1.0f - transmittance);
+    tex_uav2[pixel] = bias;
 }
 
 #endif

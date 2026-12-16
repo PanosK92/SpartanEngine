@@ -93,6 +93,15 @@ uint meshlet_decode_vertex_count(MeshletBounds mb)
 StructuredBuffer<uint> meshlet_vertices      : register(t58);
 StructuredBuffer<uint> meshlet_micro_indices : register(t59);
 
+// Add the mesh-local index to the draw base before decoding. Bit 31 selects
+// halfword addressing for compact resident meshes. Streamed pages use words.
+uint meshlet_vertex_load(uint address)
+{
+    bool compact = (address & 0x80000000u) != 0u;
+    uint word = meshlet_vertices[compact ? ((address & 0x7fffffffu) >> 1u) : address];
+    return compact ? (word >> ((address & 1u) * 16u)) & 0xffffu : word;
+}
+
 // micro indices are packed four corners per uint, a corner is a meshlet local vertex id below MESHLET_MAX_VERTICES so a byte is enough
 // the cpu packer pads each mesh block to a multiple of four corners so a block never straddles a uint
 uint meshlet_micro_index_load(uint corner)

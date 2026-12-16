@@ -360,8 +360,8 @@ void GameBuilder::DrawContent()
 {
     section("Content");
 
-    field_label("Assets", "Referenced follows paths out of the worlds, materials, cars and scripts. Entire project copies everything under project/.");
-    const char* modes[] = { "Referenced by the worlds (recommended)", "Entire project folder" };
+    field_label("Assets", "Follow references from the selected worlds or include all project asset folders.");
+    const char* modes[] = { "Referenced by the worlds (recommended)", "All project assets" };
     int mode = static_cast<int>(m_options.asset_mode);
     if (ImGui::Combo("##asset_mode", &mode, modes, IM_ARRAYSIZE(modes)))
     {
@@ -369,10 +369,10 @@ void GameBuilder::DrawContent()
     }
     if (m_options.asset_mode == game_build::AssetMode::EntireProject)
     {
-        hint("Everything under project/ ships, including other worlds and generated mcp content. Expect tens of gigabytes.");
+        hint("Includes assets for other worlds. Source code, SDKs and editor settings stay out of the package.");
     }
 
-    field_label("Extra folders", "Folders or files to always ship, one per line, relative to the engine binaries. Use this for assets that scripts load by building paths at runtime.");
+    field_label("Extra folders", "Files or folders under project asset directories, one per line, relative to the project root. Use this for assets that scripts load by building paths at runtime.");
     if (ImGui::InputTextMultiline("##extra_folders", &m_extra_folders_text, ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 3.6f)))
     {
         m_options.extra_folders.clear();
@@ -420,7 +420,7 @@ void GameBuilder::DrawContent()
 
     field_label("Bake cache");
     ImGui::Checkbox("Ship the generated cache for a faster first load##cache", &m_options.include_cache);
-    hint("Meshlets, LODs, mips and terrain bakes are rebuilt on a player's first run when left out. The editor's cache also holds entries for assets other worlds loaded, so it can be large.");
+    hint("Includes the selected worlds' meshlets, LODs, mips and terrain bakes. Leave them out to rebuild on first launch.");
 }
 
 void GameBuilder::DrawSteam()

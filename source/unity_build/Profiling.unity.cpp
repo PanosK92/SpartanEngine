@@ -6,6 +6,9 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "pch.h"
+#include "../profiling/HardwareMonitor.cpp"
+#include "../profiling/HardwareMonitorUnix.cpp"
+#include "../profiling/HardwareMonitorWindows.cpp"
 #include "../profiling/Profiler.cpp"
 #include "../profiling/ProfilerTrace.cpp"
 #include "../profiling/RenderDoc.cpp"

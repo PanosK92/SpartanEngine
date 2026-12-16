@@ -1146,6 +1146,30 @@ namespace spartan
         return true;
     }
 
+    bool Mesh::WeldPreparedVertices()
+    {
+        // Generated layers may share vertices across cluster boundaries. Keep triangle
+        // and meshlet order intact and only merge identical packed vertex attributes.
+        if (m_dynamic || m_skeleton || m_cpu_geometry_source || m_sub_meshes.size() != 1 || m_vertices.empty() ||
+            m_ready_for_blas.load(memory_order_acquire)) return false;
+        auto& sub = m_sub_meshes.front();
+        if (sub.parent_page || sub.root.vertex_offset || sub.root.vertex_count != m_vertices.size() ||
+            sub.root.index_offset || sub.root.index_count != m_indices.size()) return false;
+
+        vector<uint32_t> remap(m_vertices.size());
+        const size_t count = meshopt_generateVertexRemap(remap.data(), nullptr, m_vertices.size(),
+            m_vertices.data(), m_vertices.size(), sizeof(m_vertices[0]));
+        if (count == m_vertices.size() || any_of(m_meshlet_vertices.begin(), m_meshlet_vertices.end(),
+            [&](uint32_t index) { return index >= remap.size(); })) return false;
+
+        meshopt_remapVertexBuffer(m_vertices.data(), m_vertices.data(), m_vertices.size(), sizeof(m_vertices[0]), remap.data());
+        m_vertices.resize(count);
+        sub.root.vertex_count = static_cast<uint32_t>(count);
+        for (uint32_t& index : m_indices) index = remap[index];
+        for (uint32_t& index : m_meshlet_vertices) index = remap[index];
+        return true;
+    }
+
     void Mesh::SavePrepared(const string& path, uint64_t key) const
     {
         auto bytes = SerializePrepared();
@@ -1752,6 +1776,27 @@ namespace spartan
         AddResidentGeometry(vertices, indices, sub_mesh_index_in);
     }
 
+    // Keep the CPU and cache format unchanged. A resident mesh can use two remaps
+    // per word when every referenced vertex index is local to the low 16 bits.
+    static bool pack_meshlet_remaps(const uint32_t* remaps, uint32_t count, vector<uint32_t>& packed)
+    {
+        if (!count || any_of(remaps, remaps + count, [](uint32_t index) { return index > UINT16_MAX; }))
+            return false;
+
+        packed.resize((size_t(count) + 1) / 2);
+        for (uint32_t i = 0; i < count / 2; ++i)
+            packed[i] = remaps[2 * i] | (remaps[2 * i + 1] << 16);
+        if (count & 1u) packed.back() = remaps[count - 1];
+        return true;
+    }
+
+    static uint32_t upload_meshlet_remaps(const uint32_t* remaps, uint32_t count)
+    {
+        vector<uint32_t> packed;
+        const bool compact = pack_meshlet_remaps(remaps, count, packed);
+        return GeometryBuffer::AppendMeshletVertices(remaps, count, compact ? packed.data() : nullptr);
+    }
+
     bool Mesh::UpdateGeometry(
         vector<RHI_Vertex_PosTexNorTan>& vertices,
         vector<uint32_t>& indices
@@ -1798,6 +1843,16 @@ namespace spartan
 
         // Keep packed offsets mesh-local, including dynamic updates.
         const vector<Sb_MeshletBounds>& gpu_meshlets = meshlets;
+        uint32_t remap_offset = m_global_meshlet_vertex_offset;
+        vector<uint32_t> packed;
+        if (remap_offset & GeometryBuffer::packed_remap_bit)
+        {
+            // A replacement must fit the existing encoding before any buffer is changed.
+            if (!unique_vertices.empty() && !pack_meshlet_remaps(unique_vertices.data(), static_cast<uint32_t>(unique_vertices.size()), packed))
+                return false;
+            remap_offset = (remap_offset & ~GeometryBuffer::packed_remap_bit) / 2;
+        }
+        const auto& gpu_remaps = packed.empty() ? unique_vertices : packed;
 
         GeometryBuffer::UpdateVertices(
             vertices.data(),
@@ -1815,9 +1870,9 @@ namespace spartan
             static_cast<uint32_t>(gpu_meshlets.size())
         );
         GeometryBuffer::UpdateMeshletVertices(
-            unique_vertices.data(),
-            m_global_meshlet_vertex_offset,
-            static_cast<uint32_t>(unique_vertices.size())
+            gpu_remaps.data(),
+            remap_offset,
+            static_cast<uint32_t>(gpu_remaps.size())
         );
         GeometryBuffer::UpdateMeshletMicroIndices(
             micro_indices.data(),
@@ -2267,6 +2322,39 @@ namespace spartan
         return instance;
     }
 
+    // Keep the dense bake on disk. On the GPU each atlas starts with the frame bounds,
+    // followed by one relative word offset per 4x4 tile. Empty tiles share one zero block.
+    template<uint32_t resolution, uint32_t layers>
+    static uint32_t upload_impostor_atlas(const vector<uint32_t>& atlas)
+    {
+        constexpr uint32_t frames = GeometryParentPage::frames * GeometryParentPage::frames;
+        constexpr uint32_t tile = 4; // matches impostor_tile_size in common_vertex_processing.hlsl
+        static_assert(resolution % tile == 0);
+        constexpr uint32_t tiles = resolution / tile;
+        constexpr uint32_t row_words = tile * layers * 2;
+        constexpr uint32_t zero_block = frames + frames * tiles * tiles;
+        array<uint32_t, tile * row_words> block;
+        vector<uint32_t> packed;
+        packed.reserve(atlas.size() + frames * tiles * tiles + block.size());
+        packed.resize(zero_block + block.size());
+        copy_n(atlas.end() - frames, frames, packed.begin());
+
+        uint32_t entry = frames;
+        for (uint32_t frame = 0; frame < frames; ++frame)
+        for (uint32_t y = 0; y < resolution; y += tile)
+        for (uint32_t x = 0; x < resolution; x += tile)
+        {
+            const auto* first = atlas.data() + ((frame * resolution + y) * resolution + x) * layers * 2;
+            for (uint32_t row = 0; row < tile; ++row)
+                copy_n(first + row * resolution * layers * 2, row_words, block.data() + row * row_words);
+
+            const bool empty = all_of(block.begin(), block.end(), [](uint32_t word) { return word == 0; });
+            packed[entry++] = empty ? zero_block : static_cast<uint32_t>(packed.size());
+            if (!empty) packed.insert(packed.end(), block.begin(), block.end());
+        }
+        return GeometryBuffer::AppendMeshletVertices(packed.data(), static_cast<uint32_t>(packed.size()));
+    }
+
     void Mesh::BuildParentPages()
     {
         if (m_dynamic) return;
@@ -2347,7 +2435,7 @@ namespace spartan
             proxy.vertex_count = static_cast<uint32_t>(surface.size());
             proxy.index_count = static_cast<uint32_t>(topology.size());
             proxy.meshlet_count = static_cast<uint32_t>(meshlets.size());
-            proxy.remaps = GeometryBuffer::AppendMeshletVertices(remaps.data(), static_cast<uint32_t>(remaps.size()));
+            proxy.remaps = upload_meshlet_remaps(remaps.data(), static_cast<uint32_t>(remaps.size()));
             proxy.micro = GeometryBuffer::AppendMeshletMicroIndices(micro.data(), static_cast<uint32_t>(micro.size()));
             proxy.meshlet = GeometryBuffer::AppendMeshletBounds(meshlets.data(), proxy.meshlet_count);
             if (!proxy.uses_root_vertices)
@@ -2364,7 +2452,7 @@ namespace spartan
             proxy.vertex_count  = vertex_count;
             proxy.index_count   = index_count;
             proxy.meshlet_count = meshlet_count;
-            proxy.remaps        = GeometryBuffer::AppendMeshletVertices(remaps, remap_count);
+            proxy.remaps        = upload_meshlet_remaps(remaps, remap_count);
             proxy.micro         = GeometryBuffer::AppendMeshletMicroIndices(micro, micro_count);
             proxy.meshlet       = GeometryBuffer::AppendMeshletBounds(meshlets, meshlet_count);
             if (!proxy.uses_root_vertices && vertex_count)
@@ -2381,7 +2469,7 @@ namespace spartan
                 if (sub.parent_page || range.index_count <= GeometryPage::max_corners || range.vertex_count == 0) return;
                 vector<RHI_Vertex_PosTexNorTan> source_vertices;
                 vector<uint32_t> source_indices;
-                const bool shared_vertices = m_skeletal_mesh_binding || sub.HasResidentRootOnly();
+                const bool shared_vertices = m_skeletal_mesh_binding || (!sub.clusters.empty() && !sub.has_refinements);
                 struct ParentLevel
                 {
                     uint32_t vertices, indices, meshlets, remaps, micro;
@@ -2890,7 +2978,7 @@ namespace spartan
                 );
                 if (cache) generated_cache::Save(path, hash.value, atlas);
             }
-            proxy->atlas               = GeometryBuffer::AppendMeshletVertices(atlas.data(), static_cast<uint32_t>(atlas.size()));
+            proxy->atlas               = upload_impostor_atlas<baked_res, 1>(atlas);
             proxy->baked_rgba          = true;
             proxy->impostor_resolution = baked_res;
             proxy->impostor_layers     = 1;
@@ -2929,7 +3017,7 @@ namespace spartan
             }
             // Atlas words share the geometry's read-only uint arena. Each species
             // uploads once and all its instances reference the same block.
-            proxy->atlas               = GeometryBuffer::AppendMeshletVertices(atlas.data(), static_cast<uint32_t>(atlas.size()));
+            proxy->atlas               = upload_impostor_atlas<GeometryParentPage::resolution, GeometryParentPage::layers>(atlas);
             proxy->baked_rgba          = false;
             proxy->impostor_resolution = GeometryParentPage::resolution;
             proxy->impostor_layers     = GeometryParentPage::layers;
@@ -2957,6 +3045,11 @@ namespace spartan
             return;
         }
         RestoreCpuGeometry();
+        // A surface split into multiple clusters can still be fully resident. Only a
+        // cluster with actual finer pages needs a separate highest-detail surface.
+        for (SubMesh& sub : m_sub_meshes)
+            sub.has_refinements = any_of(sub.clusters.begin(), sub.clusters.end(),
+                [](const GeometryCluster& cluster) { return !cluster.refinements.empty(); });
         BuildParentPages();
 
         auto get_dynamic_capacity = [](const size_t count)
@@ -3015,7 +3108,7 @@ namespace spartan
         }
         else
         {
-            m_global_meshlet_vertex_offset = GeometryBuffer::AppendMeshletVertices(
+            m_global_meshlet_vertex_offset = upload_meshlet_remaps(
                 m_meshlet_vertices.data(),
                 m_global_meshlet_vertex_capacity
             );
@@ -3109,8 +3202,7 @@ namespace spartan
 
     bool Mesh::NeedsReferenceGeometry(uint32_t index) const
     {
-        const SubMesh& sub = m_sub_meshes[index];
-        return !m_dynamic && !IsSkinned() && !sub.clusters.empty() && !sub.HasResidentRootOnly();
+        return !m_dynamic && !IsSkinned() && m_sub_meshes[index].has_refinements;
     }
 
     GeometryRange Mesh::GetBlasRange(uint32_t index, bool pending) const

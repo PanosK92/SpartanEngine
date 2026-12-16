@@ -2057,7 +2057,7 @@ void Sequencer::DrawCinematicInspector(float width)
             m_cinematic.music.path = buffer;
         }
         track_edit();
-        ImGuiSp::tooltip("an audio file played in sync with the playhead, relative to the binaries folder or absolute");
+        ImGuiSp::tooltip("an audio file played in sync with the playhead, relative to the project root or absolute");
     }
     inspector_label("starts at", width);
     ImGui::DragFloat("##seq_c_mstart", &m_cinematic.music.start, 0.01f, 0.0f, m_duration, "%.2f s");

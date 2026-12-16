@@ -1195,12 +1195,10 @@ uint2 impostor_nearest_frame(float3 view_local, uint frames)
     return (uint2)clamp(round(f), 0.0f, (float)(frames - 1));
 }
 
-// per-frame conservative [0, 1] UV bounding box (u0, v0, u1, v1) stored right after the atlas texels
+// Per-frame conservative [0, 1] UV bounding box (u0, v0, u1, v1) at the start of the atlas.
 float4 impostor_frame_bounds(DrawData draw, uint2 frame, uint frames)
 {
-    uint resolution = (draw.impostor_layout >> 8u) & 0xFFFFu;
-    uint layers     = (draw.impostor_layout >> 24u) & 0x7Fu;
-    uint bounds_idx = draw.impostor_texel_offset + frames * frames * resolution * resolution * layers * 2u + frame.y * frames + frame.x;
+    uint bounds_idx = draw.impostor_texel_offset + frame.y * frames + frame.x;
     uint packed     = meshlet_vertices[bounds_idx];
     return float4(
         (float)(packed & 0xFFu),
@@ -1210,7 +1208,22 @@ float4 impostor_frame_bounds(DrawData draw, uint2 frame, uint frames)
     ) * (1.0f / 255.0f);
 }
 
-// fast silhouette test for depth prepass: baked rgba impostors need zero texture fetches (one uint load)
+// The CPU packs each nonempty tile once and points empty tiles to a shared zero block.
+static const uint impostor_tile_size = 4u;
+uint impostor_frame_table(uint2 frame, uint frames, uint resolution)
+{
+    uint tiles = resolution / impostor_tile_size;
+    return _draw.impostor_texel_offset + frames * frames + (frame.y * frames + frame.x) * tiles * tiles;
+}
+
+uint impostor_texel_address(uint table, uint2 coord, uint resolution, uint layers)
+{
+    uint2 tile = coord / impostor_tile_size;
+    uint2 local = coord % impostor_tile_size;
+    uint offset = meshlet_vertices[table + tile.y * (resolution / impostor_tile_size) + tile.x];
+    return _draw.impostor_texel_offset + offset + (local.y * impostor_tile_size + local.x) * layers * 2u;
+}
+
 static const float TREE_IMPOSTOR_FADE_BAND = 1.65f;
 
 // Returns t in [0, 1]: 0 = 100% impostor, 1 = 100% 3D geometry, (0, 1) = dithered crossfade band.
@@ -1242,8 +1255,7 @@ bool impostor_alpha_test(float2 uv_frames, MaterialTexture2D albedo_texture, flo
     bool baked_rgba    = (_draw.impostor_layout & 0x80000000u) != 0u;
     uint2 frame        = min((uint2)floor(uv_frames), frames - 1u);
     float2 uv_in_frame = frac(uv_frames);
-    uint frame_words   = resolution * resolution * layers * 2u;
-    uint frame_base    = _draw.impostor_texel_offset + (frame.y * frames + frame.x) * frame_words;
+    uint frame_table   = impostor_frame_table(frame, frames, resolution);
 
     if (baked_rgba)
     {
@@ -1252,7 +1264,7 @@ bool impostor_alpha_test(float2 uv_frames, MaterialTexture2D albedo_texture, flo
         if (texel_footprint >= 1.0f)
         {
             uint2 coord = min((uint2)texel_coords, resolution - 1u);
-            uint  addr  = frame_base + (coord.y * resolution + coord.x) * 2u;
+            uint  addr  = impostor_texel_address(frame_table, coord, resolution, 1u);
             return (meshlet_vertices[addr + 1u] & (1u << 31)) != 0u;
         }
 
@@ -1267,7 +1279,7 @@ bool impostor_alpha_test(float2 uv_frames, MaterialTexture2D albedo_texture, flo
             for (int dx = 0; dx <= 1; dx++)
             {
                 int2 coord  = clamp(t0 + int2(dx, dy), int2(0, 0), int2((int)resolution - 1, (int)resolution - 1));
-                uint addr   = frame_base + ((uint)coord.y * resolution + (uint)coord.x) * 2u;
+                uint addr   = impostor_texel_address(frame_table, (uint2)coord, resolution, 1u);
                 float valid = (meshlet_vertices[addr + 1u] & (1u << 31)) != 0u ? 1.0f : 0.0f;
                 float w     = (dx == 0 ? (1.0f - frac_t.x) : frac_t.x) * (dy == 0 ? (1.0f - frac_t.y) : frac_t.y);
                 cov        += valid * w;
@@ -1277,7 +1289,7 @@ bool impostor_alpha_test(float2 uv_frames, MaterialTexture2D albedo_texture, flo
     }
 
     uint2 texel = min((uint2)(uv_in_frame * (float)resolution), resolution - 1u);
-    uint base   = frame_base + (texel.y * resolution + texel.x) * layers * 2u;
+    uint base   = impostor_texel_address(frame_table, texel, resolution, layers);
 
     uint width, height, mip_count;
     albedo_texture.GetDimensions(0, width, height, mip_count);
@@ -1329,8 +1341,7 @@ bool impostor_resolve(
     bool baked_rgba    = (_draw.impostor_layout & 0x80000000u) != 0u;
     uint2 frame        = min((uint2)floor(uv_frames), frames - 1u);
     float2 uv_in_frame = frac(uv_frames);
-    uint frame_words   = resolution * resolution * layers * 2u;
-    uint frame_base    = _draw.impostor_texel_offset + (frame.y * frames + frame.x) * frame_words;
+    uint frame_table   = impostor_frame_table(frame, frames, resolution);
 
     albedo_sample      = float4(1.0f, 1.0f, 1.0f, 1.0f);
     normal_frame       = float3(0.0f, 0.0f, 1.0f);
@@ -1350,7 +1361,7 @@ bool impostor_resolve(
 #endif
 
         uint2 center_texel = min((uint2)texel_coords, resolution - 1u);
-        uint center_addr   = frame_base + (center_texel.y * resolution + center_texel.x) * 2u;
+        uint center_addr   = impostor_texel_address(frame_table, center_texel, resolution, 1u);
         uint center_geom   = meshlet_vertices[center_addr + 1u];
         bool center_valid  = (center_geom & (1u << 31)) != 0u;
 
@@ -1363,7 +1374,7 @@ bool impostor_resolve(
         {
             float2 parallax_uv = saturate(uv_in_frame - view_dir_frame.xy * (center_z * 0.35f));
             uint2 p_texel      = min((uint2)(parallax_uv * (float)resolution), resolution - 1u);
-            uint  p_addr       = frame_base + (p_texel.y * resolution + p_texel.x) * 2u;
+            uint  p_addr       = impostor_texel_address(frame_table, p_texel, resolution, 1u);
             uint  p_geom       = meshlet_vertices[p_addr + 1u];
             if ((p_geom & (1u << 31)) != 0u)
             {
@@ -1398,7 +1409,7 @@ bool impostor_resolve(
                 for (int dx = 0; dx <= 1; dx++)
                 {
                     int2 coord = clamp(t0 + int2(dx, dy), int2(0, 0), int2((int)resolution - 1, (int)resolution - 1));
-                    uint addr  = frame_base + ((uint)coord.y * resolution + (uint)coord.x) * 2u;
+                    uint addr  = impostor_texel_address(frame_table, (uint2)coord, resolution, 1u);
                     uint geom  = meshlet_vertices[addr + 1u];
                     if ((geom & (1u << 31)) == 0u)
                     {
@@ -1460,7 +1471,7 @@ bool impostor_resolve(
 
     // one impostor texel covers many source texels, a coarse mip keeps the cutout from sparkling
     uint2 texel = min((uint2)(uv_in_frame * (float)resolution), resolution - 1u);
-    uint base   = frame_base + (texel.y * resolution + texel.x) * layers * 2u;
+    uint base   = impostor_texel_address(frame_table, texel, resolution, layers);
     uint width, height, mip_count;
     albedo_texture.GetDimensions(0, width, height, mip_count);
     float mip = max(log2((float)max(width, 1u)) - log2((float)max(resolution, 1u)) - 1.0f, 0.0f);
@@ -1496,7 +1507,6 @@ float impostor_raymarch_sun_shadow(float2 uv_frames, float depth_z, float3 light
 {
     uint frames        = _draw.impostor_layout & 0xFFu;
     uint resolution    = (_draw.impostor_layout >> 8) & 0xFFFFu;
-    uint layers        = (_draw.impostor_layout >> 24) & 0x7Fu;
     bool baked_rgba    = (_draw.impostor_layout & 0x80000000u) != 0u;
     if (!baked_rgba || resolution == 0u)
     {
@@ -1505,8 +1515,7 @@ float impostor_raymarch_sun_shadow(float2 uv_frames, float depth_z, float3 light
 
     uint2 frame        = min((uint2)floor(uv_frames), frames - 1u);
     float2 uv_in_frame = frac(uv_frames);
-    uint frame_words   = resolution * resolution * layers * 2u;
-    uint frame_base    = _draw.impostor_texel_offset + (frame.y * frames + frame.x) * frame_words;
+    uint frame_table   = impostor_frame_table(frame, frames, resolution);
 
     static const float step_t[4] = { 0.042f, 0.108f, 0.215f, 0.365f };
     const float jitter           = lerp(0.78f, 1.22f, dither);
@@ -1525,7 +1534,7 @@ float impostor_raymarch_sun_shadow(float2 uv_frames, float depth_z, float3 light
         }
 
         uint2 coord = min((uint2)(sample_uv * (float)resolution), resolution - 1u);
-        uint geom   = meshlet_vertices[frame_base + (coord.y * resolution + coord.x) * 2u + 1u];
+        uint geom   = meshlet_vertices[impostor_texel_address(frame_table, coord, resolution, 1u) + 1u];
         if ((geom & (1u << 31)) == 0u)
         {
             continue;

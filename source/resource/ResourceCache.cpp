@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ==================
 #include "pch.h"
 #include "ResourceCache.h"
+#include "core/Engine.h"
 #include "IconAtlas.h"
 #include "../rhi/RHI_Texture.h"
 #include "../rendering/Renderer.h"
@@ -40,17 +41,11 @@ namespace spartan
     namespace
     {
         array<string, 6> m_standard_resource_directories;
-        char m_project_directory[256] = {};
         vector<shared_ptr<IResource>> m_resources;
         unordered_map<string, shared_ptr<IResource>> m_resources_by_path;
         unordered_map<string, string> material_name_claims;
         recursive_mutex m_mutex;
         atomic<bool> shutting_down = false;
-        // default on, running stale shaders out of binaries while editing the source tree is silent
-        // and costs hours, a shipped build finds no source tree and falls back with one warning
-        bool use_root_shader_directory = true;
-        bool root_shader_directory_resolved = false;
-        string root_shader_directory;
 
         string resource_path_key(const string& path)
         {
@@ -80,103 +75,18 @@ namespace spartan
         }
         unordered_map<string, unique_ptr<mutex>> m_in_flight_mutexes;
         mutex m_in_flight_map_mutex;
-
-        // walk up from an anchor looking for the repo root (source/core + data/shaders)
-        string find_root_shader_directory_from(const string& anchor)
-        {
-            if (anchor.empty())
-            {
-                return "";
-            }
-
-            string current = filesystem::path(anchor).lexically_normal().generic_string();
-            for (uint32_t level = 0; level < 16; level++)
-            {
-                const string candidate = current + "/data/shaders";
-                if (FileSystem::IsDirectory(current + "/source/core") &&
-                    FileSystem::IsDirectory(candidate))
-                {
-                    return candidate;
-                }
-
-                const string parent = FileSystem::GetParentDirectory(current);
-                if (parent == current)
-                {
-                    break;
-                }
-                current = parent;
-            }
-
-            return "";
-        }
-
-        // exe dir first, cwd second, so vs debugdir and double click behave the same
-        string resolve_root_shader_directory()
-        {
-            const string exe_dir = FileSystem::GetExecutableDirectory();
-            string resolved = find_root_shader_directory_from(exe_dir);
-            if (!resolved.empty())
-            {
-                return resolved;
-            }
-
-            const string cwd = FileSystem::GetWorkingDirectory();
-            if (cwd != exe_dir)
-            {
-                resolved = find_root_shader_directory_from(cwd);
-            }
-            return resolved;
-        }
-
-        // resolve once, eagerly, so renderer init gets the root path before Settings runs and so a
-        // failed walk is logged instead of silently compiling whatever sits in binaries
-        void ensure_root_shader_directory_resolved()
-        {
-            if (!use_root_shader_directory || root_shader_directory_resolved)
-            {
-                return;
-            }
-
-            // a shipped game compiles the shaders it was packaged with, never a source tree it happens to sit in
-            if (GameManifest::IsPackaged())
-            {
-                root_shader_directory_resolved = true;
-                return;
-            }
-
-            root_shader_directory          = resolve_root_shader_directory();
-            root_shader_directory_resolved = true;
-            if (root_shader_directory.empty())
-            {
-                SP_LOG_WARNING(
-                    "UseRootShaderDirectory is on but no source tree was found from exe '%s' or cwd '%s', using binaries",
-                    FileSystem::GetExecutableDirectory().c_str(),
-                    FileSystem::GetWorkingDirectory().c_str()
-                );
-            }
-            else
-            {
-                SP_LOG_INFO("Using root shader directory: %s", root_shader_directory.c_str());
-            }
-        }
     }
 
     void ResourceCache::Initialize()
     {
-        // create project directory
-        SetProjectDirectory("project/");
-
         // add engine standard resource directories
         const string data_dir = string(GetDataDirectory()) + "/";
-        AddResourceDirectory(ResourceDirectory::Environment, string(m_project_directory) + "environment");
+        AddResourceDirectory(ResourceDirectory::Environment, "environment");
         AddResourceDirectory(ResourceDirectory::Fonts, data_dir + "fonts");
         AddResourceDirectory(ResourceDirectory::Icons, data_dir + "icons");
         AddResourceDirectory(ResourceDirectory::ShaderCompiler, data_dir + "shader_compiler");
         AddResourceDirectory(ResourceDirectory::Shaders, data_dir + "shaders");
         AddResourceDirectory(ResourceDirectory::Textures, data_dir + "textures");
-
-        // the default is on, settings may later flip it, either way the shader path is known here
-        ensure_root_shader_directory_resolved();
     }
 
     void ResourceCache::Shutdown()
@@ -277,48 +187,22 @@ namespace spartan
 
     string ResourceCache::GetResourceDirectory(const ResourceDirectory resource_directory_type)
     {
-        string directory = m_standard_resource_directories[static_cast<uint32_t>(resource_directory_type)];
-        if (use_root_shader_directory &&
-            resource_directory_type == ResourceDirectory::Shaders &&
-            !root_shader_directory.empty())
-        {
-            return root_shader_directory;
-        }
-        return directory;
-    }
-
-    void ResourceCache::SetProjectDirectory(const char* directory)
-    {
-        if (!FileSystem::Exists(directory))
-        {
-            FileSystem::CreateDirectory_(directory);
-        }
-
-        strcpy_s(m_project_directory, sizeof(m_project_directory), directory);
-        m_project_directory[sizeof(m_project_directory) - 1] = '\0'; // ensure null-termination
-    }
-
-    string ResourceCache::GetProjectDirectoryAbsolute()
-    {
-        return FileSystem::GetWorkingDirectory() + "/" + m_project_directory;
+        return m_standard_resource_directories[static_cast<uint32_t>(resource_directory_type)];
     }
 
     const char* ResourceCache::GetProjectDirectory()
     {
-        return m_project_directory;
+        return "./";
     }
 
     const char* ResourceCache::GetDataDirectory()
     {
-        if (FileSystem::IsDirectory("data"))
-        {
+        if (!Engine::IsProjectMode())
             return "data";
-        }
-        if (FileSystem::IsDirectory("Data"))
-        {
-            return "Data";
-        }
-        return "data";
+
+        // The editor owns its shaders and UI even when editing an external project.
+        static const string directory = FileSystem::GetExecutableDirectory() + "/data";
+        return directory.c_str();
     }
 
     vector<shared_ptr<IResource>> ResourceCache::GetResourcesSnapshot()
@@ -482,22 +366,6 @@ namespace spartan
             ).first;
         }
         return *it->second;
-    }
-
-    bool ResourceCache::GetUseRootShaderDirectory()
-    {
-        return use_root_shader_directory;
-    }
-
-    void ResourceCache::SetUseRootShaderDirectory(const bool _use_root_shader_directory)
-    {
-        if (use_root_shader_directory != _use_root_shader_directory)
-        {
-            root_shader_directory.clear();
-            root_shader_directory_resolved = false;
-        }
-        use_root_shader_directory = _use_root_shader_directory;
-        ensure_root_shader_directory_resolved();
     }
 
     const Icon& ResourceCache::GetIcon(IconType type)

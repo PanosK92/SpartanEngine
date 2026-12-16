@@ -12,7 +12,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "GameManifest.h"
 #include "../rendering/Renderer.h"
 #include "../rhi/RHI_Device.h"
-#include "../resource/ResourceCache.h"
 #include "../input/Input.h"
 #include "../xr/Xr.h"
 SP_WARNINGS_OFF
@@ -72,59 +71,7 @@ namespace spartan
 
         void resolve_file_path()
         {
-            if (Engine::IsProjectMode())
-            {
-                file_path = FileSystem::GetWorkingDirectory() + "/settings/spartan.xml";
-                return;
-            }
-
-            // already resolved to an absolute path from a previous call
-            if (file_path.size() > 2 &&
-                (file_path[1] == ':' || file_path[0] == '/' || file_path[0] == '\\'))
-            {
-                if (FileSystem::Exists(file_path))
-                {
-                    return;
-                }
-            }
-
-            // prefer the xml next to the exe, cwd differs between vs and a double click
-            const string exe_dir = FileSystem::GetExecutableDirectory();
-            const string exe_xml = exe_dir + "/settings/spartan.xml";
-            if (FileSystem::Exists(exe_xml))
-            {
-                file_path = exe_xml;
-                return;
-            }
-
-            const string cwd_xml = FileSystem::GetWorkingDirectory() + "/settings/spartan.xml";
-            if (FileSystem::Exists(cwd_xml))
-            {
-                file_path = cwd_xml;
-                return;
-            }
-
-            // walk up from the exe looking for binaries/settings/spartan.xml
-            string current = exe_dir;
-            for (uint32_t level = 0; level < 16; level++)
-            {
-                const string candidate = current + "/binaries/settings/spartan.xml";
-                if (FileSystem::Exists(candidate))
-                {
-                    file_path = candidate;
-                    return;
-                }
-
-                const string parent = FileSystem::GetParentDirectory(current);
-                if (parent == current)
-                {
-                    break;
-                }
-                current = parent;
-            }
-
-            // last resort, keep a writable default next to the exe
-            file_path = exe_xml;
+            file_path = Engine::IsProjectMode() ? "settings/editor.xml" : "settings/spartan.xml";
         }
 
         // helper to convert cvar name to xml-safe name (e.g., "r.bloom" -> "r_bloom")
@@ -180,7 +127,7 @@ namespace spartan
                 { "TEXTURES - streaming",
                   { "r.texture_streaming", "r.texture_streaming_budget_mb", "r.texture_streaming_upload_mb" } },
                 { "EDITOR - viewport helpers and overlays",
-                  { "r.grid", "r.transform_handle", "r.transform_snap", "r.transform_snap_translate", "r.transform_snap_rotate", "r.transform_snap_scale", "r.selection_outline", "r.entity_icons", "r.text_3d", "r.performance_metrics", "r.performance_gpu_passes", "r.screenshot_ui", "r.screenshot_exr" } },
+                  { "r.grid", "r.transform_handle", "r.transform_snap", "r.transform_snap_translate", "r.transform_snap_rotate", "r.transform_snap_scale", "r.selection_outline", "r.entity_icons", "r.text_3d", "r.performance_metrics", "r.performance_usage", "r.performance_gpu_passes", "r.screenshot_ui", "r.screenshot_exr" } },
                 { "DEBUG VIEWS - visualisations for inspecting the renderer",
                   { "r.wireframe", "r.aabb", "r.volumes", "r.picking_ray", "r.physics", "r.ragdoll", "r.meshlet_visualize", "r.cluster_visualize", "r.cluster_visualize_cap" } },
                 { "AUDIO",
@@ -324,9 +271,6 @@ namespace spartan
                 root.append_child("ResolutionRenderWidth").text().set(render_w);
                 root.append_child("ResolutionRenderHeight").text().set(render_h);
                 root.append_child("FPSLimit").text().set(Timer::GetFpsLimit());
-                append_comment(root, "load shaders from the repository data/shaders folder instead of the copy next to the executable");
-                root.append_child("UseRootShaderDirectory").text().set(ResourceCache::GetUseRootShaderDirectory());
-
                 // every console variable, grouped by section and in section order
                 const vector<SettingsSection>& sections = get_sections();
                 vector<vector<pair<string_view, const ConsoleVariable*>>> grouped(sections.size());
@@ -486,12 +430,6 @@ namespace spartan
                         }
                     }
                 }
-
-                // this setting can be mapped directly to the resource cache (no need to wait for it to initialize)
-                if (pugi::xml_node use_root_shader_directory = root.child("UseRootShaderDirectory"))
-                {
-                    ResourceCache::SetUseRootShaderDirectory(use_root_shader_directory.text().as_bool());
-                }
             }
 
             m_has_loaded_user_settings = true;
@@ -506,11 +444,6 @@ namespace spartan
         if (FileSystem::Exists(file_path) && doc.load_file(file_path.c_str()))
         {
             pugi::xml_node root = doc.child("Settings");
-            if (pugi::xml_node use_root_shader_directory = root.child("UseRootShaderDirectory"))
-            {
-                ResourceCache::SetUseRootShaderDirectory(use_root_shader_directory.text().as_bool());
-            }
-
             load_debug_cvars(root);
         }
 

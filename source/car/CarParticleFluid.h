@@ -3,6 +3,7 @@
 
 #pragma once
 #include "../car/Car.h"
+#include "../car/CarParticleWake.h"
 #include "../car/CarPhysics.h"
 #include "../car/CarSimulation.h"
 #include "../physics/PhysicsWorld.h"
@@ -37,7 +38,7 @@ namespace spartan::vehicle_particle_fluid
     // the chassis as a box and the wheels as spinning cylinders
     inline bool add_car(Car* car, particle_fluid::Scene& scene)
     {
-        if (scene.box_count + 1 > particle_fluid::box_capacity || scene.wheel_count + 4 > particle_fluid::wheel_capacity)
+        if (scene.box_count >= particle_fluid::box_capacity)
             return false;
 
         Entity* root     = car->GetRootEntity();
@@ -51,11 +52,11 @@ namespace spartan::vehicle_particle_fluid
             return false;
 
         CarPhysics& car_physics  = CarPhysics::Get(*physics);
+        auto* simulation         = car_physics.GetVehicleSimulation();
         Vector3 angular_velocity = Vector3::Zero;
         Vector3 pivot            = shape.center;
         {
             std::lock_guard<std::recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
-            auto* simulation = car_physics.GetVehicleSimulation();
             physx::PxRigidDynamic* chassis = simulation ? simulation->get_body() : nullptr;
             if (chassis)
             {
@@ -68,21 +69,56 @@ namespace spartan::vehicle_particle_fluid
         if (!angular_velocity.IsFinite() || !pivot.IsFinite())
             return false;
 
-        const float radius = car_physics.GetWheelRadius();
-        for (int i = 0; i < static_cast<int>(WheelIndex::Count); ++i)
+        // Spline traffic moves the visible car while its physics body sleeps.
+        // Reuse the observed displacement so it also parts a standing cloud.
+        const bool active = car_physics.IsVehicleSimulationActive();
+        const bool full_physics = active && car_physics.GetVehicleSimMode() == VehicleSimMode::Full;
+        if (!active)
+        {
+            const auto trail = vehicle_particle_wake::trails.find(root->GetObjectId());
+            shape.velocity = trail != vehicle_particle_wake::trails.end() && trail->second.observed ? trail->second.velocity : Vector3::Zero;
+            angular_velocity = Vector3::Zero;
+        }
+
+        // Keep the more distant body colliders even when all detailed wheel slots are taken.
+        for (int i = 0; i < static_cast<int>(WheelIndex::Count) && scene.wheel_count < particle_fluid::wheel_capacity; ++i)
         {
             const WheelIndex index = static_cast<WheelIndex>(i);
             Entity* wheel_entity   = car_physics.GetWheelEntity(index);
-            if (!wheel_entity || radius <= 0.0f)
+            const float radius = simulation ? simulation->get_config().wheel_radius_for(i) : car_physics.GetWheelRadius();
+            if (!wheel_entity || !(radius > 0.0f))
                 continue;
+
+            // The local X axis retains steer and camber through the spin. The
+            // mesh on the opposite side is mirrored, but spin uses car right.
+            Vector3 axis = wheel_entity->GetRight();
+            if (!axis.IsFinite() || axis.LengthSquared() < 0.5f)
+                axis = shape.right;
+            if (Vector3::Dot(axis, shape.right) < 0.0f)
+                axis *= -1.0f;
 
             particle_fluid::Wheel& wheel = scene.wheels[scene.wheel_count++];
             wheel.center     = wheel_entity->GetPosition();
-            wheel.axis       = shape.right;
+            wheel.axis       = axis;
             wheel.radius     = radius;
             wheel.half_width = std::max(car_physics.GetWheelWidth(index) * 0.5f, 0.08f);
-            wheel.spin       = car_physics.GetWheelAngularVelocity(index);
+            wheel.spin       = full_physics ? car_physics.GetWheelAngularVelocity(index) : Vector3::Dot(shape.velocity, Vector3::Cross(axis, shape.up)) / radius;
+            wheel.outward    = index == WheelIndex::FrontLeft || index == WheelIndex::RearLeft ? -1.0f : 1.0f;
             wheel.velocity   = shape.velocity + Vector3::Cross(angular_velocity, wheel.center - pivot);
+
+            // Full physics tracks the bearing even when the mesh has an offset pivot.
+            if (full_physics && simulation)
+            {
+                const auto& state = simulation->get_wheel_state(i);
+                const auto& hub   = state.hub_position;
+                const auto& speed = state.hub_linear_velocity;
+                const Vector3 center = car_physics.TransformVehiclePointToRender(PhysicsWorld::ToWorldPosition(Vector3(hub.x, hub.y, hub.z)));
+                if (state.grounded && Vector3::DistanceSquared(center, wheel.center) < radius * radius && speed.isFinite())
+                {
+                    wheel.center   = center;
+                    wheel.velocity = Vector3(speed.x, speed.y, speed.z);
+                }
+            }
         }
 
         // the whole body as one box, the solver hollows the arches out of it around the wheels

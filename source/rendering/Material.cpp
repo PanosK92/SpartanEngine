@@ -723,7 +723,7 @@ namespace spartan
 
                         // set resource file path so the texture can be cached and properly referenced by materials
                         // the path matches what World::SaveToFile uses when saving textures
-                        string packed_path = string(ResourceCache::GetProjectDirectory()) + packed_name + ".texture";
+                        string packed_path = "textures/" + packed_name + ".texture";
                         texture_packed->SetResourceFilePath(packed_path);
 
                         texture_packed->AllocateMip();
@@ -1326,7 +1326,7 @@ namespace spartan
                             texture_packed->SetResourceName(packed_name);
                             texture_packed->SetPersistent(IsPersistent());
                             texture_packed->SetCompressionFormat(fmt);
-                            texture_packed->SetResourceFilePath(string(ResourceCache::GetProjectDirectory()) + packed_name + ".texture");
+                            texture_packed->SetResourceFilePath("textures/" + packed_name + ".texture");
                             texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
                             SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
                             packed_reused[slot] = true;
@@ -1732,7 +1732,7 @@ namespace spartan
                         texture_packed->SetResourceName(packed_name);
                         texture_packed->SetPersistent(IsPersistent());
                         texture_packed->SetCompressionFormat(fmt);
-                        texture_packed->SetResourceFilePath(string(ResourceCache::GetProjectDirectory()) + packed_name + ".texture");
+                        texture_packed->SetResourceFilePath("textures/" + packed_name + ".texture");
                         texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
 
                         for (const auto& [type, path] : entries)

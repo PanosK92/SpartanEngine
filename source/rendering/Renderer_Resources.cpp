@@ -65,6 +65,7 @@ namespace spartan
                 case Renderer_RenderTarget::lut_sky_view:
                 case Renderer_RenderTarget::cloud_noise:
                 case Renderer_RenderTarget::cloud_shadow:
+                case Renderer_RenderTarget::blur:
                 case Renderer_RenderTarget::cloud_environment:
                 case Renderer_RenderTarget::cloud_environment_staging:
                 case Renderer_RenderTarget::skysphere:
@@ -104,6 +105,16 @@ namespace spartan
         array<shared_ptr<RHI_Shader>,  static_cast<uint32_t>(Renderer_Shader::max)>       shaders;
         array<shared_ptr<RHI_Sampler>, static_cast<uint32_t>(Renderer_Sampler::Max)>      samplers;
         array<shared_ptr<RHI_Buffer>,  static_cast<uint32_t>(Renderer_Buffer::Max)>       buffers;
+
+        void create_draw_buffers(const uint32_t frame_slots)
+        {
+            at(buffers, Renderer_Buffer::DrawData) = make_shared<RHI_Buffer>(
+                RHI_Buffer_Type::Storage, sizeof(Sb_DrawData), renderer_max_draw_calls * frame_slots, nullptr, true, "draw_data");
+            // ImGui reads its projection here before the first scene upload.
+            RHI_Device::UpdateBindlessDrawData(at(buffers, Renderer_Buffer::DrawData).get());
+            at(buffers, Renderer_Buffer::AABBs) = make_shared<RHI_Buffer>(
+                RHI_Buffer_Type::Storage, sizeof(Sb_Aabb), renderer_max_aabbs * frame_slots, nullptr, true, "aabbs");
+        }
 
         // asset resources
         array<shared_ptr<RHI_Texture>, static_cast<uint32_t>(Renderer_StandardTexture::Max)> standard_textures;
@@ -172,7 +183,7 @@ namespace spartan
         );
     }
 
-    void Renderer::EnsureCullingBufferCapacity(uint32_t draws, uint64_t instances, uint64_t meshlets)
+    void Renderer::EnsureCullingBufferCapacity(uint32_t draws, uint64_t instances, uint64_t meshlets, uint64_t impostors)
     {
         FrameResource& frame = m_frame_resources[m_frame_resource_index];
         const bool reduced = cvar_debug_renderdoc.GetValue() || m_frame_resource_index >= renderer_draw_data_buffer_count;
@@ -196,10 +207,11 @@ namespace spartan
         // Each view submits these reads before the next view's early cull overwrites the lists.
         // Async scatter and lighting never access them, so only the CPU uploads and readbacks rotate.
         const uint32_t survivors = static_cast<uint32_t>(min<uint64_t>(instances, max_instances));
+        const uint32_t proxies = static_cast<uint32_t>(min<uint64_t>(impostors, max_instances));
         const uint32_t per_region = static_cast<uint32_t>(min<uint64_t>(meshlets, max_meshlets));
         const uint32_t wind = static_cast<uint32_t>(min<uint64_t>(instances, TREE_WIND_CACHE_CAPACITY));
         EnsureBufferCapacity(Renderer_Buffer::SurvivingInstances, sizeof(Sb_SurvivingInstance), survivors, "surviving_instances");
-        EnsureBufferCapacity(Renderer_Buffer::ImpostorInstances, sizeof(Sb_SurvivingInstance), survivors, "impostor_instances");
+        EnsureBufferCapacity(Renderer_Buffer::ImpostorInstances, sizeof(Sb_SurvivingInstance), proxies, "impostor_instances");
         EnsureBufferCapacity(Renderer_Buffer::MeshletInstances, sizeof(Sb_MeshletInstance), 2u * max(1024u, per_region), "meshlet_instances");
         EnsureBufferCapacity(Renderer_Buffer::TreeWindCache, sizeof(Sb_CachedTreeWind), wind, "tree_wind_cache");
     }
@@ -256,18 +268,8 @@ namespace spartan
                 RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)), LENS_STATE_SIZE, nullptr, false, "lens_state");
             at(buffers, Renderer_Buffer::LensState)->UploadSubRegion(lens_state.data(), 0, lens_state.size() * sizeof(uint32_t));
         }
-        at(buffers, Renderer_Buffer::DrawData) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_DrawData)),
-            renderer_max_draw_calls * renderer_frame_resource_count, nullptr, true,
-            "draw_data"
-        );
-        // ImGui reads its projection here before the first scene upload.
-        RHI_Device::UpdateBindlessDrawData(at(buffers, Renderer_Buffer::DrawData).get());
-        at(buffers, Renderer_Buffer::AABBs) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_Aabb)),
-            renderer_max_aabbs * renderer_frame_resource_count, nullptr, true,
-            "aabbs"
-        );
+        // D3D12 snapshots bindless descriptors per submission, so the preview ring can be added on first use.
+        create_draw_buffers(RHI_Device::GetApiType() == RHI_Api_Type::D3d12 ? renderer_draw_data_buffer_count : renderer_frame_resource_count);
 
         BindFrameResource(0);
 
@@ -494,7 +496,9 @@ namespace spartan
         at(buffers, Renderer_Buffer::ParticleEmitter) = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_EmitterParams)),  particle_emitter_max, nullptr,           true, "particle_emitter");
         at(buffers, Renderer_Buffer::ParticleWake)    = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_ParticleWake)),   particle_wake::capacity, nullptr,      true, "particle_wake");
         const uint32_t particle_volume_voxel_count = renderer_particle_volume_width * renderer_particle_volume_height * renderer_particle_volume_depth;
-        at(buffers, Renderer_Buffer::ParticleVolumeDensity) = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)), particle_volume_voxel_count, nullptr, false, "particle_volume_density");
+        // The resolve appends a near/far interval per column for skipping empty space at full resolution.
+        const uint32_t particle_volume_bounds = 2 * renderer_particle_volume_width * renderer_particle_volume_height;
+        at(buffers, Renderer_Buffer::ParticleVolumeDensity) = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)), particle_volume_voxel_count + particle_volume_bounds, nullptr, false, "particle_volume_density");
         // four channels (r, g, b, age) so colored dirt dust, dark brake soot, and white tire smoke coexist with per-parcel noise phase
         at(buffers, Renderer_Buffer::ParticleVolumeColor)   = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)), particle_volume_voxel_count * 4, nullptr, false, "particle_volume_color");
 
@@ -1124,7 +1128,6 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::frame_output_stereo)         = nullptr;
             at(view_targets(), Renderer_RenderTarget::bloom)                       = nullptr;
             at(view_targets(), Renderer_RenderTarget::lens_rain_layer)             = nullptr;
-            at(view_targets(), Renderer_RenderTarget::lens_rain_scratch)           = nullptr;
             at(view_targets(), Renderer_RenderTarget::outline)                     = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_depth_opaque_output) = nullptr;
         }
@@ -1301,33 +1304,6 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::frame_output_2) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_output, height_output, 1, 1,         RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "frame_output_2");
             // quarter resolution, what the text overlay panels blur behind them
             at(view_targets(), Renderer_RenderTarget::overlay_backdrop) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, max(width_output / 4, 1u), max(height_output / 4, 1u), 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "overlay_backdrop");
-            // stereo needs one history layer per eye, frame_render and frame_output stay 2d and are reused per eye
-            if (xr_stereo)
-            {
-                at(view_targets(), Renderer_RenderTarget::taau_history) = make_shared<RHI_Texture>(
-                    RHI_Texture_Type::Type2DArray,
-                    width_output,
-                    height_output,
-                    Xr::eye_count,
-                    1,
-                    RHI_Format::R16G16B16A16_Float,
-                    RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit,
-                    "taau_history"
-                );
-            }
-            else
-            {
-                at(view_targets(), Renderer_RenderTarget::taau_history) = make_shared<RHI_Texture>(
-                    RHI_Texture_Type::Type2D,
-                    width_output,
-                    height_output,
-                    1,
-                    1,
-                    RHI_Format::R16G16B16A16_Float,
-                    RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit,
-                    "taau_history"
-                );
-            }
 
             // stereo output, 2-layer array for xr swapchain blit (only when vr is active)
             if (xr_stereo)
@@ -1343,9 +1319,6 @@ namespace spartan
             for (uint32_t edge = min(bloom_width, bloom_height); edge >= 16; edge /= 2)
                 bloom_mips++;
             at(view_targets(), Renderer_RenderTarget::bloom) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, bloom_width, bloom_height, 1, bloom_mips, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews, "bloom");
-            at(view_targets(), Renderer_RenderTarget::lens_rain_layer)   = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, bloom_width, bloom_height, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv, "lens_rain_layer");
-            at(view_targets(), Renderer_RenderTarget::lens_rain_scratch) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, bloom_width, bloom_height, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv, "lens_rain_scratch");
-            at(view_targets(), Renderer_RenderTarget::outline)                     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_output, height_output, 1, 1,         RHI_Format::R8G8B8A8_Unorm,     RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_Rtv,         "outline");
             at(view_targets(), Renderer_RenderTarget::gbuffer_depth_opaque_output) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_output, height_output, 1, 1,         RHI_Format::D32_Float,          RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit,   "depth_opaque_output");
         };
 
@@ -1361,6 +1334,8 @@ namespace spartan
             // cumulus transmittance toward the sun, projected on the cloud base plane, read by lighting and fog
             // float4 so the shared gaussian blur can soften it in place, mips kill distant screen-space moire
             at(render_targets, Renderer_RenderTarget::cloud_shadow)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 128, 128, 1, compute_mip_count(128, 128, 16), RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews | RHI_Texture_ConcurrentSharing, "cloud_shadow");
+            // the cloud pass can run asynchronously, so keep its scratch independent of the post-process targets
+            at(render_targets, Renderer_RenderTarget::blur)                         = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 128, 128, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv, "cloud_shadow_scratch");
             at(render_targets, Renderer_RenderTarget::cloud_environment)            = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 1, compute_mip_count(renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 16), RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_PerMipViews | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_environment");
             at(render_targets, Renderer_RenderTarget::cloud_environment_staging)    = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, renderer_resolution_cloud_environment_w, renderer_resolution_cloud_environment_h, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "cloud_environment_staging");
 
@@ -1484,32 +1459,6 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::dof_focus_previous)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 1, 1, 1, 1, RHI_Format::R32_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit, "dof_focus_2");
         }
 
-        // size for every blur input, including fixed-size textures when the viewport is small
-        // use separate dimensions so ultrawide/large outputs don't require a square allocation
-        uint32_t blur_width  = 1;
-        uint32_t blur_height = 1;
-        for (Renderer_RenderTarget target : { Renderer_RenderTarget::outline, Renderer_RenderTarget::cloud_shadow })
-        {
-            if (RHI_Texture* input = GetRenderTarget(target))
-            {
-                blur_width  = max(blur_width, input->GetWidth());
-                blur_height = max(blur_height, input->GetHeight());
-            }
-        }
-        RHI_Texture* blur = at(view_targets(), Renderer_RenderTarget::blur).get();
-        if (!blur || blur->GetWidth() != blur_width || blur->GetHeight() != blur_height)
-        {
-            at(view_targets(), Renderer_RenderTarget::blur) = make_shared<RHI_Texture>(
-                RHI_Texture_Type::Type2D,
-                blur_width,
-                blur_height,
-                1,
-                1,
-                RHI_Format::R16G16B16A16_Float,
-                RHI_Texture_Uav | RHI_Texture_Srv,
-                "blur_scratch"
-            );
-        }
     }
 
     void Renderer::EnsureScreenshotTargets()
@@ -1855,6 +1804,7 @@ namespace spartan
             const bool needs_ray_tracing_define =
                 e.rt_only ||
                 e.id == Renderer_Shader::particle_simulate_c ||
+                e.id == Renderer_Shader::particle_fluid_advect_c ||
                 e.id == Renderer_Shader::particle_render_p ||
                 e.id == Renderer_Shader::particle_volume_composite_c ||
                 e.id == Renderer_Shader::fog_sky_visibility_c ||
@@ -2281,6 +2231,14 @@ namespace spartan
             return false;
         }
 
+        // Both views upload their draw records after this point. Older submissions retain their own
+        // descriptor tables and buffers. Keep the expanded rings even if the preview later closes.
+        if (GetBuffer(Renderer_Buffer::DrawData)->GetElementCount() < renderer_max_draw_calls * renderer_frame_resource_count)
+        {
+            create_draw_buffers(renderer_frame_resource_count);
+            RHI_Device::UpdateBindlessAABBs(GetBuffer(Renderer_Buffer::AABBs));
+        }
+
         // targets still referenced by in flight frames are released by the deletion queue once those finish
         CreateRenderTargets(true, true, true);
         for (const shared_ptr<RHI_Texture>& target : secondary_render_targets)
@@ -2377,6 +2335,7 @@ namespace spartan
                 }
             }
         }
+        fr.retired_taau_history.reset();
         fr.geometry_candidates = 0;
         fr.geometry_pending = false;
 

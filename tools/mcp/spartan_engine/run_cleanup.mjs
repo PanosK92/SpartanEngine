@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { local_asset_path, world_resource_directory } from "./world_resources.mjs";
 
 const reference_keys = new Set([
   "prefab_path",
@@ -20,23 +21,6 @@ function normalized_path(value)
   return String(value ?? "")
     .replaceAll("\\", "/")
     .replace(/^\/+/, "");
-}
-
-function resource_root_path(
-  project_root,
-  resource_directory,
-)
-{
-  const normalized = normalized_path(resource_directory);
-  const binaries_root = path.resolve(
-    project_root,
-    "binaries",
-  );
-  if (path.isAbsolute(resource_directory))
-  {
-    return path.resolve(resource_directory);
-  }
-  return path.resolve(binaries_root, normalized);
 }
 
 async function list_files(root)
@@ -99,13 +83,14 @@ async function scan_resources(root)
 
 export async function snapshot_run_resources({
   project_root,
-  resource_directory,
+  resource_directory = world_resource_directory(),
 })
 {
-  const requested_root = resource_root_path(
-    project_root,
-    resource_directory,
-  );
+  const requested_root = local_asset_path(project_root, world_resource_directory());
+  if (path.resolve(project_root, resource_directory) !== requested_root)
+  {
+    throw new Error("cleanup is limited to the MCP blockout cache");
+  }
   await fs.mkdir(requested_root, { recursive: true });
   const root = await fs.realpath(requested_root);
   return {
@@ -148,7 +133,7 @@ function relative_resource_path(root, value)
     );
   }
   return safe_relative_path(
-    normalized.replace(/^(?:cache|project)\//i, ""),
+    normalized.replace(/^cache\//i, ""),
   );
 }
 
@@ -221,7 +206,7 @@ function references_from_text(text)
     references.add(match[1]);
   }
   const resource_pattern = new RegExp(
-    "(?:(?:cache|project)/)?mcp/blockout/" +
+    "(?:cache/)?mcp/blockout/" +
       "[a-z0-9_./-]+\\." +
       "(?:prefab|mesh|material|xml|" +
       "png|jpg|jpeg|dds|tga)",
@@ -323,8 +308,7 @@ async function reachable_resources(
     const is_anchored =
       path.isAbsolute(String(value ?? "")) ||
       raw.toLowerCase().includes("mcp/blockout/") ||
-      raw.toLowerCase().startsWith("cache/") ||
-      raw.toLowerCase().startsWith("project/");
+      raw.toLowerCase().startsWith("cache/");
     if (!is_anchored && referring_path)
     {
       const local_relative = safe_relative_path(

@@ -22,7 +22,7 @@ namespace game_build
     enum class AssetMode : uint8_t
     {
         Referenced,   // follow references out of the worlds, the smallest correct package
-        EntireProject // copy the whole project folder, larger but immune to paths built at runtime
+        EntireProject // include all project asset folders for paths built at runtime
     };
 
     struct Options
@@ -38,7 +38,7 @@ namespace game_build
         uint32_t window_width          = 1920;
         uint32_t window_height         = 1080;
         AssetMode asset_mode           = AssetMode::Referenced;
-        std::vector<std::string> extra_folders; // relative to the engine binaries
+        std::vector<std::string> extra_folders; // relative to the project root
         bool include_symbols           = false;
         bool include_cache             = false;
         bool steam_enabled             = false;
@@ -91,7 +91,7 @@ namespace game_build
     void save_options(const Options& options);
 
     std::vector<std::string> find_worlds();
-    // the form find_worlds lists, relative to the engine binaries, so the same world never shows up twice
+    // the form find_worlds lists, relative to the project root, so the same world never shows up twice
     std::string normalize_world_path(const std::string& path);
     std::vector<std::string> find_engine_binaries();
     std::string current_engine_binary();

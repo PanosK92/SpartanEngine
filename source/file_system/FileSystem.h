@@ -51,6 +51,9 @@ namespace spartan
         static std::string GetWorkingDirectory();
         // directory containing the running exe, independent of cwd
         static std::string GetExecutableDirectory();
+#ifdef __APPLE__
+        static std::string GetExecutablePath();
+#endif
         static std::string GetParentDirectory(const std::string& path);
         static std::vector<std::string> GetDirectoriesInDirectory(const std::string& path);
         static std::vector<std::string> GetFilesInDirectory(const std::string& path);

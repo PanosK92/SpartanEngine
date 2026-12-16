@@ -18,11 +18,11 @@ const executable_names = process.platform === "win32"
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // the freshest build wins, so an agent that just rebuilt tests what it built
-export async function find_engine_executable(binaries_directory, requested)
+export async function find_engine_executable(engine_root, requested)
 {
   if (requested)
   {
-    const candidate = path.isAbsolute(requested) ? requested : path.join(binaries_directory, requested);
+    const candidate = path.isAbsolute(requested) ? requested : path.join(engine_root, requested);
     await fs.access(candidate);
     return candidate;
   }
@@ -30,7 +30,7 @@ export async function find_engine_executable(binaries_directory, requested)
   let newest = null;
   for (const name of executable_names)
   {
-    const candidate = path.join(binaries_directory, name);
+    const candidate = path.join(engine_root, name);
     try
     {
       const stat = await fs.stat(candidate);
@@ -46,7 +46,7 @@ export async function find_engine_executable(binaries_directory, requested)
 
   if (!newest)
   {
-    throw new Error(`no spartan executable in ${binaries_directory}, build the engine first`);
+    throw new Error(`no spartan executable in ${engine_root}, build the engine first`);
   }
   return newest.path;
 }
@@ -74,10 +74,10 @@ export async function find_free_port(host, first, count = 100)
   throw new Error(`no free port in ${first}-${first + count - 1}`);
 }
 
-export function spawn_engine(executable, binaries_directory, args, { detached = false } = {})
+export function spawn_engine(executable, project_root, args, { detached = false } = {})
 {
   const child = spawn(executable, args, {
-    cwd: binaries_directory,
+    cwd: project_root,
     stdio: "ignore",
     windowsHide: true,
     detached,
@@ -169,7 +169,7 @@ export async function wait_for_bridge(host, port, child, timeout_ms)
     {
       if (child.exitCode !== null || child.spawn_error)
       {
-        return { ok: false, error: child.spawn_error ?? `engine exited with code ${child.exitCode} before its bridge answered, see binaries/logs/log_headless.txt` };
+        return { ok: false, error: child.spawn_error ?? `engine exited with code ${child.exitCode} before its bridge answered, see logs/log_headless.txt` };
       }
 
       const result = await probe.command("engine_status", {}, 2000);
@@ -188,11 +188,11 @@ export async function wait_for_bridge(host, port, child, timeout_ms)
   }
 }
 
-export async function read_log_lines(binaries_directory, pattern, limit = 60)
+export async function read_log_lines(project_root, pattern, limit = 60)
 {
   try
   {
-    const text = await fs.readFile(path.join(binaries_directory, "logs/log_headless.txt"), "utf8");
+    const text = await fs.readFile(path.join(project_root, "logs/log_headless.txt"), "utf8");
     return text.split(/\r?\n/).filter((line) => pattern.test(line)).slice(-limit);
   }
   catch

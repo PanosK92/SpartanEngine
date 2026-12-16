@@ -620,6 +620,11 @@ namespace spartan::mcp_diagnostics
             json += ",\"cpu_ms\":" + json_number(capture.main_active);
             json += ",\"gpu_ms\":" + json_number(aligned ? capture.gpu_covered : 0.0f);
             json += ",\"gpu_span_ms\":" + (aligned ? json_number(capture.gpu) : "null");
+            const auto usage_pct = [](float pct) { return pct >= 0.0f ? json_number(pct) : "null"; };
+            json += ",\"cpu_process_pct\":" + usage_pct(meta.usage.cpu_process);
+            json += ",\"cpu_system_pct\":" + usage_pct(meta.usage.cpu_system);
+            json += ",\"gpu_process_pct\":" + usage_pct(meta.usage.gpu_process);
+            json += ",\"gpu_system_pct\":" + usage_pct(meta.usage.gpu_system);
             json += ",\"pacing_ms\":" + json_number(capture.pacing);
             json += ",\"target_hz\":" + json_number(meta.target_hz) + ",\"budget_ms\":" + json_number(meta.budget_ms);
             json += ",\"presents_per_frame\":" + std::to_string(meta.presents);
@@ -689,6 +694,10 @@ namespace spartan::mcp_diagnostics
                     "\"memory.live_allocations\",\"memory.allocations_last_frame\",\"memory.frame_allocator_bytes_last_frame\"]";
             const auto pages = GeometryBuffer::GetPageStatistics();
             json += ",\"geometry_pages\":{\"resident\":" + std::to_string(pages.resident);
+            json += ",\"medium_resident\":" + std::to_string(pages.medium_resident);
+            json += ",\"medium_peak\":" + std::to_string(pages.medium_peak);
+            json += ",\"large_resident\":" + std::to_string(pages.large_resident);
+            json += ",\"large_peak\":" + std::to_string(pages.large_peak);
             json += ",\"pending\":" + std::to_string(pages.pending);
             json += ",\"requested\":" + std::to_string(pages.requested);
             json += ",\"uploads\":" + std::to_string(pages.uploads);

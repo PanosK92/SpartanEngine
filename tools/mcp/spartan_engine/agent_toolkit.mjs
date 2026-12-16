@@ -11,7 +11,8 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { z } from "zod";
 import { register_temporal_capture } from "./temporal_capture.mjs";
-import { engine_binaries, project_arguments, project_selected, startup_world, start_world, world_path } from "./project_paths.mjs";
+import { engine_root, project_arguments, startup_world, world_path } from "./project_paths.mjs";
+import { local_asset_path } from "./world_resources.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -423,7 +424,7 @@ export function register_agent_toolkit(context)
     read_only,
     edit_tool,
     read_only_mode,
-    binaries_directory,
+    project_root,
     current_engine,
     engine_host,
     find_engine_executable,
@@ -433,16 +434,15 @@ export function register_agent_toolkit(context)
   } = context;
 
   const vector3          = z.array(z.number()).length(3);
-  const viewpoints_path  = path.join(binaries_directory, "cache", "mcp", "viewpoints.json");
-  const thumbnails_dir   = path.join(binaries_directory, "cache", "mcp", "blockout", "thumbnails");
+  const viewpoints_path  = local_asset_path(project_root, "cache/mcp/viewpoints.json");
+  const thumbnails_dir   = local_asset_path(project_root, "cache/mcp/blockout/thumbnails");
   let launched_engine    = null;
 
   const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "x";
 
   const normalize_world = (file_path) => {
     if (!file_path) return "";
-    const resolved = project_selected || start_world ? world_path(file_path) : file_path;
-    return String(resolved).replaceAll("\\", "/").toLowerCase();
+    return world_path(file_path).replaceAll("\\", "/").toLowerCase();
   };
 
   function images_of(result)
@@ -704,7 +704,7 @@ export function register_agent_toolkit(context)
   register_local_tool("engine_ensure", {
     title: "engine ensure",
     description: [
-      "One-call session setup: make sure a Spartan engine answers on the port this server targets, launching the newest visible editor build from binaries/ (--mcp-control --no-steam) only if nothing answers,",
+      "One-call session setup: make sure a Spartan engine answers on the port this server targets, launching the newest visible editor build from the engine root (--mcp-control --no-steam) only if nothing answers,",
       "then optionally load an absolute world path and wait until it finished loading, and optionally switch mode (edit, play, pause, resume).",
       "It never closes an instance, never reloads a world that is already loaded, and refuses to replace a different loaded world unless it launched the engine in this same call",
       "(a second world_load per session blows up GPU memory) or force_load is true. Returns status, world summary and whether it launched.",
@@ -752,7 +752,7 @@ export function register_agent_toolkit(context)
       try
       {
         launch_world = startup_world(world);
-        resolved = await find_engine_executable(engine_binaries, executable);
+        resolved = await find_engine_executable(engine_root, executable);
       }
       catch (error)
       {
@@ -761,7 +761,7 @@ export function register_agent_toolkit(context)
 
       // detached so the editor outlives this server when the mcp client restarts it
       const child = spawn(resolved, ["--mcp-control", `--mcp-port=${engine.port}`, "--no-steam", ...project_arguments(launch_world)], {
-        cwd: binaries_directory,
+        cwd: project_root,
         stdio: "ignore",
         detached: true,
         windowsHide: false,
@@ -866,7 +866,7 @@ export function register_agent_toolkit(context)
 
   register_local_tool("viewpoint_save", {
     title: "viewpoint save",
-    description: "Save a named camera viewpoint for the loaded world so before/after screenshots are taken from exactly the same place, across sessions and agents (stored in binaries/cache/mcp/viewpoints.json, keyed by world path). Pass position and target (world space), or omit both to store the live camera. Saving an existing name replaces it.",
+    description: "Save a named camera viewpoint for the loaded world so before/after screenshots are taken from exactly the same place, across sessions and agents (stored in cache/mcp/viewpoints.json, keyed by world path). Pass position and target (world space), or omit both to store the live camera. Saving an existing name replaces it.",
     inputSchema: {
       name: z.string().min(1).max(64),
       position: vector3.optional(),
@@ -1046,7 +1046,7 @@ export function register_agent_toolkit(context)
 
   register_local_tool("screenshot_compare", {
     title: "screenshot compare",
-    description: "Compare two PNG screenshots pixel by pixel to prove whether a change is visible (or that an optimization is pixel-identical). a is the baseline, b the new image; absolute paths or file names in the MCP thumbnails folder (binaries/cache/mcp/blockout/thumbnails). Returns identical, mean_abs_diff and rmse (0-255), changed_ratio and changed_bounds [x0,y0,x1,y1] for pixels whose largest channel difference exceeds threshold, and a red-on-grey diff image (also written next to b).",
+    description: "Compare two PNG screenshots pixel by pixel to prove whether a change is visible (or that an optimization is pixel-identical). a is the baseline, b the new image; absolute paths or file names in the MCP thumbnails folder (cache/mcp/blockout/thumbnails). Returns identical, mean_abs_diff and rmse (0-255), changed_ratio and changed_bounds [x0,y0,x1,y1] for pixels whose largest channel difference exceeds threshold, and a red-on-grey diff image (also written next to b).",
     inputSchema: {
       a: z.string().min(1),
       b: z.string().min(1),
@@ -1153,7 +1153,7 @@ export function register_agent_toolkit(context)
       times: z.array(time_ref).min(1).max(64),
       mode: z.enum(["auto", "simulate", "scrub"]).optional(),
       fps: z.number().min(5).max(120).optional().describe("simulation step for simulate mode, default 30"),
-      directory: z.string().optional().describe("output folder relative to binaries, default sequencer_renders/<world>_capture"),
+      directory: z.string().optional().describe("output folder relative to the project root, default sequencer_renders/<world>_capture"),
       individual: z.boolean().optional(),
       columns: z.number().int().min(1).max(8).optional(),
       tile_width: z.number().int().min(160).max(1280).optional(),

@@ -5,10 +5,39 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+import { lstatSync } from "node:fs";
 import path from "node:path";
 
-// mcp ai blockout cache under binaries/cache/mcp/ (never under binaries/project/)
 const shared_library_directory = "cache/mcp/blockout";
+const asset_folders = new Set([
+  "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps", "locations",
+  "materials", "meshes", "models", "music", "particles", "prefabs", "previews", "resources",
+  "scripts", "surfaces", "terrain", "textures", "timelines", "trees", "wildlife",
+]);
+
+// The working directory also contains source code, settings and Git metadata.
+// Keep catalog inputs in content directories and scratch work in the MCP cache.
+export function local_asset_path(project_root, relative)
+{
+  const parts = relative.split("/");
+  const cache = parts[0] === "cache" && parts[1] === "mcp";
+  const engine_texture = parts[0] === "data" && parts[1] === "textures";
+  if ((!cache && !engine_texture && !asset_folders.has(parts[0])) ||
+      parts.some(part => !part || part.startsWith(".") || /[\\:\0]/.test(part)))
+  {
+    throw new Error("expected a project-relative content or MCP cache path");
+  }
+  let current = path.resolve(project_root);
+  for (const part of parts)
+  {
+    current = path.join(current, part);
+    if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink())
+    {
+      throw new Error("asset path crosses a link");
+    }
+  }
+  return current;
+}
 
 function safe_name(value)
 {
@@ -41,9 +70,9 @@ function file_name(value, fallback, extension)
 
 // where generated scratch resources live
 //
-// mcp scratch assets always land in binaries/cache/mcp/blockout (never binaries/project/mcp/).
+// mcp scratch assets always land in cache/mcp/blockout.
 // when a world is saved, any referenced mcp cache asset is automatically promoted by the engine
-// into that world's project/<world>_resources/ directory.
+// into the world's own asset folders.
 export function world_resource_directory()
 {
   return shared_library_directory;

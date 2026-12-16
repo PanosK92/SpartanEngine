@@ -1,6 +1,6 @@
 # Console variables
 
-Console variables (cvars) are the engine's settings: renderer features, debug views, physics threading, weather effects. They are defined in C++, set from the console, Lua, the MCP bridge or a world file, and persisted to `binaries/settings/spartan.xml`.
+Console variables (cvars) are the engine's settings: renderer features, debug views, physics threading, weather effects. They are defined in C++, set from the console, Lua, the MCP bridge or a world file, and persisted to `settings/spartan.xml`.
 
 ## Declaring
 
@@ -99,6 +99,8 @@ Related controls include `r.ssao`, `r.ray_traced_reflections`, `r.ray_traced_ref
 `r.texture_streaming`, `r.texture_streaming_budget_mb`, `r.texture_streaming_auto_budget`, `r.texture_streaming_upload_mb`.
 
 ### Editor overlays and debug views
+
+Hover over the full performance overlay and click **%** to toggle CPU and GPU sampling. This controls `r.performance_usage`, which defaults to `1`. The full overlay and active profiler captures share a background sample every 500 ms. **Spartan** shows process usage and **System** includes all processes. CPU percentages use total logical CPU capacity on Windows, Linux and macOS. On Windows both GPU percentages refer to Spartan's busiest GPU engine. Missing counters are hidden in the overlay and blank in CSV captures. Set `r.performance_usage 0` to disable sampling.
 
 `r.grid`, `r.transform_handle`, `r.transform_snap`, `r.transform_snap_translate`, `r.transform_snap_rotate`, `r.transform_snap_scale`, `r.selection_outline`, `r.entity_icons`, `r.volumes`, `r.performance_metrics`, `r.screenshot_ui`, `r.screenshot_exr`, `r.aabb`, `r.picking_ray`, `r.physics`, `r.ragdoll`, `r.wireframe`, `r.meshlet_visualize`, `r.cluster_visualize`, `r.cluster_visualize_cap`.
 

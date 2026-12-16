@@ -22,6 +22,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "WorldPreparation.h"
 #include "WorldResources.h"
 #include "ProjectHealth.h"
+#include "resource/ProjectPaths.h"
 #include "Entity.h"
 #include "Prefab.h"
 #include "WorldHelpers.h"
@@ -705,39 +706,11 @@ namespace spartan
             }
         }
 
-        bool is_world_in_project_directory(const string& world_file_path)
-        {
-            // check if the world is in the project directory (has local assets alongside it)
-            string normalized_path = world_file_path;
-            replace(normalized_path.begin(), normalized_path.end(), '\\', '/');
-
-            string project_dir = ResourceCache::GetProjectDirectory();
-            replace(project_dir.begin(), project_dir.end(), '\\', '/');
-
-            // world is in project if path starts with project directory or contains /project/
-            return normalized_path.find(project_dir) != string::npos ||
-                   normalized_path.find("/project/") != string::npos ||
-                   normalized_path.rfind("project/", 0) == 0;
-        }
-
         string world_file_path_to_resource_directory(const string& world_file_path, bool log_directory = true)
         {
             const string world_name = FileSystem::GetFileNameWithoutExtensionFromFilePath(world_file_path);
-            string result;
-
-            // if the world is in the project directory, resources are alongside the world file
-            if (is_world_in_project_directory(world_file_path))
-            {
-                result = FileSystem::GetDirectoryFromFilePath(world_file_path) + "/" + world_name + "_resources/";
-            }
-            else
-            {
-                // otherwise (worlds/, repo root, etc.), resources go to ./project/
-                result = "./" + string(ResourceCache::GetProjectDirectory()) + world_name + "_resources/";
-            }
-
-            // normalize to forward slashes
-            replace(result.begin(), result.end(), '\\', '/');
+            if (world_name.empty() || world_name == "." || world_name == "..") return {};
+            const string result = project_paths::resources(world_name);
 
             if (log_directory)
                 SP_LOG_INFO("World resource directory: %s (from world: %s)", result.c_str(), world_file_path.c_str());
@@ -2014,7 +1987,7 @@ namespace spartan
         const string directory = GetResourceDirectory();
         if (!directory.empty() && FileSystem::Exists(directory + world_path))
             return filesystem::path(directory + world_path).lexically_normal().generic_string();
-        return string(ResourceCache::GetProjectDirectory()) + shared_path;
+        return shared_path;
     }
 
     void World::SetGeneratedResourceDirectory(
@@ -2216,16 +2189,28 @@ namespace spartan
         // Resolve identities and capture live data on the owner thread. Disk work
         // below only consumes owned snapshots and can safely outlive this frame.
         {
-            string directory = world_file_path_to_resource_directory(file_path);
+            const string directory = world_file_path_to_resource_directory(file_path);
+            if (directory.empty()) throw runtime_error("Invalid world filename: " + file_path);
+            const bool primary = directory == "./";
+            // Only a world's private resource directory may contain legacy bare
+            // names. The checkout root also contains game.xml and engine files.
+            auto can_own = [primary](const string& name)
+            {
+                return (!primary || name.find('/') != string::npos) && world_resources::IsOwnedFileName(name);
+            };
+            auto local_resource = [&directory, primary](const string& path)
+            {
+                return primary ? project_paths::is_content(path_below(path, directory)) : path_is_within(path, directory);
+            };
             writes.push_back([directory] {
                 filesystem::create_directories(directory);
             });
 
             // the list is written before the prune runs, so files the last save deleted are dropped here
-            erase_if(owned_files, [&directory](const string& name)
+            erase_if(owned_files, [&directory, can_own](const string& name)
             {
                 error_code exists_error;
-                return !filesystem::exists(filesystem::path(directory) / name, exists_error);
+                return !can_own(name) || !filesystem::exists(filesystem::path(directory) / name, exists_error);
             });
 
             // terrain sculpt layers are world data written by the component, not resources, they
@@ -2245,8 +2230,7 @@ namespace spartan
                     }
                 }
             }
-            // mcp cache lives in binaries/cache/mcp/ (outside project/), so any mcp resource referenced by
-            // this world is promoted into this world's resources directory when saved
+            // Promote referenced MCP cache entries into the world's content folders when saved.
             const string generated_directory = World::GetGeneratedResourceDirectory();
             const string library_directory   = World::GetLibraryResourceDirectory();
             auto is_mcp_owned = [generated_directory, library_directory](const string& path) -> bool
@@ -2410,7 +2394,7 @@ namespace spartan
             set<string> type_directories;
             for (const auto& resource : resources)
             {
-                if (path_is_within(resource->GetResourceFilePath(), directory))
+                if (local_resource(resource->GetResourceFilePath()))
                 {
                     const string key = to_file_key(FileSystem::GetFileNameFromFilePath(resource->GetResourceFilePath()));
                     reserved_file_names.insert(key);
@@ -2419,9 +2403,9 @@ namespace spartan
                     if (referenced_resources.count(resource.get()) != 0)
                     {
                         used_file_names.insert(key);
-                        // files in authored subfolders are referenced in place, only the root and its type folders are owned
+                        // Files in authored subfolders are referenced in place.
                         const string name = path_below(resource->GetResourceFilePath(), directory);
-                        if (resource->IsPersistent() && world_resources::IsOwnedFileName(name)) owned_files.insert(name);
+                        if (resource->IsPersistent() && can_own(name)) owned_files.insert(name);
                     }
                 }
             }
@@ -2502,7 +2486,7 @@ namespace spartan
                 // type folder (meshes/, materials/, textures/) and must not claim a filename
                 // already owned by a saved texture/mesh.
                 string target_path = current_path;
-                if (!path_is_within(current_path, directory))
+                if (from_mcp_cache || !local_resource(current_path))
                 {
                     const string type_directory = directory + world_resources::GetTypeDirectory(name + ext);
                     string unique_name = name;
@@ -2528,7 +2512,7 @@ namespace spartan
                 pending_saves.push_back({ resource.get(), target_path, path_changed });
                 // source files (png, glb) and authored subfolders inside the directory are referenced in place, not owned
                 const string target_name = path_below(target_path, directory);
-                if (world_resources::IsOwnedFileName(target_name))
+                if (can_own(target_name))
                 {
                     owned_files.insert(target_name);
                 }
@@ -2661,8 +2645,10 @@ namespace spartan
                     writes.push_back(move(write));
             }
 
-            cleanup = [save_started, directory, used_file_names = move(used_file_names), to_file_key, is_mcp_owned, owned_files]() mutable
+            const bool prune = path_is_within(file_path, "worlds");
+            cleanup = [save_started, directory, primary, prune, used_file_names = move(used_file_names), to_file_key, is_mcp_owned, owned_files]() mutable
             {
+                if (!prune) return;
                 // prefabs on disk reference meshes and materials that no live entity owns,
                 // without protecting them a save turns every saved prefab into dangling references
                 {
@@ -2720,22 +2706,27 @@ namespace spartan
 
                     try
                     {
-                        for (
-                            const filesystem::directory_entry& entry :
-                            filesystem::recursive_directory_iterator(directory)
-                        )
+                        auto scan_prefabs = [&](const filesystem::path& folder)
                         {
-                            if (
-                                entry.is_regular_file() &&
-                                FileSystem::IsEnginePrefabFile(
-                                    entry.path().string()
-                                )
-                            )
+                            if (!filesystem::exists(folder)) return;
+                            if (project_health::detail::IsLink(folder))
+                                throw runtime_error("Linked content folder: " + folder.string());
+                            for (const auto& entry : filesystem::recursive_directory_iterator(folder))
                             {
-                                protect_prefab_references(
-                                    entry.path().string()
-                                );
+                                if (project_health::detail::IsLink(entry.path()))
+                                    throw runtime_error("Linked asset: " + entry.path().string());
+                                if (entry.is_regular_file() && FileSystem::IsEnginePrefabFile(entry.path().string()))
+                                    protect_prefab_references(entry.path().string());
                             }
+                        };
+                        if (primary)
+                        {
+                            for (const auto* folder : project_paths::content_folders)
+                                scan_prefabs(folder);
+                        }
+                        else
+                        {
+                            scan_prefabs(directory);
                         }
                     }
                     catch (const exception& e)
@@ -3074,16 +3065,18 @@ namespace spartan
                     geometry_reserve[i] = reserve.attribute(geometry_streams[i]).as_uint();
                 generated_cache::OpenPack(GetResourceDirectory());
                 generated_cache::LoadChecksumIndex(GetResourceDirectory());
-                GeometryBuffer::ReserveForWorldLoad(GetResourceDirectory(), geometry_reserve);
+                // Size the first allocation using the same page limit that streaming will see after load.
+                const auto pages = world_node.child("ConsoleVariables").find_child_by_attribute("Variable", "name", "r.geometry_page_budget");
+                GeometryBuffer::ReserveForWorldLoad(GetResourceDirectory(), geometry_reserve, pages.attribute("value").as_float());
 
                 // deserialize the resources before loading the world (XML), as it references them
                 {
                     string directory = world_file_path_to_resource_directory(file_path);
 
                     {
-                        // The directory and its type folders are an index for legacy name-only
-                        // references, not a manifest: old imports and removed assets can remain here.
-                        vector<string> directory_files = FileSystem::IsDirectory(directory)
+                        // Only private world directories contain legacy bare resources.
+                        // Root XML files such as game.xml are never material candidates.
+                        vector<string> directory_files = directory != "./" && FileSystem::IsDirectory(directory)
                             ? FileSystem::GetFilesInDirectory(directory) : vector<string>{};
                         for (const char* type_directory : { "meshes/", "materials/", "textures/" })
                         {

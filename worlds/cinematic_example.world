@@ -32,112 +32,112 @@
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <render mesh_name="standard_quad" mesh_path="" sub_mesh_index="0" material_name="material_ground" material_path="./project/cinematic_example_resources/materials/material_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <render mesh_name="standard_quad" mesh_path="" sub_mesh_index="0" material_name="material_ground" material_path="resources/cinematic_example/materials/material_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="monument" id="2947485786999230901" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="plaza" id="13449167380946966077" active="true" position="0 0.2 0" rotation="0 0 0 1" scale="34 0.2 34">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="terrace" id="13448891695840208440" active="true" position="0 0.45 0" rotation="0 0 0 1" scale="24 0.3 24">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="plinth" id="13448939124175539638" active="true" position="0 0.9 0" rotation="0 0 0 1" scale="5 0.6 5">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="obelisk" id="13449819381569773329" active="true" position="0 7.2 0" rotation="0 0 0 1" scale="1.6 12 1.6">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="column_1" id="13450248406527220008" active="true" position="9.239 3.6 3.827" rotation="0 0 0 1" scale="0.9 6 0.9">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="capital_1" id="13450230529580569380" active="true" position="9.239 6.8 3.827" rotation="0 0 0 1" scale="1.3 0.4 1.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_1" id="13450179477052864572" active="true" position="9.239 7.25 3.827" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="column_2" id="13449497993372135450" active="true" position="3.827 3.6 9.239" rotation="0 0 0 1" scale="0.9 6 0.9">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="capital_2" id="13449585278932250331" active="true" position="3.827 6.8 9.239" rotation="0 0 0 1" scale="1.3 0.4 1.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_2" id="13449984573948946015" active="true" position="3.827 7.25 9.239" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="column_3" id="13449443787180724954" active="true" position="-3.827 3.6 9.239" rotation="0 0 0 1" scale="0.9 6 0.9">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="capital_3" id="13450733404182646663" active="true" position="-3.827 6.8 9.239" rotation="0 0 0 1" scale="1.3 0.4 1.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_3" id="13450393833321570248" active="true" position="-3.827 7.25 9.239" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="column_4" id="13450365459935730609" active="true" position="-9.239 3.6 3.827" rotation="0 0 0 1" scale="0.9 6 0.9">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="capital_4" id="13450647659373486039" active="true" position="-9.239 6.8 3.827" rotation="0 0 0 1" scale="1.3 0.4 1.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_4" id="13450793917874537970" active="true" position="-9.239 7.25 3.827" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="column_5" id="13450603949311607622" active="true" position="-9.239 3.6 -3.827" rotation="0 0 0 1" scale="0.9 6 0.9">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="capital_5" id="13450466119877434777" active="true" position="-9.239 6.8 -3.827" rotation="0 0 0 1" scale="1.3 0.4 1.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_5" id="13450024660144124792" active="true" position="-9.239 7.25 -3.827" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="column_6" id="13450114827122418948" active="true" position="-3.827 3.6 -9.239" rotation="0 0 0 1" scale="0.9 6 0.9">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="capital_6" id="13450345018907609235" active="true" position="-3.827 6.8 -9.239" rotation="0 0 0 1" scale="1.3 0.4 1.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_6" id="13450561374946435982" active="true" position="-3.827 7.25 -9.239" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="column_7" id="13450513106147383468" active="true" position="3.827 3.6 -9.239" rotation="0 0 0 1" scale="0.9 6 0.9">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="capital_7" id="13451177811700523505" active="true" position="3.827 6.8 -9.239" rotation="0 0 0 1" scale="1.3 0.4 1.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_7" id="13451366266368128518" active="true" position="3.827 7.25 -9.239" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="column_8" id="13451172721023410504" active="true" position="9.239 3.6 -3.827" rotation="0 0 0 1" scale="0.9 6 0.9">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="project/cinematic_example_resources/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_light" material_path="resources/cinematic_example/materials/cin_stone_light.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="capital_8" id="13451562273617837114" active="true" position="9.239 6.8 -3.827" rotation="0 0 0 1" scale="1.3 0.4 1.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_8" id="13451645186408036462" active="true" position="9.239 7.25 -3.827" rotation="0 0 0 1" scale="0.5 0.5 0.5">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_light_1" id="15350722137326614388" active="true" position="9.239 7.9 3.827" rotation="0 0 0 1" scale="1 1 1">
     <light flags="1" light_type="1" color_r="2.02062225" color_g="0.777932227" color_b="0.194440722" temperature="2700" intensity="8" intensity_photometric="2500" range="14" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="60" distance_shadows="45" distance_volumetric="32" />
@@ -153,239 +153,239 @@
    </Entity>
    <Entity name="armillary" id="6202400000000000001" active="true" position="0 16.1 0" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="meridian_0" id="6202400000000000002" active="true" position="0 0 0" rotation="0.67438 0.212631 -0.212631 0.67438" scale="2.1 2.1 2.1">
-     <render mesh_name="meridian_ring" mesh_path="project/cinematic_example_resources/meshes/meridian_ring.mesh" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="meridian_ring" mesh_path="resources/cinematic_example/meshes/meridian_ring.mesh" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="meridian_1" id="6202400000000000003" active="true" position="0 0.00858879 0" rotation="0.466783 -0.362255 0.217664 0.776857" scale="1.82 1.82 1.82">
-     <render mesh_name="meridian_ring" mesh_path="project/cinematic_example_resources/meshes/meridian_ring.mesh" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="meridian_ring" mesh_path="resources/cinematic_example/meshes/meridian_ring.mesh" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="meridian_2" id="6202400000000000004" active="true" position="0 0 0" rotation="0.224095 0.084922 -0.019606 0.970662" scale="1.6 1.6 1.6">
-     <render mesh_name="meridian_ring" mesh_path="project/cinematic_example_resources/meshes/meridian_ring.mesh" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="meridian_ring" mesh_path="resources/cinematic_example/meshes/meridian_ring.mesh" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="solar_core" id="6202400000000000005" active="true" position="0 0 0" rotation="0 0 0 1" scale="0.61 0.61 0.61">
-     <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
    </Entity>
    <Entity name="foot_1" id="6202400000000000006" active="true" position="9.239 0.81 3.827" rotation="0 0 0 1" scale="1.22 0.42 1.22">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="neck_1" id="6202400000000000007" active="true" position="9.239 6.45 3.827" rotation="0 0 0 1" scale="1 0.16 1">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_collar_1" id="6202400000000000008" active="true" position="9.239 7.04 3.827" rotation="0 0 0 1" scale="0.67 0.13 0.67">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="foot_2" id="6202400000000000009" active="true" position="3.827 0.81 9.239" rotation="0 0 0 1" scale="1.22 0.42 1.22">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="neck_2" id="6202400000000000010" active="true" position="3.827 6.45 9.239" rotation="0 0 0 1" scale="1 0.16 1">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_collar_2" id="6202400000000000011" active="true" position="3.827 7.04 9.239" rotation="0 0 0 1" scale="0.67 0.13 0.67">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="foot_3" id="6202400000000000012" active="true" position="-3.827 0.81 9.239" rotation="0 0 0 1" scale="1.22 0.42 1.22">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="neck_3" id="6202400000000000013" active="true" position="-3.827 6.45 9.239" rotation="0 0 0 1" scale="1 0.16 1">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_collar_3" id="6202400000000000014" active="true" position="-3.827 7.04 9.239" rotation="0 0 0 1" scale="0.67 0.13 0.67">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="foot_4" id="6202400000000000015" active="true" position="-9.239 0.81 3.827" rotation="0 0 0 1" scale="1.22 0.42 1.22">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="neck_4" id="6202400000000000016" active="true" position="-9.239 6.45 3.827" rotation="0 0 0 1" scale="1 0.16 1">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_collar_4" id="6202400000000000017" active="true" position="-9.239 7.04 3.827" rotation="0 0 0 1" scale="0.67 0.13 0.67">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="foot_5" id="6202400000000000018" active="true" position="-9.239 0.81 -3.827" rotation="0 0 0 1" scale="1.22 0.42 1.22">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="neck_5" id="6202400000000000019" active="true" position="-9.239 6.45 -3.827" rotation="0 0 0 1" scale="1 0.16 1">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_collar_5" id="6202400000000000020" active="true" position="-9.239 7.04 -3.827" rotation="0 0 0 1" scale="0.67 0.13 0.67">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="foot_6" id="6202400000000000021" active="true" position="-3.827 0.81 -9.239" rotation="0 0 0 1" scale="1.22 0.42 1.22">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="neck_6" id="6202400000000000022" active="true" position="-3.827 6.45 -9.239" rotation="0 0 0 1" scale="1 0.16 1">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_collar_6" id="6202400000000000023" active="true" position="-3.827 7.04 -9.239" rotation="0 0 0 1" scale="0.67 0.13 0.67">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="foot_7" id="6202400000000000024" active="true" position="3.827 0.81 -9.239" rotation="0 0 0 1" scale="1.22 0.42 1.22">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="neck_7" id="6202400000000000025" active="true" position="3.827 6.45 -9.239" rotation="0 0 0 1" scale="1 0.16 1">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_collar_7" id="6202400000000000026" active="true" position="3.827 7.04 -9.239" rotation="0 0 0 1" scale="0.67 0.13 0.67">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="foot_8" id="6202400000000000027" active="true" position="9.239 0.81 -3.827" rotation="0 0 0 1" scale="1.22 0.42 1.22">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="neck_8" id="6202400000000000028" active="true" position="9.239 6.45 -3.827" rotation="0 0 0 1" scale="1 0.16 1">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_collar_8" id="6202400000000000029" active="true" position="9.239 7.04 -3.827" rotation="0 0 0 1" scale="0.67 0.13 0.67">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_0" id="6202400000000000030" active="true" position="0 0.615 7.7" rotation="0 0 0 1" scale="0.1 0.018 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_1" id="6202400000000000031" active="true" position="1.5022 0.615 7.55205" rotation="0 0.098017 0 0.995185" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_2" id="6202400000000000032" active="true" position="2.94666 0.615 7.11387" rotation="0 0.19509 0 0.980785" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_3" id="6202400000000000033" active="true" position="4.27789 0.615 6.40232" rotation="0 0.290285 0 0.95694" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_4" id="6202400000000000034" active="true" position="5.44472 0.615 5.44472" rotation="0 0.382683 0 0.92388" scale="0.1 0.018 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_5" id="6202400000000000035" active="true" position="6.40232 0.615 4.27789" rotation="0 0.471397 0 0.881921" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_6" id="6202400000000000036" active="true" position="7.11387 0.615 2.94666" rotation="0 0.55557 0 0.83147" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_7" id="6202400000000000037" active="true" position="7.55205 0.615 1.5022" rotation="0 0.634393 0 0.77301" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_8" id="6202400000000000038" active="true" position="7.7 0.615 0" rotation="0 0.707107 0 0.707107" scale="0.1 0.018 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_9" id="6202400000000000039" active="true" position="7.55205 0.615 -1.5022" rotation="0 0.77301 0 0.634393" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_10" id="6202400000000000040" active="true" position="7.11387 0.615 -2.94666" rotation="0 0.83147 0 0.55557" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_11" id="6202400000000000041" active="true" position="6.40232 0.615 -4.27789" rotation="0 0.881921 0 0.471397" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_12" id="6202400000000000042" active="true" position="5.44472 0.615 -5.44472" rotation="0 0.92388 0 0.382683" scale="0.1 0.018 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_13" id="6202400000000000043" active="true" position="4.27789 0.615 -6.40232" rotation="0 0.95694 0 0.290285" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_14" id="6202400000000000044" active="true" position="2.94666 0.615 -7.11387" rotation="0 0.980785 0 0.19509" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_15" id="6202400000000000045" active="true" position="1.5022 0.615 -7.55205" rotation="0 0.995185 0 0.098017" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_16" id="6202400000000000046" active="true" position="0 0.615 -7.7" rotation="0 1 0 0" scale="0.1 0.018 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_17" id="6202400000000000047" active="true" position="-1.5022 0.615 -7.55205" rotation="0 0.995185 0 -0.098017" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_18" id="6202400000000000048" active="true" position="-2.94666 0.615 -7.11387" rotation="0 0.980785 0 -0.19509" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_19" id="6202400000000000049" active="true" position="-4.27789 0.615 -6.40232" rotation="0 0.95694 0 -0.290285" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_20" id="6202400000000000050" active="true" position="-5.44472 0.615 -5.44472" rotation="0 0.92388 0 -0.382683" scale="0.1 0.018 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_21" id="6202400000000000051" active="true" position="-6.40232 0.615 -4.27789" rotation="0 0.881921 0 -0.471397" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_22" id="6202400000000000052" active="true" position="-7.11387 0.615 -2.94666" rotation="0 0.83147 0 -0.55557" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_23" id="6202400000000000053" active="true" position="-7.55205 0.615 -1.5022" rotation="0 0.77301 0 -0.634393" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_24" id="6202400000000000054" active="true" position="-7.7 0.615 -0" rotation="0 0.707107 0 -0.707107" scale="0.1 0.018 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_25" id="6202400000000000055" active="true" position="-7.55205 0.615 1.5022" rotation="0 0.634393 0 -0.77301" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_26" id="6202400000000000056" active="true" position="-7.11387 0.615 2.94666" rotation="0 0.55557 0 -0.83147" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_27" id="6202400000000000057" active="true" position="-6.40232 0.615 4.27789" rotation="0 0.471397 0 -0.881921" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_28" id="6202400000000000058" active="true" position="-5.44472 0.615 5.44472" rotation="0 0.382683 0 -0.92388" scale="0.1 0.018 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_29" id="6202400000000000059" active="true" position="-4.27789 0.615 6.40232" rotation="0 0.290285 0 -0.95694" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_30" id="6202400000000000060" active="true" position="-2.94666 0.615 7.11387" rotation="0 0.19509 0 -0.980785" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="compass_index_31" id="6202400000000000061" active="true" position="-1.5022 0.615 7.55205" rotation="0 0.098017 0 -0.995185" scale="0.1 0.018 0.36">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="perimeter_tree_0" id="6202400000000000062" active="true" position="8.45912 0.1 49.2792" rotation="0 0 0 1" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_1" id="6202400000000000063" active="true" position="31.104 0.1 46.5676" rotation="0 0.622515 0 0.782608" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_2" id="6202400000000000064" active="true" position="52.4295 0.1 33.093" rotation="0 0.97437 0 0.224951" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/olive_v3/olive_v3.prefab" />
+    <prefab file="models/trees/olive_v3/olive_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_3" id="6202400000000000065" active="true" position="49.4814 0.1 7.18302" rotation="0 0.902585 0 -0.430511" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_4" id="6202400000000000066" active="true" position="53.9001 0.1 -15.1915" rotation="0 0.438371 0 -0.898794" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_5" id="6202400000000000067" active="true" position="47.6749 0.1 -39.6371" rotation="0 -0.21644 0 -0.976296" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/olive_v3/olive_v3.prefab" />
+    <prefab file="models/trees/olive_v3/olive_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_6" id="6202400000000000068" active="true" position="22.122 0.1 -44.8399" rotation="0 -0.777146 0 -0.62932" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_7" id="6202400000000000069" active="true" position="2.20804 0.1 -55.9565" rotation="0 -0.999962 0 -0.008727" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_8" id="6202400000000000070" active="true" position="-22.9648 0.1 -57.5901" rotation="0 -0.788011 0 0.615661" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/olive_v3/olive_v3.prefab" />
+    <prefab file="models/trees/olive_v3/olive_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_9" id="6202400000000000071" active="true" position="-35.8092 0.1 -34.8956" rotation="0 -0.233445 0 0.97237" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_10" id="6202400000000000072" active="true" position="-52.5354 0.1 -19.3915" rotation="0 0.422618 0 0.906308" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_11" id="6202400000000000073" active="true" position="-61.8679 0.1 4.0445" rotation="0 0.894934 0 0.446198" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/olive_v3/olive_v3.prefab" />
+    <prefab file="models/trees/olive_v3/olive_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_12" id="6202400000000000074" active="true" position="-44.2533 0.1 23.2732" rotation="0 0.978148 0 -0.207912" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_13" id="6202400000000000075" active="true" position="-34.6767 0.1 43.9719" rotation="0 0.636078 0 -0.771625" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+    <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
    </Entity>
    <Entity name="perimeter_tree_14" id="6202400000000000076" active="true" position="-15.2717 0.1 60.0897" rotation="0 0.017452 0 -0.999848" scale="0.8 0.8 0.8">
-    <prefab file="project/models/trees/olive_v3/olive_v3.prefab" />
+    <prefab file="models/trees/olive_v3/olive_v3.prefab" />
    </Entity>
    <Entity name="armillary_foot" id="16406556008450876616" active="true" position="0 13.18 0" rotation="0 0 0 1" scale="0.78 0.22 0.78">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="polar_bearing" id="16406556008450876617" active="true" position="0 13.56 0" rotation="0 0 0 1" scale="0.34 0.58 0.34">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="polar_spindle" id="16406556008450876618" active="true" position="0 14.825 0" rotation="0 0 0 1" scale="0.13 2.55 0.13">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" />
    </Entity>
   </Entity>
   <Entity name="flight_path" id="16406165178796981551" active="true" position="16 8 0" rotation="0 0 0 1" scale="1 1 1">
@@ -406,34 +406,34 @@
   <Entity name="glider" id="16115540639489345084" active="true" position="-9.31614 10.7964 -12.9866" rotation="0.0206421 0.892268 -0.0410056 0.449166" scale="1 1 1">
    <spline_follower spline_entity_id="16406165178796981551" speed="9" follow_mode="1" align_to_spline="true" flip_forward="false" animate_wheels="false" wheel_radius="0" max_steer_angle="35" />
    <Entity name="fuselage" id="16185762104308859380" active="true" position="0 0 0" rotation="0 0 0 1" scale="0.5 0.4 1.8">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="project/cinematic_example_resources/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="resources/cinematic_example/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="wing" id="16185618290384890666" active="true" position="0 0.05 0.15" rotation="0 0 0 1" scale="1.4 0.1 0.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="project/cinematic_example_resources/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="resources/cinematic_example/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="tailplane" id="16185160299509230079" active="true" position="0 0.05 -0.85" rotation="0 0 0 1" scale="1.3 0.05 0.35">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="project/cinematic_example_resources/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="resources/cinematic_example/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="fin" id="16175006641991290375" active="true" position="0 0.3 -0.85" rotation="0 0 0 1" scale="0.05 0.5 0.35">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="beacon" id="16175026214213607796" active="true" position="0 -0.22 0.2" rotation="0 0 0 1" scale="0.14 0.14 0.14">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="project/cinematic_example_resources/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_lamp" material_path="resources/cinematic_example/materials/cin_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="outer_wing_-1" id="6202400000000000077" active="true" position="-1.57 0.14 0.02" rotation="0 0.078459 0 0.996917" scale="1.95 0.075 0.57">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="project/cinematic_example_resources/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="resources/cinematic_example/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="wingtip_-1" id="6202400000000000078" active="true" position="-2.49 0.17 -0.12" rotation="0 0 0 1" scale="0.18 0.11 0.46">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="outer_wing_1" id="6202400000000000079" active="true" position="1.57 0.14 0.02" rotation="0 -0.078459 0 0.996917" scale="1.95 0.075 0.57">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="project/cinematic_example_resources/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_glider" material_path="resources/cinematic_example/materials/cin_glider.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="wingtip_1" id="6202400000000000080" active="true" position="2.49 0.17 -0.12" rotation="0 0 0 1" scale="0.18 0.11 0.46">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="cockpit" id="6202400000000000081" active="true" position="0 0.26 0.59" rotation="0 0 0 1" scale="0.34 0.22 0.73">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="sequencer_camera" id="5046773156177107982" active="true" position="29.5442 9 -5.20944" rotation="0.0254924 -0.642432 0.0213906 0.76562" scale="1 1 1">
@@ -441,208 +441,208 @@
   </Entity>
   <Entity name="Meridian dial" id="6829112000000020000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Bronze inlay" id="6829112000000020001" active="true" position="0 0.613 6.95" rotation="0 0 -0 1" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020002" active="true" position="1.08722 0.613 6.864434" rotation="0 0.0784591 -0 0.9969173" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020003" active="true" position="2.147668 0.613 6.609843" rotation="0 0.1564345 -0 0.9876883" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020004" active="true" position="3.155234 0.613 6.192495" rotation="0 0.2334454 -0 0.9723699" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020005" active="true" position="4.085108 0.613 5.622668" rotation="0 0.309017 -0 0.9510565" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020006" active="true" position="4.914392 0.613 4.914392" rotation="0 0.3826834 -0 0.9238795" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020007" active="true" position="5.622668 0.613 4.085108" rotation="0 0.4539905 -0 0.8910065" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020008" active="true" position="6.192495 0.613 3.155234" rotation="0 0.5224986 -0 0.8526402" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020009" active="true" position="6.609843 0.613 2.147668" rotation="0 0.5877853 -0 0.809017" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020010" active="true" position="6.864434 0.613 1.08722" rotation="0 0.649448 -0 0.760406" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020011" active="true" position="6.95 0.613 4.255648e-16" rotation="0 0.7071068 -0 0.7071068" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020012" active="true" position="6.864434 0.613 -1.08722" rotation="0 0.760406 -0 0.649448" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020013" active="true" position="6.609843 0.613 -2.147668" rotation="0 0.809017 -0 0.5877853" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020014" active="true" position="6.192495 0.613 -3.155234" rotation="0 0.8526402 -0 0.5224986" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020015" active="true" position="5.622668 0.613 -4.085108" rotation="0 0.8910065 -0 0.4539905" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020016" active="true" position="4.914392 0.613 -4.914392" rotation="0 0.9238795 -0 0.3826834" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020017" active="true" position="4.085108 0.613 -5.622668" rotation="0 0.9510565 -0 0.309017" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020018" active="true" position="3.155234 0.613 -6.192495" rotation="0 0.9723699 -0 0.2334454" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020019" active="true" position="2.147668 0.613 -6.609843" rotation="0 0.9876883 -0 0.1564345" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020020" active="true" position="1.08722 0.613 -6.864434" rotation="0 0.9969173 -0 0.0784591" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020021" active="true" position="8.511295e-16 0.613 -6.95" rotation="0 1 -0 6.123234e-17" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020022" active="true" position="-1.08722 0.613 -6.864434" rotation="-0 0.9969173 -0 -0.0784591" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020023" active="true" position="-2.147668 0.613 -6.609843" rotation="-0 0.9876883 -0 -0.1564345" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020024" active="true" position="-3.155234 0.613 -6.192495" rotation="-0 0.9723699 -0 -0.2334454" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020025" active="true" position="-4.085108 0.613 -5.622668" rotation="-0 0.9510565 -0 -0.309017" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020026" active="true" position="-4.914392 0.613 -4.914392" rotation="-0 0.9238795 -0 -0.3826834" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020027" active="true" position="-5.622668 0.613 -4.085108" rotation="-0 0.8910065 -0 -0.4539905" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020028" active="true" position="-6.192495 0.613 -3.155234" rotation="-0 0.8526402 -0 -0.5224986" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020029" active="true" position="-6.609843 0.613 -2.147668" rotation="-0 0.809017 -0 -0.5877853" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020030" active="true" position="-6.864434 0.613 -1.08722" rotation="-0 0.760406 -0 -0.649448" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020031" active="true" position="-6.95 0.613 -1.276694e-15" rotation="-0 0.7071068 -0 -0.7071068" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020032" active="true" position="-6.864434 0.613 1.08722" rotation="-0 0.649448 -0 -0.760406" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020033" active="true" position="-6.609843 0.613 2.147668" rotation="-0 0.5877853 -0 -0.809017" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020034" active="true" position="-6.192495 0.613 3.155234" rotation="-0 0.5224986 -0 -0.8526402" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020035" active="true" position="-5.622668 0.613 4.085108" rotation="-0 0.4539905 -0 -0.8910065" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020036" active="true" position="-4.914392 0.613 4.914392" rotation="-0 0.3826834 -0 -0.9238795" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020037" active="true" position="-4.085108 0.613 5.622668" rotation="-0 0.309017 -0 -0.9510565" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020038" active="true" position="-3.155234 0.613 6.192495" rotation="-0 0.2334454 -0 -0.9723699" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020039" active="true" position="-2.147668 0.613 6.609843" rotation="-0 0.1564345 -0 -0.9876883" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Bronze inlay" id="6829112000000020040" active="true" position="-1.08722 0.613 6.864434" rotation="-0 0.0784591 -0 -0.9969173" scale="1.093954 0.009 0.11">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020041" active="true" position="3.826834 1.12 9.238795" rotation="0 0 -0 1" scale="0.96 0.18 0.96">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020042" active="true" position="3.826834 6.31 9.238795" rotation="0 0 -0 1" scale="0.955 0.15 0.955">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020043" active="true" position="3.826834 6.558 9.238795" rotation="0 0 -0 1" scale="1.06 0.075 1.06">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020044" active="true" position="9.238795 1.12 3.826834" rotation="0 0 -0 1" scale="0.96 0.18 0.96">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020045" active="true" position="9.238795 6.31 3.826834" rotation="0 0 -0 1" scale="0.955 0.15 0.955">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020046" active="true" position="9.238795 6.558 3.826834" rotation="0 0 -0 1" scale="1.06 0.075 1.06">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020047" active="true" position="9.238795 1.12 -3.826834" rotation="0 0 -0 1" scale="0.96 0.18 0.96">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020048" active="true" position="9.238795 6.31 -3.826834" rotation="0 0 -0 1" scale="0.955 0.15 0.955">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020049" active="true" position="9.238795 6.558 -3.826834" rotation="0 0 -0 1" scale="1.06 0.075 1.06">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020050" active="true" position="3.826834 1.12 -9.238795" rotation="0 0 -0 1" scale="0.96 0.18 0.96">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020051" active="true" position="3.826834 6.31 -9.238795" rotation="0 0 -0 1" scale="0.955 0.15 0.955">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020052" active="true" position="3.826834 6.558 -9.238795" rotation="0 0 -0 1" scale="1.06 0.075 1.06">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020053" active="true" position="-3.826834 1.12 -9.238795" rotation="0 0 -0 1" scale="0.96 0.18 0.96">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020054" active="true" position="-3.826834 6.31 -9.238795" rotation="0 0 -0 1" scale="0.955 0.15 0.955">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020055" active="true" position="-3.826834 6.558 -9.238795" rotation="0 0 -0 1" scale="1.06 0.075 1.06">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020056" active="true" position="-9.238795 1.12 -3.826834" rotation="0 0 -0 1" scale="0.96 0.18 0.96">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020057" active="true" position="-9.238795 6.31 -3.826834" rotation="0 0 -0 1" scale="0.955 0.15 0.955">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020058" active="true" position="-9.238795 6.558 -3.826834" rotation="0 0 -0 1" scale="1.06 0.075 1.06">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020059" active="true" position="-9.238795 1.12 3.826834" rotation="0 0 -0 1" scale="0.96 0.18 0.96">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020060" active="true" position="-9.238795 6.31 3.826834" rotation="0 0 -0 1" scale="0.955 0.15 0.955">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020061" active="true" position="-9.238795 6.558 3.826834" rotation="0 0 -0 1" scale="1.06 0.075 1.06">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020062" active="true" position="-3.826834 1.12 9.238795" rotation="0 0 -0 1" scale="0.96 0.18 0.96">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020063" active="true" position="-3.826834 6.31 9.238795" rotation="0 0 -0 1" scale="0.955 0.15 0.955">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Collar" id="6829112000000020064" active="true" position="-3.826834 6.558 9.238795" rotation="0 0 -0 1" scale="1.06 0.075 1.06">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="project/cinematic_example_resources/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="cin_stone_dark" material_path="resources/cinematic_example/materials/cin_stone_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Arris" id="6829112000000020065" active="true" position="-0.787 7.2 -0.787" rotation="0 0 -0 1" scale="0.09 11.98 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Arris" id="6829112000000020066" active="true" position="-0.787 7.2 0.787" rotation="0 0 -0 1" scale="0.09 11.98 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Arris" id="6829112000000020067" active="true" position="0.787 7.2 -0.787" rotation="0 0 -0 1" scale="0.09 11.98 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Arris" id="6829112000000020068" active="true" position="0.787 7.2 0.787" rotation="0 0 -0 1" scale="0.09 11.98 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="project/cinematic_example_resources/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="cin_bronze" material_path="resources/cinematic_example/materials/cin_bronze.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

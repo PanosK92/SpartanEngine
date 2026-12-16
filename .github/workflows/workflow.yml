@@ -76,7 +76,7 @@ jobs:
       - name: Startup smoke test (no GPU)
         id: smoke
         timeout-minutes: 3
-        run: python tools/ci_smoke_test.py binaries/spartan_${{ matrix.api }}.exe
+        run: python tools/ci_smoke_test.py spartan_${{ matrix.api }}.exe
 
       - name: Upload startup failure diagnostics
         if: ${{ failure() && steps.smoke.outcome == 'failure' }}
@@ -84,20 +84,12 @@ jobs:
         with:
           name: smoke-test-windows-${{ matrix.api }}
           path: |
-            binaries/logs/log.txt
-            binaries/logs/smoke_test_*.txt
+            logs/log.txt
+            logs/smoke_test_*.txt
           retention-days: 14
 
       - name: Create artifact
-        shell: cmd
-        run: |
-          set ZIP=spartan_windows_${{ matrix.api }}.zip
-          set EXE=spartan_${{ matrix.api }}.exe
-          if exist binaries\steam_appid.txt (
-            tar -a -c -f %ZIP% binaries\third_party binaries\steam_appid.txt binaries\data binaries\%EXE%
-          ) else (
-            tar -a -c -f %ZIP% binaries\third_party binaries\data binaries\%EXE%
-          )
+        run: ./.github/package-windows.ps1 -Api ${{ matrix.api }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -142,7 +134,7 @@ jobs:
       - name: Startup smoke test (no GPU)
         id: smoke
         timeout-minutes: 3
-        run: python tools/ci_smoke_test.py binaries/spartan_webgpu.exe
+        run: python tools/ci_smoke_test.py spartan_webgpu.exe
 
       - name: Upload startup failure diagnostics
         if: ${{ failure() && steps.smoke.outcome == 'failure' }}
@@ -150,19 +142,13 @@ jobs:
         with:
           name: smoke-test-windows-webgpu
           path: |
-            binaries/logs/log.txt
-            binaries/logs/smoke_test_*.txt
+            logs/log.txt
+            logs/smoke_test_*.txt
           retention-days: 14
 
       # tint.exe compiles the shaders at runtime, it has to ship next to the executable
       - name: Create native artifact
-        shell: cmd
-        run: |
-          if exist binaries\steam_appid.txt (
-            tar -a -c -f spartan_windows_webgpu.zip binaries\third_party binaries\steam_appid.txt binaries\data binaries\tint.exe binaries\spartan_webgpu.exe
-          ) else (
-            tar -a -c -f spartan_windows_webgpu.zip binaries\third_party binaries\data binaries\tint.exe binaries\spartan_webgpu.exe
-          )
+        run: ./.github/package-windows.ps1 -Api webgpu
 
       - name: Upload native artifact
         uses: actions/upload-artifact@v4
@@ -175,15 +161,15 @@ jobs:
         id: bake
         timeout-minutes: 25
         run: |
-          $process = Start-Process binaries\spartan_webgpu.exe -ArgumentList "--software-gpu", "--bake-shaders", "--no-steam" -WorkingDirectory binaries -PassThru
+          $process = Start-Process .\spartan_webgpu.exe -ArgumentList "--software-gpu", "--bake-shaders", "--no-steam" -WorkingDirectory $PWD -WindowStyle Hidden -PassThru
           $finished = $process.WaitForExit(20 * 60 * 1000)
           if (-not $finished) {
             $process.Kill()
           }
-          $count = (Get-ChildItem binaries\cache\generated_cache\webgpu_shaders -File -ErrorAction SilentlyContinue | Measure-Object).Count
+          $count = (Get-ChildItem cache\shaders\webgpu -File -ErrorAction SilentlyContinue | Measure-Object).Count
           echo "baked $count shaders (finished: $finished)"
           if (-not $finished -or $count -lt 100) {
-            Get-Content binaries\logs\log_headless.txt -Tail 80 -ErrorAction SilentlyContinue
+            Get-Content logs\log_headless.txt -Tail 80 -ErrorAction SilentlyContinue
             exit 1
           }
 
@@ -192,7 +178,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: shader-bake-windows-webgpu
-          path: binaries/logs/*.txt
+          path: logs/*.txt
           retention-days: 14
 
       - name: Cache emsdk
@@ -223,7 +209,7 @@ jobs:
 
       - name: Create web artifact
         shell: cmd
-        run: tar -a -c -f spartan_web_webgpu.zip -C binaries\web spartan.html spartan.js spartan.wasm spartan.data serve.py
+        run: tar -a -c -f spartan_web_webgpu.zip -C web spartan.html spartan.js spartan.wasm spartan.data serve.py
 
       - name: Upload web artifact
         uses: actions/upload-artifact@v4
@@ -307,7 +293,7 @@ jobs:
       - name: Startup smoke test (no GPU)
         id: smoke
         timeout-minutes: 3
-        run: python3 tools/ci_smoke_test.py binaries/spartan_vulkan
+        run: python3 tools/ci_smoke_test.py spartan_vulkan
 
       - name: Upload startup failure diagnostics
         if: ${{ failure() && steps.smoke.outcome == 'failure' }}
@@ -315,12 +301,12 @@ jobs:
         with:
           name: smoke-test-linux-vulkan
           path: |
-            binaries/logs/log.txt
-            binaries/logs/smoke_test_*.txt
+            logs/log.txt
+            logs/smoke_test_*.txt
           retention-days: 14
 
       - name: Create artifact
-        run: tar -czf spartan_linux_vulkan.tar.gz -C binaries spartan_vulkan libdxcompiler.so libdxil.so data
+        run: tar -czf spartan_linux_vulkan.tar.gz spartan_vulkan libdxcompiler.so libdxil.so data
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -395,7 +381,7 @@ jobs:
           set -o pipefail
           configuration=$(xcodebuild -list -json -project spartan.xcodeproj | python3 -c "import json, sys; print(next(c for c in json.load(sys.stdin)['project']['configurations'] if c.lower().startswith('release')))")
           xcodebuild -project spartan.xcodeproj -configuration "$configuration" -arch arm64 CODE_SIGN_IDENTITY=- build 2>&1 | tee build.log
-          test -x binaries/spartan_metal
+          test -x spartan_metal
 
       # job logs need a signed in user, annotations are public, so surface the errors there
       - name: Report errors
@@ -416,7 +402,7 @@ jobs:
       - name: Startup smoke test (no GPU)
         id: smoke
         timeout-minutes: 3
-        run: python3 tools/ci_smoke_test.py binaries/spartan_metal
+        run: python3 tools/ci_smoke_test.py spartan_metal
 
       - name: Upload startup failure diagnostics
         if: ${{ failure() && steps.smoke.outcome == 'failure' }}
@@ -424,14 +410,13 @@ jobs:
         with:
           name: smoke-test-macos-metal
           path: |
-            binaries/logs/log.txt
-            binaries/logs/smoke_test_*.txt
+            logs/log.txt
+            logs/smoke_test_*.txt
           retention-days: 14
 
       # freeimage comes from homebrew and the shader converter from /usr/local, they ship next to the executable instead
       - name: Bundle runtime libraries
         run: |
-          cd binaries
           for library in $(otool -L spartan_metal | awk 'NR > 1 && $1 ~ "^/(opt|usr/local)/" { print $1 }'); do
             name=$(basename "$library")
             [ -f "$name" ] || cp -L "$library" "$name"
@@ -449,7 +434,7 @@ jobs:
           fi
 
       - name: Create artifact
-        run: tar -czf spartan_macos_metal.tar.gz -C binaries spartan_metal $(cd binaries && ls *.dylib) data
+        run: tar -czf spartan_macos_metal.tar.gz spartan_metal *.dylib data
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -649,21 +634,21 @@ jobs:
               ...rows,
               '',
               '> [!TIP]',
-              '> Not sure which one to pick? On Windows take **Vulkan**. On first launch the World Launcher downloads the project assets and worlds, so the first start needs an internet connection.',
+              '> Not sure which one to pick? On Windows take **Vulkan**. Open the World Launcher to install the examples. If the asset download is unavailable, place the matching `project.7z` beside the executable.',
               '',
               '## Getting started',
               '',
               `<details><summary>${icon('windows')}&nbsp; <b>Windows</b> &nbsp;<sub>Vulkan, DirectX 12, WebGPU</sub></summary>`,
               '',
               '1. Unzip the archive anywhere.',
-              '2. Open the `binaries` folder and run `spartan_vulkan.exe`, `spartan_d3d12.exe` or `spartan_webgpu.exe`.',
+              '2. Run `spartan_vulkan.exe`, `spartan_d3d12.exe` or `spartan_webgpu.exe`.',
               '',
               '</details>',
               '',
               `<details><summary>${icon('linux')}&nbsp; <b>Linux</b> &nbsp;<sub>Vulkan</sub></summary>`,
               '',
               '1. Install `libfreeimage3` and a Vulkan driver.',
-              '2. Extract and run it:',
+              '2. Extract and run the editor.',
               '',
               '```bash',
               `mkdir spartan && tar -xzf spartan_linux_vulkan_${tag}.tar.gz -C spartan`,
