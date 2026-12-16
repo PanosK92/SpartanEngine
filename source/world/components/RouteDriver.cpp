@@ -494,7 +494,7 @@ namespace spartan
         // during play startup instead of blocking the first chase-camera frame.
         if (World::IsPlayBooting())
             if (Car* car = GetCar())
-                CarRain::PrepareAtlas(car->GetRootEntity());
+                CarRain::PrepareAtlas(car);
     }
 
     void RouteDriver::Stop()

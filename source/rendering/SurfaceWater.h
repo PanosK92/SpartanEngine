@@ -49,7 +49,8 @@ namespace spartan
         static constexpr uint32_t drops_max = 131000;
         static constexpr uint32_t texels_max = 65536;
         static constexpr uint32_t dirt_texels_max = 65536;
-        uint64_t entity_id = 0;
+        uint64_t entity_id = 0; // physics root, supplies the atlas coordinate frame
+        uint64_t body_id = 0;   // only this model's subtree is in the atlas
         bool active = false;
         float wetness = 0.0f;
         std::array<math::Vector3, 3> axes{};

@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace spartan
 {
+    class Car;
     class Entity;
 
     using CarRainDropGpu = SurfaceWaterDrop;
@@ -57,8 +58,8 @@ namespace spartan
         // car local
         using Conditions = water_drops::Conditions;
 
-        static void PrepareAtlas(Entity* root);
-        static void Tick(Entity* root, const Conditions& conditions, float delta_time);
+        static void PrepareAtlas(const Car* car);
+        static void Tick(const Car* car, const Conditions& conditions, float delta_time);
         static void Dry(); // evaporate the water without replacing the atlas shared with the paint
         static void Clear();
         static bool IsActive();
@@ -81,6 +82,7 @@ namespace spartan
 
         // the baked atlas, the dirt on the car (CarDirt.h) lives in the same texels, positions and normals are car local
         static Entity* GetBakedRoot();
+        static uint64_t GetBakedBodyId();
         static uint32_t GetTexelCount();
         static const std::vector<uint32_t>& GetPaintTexels(); // every texel of paint that belongs to its own map
         static math::Vector3 GetBoxMax();

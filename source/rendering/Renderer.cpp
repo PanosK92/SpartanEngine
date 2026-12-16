@@ -885,15 +885,16 @@ namespace spartan
                 material->GetProperty(MaterialProperty::IsTerrain) == 0.0f;
         }
 
-        // the occupied car's parts, their rain droplets answer its g forces
+        // Match the baked body. Independently rotating wheels use the existing
+        // object-space rain shading instead of sampling the chassis atlas.
         bool is_drops_vehicle(Entity* entity)
         {
-            const uint64_t vehicle_id = Renderer::GetSurfaceWater().entity_id;
-            if (!vehicle_id) return false;
+            const uint64_t body_id = Renderer::GetSurfaceWater().body_id;
+            if (!body_id) return false;
             // Membership only needs ancestor IDs, not a locked world lookup for
             // every draw and LOD of every object in the scene.
             for (Entity* ancestor = entity; ancestor; ancestor = ancestor->GetParent())
-                if (ancestor->GetObjectId() == vehicle_id) return true;
+                if (ancestor->GetObjectId() == body_id) return true;
             return false;
         }
 

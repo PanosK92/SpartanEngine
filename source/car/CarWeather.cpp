@@ -369,7 +369,7 @@ namespace spartan
         conditions.wind         = to_car * World::GetWind() - Vector3::Forward * cvar_headwind.GetValue();
         conditions.rain         = rain;
         conditions.exposure     = exposure;
-        CarRain::Tick(root, conditions, delta_time);
+        CarRain::Tick(occupied, conditions, delta_time);
         CarDirt::Tick(delta_time, conditions);
     }
 
@@ -419,6 +419,7 @@ namespace spartan
         if (drop_vehicle)
         {
             water.entity_id = drop_vehicle->GetObjectId();
+            water.body_id = CarRain::GetBakedBodyId();
             water.origin = drop_vehicle->GetPosition();
             water.wetness = drop_wetness;
             if (wash_owner && wash_owner == water.entity_id)

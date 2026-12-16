@@ -8,7 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ======================
 #include "pch.h"
 #include "CarRain.h"
-#include "../world/World.h"
+#include "Car.h"
 #include "../world/Entity.h"
 #include "../world/components/Render.h"
 #include "../geometry/Mesh.h"
@@ -105,6 +105,7 @@ namespace spartan
 
         // atlas
         Entity* baked_root         = nullptr;
+        uint64_t atlas_body_id     = 0;
         uint64_t prepared_root_id  = 0;
         uint32_t state_version     = 0;
         uint32_t atlas_w           = 0;
@@ -1086,16 +1087,6 @@ namespace spartan
             SP_PROFILE_CPU_END();
         }
 
-        bool is_wheel_part(Entity* entity, Entity* root)
-        {
-            for (Entity* e = entity; e && e != root; e = e->GetParent())
-            {
-                if (e->HasTag("wheel"))
-                    return true;
-            }
-            return false;
-        }
-
         // horizon based occlusion over the map the texel belongs to, the outermost paint of every part is in it, so a fender
         // lip closes over the arch, the shoulder over the sill and the bumper over the valance, measured above the local
         // slope so a curved panel does not shelter itself, slope and bend come from the heights a few centimetres either
@@ -1247,11 +1238,14 @@ namespace spartan
             SP_LOG_INFO("car rain, shape baked, mean shelter %.3f, mean convexity %.3f", mean_shelter / (255.0 * face_texels.size()), mean_convexity / (255.0 * face_texels.size()));
         }
 
-        bool bake(Entity* root)
+        bool bake(Entity* root, Entity* body)
         {
             SP_PROFILE_CPU();
 
-            // every part of the car but the wheels, in the car's frame, positions and rotation only so metres stay metres
+            // A model swap keeps the physics root. Walk the new body directly, even
+            // before the world's render list refreshes. Wheels are separate siblings.
+            vector<Entity*> parts = { body };
+            body->GetDescendants(&parts);
             const Vector3 root_position   = root->GetPosition();
             const Quaternion root_inverse = root->GetRotation().Inverse();
             vector<Vector3> positions;
@@ -1259,9 +1253,9 @@ namespace spartan
             vector<uint32_t> indices;
             vector<uint32_t> mesh_indices;
             vector<RHI_Vertex_PosTexNorTan> mesh_vertices;
-            for (Entity* entity : World::GetEntitiesWithRender())
+            for (Entity* entity : parts)
             {
-                if (!entity || !entity->GetActive() || (entity != root && !entity->IsDescendantOf(root)) || is_wheel_part(entity, root))
+                if (!entity || !entity->GetActive())
                     continue;
 
                 Render* render = entity->GetComponent<Render>();
@@ -1442,6 +1436,8 @@ namespace spartan
                 }
             }
 
+            if (face_texels.empty())
+                return false;
             bake_shape();
 
             micro.assign(static_cast<size_t>(texel_count) * 2, 0.0f);
@@ -1451,6 +1447,7 @@ namespace spartan
             drops_free.clear();
             texels_pending.clear();
             build_tiles();
+            atlas_body_id = body->GetObjectId();
 
             SP_LOG_INFO("car rain, %zu triangles baked into a %ux%u atlas of %.1f mm texels, %zu of them paint", indices.size() / 3, atlas_w, atlas_h, texel_size * 1000.0f, face_texels.size());
             return true;
@@ -1578,39 +1575,52 @@ namespace spartan
         }
     }
 
-    void CarRain::PrepareAtlas(Entity* root)
+    void CarRain::PrepareAtlas(const Car* car)
     {
         // There is one resident atlas. Publish the dry surface during boot,
         // but wait for the actual weather at first use before simulating rain.
-        if (root && !baked_root && !prepared_root_id && bake(root))
+        if (!car || baked_root || prepared_root_id)
+            return;
+
+        Entity* root = car->GetRootEntity();
+        Entity* body = car->GetBodyEntity();
+        if (root && body && bake(root, body))
         {
             prepared_root_id = root->GetObjectId();
             state_version++;
         }
+        else
+        {
+            Clear();
+        }
     }
 
-    void CarRain::Tick(Entity* root, const Conditions& conditions, float delta_time)
+    void CarRain::Tick(const Car* car, const Conditions& conditions, float delta_time)
     {
         SP_PROFILE_CPU();
 
         texels_frame.clear();
         washes.clear();
-        if (!root)
+        Entity* root = car ? car->GetRootEntity() : nullptr;
+        Entity* body = car ? car->GetBodyEntity() : nullptr;
+        if (!root || !body)
         {
             active = false;
             return;
         }
 
-        if (root != baked_root)
+        const bool same_body = body->GetObjectId() == atlas_body_id;
+        if (root != baked_root || !same_body)
         {
-            const bool prepared = prepared_root_id && prepared_root_id == root->GetObjectId();
-            prepared_root_id = 0;
-            baked_root = root;
-            if (!prepared && !bake(root))
+            const bool prepared = same_body && prepared_root_id == root->GetObjectId();
+            if (!prepared && !bake(root, body))
             {
-                active = false;
+                // A model still being attached must retry on the next tick.
+                Clear();
                 return;
             }
+            prepared_root_id = 0;
+            baked_root = root;
             prewarm(conditions);
             washes.clear();
             if (!prepared || conditions.rain > 0.0f)
@@ -1653,6 +1663,7 @@ namespace spartan
 
     void CarRain::Clear()
     {
+        atlas_body_id = 0;
         prepared_root_id = 0;
         baked_root = nullptr;
         active     = false;
@@ -1755,6 +1766,11 @@ namespace spartan
     Entity* CarRain::GetBakedRoot()
     {
         return atlas_w > 0 ? baked_root : nullptr;
+    }
+
+    uint64_t CarRain::GetBakedBodyId()
+    {
+        return atlas_body_id;
     }
 
     uint32_t CarRain::GetTexelCount()
