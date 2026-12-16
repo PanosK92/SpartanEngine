@@ -5475,6 +5475,19 @@ namespace spartan
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsGuardrail)               ? (1U << 27) : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsRiver)                   ? (1U << 28) : 0;
                 properties[count].flags |= material->GetProperty(MaterialProperty::IsRoadShoulder)            ? (1U << 29) : 0;
+                // Recognize the skin microstructure and region maps independently of the
+                // weather preset. Face masks are RGBA, hand masks use a BC5 normal slot.
+                const bool hair = material->GetProperty(MaterialProperty::IsHair) != 0.0f;
+                const bool layered_skin = properties[count].subsurface_scattering > 0.0f && material->GetProperty(MaterialProperty::SubsurfaceRadius) > 0.0f &&
+                    !hair && !material->GetProperty(MaterialProperty::IsFoliage) &&
+                    material->GetTexture(MaterialTextureType::Normal, 0) && material->GetTexture(MaterialTextureType::Normal, 1) &&
+                    (material->GetTexture(MaterialTextureType::Normal, 3) ||
+                     (material->GetTexture(MaterialTextureType::Normal, 2) && material->GetTexture(MaterialTextureType::Color, 3)));
+                properties[count].flags |= layered_skin ? (1U << 30) : 0;
+                // Wet skin and hair already tighten their own lobes through roughness.
+                // Adding varnish would also switch off dual-lobe skin shading.
+                if (layered_skin || hair)
+                    properties[count].clearcoat = 0.0f;
                 // keep in sync with Surface struct in common_structs.hlsl
             }
         };

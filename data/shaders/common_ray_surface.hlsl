@@ -291,7 +291,11 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
         rain.exposure         = rain_exposed;
         rain.macro_height     = -1.0f;
         rain.detail           = false;
-        rain_apply(rain, albedo, normal_world, roughness, metallic, false);
+        bool absorbed = false;
+        if (!is_ground)
+            absorbed = material_apply_moisture(mat, rain_exposed * rain_weather_wetness(), albedo, roughness);
+        if (!absorbed)
+            rain_apply(rain, albedo, normal_world, roughness, metallic, false);
     }
     if (dot(normal_world, geometric) < 0.0f)
         normal_world = normalize(normal_world - geometric * dot(normal_world, geometric) * 1.01f);

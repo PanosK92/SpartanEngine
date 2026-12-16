@@ -452,7 +452,7 @@ void evaluate_light(
     // cull the inverse square tail clustering cannot, skip when the exposed contribution is sub perceptual
     bool light_can_contribute       = light.can_contribute();
     bool has_hair                   = surface.is_hair() && !is_transparent;
-    bool is_eye_surface             = !surface.is_foliage() && !has_hair && !is_transparent && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f;
+    bool is_eye_surface             = surface.is_eye();
     bool has_brdf                   = any(light.radiance > 0.0f);
     bool has_sss                    = scattering_fraction > 0.0f && surface.metallic < 1.0f;
     // back lit thin parts measure the solid with rays, without a tlas the shadow slices of a local light stand in for them
@@ -675,7 +675,7 @@ void evaluate_light(
                         float2 edge = 0.5f * float2(light.area_width, light.area_height) - abs(float2(dot(hit, right), dot(hit, up)));
                         float blur = max(0.001f, t * surface.clearcoat_roughness * 2.0f);
                         float coverage = smoothstep(-blur, blur, min(edge.x, edge.y));
-                        float fresnel = F_Schlick(0.025f, 1.0f, angular_info.n_dot_v);
+                        float fresnel = F_Schlick(surface.F0.x, 1.0f, angular_info.n_dot_v);
                         float3 source = light.color * light.intensity * light.compute_attenuation_range(light.distance_to_pixel);
                         out_specular += source * specular_precomputed * L_shadow * (coverage * fresnel * micro_shadow);
                         surface.diffuse_energy *= 1.0f - fresnel;
@@ -683,7 +683,10 @@ void evaluate_light(
                 }
                 else
                 {
-                    L_specular_lobes += BRDF_Specular_Clearcoat(surface, angular_info) * 0.72f;
+                    float a2 = max(1e-6f, surface.clearcoat_roughness * surface.clearcoat_roughness);
+                    float fresnel = F_Schlick(surface.F0.x, 1.0f, angular_info.v_dot_h);
+                    L_specular_lobes += D_GGX(angular_info.n_dot_h, a2) * V_SmithGGX(angular_info.n_dot_v, angular_info.n_dot_l, a2) * fresnel;
+                    surface.diffuse_energy *= 1.0f - fresnel;
                 }
             }
             else
@@ -867,7 +870,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (pass_is_opaque() && surface.is_opaque() && surface.has_subsurface_profile() && surface.metallic < 1.0f)
     {
         diffuses = 1.0f;
-        if (surface.is_foliage())
+        // Keep skin diffusion out of the eye. The sclera scatters within
+        // its own group, while the refracted iris keeps its fiber lighting.
+        if (surface.is_eye())
+        {
+            diffuses = surface.iris_radial_packed > 0.0f ? 0.0f : 3.0f;
+        }
+        else if (surface.is_foliage())
         {
             float radius = max(max(surface.subsurface_radius.r, surface.subsurface_radius.g), surface.subsurface_radius.b);
             float limit = 2.5f * radius * abs(get_projection()[1][1]) * get_render_resolution_active().y;

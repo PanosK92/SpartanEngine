@@ -971,6 +971,7 @@ struct MaterialParameters
     // a flat color emitter the emissive triangle pool samples directly, its hits must not add emission again
     bool is_pooled_emitter()     { return (flags & (1 << 24)) != 0; }
     bool is_hair()               { return (flags & (1u << 26)) != 0; }
+    bool has_skin_layers()       { return (flags & (1u << 30)) != 0; }
 
     // terrain_flags bits, see TerrainLayer.h
     bool terrain_layer_biplanar() { return (terrain_flags & (1 << 0)) != 0; }

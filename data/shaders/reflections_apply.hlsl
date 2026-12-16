@@ -403,9 +403,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         float3 F0                  = lerp(f0_dielectric, albedo, metallic);
 
         // one traced ray lights both lobes, the lobe it was not aimed at sees the same surroundings
-        float2 base_brdf           = reflection_env_brdf(sample_material.r, n_dot_v);
+        bool eye                   = material_is_eye(mat);
+        float2 base_brdf           = reflection_env_brdf(eye ? sqrt(mat.clearcoat_roughness) : sample_material.r, n_dot_v);
         float3 base                = (F0 * base_brdf.x + base_brdf.y) * compute_multiscatter_energy_split_sum(F0, base_brdf);
-        float  clearcoat           = saturate(mat.clearcoat * (1.0f - gbuffer_decal_coverage(sample_material.b, mat)));
+        // The cornea is the eye's single dielectric interface, already included in F0.
+        float  clearcoat           = eye ? 0.0f : saturate(mat.clearcoat * (1.0f - gbuffer_decal_coverage(sample_material.b, mat)));
         if (clearcoat > 0.0f)
         {
             float coat_weight = coat_environment(F0, metallic, ior_safe, sample_material.r, n_dot_v, clearcoat, mat.clearcoat_roughness, base);

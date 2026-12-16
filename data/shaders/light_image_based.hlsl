@@ -53,16 +53,17 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     const float n_dot_v   = saturate(dot(surface.normal, view_dir));
     
     // split-sum approximation: use F0 (not full fresnel) as the LUT already encodes fresnel response
-    const float2 envBRDF = surface.is_water() ? reflection_env_brdf(surface.roughness, n_dot_v) : tex2.SampleLevel(samplers[sampler_bilinear_clamp], float2(n_dot_v, surface.roughness), 0.0f).xy;
+    const bool eye = surface.is_eye();
+    float reflection_roughness = eye ? sqrt(surface.clearcoat_roughness) : surface.roughness;
+    const float2 envBRDF = (surface.is_water() || eye) ? reflection_env_brdf(reflection_roughness, n_dot_v) : tex2.SampleLevel(samplers[sampler_bilinear_clamp], float2(n_dot_v, reflection_roughness), 0.0f).xy;
     float3 specular_energy = (surface.F0 * envBRDF.x + envBRDF.y) * compute_multiscatter_energy_split_sum(surface.F0, envBRDF);
     
     if (surface.is_water()) specular_energy = saturate(specular_energy);
 
     // diffuse energy uses roughness-modified fresnel for proper energy conservation
-    const float3 F              = fresnel_schlick_roughness(n_dot_v, surface.F0, surface.roughness);
+    const float3 F              = fresnel_schlick_roughness(n_dot_v, surface.F0, reflection_roughness);
     float3 diffuse_energy = compute_diffuse_energy(F, surface.metallic);
-    float reflection_roughness = surface.roughness;
-    if (surface.clearcoat > 0.0f && surface.is_opaque())
+    if (!eye && surface.clearcoat > 0.0f && surface.is_opaque())
     {
         diffuse_energy = coat_diffuse_energy(diffuse_energy, surface.F0, surface.metallic, surface.ior, surface.clearcoat, n_dot_v);
         if (!is_ray_traced_reflections_enabled())
@@ -164,12 +165,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         specular_ibl *= hair_environment_weight(surface.normal, view_dir, surface.hair_tangent_packed, surface.occlusion) * ibl_visibility;
         diffuse_ibl  *= lerp(0.24f, 0.52f, ibl_visibility);
     }
-    else if (!surface.is_transparent() && surface.clearcoat >= 0.95f && surface.clearcoat_roughness <= 0.03f && surface.subsurface_scattering > 0.20f)
+    else if (eye)
     {
         // Living eye: natural upper-eyelid & orbital-socket ambient shadow over the eyeball
         float eye_lid_shadow = lerp(1.0f, 0.38f, smoothstep(0.04f, 0.52f, surface.normal.y));
         diffuse_ibl         *= eye_lid_shadow;
-        specular_ibl        *= 0.72f;
     }
     else if (!surface.is_transparent() && surface.has_subsurface_profile() && surface.clearcoat <= 0.05f)
     {

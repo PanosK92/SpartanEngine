@@ -79,6 +79,7 @@ struct Surface
     bool is_hair()                       { return (flags & uint(1U << 26)) != 0u; }
     bool is_sky()                        { return alpha == 0.0f; }
     bool is_opaque()                     { return alpha == 1.0f; }
+    bool is_eye()                        { return is_opaque() && !is_foliage() && !is_hair() && is_cornea(clearcoat, clearcoat_roughness, subsurface_scattering); }
     bool is_transparent()                { return alpha > 0.0f && alpha < 1.0f; }
     bool is_alpha_blended()              { return is_transparent() && alpha_blend > 0.0f; }
     bool is_glass()                      { return is_transparent() && alpha_blend <= 0.0f; }
@@ -121,7 +122,7 @@ struct Surface
         foliage_sun_shadow     = is_foliage() ? sample_material.b : 0.0f;
         hair_tangent_packed    = is_hair() ? sample_material.b : 0.0f;
         iris_radial_packed     = material_is_eye(material) ? sample_material.b : 0.0f;
-        float decal_coverage   = (is_foliage() || is_hair()) ? 0.0f : gbuffer_decal_coverage(sample_material.b, material);
+        float decal_coverage   = is_foliage() ? 0.0f : gbuffer_decal_coverage(sample_material.b, material);
         anisotropic           = material.anisotropic;
         anisotropic_rotation  = material.anisotropic_rotation;
         clearcoat             = material.clearcoat * (1.0f - decal_coverage);

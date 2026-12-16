@@ -1564,15 +1564,61 @@ float gbuffer_pack_paint(uint flake_code, float decal_coverage)
     return (float)code / 255.0f;
 }
 
+bool is_cornea(float coat, float slope, float scattering)
+{
+    return coat >= 0.95f && slope <= 0.03f && scattering > 0.20f;
+}
+
 bool material_is_eye(MaterialParameters mat)
 {
-    return !mat.is_hair() && mat.clearcoat >= 0.95f && mat.clearcoat_roughness <= 0.03f && mat.subsurface_scattering > 0.20f;
+    return !mat.is_hair() && !mat.is_foliage() && is_cornea(mat.clearcoat, mat.clearcoat_roughness, mat.subsurface_scattering);
+}
+
+// These materials retain the authored microstructure when wet. Raster and
+// secondary hits share the response, only primary hits resolve skin beads.
+bool material_apply_moisture(MaterialParameters mat, float wet, inout float3 albedo, inout float roughness)
+{
+    if (mat.has_skin_layers())
+    {
+        albedo *= 1.0f - 0.07f * wet;
+        roughness = lerp(roughness, max(0.40f, roughness), wet);
+    }
+    else if (mat.is_hair())
+    {
+        // Fewer internal bounces escape a wet bundle.
+        albedo *= 1.0f - 0.32f * wet;
+    }
+    else if (mat.sheen > 0.15f && mat.clearcoat == 0.0f && mat.has_texture_normal() &&
+             !mat.is_foliage() && !mat.has_subsurface_profile() && (mat.flags & (1u << 25)) == 0u)
+    {
+        // Absorption between yarns leaves the weave visible.
+        albedo *= 1.0f - 0.14f * wet;
+        roughness *= 1.0f - 0.09f * wet;
+    }
+    else
+    {
+        // The cornea and inner corner already have their own tear film.
+        // Alpha-blended lashes and tear lines cannot support a sheet of water.
+        bool tear_film = mat.has_subsurface_profile() && mat.clearcoat >= 0.8f && mat.clearcoat_roughness <= 0.06f;
+        return tear_film || mat.alpha_blend > 0.0f;
+    }
+    return true;
+}
+
+float material_reflection_alpha(MaterialParameters mat, float roughness)
+{
+    // Match the longitudinal fiber width and the broad epidermal lobe.
+    if (mat.is_hair())
+        return max(0.105f, roughness * roughness);
+    if (mat.has_skin_layers())
+        return max(0.09f, roughness * roughness);
+    return ggx_alpha_from_roughness(roughness);
 }
 
 float gbuffer_decal_coverage(float material_b, MaterialParameters mat)
 {
-    // The eye uses the same byte for the direction of the iris fibers.
-    if (material_is_eye(mat))
+    // This byte stores the fiber direction on both hair and irises.
+    if (mat.is_hair() || material_is_eye(mat))
         return 0.0f;
 
     if (!material_has_flakes(mat))
@@ -1739,7 +1785,7 @@ float get_rt_reflection_roughness(float2 uv, out float coat, out float alpha, ou
     // Base roughness has an engine-specific remap. Clearcoat is already a GGX
     // slope width, so remapping it again turns a gloss finish into a mirror.
     float coat_alpha = clamp(mat.clearcoat_roughness, 0.001f, 1.0f);
-    alpha = lerp(ggx_alpha_from_roughness(sample_material.r), coat_alpha, coat);
+    alpha = lerp(material_reflection_alpha(mat, sample_material.r), coat_alpha, coat);
     return lerp(sample_material.r, sqrt(coat_alpha), coat);
 }
 

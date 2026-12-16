@@ -499,7 +499,10 @@ void BRDF_Hair(Surface surface, AngularInfo angular_info, float3 hair_albedo, ou
 
     const float3 lobe_r   = (m_r   * n_r   * a_r)   * (macro_front * cyl_irrad * (has_strand_tangent ? 1.0f : 0.58f));
     const float3 lobe_trt = (m_trt * n_trt * a_trt) * (macro_front * cyl_irrad * 0.90f);
-    const float  rim_graz = pow(1.0f - ndotv, 2.2f);
+    // Camera-facing ribbons have high N.V even at the silhouette. Optical
+    // depth distinguishes the exposed strands that can transmit backlight.
+    const float  exposed  = has_strand_tangent ? 0.25f * pow(saturate(surface.occlusion), 3.0f) : 0.0f;
+    const float  rim_graz = lerp(exposed, 1.0f, pow(1.0f - ndotv, 2.2f));
     const float  back_rim = smoothstep(-0.25f, 0.35f, -ndotl) * rim_graz * pow(saturate(dot(-v, l)), 3.0f);
     const float3 lobe_tt  = (m_tt  * n_tt  * a_tt)  * (back_rim * cos_theta_l * min(inv_cos2_d, 1.35f) * card_scale * 0.42f);
 

@@ -61,6 +61,44 @@ static const uint  TERRAIN_POM_SHADOW_STEPS    = 2;
 static const float TERRAIN_POM_SHADOW_HARDNESS = 3.0f;
 static const float TERRAIN_RELIEF_SHADOW       = 0.75f; // how much occlusion a fully buried texel loses
 
+// A bead travels with the animated surface. Work in the same UV frame as
+// the pores, with roughly 5 mm between candidate sites on each atlas.
+void rain_skin_beads(float2 uv, float3x3 frame, float handedness, bool face, float wet, float footprint,
+    inout float3 albedo, inout float3 normal, inout float roughness)
+{
+    float resolved = 1.0f - smoothstep(0.00035f, 0.0014f, footprint);
+    if (resolved * wet <= 0.0f)
+        return;
+
+    float2 grid = uv * (face ? 84.0f : 288.0f);
+    int2 cell = int2(floor(grid));
+    float2 seed = rain_hash2(cell, 47u);
+    float density = 0.18f * wet * wet;
+    if (seed.x >= density)
+        return;
+
+    // Stagger growth and runoff. Fade through zero before starting a new bead.
+    float age = frac((float)buffer_frame.time * lerp(0.12f, 0.32f, seed.y) + rain_hash(cell, 51u));
+    float life = smoothstep(0.0f, 0.18f, age) * (1.0f - smoothstep(0.82f, 1.0f, age));
+    float2 offset = frac(grid) - (0.32f + 0.36f * rain_hash2(cell, 53u));
+    float3 down = float3(0.0f, -1.0f, 0.0f);
+    float3 gravity = down - frame[2] * dot(down, frame[2]);
+    float3 delta = frame[0] * offset.x + frame[1] * (offset.y * handedness);
+    delta -= gravity * (0.10f * smoothstep(0.55f, 1.0f, age));
+    float radius = lerp(0.09f, 0.19f, rain_hash(cell, 59u)) * lerp(0.45f, 1.0f, life);
+    // Rounded cap with a slightly longer downhill side. Filter the contact
+    // line across a pixel and leave pores intact outside the footprint.
+    float3 q = delta / radius;
+    q -= gravity * (0.20f * max(0.0f, dot(q, gravity)));
+    float r2 = dot(q, q);
+    float edge = clamp(footprint / (0.005f * radius), 0.08f, 0.55f);
+    float coverage = resolved * life * saturate((density - seed.x) * 40.0f) * (1.0f - smoothstep(1.0f - edge, 1.0f + edge, r2));
+    float3 cap = normalize(frame[2] * sqrt(max(0.15f, 1.0f - r2)) + q * 0.65f);
+    normal = normalize(lerp(normal, cap, coverage));
+    roughness = lerp(roughness, 0.19f, coverage);
+    albedo *= 1.0f - 0.14f * coverage * smoothstep(0.48f, 0.95f, r2);
+}
+
 static float4 sample_texture(gbuffer_vertex vertex, uint texture_index)
 {
 #ifdef VISIBILITY_RESOLVE
@@ -1527,8 +1565,12 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // albedo sampling
     // Corneal clearcoat over a scattering eye substrate.
     const bool is_eye_mat = material_is_eye(material);
+    const bool skin_layers = material.has_skin_layers();
+    float skin_bead_mask = 1.0f;
+    float skin_handedness = 1.0f;
     float3 iris_radial = 0.0f;
     float4 albedo_sample = 1.0f;
+    gbuffer_vertex color_vertex = vertex;
     if (is_impostor)
     {
         albedo_sample = impostor_albedo;
@@ -1540,7 +1582,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     }
     else if (!terrain_shaded && !meadow_scan && surface.has_texture_albedo())
     {
-        gbuffer_vertex color_vertex = vertex;
         if (is_eye_mat)
         {
             // The eye atlas spans ~37 mm across the cornea. Its painted
@@ -1688,7 +1729,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         surface.has_texture_normal() && get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 1) != 0u;
     if (!terrain_shaded && !meadow_scan && surface.has_texture_normal())
     {
-        float3 normal_sample  = sample_texture(vertex, material_texture_index_normal).xyz;
+        // Sample iris color and relief at the same refracted point.
+        float3 normal_sample  = sample_texture(color_vertex, material_texture_index_normal).xyz;
         // BC5 only stores XY. Normalizing with an absent blue channel before
         // reconstructing Z attenuates the strongest creases.
         float3 tangent_normal = unpack(normal_sample);
@@ -1706,8 +1748,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         // in a color slot because BC5 normal compression discards blue.
         bool face_layers = get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u;
         bool face_regions = face_layers && get_material_texture_index(pass_get_material_index(), material_texture_index_albedo + 3) != 0u;
-        if (material.subsurface_scattering > 0.0f && material.clearcoat <= 0.05f &&
-            get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 1) != 0u &&
+        if (skin_layers && get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 1) != 0u &&
             (face_regions || get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 3) != 0u))
         {
 #ifdef VISIBILITY_RESOLVE
@@ -1742,6 +1783,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
                     // excludes these texels from the eye and lip corrections.
                     albedo.rgb *= lerp(1.0f.xxx, float3(1.42f, 1.56f, 1.34f), region.b * region.a);
                     albedo.rgb *= lerp(1.0f.xxx, float3(1.0f, 1.18f, 1.08f), region.g * region.a);
+                    skin_bead_mask = 1.0f - saturate(max(region.b, region.g) * region.a);
                 }
                 float2 pores = GET_TEXTURE(material_texture_index_normal + 2).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
                     skin_uv * 22.0f, pore_dx * 22.0f, pore_dy * 22.0f).xy * 2.0f - 1.0f;
@@ -1778,7 +1820,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
                 albedo.rgb *= 1.0f - 0.15f * cavity - 0.26f * marks.g;
                 albedo.rgb = lerp(albedo.rgb, plate, nail) * (1.0f - 0.59f * marks.r);
             }
-            slope.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, pore_dx, pore_dy);
+            skin_handedness = uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, pore_dx, pore_dy);
+            slope.y *= skin_handedness;
             tangent_normal.xy += slope;
         }
         if (woven_detail)
@@ -1828,17 +1871,22 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         tangent_normal.z = fast_sqrt(max(0.0f, 1.0f - dot(tangent_normal.xy, tangent_normal.xy)));
 
         float normal_intensity     = saturate(max(0.01f, material.normal)) * distance_fade;
-        // The eye normal map contains the recessed iris. Preserve its relief
-        // in the color response, keeping the outer corneal reflection smooth.
+        float3x3 tangent_to_world  = make_tangent_to_world_matrix(vertex.normal, vertex.tangent);
+        // The recessed fibers redirect light under a smooth cornea. The
+        // sclera retains its fine surface relief outside the limbal ring.
         if (is_eye_mat)
         {
-            float iris = 1.0f - smoothstep(0.12f, 0.32f, luminance(albedo.rgb));
-            float relief = 1.0f - saturate(length(tangent_normal.xy) * normal_intensity);
-            albedo.rgb *= lerp(1.0f, 0.82f + 0.24f * relief, iris);
-            normal_intensity *= lerp(0.35f, 0.06f, iris);
+            float radius = length(color_vertex.uv_misc.xy - 0.5f);
+            if (dot(iris_radial, iris_radial) > 1e-6f)
+            {
+                float3 relief = mul(float3(tangent_normal.xy, 0.0f), tangent_to_world);
+                iris_radial = normalize(iris_radial) - relief * (1.5f * normal_intensity);
+            }
+            normal_intensity *= lerp(0.015f, 0.35f, smoothstep(0.18f, 0.206f, radius));
         }
         tangent_normal.xy         *= normal_intensity;
-        float3x3 tangent_to_world  = make_tangent_to_world_matrix(vertex.normal, vertex.tangent);
+        if (is_eye_mat)
+            tangent_normal.z = sqrt(saturate(1.0f - dot(tangent_normal.xy, tangent_normal.xy)));
         normal                     = normalize(mul(tangent_normal, tangent_to_world).xyz);
     }
 
@@ -2347,9 +2395,23 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 #else
         rain_surface.detail           = !is_ground;
 #endif
-        float3 exterior = normal * rain_face_sign;
-        rain_apply(rain_surface, albedo.rgb, exterior, roughness, metalness, pass_is_transparent());
-        normal = exterior * rain_face_sign;
+        float wet = rain_exposed * rain_weather_wetness();
+        bool absorbed = false;
+        if (!rain_vehicle && !is_ground)
+            absorbed = material_apply_moisture(material, wet, albedo.rgb, roughness);
+        if (!absorbed)
+        {
+            float3 exterior = normal * rain_face_sign;
+            rain_apply(rain_surface, albedo.rgb, exterior, roughness, metalness, pass_is_transparent());
+            normal = exterior * rain_face_sign;
+        }
+        else if (skin_layers)
+        {
+            float3x3 frame = make_tangent_to_world_matrix(geometric_normal, vertex.tangent);
+            bool face = get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u;
+            rain_skin_beads(vertex.uv_misc.xy, frame, skin_handedness, face, wet * skin_bead_mask,
+                footprint, albedo.rgb, normal, roughness);
+        }
     }
     // geometric specular antialiasing, yamada 2018, the screen space normal variance is folded
     // into the ggx width so sub pixel detail (normal maps AND tightly curved smooth metals) rolls off into roughness instead of shimmering
@@ -2386,7 +2448,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             roughness = fast_sqrt(saturate(roughness * roughness + kernel));
     }
 
-    float hair_tangent_code = 0.0f;
     if (surface.is_hair())
     {
         // Prevent mirror-like plastic specular on fine hair fibers while keeping silky strand sheen.
@@ -2402,7 +2463,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             float exposure = smoothstep(0.06f, 0.70f, albedo_sample.r);
             occlusion *= lerp(0.58f, 1.0f, exposure) * lerp(0.66f, 1.0f, smoothstep(0.0f, 0.45f, strand_v));
             roughness = max(0.30f, roughness * lerp(1.10f, 0.78f, exposure));
-            hair_tangent_code    = gbuffer_pack_tangent(normal, strand_tangent_world);
         }
     }
 
@@ -2410,9 +2470,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     gbuffer g_buffer;
     g_buffer.albedo   = albedo;
     uint  material_index = pass_get_material_index();
-    float paint          = surface.is_foliage() ? saturate(foliage_sun_shadow) : (hair_tangent_code > 0.0f ? hair_tangent_code : (material_has_flakes(material) ? gbuffer_pack_paint(flake_code, decal_coverage) : decal_coverage));
-    if (is_eye_mat)
-        paint = gbuffer_pack_tangent(normal, iris_radial);
     bool leaf_card = surface.is_foliage() && !is_impostor && !surface.is_grass_blade() && !surface.is_flower();
     bool smooth_skin = material.subsurface_scattering > 0.0f && !surface.is_foliage() && !surface.is_hair() && material.clearcoat <= 0.05f;
     if (smooth_skin)
@@ -2425,6 +2482,14 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     uint guide_flags = leaf_card ? 1u : (smooth_skin ? gbuffer_smooth_skin : 0u);
     guide_flags |= surface.is_terrain() ? gbuffer_terrain : 0u;
     g_buffer.normal      = uint2(gbuffer_pack_normal(normal, material_index), gbuffer_pack_normal(face_normal, guide_flags));
+    float paint = surface.is_foliage() ? saturate(foliage_sun_shadow) : (material_has_flakes(material) ? gbuffer_pack_paint(flake_code, decal_coverage) : decal_coverage);
+    if (surface.is_hair() || is_eye_mat)
+    {
+        // Use the same unit normal as the decoder. Quantization can change
+        // the tangent basis at its equator, particularly on fine ribbons.
+        float3 direction = is_eye_mat ? iris_radial : (material.anisotropic > 0.5f ? strand_tangent_world : 0.0f);
+        paint = gbuffer_pack_tangent(gbuffer_unpack_normal(g_buffer.normal.x), direction);
+    }
     g_buffer.material    = gbuffer_pack_material(roughness, metalness, paint, occlusion, material_index, noise_blue(vertex.position.xy));
     // previous surface depth lets temporal reconstruction validate object motion along the view axis.
     float previous_depth = vertex.position_previous.w > 0.0f ?

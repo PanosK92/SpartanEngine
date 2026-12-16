@@ -408,7 +408,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 area_alpha      = saturate(area_size / (2.0f * max(light_distance, 0.01f)));
             }
             float filter2        = source_alpha * source_alpha * 0.35f + area_alpha * area_alpha;
-            float hit_alpha      = ggx_alpha_from_roughness(roughness);
+            float hit_alpha      = material_reflection_alpha(mat, roughness);
             float filtered_alpha = saturate(sqrt(hit_alpha * hit_alpha + filter2));
             float alpha2         = filtered_alpha * filtered_alpha;
 

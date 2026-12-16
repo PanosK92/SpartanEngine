@@ -3096,6 +3096,7 @@ namespace spartan
             // Bind every high-res render vertex (outer wall, inner wall, collar, hem) smoothly to its 3 nearest proxy nodes
             surf.vertex_bindings.resize(v_cnt);
             const float inv_sigma2 = 1.0f / (2.0f * cell_size * cell_size);
+            const bool is_shirt = to_lower(entity_name + " " + mat_name).find("shirt") != string::npos;
             for (uint32_t v = 0; v < v_cnt; ++v)
             {
                 const RHI_Vertex_PosTexNorTan& bv = m_bind_vertices[v_off + v];
@@ -3127,10 +3128,20 @@ namespace spartan
                 float w1 = expf(-best_d2[1] * inv_sigma2);
                 float w2 = expf(-best_d2[2] * inv_sigma2);
                 const float w_sum = max(w0 + w1 + w2, 1e-6f);
+                // Loose sleeve nodes can pull the pinned shoulder seam through the skin.
+                // Fade their displacement by bind position so split seam vertices agree.
+                float drape = 1.0f;
+                if (is_shirt)
+                {
+                    const float h = (y_max - Vector3::Dot(p, up_axis)) / height_span;
+                    const float t = clamp((h - 0.11f) / 0.09f, 0.0f, 1.0f);
+                    drape = t * t * (3.0f - 2.0f * t);
+                }
+                const float scale = drape / w_sum;
                 surf.vertex_bindings[v] =
                 {
                     { static_cast<uint16_t>(best_id[0]), static_cast<uint16_t>(best_id[1]), static_cast<uint16_t>(best_id[2]) },
-                    { w0 / w_sum, w1 / w_sum, w2 / w_sum }
+                    { w0 * scale, w1 * scale, w2 * scale }
                 };
             }
 

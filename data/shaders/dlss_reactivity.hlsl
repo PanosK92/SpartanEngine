@@ -77,9 +77,11 @@ float history_reuse(int2 px, float2 res, int2 px_max, float2 velocity_ndc, out f
     return saturate(reuse);
 }
 
-float velocity_edge(int2 px, float2 res, int2 px_max, float2 velocity_ndc, out bool near_foliage)
+float velocity_edge(int2 px, float2 res, int2 px_max, float4 center, out bool near_foliage, out float hair_edge)
 {
     near_foliage = false;
+    float slip = 0.0f;
+    int2 cutout = px;
     float max_rel = 0.0f;
     [unroll]
     for (int y = -1; y <= 1; ++y)
@@ -94,17 +96,31 @@ float velocity_edge(int2 px, float2 res, int2 px_max, float2 velocity_ndc, out b
 
             int2 tap = clamp(px + int2(x, y), int2(0, 0), px_max);
             float4 vel_sample = tex_velocity[tap];
+            float rel_px = length((vel_sample.xy - center.xy) * float2(0.5f, -0.5f) * res);
+            if ((center.w < 0.0f) != (vel_sample.w < 0.0f) && rel_px > slip)
+            {
+                slip = rel_px;
+                cutout = center.w < 0.0f ? px : tap;
+            }
             if (vel_sample.w < 0.0f)
             {
                 near_foliage = true;
                 continue;
             }
 
-            float rel_px = length((vel_sample.xy - velocity_ndc) * float2(0.5f, -0.5f) * res);
             max_rel = max(max_rel, rel_px);
         }
     }
 
+    // Hair shares the cutout depth sign with grass. Preserve subpixel coverage
+    // at rest, but shorten history when a moving strand crosses skin or sky.
+    hair_edge = 0.0f;
+    if (slip > edge_px_start)
+    {
+        uint index = gbuffer_unpack_material_index(tex_normal[cutout], tex_material[cutout]);
+        if (material_parameters[index].is_hair())
+            hair_edge = 0.35f * smoothstep(edge_px_start, edge_px_full, slip);
+    }
     return saturate((max_rel - edge_px_start) / (edge_px_full - edge_px_start));
 }
 
@@ -126,7 +142,8 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     float prev_particle = 0.0f;
     float disocclusion = 1.0f - history_reuse(px, res, px_max, velocity_ndc, prev_particle);
     bool near_foliage = false;
-    float edge = velocity_edge(px, res, px_max, velocity_ndc, near_foliage);
+    float hair_edge;
+    float edge = velocity_edge(px, res, px_max, velocity_sample, near_foliage, hair_edge);
     if (is_foliage || near_foliage)
     {
         // Sub-pixel grass blades and foliage edges jitter between blade and ground depth every frame;
@@ -137,6 +154,6 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
             edge = 0.0f;
         }
     }
-    float reactive = saturate(max(max(disocclusion, edge), prev_particle)) * scale;
+    float reactive = saturate(max(max(disocclusion, edge), max(hair_edge, prev_particle))) * scale;
     tex_uav[px] = float4(reactive, 0.0f, 0.0f, 0.0f);
 }

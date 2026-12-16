@@ -415,7 +415,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
     float rain_exposed      = rain_weather_wetness() > 0.0f ? rain_exposure(position_world, exterior_normal) : 0.0f;
     float2 rain_detail      = 0.0f;
     float3 pane_normal      = normal;
-    if (rain_exposed > 0.0f || (rain_vehicle && (buffer_frame.rain_vehicle.x > 0.0f || rain_car_active())))
+    if ((rain_exposed > 0.0f && (rain_vehicle || material.alpha_blend <= 0.0f)) || (rain_vehicle && (buffer_frame.rain_vehicle.x > 0.0f || rain_car_active())))
     {
         float4x4 object_transform = draw_data[buffer_pass.draw_index].transform;
         RainSurface rain_surface;
