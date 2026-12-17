@@ -448,7 +448,7 @@ function spartan_project_configuration()
         filter { "system:macosx" }
             kind "ConsoleApp"
             -- premake hands xcode the include dirs as quote-only user paths, angled includes need them too
-            xcodebuildsettings { HEADER_SEARCH_PATHS = "$(USER_HEADER_SEARCH_PATHS)" }
+            xcodebuildsettings { HEADER_SEARCH_PATHS = "$(USER_HEADER_SEARCH_PATHS)", CONFIGURATION_BUILD_DIR = "$(PROJECT_DIR)" }
             includedirs {
                 SOURCE_DIR, SOURCE_DIR .. "/core", SOURCE_DIR .. "/editor",
                 "../third_party/sdl", "../third_party/assimp", "../third_party/physx", "../third_party/physx/physx",
