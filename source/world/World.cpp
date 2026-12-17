@@ -1765,6 +1765,8 @@ namespace spartan
                 camera             = nullptr;
                 light              = nullptr;
                 audio_source_count = 0;
+                static vector<uint64_t> previous_render_ids;
+                previous_render_ids.swap(views.render_ids);
                 views.Clear();
                 // Gather the render view during the parallel scan. A streamed collider
                 // can trigger a resolve even when every render on the island is unchanged.
@@ -2008,6 +2010,12 @@ namespace spartan
                         bounding_box.Merge(batch.bounds);
                     }
                 }
+
+                // A mesh can finish loading after the last resolve. Its material notification
+                // may have been consumed against the old view. Refresh on publication, while
+                // keeping the cached list for collider-only changes.
+                if (views.render_ids != previous_render_ids)
+                    Renderer::InvalidateMaterialList();
 
                 // the incumbent keeps the seat unless it is gone, went inactive, or a player camera showed up
                 if (camera_incumbent_live)

@@ -184,6 +184,8 @@ GPU timings are recorded by the RHI command lists around each pass. The **Profil
 
 On Windows, [`CrashHandler`](../source/error_handling/CrashHandler.cpp) starts a second copy of the executable (`--spartan-crash-report`). A native crash produces a local dump and text file in `crashes/` beside the executable, with a temporary directory as fallback. `ErrorHandler::Fatal` uses the existing log or `error_report.txt` for a graphics, memory or internal error. The helper releases the failed process before showing the [report window](editor.md#windows-crash-reports). Headless and smoke-test runs stay silent.
 
+For interactive native failures the helper also writes a matching `.small.dmp` with thread stacks and modules for a player-reviewed email. For a lost graphics device or graphics API failure, the helper uses the log path from the failed process. A player can request one diagnostic run. The next interactive launch consumes `settings/gpu_diagnostics.once` before device creation and applies `debug.validation_layer`, `debug.breadcrumbs` and `debug.log_to_file` for that session only.
+
 On Windows x64 the compact stack line contains the PE timestamp, image size and up to 24 offsets from the executable image base, all hexadecimal. Match the build first, then add the debugger's module base to each offset. Only executable frames are included. Some calls may be missing if unwinding stopped early.
 
 ## Engine and world boundary

@@ -56,7 +56,10 @@ namespace spartan
     namespace
     {
         bool m_has_loaded_user_settings = false;
-        string file_path                = "settings/spartan.xml";
+        const char* file_path           = "settings/spartan.xml";
+#if defined(_WIN32)
+        constexpr const char* diagnostics_request = "settings/gpu_diagnostics.once";
+#endif
         mutex session_mutex;
         unordered_map<string, string> session_values; // cvar name to the value spartan.xml keeps
 
@@ -327,9 +330,9 @@ namespace spartan
                 }
             }
 
-            if (!doc.save_file(file_path.c_str()))
+            if (!doc.save_file(file_path))
             {
-                SP_LOG_ERROR("Failed to save settings file: %s", file_path.c_str());
+                SP_LOG_ERROR("Failed to save settings file: %s", file_path);
             }
         }
 
@@ -337,7 +340,7 @@ namespace spartan
         {
             // attempt to load file
             pugi::xml_document doc;
-            if (!doc.load_file(file_path.c_str()))
+            if (!doc.load_file(file_path))
             {
                 SP_LOG_ERROR("Failed to load XML file");
                 return;
@@ -436,16 +439,47 @@ namespace spartan
         }
     }
 
+    const char* Settings::GetFilePath()
+    {
+        return file_path;
+    }
+
+#if defined(_WIN32)
+    bool Settings::RequestGpuDiagnostics()
+    {
+        // The reporter inherits the game or editor project's working directory.
+        // An empty marker also works when the first launch failed before saving settings.
+        FILE* request = nullptr;
+        if (fopen_s(&request, diagnostics_request, "ab") != 0)
+            return false;
+        return fclose(request) == 0;
+    }
+#endif
+
     void Settings::LoadPreInitSettings()
     {
         resolve_file_path();
 
         pugi::xml_document doc;
-        if (FileSystem::Exists(file_path) && doc.load_file(file_path.c_str()))
+        if (FileSystem::Exists(file_path) && doc.load_file(file_path))
         {
             pugi::xml_node root = doc.child("Settings");
             load_debug_cvars(root);
         }
+
+#if defined(_WIN32)
+        // Consume the request before creating the device. Even if the driver
+        // fails again, the next start will use the original settings.
+        if (!Engine::IsHeadless() && std::remove(diagnostics_request) == 0)
+        {
+            for (auto* option : { &cvar_debug_validation_layer, &cvar_debug_breadcrumbs, &cvar_debug_log_to_file })
+            {
+                MarkSessionOnly(string(option->GetName()));
+                option->SetValue(true);
+            }
+            SP_LOG_INFO("One-time graphics diagnostics requested: validation layer, GPU breadcrumbs and file logging");
+        }
+#endif
 
         if (Engine::HasArgument("--validation"))
         {

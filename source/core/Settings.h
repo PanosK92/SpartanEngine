@@ -33,6 +33,11 @@ namespace spartan
         static void Initialize();
         static void Shutdown();
         static bool HasLoadedUserSettingsFromFile();
+        static const char* GetFilePath();
+#if defined(_WIN32)
+        // Queue one run from the out-of-process crash dialog, without rewriting the player's XML.
+        static bool RequestGpuDiagnostics();
+#endif
 
         // call before changing a cvar for this session only, spartan.xml keeps the value it had before the first such change
         static void MarkSessionOnly(const std::string& name);

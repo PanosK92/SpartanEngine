@@ -12,6 +12,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../core/GameManifest.h"
 #include "../io/pugixml.hpp"
 #include "ErrorHandler.h"
+#include "../core/Settings.h"
+#include "CrashDraft.h"
 #include <commctrl.h>
 #include <shellapi.h>
 #include <filesystem>
@@ -30,14 +32,14 @@ namespace spartan::crash_report
 
     // A helper starts before GameManifest::Load. Use the installed manifest
     // for a shipped title and the project's Build Game settings for an editor.
-    inline Contact contact()
+    inline Contact contact(bool packaged)
     {
         Contact result;
         std::wstring exe(32768, L'\0');
         exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
         const auto manifest = std::filesystem::path(exe).parent_path() / "game.xml";
         pugi::xml_document doc;
-        if (GetFileAttributesW(manifest.c_str()) != INVALID_FILE_ATTRIBUTES)
+        if (packaged && GetFileAttributesW(manifest.c_str()) != INVALID_FILE_ATTRIBUTES)
         {
             if (doc.load_file(manifest.c_str()))
             {
@@ -110,31 +112,103 @@ namespace spartan::crash_report
 
     struct Dialog
     {
-        std::wstring preview;
-        std::wstring draft;
-        std::wstring folder;
+        std::filesystem::path file;
+        std::filesystem::path settings;
+        std::wstring email, subject, body, mailto, preview;
+        bool can_attach = false;
     };
-    enum { draft_button = 101, copy_button, folder_button };
+    enum { checks_button = 101, draft_button, copy_button, file_button };
+
+    // Select the exact file in Explorer, even if the folder has older dumps.
+    inline bool reveal(HWND window, const std::filesystem::path& file)
+    {
+        if (file.empty()) return false;
+        std::error_code error;
+        if (std::filesystem::is_regular_file(file, error))
+        {
+            const std::wstring args = L"/select,\"" + file.wstring() + L"\"";
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL)) > 32)
+                return true;
+        }
+        const auto folder = file.parent_path();
+        return !folder.empty() && reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+    }
+
+    inline void set_text(HWND window, TASKDIALOG_ELEMENTS element, const wchar_t* text)
+    {
+        SendMessageW(window, TDM_SET_ELEMENT_TEXT, element, reinterpret_cast<LPARAM>(text));
+    }
+
+    inline void compose(HWND window, const Dialog& dialog)
+    {
+        if (dialog.can_attach)
+        {
+            const auto result = open_draft(window, dialog.email, dialog.subject, dialog.body, dialog.file.wstring());
+            if (result == DraftResult::reviewed)
+            {
+                set_text(window, TDE_FOOTER, L"Thank you for helping. You can close this window.");
+                return;
+            }
+            if (result == DraftResult::cancelled)
+            {
+                set_text(window, TDE_FOOTER, L"Email cancelled. You can try again or close this window.");
+                return;
+            }
+        }
+        // mailto cannot carry an attachment. Keep the file and instructions
+        // beside the draft so a webmail user can finish the same report.
+        const bool opened = reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", dialog.mailto.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+        std::wstring instructions = opened ? L"Your email app opened a draft." : L"Write an email to " + dialog.email + L".";
+        if (dialog.can_attach)
+        {
+            instructions += L"\n\nThe file isn't attached yet. ";
+            if (reveal(window, dialog.file))
+                instructions += L"Drag " + dialog.file.filename().wstring() + L" from the folder into your email.";
+            else
+                instructions += L"Use the paperclip in your email app and choose the file listed under report details.";
+            instructions += L" Check the attachment before you send it.";
+        }
+        else if (!opened)
+        {
+            instructions += L" Choose Copy report below and paste it into the message.";
+        }
+        set_text(window, TDE_FOOTER, instructions.c_str());
+    }
 
     inline HRESULT CALLBACK action(HWND window, UINT message, WPARAM button, LPARAM, LONG_PTR data)
     {
         if (message != TDN_BUTTON_CLICKED || button == IDCANCEL || button == IDCLOSE) return S_OK;
         const auto& dialog = *reinterpret_cast<const Dialog*>(data);
-        const wchar_t* status = nullptr;
-        if (button == copy_button)
-            status = copy_text(window, dialog.preview) ? L"Report copied. Paste it into your email." : L"Couldn't copy. Try again or expand the report below.";
-        else if (button == folder_button || button == draft_button)
+        try
         {
-            const bool mail = button == draft_button;
-            const auto& target = mail ? dialog.draft : dialog.folder;
-            const bool opened = !target.empty() && reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
-            if (mail)
-                status = opened ? L"Check your email app. Review the draft and press Send there." : L"Couldn't open your email app. Copy the report and paste it into an email instead.";
-            else
-                status = opened ? L"Keep these files private. They can contain personal information." : L"Couldn't open the folder.";
+            if (button == checks_button)
+            {
+                if (Settings::RequestGpuDiagnostics())
+                {
+                    SendMessageW(window, TDM_ENABLE_BUTTON, checks_button, FALSE);
+                    set_text(window, TDE_MAIN_INSTRUCTION, L"You're ready to try again.");
+                    set_text(window, TDE_CONTENT, L"1. Close this window and start the game again.\n"
+                        L"2. Try doing what you did just before the crash.\n"
+                        L"3. If it crashes again, use the new window to share the log.\n\n"
+                        L"The extra checks may slow down the game. They turn off after that session.");
+                }
+                else
+                {
+                    reveal(window, dialog.settings);
+                    set_text(window, TDE_FOOTER, L"We couldn't turn on the checks. Open the help below for manual steps, or share today's report.");
+                }
+            }
+            else if (button == draft_button) compose(window, dialog);
+            else if (button == copy_button)
+                set_text(window, TDE_FOOTER, copy_text(window, dialog.preview) ? L"Report copied. Paste it into your message." : L"Couldn't copy the report. Please try again.");
+            else if (button == file_button)
+                set_text(window, TDE_FOOTER, reveal(window, dialog.file) ? L"Check the file before sharing it. It may contain personal information." : L"Couldn't open the folder. See the file location below.");
         }
-        if (status) SendMessageW(window, TDM_SET_ELEMENT_TEXT, TDE_FOOTER, reinterpret_cast<LPARAM>(status));
-        return S_FALSE; // Keep other actions and the local report available.
+        catch (...)
+        {
+            set_text(window, TDE_FOOTER, L"That didn't work. You can still copy the report or close this window.");
+        }
+        return S_FALSE;
     }
 
     inline std::string failure(int category, DWORD code)
@@ -155,40 +229,96 @@ namespace spartan::crash_report
         return error;
     }
 
-    inline void show(int category, DWORD code, const std::string& stack, const wchar_t* file, bool dump)
+    inline void show(int category, DWORD code, const std::string& stack, const wchar_t* file, bool dump, const char* settings, bool diagnostics)
     {
-        const Contact to = contact();
+        const bool gpu = category == static_cast<int>(ErrorCategory::DeviceLost) || category == static_cast<int>(ErrorCategory::GraphicsApi);
+        const bool retry = gpu && !diagnostics;
+        const Contact to = contact(std::string_view(settings) != "settings/editor.xml");
+        const std::string subject = (gpu ? "Graphics issue - " : "Crash report - ") + to.product;
         const std::string summary = to.product + "\r\n" + version::c_str() + "\r\n" + failure(category, code) +
+            (gpu ? diagnostics ? "\r\nExtra graphics checks on" : "\r\nExtra graphics checks off" : "") +
             (stack.empty() ? "" : "\r\nImage stamp, size and frame offsets (hex): " + stack);
         Dialog dialog;
+        dialog.email = wide(to.email);
         dialog.preview = wide(summary);
-        if (file && *file) dialog.folder = std::filesystem::absolute(file).parent_path().wstring();
-        std::wstring body = dump ? L"We saved a file called a crash dump on this computer." :
-            !dialog.folder.empty() ? L"We saved an error report on this computer." : L"We couldn't save a file on this computer.";
-        if (category >= 0) body += L"\n" + wide(failure(category, code)) + L".";
-        if (category == static_cast<int>(ErrorCategory::GraphicsMemory)) body += L" Try lowering graphics settings next time.";
-        if (category == static_cast<int>(ErrorCategory::SystemMemory)) body += L" Try closing other apps before restarting.";
-        body += L"\n\nA short report can help the developer find and fix the problem. It includes the version, error and available crash location. Your logs and memory stay on this computer.";
-        TASKDIALOG_BUTTON buttons[3] = {};
+        dialog.subject = wide(subject);
+        std::error_code error;
+        dialog.settings = std::filesystem::absolute(settings, error);
+        if (file && *file)
+        {
+            dialog.file = std::filesystem::absolute(file, error);
+            const auto bytes = std::filesystem::file_size(dialog.file, error);
+            if (error || bytes == 0) dialog.file.clear();
+            // Do not hand a full memory dump to a mail client if creation
+            // of the small, shareable dump failed.
+            else dialog.can_attach = !dump || bytes <= 16u * 1024 * 1024;
+        }
+        const std::wstring title = wide(to.product);
+        const std::wstring heading = gpu ? L"The graphics stopped working." : L"We're sorry. " + title + L" closed unexpectedly.";
+        std::wstring body;
+        if (retry)
+        {
+            body = L"You didn't do anything wrong. We need a little more detail to find out what happened.\n\n"
+                   L"Turn on extra checks, reopen the game and try the same thing again. If it crashes, the next window will help you share the log.";
+        }
+        else if (gpu)
+        {
+            body = L"Thanks for trying again. We asked the game to record extra details this time.";
+        }
+        else if (category == static_cast<int>(ErrorCategory::GraphicsMemory))
+            body = L"The game ran out of graphics memory. Try lowering the graphics settings next time.";
+        else if (category == static_cast<int>(ErrorCategory::SystemMemory))
+            body = L"The computer ran low on memory. Try closing other apps before starting the game again.";
+
+        const std::wstring kind = dump ? L"crash dump" : gpu ? L"graphics log" : L"report";
+        if (!body.empty()) body += L"\n\n";
+        if (dialog.file.empty())
+            body += L"We couldn't save a file. You can still share a short report.";
+        else if (!dialog.can_attach)
+            body += L"We saved a large crash dump on this computer. It's too big for email, so the draft will only contain a short report.";
+        else
+            body += L"We saved a " + kind + L" to help the developer find the problem. It may contain personal information.";
+
+        TASKDIALOG_BUTTON buttons[4] = {};
         UINT count = 0;
+        if (retry)
+            buttons[count++] = { checks_button, L"Turn on extra checks for one session\nThe game may run more slowly next time." };
+        std::wstring draft_label;
         if (!to.email.empty())
         {
-            dialog.draft = L"mailto:" + wide(to.email) + L"?subject=" + encode("Crash report - " + to.product) + L"&body=" + encode(summary);
-            body += L"\n\nTo help, open the draft for " + wide(to.email) + L". Review it, then press Send in your email app.";
-            buttons[count++] = { draft_button, L"Open email draft" };
+            const std::string message = "What I was doing just before the crash:\r\n\r\n\r\n" + summary;
+            dialog.body = wide(message);
+            dialog.mailto = L"mailto:" + dialog.email + L"?subject=" + encode(subject) + L"&body=" + encode(message);
+            draft_label = dialog.can_attach ? L"Prepare email with " + kind : L"Prepare email with short report";
+            draft_label += L"\nReview it before sending to " + dialog.email;
+            buttons[count++] = { draft_button, draft_label.c_str() };
         }
-        buttons[count++] = { copy_button, L"Copy short report" };
-        if (!dialog.folder.empty()) buttons[count++] = { folder_button, L"Open report folder" };
+        else if (dialog.can_attach)
+            body += L" Choose Show file to find it and attach it to a message to the developer.";
+        if (!dialog.file.empty()) buttons[count++] = { file_button, L"Show file in folder" };
+        buttons[count++] = { copy_button, L"Copy report" };
+
+        std::wstring details;
+        if (retry)
+        {
+            details = L"If the button doesn't work, open this file in Notepad:\n" + dialog.settings.wstring() +
+                L"\n\nChange false to true for debug_validation_layer, debug_breadcrumbs and debug_log_to_file. "
+                L"Save and restart the game. Try the same steps. If it crashes again, share the new log from the next window. "
+                L"After you close the game, change these settings back to their previous values.\n\n";
+        }
+        if (!dialog.file.empty()) details += L"Saved file:\n" + dialog.file.wstring() + L"\n\n";
+        details += dialog.preview;
         TASKDIALOGCONFIG config = {};
         config.cbSize = sizeof(config);
-        config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
-        config.pszWindowTitle = L"Crash report";
-        config.pszMainInstruction = to.product == "Spartan" ? L"We're sorry. Spartan crashed." : L"We're sorry. The game crashed.";
+        config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS;
+        config.cxWidth = 300;
+        config.pszWindowTitle = title.c_str();
+        config.pszMainInstruction = heading.c_str();
         config.pszContent = body.c_str();
-        config.pszFooter = L"Nothing has been sent.";
-        config.pszExpandedInformation = dialog.preview.c_str();
-        config.pszExpandedControlText = L"Hide short report";
-        config.pszCollapsedControlText = L"Preview short report";
+        config.pszFooter = L"Nothing is sent automatically.";
+        config.pszExpandedInformation = details.c_str();
+        config.pszExpandedControlText = L"Hide details";
+        config.pszCollapsedControlText = retry ? L"Manual steps and report details" : L"Show report details";
         config.dwCommonButtons = TDCBF_CLOSE_BUTTON;
         config.nDefaultButton = IDCLOSE;
         config.cButtons = count;
@@ -197,8 +327,8 @@ namespace spartan::crash_report
         config.lpCallbackData = reinterpret_cast<LONG_PTR>(&dialog);
         if (FAILED(TaskDialogIndirect(&config, nullptr, nullptr, nullptr)))
         {
-            const auto message = std::wstring(config.pszMainInstruction) + L"\n\n" + dialog.preview + L"\n\n" + dialog.folder;
-            MessageBoxW(nullptr, message.c_str(), config.pszWindowTitle, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+            const auto message = heading + L"\n\n" + body + L"\n\n" + details;
+            MessageBoxW(nullptr, message.c_str(), title.c_str(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
         }
     }
 }

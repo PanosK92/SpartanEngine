@@ -38,6 +38,9 @@ namespace spartan
             EXCEPTION_RECORD exception;
             CONTEXT registers;
             char reason[512];
+            char settings[64];
+            char log[128];
+            bool diagnostics;
         };
 
         // Fixed storage: the faulting thread must not use engine allocation, logging, or locks.
@@ -59,6 +62,7 @@ namespace spartan
         {
             const DWORD pid = GetCurrentProcessId();
             const LONG show = InterlockedCompareExchange(&interactive, 0, 0);
+            strcpy_s(crash.settings, Settings::GetFilePath());
             swprintf_s(reporter_command, L"\"%s\" --spartan-crash-report %lu %lu %llu %ld %d %d", executable,
                 pid, thread_id, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&crash)), show, category, log_kind);
             wchar_t name[96];
@@ -134,6 +138,34 @@ namespace spartan
         constexpr size_t dumps_kept = 2;
         constexpr ULONGLONG full_dump_min_free_bytes = 32ull * 1024 * 1024 * 1024;
 
+        // Only our primary crash_YYYYMMDD_HHMMSS_mmm_pid.dmp files compete for
+        // retention. Other applications can use this directory, especially in TEMP.
+        bool primary_dump(const WIN32_FIND_DATAW& data)
+        {
+            if (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+                return false;
+            const std::wstring_view name(data.cFileName);
+            constexpr std::wstring_view pattern = L"crash_########_######_###_";
+            if (!name.ends_with(L".dmp") || name.size() < pattern.size() + 5 || name.size() > pattern.size() + 14)
+                return false;
+            for (size_t i = 0; i < name.size() - 4; ++i)
+            {
+                const wchar_t c = i < pattern.size() ? pattern[i] : L'#';
+                if (c == L'#' ? name[i] < L'0' || name[i] > L'9' : name[i] != c)
+                    return false;
+            }
+            return true;
+        }
+
+        bool small_dump_path(wchar_t (&path)[path_capacity], const wchar_t* primary)
+        {
+            const size_t length = wcslen(primary);
+            if (length < 4 || length + 6 >= path_capacity)
+                return false;
+            wcsncpy_s(path, primary, length - 4);
+            return wcscat_s(path, L".small.dmp") == 0;
+        }
+
         void prune_old_dumps(const wchar_t* directory)
         {
             struct DumpFile
@@ -144,7 +176,7 @@ namespace spartan
             DumpFile newest[dumps_kept] = {};
             size_t newest_count = 0;
             wchar_t pattern[path_capacity];
-            swprintf_s(pattern, L"%s\\*.dmp", directory);
+            swprintf_s(pattern, L"%s\\crash_*.dmp", directory);
 
             // two passes keep this allocation free: find the newest names, then delete everything else
             WIN32_FIND_DATAW data = {};
@@ -153,6 +185,7 @@ namespace spartan
                 return;
             do
             {
+                if (!primary_dump(data)) continue;
                 size_t slot = newest_count < dumps_kept ? newest_count++ : dumps_kept;
                 if (slot == dumps_kept)
                 {
@@ -173,6 +206,7 @@ namespace spartan
                 return;
             do
             {
+                if (!primary_dump(data)) continue;
                 bool keep = false;
                 for (size_t i = 0; i < newest_count && !keep; ++i)
                     keep = _wcsicmp(newest[i].name, data.cFileName) == 0;
@@ -180,7 +214,9 @@ namespace spartan
                     continue;
                 wchar_t file[path_capacity];
                 swprintf_s(file, L"%s\\%s", directory, data.cFileName);
-                DeleteFileW(file);
+                wchar_t companion[path_capacity];
+                if (DeleteFileW(file) && small_dump_path(companion, file))
+                    DeleteFileW(companion);
             } while (FindNextFileW(find, &data));
             FindClose(find);
         }
@@ -260,6 +296,10 @@ namespace spartan
         if (!InterlockedCompareExchange(&interactive, 0, 0)) return true;
         const DWORD tid = GetCurrentThreadId();
         if (InterlockedCompareExchange(&reporting_thread, static_cast<LONG>(tid), 0)) return true;
+        crash.diagnostics = (cvar_debug_validation_layer.GetValue() || cvar_debug_gpu_assisted_validation.GetValue())
+            && cvar_debug_breadcrumbs.GetValue();
+        if (log_saved)
+            strcpy_s(crash.log, fallback_file ? "error_report.txt" : Log::GetFileName());
         RtlCaptureContext(&crash.registers);
         return start_reporter(tid, static_cast<int>(category), log_saved ? (fallback_file ? 2 : 1) : 0);
     }
@@ -307,7 +347,8 @@ namespace spartan
                 SetEvent(ready);
                 CloseHandle(ready);
             }
-            try { crash_report::show(category, context.exception.ExceptionCode, stack, file, dump); }
+            const char* settings = context_read ? context.settings : Settings::GetFilePath();
+            try { crash_report::show(category, context.exception.ExceptionCode, stack, file, dump, settings, context_read && context.diagnostics); }
             catch (...)
             {
                 MessageBoxW(nullptr, file ? file : L"No file was saved.", L"Crash report", MB_OK | MB_ICONERROR);
@@ -317,7 +358,9 @@ namespace spartan
         {
             // Fatal GPU and memory failures have already logged diagnostics.
             // Don't allocate a second, potentially multi-gigabyte dump.
-            finish(log_kind == 1 ? L"logs\\log.txt" : log_kind == 2 ? L"error_report.txt" : nullptr, false);
+            const char* log = context_read && context.log[0] ? context.log : log_kind == 2 ? "error_report.txt" : Log::GetFileName();
+            const std::wstring path = crash_report::wide(log);
+            finish(log_kind ? path.c_str() : nullptr, false);
             return 0;
         }
         wchar_t dump_path[path_capacity] = {};
@@ -325,6 +368,8 @@ namespace spartan
         bool saved = false;
         bool full_memory = false;
         bool stack_dump = false;
+        wchar_t small_path[path_capacity] = {};
+        bool small_saved = false;
         if (file != INVALID_HANDLE_VALUE && context_read)
         {
             EXCEPTION_POINTERS pointers = { &context.exception, &context.registers };
@@ -345,6 +390,18 @@ namespace spartan
                     stack_dump = MiniDumpWriteDump(process, process_id, file, MiniDumpNormal, &info, nullptr, nullptr) != FALSE;
                 saved = stack_dump;
                 if (!saved) error = GetLastError();
+            }
+            // Keep the local debugging dump intact. The optional email needs
+            // just the matching exception, module list and thread stacks.
+            if (saved && show_dialog && !stack_dump && small_dump_path(small_path, dump_path))
+            {
+                HANDLE attachment = CreateFileW(small_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (attachment != INVALID_HANDLE_VALUE)
+                {
+                    small_saved = MiniDumpWriteDump(process, process_id, attachment, MiniDumpNormal, &info, nullptr, nullptr) != FALSE;
+                    CloseHandle(attachment);
+                    if (!small_saved) DeleteFileW(small_path);
+                }
             }
         }
         else if (file == INVALID_HANDLE_VALUE)
@@ -367,7 +424,7 @@ namespace spartan
             wcscpy_s(report_path, dump_path);
             wchar_t* extension = wcsrchr(report_path, L'.');
             if (extension) wcscpy_s(extension, 5, L".txt");
-            HANDLE report_file = CreateFileW(report_path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            HANDLE report_file = CreateFileW(report_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (report_file != INVALID_HANDLE_VALUE)
             {
                 DWORD written = 0;
@@ -376,7 +433,7 @@ namespace spartan
                 CloseHandle(report_file);
             }
         }
-        finish(saved ? dump_path : report_saved ? report_path : nullptr, saved);
+        finish(small_saved ? small_path : saved ? dump_path : report_saved ? report_path : nullptr, saved);
         return saved ? 0 : 1;
     }
 }
