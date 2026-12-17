@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cstdint>
 #include <vector>
 #include <memory>
+#include <optional>
 #include "../../math/Vector3.h"
 #include "../../math/Quaternion.h"
 #include "../../math/BoundingBox.h"
@@ -262,10 +263,16 @@ namespace spartan
         void SetClothIterations(uint32_t count);
         bool GetClothWindEnabled() const             { return m_cloth_wind_enabled; }
         void SetClothWindEnabled(bool enabled)       { m_cloth_wind_enabled = enabled; }
+        // Runtime world-space air velocity (m/s). Clearing it resumes the sampled wind field.
+        void SetClothWindVelocity(const math::Vector3& velocity);
+        void ClearClothWindVelocity();
         const math::Vector3& GetClothPinDirection() const { return m_cloth_pin_direction; }
         void SetClothPinDirection(const math::Vector3& direction);
         ClothPinMode GetClothPinMode() const { return m_cloth_pin_mode; }
         void SetClothPinMode(ClothPinMode mode);
+        // Extra restraint measured from the positive end of the pin axis, in fractions of the rest span.
+        void SetClothPinBand(float fraction, float tolerance);
+        void ClearClothPinBand();
         // lets go of the pinned edge so the cloth falls, reset puts it back on its pins in its rest shape
         void ReleaseCloth();
         void ResetCloth();
@@ -287,6 +294,7 @@ namespace spartan
         void LiftControllerAboveTerrain();
         void CreateHeightfield();
         void TickCloth(bool is_playing);
+        void UpdateClothPins();
         static void StepClothAll(float dt);
         void GatherClothColliders(void* colliders);
         void StepCloth(float dt, void* colliders, uint32_t collider_count);
@@ -415,6 +423,7 @@ namespace spartan
             math::Vector3 wind = math::Vector3::Zero; // cached wind sample, refreshed a slice at a time
             float inverse_mass = 1.0f;          // 0 = pinned or welded duplicate
             bool pinned        = false;
+            bool authored_pin  = false;         // retained when the optional pin band is removed
         };
 
         struct ClothConstraint
@@ -453,6 +462,10 @@ namespace spartan
         float m_cloth_damping                 = 0.01f;   // velocity damping (0-1)
         uint32_t m_cloth_iterations           = 8;       // constraint solver iterations per step
         bool m_cloth_wind_enabled             = true;
+        bool m_cloth_refresh_wind             = false;
+        std::optional<math::Vector3> m_cloth_wind_velocity;
+        float m_cloth_band_fraction           = -1.0f;
+        float m_cloth_band_tolerance          = 0.0f;
         math::Vector3 m_cloth_pin_direction   = math::Vector3::Up;
         ClothPinMode m_cloth_pin_mode         = ClothPinMode::Edge;
     };

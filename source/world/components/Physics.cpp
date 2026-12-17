@@ -2089,6 +2089,49 @@ namespace spartan
         }
     }
 
+    void Physics::SetClothWindVelocity(const Vector3& velocity)
+    {
+        if (velocity.IsFinite())
+        {
+            m_cloth_wind_velocity = velocity;
+        }
+    }
+
+    void Physics::ClearClothWindVelocity()
+    {
+        if (m_cloth_wind_velocity)
+        {
+            m_cloth_wind_velocity.reset();
+            m_cloth_refresh_wind = true;
+        }
+    }
+
+    void Physics::SetClothPinBand(float fraction, float tolerance)
+    {
+        if (!isfinite(fraction) || !isfinite(tolerance) || fraction < 0.0f || fraction > 1.0f || tolerance < 0.0f || tolerance > 1.0f)
+        {
+            return;
+        }
+
+        lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
+        if (m_cloth_band_fraction != fraction || m_cloth_band_tolerance != tolerance)
+        {
+            m_cloth_band_fraction  = fraction;
+            m_cloth_band_tolerance = tolerance;
+            UpdateClothPins();
+        }
+    }
+
+    void Physics::ClearClothPinBand()
+    {
+        lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
+        if (m_cloth_band_fraction >= 0.0f)
+        {
+            m_cloth_band_fraction = -1.0f;
+            UpdateClothPins();
+        }
+    }
+
     void Physics::SetClothPinMode(ClothPinMode mode)
     {
         if (mode >= ClothPinMode::Max || m_cloth_pin_mode == mode)
@@ -4385,8 +4428,7 @@ namespace spartan
         // holds both extremes (a hammock), border holds every open edge (a trampoline) and none lets the cloth fall freely
         auto pin = [this](uint32_t i)
         {
-            m_cloth_particles[i].inverse_mass = 0.0f;
-            m_cloth_particles[i].pinned       = true;
+            m_cloth_particles[i].authored_pin = true;
         };
         if (m_cloth_pin_mode == ClothPinMode::Edge || m_cloth_pin_mode == ClothPinMode::OppositeEdges)
         {
@@ -4438,13 +4480,79 @@ namespace spartan
                 m_cloth_canonical_count++;
             }
         }
-        const float particle_inverse_mass = static_cast<float>(max(m_cloth_canonical_count, 1u)) / max(m_mass, 0.001f);
+
+        m_cloth_released         = false;
+        m_cloth_wind_cursor      = 0;
+        m_cloth_entity_position  = GetEntity()->GetPosition();
+        m_cloth_entity_rotation  = GetEntity()->GetRotation();
+        m_cloth_stepped_position = m_cloth_entity_position;
+        m_cloth_stepped_rotation = m_cloth_entity_rotation;
+        UpdateClothPins();
+        const uint32_t canonical_count = m_cloth_canonical_count;
+
+        {
+            lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
+            if (find(cloth_registry::cloths.begin(), cloth_registry::cloths.end(), this) == cloth_registry::cloths.end())
+            {
+                cloth_registry::cloths.push_back(this);
+            }
+            PhysicsWorld::RegisterStepCallback(&cloth_registry::cloths, [](float dt) { Physics::StepClothAll(dt); });
+        }
+
+        // the renderer may have already built this entity's blas without the update bit,
+        // so invalidate it to force a rebuild with ALLOW_UPDATE_BIT on the next frame
+        render->SetAllowBlasUpdate(true);
+        render->InvalidateAccelerationStructure();
+
+        SP_LOG_INFO("Cloth created: %u particles (%zu vertices, %u welded), %zu stretch and %zu bend constraints, %zu triangles",
+            canonical_count, m_cloth_particles.size(), static_cast<uint32_t>(m_cloth_particles.size()) - canonical_count,
+            m_cloth_constraints.size(), m_cloth_bend_constraints.size(), indices.size() / 3);
+    }
+
+    void Physics::UpdateClothPins()
+    {
+        if (m_cloth_particles.empty())
+        {
+            return; // a script may set the band before deferred mesh creation
+        }
+
+        // Measure the rest pose, so a moving fold never acquires or loses pins.
+        const Vector3 axis = m_cloth_entity_rotation.Conjugate() * m_cloth_pin_direction;
+        const bool band = m_cloth_band_fraction >= 0.0f;
+        float low = FLT_MAX, high = -FLT_MAX;
+        if (band)
+        {
+            for (const ClothParticle& p : m_cloth_particles)
+            {
+                const float projection = Vector3::Dot(axis, p.rest_local);
+                low  = min(low, projection);
+                high = max(high, projection);
+            }
+        }
+
+        const float span         = band ? high - low : 0.0f;
+        const float center       = band ? high - span * m_cloth_band_fraction : 0.0f;
+        const float half_width   = span * m_cloth_band_tolerance;
+        const float inverse_mass = static_cast<float>(max(m_cloth_canonical_count, 1u)) / max(m_mass, 0.001f);
         for (uint32_t i = 0; i < static_cast<uint32_t>(m_cloth_particles.size()); i++)
         {
-            if (m_cloth_weld_map[i] == i && !m_cloth_particles[i].pinned)
+            if (m_cloth_weld_map[i] != i)
             {
-                m_cloth_particles[i].inverse_mass = particle_inverse_mass;
+                continue;
             }
+            ClothParticle& p = m_cloth_particles[i];
+            const bool pinned = p.authored_pin || (span > 0.0f && fabsf(Vector3::Dot(axis, p.rest_local) - center) <= half_width);
+            if (pinned && !p.pinned && !m_cloth_released)
+            {
+                if (i == m_cloth_grab_index)
+                {
+                    ReleaseClothGrab();
+                }
+                p.position = m_cloth_entity_position + m_cloth_entity_rotation * p.rest_local;
+                p.previous_position = p.position;
+            }
+            p.pinned       = pinned;
+            p.inverse_mass = ((pinned && !m_cloth_released) || i == m_cloth_grab_index) ? 0.0f : inverse_mass;
         }
 
         // long range attachments, a free particle may only drift a little further from its nearest pin than it rests, a few
@@ -4484,32 +4592,6 @@ namespace spartan
                 m_cloth_tethers.push_back({ i, nearest, sqrtf(nearest_squared) });
             }
         }
-
-        m_cloth_released         = false;
-        m_cloth_wind_cursor      = 0;
-        m_cloth_entity_position  = GetEntity()->GetPosition();
-        m_cloth_entity_rotation  = GetEntity()->GetRotation();
-        m_cloth_stepped_position = m_cloth_entity_position;
-        m_cloth_stepped_rotation = m_cloth_entity_rotation;
-        const uint32_t canonical_count = m_cloth_canonical_count;
-
-        {
-            lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
-            if (find(cloth_registry::cloths.begin(), cloth_registry::cloths.end(), this) == cloth_registry::cloths.end())
-            {
-                cloth_registry::cloths.push_back(this);
-            }
-            PhysicsWorld::RegisterStepCallback(&cloth_registry::cloths, [](float dt) { Physics::StepClothAll(dt); });
-        }
-
-        // the renderer may have already built this entity's blas without the update bit,
-        // so invalidate it to force a rebuild with ALLOW_UPDATE_BIT on the next frame
-        render->SetAllowBlasUpdate(true);
-        render->InvalidateAccelerationStructure();
-
-        SP_LOG_INFO("Cloth created: %u particles (%zu vertices, %u welded), %zu stretch and %zu bend constraints, %zu triangles",
-            canonical_count, m_cloth_particles.size(), static_cast<uint32_t>(m_cloth_particles.size()) - canonical_count,
-            m_cloth_constraints.size(), m_cloth_bend_constraints.size(), indices.size() / 3);
     }
 
     namespace
@@ -4602,6 +4684,11 @@ namespace spartan
         if (is_playing != m_cloth_was_playing)
         {
             m_cloth_was_playing = is_playing;
+            if (!is_playing)
+            {
+                ClearClothWindVelocity();
+                ClearClothPinBand();
+            }
             ResetCloth();
 
             // back in the editor the cloth is the authored mesh again and its bounds follow the entity transform
@@ -4623,11 +4710,22 @@ namespace spartan
         m_cloth_entity_position = GetEntity()->GetPosition();
         m_cloth_entity_rotation = GetEntity()->GetRotation();
 
-        // refresh a slice of the cached wind samples, the triangles average them
+        // Publish a single air field before the fixed steps. Workers only read
+        // particle samples, so a gust reaches the whole cloth in the same step.
+        if (m_cloth_wind_velocity)
+        {
+            const Vector3 velocity = m_cloth_wind_enabled ? *m_cloth_wind_velocity : Vector3::Zero;
+            for (ClothParticle& p : m_cloth_particles)
+            {
+                p.wind = velocity;
+            }
+        }
+        else
         {
             const float time     = static_cast<float>(Timer::GetSimTimeSec());
             const uint32_t count = static_cast<uint32_t>(m_cloth_particles.size());
-            const uint32_t slice = max(count / cloth_wind_slices, 1u);
+            const uint32_t slice = m_cloth_refresh_wind ? count : max(count / cloth_wind_slices, 1u);
+            m_cloth_refresh_wind = false;
             for (uint32_t n = 0; n < slice; n++)
             {
                 uint32_t i = (m_cloth_wind_cursor + n) % count;
