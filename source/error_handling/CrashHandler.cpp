@@ -23,6 +23,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include <Windows.h>
 #include <DbgHelp.h>
 #include <crtdbg.h>
+#include "CrashReport.h"
+#include "CrashStack.h"
 #pragma comment(lib, "dbghelp.lib")
 
 namespace spartan
@@ -46,6 +48,38 @@ namespace spartan
         volatile LONG interactive = 1;
         thread_local char termination_reason[512] = {};
 
+        void event_name(wchar_t (&name)[96], DWORD pid, DWORD tid)
+        {
+            swprintf_s(name, L"Local\\SpartanReportReady_%lu_%lu", pid, tid);
+        }
+
+        // Keep the original context available until the helper finishes
+        // collecting diagnostics. Never wait on the player's email decision.
+        bool start_reporter(DWORD thread_id, int category = -1, int log_kind = 0)
+        {
+            const DWORD pid = GetCurrentProcessId();
+            const LONG show = InterlockedCompareExchange(&interactive, 0, 0);
+            swprintf_s(reporter_command, L"\"%s\" --spartan-crash-report %lu %lu %llu %ld %d %d", executable,
+                pid, thread_id, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&crash)), show, category, log_kind);
+            wchar_t name[96];
+            event_name(name, pid, thread_id);
+            HANDLE ready = show ? CreateEventW(nullptr, TRUE, FALSE, name) : nullptr;
+            STARTUPINFOW startup = {};
+            startup.cb = sizeof(startup);
+            PROCESS_INFORMATION process = {};
+            const bool launched = CreateProcessW(executable, reporter_command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                nullptr, nullptr, &startup, &process) != FALSE;
+            if (launched)
+            {
+                CloseHandle(process.hThread);
+                const HANDLE handles[] = { process.hProcess, ready };
+                WaitForMultipleObjects(ready ? 2 : 1, handles, FALSE, 120000);
+                CloseHandle(process.hProcess);
+            }
+            if (ready) CloseHandle(ready);
+            return launched;
+        }
+
         LONG WINAPI on_exception(EXCEPTION_POINTERS* exception)
         {
             const DWORD thread_id = GetCurrentThreadId();
@@ -64,22 +98,7 @@ namespace spartan
             crash.registers = *exception->ContextRecord;
             strcpy_s(crash.reason, termination_reason[0] ? termination_reason : "Unhandled native exception");
 
-            swprintf_s(reporter_command, L"\"%s\" --spartan-crash-report %lu %lu %llu %ld", executable,
-                GetCurrentProcessId(), thread_id, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&crash)),
-                InterlockedCompareExchange(&interactive, 0, 0));
-            STARTUPINFOW startup = {};
-            startup.cb = sizeof(startup);
-            startup.dwFlags = STARTF_USESHOWWINDOW;
-            startup.wShowWindow = SW_HIDE;
-            PROCESS_INFORMATION process = {};
-            if (CreateProcessW(executable, reporter_command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
-            {
-                CloseHandle(process.hThread);
-                // The original exception context remains valid while the helper reads this process.
-                WaitForSingleObject(process.hProcess, 120000);
-                CloseHandle(process.hProcess);
-            }
-            else if (InterlockedCompareExchange(&interactive, 0, 0))
+            if (!start_reporter(thread_id) && InterlockedCompareExchange(&interactive, 0, 0))
             {
                 MessageBoxW(nullptr, L"The engine crashed, but the crash reporter could not start. No crash dump was saved.",
                     L"Engine crashed", MB_OK | MB_ICONERROR | MB_TOPMOST);
@@ -236,6 +255,15 @@ namespace spartan
         InterlockedExchange(&interactive, enabled ? 1 : 0);
     }
 
+    bool CrashHandler::ReportFatal(ErrorCategory category, bool log_saved, bool fallback_file)
+    {
+        if (!InterlockedCompareExchange(&interactive, 0, 0)) return true;
+        const DWORD tid = GetCurrentThreadId();
+        if (InterlockedCompareExchange(&reporting_thread, static_cast<LONG>(tid), 0)) return true;
+        RtlCaptureContext(&crash.registers);
+        return start_reporter(tid, static_cast<int>(category), log_saved ? (fallback_file ? 2 : 1) : 0);
+    }
+
     void CrashHandler::Terminate(const char* reason)
     {
         strncpy_s(termination_reason, reason ? reason : "Unknown termination reason", _TRUNCATE);
@@ -255,7 +283,9 @@ namespace spartan
         DWORD process_id = 0, thread_id = 0;
         unsigned long long address = 0;
         unsigned int show_dialog = 0;
-        if (sscanf_s(command_line + sizeof(prefix) - 1, "%lu %lu %llu %u", &process_id, &thread_id, &address, &show_dialog) != 4)
+        int category = -1, log_kind = 0;
+        if (sscanf_s(command_line + sizeof(prefix) - 1, "%lu %lu %llu %u %d %d",
+            &process_id, &thread_id, &address, &show_dialog, &category, &log_kind) != 6)
             return 1;
 
         HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, FALSE, process_id);
@@ -264,6 +294,32 @@ namespace spartan
         const bool context_read = process && ReadProcessMemory(process, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)),
             &context, sizeof(context), &read) && read == sizeof(context);
         DWORD error = context_read ? ERROR_SUCCESS : GetLastError();
+        auto finish = [&](const wchar_t* file, bool dump)
+        {
+            const std::string stack = show_dialog && context_read ? crash_report::capture_stack(process, thread_id, context.registers) : "";
+            if (process) CloseHandle(process);
+            if (!show_dialog) return;
+
+            wchar_t name[96];
+            event_name(name, process_id, thread_id);
+            if (HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, name))
+            {
+                SetEvent(ready);
+                CloseHandle(ready);
+            }
+            try { crash_report::show(category, context.exception.ExceptionCode, stack, file, dump); }
+            catch (...)
+            {
+                MessageBoxW(nullptr, file ? file : L"No file was saved.", L"Crash report", MB_OK | MB_ICONERROR);
+            }
+        };
+        if (category >= 0)
+        {
+            // Fatal GPU and memory failures have already logged diagnostics.
+            // Don't allocate a second, potentially multi-gigabyte dump.
+            finish(log_kind == 1 ? L"logs\\log.txt" : log_kind == 2 ? L"error_report.txt" : nullptr, false);
+            return 0;
+        }
         wchar_t dump_path[path_capacity] = {};
         HANDLE file = create_dump_file(dump_path, path_capacity, process_id);
         bool saved = false;
@@ -296,7 +352,6 @@ namespace spartan
             error = GetLastError();
         }
         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-        if (process) CloseHandle(process);
         if (!saved && file != INVALID_HANDLE_VALUE) DeleteFileW(dump_path);
 
         // A companion report is readable without a debugger and identifies the matching binary/symbols.
@@ -306,9 +361,9 @@ namespace spartan
             __DATE__, __TIME__, process_id, thread_id, context.exception.ExceptionCode, context.exception.ExceptionAddress,
             context_read ? context.reason : "Could not read the crashing process", saved ? (stack_dump ? "yes (stacks)" : full_memory ? "yes (full memory)" : "yes (reduced, low disk space)") : "no", error);
         bool report_saved = false;
+        wchar_t report_path[path_capacity] = {};
         if (dump_path[0])
         {
-            wchar_t report_path[path_capacity];
             wcscpy_s(report_path, dump_path);
             wchar_t* extension = wcsrchr(report_path, L'.');
             if (extension) wcscpy_s(extension, 5, L".txt");
@@ -321,16 +376,7 @@ namespace spartan
                 CloseHandle(report_file);
             }
         }
-        if (show_dialog)
-        {
-            wchar_t message[path_capacity + 512];
-            if (saved)
-                swprintf_s(message, L"The engine crashed and must close.\n\nA crash dump was saved here:\n%s\n\n%s\nPlease send the crash report to the developer.",
-                    dump_path, report_saved ? L"A text report was saved alongside it." : L"The companion text report could not be saved.");
-            else
-                swprintf_s(message, L"The engine crashed and must close.\n\nThe crash dump could not be saved (Windows error 0x%08lx).", error);
-            MessageBoxW(nullptr, message, L"Engine crashed", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
-        }
+        finish(saved ? dump_path : report_saved ? report_path : nullptr, saved);
         return saved ? 0 : 1;
     }
 }

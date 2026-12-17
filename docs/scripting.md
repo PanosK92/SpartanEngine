@@ -271,6 +271,14 @@ each setting's readout. Keep keys stable across releases since saves use them.
 The engine checks the resulting gearing, preserves shift RPM and rebuilds the
 vehicle. Physics steps use the resulting native values without calling Lua.
 
+### Graphics menus
+
+Use `Graphics.GetUpscalers()` to populate choices with `id` and `label`. Select by ID with `Graphics.SetUpscaler(id)`. Refresh `Graphics.GetRenderResolutions()` after changing upscaler or resizing the window. Each entry has `width` and `height`. Pass these to `Graphics.SetRenderResolution(width, height)` to choose a fixed internal size. This turns off dynamic resolution and the world's input height cap. The output window stays the same size.
+
+Read the active values with `Graphics.GetUpscaler()` and `Graphics.GetRenderResolution()`. The latter also returns `requestedWidth` and `requestedHeight` before scaling. To restore an editor allocation, use `Graphics.SetRenderResolution(requestedWidth, requestedHeight, true)` and restore the previous scale, dynamic resolution and height cap. Check the boolean result of each setter. Query supported modes when opening the menu, since a query may wait for the render thread.
+
+Check `Graphics.IsAetherSupported()` before using `Graphics.GetAether()` and `Graphics.SetAether(enabled)`. The setter selects deferred lighting, disabling both path tracers. VHS and motion blur use `Console.Set("r.vhs", "1")` and `Console.Set("r.motion_blur", "1")`. Use `"0"` to turn either off.
+
 ## Example: a spinning, bobbing pickup
 
 ```lua

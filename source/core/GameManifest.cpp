@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES =================
 #include "pch.h"
 #include "GameManifest.h"
+#include <string_view>
 SP_WARNINGS_OFF
 #include "../io/pugixml.hpp"
 SP_WARNINGS_ON
@@ -43,6 +44,40 @@ namespace spartan
         SP_LOG_INFO("Packaged game: %s %s, start world: %s", manifest.name.c_str(), manifest.version.c_str(), manifest.start_world.c_str());
     }
 
+    bool GameManifest::IsCrashReportEmailValid(const string& email)
+    {
+        // Accept one plain ASCII mailbox. Keep URI parameters, escapes, address
+        // lists and header delimiters out of the recipient of a mailto draft.
+        constexpr string_view label_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+        const size_t at = email.find('@');
+        if (email.size() > 254 || at == string::npos || at == 0 || at > 64)
+            return false;
+
+        const string_view mailbox = string_view(email).substr(0, at);
+        if (mailbox.front() == '.' || mailbox.back() == '.' || mailbox.find("..") != string_view::npos)
+            return false;
+        for (const char c : mailbox)
+        {
+            if (label_chars.find(c) == string_view::npos && c != '.' && c != '_' && c != '+')
+                return false;
+        }
+
+        string_view host = string_view(email).substr(at + 1);
+        if (host.empty() || host.back() == '.' || host.find('.') == string_view::npos)
+            return false;
+        while (!host.empty())
+        {
+            const string_view label = host.substr(0, host.find('.'));
+            if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-' ||
+                label.find_first_not_of(label_chars) != string_view::npos)
+                return false;
+            if (label.size() == host.size())
+                break;
+            host.remove_prefix(label.size() + 1);
+        }
+        return true;
+    }
+
     bool GameManifest::Read(const string& file_path, GameManifestData& data)
     {
         pugi::xml_document document;
@@ -61,6 +96,10 @@ namespace spartan
         data.version     = game.attribute("version").as_string(data.version.c_str());
         data.company     = game.attribute("company").as_string(data.company.c_str());
         data.start_world = game.attribute("start_world").as_string();
+
+        data.crash_report_email = game.attribute("crash_report_email").as_string();
+        if (!IsCrashReportEmailValid(data.crash_report_email))
+            data.crash_report_email.clear();
 
         if (pugi::xml_node window = game.child("Window"))
         {
@@ -87,6 +126,12 @@ namespace spartan
         game.append_attribute("company")     = data.company.c_str();
         game.append_attribute("start_world") = data.start_world.c_str();
         game.append_attribute("engine")      = version::c_str();
+        if (!data.crash_report_email.empty())
+        {
+            if (!IsCrashReportEmailValid(data.crash_report_email))
+                return false;
+            game.append_attribute("crash_report_email") = data.crash_report_email.c_str();
+        }
 
         pugi::xml_node window = game.append_child("Window");
         window.append_attribute("mode")   = WindowModeToString(data.window_mode);

@@ -182,7 +182,9 @@ GPU timings are recorded by the RHI command lists around each pass. The **Profil
 
 ## Crashes and fatal errors
 
-On Windows, [`CrashHandler`](../source/error_handling/CrashHandler.cpp) catches the crash and starts a second copy of the executable (`--spartan-crash-report`) that writes the dump to `crashes/` and reports it. Headless and smoke-test runs skip the interactive dialog. `ErrorHandler::Fatal` ends the process with a categorized reason (out of GPU memory, device lost, and so on).
+On Windows, [`CrashHandler`](../source/error_handling/CrashHandler.cpp) starts a second copy of the executable (`--spartan-crash-report`). A native crash produces a local dump and text file in `crashes/` beside the executable, with a temporary directory as fallback. `ErrorHandler::Fatal` uses the existing log or `error_report.txt` for a graphics, memory or internal error. The helper releases the failed process before showing the [report window](editor.md#windows-crash-reports). Headless and smoke-test runs stay silent.
+
+On Windows x64 the compact stack line contains the PE timestamp, image size and up to 24 offsets from the executable image base, all hexadecimal. Match the build first, then add the debugger's module base to each offset. Only executable frames are included. Some calls may be missing if unwinding stopped early.
 
 ## Engine and world boundary
 

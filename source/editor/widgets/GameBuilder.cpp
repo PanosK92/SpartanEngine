@@ -260,6 +260,10 @@ void GameBuilder::DrawGame()
     field_label("Company");
     ImGui::InputTextWithHint("##company", "optional", &m_options.company);
 
+    field_label("Crash reports", "Players can review a draft in their email app and choose whether to send it.");
+    ImGui::InputTextWithHint("##crash_report_email", "Optional support email address", &m_options.crash_report_email);
+    hint("The address ships with the game. Leave blank to disable crash report drafts.");
+
     field_label("Executable", "File name of the game binary, derived from the name when left empty");
     const string derived = game_build::resolve_executable_name({ .name = m_options.name });
     ImGui::InputTextWithHint("##executable", derived.c_str(), &m_options.executable_name);

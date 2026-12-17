@@ -2132,6 +2132,22 @@ namespace spartan
         }
     }
 
+    void Physics::SetClothPinScale(const Vector3& scale, const Vector3& guide)
+    {
+        if (!scale.IsFinite() || scale.x < 0.0f || scale.y < 0.0f || scale.z < 0.0f || !guide.IsFinite() || guide.LengthSquared() > 1.0f)
+        {
+            return;
+        }
+        lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
+        const bool rebuild = (guide == Vector3::Zero) != (m_cloth_pin_guide == Vector3::Zero);
+        m_cloth_pin_scale = scale;
+        m_cloth_pin_guide = guide;
+        if (rebuild)
+        {
+            UpdateClothPins();
+        }
+    }
+
     void Physics::SetClothPinMode(ClothPinMode mode)
     {
         if (mode >= ClothPinMode::Max || m_cloth_pin_mode == mode)
@@ -4548,7 +4564,7 @@ namespace spartan
                 {
                     ReleaseClothGrab();
                 }
-                p.position = m_cloth_entity_position + m_cloth_entity_rotation * p.rest_local;
+                p.position = m_cloth_entity_position + m_cloth_entity_rotation * (p.rest_local * m_cloth_pin_scale);
                 p.previous_position = p.position;
             }
             p.pinned       = pinned;
@@ -4577,13 +4593,20 @@ namespace spartan
                     continue;
                 }
 
+                // A gathered sheet can fold back on itself. For sliding pins
+                // follow the weave (U) first, then the closest pin along it.
+                const bool guided     = m_cloth_pin_guide != Vector3::Zero;
+                const float u         = guided ? m_cloth_base_vertices[i].get_uv().x : 0.0f;
+                float nearest_u       = FLT_MAX;
                 uint32_t nearest      = pins[0];
                 float nearest_squared = FLT_MAX;
                 for (uint32_t pin_index : pins)
                 {
+                    const float du = guided ? fabsf(m_cloth_base_vertices[pin_index].get_uv().x - u) : 0.0f;
                     const float distance_squared = Vector3::DistanceSquared(m_cloth_particles[i].rest_local, m_cloth_particles[pin_index].rest_local);
-                    if (distance_squared < nearest_squared)
+                    if (du < nearest_u || (du == nearest_u && distance_squared < nearest_squared))
                     {
+                        nearest_u       = du;
                         nearest_squared = distance_squared;
                         nearest         = pin_index;
                     }
@@ -4687,6 +4710,7 @@ namespace spartan
             if (!is_playing)
             {
                 ClearClothWindVelocity();
+                SetClothPinScale(Vector3::One, Vector3::Zero);
                 ClearClothPinBand();
             }
             ResetCloth();
@@ -5012,7 +5036,7 @@ namespace spartan
                 if (m_cloth_weld_map[i] == i && p.pinned)
                 {
                     p.previous_position = p.position;
-                    p.position          = m_cloth_entity_position + m_cloth_entity_rotation * p.rest_local;
+                    p.position          = m_cloth_entity_position + m_cloth_entity_rotation * (p.rest_local * m_cloth_pin_scale);
                 }
             }
         }
@@ -5120,6 +5144,9 @@ namespace spartan
         // a stiffer weave gets less slack, a trampoline gives a hand span under a crate, a flag barely stretches at all
         const float tether_scale = 1.02f + (1.0f - clamp(m_cloth_stiffness, 0.0f, 1.0f)) * 0.1f;
         const bool tethered      = !m_cloth_released && !m_cloth_tethers.empty();
+        const Vector3 guide      = m_cloth_entity_rotation * m_cloth_pin_guide;
+        const float strength     = guide.Length();
+        const Vector3 guide_axis = strength > 0.0f ? guide / strength : Vector3::Zero;
 
         // how far a particle has used up the slack its tether allows, 0 where it rests and 1 where the pins hold it
         auto tautness = [this, tether_scale, tethered](uint32_t index)
@@ -5253,6 +5280,10 @@ namespace spartan
                     // the point the player holds is tethered too, a pinned cloth cannot be pulled further than it reaches
                     ClothParticle& p      = m_cloth_particles[tether.index_a];
                     const Vector3& anchor = m_cloth_particles[tether.index_b].position;
+                    if (strength > 0.0f && p.inverse_mass > 0.0f)
+                    {
+                        p.position += guide * Vector3::Dot(anchor - p.position, guide_axis);
+                    }
                     const Vector3 delta   = p.position - anchor;
                     const float length    = delta.Length();
                     const float limit     = tether.rest_length * tether_scale;
@@ -5328,7 +5359,8 @@ namespace spartan
         for (uint32_t i = 0; i < static_cast<uint32_t>(m_cloth_particles.size()); i++)
         {
             ClothParticle& p    = m_cloth_particles[i];
-            p.position          = m_cloth_entity_position + m_cloth_entity_rotation * p.rest_local;
+            const Vector3 local = p.pinned ? p.rest_local * m_cloth_pin_scale : p.rest_local;
+            p.position          = m_cloth_entity_position + m_cloth_entity_rotation * local;
             p.previous_position = p.position;
             p.inverse_mass      = (m_cloth_weld_map[i] == i && !p.pinned) ? inverse_mass : 0.0f;
         }

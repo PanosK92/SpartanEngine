@@ -295,6 +295,71 @@ namespace game_build
             }
         }
 
+        bool is_link_or_unreadable(const fs::path& path)
+        {
+#ifdef _WIN32
+            // A directory junction can redirect traversal just like a symbolic link.
+            const DWORD attributes = GetFileAttributesW(path.c_str());
+            return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+            error_code ec;
+            return fs::is_symlink(path, ec) || ec;
+#endif
+        }
+
+        bool is_media_license(const string& filename)
+        {
+            const fs::path path(filename);
+            const auto extension = path.extension();
+            if (!extension.empty() && extension != ".txt" && extension != ".md")
+                return false;
+
+            const string stem = path.stem().string();
+            return stem == "ofl" || stem == "license" || stem == "licence" || stem == "copying" ||
+                   stem == "notice" || stem == "credits" || stem == "attribution";
+        }
+
+        // Lua can build these paths at runtime. Keep the two media directories
+        // separate from general content discovery so authoring files stay local.
+        void add_runtime_media(Plan& plan)
+        {
+            const fs::path assets = plan.project_directory / "assets";
+            if (is_link_or_unreadable(assets))
+                return;
+
+            for (const string_view folder : { "audio", "fonts" })
+            {
+                const fs::path root = assets / folder;
+                error_code ec;
+                if (is_link_or_unreadable(root) || !fs::is_directory(root, ec))
+                    continue;
+
+                for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec))
+                {
+                    check_cancel();
+                    const fs::path& source = it->path();
+                    const string name = to_lower(source.filename().string());
+                    if (is_link_or_unreadable(source) || name.starts_with('.') || name == "source" || name == "sources" ||
+                        name.find_first_of("\\:") != string::npos)
+                    {
+                        it.disable_recursion_pending();
+                        continue;
+                    }
+                    if (!it->is_regular_file(ec))
+                        continue;
+
+                    const bool media = folder == "audio" ? spartan::FileSystem::IsSupportedAudioFile(name)
+                                                         : spartan::FileSystem::IsSupportedFontFile(name);
+                    if (!media && !is_media_license(name))
+                        continue;
+
+                    const fs::path resolved = fs::canonical(source, ec);
+                    if (!ec && is_within(resolved, root))
+                        plan.files.emplace(source.lexically_relative(plan.project_directory).generic_string(), resolved);
+                }
+            }
+        }
+
         // models keep textures and buffers beside them, a model in its own folder takes the folder along
         void add_model_dependencies(Plan& plan, const fs::path& source)
         {
@@ -596,6 +661,7 @@ namespace game_build
             {
                 add_directory(plan, scripts, false);
             }
+            add_runtime_media(plan);
             for (const string& folder : options.extra_folders)
             {
                 if (!trim(folder).empty())
@@ -884,6 +950,7 @@ namespace game_build
                 manifest.window_height = options.window_height;
                 manifest.steam_enabled = options.steam_enabled;
                 manifest.steam_app_id  = options.steam_enabled ? options.steam_app_id : 0;
+                manifest.crash_report_email = options.crash_report_email;
                 if (!spartan::GameManifest::Save((plan.output_directory / spartan::GameManifest::file_name).string(), manifest))
                 {
                     throw BuildFailed{ "Could not write the game manifest" };
@@ -965,6 +1032,11 @@ namespace game_build
         if (trim(options.name).empty())
         {
             return "Give the game a name.";
+        }
+
+        if (!options.crash_report_email.empty() && !spartan::GameManifest::IsCrashReportEmailValid(options.crash_report_email))
+        {
+            return "Enter a single plain email address for crash reports or leave it blank.";
         }
 
         if (options.worlds.empty())
@@ -1095,20 +1167,22 @@ namespace game_build
         options.output_directory = (project.parent_path() / "spartan_game").generic_string();
 
         pugi::xml_document document;
-        if (!document.load_file((project / options_file_name).string().c_str()))
+        document.load_file((project / options_file_name).string().c_str());
+        const pugi::xml_node root = document.child("GameBuild");
+        if (!root.child("worlds"))
         {
             const string& world = spartan::World::GetFilePath();
             if (!world.empty())
             {
                 options.worlds.push_back(normalize_world_path(world));
             }
-            return options;
+            if (!root) return options;
         }
 
-        const pugi::xml_node root = document.child("GameBuild");
         options.name             = read_child(root, "name", options.name);
         options.version          = read_child(root, "version", options.version);
         options.company          = read_child(root, "company", options.company);
+        options.crash_report_email = read_child(root, "crash_report_email", options.crash_report_email);
         options.executable_name  = read_child(root, "executable_name", options.executable_name);
         options.output_directory = read_child(root, "output_directory", options.output_directory);
         options.engine_binary    = read_child(root, "engine_binary", options.engine_binary);
@@ -1147,6 +1221,10 @@ namespace game_build
         write("name", options.name);
         write("version", options.version);
         write("company", options.company);
+        if (spartan::GameManifest::IsCrashReportEmailValid(options.crash_report_email))
+        {
+            write("crash_report_email", options.crash_report_email);
+        }
         write("executable_name", options.executable_name);
         write("output_directory", options.output_directory);
         write("engine_binary", options.engine_binary);

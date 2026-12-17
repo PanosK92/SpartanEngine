@@ -32,6 +32,7 @@ namespace spartan
         uint32_t window_height     = 1080;
         bool steam_enabled         = false;
         uint32_t steam_app_id      = 0;
+        std::string crash_report_email; // optional recipient for player-reviewed email drafts
     };
 
     // a game.xml next to the executable turns the binary into a shipped game: no editor ui, no mcp
@@ -44,6 +45,7 @@ namespace spartan
         static void Load();
         static bool Save(const std::string& file_path, const GameManifestData& data);
         static bool Read(const std::string& file_path, GameManifestData& data);
+        static bool IsCrashReportEmailValid(const std::string& email);
 
         static bool IsPackaged();
         static const GameManifestData& Get();

@@ -17,6 +17,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../input/Input.h"
 #include "../core/Window.h"
 #include "../commands/console/ConsoleCommands.h"
+#include "../rendering/Renderer.h"
+#include "../rendering/RenderThread.h"
+#include "../rhi/RHI_Device.h"
+#include "../rhi/RHI_VendorTechnology.h"
 //=============================================
 
 //= NAMESPACES =====
@@ -31,6 +35,224 @@ namespace spartan::scripting
         SequencerHooks sequencer_hooks;
         sol::table companion;
         bool companion_started = false;
+
+        using Upscaler = Renderer_AntiAliasing_Upsampling;
+
+        // Script ticks can overlap the previous frame. Vendor SDK queries
+        // and changes to render targets or temporal history must not.
+        bool graphics_ready()
+        {
+            if (RenderThread::IsRenderThread() || !RHI_Device::GetSwapChain())
+                return false;
+
+            RenderThread::WaitForIdle();
+            return !Renderer::IsStereoView();
+        }
+
+        bool supports_upscaler(Upscaler method)
+        {
+            const auto& caps = RHI_Device::Caps();
+            switch (method)
+            {
+                case Upscaler::AA_Off_Upscale_Linear:
+                case Upscaler::AA_Fxaa_Upscale_Linear:
+                case Upscaler::AA_Taau_Upscale_Taau:       return true;
+                case Upscaler::AA_Xess_Upscale_Xess:       return caps.xess;
+                case Upscaler::AA_Fsr_Upscale_Fsr:         return RHI_VendorTechnology::FSR_IsAvailable();
+                case Upscaler::AA_MetalFx_Upscale_MetalFx: return caps.metalfx;
+                case Upscaler::AA_Dlss_Upscale_Dlss:
+                {
+                    if (!caps.dlss || !RHI_VendorTechnology::DLSS_IsReady())
+                        return false;
+
+                    // The NVIDIA device flag alone does not guarantee NGX
+                    // could initialise or expose a mode for this output.
+                    const auto& output = Renderer::GetResolutionOutput();
+                    const uint32_t width  = static_cast<uint32_t>(output.x);
+                    const uint32_t height = static_cast<uint32_t>(output.y);
+                    uint32_t w = width;
+                    uint32_t h = height;
+                    return RHI_VendorTechnology::DLSS_SanitizeRenderResolution(w, h, width, height);
+                }
+            }
+            return false;
+        }
+
+        bool supports_aether()
+        {
+            return RHI_Device::Caps().ray_tracing && !Renderer::IsStereoView();
+        }
+
+        // Keep 8x8 groups whole even in the half-width ray tracing passes.
+        // Native output and an existing editor allocation are always legal.
+        bool valid_game_size(uint32_t w, uint32_t h, uint32_t width, uint32_t height)
+        {
+            if (w < 64 || h < 64 || w > width || h > height || !RHI_Device::IsValidResolution(w, h))
+                return false;
+            return (w == width && h == height) ||
+                (w % 16 == 0 && h % 8 == 0 && abs(static_cast<float>(w) * height / (static_cast<float>(h) * width) - 1.0f) <= 0.01f);
+        }
+
+        // The renderer floors both dimensions after applying a single scale.
+        // Pick a value inside the shared interval to keep existing targets.
+        bool render_subrect(uint32_t width, uint32_t height, float& scale)
+        {
+            const auto& target = Renderer::GetResolutionRender();
+            if (width > target.x || height > target.y)
+                return false;
+
+            const float lower = max(width / target.x, height / target.y);
+            const float upper = min((width + 1) / target.x, (height + 1) / target.y);
+            scale = min(1.0f, (lower + upper) * 0.5f);
+            return Renderer::GetScaledDimension(static_cast<uint32_t>(target.x), scale) == width &&
+                   Renderer::GetScaledDimension(static_cast<uint32_t>(target.y), scale) == height;
+        }
+
+        void register_graphics(sol::state_view state_view)
+        {
+            visual::table graphics(state_view, "Graphics");
+            graphics["GetRenderResolutions"] = [](sol::this_state state)
+            {
+                sol::state_view lua(state);
+                sol::table modes = lua.create_table();
+                if (!graphics_ready())
+                    return modes;
+
+                // These are internal frame sizes, including native output.
+                // Display modes can have a different aspect from the viewport.
+                const auto& output = Renderer::GetResolutionOutput();
+                const uint32_t width  = static_cast<uint32_t>(output.x);
+                const uint32_t height = static_cast<uint32_t>(output.y);
+                const auto method = cvar_antialiasing_upsampling.GetValueAs<Upscaler>();
+                const bool dlss = method == Upscaler::AA_Dlss_Upscale_Dlss && supports_upscaler(method);
+                uint32_t count = 0;
+                uint32_t last_height = 0;
+                if (!width || !height) return modes;
+                for (float ratio : { 0.5f, 0.6f, 2.0f / 3.0f, 0.8f, 1.0f })
+                {
+                    uint32_t w = width, h = height;
+                    if (ratio < 1.0f)
+                    {
+                        // Prefer a uniform scale. For an odd-sized editor viewport
+                        // choose the nearest aligned size within the aspect tolerance.
+                        float best = numeric_limits<float>::max();
+                        const int base = static_cast<int>(roundf(height * ratio / 8.0f));
+                        for (int row = max(8, base - 5); row <= base + 5; ++row)
+                        {
+                            const uint32_t y = row * 8;
+                            const uint32_t x = static_cast<uint32_t>(roundf(static_cast<float>(y) * width / height / 16)) * 16;
+                            if (y <= last_height || y >= height || x < width / 2 || !valid_game_size(x, y, width, height))
+                                continue;
+                            const float sx = static_cast<float>(x) / width, sy = static_cast<float>(y) / height;
+                            const float score = abs(sy - ratio) + 20.0f * abs(sx - sy);
+                            if (score < best) { best = score; w = x; h = y; }
+                        }
+                        if (h == height) continue;
+                    }
+                    if (dlss)
+                        RHI_VendorTechnology::DLSS_SanitizeRenderResolution(w, h, width, height);
+                    if (h <= last_height || !valid_game_size(w, h, width, height))
+                        continue;
+
+                    modes[++count] = lua.create_table_with("width", w, "height", h);
+                    last_height = h;
+                }
+                return modes;
+            };
+            graphics["GetRenderResolution"] = [](sol::this_state state)
+            {
+                const auto& render = Renderer::GetResolutionRender();
+                const auto& requested = Renderer::GetResolutionRenderRequested();
+                // The SDK may clamp a subrect to its minimum input dimensions.
+                // Query it only while the previous frame is not using the SDK.
+                const float scale = cvar_resolution_scale.GetValue() < 1.0f && graphics_ready()
+                    ? Renderer::GetResolutionScale() : 1.0f;
+                return sol::state_view(state).create_table_with(
+                    "width",           Renderer::GetScaledDimension(static_cast<uint32_t>(render.x), scale),
+                    "height",          Renderer::GetScaledDimension(static_cast<uint32_t>(render.y), scale),
+                    "requestedWidth",  static_cast<uint32_t>(requested.x),
+                    "requestedHeight", static_cast<uint32_t>(requested.y));
+            };
+            graphics["SetRenderResolution"] = [](uint32_t width, uint32_t height, sol::optional<bool> resize_targets)
+            {
+                if (width < 64 || height < 64 || !RHI_Device::IsValidResolution(width, height) || !graphics_ready())
+                    return false;
+                const auto& output = Renderer::GetResolutionOutput();
+                if (!resize_targets.value_or(false) && !valid_game_size(width, height, static_cast<uint32_t>(output.x), static_cast<uint32_t>(output.y)))
+                    return false;
+
+                // Scale within the allocated targets, as dynamic resolution does.
+                // Only a larger/incompatible request or an explicit allocation
+                // restore (e.g. Play/Stop) needs a resource resize.
+                float scale = 1.0f;
+                const bool reuse = !resize_targets.value_or(false) && render_subrect(width, height, scale);
+                auto& console = ConsoleRegistry::Get();
+                console.SetValueFromString("r.upscaler_max_input_height", "0");
+                console.SetValueFromString("r.dynamic_resolution", "0");
+                const auto& target = Renderer::GetResolutionRender();
+                Renderer::SetResolutionRender(reuse ? static_cast<uint32_t>(target.x) : width,
+                                              reuse ? static_cast<uint32_t>(target.y) : height);
+                cvar_resolution_scale.SetValue(reuse ? scale : 1.0f);
+                RHI_VendorTechnology::ResetHistory();
+                Renderer::ResetTaauHistory();
+                return true;
+            };
+
+            graphics["GetUpscalers"] = [](sol::this_state state)
+            {
+                sol::state_view lua(state);
+                sol::table options = lua.create_table();
+                if (!graphics_ready())
+                    return options;
+
+                uint32_t count = 0;
+                const auto add = [&](Upscaler method, const char* label)
+                {
+                    if (supports_upscaler(method))
+                        options[++count] = lua.create_table_with("id", static_cast<uint32_t>(method), "label", label);
+                };
+                add(Upscaler::AA_Off_Upscale_Linear,      "Off (bilinear)");
+                add(Upscaler::AA_Fxaa_Upscale_Linear,     "FXAA");
+                add(Upscaler::AA_Taau_Upscale_Taau,       "TAAU");
+                add(Upscaler::AA_Xess_Upscale_Xess,       "Intel XeSS");
+                add(Upscaler::AA_Dlss_Upscale_Dlss,       "NVIDIA DLSS");
+                add(Upscaler::AA_Fsr_Upscale_Fsr,         "AMD FSR");
+                add(Upscaler::AA_MetalFx_Upscale_MetalFx, "Apple MetalFX");
+                return options;
+            };
+            graphics["GetUpscaler"] = []() { return cvar_antialiasing_upsampling.GetValueAs<uint32_t>(); };
+            graphics["SetUpscaler"] = [](uint32_t id)
+            {
+                if (!graphics_ready() || !supports_upscaler(static_cast<Upscaler>(id)))
+                    return false;
+
+                // Finish pending vendor work before changing the dispatch path.
+                if (id == cvar_antialiasing_upsampling.GetValueAs<uint32_t>())
+                    return true;
+                RHI_Device::QueueWaitAll();
+                return ConsoleRegistry::Get().SetValueFromString("r.antialiasing_upsampling", to_string(id));
+            };
+            graphics["IsAetherSupported"] = &supports_aether;
+            graphics["GetAether"] = []()
+            {
+                return supports_aether() && cvar_ray_traced_gi.GetValueAs<bool>() &&
+                       !cvar_path_tracing.GetValueAs<bool>() && !cvar_restir_pt.GetValueAs<bool>();
+            };
+            graphics["SetAether"] = [](bool enabled)
+            {
+                if (!graphics_ready() || !supports_aether())
+                    return false;
+
+                // The editor's Off and Aether modes both use deferred lighting.
+                auto& console = ConsoleRegistry::Get();
+                console.SetValueFromString("r.restir_pt", "0");
+                console.SetValueFromString("r.path_tracing", "0");
+                const bool applied = console.SetValueFromString("r.ray_traced_gi", enabled ? "1" : "0");
+                RHI_VendorTechnology::ResetHistory();
+                Renderer::ResetTaauHistory();
+                return applied;
+            };
+        }
 
         void companion_call(const char* callback, sol::optional<float> dt = sol::nullopt)
         {
@@ -204,6 +426,8 @@ namespace spartan::scripting
         InputTable["GetKeyUp"]       = &Input::GetKeyUp;
         InputTable["GetMouseDelta"]  = &Input::GetMouseDelta;
         InputTable["GetMouseWheelDelta"] = &Input::GetMouseWheelDelta;
+        InputTable["GetMouseCursorVisible"] = &Input::GetMouseCursorVisible;
+        InputTable["SetMouseCursorVisible"] = &Input::SetMouseCursorVisible;
         InputTable["GetGamepadThumbStickLeft"] = &Input::GetGamepadThumbStickLeft;
         InputTable["IsGamepadConnected"] = &Input::IsGamepadConnected;
 
@@ -249,6 +473,7 @@ namespace spartan::scripting
             return sol::make_object(*lua_state, *value);
         };
 
+        register_graphics(state_view);
         register_math(state_view);
         register_world(state_view);
         register_car_physics(state_view);

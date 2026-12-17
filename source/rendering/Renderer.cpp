@@ -3285,43 +3285,27 @@ namespace spartan
             return false;
         }
 
+        // The previous frame must finish using both the old dimensions and
+        // the matching targets before either is changed.
+        if (recreate_resources)
+        {
+            RenderThread::WaitForIdle();
+            if (m_frame_num > 0)
+                RHI_Device::QueueWaitAll(true);
+        }
+
         current.x = static_cast<float>(width);
         current.y = static_cast<float>(height);
 
         if (recreate_resources)
         {
-            if (Renderer::view().frame.frame > 1)
-            {
-                bool flush = true;
-                RHI_Device::QueueWaitAll(flush);
-            }
-
+            // New textures start with their own initial layouts. Fixed-size
+            // LUTs, noise, exposure and any unchanged output targets keep
+            // their contents and their tracked GPU layouts across a resize.
             CreateRenderTargets(create_render, create_output, true);
-
-            // age based deletion, never flush here while a command list may still reference old targets
-
-            // invalidate gpu state after recreating the resources
-            for (uint32_t i = 0; i < static_cast<uint32_t>(Renderer_RenderTarget::max); i++)
-            {
-                if (RHI_Texture* rt = GetRenderTarget(static_cast<Renderer_RenderTarget>(i)))
-                {
-                    rt->InvalidateGpuState();
-                }
-            }
-
-            // recreate one shot targets after gpu resources change
-            m_pass_state.brdf_lut_produced       = false;
-            m_pass_state.atmosphere_lut_produced = false;
-            m_pass_state.cloud_noise_produced    = false;
-            m_pass_state.sky.first_frame         = true;
-            m_pass_state.cloud_history.Reset();
-            m_pass_state.cloud_environment.environment_dirty = true;
-            m_pass_state.ssao_history.Reset();
-            m_pass_state.rt_gi_history.Reset();
-            m_pass_state.fog_history.Reset();
-            m_pass_state.particle_volume_history.Reset();
-            m_taau_reset_history                 = true;
-
+            m_pass_state.ResetResolutionHistory();
+            m_taau_reset_history = true;
+            RHI_VendorTechnology::ResetHistory();
             CreateSamplers();
         }
 

@@ -911,11 +911,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         uint  packed = light_tiles[category * light_tile_stride() + group_id.x];
         uint2 tile   = uint2(packed & 0xffffu, packed >> 16u);
         pixel        = tile * THREAD_GROUP_COUNT_X + group_thread_id.xy;
-        if (any(pixel >= light_active_resolution()))
-        {
-            return;
-        }
     }
+
+    // The direct transparent dispatch also rounds up to complete tiles.
+    if (any(pixel >= light_active_resolution()))
+        return;
 
     light_pixel(pixel);
 }

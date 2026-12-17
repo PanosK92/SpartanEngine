@@ -37,6 +37,7 @@ SP_WARNINGS_ON
 #include "../RHI_CommandList.h"
 #include "../RHI_Texture.h"
 #include "../RHI_Nrd.h"
+#include "../RHI_XeSS.h"
 #include "../../rendering/Renderer.h"
 #include "../../rendering/Renderer_Internal.h"
 #include "../../rendering/Renderer_Buffers.h"
@@ -109,95 +110,6 @@ namespace spartan
         const float exposure_scale              = 1.0f; // neutral, the engine handles exposure separately
         xess_quality_settings_t quality         = XESS_QUALITY_SETTING_BALANCED;
 
-        xess_quality_settings_t get_quality(const float scale_factor)
-        {
-            struct QualitySetting
-            {
-                xess_quality_settings_t quality;
-                float scale_factor;
-            };
-
-            const QualitySetting quality_settings[] =
-            {
-                { XESS_QUALITY_SETTING_ULTRA_PERFORMANCE,  0.25f }, // ~50% per dimension (0.5 * 0.5)
-                { XESS_QUALITY_SETTING_PERFORMANCE,        0.36f }, // ~60% per dimension (0.6 * 0.6)
-                { XESS_QUALITY_SETTING_BALANCED,           0.49f }, // ~70% per dimension (0.7 * 0.7)
-                { XESS_QUALITY_SETTING_QUALITY,            0.64f }, // ~80% per dimension (0.8 * 0.8)
-                { XESS_QUALITY_SETTING_ULTRA_QUALITY,      0.81f }, // ~90% per dimension (0.9 * 0.9)
-                { XESS_QUALITY_SETTING_ULTRA_QUALITY_PLUS, 0.91f }, // ~95% per dimension (0.95 * 0.95)
-                { XESS_QUALITY_SETTING_AA,                 1.0f  }  // 100% (no upscaling)
-            };
-
-            // find the quality setting with the closest scale factor
-            xess_quality_settings_t closest = XESS_QUALITY_SETTING_BALANCED; // default fallback
-            float min_difference = numeric_limits<float>::max();
-
-            for (const auto& setting : quality_settings)
-            {
-                float difference = abs(scale_factor - setting.scale_factor);
-                if (difference < min_difference)
-                {
-                    min_difference = difference;
-                    closest        = setting.quality;
-                }
-            }
-
-            return closest;
-        }
-
-        // input range xess accepts for a render and output size, the scaled render size has to stay inside it
-        struct input_range_t
-        {
-            uint32_t render_width  = 0;
-            uint32_t render_height = 0;
-            uint32_t output_width  = 0;
-            uint32_t output_height = 0;
-            bool queried           = false;
-            bool valid             = false;
-            uint32_t min_width     = 0;
-            uint32_t min_height    = 0;
-        };
-        input_range_t input_range;
-
-        const input_range_t& query_input_range(uint32_t render_width, uint32_t render_height, uint32_t output_width, uint32_t output_height)
-        {
-            if (input_range.queried &&
-                input_range.render_width == render_width && input_range.render_height == render_height &&
-                input_range.output_width == output_width && input_range.output_height == output_height)
-            {
-                return input_range;
-            }
-
-            input_range = {};
-            if (!context || render_width == 0 || render_height == 0 || output_width == 0 || output_height == 0)
-            {
-                return input_range;
-            }
-
-            input_range.queried       = true;
-            input_range.render_width  = render_width;
-            input_range.render_height = render_height;
-            input_range.output_width  = output_width;
-            input_range.output_height = output_height;
-
-            const float scale_factor = static_cast<float>(render_width * render_height) / static_cast<float>(output_width * output_height);
-            const xess_2d_t output   = { output_width, output_height };
-            xess_2d_t optimal        = {};
-            xess_2d_t minimum        = {};
-            xess_2d_t maximum        = {};
-            if (xessGetOptimalInputResolution(context, &output, get_quality(scale_factor), &optimal, &minimum, &maximum) != XESS_RESULT_SUCCESS)
-            {
-                SP_LOG_WARNING("XeSS input resolution query failed for output %ux%u", output_width, output_height);
-                return input_range;
-            }
-
-            input_range.valid      = true;
-            input_range.min_width  = minimum.x;
-            input_range.min_height = minimum.y;
-            SP_LOG_INFO("XeSS output %ux%u: input range [%u,%u]x[%u,%u]", output_width, output_height, minimum.x, maximum.x, minimum.y, maximum.y);
-            return input_range;
-        }
-
         void context_destroy()
         {
             if (context)
@@ -205,6 +117,7 @@ namespace spartan
                 xessDestroyContext(context);
                 context = nullptr;
             }
+            input_range = {};
         }
 
         void context_create()
@@ -218,15 +131,13 @@ namespace spartan
             context_destroy();
             SP_ASSERT(xessVKCreateContext(RHI_Context::instance, RHI_Context::device_physical, RHI_Context::device, &context) == xess_result_t::XESS_RESULT_SUCCESS);
 
-            // calculate the scaling factor using the base (unscaled) render resolution
-            uint32_t render_area = common::resolution_render_max_width * common::resolution_render_max_height;
-            uint32_t output_area = common::resolution_output_width * common::resolution_output_height;
-            float scale_factor   = static_cast<float>(render_area) / static_cast<float>(output_area);
+            const auto& range = query_input_range(context, common::resolution_render_max_width, common::resolution_render_max_height,
+                                                 common::resolution_output_width, common::resolution_output_height);
+            intel::quality = range.quality;
 
             // initialize
             intel::params_init.outputResolution.x = common::resolution_output_width;
             intel::params_init.outputResolution.y = common::resolution_output_height;
-            intel::quality                        = intel::get_quality(scale_factor);
             intel::params_init.qualitySetting     = intel::quality;
             // xess computes its own exposure, feeding it the tonemapper's value would lag its training assumptions
             intel::params_init.initFlags          = XESS_INIT_FLAG_USE_NDC_VELOCITY | XESS_INIT_FLAG_INVERTED_DEPTH | XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE | XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK;
@@ -609,9 +520,17 @@ namespace spartan
         {
             query_mode_ranges(output_width, output_height);
 
+            // Fixed-input NGX features are created at the active subrect.
+            // A full-size allocation may only be legal in the DLAA mode.
+            const float scale = cvar_resolution_scale.GetValue();
+            const uint32_t width = Renderer::GetScaledDimension(render_width, scale);
+            const uint32_t height = Renderer::GetScaledDimension(render_height, scale);
             float scale_min = numeric_limits<float>::max();
             for (const mode_range_t& range : mode_ranges)
             {
+                if (!cvar_dynamic_resolution.GetValueAs<bool>() && mode_accepts(range, width, height))
+                    return 0.0f;
+
                 if (mode_accepts(range, render_width, render_height))
                 {
                     scale_min = (std::min)(scale_min, common::get_resolution_scale_min(range.min_width, range.min_height, render_width, render_height));
@@ -1104,6 +1023,13 @@ namespace spartan
             nvidia::request_history_reset();
             nvidia::context_destroy();
         }
+        else if (intel::context && cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>() == Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess &&
+                 intel::query_input_range(intel::context, base_render_width, base_render_height, output_width, output_height).quality != intel::quality)
+        {
+            RHI_Device::QueueWaitAll();
+            intel::context_create();
+            common::reset_history = true;
+        }
         else if (dlss::handle && (dlss::active_preset != dlss::cvar_dlss_preset.GetValue() ||
                                   !dlss::mode_accepts(dlss::feature_mode, common::resolution_render_width, common::resolution_render_height) ||
                                   (!cvar_dynamic_resolution.GetValue() && (dlss::feature_in_width != common::resolution_render_width || dlss::feature_in_height != common::resolution_render_height))))
@@ -1301,8 +1227,10 @@ namespace spartan
     #ifdef _WIN32
         const uint32_t render_width  = static_cast<uint32_t>(resolution_render.x);
         const uint32_t render_height = static_cast<uint32_t>(resolution_render.y);
-        const intel::input_range_t& range = intel::query_input_range(render_width, render_height, static_cast<uint32_t>(resolution_output.x), static_cast<uint32_t>(resolution_output.y));
-        return range.valid ? common::get_resolution_scale_min(range.min_width, range.min_height, render_width, render_height) : 0.0f;
+        const intel::input_range_t& range = intel::query_input_range(intel::context, render_width, render_height, static_cast<uint32_t>(resolution_output.x), static_cast<uint32_t>(resolution_output.y));
+        if (range.valid && !cvar_dynamic_resolution.GetValueAs<bool>() && range.width >= range.minimum.x && range.height >= range.minimum.y)
+            return 0.0f;
+        return range.valid ? common::get_resolution_scale_min(range.minimum.x, range.minimum.y, render_width, render_height) : 0.0f;
     #else
         return 0.0f;
     #endif
@@ -1428,13 +1356,10 @@ namespace spartan
             return false;
         }
 
-        const intel::input_range_t& range = intel::query_input_range(
-            common::resolution_render_max_width,
-            common::resolution_render_max_height,
-            common::resolution_output_width,
-            common::resolution_output_height
-        );
-        if (range.valid && (common::resolution_render_width < range.min_width || common::resolution_render_height < range.min_height))
+        const auto& range = intel::input_range;
+        if (!range.valid || range.quality != intel::quality ||
+            common::resolution_render_width < range.minimum.x || common::resolution_render_height < range.minimum.y ||
+            common::resolution_render_width > range.maximum.x || common::resolution_render_height > range.maximum.y)
         {
             return false;
         }

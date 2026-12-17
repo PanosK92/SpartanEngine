@@ -30,6 +30,7 @@ namespace game_build
         std::string name    = "My Game";
         std::string version = "1.0.0";
         std::string company;
+        std::string crash_report_email;
         std::string executable_name;   // empty derives it from the name
         std::string output_directory;
         std::vector<std::string> worlds; // the first one boots, paths as the editor knows them

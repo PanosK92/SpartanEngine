@@ -84,6 +84,7 @@ namespace spartan::scripting
                 "SetClothPinMode",              &Physics::SetClothPinMode,
                 "SetClothPinBand",              &Physics::SetClothPinBand,
                 "ClearClothPinBand",            &Physics::ClearClothPinBand,
+                "SetClothPinScale",             &Physics::SetClothPinScale,
                 "ReleaseCloth",                 &Physics::ReleaseCloth,
                 "ResetCloth",                   &Physics::ResetCloth,
                 "IsClothReleased",              &Physics::IsClothReleased,

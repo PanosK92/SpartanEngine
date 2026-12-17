@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "ErrorHandler.h"
+#include "CrashHandler.h"
 #include "Breadcrumbs.h"
 #include "../core/Engine.h"
 #include <atomic>
@@ -68,8 +69,9 @@ namespace spartan
         // Save the primary failure before optional diagnostics. These paths bypass editor callbacks.
         bool saved = false;
         try { saved = Log::WriteFatal(report); } catch (...) {}
+        const bool fallback_file = !saved;
         const char* report_path = Log::GetFileName();
-        if (!saved)
+        if (fallback_file)
         {
             // A failure on a logging thread must still have somewhere to write its primary error.
             report_path = "error_report.txt";
@@ -108,7 +110,8 @@ namespace spartan
         if (!Engine::IsHeadless() && !Engine::IsStartupSmokeTest())
         {
 #if defined(_WIN32)
-            MessageBoxA(nullptr, message, title, MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+            if (!CrashHandler::ReportFatal(category, saved, fallback_file))
+                MessageBoxA(nullptr, message, title, MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
 #else
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message, nullptr);
 #endif

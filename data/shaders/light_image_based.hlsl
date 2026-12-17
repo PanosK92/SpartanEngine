@@ -34,6 +34,9 @@ float3 fresnel_schlick_roughness(float cos_theta, float3 F0, float roughness)
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
+    if (any(thread_id.xy >= uint2(get_render_resolution_active())))
+        return;
+
     // surface setup
     float2 resolution_out;
     tex_uav.GetDimensions(resolution_out.x, resolution_out.y);

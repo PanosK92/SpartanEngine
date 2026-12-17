@@ -290,6 +290,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
 {
     float2 resolution_out;
     tex_uav.GetDimensions(resolution_out.x, resolution_out.y);
+    const uint2 active_resolution = uint2(get_render_resolution_active());
     uint2 ref_res;
     tex.GetDimensions(ref_res.x, ref_res.y);
 
@@ -301,13 +302,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         {
             int2   tap      = clamp(tile_origin + int2(local_idx % 6u, local_idx / 6u), int2(0, 0), int2(ref_res) - 1);
             float2 tap_uv   = (float2(tap) + 0.5f) / float2(ref_res);
-            uint2  gb_coord = min(uint2(tap_uv * resolution_out), uint2(resolution_out) - 1u);
+            uint2  gb_coord = min(uint2(tap_uv * resolution_out), active_resolution - 1u);
             gs_half_depth[local_idx] = tex_depth.Load(int3(gb_coord, 0)).r;
         }
         GroupMemoryBarrierWithGroupSync();
     }
 
-    if (any(thread_id.xy >= uint2(resolution_out)))
+    // Padded lanes must participate in the shared depth gather above.
+    if (any(thread_id.xy >= active_resolution))
     {
         return;
     }

@@ -273,6 +273,9 @@ namespace spartan
         // Extra restraint measured from the positive end of the pin axis, in fractions of the rest span.
         void SetClothPinBand(float fraction, float tolerance);
         void ClearClothPinBand();
+        // Spread anchors about the local origin. An optional guide follows
+        // matching UV columns along a local axis, its length sets stiffness.
+        void SetClothPinScale(const math::Vector3& scale, const math::Vector3& guide);
         // lets go of the pinned edge so the cloth falls, reset puts it back on its pins in its rest shape
         void ReleaseCloth();
         void ResetCloth();
@@ -466,6 +469,8 @@ namespace spartan
         std::optional<math::Vector3> m_cloth_wind_velocity;
         float m_cloth_band_fraction           = -1.0f;
         float m_cloth_band_tolerance          = 0.0f;
+        math::Vector3 m_cloth_pin_scale       = math::Vector3::One;
+        math::Vector3 m_cloth_pin_guide       = math::Vector3::Zero;
         math::Vector3 m_cloth_pin_direction   = math::Vector3::Up;
         ClothPinMode m_cloth_pin_mode         = ClothPinMode::Edge;
     };

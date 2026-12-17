@@ -96,3 +96,11 @@ Every edit is a `Command` with `OnApply` and `OnRevert` pushed onto the [`Comman
 Build Game always takes the Helios icon, banners and intro from the installed engine, even when a project has an older copy of `data/`. The game executable plays the skippable intro on Windows and falls back to the static banner when video playback is unavailable. The same process displays loading progress until the first world is ready. The installed engine can supply `data/textures/loading.bmp` as the 16:9 background for this loading step after the intro.
 
 The packaged executable sees `game.xml`, disables the editor and the MCP bridge, and plays the start world immediately. Options are kept in `settings/game_build.xml`.
+
+Both asset modes include runtime audio in `assets/audio/` and fonts in `assets/fonts/`, including adjacent license files such as `OFL.txt`. Lua can construct those paths at runtime. Keep source scenes and recordings outside these two directories.
+
+### Windows crash reports
+
+Enter a support mailbox under **Build Game → Crash reports** to offer players an email draft. The address is visible in the shipped `game.xml` as `crash_report_email`. Leave it empty to offer just the local report and copy action. Each project has its own address.
+
+After a crash the player can preview the short report, copy it or open an email draft. Sending requires a separate click in their email app. Spartan never attaches the raw log or memory dump. The draft includes the product, version, failure type and available executable-relative stack offsets. Keep matching executables and PDBs for each release so you can resolve the offsets.
