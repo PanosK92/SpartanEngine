@@ -1,41 +1,422 @@
 --- a/resources/human_example/scripts/human_example.lua
 +++ b/resources/human_example/scripts/human_example.lua
-@@ -2,3 +2,3 @@
-
+@@ -1,5 +1,3 @@
+ local human_example = {}
+-
 -local human_model     = "resources/human_example/models/metahuman/metahuman.gltf"
-+local human_model     = "models/human_male/human_male.gltf"
 
-@@ -377,2 +377,5 @@
-                 kind = kind,
-+                base_r = mat:GetProperty(MaterialProperty.ColorR),
-+                base_g = mat:GetProperty(MaterialProperty.ColorG),
-+                base_b = mat:GetProperty(MaterialProperty.ColorB),
-                 base_roughness = mat:GetProperty(MaterialProperty.Roughness),
-@@ -396,15 +399,17 @@
-             if entry.kind == "skin" then
--                m:SetProperty(MaterialProperty.Clearcoat, entry.base_clearcoat + (0.34 - entry.base_clearcoat) * w)
--                m:SetProperty(MaterialProperty.Clearcoat_Roughness, 0.11 * (1.0 - w) + 0.075 * w)
--                m:SetProperty(MaterialProperty.Roughness, entry.base_roughness * (1.0 - 0.16 * w))
-+                m:SetPropertyRuntime(MaterialProperty.Clearcoat, entry.base_clearcoat + (0.34 - entry.base_clearcoat) * w)
-+                m:SetPropertyRuntime(MaterialProperty.Clearcoat_Roughness, 0.11 * (1.0 - w) + 0.075 * w)
-+                m:SetPropertyRuntime(MaterialProperty.Roughness, entry.base_roughness * (1.0 - 0.16 * w))
-             elseif entry.kind == "hair" then
--                m:SetProperty(MaterialProperty.Clearcoat, entry.base_clearcoat + (0.28 - entry.base_clearcoat) * w)
--                m:SetProperty(MaterialProperty.Clearcoat_Roughness, 0.16 * (1.0 - w) + 0.10 * w)
--                m:SetProperty(MaterialProperty.Roughness, entry.base_roughness * (1.0 - 0.16 * w))
-+                m:SetPropertyRuntime(MaterialProperty.Clearcoat, entry.base_clearcoat + (0.28 - entry.base_clearcoat) * w)
-+                m:SetPropertyRuntime(MaterialProperty.Clearcoat_Roughness, 0.16 * (1.0 - w) + 0.10 * w)
-+                m:SetPropertyRuntime(MaterialProperty.Roughness, entry.base_roughness * (1.0 - 0.16 * w))
-             elseif entry.kind == "fabric" then
-                 local dark = 1.0 - 0.38 * w
--                m:SetColor(dark, dark, math.min(1.0, dark * 1.03), 1.0)
--                m:SetProperty(MaterialProperty.Clearcoat, 0.0)
--                m:SetProperty(MaterialProperty.Roughness, math.min(1.0, entry.base_roughness + (0.90 - entry.base_roughness) * 0.35 * w))
--                m:SetProperty(MaterialProperty.Sheen, entry.base_sheen * (1.0 - 0.68 * w))
-+                m:SetPropertyRuntime(MaterialProperty.ColorR, entry.base_r * dark)
-+                m:SetPropertyRuntime(MaterialProperty.ColorG, entry.base_g * dark)
-+                m:SetPropertyRuntime(MaterialProperty.ColorB, entry.base_b * dark)
-+                m:SetPropertyRuntime(MaterialProperty.Clearcoat, 0.0)
-+                m:SetPropertyRuntime(MaterialProperty.Roughness, math.min(1.0, entry.base_roughness + (0.90 - entry.base_roughness) * 0.35 * w))
-+                m:SetPropertyRuntime(MaterialProperty.Sheen, entry.base_sheen * (1.0 - 0.68 * w))
+ local turn_speed_deg  = 18.0
+@@ -30,5 +28,6 @@
+     { id = "macro",      label = "Eyes",      dist = 0.88, y_off =  0.045, cam_yaw = 5.0, aperture = 16.0, fov_deg = 24.0 },
+     { id = "profile",    label = "3/4 View",  dist = 1.74, y_off =  0.031, cam_yaw = 32.0, aperture = 13.0, fov_deg = 24.0 },
+-    { id = "upper_body", label = "Upper",     dist = 2.48, y_off = -0.09, cam_yaw =  0.0, aperture = 4.0, fov_deg = 24.0 }
++    { id = "upper_body", label = "Upper",     dist = 2.48, y_off = -0.09, cam_yaw =  0.0, aperture = 4.0, fov_deg = 24.0 },
++    { id = "shirt",      label = "Shirt",     dist = 2.58, y_off = -0.36, cam_yaw =  8.0, aperture = 8.0, fov_deg = 29.0 }
+ }
+ local active_camera_idx = 1
+@@ -40,16 +39,6 @@
+ local camera_target     = Vector3(0.0, 1.73, 0.0)
+
+--- Ground speeds match tools/animation/bake_motion.py.
+-local function stride_speed(octant, low, run)
+-    local side = octant == 2 or octant == 6
+-    local back = octant >= 3 and octant <= 5
+-    if low then return side and 0.59 or back and 0.70 or 0.96 end
+-    if run then return side and 1.52 or back and 1.00 or 3.34 end
+-    return side and 0.56 or back and 0.64 or 1.30
+-end
+-
+-local function stride_direction(side, forward)
+-    return math.floor(math.atan(side, forward) * 4/math.pi + 0.5) % 8
+-end
++local stride_speed = WorldSystems.GetPlayerStrideSpeed
++local stride_direction = WorldSystems.GetPlayerStrideDirection
+
+ local char_turn_speed    = 11.5
+@@ -77,4 +66,5 @@
+ local char_ground_y      = base_ground_y
+ local char_height_offset = 0.0
++local ankle_height
+ local current_clip       = ""
+ local last_clip_rate     = 1.0
+@@ -91,5 +81,5 @@
+ local door_seq           = nil
+ -- door_seq = {
+---   phase = "align" | "interact",
++--   phase = "align" | "interact", closing = true | false,
+ --   push  = true | false,
+ --   t     = 0.0, dur = ...,
+@@ -137,6 +127,6 @@
+ local orbit_yaw_deg      = 0.0
+ local orbit_pitch_deg    = 14.0
+-local orbit_dist         = 3.40
+-local orbit_target_dist  = 3.40
++local orbit_dist         = 4.25
++local orbit_target_dist  = 4.25
+ local fp_yaw_deg         = 0.0
+ local fp_pitch_deg       = 0.0
+@@ -563,5 +553,6 @@
+         human_entity:SetRotation(Quaternion.FromEulerAngles(0.0, base_yaw_deg + yaw_offset_deg, 0.0))
+         local fwd = human_entity:GetForward()
+-        char_pos = Vector3(fwd.x * 0.105, base_ground_y, fwd.z * 0.105)
++        local back = WorldSystems.GetPlayerPortraitOffset()
++        char_pos = Vector3(fwd.x * back, base_ground_y, fwd.z * back)
+         human_entity:SetPosition(char_pos)
+     end
+@@ -798,18 +789,167 @@
+ end
+
++local function start_door_close(p)
++    local push = p.z >= door_center_pos.z
++    local hinge = Quaternion.FromEulerAngles(0, door_angle_deg, 0)
++    -- Stand an arm's length from the chosen face, right shoulder opposite the spindle.
++    local stance = push and Vector3(1.04, 0, 0.42) or Vector3(0.68, 0, -0.38)
++    local facing = Quaternion.FromEulerAngles(0, push and 0 or 180, 0)
++    local route, distance, prev = {}, 0, p
++    local function via(point)
++        local delta = point - prev
++        local length = delta:Length()
++        if length > 0.001 then
++            distance = distance + length
++            route[#route+1] = { start = prev, delta = delta, length = length, finish = distance }
++            prev = point
++        end
++    end
++    if push then
++        -- Walk around the free end of the open leaf to reach its inner handle.
++        local relative = hinge:Inverse() * (p - door_hinge_pos)
++        if relative.z < 0.28 then
++            if relative.x < 1.30 and relative.z < -0.28 then
++                via(door_hinge_pos + hinge * Vector3(1.39, 0, -0.28))
++            end
++            via(door_hinge_pos + hinge * Vector3(1.39, 0, 0.28))
++        end
++    elseif math.abs(p.x) > 0.20 then
++        via(door_center_pos + Vector3(0, 0, -0.48))
++    end
++    via(door_hinge_pos + hinge * stance)
++    door_seq = {
++        closing = true, push = push, t = 0, phase = "align",
++        route = route, distance = distance, align_dur = math.max(0.60, distance / 1.10),
++        stance = stance, facing = facing, target_rot = hinge * facing, angle = door_angle_deg,
++        steps = push and 3 or 5, clip = push and "door_open_push" or "door_open_pull"
++    }
++    if get_active_mode_id() == "third_person" then
++        local outside = camera_position.z < door_center_pos.z
++        door_seq.view = {
++            start = camera_position, cross = outside == push,
++            yaw = orbit_yaw_deg, goal = push and -157 or -12
++        }
++    end
++    human_animator:SetBlendDuration(0.16)
++    play_clip(distance > 0.12 and "stride_walk" or "stand_idle", true)
++end
++
++local function update_door_close(s, dt)
++    if s.phase == "align" then
++        local u = math.min(1, s.t / s.align_dur)
++        local distance = s.distance * smooth01(u)
++        local heading = s.target_rot
++        for _, segment in ipairs(s.route) do
++            if distance <= segment.finish then
++                char_pos = segment.start + segment.delta * (1 - (segment.finish - distance) / segment.length)
++                local dir = Vector3(-segment.delta.x, 0, -segment.delta.z)
++                if dir:Length() > 0.001 then
++                    heading = Quaternion.FromLookRotation(dir, Vector3(0, 1, 0))
++                end
++                break
++            end
++        end
++        -- Turn at a bounded rate around the tip, then square up to the handle before reaching.
++        if s.align_dur - s.t < 0.60 then heading = s.target_rot end
++        local rot = human_entity:GetRotation()
++        local aim = rot:Inverse() * heading * Vector3(0, 0, 1)
++        local yaw = math.deg(math.atan(aim.x, aim.z))
++        local turn = math.max(-360 * dt, math.min(360 * dt, yaw * math.min(1, dt * 10)))
++        human_entity:SetRotation(rot * Quaternion.FromEulerAngles(0, turn, 0))
++        human_entity:SetPosition(char_pos)
++        human_animator:SetSpeed(6*u*(1-u)*s.distance / (s.align_dur * stride_speed(0, false, false)))
++        if u >= 1 and math.abs(yaw) < 1 then
++            s.phase, s.t = "interact", 0
++            human_animator:SetSpeed(0)
++            play_clip(s.clip, false)
++            s.duration = human_animator:GetClipDuration(s.clip)
++        end
++        return
++    end
++
++    -- The push releases the leaf in motion. Pulling from outside steps all the way back through the jamb.
++    local follow = s.push and 0.42 or 1
++    local swing = smooth01((s.t - 0.37) / (s.push and 2.24 or 1.88))
++    local travel = math.min(1, swing / follow)
++    local release = smooth01((s.t - (s.push and 1.37 or 2.25)) / 0.40)
++    local pose = 0.24 * math.min(1, s.t / 0.37) + 0.52 * travel + 0.24 * release
++    human_animator:SetSpeed(0)
++    human_animator:SetTime(pose * s.duration)
++    local grip = smooth01((pose - 0.08) / 0.14) * (1 - smooth01((pose - 0.76) / 0.10))
++    door_angle_deg = s.angle * (1 - swing)
++    door_lever_deg = 8 * smooth01((pose - 0.22) / 0.10) * (1 - smooth01((pose - 0.66) / 0.12))
++    apply_door_transform()
++
++    local function pivot(progress)
++        return Quaternion.FromEulerAngles(0, s.angle * (1 - progress * follow), 0)
++    end
++    local turn = pivot(travel)
++    local rotation = turn * s.facing
++    local step = travel * s.steps
++    local sway = math.sin(math.pi * step) * (s.push and -0.033 or 0.033)
++    char_pos = door_hinge_pos + turn * s.stance + rotation * Vector3(sway, -0.04 * grip, 0)
++    human_entity:SetPosition(char_pos)
++    human_entity:SetRotation(rotation)
++
++    -- Alternate planted shoes around the hinge. Each foot stays in world space during its support phase.
++    if pose >= 0.12 and not s.feet then
++        s.feet = {
++            { limb = IkLimb.FootLeft,  x =  0.14, rot = human_animator:GetJointRotation("foot.l") },
++            { limb = IkLimb.FootRight, x = -0.14, rot = human_animator:GetJointRotation("foot.r") }
++        }
++    end
++    if s.feet then
++        for i, foot in ipairs(s.feet) do
++            local first = s.push and i - 1 or 2 - i
++            local k = math.floor((step - first) / 2) * 2 + first
++            local lift = math.min(1, step - k)
++            local a = math.max(0, (k - 1) / (s.steps - 1))
++            local b = math.min(1, (k + 1) / (s.steps - 1))
++            local plant = pivot(a + (b - a) * smooth01(lift))
++            local ankle = Vector3(foot.x, ankle_height + 0.055 * math.sin(math.pi * lift), 0)
++            local goal = door_hinge_pos + plant * (s.stance + s.facing * ankle)
++            local rot = rotation:Inverse() * plant * s.facing * foot.rot
++            human_animator:SetLimbIkPole(foot.limb, Vector3(foot.x, 0.5, -0.70))
++            human_animator:SetLimbIk(foot.limb, world_to_char_local(goal), rot, smooth01((pose - 0.12) / 0.10) * (1 - release))
++        end
++    end
++
++    local handle = get_door_lever_grip_world(not s.push)
++    if handle then
++        human_animator:SetLookAtTarget(handle, 0.6 * (1 - release))
++        -- The rig's +Y follows the fingers and +Z points through the palm. Offset the wrist from the grip centre.
++        local lever = Quaternion.FromEulerAngles(0, door_angle_deg, door_lever_deg)
++        local hand = Quaternion.FromLookRotation(lever * Vector3(0, -1, 0), lever * Vector3(0, 0, s.push and -1 or 1))
++        local wrist = handle - hand * (WorldSystems.GetPlayerPalmOffset() + Vector3(0, 0, 0.014))
++        human_animator:SetLimbIkPole(IkLimb.HandRight, Vector3(-0.50, 0.93, 0))
++        human_animator:SetLimbIk(IkLimb.HandRight, world_to_char_local(wrist), rotation:Inverse() * hand, grip)
++    end
++
++    if release >= 1 then
++        door_seq, door_is_open, door_lever_deg = nil, false, 0
++        human_animator:ClearLimbIk()
++        human_animator:ClearLookAtTarget()
++        human_animator:SetFootIkEnabled(foot_ik_enabled)
++        human_animator:SetSpeed(1)
++        play_clip("stand_idle", true)
++        apply_door_transform()
++    end
++end
++
+ local function toggle_door()
+     if door_seq ~= nil then
+         return
+     end
+-    -- If door is already open, close it cleanly without blocking or snapping the character
+-    if door_is_open then
+-        door_is_open      = false
++    if not human_entity or not human_animator then
++        door_is_open = not door_is_open
+         door_auto_close_t = 0.0
+         apply_door_transform()
+         return
+     end
+-    if not human_entity then
+-        door_is_open = true
+-        apply_door_transform()
++    if door_is_open then
++        char_vel_x, char_vel_y, char_vel_z = 0, 0, 0
++        char_grounded, char_land_timer = true, 0
++        door_auto_close_t = 0
++        start_door_close(human_entity:GetPosition())
+         return
+     end
+@@ -1035,5 +1175,5 @@
+             human_animator:SetFootIkEnabled(false)
+             human_animator:SetSpeed(1.0)
+-            play_clip("idle", true)
++            play_clip("stand_idle", true)
+         end
+
+@@ -1059,6 +1199,6 @@
+             orbit_yaw_deg   = 0.0
+             orbit_pitch_deg = 16.0
+-            orbit_dist      = 3.40
+-            orbit_target_dist = 3.40
++            orbit_dist      = 4.25
++            orbit_target_dist = 4.25
+             fp_yaw_deg      = 0.0
+             fp_pitch_deg    = 0.0
+@@ -1194,4 +1334,9 @@
+         last_move_speed = 0.0
+         last_clip_rate  = 1.0
++
++        if door_seq.closing then
++            update_door_close(door_seq, dt)
++            return
++        end
+
+         if door_seq.phase == "align" then
+@@ -1257,8 +1402,12 @@
+         local grip_world = get_door_lever_grip_world(door_seq.push)
+         if grip_world and ik_w > 0.01 then
+-            local tgt_local = world_to_char_local(grip_world)
+-            if tgt_local:Length() < 1.35 then
+-                local hrot = human_animator:GetJointRotation("hand.r")
+-                human_animator:SetLimbIk(IkLimb.HandRight, tgt_local, hrot, ik_w * 0.94)
++            local hrot = human_animator:GetJointRotation("hand.r")
++            local wrist = world_to_char_local(grip_world) - hrot * (WorldSystems.GetPlayerPalmOffset() + Vector3(0, 0, 0.014))
++            local shoulder = human_animator:GetJointPosition("upperarm.r")
++            local elbow = human_animator:GetJointPosition("lowerarm.r")
++            local reach = (elbow - shoulder):Length() + (human_animator:GetJointPosition("hand.r") - elbow):Length()
++            local contact = 1 - smooth01(((wrist - shoulder):Length() - reach) / 0.12)
++            if contact > 0 then
++                human_animator:SetLimbIk(IkLimb.HandRight, wrist, hrot, ik_w * contact)
+             else
+                 human_animator:ClearLimbIk()
+@@ -1277,5 +1426,5 @@
+             human_animator:SetFootIkEnabled(foot_ik_enabled)
+             apply_door_transform()
+-            play_clip("idle", true)
++            play_clip("stand_idle", true)
+         end
+         return
+@@ -1387,5 +1536,5 @@
+                 human_animator:SetFootIkEnabled(foot_ik_enabled)
+                 human_animator:SetBlendDuration(0.20)
+-                play_clip("idle", true)
++                play_clip("stand_idle", true)
              end
+             return
+@@ -1512,26 +1661,13 @@
+     end
+
+-    -- Ground support (lowest planted foot when Foot IK is active so neither foot floats on stairs!)
+-    local has_ground = false
+-    local sampled_y  = char_ground_y
+-    if foot_ik_enabled
+-        and human_animator.HasFootIkSupportGround
+-        and human_animator:HasFootIkSupportGround()
+-    then
+-        sampled_y  = human_animator:GetFootIkSupportGroundY()
+-        has_ground = true
+-    else
+-        sampled_y, has_ground = sample_ground_y(next_x, pos.y, next_z)
+-    end
+-
++    -- The body follows terrain under its centre. A swinging shoe can be
++    -- over a different tread and must not drive the root or the camera.
++    local sampled_y, has_ground = sample_ground_y(next_x, pos.y, next_z)
+     if has_ground then
+         local delta = sampled_y - char_ground_y
+-        if delta > 0.0 then
+-            local step = ground_climb_speed * dt
+-            char_ground_y = (delta > step) and (char_ground_y + step) or sampled_y
+-        else
+-            local step = ground_drop_speed * dt
+-            char_ground_y = (delta < -step) and (char_ground_y - step) or sampled_y
+-        end
++        if char_grounded and math.abs(delta) <= max_step_height then
++            delta = delta * (1 - math.exp(-12 * dt))
++        end
++        char_ground_y = char_ground_y + math.max(-ground_drop_speed * dt, math.min(ground_climb_speed * dt, delta))
+     end
+
+@@ -1698,5 +1834,5 @@
+         orbit_dist = orbit_dist + (orbit_target_dist - orbit_dist) * math.min(1.0, dt * 10.0)
+
+-        local pivot_y = seated_seat and 1.12 or 1.46
++        local pivot_y = seated_seat and 0.88 or 1.02
+         local pivot = char_pos + Vector3(0.0, pivot_y, 0.0)
+         if seated_seat and human_animator then
+@@ -1705,5 +1841,14 @@
+             pivot = pivot + human_entity:GetRotation() * Vector3(hips.x, 0.0, hips.z)
+         end
+-        local yr = orbit_yaw_deg * (math.pi / 180.0)
++        -- Reframe from the player's side while approaching the lever. Manual orbit takes priority.
++        local view = door_seq and door_seq.view
++        if view and (yaw_delta ~= 0 or pitch_delta ~= 0 or door_seq.phase ~= "align") then
++            door_seq.view, view = nil, nil
++        end
++        local u = view and math.min(1, door_seq.t / door_seq.align_dur) or 0
++        if view and not view.cross then
++            orbit_yaw_deg = wrap_angle_180(view.yaw + wrap_angle_180(view.goal - view.yaw) * smooth01(u))
++        end
++        local yr = math.rad(view and view.cross and view.goal or orbit_yaw_deg)
+         local pr = orbit_pitch_deg * (math.pi / 180.0)
+         local cp = math.cos(pr)
+@@ -1722,4 +1867,17 @@
+
+         local desired_cam = pivot + back_dir * safe_dist
++        if view and view.cross then
++            -- Pass through the latch side of the opening, then arc clear of the player's shoulder.
++            local gate = door_center_pos + Vector3(0.24, 1.91, 0)
++            local crossing = door_seq.push and 0.40 or 0.27
++            if u < crossing then
++                desired_cam = view.start + (gate - view.start) * smooth01(u / crossing)
++            else
++                local arc = smooth01((u - crossing) / (1 - crossing))
++                local offset = 1.25 * smooth01(arc / 0.25) * (1 - smooth01(arc))
++                desired_cam = gate + (desired_cam - gate) * arc + Vector3(offset, 0, 0)
++            end
++            orbit_yaw_deg = math.deg(math.atan(pivot.x - desired_cam.x, pivot.z - desired_cam.z))
++        end
+         if desired_cam.y < char_ground_y + 0.25 then
+             desired_cam = Vector3(desired_cam.x, char_ground_y + 0.25, desired_cam.z)
+@@ -1746,6 +1904,5 @@
+             local head_local = human_animator:GetJointPosition("head")
+             if head_local and head_local.y > 0.5 then
+-                local head_world = char_pos + (human_entity:GetRotation() * head_local)
+-                eye_pos = head_world + Vector3(math.sin(yr) * 0.08, 0.09, math.cos(yr) * 0.08)
++                eye_pos = char_pos + human_entity:GetRotation() * (head_local + WorldSystems.GetPlayerEyeOffset())
+             end
+         end
+@@ -2325,6 +2482,6 @@
+         orbit_yaw_deg        = 0.0
+         orbit_pitch_deg      = 14.0
+-        orbit_dist           = 3.40
+-        orbit_target_dist    = 3.40
++        orbit_dist           = 4.25
++        orbit_target_dist    = 4.25
+         char_pos             = Vector3(0.0, base_ground_y, 0.0)
+         char_vel_x           = 0.0
+@@ -2536,5 +2693,5 @@
+         flags = flags | MeshFlags.PreserveSourceGeometry
+
+-        local mesh = ResourceCache.LoadMesh(human_model, flags)
++        local mesh = ResourceCache.LoadMesh(WorldSystems.GetPlayerModel(), flags)
+         if not mesh then
+             return
+@@ -2588,7 +2745,8 @@
+         animator:SetFootIkEnabled(false)
+         char_height_offset = animator:GetFootIkGroundOffset()
++        ankle_height = animator:GetJointPosition("foot.l").y + char_height_offset
+         current_clip = ""
+-        animator:Play("idle")
+-        current_clip = "idle"
++        animator:Play("stand_idle")
++        current_clip = "stand_idle"
+     end
+
+@@ -2699,6 +2857,6 @@
+         human_animator:ClearLookAtTarget()
+         human_animator:SetLoop(true)
+-        human_animator:Play("idle")
+-        current_clip = "idle"
++        human_animator:Play("stand_idle")
++        current_clip = "stand_idle"
+     end
+     yaw_offset_deg = -11.0
+@@ -2750,5 +2908,5 @@
+     if is_portrait_mode() then
+         if human_animator and not human_animator:IsPlaying() then
+-            play_clip("idle", true)
++            play_clip("stand_idle", true)
+         end
+         update_portrait_look_at()

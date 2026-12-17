@@ -82,6 +82,11 @@ namespace spartan::world_systems
 
     const Config& GetConfig();
     Config& GetMutableConfig();
+    inline std::string GetPlayerModel()
+    {
+        const auto& path = GetConfig().player_model;
+        return path.empty() ? "models/human_male/human_male.gltf" : path;
+    }
     bool ControlWildlife(Entity* entity, float respawn_delay);
     bool GetPlayerEyes(math::Vector3& eyes, math::Vector3& forward);
     void Initialize();

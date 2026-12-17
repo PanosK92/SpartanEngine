@@ -730,6 +730,19 @@ namespace spartan
         const Vector3 foot_model = globals[foot_i].GetTranslation();
         const Vector3 foot_world = model_to_world * foot_model;
 
+        // Probe ahead of a swinging boot so the knee starts to lift before
+        // its toe reaches a riser. Keep both rays still during support.
+        Vector3 lead = Vector3::Zero;
+        if (leg.has_smooth)
+        {
+            Vector3 velocity = (foot_world - leg.previous_ankle) / dt_clamped;
+            velocity.y = 0.0f;
+            const float speed = velocity.Length();
+            if (speed > 0.6f)
+                lead = velocity * (min(0.34f, (speed - 0.6f) * 0.10f) / speed);
+        }
+        leg.previous_ankle = foot_world;
+
         // the clip was authored on a flat floor, the bind sole marks where that floor sits in model
         // space, the root is raised by the same offset so on level ground the two coincide
         const float clip_floor_y = -m_foot_ik_ground_offset;
@@ -762,17 +775,16 @@ namespace spartan
             {
                 return false;
             }
-            if (out.normal.Dot(Vector3::Up) < 0.0f)
-            {
+            if (out.normal.y < 0.0f)
                 out.normal = -out.normal;
-            }
-            return true;
+            // Vertical risers cannot support a foot.
+            return out.normal.y >= 0.5f;
         };
 
         // the sole spans heel to toe, one ray under the ankle lets the toes sink into a step the heel
         // is still in front of, so probe both ends
         PhysicsRaycastHit heel_hit;
-        const bool heel_ok = cast_down(foot_world, heel_hit);
+        const bool heel_ok = cast_down(foot_world + lead, heel_hit);
 
         PhysicsRaycastHit toe_hit;
         bool toe_ok = false;
@@ -783,7 +795,9 @@ namespace spartan
             forward.y = 0.0f;
             if (forward.LengthSquared() > 1.0e-6f)
             {
-                toe_ok = cast_down(ball_world + forward.Normalized() * toe_reach, toe_hit);
+                // At toe-off, a nearly vertical shoe has no reliable heading.
+                const float reach = toe_reach / max(forward.Length(), toe_reach);
+                toe_ok = cast_down(ball_world + forward * reach + lead, toe_hit);
             }
         }
 
@@ -838,6 +852,9 @@ namespace spartan
         if (!leg.has_smooth)
         {
             leg.smooth_ground_y_world = ground_y;
+            leg.ground_velocity = 0.0f;
+            leg.bend_correction = 0.0f;
+            leg.previous_bend = 0.0f;
             leg.smooth_normal = ground_n;
             leg.smooth_plant = 0.0f;
             leg.has_smooth = true;
@@ -846,8 +863,14 @@ namespace spartan
         // the ground is smoothed in world space, a planted foot keeps its ground while the root climbs,
         // smoothing a root relative lift instead let the foot float off the step for a tenth of a second.
         // rising ground is taken faster so a swinging toe clears the step nose
-        const float ground_rate = ground_y > leg.smooth_ground_y_world ? 24.0f : 12.0f;
-        leg.smooth_ground_y_world += (ground_y - leg.smooth_ground_y_world) * (1.0f - expf(-ground_rate * dt_clamped));
+        // Critically damp the step response. A single ray changing treads
+        // should not move the ankle by half a riser on the next frame.
+        const float error = leg.smooth_ground_y_world - ground_y;
+        const float rate = error < 0.0f ? 31.0f : 23.0f;
+        const float decay = expf(-rate * dt_clamped);
+        const float change = (leg.ground_velocity + rate * error) * dt_clamped;
+        leg.smooth_ground_y_world = ground_y + (error + change) * decay;
+        leg.ground_velocity = (leg.ground_velocity - rate * change) * decay;
         leg.smooth_normal = Vector3::Lerp(leg.smooth_normal, ground_n, blend).Normalized();
         leg.smooth_plant += (plant_target - leg.smooth_plant) * blend;
 
@@ -891,79 +914,60 @@ namespace spartan
         // the pelvis edit only translates, so this is the clip's sole orientation
         const Quaternion clip_foot_rotation = globals[foot_i].GetRotation();
 
-        // level ground and a still pelvis, the clip already has the foot where it must be, solving
-        // anyway would only re-derive the leg through the pole and nudge the knee
+        // On flat ground leave the authored leg alone, including heel strike.
         const Vector3 correction = leg.target_model - foot_model;
         const bool flat_normal = leg.normal_model.Dot(Vector3::Up) > 0.99999f;
-        if (correction.LengthSquared() < 1.0e-6f && flat_normal)
+        if (correction.LengthSquared() < 1.0e-6f && flat_normal && fabsf(leg.bend_correction) < 0.001f)
         {
+            leg.bend_correction = 0.0f;
+            leg.previous_bend = 0.0f;
             return false;
         }
 
-        Vector3 hip_to_target = leg.target_model - thigh_model;
-        if (hip_to_target.LengthSquared() < 1.0e-6f)
-        {
-            hip_to_target = foot_model - thigh_model;
-        }
-        if (hip_to_target.LengthSquared() < 1.0e-6f)
-        {
+        const Vector3 clip_leg = foot_model - thigh_model;
+        const Vector3 target = leg.target_model - thigh_model;
+        const Vector3 upper = knee_model - thigh_model;
+        const float a = upper.Length();
+        const float b = (foot_model - knee_model).Length();
+        if (clip_leg.LengthSquared() < 1.0e-6f || target.LengthSquared() < 1.0e-6f || a * b < 1.0e-6f)
             return false;
-        }
-        const Vector3 axis = hip_to_target.Normalized();
 
-        // anatomy: the knee is a hinge that tracks over the toes. the thigh's kneecap (it carries the
-        // clip's hip rotation) and the live toe direction agree on a real leg, and together they keep a
-        // raised knee from collapsing inward. a clearly bent clip knee already states its plane, so it
-        // takes over as it bends
-        Vector3 anatomical = Vector3::Zero;
-        if (leg.has_kneecap)
-        {
-            anatomical += globals[thigh_i].GetRotation() * leg.kneecap_thigh_local;
-        }
-        if (leg.ball >= 0)
-        {
-            Vector3 toe = globals[static_cast<uint32_t>(leg.ball)].GetTranslation() - foot_model;
-            toe = toe - axis * toe.Dot(axis);
-            if (toe.LengthSquared() > 1.0e-6f)
-            {
-                anatomical += toe.Normalized();
-            }
-        }
-        anatomical = anatomical - axis * anatomical.Dot(axis);
-
-        Vector3 clip_bend = knee_model - thigh_model;
-        clip_bend = clip_bend - axis * clip_bend.Dot(axis);
-        const float clip_bend_length = clip_bend.Length();
-
-        Vector3 prefer = Vector3::Zero;
-        if (anatomical.LengthSquared() > 1.0e-6f)
-        {
-            prefer = anatomical.Normalized();
-            // 3 cm of knee offset is noise, 8 cm is a knee the clip means to bend
-            const float clip_trust = clamp((clip_bend_length - 0.03f) / 0.05f, 0.0f, 1.0f);
-            if (clip_trust > 0.0f && clip_bend.Dot(prefer) > 0.0f)
-            {
-                prefer = Vector3::Lerp(prefer, clip_bend / clip_bend_length, clip_trust);
-            }
-        }
-        else if (clip_bend_length > 0.02f)
-        {
-            prefer = clip_bend / clip_bend_length;
-        }
-        else
-        {
-            prefer = leg.knee_pole_bind - axis * leg.knee_pole_bind.Dot(axis);
-        }
+        // Measure the hinge in the original pose. Projecting the knee onto
+        // the new hip-to-ankle line can flip it as a foot clears a step.
+        const Vector3 clip_axis = clip_leg.Normalized();
+        const Vector3 axis = target.Normalized();
+        const Vector3 clip_bend = upper - clip_axis * upper.Dot(clip_axis);
+        Vector3 prefer = leg.has_kneecap ? globals[thigh_i].GetRotation() * leg.kneecap_thigh_local : leg.knee_pole_bind;
+        prefer = prefer - clip_axis * prefer.Dot(clip_axis);
         if (prefer.LengthSquared() < 1.0e-6f)
-        {
-            prefer = Vector3::Up.Cross(axis);
-        }
+            prefer = clip_bend;
         if (prefer.LengthSquared() < 1.0e-6f)
-        {
-            prefer = Vector3(1.0f, 0.0f, 0.0f);
-        }
+            return false;
         prefer.Normalize();
-        const Vector3 pole_model = thigh_model + prefer * 0.5f;
+        if (clip_bend.Dot(prefer) > 0.0f)
+        {
+            const float trust = clamp((clip_bend.Length() - 0.015f) / 0.045f, 0.0f, 1.0f);
+            prefer = Vector3::Lerp(prefer, clip_bend.Normalized(), trust);
+        }
+        const Vector3 pole_model = thigh_model + Quaternion::FromRotation(clip_axis, axis) * prefer;
+
+        // Near full extension, millimetres of vertical error become tens of
+        // degrees of knee motion. Limit only the terrain correction in angle
+        // space. The stride itself still plays at its original speed.
+        const auto bend = [a, b](float distance_squared)
+        {
+            return acosf(clamp((distance_squared - a*a - b*b) / (2.0f*a*b), -1.0f, 1.0f));
+        };
+        const float clip_angle = bend(clip_leg.LengthSquared());
+        const float target_angle = max(bend(target.LengthSquared()), min(clip_angle, 0.12f));
+        const float dt = static_cast<float>(Timer::GetDeltaTimeSec());
+        const float last = leg.previous_bend > 0.0f ? leg.previous_bend : clip_angle;
+        const float limit = max(6.0f * dt, fabsf(clip_angle - (last - leg.bend_correction)));
+        const float angle = clamp(target_angle, last - limit, last + limit);
+        leg.previous_bend = angle;
+        leg.bend_correction = angle - clip_angle;
+        const float reach = sqrtf(max(0.0f, a*a + b*b + 2.0f*a*b*cosf(angle)));
+        const Vector3 ankle = thigh_model + axis * reach;
 
         if (!animation_ik::SolveTwoBone(
             skeleton,
@@ -971,7 +975,7 @@ namespace spartan
             thigh_i,
             calf_i,
             foot_i,
-            leg.target_model,
+            ankle,
             pole_model,
             weight))
         {
@@ -1108,7 +1112,7 @@ namespace spartan
         m_foot_ik_root_previous = root_position;
         m_foot_ik_root_previous_valid = true;
 
-        const float blend = 1.0f - expf(-5.0f * ik_dt_clamped);
+        const float blend = 1.0f - expf(-10.0f * ik_dt_clamped);
         m_foot_ik_pelvis_offset += (pelvis_target - m_foot_ik_pelvis_offset) * blend;
 
         if (!local_matrices.empty() && fabsf(m_foot_ik_pelvis_offset) > 1.0e-5f)
@@ -2655,7 +2659,7 @@ namespace spartan
             m_section_published.assign(sections.size(), 0u);
         }
 
-        if (m_skin_published && !has_active_cloth && m_last_skinned_mesh == mesh &&
+        if (m_skin_published && m_last_skinned_mesh == mesh &&
             m_active_sections.size() == sections.size())
         {
             constexpr float pose_threshold = 0.0015f;
@@ -2666,6 +2670,13 @@ namespace spartan
             {
                 if (!m_active_sections[s])
                 {
+                    continue;
+                }
+                // Cloth needs a fresh reference pose even when its bones are stationary.
+                if (has_active_cloth && any_of(m_cloth_state.surfaces.begin(), m_cloth_state.surfaces.end(),
+                    [&](const ClothSurface& surface) { return surface.sub_mesh_index == sections[s].sub_mesh_index; }))
+                {
+                    any_section_active = true;
                     continue;
                 }
                 if (m_section_published[s] && !m_section_used_bones[s].empty() &&
@@ -2890,6 +2901,7 @@ namespace spartan
         Vector3 up_axis = Vector3::Up;
         Vector3 right_axis = Vector3::Right;
         Vector3 neck_bind = Vector3::Zero;
+        float shoulder_width = 0.0f;
         bool has_neck = false;
         if (j_pelvis >= 0 && j_neck >= 0)
         {
@@ -2909,6 +2921,7 @@ namespace spartan
             if (span.LengthSquared() > 1e-4f)
             {
                 right_axis = span.Normalized();
+                shoulder_width = span.Length();
             }
         }
 
@@ -2943,9 +2956,9 @@ namespace spartan
             surf.sub_mesh_index = sub_idx;
             surf.vertex_offset  = v_off;
             surf.vertex_count   = v_cnt;
+            surf.shirt = to_lower(entity_name + " " + mat_name).find("shirt") != string::npos;
 
-            // Build a clean single-sheet 3.0 cm spatial proxy cage over the garment so double-walled shells
-            // (outer + inner fabric layers) and split UV seams deform together smoothly with zero tearing or poke-through.
+            // Use the same proxy for both fabric layers and for split UV seams.
             struct GridKey
             {
                 int32_t x, y, z;
@@ -2977,7 +2990,7 @@ namespace spartan
             }
             centroid /= static_cast<float>(v_cnt);
 
-            constexpr float cell_size = 0.052f;
+            const float cell_size = surf.shirt ? 0.033f : 0.052f;
             unordered_map<GridKey, uint32_t, GridHash> cell_map;
             cell_map.reserve(512);
             vector<float> best_outward;
@@ -3037,6 +3050,25 @@ namespace spartan
             const float height_span = max(y_max - y_min, 0.10f);
             const Vector3 neck_center = has_neck ? neck_bind : (centroid + up_axis * (y_max - Vector3::Dot(centroid, up_axis)));
 
+            // The sleeves, collar and lined hem overlap visible skin or trousers. Keep these
+            // exactly skinned, with a soft transition to the two loose torso panels.
+            auto mobility = [&](const Vector3& pos)
+            {
+                if (!surf.shirt)
+                {
+                    return 1.0f;
+                }
+                auto ramp = [](float x)
+                {
+                    const float t = clamp(x, 0.0f, 1.0f);
+                    return t * t * (3.0f - 2.0f * t);
+                };
+                const float h = (y_max - Vector3::Dot(pos, up_axis)) / height_span;
+                const float x = fabsf(Vector3::Dot(pos - neck_center, right_axis));
+                const float width = shoulder_width > 0.0f ? shoulder_width : 0.60f * height_span;
+                return ramp((h - 0.31f) / 0.095f) * ramp((0.65f - h) / 0.115f) * ramp((0.335f - x / width) / 0.16f);
+            };
+
             for (uint32_t p = 0; p < p_cnt; ++p)
             {
                 const Vector3& pos = surf.positions[p];
@@ -3050,7 +3082,7 @@ namespace spartan
                 const float up_facing = Vector3::Dot(nor, up_axis);
 
                 // Collar ring & top deltoid shoulder ridge stay cleanly seated on the body so fabric never slips or opens gaps
-                if ((h_from_top < 0.11f && neck_radial < 0.165f) || (h_from_top < 0.17f && up_facing > 0.30f))
+                if (mobility(pos) == 0.0f || (h_from_top < 0.11f && neck_radial < 0.165f) || (h_from_top < 0.17f && up_facing > 0.30f))
                 {
                     surf.inv_mass[p]     = 0.0f;
                     surf.max_distance[p] = 0.0f;
@@ -3058,7 +3090,13 @@ namespace spartan
                     continue;
                 }
 
-                // Chest, ribs, waist, sleeves & bottom hem drape smoothly downward under gravity & hug body capsules
+                if (surf.shirt)
+                {
+                    surf.max_distance[p] = 0.009f + 0.016f * h_from_top;
+                    surf.anim_drive[p] = 0.065f;
+                    continue;
+                }
+
                 const float shoulder_top = clamp((up_facing - 0.15f) / 0.45f, 0.0f, 1.0f) * clamp(1.0f - h_from_top / 0.32f, 0.0f, 1.0f);
                 const float sleeve_mask  = clamp((lateral - 0.19f) / 0.08f, 0.0f, 1.0f);
                 const float drape_t      = clamp((h_from_top - 0.12f) / 0.80f, 0.0f, 1.0f);
@@ -3074,13 +3112,17 @@ namespace spartan
                 surf.anim_drive[p]   = clamp(drive, 0.035f, 0.50f);
             }
 
-            // Connect nearby proxy nodes into a smooth unified stretch + bending cloth cage (~300-450 nodes)
+            // There is no constraint work between two pinned particles.
             const float stretch_r2 = (cell_size * 1.75f) * (cell_size * 1.75f);
             const float bend_r2    = (cell_size * 2.50f) * (cell_size * 2.50f);
             for (uint32_t a = 0; a < p_cnt; ++a)
             {
                 for (uint32_t b = a + 1; b < p_cnt; ++b)
                 {
+                    if (surf.inv_mass[a] + surf.inv_mass[b] == 0.0f)
+                    {
+                        continue;
+                    }
                     const float d2 = (surf.positions[b] - surf.positions[a]).LengthSquared();
                     if (d2 <= stretch_r2 && d2 > 1e-6f)
                     {
@@ -3093,56 +3135,58 @@ namespace spartan
                 }
             }
 
-            // Bind every high-res render vertex (outer wall, inner wall, collar, hem) smoothly to its 3 nearest proxy nodes
-            surf.vertex_bindings.resize(v_cnt);
-            const float inv_sigma2 = 1.0f / (2.0f * cell_size * cell_size);
-            const bool is_shirt = to_lower(entity_name + " " + mat_name).find("shirt") != string::npos;
+            // A compact cubic kernel reaches zero with zero slope. Store its derivatives in the
+            // bind tangent plane, so shading follows the moving folds without welding UV seams.
+            const float inv_r2 = 1.0f / (4.0f * cell_size * cell_size);
             for (uint32_t v = 0; v < v_cnt; ++v)
             {
-                const RHI_Vertex_PosTexNorTan& bv = m_bind_vertices[v_off + v];
+                const auto& bv = m_bind_vertices[v_off + v];
                 const Vector3 p(bv.pos[0], bv.pos[1], bv.pos[2]);
+                const float drape = mobility(p);
+                if (drape <= 0.0f)
+                {
+                    continue;
+                }
 
-                uint32_t best_id[3] = { 0, 0, 0 };
-                float best_d2[3] = { numeric_limits<float>::max(), numeric_limits<float>::max(), numeric_limits<float>::max() };
+                const Vector3 u = bv.get_tangent();
+                const Vector3 w = Vector3::Cross(bv.get_normal(), u);
+                const uint32_t first = static_cast<uint32_t>(surf.influences.size());
+                float sum = 0.0f, sum_u = 0.0f, sum_v = 0.0f;
                 for (uint32_t k = 0; k < p_cnt; ++k)
                 {
-                    const float d2 = (p - surf.positions[k]).LengthSquared();
-                    if (d2 < best_d2[0])
+                    const Vector3 offset = surf.positions[k] - p;
+                    const float f = 1.0f - offset.LengthSquared() * inv_r2;
+                    if (f <= 0.0f)
                     {
-                        best_d2[2] = best_d2[1]; best_id[2] = best_id[1];
-                        best_d2[1] = best_d2[0]; best_id[1] = best_id[0];
-                        best_d2[0] = d2;         best_id[0] = k;
+                        continue;
                     }
-                    else if (d2 < best_d2[1])
-                    {
-                        best_d2[2] = best_d2[1]; best_id[2] = best_id[1];
-                        best_d2[1] = d2;         best_id[1] = k;
-                    }
-                    else if (d2 < best_d2[2])
-                    {
-                        best_d2[2] = d2;         best_id[2] = k;
-                    }
+                    const float weight = f * f * f;
+                    const Vector3 grad = offset * (6.0f * inv_r2 * f * f);
+                    const float du = Vector3::Dot(grad, u);
+                    const float dv = Vector3::Dot(grad, w);
+                    surf.influences.push_back({ k, weight, du, dv });
+                    sum   += weight;
+                    sum_u += du;
+                    sum_v += dv;
                 }
 
-                float w0 = expf(-best_d2[0] * inv_sigma2);
-                float w1 = expf(-best_d2[1] * inv_sigma2);
-                float w2 = expf(-best_d2[2] * inv_sigma2);
-                const float w_sum = max(w0 + w1 + w2, 1e-6f);
-                // Loose sleeve nodes can pull the pinned shoulder seam through the skin.
-                // Fade their displacement by bind position so split seam vertices agree.
-                float drape = 1.0f;
-                if (is_shirt)
+                if (sum < 1e-5f)
                 {
-                    const float h = (y_max - Vector3::Dot(p, up_axis)) / height_span;
-                    const float t = clamp((h - 0.11f) / 0.09f, 0.0f, 1.0f);
-                    drape = t * t * (3.0f - 2.0f * t);
+                    surf.influences.resize(first);
+                    continue;
                 }
-                const float scale = drape / w_sum;
-                surf.vertex_bindings[v] =
+                const uint32_t end = static_cast<uint32_t>(surf.influences.size());
+                const float du = (mobility(p + u * 0.001f) - mobility(p - u * 0.001f)) * 500.0f;
+                const float dv = (mobility(p + w * 0.001f) - mobility(p - w * 0.001f)) * 500.0f;
+                for (uint32_t i = first; i < end; ++i)
                 {
-                    { static_cast<uint16_t>(best_id[0]), static_cast<uint16_t>(best_id[1]), static_cast<uint16_t>(best_id[2]) },
-                    { w0 * scale, w1 * scale, w2 * scale }
-                };
+                    ClothInfluence& inf = surf.influences[i];
+                    const float normalized = inf.weight / sum;
+                    inf.du = (inf.du - normalized * sum_u) * drape / sum + normalized * du;
+                    inf.dv = (inf.dv - normalized * sum_v) * drape / sum + normalized * dv;
+                    inf.weight = normalized * drape;
+                }
+                surf.vertex_bindings.push_back({ v_off + v, first, end });
             }
 
             m_cloth_state.surfaces.push_back(move(surf));
@@ -3191,14 +3235,26 @@ namespace spartan
             m_cloth_state.capsules.push_back({ ja, jb, local_off_a, local_off_b, radius });
         };
 
-        const int32_t torso_top = (j_spine3 >= 0) ? j_spine3 : ((j_spine2 >= 0) ? j_spine2 : j_neck);
-        const int32_t torso_mid = (j_spine2 >= 0) ? j_spine2 : j_spine1;
+        const int32_t torso_top = j_spine3 >= 0 ? j_spine3 : (j_neck >= 0 ? j_neck : j_spine2);
+        const int32_t torso_mid = j_spine2 >= 0 && j_spine2 != torso_top ? j_spine2 : j_spine1;
         add_capsule(j_pelvis, torso_mid, Vector3::Zero, Vector3::Zero, 0.07f, 0.135f, 0.008f);
         add_capsule(torso_mid, torso_top, Vector3::Zero, Vector3::Zero, 0.075f, 0.145f, 0.008f);
         add_capsule(torso_mid, torso_top, right_axis * 0.055f, right_axis * 0.055f, 0.055f, 0.115f, 0.007f);
         add_capsule(torso_mid, torso_top, -right_axis * 0.055f, -right_axis * 0.055f, 0.055f, 0.115f, 0.007f);
+        m_cloth_state.torso_capsules = static_cast<uint32_t>(m_cloth_state.capsules.size());
         add_capsule(j_upperarm_l, j_lowerarm_l, Vector3::Zero, Vector3::Zero, 0.036f, 0.068f, 0.006f);
         add_capsule(j_upperarm_r, j_lowerarm_r, Vector3::Zero, Vector3::Zero, 0.036f, 0.068f, 0.006f);
+        const int32_t hand_l = find_any_joint({ "hand_l", "hand.l", "lefthand", "mixamorig:LeftHand" });
+        const int32_t hand_r = find_any_joint({ "hand_r", "hand.r", "righthand", "mixamorig:RightHand" });
+        add_capsule(j_lowerarm_l, hand_l, Vector3::Zero, Vector3::Zero, 0.055f, 0.065f, 0.006f);
+        add_capsule(j_lowerarm_r, hand_r, Vector3::Zero, Vector3::Zero, 0.055f, 0.065f, 0.006f);
+        add_capsule(hand_l, find_any_joint({ "middle_03.l", "middle_03_l" }), Vector3::Zero, Vector3::Zero, 0.05f, 0.06f, 0.006f);
+        add_capsule(hand_r, find_any_joint({ "middle_03.r", "middle_03_r" }), Vector3::Zero, Vector3::Zero, 0.05f, 0.06f, 0.006f);
+        // Raised thighs come close to the front panel during high steps and car entry.
+        add_capsule(find_any_joint({ "thigh_l", "thigh.l", "mixamorig:LeftUpLeg" }),
+            find_any_joint({ "calf_l", "calf.l", "mixamorig:LeftLeg" }), Vector3::Zero, Vector3::Zero, 0.105f, 0.115f, 0.006f);
+        add_capsule(find_any_joint({ "thigh_r", "thigh.r", "mixamorig:RightUpLeg" }),
+            find_any_joint({ "calf_r", "calf.r", "mixamorig:RightLeg" }), Vector3::Zero, Vector3::Zero, 0.105f, 0.115f, 0.006f);
     }
 
     void Animator::StepSkinnedCloth(Mesh* mesh, const Skeleton& skeleton, float delta_time)
@@ -3261,14 +3317,14 @@ namespace spartan
         const Quaternion inv_rot    = world_rot.Conjugate();
         const Vector3 gravity_local = inv_rot * Vector3(0.0f, -9.81f, 0.0f);
         const Vector3 world_pos     = m_cloth_state.cached_world.GetTranslation() + Vector3(0.0f, 1.3f, 0.0f);
-        const Vector3 wind_world    = Environment::SampleWind(world_pos, m_cloth_state.time);
+        const Vector3 wind_world    = Environment::SampleWind(world_pos, m_cloth_state.time) * m_cloth_exposure;
         const Vector3 wind_local    = inv_rot * wind_world;
         const float wind_speed      = wind_local.Length();
         const Vector3 wind_dir      = wind_speed > 1e-4f ? (wind_local / wind_speed) : Vector3::Zero;
 
         Matrix frame_carry = Matrix::Identity;
         bool use_carry = false;
-        if (m_cloth_state.has_prev_world)
+        if (m_cloth_state.has_prev_world && m_cloth_exposure > 0.0f)
         {
             frame_carry = m_cloth_state.prev_world * m_cloth_state.cached_world.Inverted();
             const float jump_sq = frame_carry.GetTranslation().LengthSquared();
@@ -3286,6 +3342,7 @@ namespace spartan
         {
             if (binding && surf.sub_mesh_index != numeric_limits<uint32_t>::max() && !IsSubMeshActive(*binding, surf.sub_mesh_index))
             {
+                surf.settled = false;
                 continue;
             }
             const uint32_t p_cnt = static_cast<uint32_t>(surf.positions.size());
@@ -3307,7 +3364,10 @@ namespace spartan
             for (size_t ci = 0; ci < surf.stretch_constraints.size(); ++ci)
             {
                 const ClothConstraint& c = surf.stretch_constraints[ci];
-                surf.posed_stretch_lengths[ci] = (surf.skinned_positions[c.b] - surf.skinned_positions[c.a]).Length();
+                const float length = (surf.skinned_positions[c.b] - surf.skinned_positions[c.a]).Length();
+                // Leave a little slack when skinning compresses the fabric across a bend.
+                const float slack = surf.shirt ? clamp(c.rest_length - length, 0.0f, 0.10f * length) * 0.25f : 0.0f;
+                surf.posed_stretch_lengths[ci] = length + slack;
             }
             surf.posed_bend_lengths.resize(surf.bend_constraints.size());
             for (size_t ci = 0; ci < surf.bend_constraints.size(); ++ci)
@@ -3334,8 +3394,9 @@ namespace spartan
                     }
                     const Vector3 carried_pos  = surf.positions[p] * frame_carry;
                     const Vector3 carried_prev = surf.prev_positions[p] * frame_carry;
-                    surf.positions[p]      = Vector3::Lerp(surf.positions[p], carried_pos, 0.65f);
-                    surf.prev_positions[p] = Vector3::Lerp(surf.prev_positions[p], carried_prev, 0.65f);
+                    const float carry = (surf.shirt ? 0.16f : 0.65f) * m_cloth_exposure;
+                    surf.positions[p]      = Vector3::Lerp(surf.positions[p], carried_pos, carry);
+                    surf.prev_positions[p] = Vector3::Lerp(surf.prev_positions[p], carried_prev, carry);
                 }
             }
 
@@ -3350,7 +3411,7 @@ namespace spartan
 
             for (int step = 0; step < substeps; ++step)
             {
-                // 1. Predict particle positions under calm weighty gravity (zero artificial vibration/jitter!)
+                // 1. Predict particle positions under gravity, inertia and wind.
                 for (uint32_t p = 0; p < p_cnt; ++p)
                 {
                     if (surf.inv_mass[p] <= 0.0f)
@@ -3370,13 +3431,28 @@ namespace spartan
                     if (!warm_start && wind_speed > 0.15f)
                     {
                         const float phase = cur.x * 11.0f + cur.y * 9.0f + cur.z * 10.0f;
-                        const float gust  = 0.65f + 0.35f * sinf(m_cloth_state.time * (3.2f + wind_speed * 0.25f) + phase);
-                        const float flutter = sinf(m_cloth_state.time * (8.5f + wind_speed * 0.45f) + phase * 1.7f);
                         const float n_dot_w = Vector3::Dot(surf.skinned_normals[p], wind_dir);
-                        const float loose_w = clamp((surf.max_distance[p] - 0.006f) / 0.024f, 0.0f, 1.0f);
-                        const Vector3 aero  = wind_dir * (wind_speed * 0.50f * gust) +
-                            surf.skinned_normals[p] * (wind_speed * (0.28f * n_dot_w + 0.18f * flutter));
-                        next_pos += aero * (surf.inv_mass[p] * loose_w * sub_dt2 * 1.0f);
+                        if (surf.shirt)
+                        {
+                            // Vary pressure along the flow. A moving band of lifted fabric
+                            // relaxes behind the gust, even if the wind speed is steady.
+                            const float time = m_cloth_state.time;
+                            const Vector3& rest = surf.skinned_positions[p];
+                            const float wave = 24.0f * Vector3::Dot(rest, wind_dir) + 42.0f * rest.y - 14.0f * time;
+                            const float gust = sinf(4.0f * time + phase);
+                            const float pressure = 0.60f + n_dot_w + 1.75f * sinf(wave + gust);
+                            const Vector3 force = wind_dir * (0.35f + 0.15f * gust) + surf.skinned_normals[p] * pressure;
+                            next_pos += force * (wind_speed * 4.5f * sub_dt2);
+                        }
+                        else
+                        {
+                            const float gust = 0.65f + 0.35f * sinf(m_cloth_state.time * (3.2f + wind_speed * 0.25f) + phase);
+                            const float flutter = sinf(m_cloth_state.time * (8.5f + wind_speed * 0.45f) + phase * 1.7f);
+                            const float loose_w = clamp((surf.max_distance[p] - 0.006f) / 0.024f, 0.0f, 1.0f);
+                            const Vector3 aero = wind_dir * (wind_speed * 0.50f * gust) +
+                                surf.skinned_normals[p] * (wind_speed * (0.28f * n_dot_w + 0.18f * flutter));
+                            next_pos += aero * (surf.inv_mass[p] * loose_w * sub_dt2);
+                        }
                     }
 
                     // Smooth animation drive keeps garment following torso & breathing motion with calm gravity drape
@@ -3491,7 +3567,7 @@ namespace spartan
                             }
                         }
 
-                        // Strict outward backstop prevents fabric from ever clipping into underlying torso/arm skin
+                        // Limit inward travel at each proxy node against the current skinned surface.
                         const Vector3& ref_pos = surf.skinned_positions[p];
                         const Vector3& ref_nor = surf.skinned_normals[p];
                         const Vector3 offset = pos - ref_pos;
@@ -3515,24 +3591,64 @@ namespace spartan
                 }
             }
 
-            // 3. Compute C1-smooth proxy node displacements and apply seamlessly across all outer/inner render vertices
+            // 3. Transfer the displacement and its slope to the skinned garment.
             for (uint32_t p = 0; p < p_cnt; ++p)
             {
                 surf.displacements[p] = surf.positions[p] - surf.skinned_positions[p];
             }
 
-            for (uint32_t v = 0; v < surf.vertex_count; ++v)
+            for (const ClothVertexBinding& bind : surf.vertex_bindings)
             {
-                const ClothVertexBinding& bind = surf.vertex_bindings[v];
-                const Vector3 disp =
-                    surf.displacements[bind.nodes[0]] * bind.weights[0] +
-                    surf.displacements[bind.nodes[1]] * bind.weights[1] +
-                    surf.displacements[bind.nodes[2]] * bind.weights[2];
+                auto& dst = m_skinned_vertices[bind.vertex];
+                float freedom = 1.0f;
+                if (surf.shirt)
+                {
+                    // Return to skinning near passing limbs so the fabric doesn't catch
+                    // on a hand swinging back or a knee lifting into a seat.
+                    const Vector3 pos(dst.pos[0], dst.pos[1], dst.pos[2]);
+                    for (uint32_t i = m_cloth_state.torso_capsules; i < capsule_count; ++i)
+                    {
+                        const LiveCapsule& cap = live_capsules[i];
+                        const Vector3 local = pos - cap.a;
+                        const float along = clamp(Vector3::Dot(local, cap.ab) * cap.inv_ab_len_sq, 0.0f, 1.0f);
+                        const float d2 = (local - cap.ab * along).LengthSquared();
+                        // Include room for a triangle spanning the transition.
+                        const float guard = max(cap.radius + 0.045f, 0.105f);
+                        if (d2 < (guard + 0.04f) * (guard + 0.04f))
+                        {
+                            const float t = max(0.0f, (sqrtf(d2) - guard) / 0.04f);
+                            freedom = min(freedom, t * t * (3.0f - 2.0f * t));
+                        }
+                    }
+                    if (freedom <= 0.0f)
+                    {
+                        continue;
+                    }
+                }
 
-                RHI_Vertex_PosTexNorTan& dst = m_skinned_vertices[surf.vertex_offset + v];
-                dst.pos[0] += disp.x;
-                dst.pos[1] += disp.y;
-                dst.pos[2] += disp.z;
+                Vector3 disp = Vector3::Zero, du = Vector3::Zero, dv = Vector3::Zero;
+                for (uint32_t i = bind.first; i < bind.end; ++i)
+                {
+                    const ClothInfluence& inf = surf.influences[i];
+                    const Vector3& delta = surf.displacements[inf.particle];
+                    disp += delta * inf.weight;
+                    du += delta * inf.du;
+                    dv += delta * inf.dv;
+                }
+
+                const Vector3 n = dst.get_normal();
+                const Vector3 u = dst.get_tangent();
+                const Vector3 v = Vector3::Cross(n, u);
+                const Vector3 tangent = u + du * freedom;
+                const Vector3 normal = Vector3::Cross(tangent, v + dv * freedom);
+                if (Vector3::Dot(normal, n) > 0.1f)
+                {
+                    dst.set_normal(normal.Normalized());
+                    dst.set_tangent(tangent.Normalized());
+                }
+                dst.pos[0] += disp.x * freedom;
+                dst.pos[1] += disp.y * freedom;
+                dst.pos[2] += disp.z * freedom;
             }
         }
     }
@@ -4951,6 +5067,15 @@ namespace spartan
         if (run_foot_ik)
         {
             ApplyFootIk(*skeleton, local_matrices);
+        }
+        else if (m_foot_ik_root_previous_valid)
+        {
+            // Reacquire support after a jump, scripted interaction or cull.
+            m_foot_ik_root_previous_valid = false;
+            m_foot_ik_has_support = false;
+            m_foot_ik_blend = 0.0f;
+            m_foot_ik_pelvis_offset = 0.0f;
+            m_foot_ik_l.has_smooth = m_foot_ik_r.has_smooth = false;
         }
         ApplyLimbIk(*skeleton, local_matrices);
         ApplyLookAt(*skeleton, local_matrices, dt_real);

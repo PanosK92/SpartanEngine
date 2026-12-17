@@ -1,20 +1,23 @@
 # Player motion capture
 
-Install the standard Spartan project assets and build the engine with the
-Animator Lua binding. From the repository root run
-`python tools/animation/bake_motion.py` with Python 3, NumPy, SciPy and Git.
-Reload the world after the bake. Repeat after replacing the project assets.
+Build the editor with the player motion bindings. The shared preset at
+`models/human_male/human_male.gltf` must contain both the studio clips and
+the 36 motion clips. Apply `tools/metahuman/shared_preset.patch` to the
+installed Human example once. The workspace launcher handles this when
+using a linked preset.
 
-The baker checks the installed Human and Rubra scripts against the patches
-before writing. It downloads the selected BVH takes to a temporary directory
+From the repository root run `python tools/animation/bake_motion.py` with
+Python 3, NumPy and SciPy. The baker resolves the player directory before
+writing, so a linked installation updates the source preset directly.
+It downloads the selected BVH takes to a temporary directory
 and checks their SHA-256 hashes. To use a persistent source cache or supply
 your own copies of these exact recordings, pass a directory as the first
 argument. Files should have their original names, for example `35_01.bvh`.
 
-The installed files under `resources/human_example` and `models` are ignored by Git. Package the
-updated Lua files and both glTF models with their original and motion buffers.
-The animation tool keeps the original clips for compatibility. It replaces
-its own motion tracks on subsequent runs.
+The baker updates the existing motion buffer and clip durations in place.
+Mesh buffers, skinning, groom, studio references and vehicle clips keep their
+original indices. Reload the player after baking. The example and the
+controller both use the preset selected by `WorldSystems.GetPlayerModel()`.
 
 ## Capture sources and credits
 
@@ -40,11 +43,12 @@ Spartan rig. The glTF asset metadata carries these credits too.
 | Standing idle, backward and lateral travel | 100STYLE Neutral_ID, Neutral_BW, Neutral_BR, Neutral_SW and Neutral_SR |
 | Lateral crouch | 100STYLE Crouched_SW |
 
-The 36 output clips per model include reoriented diagonal strides, split
+The 36 output clips include reoriented diagonal strides, split
 takeoffs and recoveries, and two seat fits. Frame ranges in the baker are
 zero-based. The controller supplies travel and jump height. Match the
-recorded speeds in PlayerMotion.h and the Human Lua script if replacing
-a stride. The vehicle uses the model's existing car_enter, car_exit and
+ground speed in `PlayerMotion.h` to the stride length and duration when
+replacing a take. The Human script reads it through the same binding.
+The vehicle uses the model's existing car_enter, car_exit and
 drive clips with the vehicle's seat anchors and runtime IK.
 
 ## Playback checks

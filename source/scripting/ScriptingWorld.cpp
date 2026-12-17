@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/Entity.h"
 #include "../world/Weather.h"
 #include "../world/WorldSystems.h"
+#include "../world/PlayerMotion.h"
 #include "../world/RoadRace.h"
 #include "ScriptingEnvironmentRules.h"
 #include "ScriptingRoadRace.h"
@@ -375,6 +376,12 @@ namespace spartan::scripting
         table["SetAmbientAtmosphere"] = [](bool enabled) { world_systems::GetMutableConfig().ambient_atmosphere = enabled; };
         table["SetRoadDetails"]       = [](bool enabled) { world_systems::GetMutableConfig().road_details = enabled; };
         table["SetPlayerModel"]       = [](const std::string& path) { world_systems::GetMutableConfig().player_model = path; };
+        table["GetPlayerModel"]           = &world_systems::GetPlayerModel;
+        table["GetPlayerEyeOffset"]       = [] { return Vector3(0, player_motion::eye_up, -player_motion::eye_forward); };
+        table["GetPlayerPortraitOffset"]  = [] { return player_motion::portrait_back; };
+        table["GetPlayerPalmOffset"]      = [] { return Vector3(0, player_motion::palm_along, player_motion::palm_depth); };
+        table["GetPlayerStrideSpeed"]     = &player_motion::speed;
+        table["GetPlayerStrideDirection"] = &player_motion::direction;
         table["SetWatermarkText"]     = [](const std::string& text) { world_systems::GetMutableConfig().watermark_text = text; };
         table["SetLayeredRoads"]      = [](const std::string& parent_name, const std::string& material_dir, sol::optional<std::string> material_prefix)
         {

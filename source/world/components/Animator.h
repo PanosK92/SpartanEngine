@@ -86,7 +86,7 @@ namespace spartan
         // raise entity by this so bind-pose soles sit on the ground, any model
         float GetFootIkGroundOffset();
 
-        // world y under the lowest planted foot, root should follow this not a center ray
+        // lowest probed height, including the swinging foot
         bool HasFootIkSupportGround() const { return m_foot_ik_has_support; }
         float GetFootIkSupportGroundY() const { return m_foot_ik_support_ground_y; }
 
@@ -137,6 +137,7 @@ namespace spartan
         bool GetProceduralEyesEnabled() const { return m_procedural_eyes_enabled; }
         void SetClothEnabled(bool enabled) { m_cloth_enabled = enabled; }
         bool GetClothEnabled() const { return m_cloth_enabled; }
+        void SetClothExposure(float exposure) { m_cloth_exposure = exposure; }
         void SetMinSkinInterval(uint32_t interval) { m_min_skin_interval = interval > 0 ? interval : 1u; }
         uint32_t GetMinSkinInterval() const { return m_min_skin_interval; }
 
@@ -187,6 +188,10 @@ namespace spartan
             // ground under the sole, smoothed in world space so the root climbing a step never drags a
             // planted foot with it
             float smooth_ground_y_world = 0.0f;
+            float ground_velocity = 0.0f;
+            float bend_correction = 0.0f;
+            float previous_bend = 0.0f;
+            math::Vector3 previous_ankle = math::Vector3::Zero;
             // 0..1, how planted the clip has this foot, read off its height not off a ray
             float smooth_plant = 0.0f;
             // world space, converted to model space per frame so turning never tilts the sole
@@ -303,8 +308,17 @@ namespace spartan
 
         struct ClothVertexBinding
         {
-            uint16_t nodes[3] = { 0, 0, 0 };
-            float weights[3] = { 1.0f, 0.0f, 0.0f };
+            uint32_t vertex;
+            uint32_t first;
+            uint32_t end;
+        };
+
+        struct ClothInfluence
+        {
+            uint32_t particle;
+            float weight;
+            float du;
+            float dv;
         };
 
         struct ClothSurface
@@ -312,7 +326,9 @@ namespace spartan
             uint32_t sub_mesh_index = std::numeric_limits<uint32_t>::max();
             uint32_t vertex_offset = 0;
             uint32_t vertex_count = 0;
+            bool shirt = false;
             std::vector<ClothVertexBinding> vertex_bindings;
+            std::vector<ClothInfluence> influences;
             std::vector<uint32_t> particle_rep_vertex;
             std::vector<math::Vector3> positions;
             std::vector<math::Vector3> prev_positions;
@@ -334,6 +350,7 @@ namespace spartan
             const Mesh* built_mesh = nullptr;
             std::vector<ClothSurface> surfaces;
             std::vector<ClothCapsuleSpec> capsules;
+            uint32_t torso_capsules = 0;
             math::Matrix cached_world = math::Matrix::Identity;
             math::Matrix prev_world = math::Matrix::Identity;
             bool has_prev_world = false;
@@ -520,6 +537,7 @@ namespace spartan
         bool m_external_pose_active = false;
         SkinnedClothState m_cloth_state;
         bool m_cloth_enabled = true;
+        float m_cloth_exposure = 1.0f;
         float m_cloth_dt = 0.0f;
         ProceduralEyeState m_eye_state;
         bool m_procedural_eyes_enabled = true;

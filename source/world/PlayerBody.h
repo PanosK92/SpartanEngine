@@ -29,6 +29,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../math/Helper.h"
 #include "../math/Quaternion.h"
 #include "../math/Vector3.h"
+#include "../physics/PhysicsWorld.h"
 #include "../resource/ResourceCache.h"
 #include "../scripting/Scripting.h"
 #include <algorithm>
@@ -44,19 +45,15 @@ namespace spartan::player_body
 {
     namespace detail
     {
-        constexpr const char* default_model_path = "models/human_male/human_male.gltf";
-
-        // the model, in its own space: y up, he faces -z as an imported gltf does
-        constexpr float eye_up          = 0.092f; // the eye from the head joint
-        constexpr float eye_forward     = 0.092f;
+        using player_motion::eye_up;
+        using player_motion::eye_forward;
+        using player_motion::palm_along;
+        using player_motion::palm_depth;
         constexpr float stand_back      = 0.10f; // how far behind the camera his eyes stay on foot, so a look down sees a chest and not inside it
 
         // Octants clockwise from forward, matching tools/animation/bake_motion.py
         constexpr const char* directions[] = {"", "_fr", "_r", "_br", "_b", "_bl", "_l", "_fl"};
 
-        // the hand: from the wrist joint to the middle of the palm, and from the palm's skin up to the joint
-        constexpr float palm_along      = 0.078f;
-        constexpr float palm_depth      = 0.018f;
         // the foot: from the ankle joint forward to the ball, and from the sole up to the joint
         constexpr float ball_along      = 0.12f;
         constexpr float sole_depth      = 0.09f;
@@ -65,6 +62,7 @@ namespace spartan::player_body
 
         struct BindFrame
         {
+            math::Vector3 position    = math::Vector3::Zero;
             math::Quaternion rotation = math::Quaternion::Identity;
             math::Quaternion frame    = math::Quaternion::Identity;
         };
@@ -90,6 +88,11 @@ namespace spartan::player_body
             int moving = -1;
             int previous = -1;
             bool ready = false;
+
+            float opening() const
+            {
+                return smoothstep(phase / 0.30f) * smoothstep((1.0f - phase) / 0.30f);
+            }
 
             // The wheel can spin through the grip faster than an arm can follow.
             // Limit both the planted wrist and the free wrist, including reversals.
@@ -186,17 +189,21 @@ namespace spartan::player_body
 
                     for (int i = 0; i < 2; ++i)
                     {
-                        if (i == moving)
+                        if (i == moving && phase >= 0.12f && phase < 0.66f)
                         {
                             // Open before pulling away. A reversal may redirect the
                             // reach but cannot restart it or rush the fingers closed.
-                            if (phase >= 0.12f && phase < 0.66f)
-                                target[i] = rest[i] + std::abs(bias) * (center[i] - rest[i]) - bias * 20.0f;
+                            target[i] = rest[i] + std::abs(bias) * (center[i] - rest[i]) - bias * 20.0f;
                         }
                         else if (shifting && i == 1)
                             target[i] = rest[i];
                         else
-                            target[i] = std::clamp(target[i] + step, center[i] - half_arc, center[i] + half_arc);
+                        {
+                            // Follow the rim through release and pick up its motion
+                            // again as the fingers close, before the next exchange.
+                            const float contact = i == moving ? 1.0f - opening() : 1.0f;
+                            target[i] = std::clamp(target[i] + step * contact, center[i] - half_arc, center[i] + half_arc);
+                        }
                         follow(i, elapsed);
                     }
                     if (moving >= 0)
@@ -311,6 +318,7 @@ namespace spartan::player_body
         inline BindFrame make_bind_frame(Animator* animator, const char* joint, const math::Vector3& along, const math::Vector3& back)
         {
             BindFrame frame;
+            frame.position = animator->GetJointPosition(joint);
             frame.rotation = animator->GetJointRotation(joint);
             frame.frame    = math::Quaternion::FromLookRotation(along, back);
             return frame;
@@ -447,12 +455,10 @@ namespace spartan::player_body
                 return false;
             }
 
-            // the first-person body hides its head on foot/interior and only needs skeletal skinning;
-            // skip expensive 3d strand hair groom, facial wrinkle rig, shirt cloth, and bone entity mirrors
+            // The shirt stays visible in first person. Keep the same cloth simulation as the example.
             animator->SetStrandHairEnabled(false);
             animator->SetDeferStrandHair(true);
             animator->SetProceduralEyesEnabled(false);
-            animator->SetClothEnabled(false);
             animator->SetBoneEntitiesEnabled(false);
 
             // ensure rest pose is evaluated before reading bind joints
@@ -483,8 +489,7 @@ namespace spartan::player_body
                 return false;
             }
 
-            const std::string& selected = world_systems::GetConfig().player_model;
-            const std::string model_path = selected.empty() ? default_model_path : selected;
+            const std::string model_path = world_systems::GetPlayerModel();
             if (state.preload)
             {
                 if (!state.preload->completed.load(std::memory_order_acquire))
@@ -518,8 +523,7 @@ namespace spartan::player_body
             flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
             flags |= static_cast<uint32_t>(MeshFlags::ImportBackground);
             // Authored grooms bind by source vertex and triangle.
-            if (!selected.empty())
-                flags |= static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry);
+            flags |= static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry);
 
             auto preload = std::make_shared<PreloadState>();
             state.preload = preload;
@@ -597,6 +601,48 @@ namespace spartan::player_body
             show_body(false);
         }
 
+        inline void track_velocity(const math::Vector3& position, float dt)
+        {
+            math::Vector3 velocity = math::Vector3::Zero;
+            if (state.has_last_position && dt > 0.0f)
+            {
+                velocity = (position - state.last_position) / dt;
+                velocity.y = 0.0f;
+                if (velocity.LengthSquared() > 144.0f) // teleport
+                {
+                    velocity = math::Vector3::Zero;
+                }
+            }
+            state.last_position = position;
+            state.has_last_position = true;
+            state.velocity = math::Vector3::Lerp(state.velocity, velocity, 1.0f - std::exp(-18.0f * dt));
+            state.speed = state.velocity.Length();
+        }
+
+        inline int stride_direction(const math::Vector3& forward)
+        {
+            const float side = forward.z * state.velocity.x - forward.x * state.velocity.z;
+            return player_motion::direction(side, math::Vector3::Dot(forward, state.velocity));
+        }
+
+        inline void play_stride(const char* gait, int octant, float rate)
+        {
+            Animator* animator = state.animator;
+            const std::string next = std::string(gait) + directions[octant];
+            animator->SetSpeed(rate);
+            if (state.clip != next)
+            {
+                const bool moving = state.clip.rfind("stride_", 0) == 0;
+                const float duration = moving ? animator->GetClipDuration(state.clip) : 0.0f;
+                animator->SetBlendDuration(0.18f);
+                animator->SetLoop(true);
+                if (animator->PlayAtPhase(next, duration > 0.0f ? animator->GetTime() / duration : 0.0f))
+                {
+                    state.clip = next;
+                }
+            }
+        }
+
         inline void tick_on_foot(Entity* camera_entity, float dt)
         {
             Animator* animator            = state.animator;
@@ -623,26 +669,15 @@ namespace spartan::player_body
                 animator->SetBlendDuration(0.2f);
                 animator->SetFootIkEnabled(true);
                 animator->SetFootIkWeight(1.0f);
+                animator->SetClothExposure(1.0f);
+                animator->SetMinSkinInterval(1u);
             }
 
             const float eye = controller->GetControllerTopLocal().y;
             const bool standing = eye > 0.71f;
             const bool grounded = controller->IsGrounded();
 
-            math::Vector3 velocity = math::Vector3::Zero;
-            if (state.has_last_position && dt > 0.0f)
-            {
-                velocity = (position - state.last_position) / dt;
-                velocity.y = 0.0f;
-                if (velocity.LengthSquared() > 144.0f) // teleport
-                {
-                    velocity = math::Vector3::Zero;
-                }
-            }
-            state.last_position = position;
-            state.has_last_position = true;
-            state.velocity = math::Vector3::Lerp(state.velocity, velocity, 1.0f - std::exp(-18.0f * dt));
-            state.speed = state.velocity.Length();
+            track_velocity(position, dt);
 
             if (!grounded)
             {
@@ -660,8 +695,8 @@ namespace spartan::player_body
                 state.airborne = 0.0f;
             }
 
-            // Use the studio idle for a stationary portrait. The camera is
-            // external, so the body needn't counteract the animated head lean.
+            // A stationary portrait uses the same posture without offsetting
+            // the body to counteract head motion for a first-person camera.
             const bool portrait = standing && state.speed < .16f && World::GetCameraFocusDistance() > 0.f;
             animator->SetFootIkEnabled(grounded && !portrait);
             animator->SetSpeed(1.0f);
@@ -669,7 +704,7 @@ namespace spartan::player_body
             if (portrait)
             {
                 animator->SetBlendDuration(.2f);
-                play_clip("idle", true);
+                play_clip(state.has_strides ? "stand_idle" : "idle", true);
             }
             else if (state.airborne > 0.018f)
             {
@@ -688,8 +723,7 @@ namespace spartan::player_body
             }
             else
             {
-                const float side = forward.z * state.velocity.x - forward.x * state.velocity.z;
-                const int octant = player_motion::direction(side, math::Vector3::Dot(forward, state.velocity));
+                const int octant = stride_direction(forward);
                 const float walk = player_motion::speed(octant, crouch, false);
                 const float run = player_motion::speed(octant, crouch, true);
                 const bool was_running = state.clip.find("run") != std::string::npos;
@@ -697,19 +731,7 @@ namespace spartan::player_body
                 if (state.has_strides)
                 {
                     const char* gait = crouch ? "stride_low" : running ? "stride_run" : "stride_walk";
-                    const std::string next = std::string(gait) + directions[octant];
-                    animator->SetSpeed(std::clamp(state.speed / (running ? run : walk), 0.25f, 1.18f));
-                    if (state.clip != next)
-                    {
-                        const bool moving = state.clip.rfind("stride_", 0) == 0;
-                        const float duration = moving ? animator->GetClipDuration(state.clip) : 0.0f;
-                        animator->SetBlendDuration(0.18f);
-                        animator->SetLoop(true);
-                        if (animator->PlayAtPhase(next, duration > 0.0f ? animator->GetTime() / duration : 0.0f))
-                        {
-                            state.clip = next;
-                        }
-                    }
+                    play_stride(gait, octant, std::clamp(state.speed / (running ? run : walk), 0.25f, 1.18f));
                 }
                 else
                 {
@@ -732,7 +754,7 @@ namespace spartan::player_body
                 state.lean     = lean;
                 state.has_lean = true;
             }
-            const float back = portrait ? .105f : state.lean + stand_back;
+            const float back = portrait ? player_motion::portrait_back : state.lean + stand_back;
             state.root->SetRotation(math::Quaternion::FromLookRotation(math::Vector3(-forward.x, 0.0f, -forward.z), math::Vector3::Up));
             state.root->SetPosition(math::Vector3(position.x - forward.x * back, feet, position.z - forward.z * back));
 
@@ -856,14 +878,17 @@ namespace spartan::player_body
                 const math::Vector3 outward = (radial - math::Vector3::Cross(column->axis, radial) * rim.slope).Normalized();
                 tube = rim.tube;
                 bend_radius = 1.0f / std::max(0.5f, rim.curvature);
-                float lift = 0.0f;
+                // Approach the rim with an open hand. Keep the palm clear
+                // of the tube until the wrist has nearly reached its target.
+                opening = 1.0f - smoothstep((weight - 0.55f) / 0.45f);
+                float lift = 4.0f * weight * (1.0f - weight);
                 if (state.hands.moving == side)
                 {
                     const float t = state.hands.phase;
-                    opening = smoothstep(t / 0.30f) * smoothstep((1.0f - t) / 0.30f);
+                    opening = std::max(opening, state.hands.opening());
                     // Start and end the lift at zero speed as the fingers wrap.
                     const float arc = 4.0f * t * (1.0f - t);
-                    lift = arc * arc;
+                    lift = std::max(lift, arc * arc);
                 }
                 const math::Vector3 forward = steering_grip::palm_direction(column->axis, outward, side == 0 ? 1.0f : -1.0f);
                 const math::Vector3 up = steering_grip::palm_up(column->axis, outward);
@@ -894,13 +919,13 @@ namespace spartan::player_body
             state.animator->SetLimbIk(limb, joint, turned, weight);
         }
 
-        inline void tick_foot(Car* car, const BindFrame& bind, IkLimb limb, const char* idle_anchor, const char* press_anchor, float pressed, float weight)
+        inline void tick_foot(Car* car, Entity* seat, const BindFrame& bind, IkLimb limb, const char* idle_anchor, const char* press_anchor, float pressed, float weight, float plant)
         {
             Entity* idle  = car->GetDriverAnchor(idle_anchor);
             Entity* press = car->GetDriverAnchor(press_anchor);
             Entity* from  = idle ? idle : press;
             Entity* to    = press ? press : idle;
-            if (!from || weight <= 0.0f)
+            if (!from || (weight <= 0.0f && plant <= 0.0f))
             {
                 state.animator->SetLimbIk(limb, math::Vector3::Zero, math::Quaternion::Identity, 0.0f);
                 return;
@@ -910,6 +935,43 @@ namespace spartan::player_body
             math::Vector3 joint;
             math::Quaternion turned;
             limb_target(bind, position, rotation, ball_along, -sole_depth, joint, turned);
+            // The camera descends below standing height before the legs clear
+            // the sill. Bend at the knees against the road, then carry each
+            // boot up to its own pedal without changing the scripted eye path.
+            if (plant > 0.0f && weight < 1.0f)
+            {
+                const math::Quaternion body = state.root->GetRotation();
+                const math::Quaternion to_model = body.Inverse();
+                const math::Vector3 origin = state.root->GetPosition();
+                math::Vector3 ankle = origin + body * bind.position;
+                // As the hips move inboard, keep the planted boot outside the bodywork.
+                Entity* chassis = car->GetRootEntity();
+                if (const auto* definition = car->GetDefinition())
+                {
+                    math::Vector3 out = chassis->GetLeft();
+                    if (math::Vector3::Dot(seat->GetPosition() - chassis->GetPosition(), out) < 0.0f)
+                        out = -out;
+                    const float side = math::Vector3::Dot(ankle - chassis->GetPosition(), out);
+                    ankle += out * std::max(0.0f, definition->performance.width * 0.5f + ball_along - side);
+                }
+                PhysicsRaycastHit hit;
+                if (PhysicsWorld::RaycastStatic(ankle + math::Vector3::Up, -math::Vector3::Up, 2.0f, hit) && hit.normal.y > 0.5f)
+                {
+                    const math::Vector3 up = to_model * math::Vector3::Up;
+                    const float height = bind.position.y + state.animator->GetFootIkGroundOffset();
+                    const math::Vector3 support = to_model * (hit.position - origin) + up * height;
+                    const math::Quaternion flat = math::Quaternion::FromRotation(math::Vector3::Up, to_model * hit.normal) * bind.rotation;
+                    // Lift before crossing the sill. Guide the knee forward when
+                    // the folded leg would otherwise flip its bend plane.
+                    const float lift = std::max(height, std::min(seat->GetPosition().y - hit.position.y, state.pelvis.y * 0.5f));
+                    const float arc = smoothstep(weight / 0.25f) * smoothstep((1.0f - weight) / 0.65f);
+                    const math::Vector3 knee = chassis->GetForward() * state.pelvis.y + chassis->GetLeft() * bind.position.x;
+                    state.animator->SetLimbIkPole(limb, state.pelvis + to_model * knee + up * lift);
+                    joint = math::Vector3::Lerp(support, joint, weight) + up * (lift * arc);
+                    turned = math::Quaternion::Lerp(flat, turned, weight);
+                    weight = std::max(weight, plant);
+                }
+            }
             state.animator->SetLimbIk(limb, joint, turned, weight);
         }
 
@@ -931,17 +993,41 @@ namespace spartan::player_body
             out_position = camera_entity->GetPosition() - out_rotation * eye;
         }
 
+        // The entry spline holds seated at zero for the walk to the door.
+        // Measure that walk relative to the car, excluding chassis movement.
+        inline void tick_door_approach(Entity* car_root, Entity* camera_entity, float dt)
+        {
+            const math::Quaternion to_car = car_root->GetRotation().Inverse();
+            track_velocity(to_car * (camera_entity->GetPosition() - car_root->GetPosition()), dt);
+            math::Vector3 forward;
+            if (state.speed > 0.16f && flat_direction(to_car * camera_entity->GetForward(), forward))
+            {
+                const int octant = stride_direction(forward);
+                const float walk = player_motion::speed(octant, false, false);
+                play_stride("stride_walk", octant, std::clamp(state.speed / walk, 0.25f, 1.5f));
+            }
+            else
+            {
+                state.animator->SetSpeed(1.0f);
+                play_clip("stand_idle", true);
+            }
+        }
+
         inline void tick_in_car(Car* car, Entity* seat, Entity* camera_entity, float dt)
         {
             Animator* animator = state.animator;
             Entity* car_root   = car->GetRootEntity();
             float seated       = 1.0f;
             const bool has_motion = car_root && read_car_driver_motion(car_root->GetObjectId(), seated);
+            // Once inside the cabin the fabric moves with the vehicle's frame of reference.
+            state.animator->SetClothExposure(has_motion ? 1.0f - smoothstep(seated) : 0.0f);
 
             if (state.mode != "in_car")
             {
                 state.mode        = "in_car";
                 state.last_seated = 0.0f;
+                state.has_last_position = false;
+                state.velocity    = math::Vector3::Zero;
                 state.hands       = {};
                 state.reach       = 0.0f;
                 state.last_gear   = -1;
@@ -951,7 +1037,11 @@ namespace spartan::player_body
                 animator->SetBlendDuration(0.25f);
             }
 
-            if (has_motion)
+            if (has_motion && state.has_strides && seated == 0.0f && state.last_seated == 0.0f)
+            {
+                tick_door_approach(car_root, camera_entity, dt);
+            }
+            else if (has_motion)
             {
                 const bool exiting = seated < state.last_seated || (seated == state.last_seated &&
                     (state.clip == "drive" || state.clip == "car_exit"));
@@ -964,7 +1054,7 @@ namespace spartan::player_body
                     state.clip = clip;
                 }
                 animator->SetTime(phase * animator->GetClipDuration(clip));
-                state.reach = smoothstep((seated - 0.72f) / 0.28f);
+                state.reach = seated;
             }
             else
             {
@@ -973,6 +1063,9 @@ namespace spartan::player_body
                 state.reach = std::clamp(state.reach + dt / reach_time, 0.0f, 1.0f);
             }
 
+            // Return the knees to the driving clip once the transfer is complete.
+            if (state.last_seated < 1.0f && (!has_motion || seated >= 1.0f))
+                animator->ClearLimbIk();
             state.last_seated = has_motion ? seated : 1.0f;
             math::Vector3 position;
             math::Quaternion rotation;
@@ -989,8 +1082,16 @@ namespace spartan::player_body
             state.root->SetRotation(rotation);
             state.root->SetPosition(position);
 
-            // hands on the rim, feet on the pedals the driver is using
+            // In the authored clips the right leg goes through the doorway
+            // first. Brace with the right hand as the hips clear the sill
+            // (frame 18 of 24), then bring in the outside leg and hand.
+            // On exit release those outside contacts first, retaining support.
             const float weight = smoothstep(state.reach);
+            const float right_hand = has_motion ? smoothstep((seated - 0.55f) / 0.25f) : weight;
+            const float right_foot = has_motion ? smoothstep((seated - 0.24f) / 0.62f) : weight;
+            const float left_hand  = has_motion ? smoothstep((seated - 0.77f) / 0.21f) : weight;
+            const float left_foot  = has_motion ? smoothstep((seated - 0.60f) / 0.37f) : weight;
+            const float plant = has_motion ? smoothstep(seated / 0.12f) : 0.0f;
             ColumnFrame column;
             const bool has_column = track_wheel(car, column, dt);
             Physics* physics = car_root ? car_root->GetComponent<Physics>() : nullptr;
@@ -1036,10 +1137,10 @@ namespace spartan::player_body
                 : std::max(0.0f, state.shift - dt / return_time);
 
             const math::Vector3 seat_up = seat->GetRotation() * math::Vector3::Up;
-            tick_hand(car, has_column ? &column : nullptr, "hand_left",  state.bind_hand_left,  IkLimb::HandLeft,  weight);
-            tick_hand(car, has_column ? &column : nullptr, "hand_right", state.bind_hand_right, IkLimb::HandRight, weight, "hand_shifter", state.shift, seat_up);
-            tick_foot(car, state.bind_foot_right, IkLimb::FootRight, "foot_throttle", "foot_brake",  smoothstep(state.brake),  weight);
-            tick_foot(car, state.bind_foot_left,  IkLimb::FootLeft,  "foot_rest",     "foot_clutch", smoothstep(state.clutch), weight);
+            tick_hand(car, has_column ? &column : nullptr, "hand_left",  state.bind_hand_left,  IkLimb::HandLeft,  left_hand);
+            tick_hand(car, has_column ? &column : nullptr, "hand_right", state.bind_hand_right, IkLimb::HandRight, right_hand, "hand_shifter", state.shift, seat_up);
+            tick_foot(car, seat, state.bind_foot_right, IkLimb::FootRight, "foot_throttle", "foot_brake",  smoothstep(state.brake),  right_foot, plant);
+            tick_foot(car, seat, state.bind_foot_left,  IkLimb::FootLeft,  "foot_rest",     "foot_clutch", smoothstep(state.clutch), left_foot, plant);
 
             show_body(true);
             const bool external_camera = World::GetActiveCameraOverride() != nullptr;
@@ -1066,6 +1167,7 @@ namespace spartan::player_body
             state.animator->SetStrandHairEnabled(false);
             state.animator->SetFootIkEnabled(false);
             state.animator->SetMinSkinInterval(1u);
+            state.animator->SetClothExposure(1.0f);
             state.animator->Stop();
             show_body(false);
         }

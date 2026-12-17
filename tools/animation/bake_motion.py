@@ -1,7 +1,6 @@
-"""Retarget selected CMU and 100STYLE BVH takes to Spartan's human rigs."""
+"""Retarget selected CMU and 100STYLE BVH takes to the shared player rig."""
 import hashlib
 import json
-import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -11,6 +10,9 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial.transform import Rotation as R
+
+from pose_transitions import refine_transitions
+from locomotion import refine_locomotion
 
 PROJECT = Path(__file__).resolve().parents[2]
 CMU = "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/"
@@ -59,21 +61,18 @@ class Rig:
     def __init__(self, path):
         self.path = path
         self.doc = doc = json.loads(path.read_text(encoding="utf8"))
-        self.buffer = path.with_suffix(".motion.bin")
-        self.data = bytearray()
-        if len(doc["buffers"]) == 2 and doc["buffers"][1]["uri"] == self.buffer.name:
-            # Generated views are contiguous at the end of the file.
-            views = doc["bufferViews"]
-            first = next(i for i, view in enumerate(views) if view["buffer"] == 1)
-            cut = next(i for i, acc in enumerate(doc["accessors"]) if acc["bufferView"] >= first)
-            if any(v["buffer"] != 1 for v in views[first:]) or any(
-                    a["bufferView"] < first for a in doc["accessors"][cut:]):
-                raise ValueError("Unexpected data after the motion buffer")
-            doc["animations"] = [a for a in doc["animations"] if a["samplers"][0]["input"] < cut]
-            del views[first:], doc["accessors"][cut:], doc["buffers"][1:]
-        if len(doc["buffers"]) != 1:
-            raise ValueError("Expected the original single-buffer human rig")
-        self.source = (path.parent / doc["buffers"][0]["uri"]).read_bytes()
+        # Motion, service boots, groom detail and studio clips are separate
+        # buffers. Keep every view and accessor index stable across rebakes.
+        self.buffers = {}
+        self.clips = {}
+        self.animations = {a["name"]: a for a in doc["animations"]}
+        if not {"stride_walk", "sit_idle", "sit_chair_idle", "door_open_pull"} <= self.animations.keys():
+            raise ValueError("Install the shared player preset with studio and locomotion clips first")
+        first = self.animations["stride_walk"]["samplers"][0]["input"]
+        self.motion = self.view(first)["buffer"]
+        self.buffer = path.parent / doc["buffers"][self.motion]["uri"]
+        self.data = bytearray(self.buffer.read_bytes())
+        self.buffers[self.motion] = self.data
         nodes = doc["nodes"]
         self.joints = {nodes[i]["name"]: i for i in doc["skins"][0]["joints"]}
         self.parent = {nodes[c]["name"]: name for name, i in self.joints.items()
@@ -86,62 +85,56 @@ class Rig:
             self.rest[name] = self.rest.get(self.parent.get(name), R.identity()) * R.from_quat(
                 idle[i, "rotation"][0])
 
+    def view(self, index):
+        return self.doc["bufferViews"][self.doc["accessors"][index]["bufferView"]]
+
+    def values(self, index):
+        acc = self.doc["accessors"][index]
+        view = self.view(index)
+        buf = view["buffer"]
+        if buf not in self.buffers:
+            self.buffers[buf] = (self.path.parent / self.doc["buffers"][buf]["uri"]).read_bytes()
+        width = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        if acc["componentType"] != 5126 or view.get("byteStride", 4 * width) != 4 * width:
+            raise ValueError("Expected tightly packed float animation data")
+        offset = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        return np.frombuffer(self.buffers[buf], "<f", acc["count"] * width, offset).reshape(-1, width)
+
     def read(self, name):
-        clip = next(a for a in self.doc["animations"] if a["name"] == name)
-        tracks = {}
+        clip = self.animations[name]
+        return {(c["target"]["node"], c["target"]["path"]):
+                self.values(clip["samplers"][c["sampler"]]["output"]) for c in clip["channels"]}
+
+    def write(self, name, times, tracks):
+        clip = self.animations[name]
+        time_id = clip["samplers"][0]["input"]
+        if self.view(time_id)["buffer"] != self.motion or not np.all(np.diff(times) > 0):
+            raise ValueError(f"Invalid sample times for {name}")
+        self.values(time_id)[:, 0] = times
+        self.doc["accessors"][time_id]["max"] = [float(np.float32(times[-1]))]
         for channel in clip["channels"]:
             sampler = clip["samplers"][channel["sampler"]]
-            acc = self.doc["accessors"][sampler["output"]]
-            view = self.doc["bufferViews"][acc["bufferView"]]
-            offset = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
-            width = {"VEC3": 3, "VEC4": 4}[acc["type"]]
+            if sampler["input"] != time_id or self.view(sampler["output"])["buffer"] != self.motion:
+                raise ValueError(f"Unexpected track layout for {name}")
             target = channel["target"]
-            tracks[target["node"], target["path"]] = np.frombuffer(
-                self.source, "<f", acc["count"] * width, offset).reshape(-1, width)
-        return tracks
-
-    def accessor(self, values, kind):
-        if not np.isfinite(values).all():
-            raise ValueError("Invalid motion sample")
-        data = np.asarray(values, dtype="<f").tobytes()
-        views, acc = self.doc["bufferViews"], self.doc["accessors"]
-        views.append(dict(buffer=1, byteOffset=len(self.data), byteLength=len(data)))
-        self.data.extend(data)
-        acc.append(dict(bufferView=len(views)-1, componentType=5126, count=len(values), type=kind))
-        if kind == "SCALAR":
-            acc[-1].update(min=[0], max=[float(np.float32(values[-1]))])
-        return len(acc)-1
-
-    def write(self, name, duration, tracks, loop=False):
-        if any(a["name"] == name for a in self.doc["animations"]):
-            raise ValueError(f"Clip already exists: {name}")
-        channels, samplers = [], []
-        count = len(next(iter(tracks.values())))
-        times = self.accessor(np.linspace(0, duration, count), "SCALAR")
-        for (node, path), values in tracks.items():
-            values = values.copy()
-            if path == "rotation":
-                # Avoid long arcs between equivalent quaternion representations.
+            values = tracks[target["node"], target["path"]]
+            if not np.isfinite(values).all() or len(values) != len(times):
+                raise ValueError(f"Invalid samples for {name}")
+            if target["path"] == "rotation":
+                values = unit(values)
                 flip = (values[1:] * values[:-1]).sum(axis=1) < 0
                 values[1:] *= np.cumprod(np.where(flip, -1, 1))[:, None]
-            if loop:
+            if name.startswith("stride_") or name.endswith(("_rest", "_idle")):
                 np.testing.assert_allclose(values[0], values[-1], atol=1e-5)
-            channels.append(dict(sampler=len(samplers), target=dict(node=node, path=path)))
-            output = self.accessor(values, "VEC4" if path == "rotation" else "VEC3")
-            samplers.append(dict(input=times, output=output, interpolation="LINEAR"))
-        self.doc["animations"].append(dict(name=name, channels=channels, samplers=samplers))
+            self.values(sampler["output"])[:] = values
 
     def save(self):
-        credits = ("Mocap: CMU Graphics Lab, NSF EIA-0196217, mocap.cs.cmu.edu; "
-                   "The 100STYLE Dataset - Ian Mason, https://www.ianxmason.com/100style/ "
-                   "CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ (trimmed and retargeted)")
-        original = self.doc["asset"].get("copyright", "").split("Mocap: CMU Graphics Lab")[0].rstrip(" |")
-        self.doc["asset"]["copyright"] = " | ".join(filter(None, (original, credits)))
-        self.doc["buffers"].append(dict(uri=self.buffer.name, byteLength=len(self.data)))
-        self.buffer.write_bytes(self.data)
-        temp = self.path.with_suffix(".gltf.tmp")
-        temp.write_text(json.dumps(self.doc, separators=(",", ":")), encoding="utf8")
-        temp.replace(self.path)
+        for path, data in ((self.buffer, self.data),
+                           (self.path, json.dumps(self.doc, separators=(",", ":")).encode("utf8"))):
+            if path.read_bytes() != data:
+                temp = path.with_suffix(path.suffix + ".tmp")
+                temp.write_bytes(data)
+                temp.replace(path)
         print(self.path, len(self.data), "motion bytes")
 
 
@@ -198,10 +191,11 @@ def frame(up, across):
     return R.from_matrix(np.stack((np.cross(y, z), y, z), axis=-1))
 
 
-def fit_chain(world, first, second, upper, lower, goal):
-    """Keep the captured bend plane and both bone lengths at a changed contact."""
+def fit_chain(world, first, second, upper, lower, goal, pole=None):
+    """Keep both bone lengths and use the captured bend plane unless directed."""
     axis = unit(goal)
-    bend = unit(upper-axis*(axis*upper).sum(1)[:, None])
+    pole = upper if pole is None else pole
+    bend = unit(pole-axis*(axis*pole).sum(1)[:, None])
     a, b = np.linalg.norm(upper[0]), np.linalg.norm(lower[0])
     dist = np.clip(np.linalg.norm(goal, axis=1), abs(a-b)+.001, a+b-.001)
     along = (a*a-b*b+dist**2)/(2*dist)
@@ -210,13 +204,13 @@ def fit_chain(world, first, second, upper, lower, goal):
     world[second] = aim(lower, axis*dist[:, None]-adjusted)*world[second]
 
 
-def fit_palms(rig, world, root, armrests, reference):
+def fit_palms(rig, world, root, armrests):
     # The actor is seated on an armchair. Adapt only the contact portion
     # to the two props, reusing the model's palm orientation on each surface.
-    pose = reference.read("sit_chair_idle" if armrests else "sit_idle")
+    pose = rig.read("sit_chair_idle" if armrests else "sit_idle")
     contact = {}
-    for bone, i in reference.joints.items():
-        contact[bone] = contact.get(reference.parent.get(bone), R.identity()) * R.from_quat(pose[i, "rotation"][0])
+    for bone, i in rig.joints.items():
+        contact[bone] = contact.get(rig.parent.get(bone), R.identity()) * R.from_quat(pose[i, "rotation"][0])
     weight = np.clip((.74-root[:, 1])/.17, 0, 1)
     weight = (weight*weight*(3-2*weight))[:, None]
     for sign, suffix in ((1, ".l"), (-1, ".r")):
@@ -236,7 +230,7 @@ def fit_palms(rig, world, root, armrests, reference):
         world[hand] = relaxed*R.from_rotvec((relaxed.inv()*contact[hand]).as_rotvec()*weight)
 
 
-def take(rig, directory, name, first, last, kind, direction=0, reference=None):
+def take(rig, directory, name, first, last, kind, direction=0):
     pos, rot, fps = capture(directory, name)
     cmu = name[0].isdigit()
     sl = slice(first, last+1)
@@ -352,7 +346,7 @@ def take(rig, directory, name, first, last, kind, direction=0, reference=None):
             fit_chain(world, thigh, shin, femur, tibia, goal)
         root[:, 1] -= lower_by
     if kind.startswith("seat"):
-        fit_palms(rig, world, root, kind == "seat_chair", reference)
+        fit_palms(rig, world, root, kind == "seat_chair")
 
     tracks = {(rig.joints["pelvis"], "translation"): root}
     for bone, i in rig.joints.items():
@@ -386,10 +380,10 @@ def emit(rig, label, clip, start=0, stop=None, loop=False, shift=0):
             x = unit(x)
         samples[key] = x
     duration = (len(next(iter(samples.values())))-1)/fps
-    rig.write(label, duration, samples, loop)
+    rig.clips[label] = (np.linspace(0, duration, len(x)), samples)
 
 
-def bake(path, directory, reference):
+def bake(path, directory):
     rig = Rig(path)
     # Zero-based BVH frame ranges, inclusive. Diagonal travel reorients the
     # captured forward/backward take; side steps use separate performances.
@@ -410,34 +404,23 @@ def bake(path, directory, reference):
         emit(rig, prefix+"_flight", take(rig, directory, name, begin, contact, "flight"))
         emit(rig, prefix+"_recover", take(rig, directory, name, contact, end, "landing"))
     for prefix in ("seat", "seat_chair"):
-        chair = take(rig, directory, "114_05", 1910, 2460, prefix, reference=reference)
+        chair = take(rig, directory, "114_05", 1910, 2460, prefix)
         emit(rig, prefix+"_lower", chair, 0, 268)
         emit(rig, prefix+"_rest", chair, 267, 358, loop=True)
         emit(rig, prefix+"_rise", chair, 357)
+    refine_locomotion(rig.clips, rig, fit_chain)
+    refine_transitions(rig.clips, rig, fit_chain)
+    for name, (times, tracks) in rig.clips.items():
+        rig.write(name, times, tracks)
     return rig
 
 
 def main():
-    pending = []
-    for filename in ("human_example.patch", "rubra.patch"):
-        patch = Path(__file__).with_name(filename).resolve()
-        apply = ["git", "apply", "--ignore-space-change", str(patch)]
-        installed = subprocess.run(apply + ["--reverse", "--check"], cwd=PROJECT,
-                                   stderr=subprocess.DEVNULL).returncode == 0
-        if not installed:
-            subprocess.run(apply + ["--check"], cwd=PROJECT, check=True)
-            pending.append(apply)
-    human = PROJECT / "resources/human_example/models/metahuman/metahuman.gltf"
     player = PROJECT / "models/human_male/human_male.gltf"
-    reference = Rig(human)
     with tempfile.TemporaryDirectory() as tmp:
         sources = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tmp)
         sources.mkdir(parents=True, exist_ok=True)
-        rigs = [bake(path, sources, reference) for path in (player, human)]
-        for rig in rigs:
-            rig.save()
-    for command in pending:
-        subprocess.run(command, cwd=PROJECT, check=True)
+        bake(player.resolve(), sources).save()
 
 
 if __name__ == "__main__":
