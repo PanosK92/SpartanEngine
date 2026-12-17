@@ -109,7 +109,7 @@ namespace car
         PxRevoluteJoint* wheel_joint = nullptr;
         PxDistanceJoint* travel_joint = nullptr;
         coilover coilover_unit;
-        // Front steering lock only; rear toe is constrained by its physical fifth link.
+        // Chassis-relative upright stops. The links control alignment inside these limits.
         PxD6Joint* steering_stop = nullptr;
         float steering_limit = 0.0f;
         suspension_member members[max_suspension_members];

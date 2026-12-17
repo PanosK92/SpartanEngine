@@ -1329,6 +1329,8 @@ namespace car
     {
             if (joint && multibody.joint_count < max_suspension_joints)
             {
+                // Keep the entire assembly intact, including the steering and driveline.
+                joint->setBreakForce(PX_MAX_F32, PX_MAX_F32);
                 multibody.joints[multibody.joint_count++] = joint;
             }
     }
@@ -1663,23 +1665,25 @@ namespace car
                 return false;
             }
 
+            // A long-travel linkage can fold past its pivots and still satisfy
+            // every link length. Joint X points up, so the radial stop only
+            // bounds horizontal hub motion and leaves bump and droop free.
+            const float hub_excursion = fabsf(chassis_frame.p.x) * 0.25f;
             stop->setMotion(PxD6Axis::eX, PxD6Motion::eFREE);
-            stop->setMotion(PxD6Axis::eY, PxD6Motion::eFREE);
-            stop->setMotion(PxD6Axis::eZ, PxD6Motion::eFREE);
-            stop->setMotion(PxD6Axis::eSWING1, PxD6Motion::eFREE);
-            stop->setMotion(PxD6Axis::eSWING2, PxD6Motion::eFREE);
-            if (angle_limit > 0.0f)
-            {
-                stop->setMotion(PxD6Axis::eTWIST, PxD6Motion::eLIMITED);
-                stop->setTwistLimit(PxJointAngularLimitPair(-angle_limit, angle_limit));
-            }
-            else
-            {
-                stop->setMotion(PxD6Axis::eTWIST, PxD6Motion::eLOCKED);
-            }
+            stop->setMotion(PxD6Axis::eY, PxD6Motion::eLIMITED);
+            stop->setMotion(PxD6Axis::eZ, PxD6Motion::eLIMITED);
+            stop->setDistanceLimit(PxJointLinearLimit(hub_excursion));
+
+            // Limit upright tilt independently of steering about chassis up.
+            constexpr float max_tilt = PxPi / 9.0f; // 20 degrees from the design pose
+            stop->setMotion(PxD6Axis::eSWING1, PxD6Motion::eLIMITED);
+            stop->setMotion(PxD6Axis::eSWING2, PxD6Motion::eLIMITED);
+            stop->setSwingLimit(PxJointLimitCone(max_tilt, max_tilt));
+            stop->setMotion(PxD6Axis::eTWIST, PxD6Motion::eLIMITED);
+            stop->setTwistLimit(PxJointAngularLimitPair(-angle_limit, angle_limit));
             register_multibody_joint(stop);
             corner.steering_stop = stop;
-            corner.steering_limit = PxMax(angle_limit, 0.0f);
+            corner.steering_limit = angle_limit;
             return true;
     }
 
@@ -1955,6 +1959,9 @@ namespace car
             // without this physx integrates angular velocity as if the inertia were a sphere, so steering or
             // cambering a spinning wheel returns no precession torque into the upright and the rack
             corner.wheel_body->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_GYROSCOPIC_FORCES, true);
+            // Resolve fast rim strikes in the same solver pass as the suspension
+            // joints, before deep penetration can drive the linkage over centre.
+            corner.wheel_body->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_SPECULATIVE_CCD, true);
             // guard recovery is capped so deep contacts cannot launch the chassis
             corner.wheel_body->setMaxDepenetrationVelocity(2.0f);
             PxVec3 rim_points[32];
@@ -1987,8 +1994,10 @@ namespace car
             corner.wheel_joint->setConstraintFlag(PxConstraintFlag::eENABLE_EXTENDED_LIMITS, true);
             corner.wheel_joint->setConstraintFlag(PxConstraintFlag::eDRIVE_LIMITS_ARE_FORCES, true);
             register_multibody_joint(corner.wheel_joint);
-            float steering_limit = is_front(wheel_index) ? PxClamp(fabsf(spec.max_steer_angle), 0.1f, 1.2f) : 0.0f;
-            if (is_front(wheel_index) && !add_steering_stop(corner, corner.upright, chassis_pose, wheel_world, steering_limit))
+            // The rear toe link still controls bump steer inside the safety stops.
+            constexpr float rear_toe_limit = PxPi / 12.0f; // 15 degrees
+            const float steering_limit = is_front(wheel_index) ? PxClamp(fabsf(spec.max_steer_angle), 0.1f, 1.2f) : rear_toe_limit;
+            if (!add_steering_stop(corner, corner.upright, chassis_pose, wheel_world, steering_limit))
             {
                 return false;
             }
