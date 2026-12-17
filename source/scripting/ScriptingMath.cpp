@@ -48,9 +48,11 @@ namespace spartan::scripting
 
             );
 
+        // The float constructor also accepts Lua integers. An int overload can round
+        // fractional arguments before the float overload is tried in optimized builds.
         visual::usertype<Vector2>(state, "Vector2",
             sol::call_constructor,
-            sol::constructors<Vector2(), Vector2(const Vector2&), Vector2(int, int), Vector2(float, float)>(),
+            sol::constructors<Vector2(), Vector2(const Vector2&), Vector2(float, float)>(),
 
             "x", &Vector2::x,
             "y", &Vector2::y,
