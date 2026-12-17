@@ -1894,7 +1894,7 @@ namespace spartan
         const bool can_render               = !Window::IsMinimized() && m_initialized_resources && resolution_valid;
         // Keep presenting the last viewport image and the loading UI, but don't
         // rebuild/draw a half-published world or compete with its bulk uploads.
-        const bool render_world             = can_render && !World::IsLoadingFromFile() && !World::IsPreparing();
+        const bool render_world             = can_render && (!World::IsLoadingFromFile() || World::IsWarmingUp());
 
         // the swapchain image is acquired late, right before the back buffer blit, so the cpu doesn't
         // block on scanout before it has even recorded the frame
@@ -1913,12 +1913,19 @@ namespace spartan
             bindless_textures_dirty = true;
         }
         SP_PROFILE_CPU_END();
+        // Drain preparation batches before opening the frame list. D3D12 can
+        // then recycle 16 MiB staging buffers while the next roads and props
+        // are generated, instead of retaining the whole island's CPU tail.
+        if (World::IsPreparing() && RHI_Device::GetApiType() == RHI_Api_Type::D3d12 &&
+            GeometryBuffer::GetPendingUploadBytes() >= 128ull * 1024 * 1024)
+            GeometryBuffer::BuildIfDirty();
+
         RHI_Device::BeginFrame(can_render);
         RHI_Device::Bind(RHI_Frame_List::Graphics);
 
-        // a file load publishes gigabytes of geometry, streaming it out keeps it from piling up in the upload tail
-        // during Preparing, ReserveForWorldLoad already sized the arena so World::Tick builds and uploads once at the end
-        if (World::IsLoadingFromFile() && !World::IsPreparing() && GeometryBuffer::GetPendingUploadBytes() >= 256ull * 1024 * 1024)
+        // Stream file data as it arrives. World preparation submits vegetation
+        // separately in chunks that can reuse the immediate upload pool.
+        if (!render_world && World::IsLoadingFromFile() && !World::IsPreparing() && GeometryBuffer::GetPendingUploadBytes() >= 256ull * 1024 * 1024)
         {
             GeometryBuffer::BuildIfDirty();
         }
@@ -1948,13 +1955,10 @@ namespace spartan
         {
             TickUpdateHiZSuppressionState();
 
-            if (!World::IsLoadingFromFile())
-            {
-                SP_PROFILE_CPU_START("geometry_stream_upload");
-                GeometryBuffer::UploadReadyPages();
-                GeometryBuffer::BuildIfDirty();
-                SP_PROFILE_CPU_END();
-            }
+            SP_PROFILE_CPU_START("geometry_stream_upload");
+            GeometryBuffer::UploadReadyPages();
+            GeometryBuffer::BuildIfDirty();
+            SP_PROFILE_CPU_END();
 
             const bool secondary_request_pending =
                 secondary_camera_request ||
@@ -2199,6 +2203,11 @@ namespace spartan
         const bool can_render       = m_frame_packet.can_render;
         const bool render_world     = m_frame_packet.render_world;
         const bool xr_should_render = m_frame_packet.xr_should_render;
+
+        // The load screen skips ProduceFrame. Feed the pipeline compiler here
+        // too, while the CPU is still parsing and preparing the world.
+        if (can_render && !render_world)
+            pso_prewarm::tick();
 
         if (render_world)
         {
@@ -2475,7 +2484,7 @@ namespace spartan
         static uint32_t post_load_frames = 0;
         static bool was_loading          = true;
         const bool is_loading            = ProgressTracker::IsLoading();
-        frame_is_loading                 = is_loading;
+        frame_is_loading                 = is_loading && !World::IsWarmingUp();
 
         if (is_loading)
         {
@@ -7191,12 +7200,12 @@ namespace spartan
             SP_PROFILE_CPU_START("rt_blas_update");
             RHI_CommandList::BeginMarker("blas_build");
 
-            const bool large_backlog                = (m_tlas == nullptr);
+            const bool large_backlog                = (m_tlas == nullptr) || World::IsWarmingUp();
             // Bound both scratch memory and time spent queuing work before the editor can
             // process input again. Compaction can retire a full batch on the next pass.
-            const uint32_t blas_builds_per_frame    = large_backlog ? 384u : 4u;
-            const uint64_t blas_triangles_per_frame = large_backlog ? 1000000ull : 30000ull;
-            const double blas_cpu_budget_ms         = large_backlog ? 6.0 : 0.4;
+            const uint32_t blas_builds_per_frame    = large_backlog ? 2048u : 4u;
+            const uint64_t blas_triangles_per_frame = large_backlog ? 5000000ull : 30000ull;
+            const double blas_cpu_budget_ms         = large_backlog ? 18.0 : 0.4;
             const auto blas_start                 = chrono::steady_clock::now();
             uint64_t blas_triangles               = 0;
 
@@ -7365,7 +7374,8 @@ namespace spartan
         // Wait for the initial resident set, but keep an existing scene current while
         // newly spawned geometry is budgeted in. Never retain invalidated BLAS references.
         Terrain* preparing_terrain = Terrain::FindActive();
-        const uint32_t compact_budget = (!m_tlas || frame_blas_built >= 256u || frame_blas_remaining >= 256u) ? 512u : 256u;
+        const uint32_t compact_budget = (!m_tlas || World::IsWarmingUp()) ? 2048u :
+            (frame_blas_built >= 256u || frame_blas_remaining >= 256u) ? 512u : 256u;
         // no tlas references the initial burst yet, compacting as builds retire keeps the whole scene from sitting uncompacted at once
         if (!m_tlas && !blas_burst_done)
         {

@@ -24,6 +24,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../car/CarPhysics.h"
 #include "../car/CarRender.h"
 #include "../car/CarWeather.h"
+#include "../car/CarRain.h"
 #include "../car/CarParticleWake.h"
 #include "../car/CarParticleFluid.h"
 #include "../physics/PhysicsCollisionPolicy.h"
@@ -186,18 +187,30 @@ namespace spartan::world_systems
         callbacks.prepare = [](const std::vector<Entity*>& entities, const ProgressTask& progress) {
             if (!landscape_prepared)
             {
-                if (!TerrainSystem::PrepareWorld(entities, progress)) return false;
+                player_body::BeginPreparation();
+                if (!TerrainSystem::PrepareWorld(entities, progress))
+                {
+                    if (Terrain* terrain = Terrain::FindActive(); terrain && terrain->IsPopulatingProps() && road_details::preparation_keys.empty())
+                        road_details::Tick(0.0f, true);
+                    return false;
+                }
                 landscape_prepared = true;
+                // Only one rain/dirt atlas is resident. Choose the player vehicle
+                // once, instead of baking the first AI car and replacing it on Play.
+                CarRain::PrepareAtlas(Car::GetPlayerCar());
+                ambient_wildlife::PrepareModels();
             }
             progress.SetDetail("Roadside details and guardrails");
-            return road_details::PrepareWorld();
+            if (!road_details::PrepareWorld()) return false;
+            progress.SetDetail("Preparing player animation");
+            return player_body::FinishPreparation();
         };
         callbacks.before_entities_destroyed = [] { world_map::Clear(); road_race::Clear(); companion_clear(); player_body::Clear(); Car::ShutdownAll(); };
         callbacks.after_entities_destroyed = [] {
             vehicle_particle_wake::Clear();
             vehicle_particle_fluid::Clear();
             marine_life::Clear(false);
-            ambient_wildlife::Clear(false);
+            ambient_wildlife::Clear(false, true);
             ambient_atmosphere::Clear(false);
             road_details::Clear();
             breakable_trees::Clear();

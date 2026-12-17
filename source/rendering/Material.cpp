@@ -1289,50 +1289,31 @@ namespace spartan
                 if (!any_image || !can_cache) continue;
 
                 const auto cache_path = generated_cache::Path(World::GetResourceDirectory(), "packed_textures", key.value);
-                vector<uint32_t> meta;
-                vector<uint8_t> bytes;
-                if (generated_cache::Load(cache_path, key.value, meta, bytes) && meta.size() == 5)
+                array<uint32_t, 5> meta;
+                vector<RHI_Texture_Slice> slices;
+                if (RHI_Texture::LoadCachedMips(cache_path, key.value, meta, slices))
                 {
                     const uint32_t w         = meta[0];
                     const uint32_t h         = meta[1];
                     const RHI_Format fmt     = static_cast<RHI_Format>(meta[2]);
                     const uint32_t mip_count = meta[4];
-                    if (w > 0 && w <= 65536 && h > 0 && h <= 65536 && RHI_Texture::IsCompressedFormat(fmt) && mip_count > 0)
-                    {
-                        size_t expected_size = 0;
-                        for (uint32_t mip = 0; mip < mip_count; ++mip)
-                            expected_size += RHI_Texture::CalculateMipSize(max(1u, w >> mip), max(1u, h >> mip), 1, fmt, 8, 4);
-                        if (bytes.size() == expected_size)
-                        {
-                            vector<RHI_Texture_Slice> slices(1);
-                            slices[0].mips.resize(mip_count);
-                            size_t cursor = 0;
-                            for (uint32_t mip = 0; mip < mip_count; ++mip)
-                            {
-                                const size_t sz = RHI_Texture::CalculateMipSize(max(1u, w >> mip), max(1u, h >> mip), 1, fmt, 8, 4);
-                                slices[0].mips[mip].bytes.resize(sz);
-                                memcpy(slices[0].mips[mip].bytes.data(), bytes.data() + cursor, sz);
-                                cursor += sz;
-                            }
-                            const string tex_name    = GetObjectName() + "_packed_slot" + to_string(slot);
-                            const string packed_name = tex_name + ".tex_packed";
-                            shared_ptr<RHI_Texture> texture_packed = make_shared<RHI_Texture>(
-                                RHI_Texture_Type::Type2D,
-                                w, h, 1, mip_count, fmt,
-                                RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream,
-                                tex_name.c_str(),
-                                std::move(slices)
-                            );
-                            texture_packed->SetResourceName(packed_name);
-                            texture_packed->SetPersistent(IsPersistent());
-                            texture_packed->SetCompressionFormat(fmt);
-                            texture_packed->SetResourceFilePath("textures/" + packed_name + ".texture");
-                            texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
-                            SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
-                            packed_reused[slot] = true;
-                            continue;
-                        }
-                    }
+                    const string tex_name    = GetObjectName() + "_packed_slot" + to_string(slot);
+                    const string packed_name = tex_name + ".tex_packed";
+                    shared_ptr<RHI_Texture> texture_packed = make_shared<RHI_Texture>(
+                        RHI_Texture_Type::Type2D,
+                        w, h, 1, mip_count, fmt,
+                        RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream,
+                        tex_name.c_str(),
+                        std::move(slices)
+                    );
+                    texture_packed->SetResourceName(packed_name);
+                    texture_packed->SetPersistent(IsPersistent());
+                    texture_packed->SetCompressionFormat(fmt);
+                    texture_packed->SetResourceFilePath("textures/" + packed_name + ".texture");
+                    texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
+                    SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
+                    packed_reused[slot] = true;
+                    continue;
                 }
                 pending_packed_keys[slot] = key.value;
             }
@@ -1694,68 +1675,48 @@ namespace spartan
         if (can_cache)
         {
             const auto cache_path = generated_cache::Path(World::GetResourceDirectory(), "packed_textures", key.value);
-            vector<uint32_t> meta;
-            vector<uint8_t> bytes;
-            if (generated_cache::Load(cache_path, key.value, meta, bytes) && meta.size() == 5)
+            array<uint32_t, 5> meta;
+            vector<RHI_Texture_Slice> slices;
+            if (RHI_Texture::LoadCachedMips(cache_path, key.value, meta, slices))
             {
                 const uint32_t w         = meta[0];
                 const uint32_t h         = meta[1];
                 const RHI_Format fmt     = static_cast<RHI_Format>(meta[2]);
                 const uint32_t mip_count = meta[4];
-                if (w > 0 && w <= 65536 && h > 0 && h <= 65536 && RHI_Texture::IsCompressedFormat(fmt) && mip_count > 0)
+                const string tex_name    = GetObjectName() + "_packed_slot" + to_string(slot);
+                const string packed_name = tex_name + ".tex_packed";
+                shared_ptr<RHI_Texture> texture_packed = make_shared<RHI_Texture>(
+                    RHI_Texture_Type::Type2D,
+                    w, h, 1, mip_count, fmt,
+                    RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream,
+                    tex_name.c_str(),
+                    std::move(slices)
+                );
+                texture_packed->SetResourceName(packed_name);
+                texture_packed->SetPersistent(IsPersistent());
+                texture_packed->SetCompressionFormat(fmt);
+                texture_packed->SetResourceFilePath("textures/" + packed_name + ".texture");
+                texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
+
+                for (const auto& [type, path] : entries)
                 {
-                    size_t expected_size = 0;
-                    for (uint32_t mip = 0; mip < mip_count; ++mip)
-                        expected_size += RHI_Texture::CalculateMipSize(max(1u, w >> mip), max(1u, h >> mip), 1, fmt, 8, 4);
-                    if (bytes.size() == expected_size)
+                    if (!path || path->empty()) continue;
+                    shared_ptr<RHI_Texture> placeholder = ResourceCache::GetByPath<RHI_Texture>(*path);
+                    if (!placeholder)
                     {
-                        vector<RHI_Texture_Slice> slices(1);
-                        slices[0].mips.resize(mip_count);
-                        size_t cursor = 0;
-                        for (uint32_t mip = 0; mip < mip_count; ++mip)
-                        {
-                            const size_t sz = RHI_Texture::CalculateMipSize(max(1u, w >> mip), max(1u, h >> mip), 1, fmt, 8, 4);
-                            slices[0].mips[mip].bytes.resize(sz);
-                            memcpy(slices[0].mips[mip].bytes.data(), bytes.data() + cursor, sz);
-                            cursor += sz;
-                        }
-
-                        const string tex_name    = GetObjectName() + "_packed_slot" + to_string(slot);
-                        const string packed_name = tex_name + ".tex_packed";
-                        shared_ptr<RHI_Texture> texture_packed = make_shared<RHI_Texture>(
-                            RHI_Texture_Type::Type2D,
-                            w, h, 1, mip_count, fmt,
-                            RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream,
-                            tex_name.c_str(),
-                            std::move(slices)
-                        );
-                        texture_packed->SetResourceName(packed_name);
-                        texture_packed->SetPersistent(IsPersistent());
-                        texture_packed->SetCompressionFormat(fmt);
-                        texture_packed->SetResourceFilePath("textures/" + packed_name + ".texture");
-                        texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
-
-                        for (const auto& [type, path] : entries)
-                        {
-                            if (!path || path->empty()) continue;
-                            shared_ptr<RHI_Texture> placeholder = ResourceCache::GetByPath<RHI_Texture>(*path);
-                            if (!placeholder)
-                            {
-                                placeholder = make_shared<RHI_Texture>();
-                                placeholder->SetResourceFilePath(*path);
-                                placeholder->SetFlag(RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream);
-                            }
-                            SetTexture(type, placeholder.get(), slot, true);
-                        }
-                        SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
-                        {
-                            lock_guard<recursive_mutex> lock(m_mutex);
-                            m_packed_from_disk[slot]  = true;
-                            m_packed_cache_keys[slot] = 0;
-                        }
-                        return;
+                        placeholder = make_shared<RHI_Texture>();
+                        placeholder->SetResourceFilePath(*path);
+                        placeholder->SetFlag(RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream);
                     }
+                    SetTexture(type, placeholder.get(), slot, true);
                 }
+                SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
+                {
+                    lock_guard<recursive_mutex> lock(m_mutex);
+                    m_packed_from_disk[slot]  = true;
+                    m_packed_cache_keys[slot] = 0;
+                }
+                return;
             }
             {
                 lock_guard<recursive_mutex> lock(m_mutex);

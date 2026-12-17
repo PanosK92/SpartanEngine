@@ -836,10 +836,12 @@ namespace spartan
         WaitForSimulation();
         simulation_thread::queued_steps = 0;
         static float accumulated_time = 0.0f;
+        static bool starting_play = false;
 
         // Loading, play boot and paused/editor time are not simulation debt.
         if (ProgressTracker::IsLoading() || World::IsPlayBooting() || !Engine::IsPlayingUnpaused())
         {
+            starting_play = World::IsPlayBooting();
             accumulated_time = 0.0f;
             return;
         }
@@ -865,7 +867,11 @@ namespace spartan
                     return;
                 }
                 const float step_scale = min(time_scale, 1.0f);
-                const float elapsed    = max(static_cast<float>(Timer::GetDeltaTimeRealSec()), 0.0f) * max(time_scale, 1.0f);
+                // The first delta spans Play callbacks, before any simulation
+                // ran. Start with one step instead of catching up editor time.
+                const float elapsed = starting_play && !Timer::GetFixedDeltaSec() ? fixed_time_step :
+                    max(static_cast<float>(Timer::GetDeltaTimeRealSec()), 0.0f) * max(time_scale, 1.0f);
+                starting_play = false;
                 accumulated_time += min(elapsed, fixed_time_step * max_steps_per_frame);
 
                 // the steps run in Simulate, after World::Tick has applied this frame's inputs

@@ -123,7 +123,10 @@ namespace spartan
     bool Pedestrians::PrepareWorld()
     {
         if (m_preload_state && !m_preload_state->completed.load(std::memory_order_acquire)) return false;
-        FinishPreloadOnMainThread();
+        // Bake the shared walking poses and upload them with world geometry.
+        // Only placement depends on the live camera and navigation state.
+        if (FinishPreloadOnMainThread() && !m_crowd_geometry)
+            m_crowd_geometry = m_source_mesh->CreateCrowdGeometry();
         if (m_follow_roads)
         {
             m_road_network = road_traffic::BuildWorldNetwork(true);
@@ -185,6 +188,10 @@ namespace spartan
         {
             if (walker.animator)
             {
+                // This instance is about to release its geometry. Restoring
+                // it on the GPU would upload one discarded pose per walker.
+                walker.entity->SetActive(false);
+                walker.animator->SetSkinInactiveBindPose(false);
                 walker.animator->Stop();
             }
             if (walker.entity)
@@ -219,11 +226,10 @@ namespace spartan
             walker.dead = false;
         }
         m_walkers.clear();
-        m_crowd_geometry.reset();
-        m_source_mesh.reset();
+        // The hidden template and immutable walk poses belong to the world.
+        // Only the walker instances and their own skinning buffers are per play.
         m_next_spawn_index = 0;
         m_lod_timer = 0.0f;
-        m_spawn_ready = false;
         m_physics_ready = false;
     }
 
@@ -387,6 +393,13 @@ namespace spartan
 
     void Pedestrians::BeginSpawn()
     {
+        // A model change in the editor must replace both the template and poses.
+        if (m_source_mesh && (ResourceCache::GetByPath<Mesh>(m_model_file) != m_source_mesh || !m_source_mesh->GetRootEntity()))
+        {
+            m_crowd_geometry.reset();
+            m_source_mesh.reset();
+            m_spawn_ready = false;
+        }
         m_random_state = 0x6d2b79f5;
         m_next_spawn_index = 0;
         m_physics_ready = false;

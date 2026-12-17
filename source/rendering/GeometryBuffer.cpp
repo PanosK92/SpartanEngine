@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../geometry/GeometryProcessing.h"
 #include "../geometry/Mesh.h"
 #include "../core/ThreadPool.h"
+#include "../world/World.h"
 #include "../rhi/RHI_CommandList.h"
 #include "../rhi/RHI_Buffer.h"
 #include "../rhi/RHI_Device.h"
@@ -478,6 +479,11 @@ namespace spartan
 
         if (count > 0)
         {
+            // A load appends vegetation in thousands of small patches. Reuse
+            // the validated capacity hint, even after an earlier upload freed
+            // the CPU tail, without retaining that memory during gameplay.
+            if (World::IsPreparing() && instances.tail.empty() && instance_reserve > instances.committed)
+                instances.tail.reserve(min<size_t>(instance_reserve - instances.committed, 256ull * 1024 * 1024 / sizeof(Instance)));
             instances.tail.insert(instances.tail.end(), data, data + count);
             dirty = true;
         }
@@ -741,6 +747,7 @@ namespace spartan
         // One pool shared by all cameras. Only the render thread mutates the slots.
         TConsoleVar<float> page_budget("r.geometry_page_budget", 8192.0f, "Maximum active streamed geometry pages; pool storage is reclaimed on world unload");
         constexpr size_t geometry_reads_in_flight = 16;
+        constexpr size_t warmup_reads_in_flight = 256;
         // Reserve the generator's worst case for a full page (25 meshlets for 512 triangles).
         const uint32_t page_meshlet_capacity = static_cast<uint32_t>(geometry_processing::meshlet_count_bound(GeometryPage::max_corners));
         vector<GeometryPageSlot> page_slots;
@@ -1035,6 +1042,8 @@ namespace spartan
 
     void GeometryBuffer::UploadReadyPages()
     {
+        const bool warming = World::IsWarmingUp();
+        const size_t read_limit = warming ? warmup_reads_in_flight : geometry_reads_in_flight;
         // Only transfer ownership at the frame boundary, before any camera records
         // its draws. The graphics queue orders old vertex reads before the copies.
         const uint64_t frame = Renderer::GetFrameNumber();
@@ -1060,9 +1069,9 @@ namespace spartan
         if (!pending_read_slots.empty())
         {
             // Pace uploads during rapid camera motion/driving so a burst of ready pages
-            // never spikes CPU upload/staging time on a single frame. Iterate only the <=16
+            // never spikes CPU upload/staging time on a single frame. Iterate only the
             // active in-flight slots rather than scanning the entire 8192-slot pool.
-            constexpr uint32_t max_uploads_per_frame = 8;
+            const uint32_t max_uploads_per_frame = warming ? warmup_reads_in_flight : 8;
             uint32_t uploads_this_frame = 0;
             for (size_t k = 0; k < pending_read_slots.size(); )
             {
@@ -1146,10 +1155,10 @@ namespace spartan
                 evict_page(slot);
             }
         }
-        if (!wanted.empty() && pending_page_reads < geometry_reads_in_flight)
+        if (!wanted.empty() && pending_page_reads < read_limit)
         {
             page_slots.reserve(budget);
-            const size_t max_new_reads = geometry_reads_in_flight - pending_page_reads;
+            const size_t max_new_reads = read_limit - pending_page_reads;
             // Prefer the highest screen-space error and break ties by content, independent of allocation order.
             const size_t reads = min(wanted.size(), max_new_reads);
             partial_sort(wanted.begin(), wanted.begin() + reads, wanted.end(), [](const PageRequest& a, const PageRequest& b)
@@ -1170,7 +1179,7 @@ namespace spartan
             {
                 return a.age != b.age ? a.age > b.age : a.error < b.error;
             };
-            array<Candidate, geometry_reads_in_flight> candidates;
+            array<Candidate, warmup_reads_in_flight> candidates;
             size_t evict_count = 0;
             size_t evict_cursor = 0;
             if (page_slots.size() + reads > budget)
@@ -1198,7 +1207,7 @@ namespace spartan
 
             for (const auto& request : wanted)
             {
-                if (pending_page_reads >= geometry_reads_in_flight) break;
+                if (pending_page_reads >= read_limit) break;
                 const size_t found_idx = find_page_slot(request.source.get());
                 if (found_idx != SIZE_MAX)
                 {

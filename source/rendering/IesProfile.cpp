@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ====================
 #include "pch.h"
 #include "IesProfile.h"
+#include "../core/ThreadPool.h"
 #include "../rhi/RHI_Texture.h"
 #include "../rhi/RHI_Vertex.h"
 #include <filesystem>
@@ -413,21 +414,29 @@ namespace spartan
         const float texel     = 2.0f * tangent / static_cast<float>(n);
         vector<float> candela(static_cast<size_t>(n) * n);
         vector<float> solid_angle_weights(static_cast<size_t>(n) * n);
-        float peak = 0.0f;
-        for (uint32_t row = 0; row < n; row++)
+        // Sample independent rows in parallel. The solid-angle integral below
+        // stays in raster order so the resulting flux is unchanged.
+        vector<float> row_peaks(n);
+        ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
         {
-            const float y = (1.0f - (row + 0.5f) / n * 2.0f) * tangent;
-            for (uint32_t column = 0; column < n; column++)
+            for (uint32_t row = first; row < last; row++)
             {
-                const float x      = ((column + 0.5f) / n * 2.0f - 1.0f) * tangent;
-                const float r2     = 1.0f + x * x + y * y;
-                const size_t index = static_cast<size_t>(row) * n + column;
-                candela[index]              = candela_at(data, Vector3(x, y, 1.0f) / sqrt(r2));
-                solid_angle_weights[index]  = texel * texel / (r2 * sqrt(r2));
-                peak                        = max(peak, candela[index]);
+                float row_peak = 0.0f;
+                const float y  = (1.0f - (row + 0.5f) / n * 2.0f) * tangent;
+                for (uint32_t column = 0; column < n; column++)
+                {
+                    const float x      = ((column + 0.5f) / n * 2.0f - 1.0f) * tangent;
+                    const float r2     = 1.0f + x * x + y * y;
+                    const size_t index = static_cast<size_t>(row) * n + column;
+                    candela[index]             = candela_at(data, Vector3(x, y, 1.0f) / sqrt(r2));
+                    solid_angle_weights[index] = texel * texel / (r2 * sqrt(r2));
+                    row_peak                   = max(row_peak, candela[index]);
+                }
+                row_peaks[row] = row_peak;
             }
-        }
+        }, n);
 
+        const float peak = *max_element(row_peaks.begin(), row_peaks.end());
         if (peak <= 0.0f)
         {
             SP_LOG_ERROR("ies profile '%s' emits no light in front of the lamp", file_path.c_str());

@@ -114,6 +114,7 @@ namespace spartan
 
         // restore bind joint entities and mesh skin, used when leaving play or ragdoll
         void ApplyBindPose();
+        void SetSkinInactiveBindPose(bool enabled) { m_skin_inactive_bind_pose = enabled; }
 
         // bone entities mirror the skeleton into the scene graph so the editor and attachment
         // code can see it, skinning itself runs off matrices, so crowds turn this off and save
@@ -507,6 +508,7 @@ namespace spartan
         std::vector<Render*> m_skin_renders;
         const Mesh* m_skin_renders_mesh = nullptr;
         bool m_skin_published = false;
+        bool m_skin_inactive_bind_pose = true;
         bool m_foot_ik_enabled = false;
         bool m_foot_ik_resolved = false;
         float m_foot_ik_weight = 1.0f;

@@ -36,7 +36,7 @@ SP_WARNINGS_ON
 #include "../RHI_XeSS.h"
 #include "D3D12_Internal.h"
 #include "../../core/ThreadPool.h"
-#include "../../core/Window.h"
+#include <future>
 #include "../../rendering/Renderer.h"
 #include "../../rendering/Renderer_Internal.h"
 #include "../../rendering/Renderer_Buffers.h"
@@ -200,6 +200,7 @@ namespace spartan
 
     namespace dlss
     {
+        future<void> initialization;
         bool sdk_ready                        = false;
         bool create_failed                    = false;
         bool logged_size_reject               = false;
@@ -226,6 +227,8 @@ namespace spartan
 
         void sdk_shutdown()
         {
+            if (initialization.valid())
+                initialization.get();
             feature_destroy();
             if (parameters)
             {
@@ -845,18 +848,11 @@ namespace spartan
     void RHI_VendorTechnology::Initialize()
     {
     #ifdef _WIN32
-        if (!Window::IsSplashScreenVisible())
-        {
-            dlss::sdk_init();
-            return;
-        }
-
-        // Driver initialization can outlast the entire intro. Keep the window
-        // thread servicing the splash until the SDK is ready for the renderer.
-        auto initialization = ThreadPool::RunDetached(dlss::sdk_init);
-        while (initialization.wait_for(chrono::milliseconds(8)) != future_status::ready)
-            Window::PumpEvents();
-        initialization.get();
+        // The editor and loading screen do not need NGX. Keep driver startup
+        // independent of the pool drained on world switches. Only read NGX
+        // parameters after the future publishes the completed capability query.
+        if (RHI_Device::Caps().dlss)
+            dlss::initialization = ThreadPool::RunDetached(dlss::sdk_init);
     #endif
     }
 
@@ -1120,12 +1116,18 @@ namespace spartan
 
     bool RHI_VendorTechnology::DLSS_IsReady()
     {
+    #ifdef _WIN32
+        return !dlss::initialization.valid() || dlss::initialization.wait_for(chrono::seconds(0)) == future_status::ready;
+    #else
         return true;
+    #endif
     }
 
     float RHI_VendorTechnology::DLSS_GetResolutionScaleMin(const Vector2& resolution_render, const Vector2& resolution_output)
     {
     #ifdef _WIN32
+        if (!DLSS_IsReady())
+            return 0.0f;
         return dlss::get_resolution_scale_min(
             static_cast<uint32_t>(resolution_render.x),
             static_cast<uint32_t>(resolution_render.y),
@@ -1140,7 +1142,7 @@ namespace spartan
     bool RHI_VendorTechnology::DLSS_SanitizeRenderResolution(uint32_t& width, uint32_t& height, uint32_t output_width, uint32_t output_height)
     {
     #ifdef _WIN32
-        return dlss::sanitize_render_resolution(width, height, output_width, output_height);
+        return DLSS_IsReady() && dlss::sanitize_render_resolution(width, height, output_width, output_height);
     #else
         return false;
     #endif
@@ -1342,7 +1344,7 @@ namespace spartan
     {
         RHI_CommandList* cmd_list = RHI_Device::Cmd();
     #ifdef _WIN32
-        if (!dlss::sdk_ready || !cmd_list)
+        if (!DLSS_IsReady() || !dlss::sdk_ready || !cmd_list)
         {
             return false;
         }

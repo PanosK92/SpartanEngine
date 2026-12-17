@@ -73,7 +73,7 @@ namespace spartan
         std::string m_status = "idle";
 
         std::shared_ptr<RacingLine> m_line;
-        std::shared_ptr<road_traffic::Network> m_network;
+        std::shared_ptr<const road_traffic::Network> m_network;
         uint64_t m_network_revision = 0;
         Car* m_car           = nullptr;
         bool m_launched      = false;

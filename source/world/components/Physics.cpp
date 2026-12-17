@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../../profiling/WorldWork.h"
 #include "Spline.h"
+#include <unordered_map>
 #include <unordered_set>
 #include "Physics.h"
 #include "../../commands/console/ConsoleCommands.h"
@@ -3136,7 +3137,57 @@ namespace spartan
         shared_transient_convex_meshes.clear();
     }
 
-    void* Physics::BuildCollisionMesh(bool& out_is_convex)
+    // One reference per unique cook lives until the last preparation slice. Components
+    // keep independent references, so cancelling a load never leaves entity pointers here.
+    struct CollisionPrewarm
+    {
+        struct Entry
+        {
+            mutex cook_mutex;
+            uint64_t hint = 0, key = 0;
+            PxRefCounted* mesh = nullptr;
+            ~Entry() { if (mesh) mesh->release(); }
+        };
+        struct Hint { uint64_t source, key; };
+        static constexpr uint64_t version = 1;
+        const string resources = World::GetResourceDirectory();
+        const filesystem::path path = generated_cache::Path(resources, "collision_sources", version);
+        mutex entries_mutex;
+        unordered_map<uint64_t, Entry> entries;
+
+        CollisionPrewarm()
+        {
+            vector<Hint> hints;
+            if (generated_cache::Load(path, version, hints))
+            {
+                entries.reserve(hints.size());
+                for (const Hint& hint : hints) entries[hint.source].hint = hint.key;
+            }
+        }
+
+        Entry& Find(uint64_t source)
+        {
+            lock_guard lock(entries_mutex);
+            return entries[source];
+        }
+    };
+
+    void Physics::FinishPrewarm(shared_ptr<CollisionPrewarm>& cache)
+    {
+        if (!cache) return;
+        vector<CollisionPrewarm::Hint> hints;
+        hints.reserve(cache->entries.size());
+        bool changed = false;
+        for (const auto& [source, entry] : cache->entries)
+        {
+            if (entry.key != entry.hint) changed = true;
+            if (entry.key) hints.push_back({source, entry.key});
+        }
+        if (changed) generated_cache::Save(cache->path, CollisionPrewarm::version, hints);
+        cache.reset();
+    }
+
+    void* Physics::BuildCollisionMesh(bool& out_is_convex, CollisionPrewarm* cache)
     {
         const bool cook_convex  = m_use_convex_hull || !(IsStatic() || IsKinematic());
         const bool is_transient = GetEntity() && GetEntity()->IsTransient();
@@ -3164,6 +3215,80 @@ namespace spartan
                 {
                     it->second->acquireReference();
                     return static_cast<void*>(it->second);
+                }
+            }
+        }
+
+        // Procedural road meshes share exact junction boundaries. Independent
+        // simplification can tear those seams and remove flat collision patches.
+        const bool preserve_geometry = GetEntity()->GetComponent<Spline>() || render->HasFlag(RenderFlags::PreserveCollisionGeometry);
+        const float weld_tolerance = preserve_geometry ? 0.001f : 0.01f;
+        const float volume_factor = clamp(render->GetBoundingBox().GetVolume() / 100000.0f, 0.0f, 1.0f);
+        const bool is_terrain_detail = GetEntity()->GetObjectName().rfind("terrain_detail_", 0) == 0;
+        // Road shoulders, sidewalks and barriers are generated entities, but
+        // their triangles are stable between loads. Only persist these during
+        // world preparation. Live terrain chunks and transient hulls stay local.
+        const bool use_disk_cache = !is_transient || (cache && !cook_convex && !is_terrain_detail);
+
+        // Both keys cover the same cooking policy. The fast key uses the volume
+        // factor since the exact post-weld index count isn't available until decode.
+        generated_cache::Hash recipe;
+        recipe.Add(uint32_t{1}); // bump when simplification or cooking settings change
+        recipe.Add(uint32_t{PX_PHYSICS_VERSION});
+        auto add_settings = [&](generated_cache::Hash& hash, auto simplification)
+        {
+            hash.Add(GetEntity()->GetScale());
+            hash.Add(PhysicsWorld::GetGravity());
+            hash.Add(simplification);
+            hash.Add(preserve_geometry);
+            if (preserve_geometry) hash.Add(weld_tolerance);
+            hash.Add(cook_convex);
+            hash.Add(render->HasInstancing());
+        };
+
+        vector<uint8_t> cooked;
+        auto load_cooked = [&]() -> void*
+        {
+            if (cooked.empty()) return nullptr;
+            PxDefaultMemoryInputData input(cooked.data(), static_cast<PxU32>(cooked.size()));
+            auto* px = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+            return cook_convex ? static_cast<void*>(px->createConvexMesh(input))
+                               : static_cast<void*>(px->createTriangleMesh(input));
+        };
+
+        CollisionPrewarm::Entry* entry = nullptr;
+        unique_lock<mutex> cook_lock;
+        auto share = [&](void* mesh, uint64_t key)
+        {
+            if (entry && mesh)
+            {
+                entry->key = key;
+                if (cook_convex) entry->mesh = static_cast<PxConvexMesh*>(mesh);
+                else entry->mesh = static_cast<PxTriangleMesh*>(mesh);
+                entry->mesh->acquireReference();
+            }
+            return mesh;
+        };
+        if (cache && use_disk_cache && render->GetMesh())
+        {
+            if (const uint64_t geometry = render->GetMesh()->GetGeometryHash(render->GetSubMeshIndex()))
+            {
+                auto source = recipe;
+                source.Add(geometry);
+                source.Add(is_terrain_detail);
+                add_settings(source, volume_factor);
+                entry = &cache->Find(source.value);
+                cook_lock = unique_lock(entry->cook_mutex);
+                if (entry->mesh)
+                {
+                    entry->mesh->acquireReference();
+                    return cook_convex ? static_cast<void*>(static_cast<PxConvexMesh*>(entry->mesh))
+                                       : static_cast<void*>(static_cast<PxTriangleMesh*>(entry->mesh));
+                }
+                // Reuse the existing bake only after its key, payload and PhysX decode validate.
+                if (entry->hint && generated_cache::Load(generated_cache::Path(cache->resources, "collision", entry->hint), entry->hint, cooked))
+                {
+                    if (void* mesh = load_cooked()) return share(mesh, entry->hint);
                 }
             }
         }
@@ -3206,56 +3331,19 @@ namespace spartan
             return mesh;
         }
 
-        // simplify geometry
-        const float volume        = render->GetBoundingBox().GetVolume();
-        const float max_volume    = 100000.0f;
-        // simplify geometry based on volume (larger objects get more detail)
-        const float volume_factor       = clamp(volume / max_volume, 0.0f, 1.0f);
         const size_t min_index_count    = min<size_t>(indices.size(), 256);
         const size_t max_index_count    = 16'000;
         const size_t target_index_count = clamp<size_t>(static_cast<size_t>(indices.size() * volume_factor), min_index_count, max_index_count);
-        // Procedural road meshes share exact junction boundaries. Independent
-        // simplification can tear those seams and remove flat collision patches.
-        const bool preserve_geometry = GetEntity()->GetComponent<Spline>() || render->HasFlag(RenderFlags::PreserveCollisionGeometry);
-        // Hash the inputs before simplification/cooking. This also covers scale,
-        // gravity-derived tolerances and the collision policy, not just the asset path.
-        // Bump the version whenever simplification or cooking settings below change.
-        const bool use_disk_cache = !is_transient;
-        generated_cache::Hash collision_hash;
         filesystem::path collision_path;
-        vector<uint8_t> cooked;
-        auto load_cooked = [&]() -> void*
-        {
-            if (cooked.empty()) return nullptr;
-            PxDefaultMemoryInputData input(cooked.data(), static_cast<PxU32>(cooked.size()));
-            auto* px = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
-            return cook_convex ? static_cast<void*>(px->createConvexMesh(input))
-                               : static_cast<void*>(px->createTriangleMesh(input));
-        };
-        // preserved geometry includes 3 mm guardrail sheet, a centimetre weld folds both faces into nothing
-        const float weld_tolerance = preserve_geometry ? 0.001f : 0.01f;
         void* mesh = nullptr;
         if (use_disk_cache)
         {
-            collision_hash.Add(uint32_t{1});
-            collision_hash.Add(uint32_t{PX_PHYSICS_VERSION});
-            collision_hash.Add(vertices);
-            collision_hash.Add(indices);
-            collision_hash.Add(GetEntity()->GetScale());
-            collision_hash.Add(PhysicsWorld::GetGravity());
-            collision_hash.Add(target_index_count);
-            collision_hash.Add(preserve_geometry);
-            if (preserve_geometry)
-            {
-                collision_hash.Add(weld_tolerance);
-            }
-            collision_hash.Add(cook_convex);
-            collision_hash.Add(render->HasInstancing());
-            collision_path = generated_cache::Path(World::GetResourceDirectory(), "collision", collision_hash.value);
-            if (generated_cache::Load(collision_path, collision_hash.value, cooked))
-            {
+            recipe.Add(vertices);
+            recipe.Add(indices);
+            add_settings(recipe, target_index_count);
+            collision_path = generated_cache::Path(World::GetResourceDirectory(), "collision", recipe.value);
+            if ((!entry || entry->hint != recipe.value) && generated_cache::Load(collision_path, recipe.value, cooked))
                 mesh = load_cooked();
-            }
         }
 
         if (!mesh)
@@ -3326,7 +3414,6 @@ namespace spartan
             params.buildGPUData                    = false;
             params.midphaseDesc.mBVH34Desc.numPrimsPerLeaf = 8;
             // Procedural terrain detail chunks are already clean regular grids and cook at runtime while driving.
-            const bool is_terrain_detail           = GetEntity() && GetEntity()->GetObjectName().rfind("terrain_detail_", 0) == 0;
             if (is_terrain_detail)
             {
                 params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_CLEAN_MESH;
@@ -3429,14 +3516,14 @@ namespace spartan
             }
             if (mesh && use_disk_cache)
             {
-                generated_cache::Save(collision_path, collision_hash.value, cooked);
+                generated_cache::Save(collision_path, recipe.value, cooked);
             }
         }
 
-        return mesh;
+        return share(mesh, recipe.value);
     }
 
-    void Physics::PrewarmMeshes(const vector<Physics*>& bodies)
+    void Physics::PrewarmMeshes(const vector<Physics*>& bodies, shared_ptr<CollisionPrewarm>& cache)
     {
         vector<Physics*> eligible;
         eligible.reserve(bodies.size());
@@ -3467,6 +3554,7 @@ namespace spartan
             return;
         }
 
+        if (!cache) cache = make_shared<CollisionPrewarm>();
         atomic<uint32_t> next_index{ 0 };
         const uint32_t total = static_cast<uint32_t>(eligible.size());
         ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
@@ -3480,7 +3568,7 @@ namespace spartan
                 }
                 Physics* body = eligible[idx];
                 bool is_convex = false;
-                if (void* mesh = body->BuildCollisionMesh(is_convex))
+                if (void* mesh = body->BuildCollisionMesh(is_convex, cache.get()))
                 {
                     body->m_precooked_mesh           = mesh;
                     body->m_precooked_mesh_is_convex = is_convex;
@@ -3729,17 +3817,7 @@ namespace spartan
                 const uint32_t z_count = ((tz + 1) * (grid_height - 1)) / n - z_start + 1;
                 if (x_count < 2 || z_count < 2) continue;
 
-                vector<uint32_t> holes;
-                for (uint32_t z = 0; z + 1 < z_count; ++z)
-                {
-                    for (uint32_t x = 0; x + 1 < x_count; ++x)
-                    {
-                        if (terrain->IsDetailCell(x_start + x, z_start + z))
-                        {
-                            holes.push_back(x * z_count + z);
-                        }
-                    }
-                }
+                const vector<uint32_t> holes = terrain->CollectHeightfieldHoles(x_start, z_start, x_count, z_count);
 
                 generated_cache::Hash cache_key;
                 cache_key.Add(uint32_t(2)); cache_key.Add(uint32_t(PX_PHYSICS_VERSION));
@@ -3902,17 +3980,7 @@ namespace spartan
         }
 
         // cells under terrain detail pages are holes, the page meshes carry their own collision
-        vector<uint32_t> holes;
-        for (uint32_t z = 0; z + 1 < z_count; z++)
-        {
-            for (uint32_t x = 0; x + 1 < x_count; x++)
-            {
-                if (terrain->IsDetailCell(x_start + x, z_start + z))
-                {
-                    holes.push_back(x * z_count + z);
-                }
-            }
-        }
+        const vector<uint32_t> holes = terrain->CollectHeightfieldHoles(x_start, z_start, x_count, z_count);
 
         generated_cache::Hash cache_key;
         cache_key.Add(uint32_t(2)); cache_key.Add(uint32_t(PX_PHYSICS_VERSION));

@@ -10,6 +10,7 @@
 #include "components/Physics.h"
 #include "components/Render.h"
 #include <map>
+#include <memory>
 #include "../geometry/GeneratedCache.h"
 #include "../core/Stopwatch.h"
 
@@ -220,6 +221,25 @@ namespace spartan::road_traffic
         SP_LOG_INFO("Navigation bake (%s): %s, %.2f ms", pedestrians ? "walking" : "traffic",
             cacheable ? "miss (missing/stale/invalid)" : "waiting for roads", timer.GetElapsedTimeMs());
         SP_LOG_INFO("road traffic: %u junction/end nodes, %u directed lanes", static_cast<uint32_t>(network.nodes.size()), static_cast<uint32_t>(network.edges.size()));
+        return network;
+    }
+
+    // Main thread only. The traffic manager, route previews and race controller
+    // all read the same directed lanes. Never retain a world through this cache.
+    inline std::shared_ptr<const Network> GetVehicleNetwork(bool rebuild = false)
+    {
+        static std::weak_ptr<const Network> cached;
+        static uint64_t revision = 0;
+        Spline::RebuildRoadJunctions();
+        if (!rebuild && revision == Spline::GetRoadNetworkRevision() && !Spline::HasPendingRoadWork())
+            if (auto network = cached.lock()) return network;
+
+        auto network = std::make_shared<Network>(BuildWorldNetwork());
+        if (!Spline::HasPendingRoadWork() && !network->edges.empty())
+        {
+            revision = Spline::GetRoadNetworkRevision();
+            cached = network;
+        }
         return network;
     }
 }

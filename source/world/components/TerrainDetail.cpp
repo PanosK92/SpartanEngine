@@ -215,6 +215,29 @@ namespace spartan
         return m_detail_pages.find(cell_z * (m_dense_width - 1) + cell_x) != m_detail_pages.end();
     }
 
+    vector<uint32_t> Terrain::CollectHeightfieldHoles(uint32_t x_start, uint32_t z_start, uint32_t x_count, uint32_t z_count) const
+    {
+        vector<uint32_t> holes;
+        if (x_start >= m_dense_width || z_start >= m_dense_height) return holes;
+
+        // The whole tile shares one snapshot. On initial load there are
+        // normally no detail pages yet, so the full cell scan is unnecessary.
+        shared_lock lock(m_detail_mutex);
+        if (m_detail_pages.empty()) return holes;
+        const uint32_t width = min(x_count, m_dense_width - x_start);
+        const uint32_t height = min(z_count, m_dense_height - z_start);
+        for (uint32_t z = 0; z + 1 < height; ++z)
+        {
+            const uint32_t row = (z_start + z) * (m_dense_width - 1) + x_start;
+            for (uint32_t x = 0; x + 1 < width; ++x)
+            {
+                if (m_detail_pages.contains(row + x))
+                    holes.push_back(x * z_count + z);
+            }
+        }
+        return holes;
+    }
+
     float Terrain::GetDetailDrop(uint32_t vertex_index) const
     {
         shared_lock lock(m_detail_mutex);

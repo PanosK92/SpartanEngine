@@ -2492,7 +2492,19 @@ namespace spartan
         }
 
         RestoreBindEntityPoses();
-        SkinFromLocalPose(mesh, *skeleton, skeleton->bind_local_matrices);
+        if (m_skin_inactive_bind_pose || !GetEntity() || GetEntity()->GetActive())
+        {
+            SkinFromLocalPose(mesh, *skeleton, skeleton->bind_local_matrices);
+        }
+        else
+        {
+            // A hidden runtime rig will always start a new clip before it is
+            // drawn again. Reset its pose and cloth without uploading vertices.
+            m_global_matrices = skeleton->bind_global_matrices;
+            m_skin_published = false;
+            m_cloth_state.has_prev_world = false;
+            for (auto& surface : m_cloth_state.surfaces) surface.settled = false;
+        }
         // keep bind as the transition source, a later Play eases out of it instead of cutting
         m_last_local_matrices = skeleton->bind_local_matrices;
         m_anim_pose = skeleton->bind_local_matrices;

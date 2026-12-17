@@ -74,8 +74,7 @@ namespace spartan::generated_cache
     void SaveChecksumIndex(const std::string& resources);
     void OpenPack(const std::string& resources);
     void ClosePack();
-    void StartBackgroundMaintenance(const std::string& world_resources, uint64_t budget = 4ull * 1024 * 1024 * 1024);
-    void CancelMaintenance();
+    void FinishSession(const std::string& resources);
 
     // Version the caller's key when changing a generator or its binary layout.
     struct Hash

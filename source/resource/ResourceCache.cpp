@@ -220,11 +220,11 @@ namespace spartan
         const string& path
     )
     {
+        // Normalizing a path may allocate and convert between UTF-8 and UTF-16.
+        // Keep that work out of the lock shared by all asset workers.
+        const string key = resource_path_key(path);
         lock_guard<recursive_mutex> guard(m_mutex);
-
-        const auto it = m_resources_by_path.find(
-            resource_path_key(path)
-        );
+        const auto it = m_resources_by_path.find(key);
         return
             it != m_resources_by_path.end() ?
             it->second :
@@ -277,24 +277,28 @@ namespace spartan
     {
         lock_guard<recursive_mutex> lock(m_mutex);
         const string relative = FileSystem::GetRelativePath(path);
+        const string name = FileSystem::GetFileNameWithoutExtensionFromFilePath(relative);
         if (relative == resource.m_resource_file_path)
         {
-            SetResourceLabel(resource, FileSystem::GetFileNameWithoutExtensionFromFilePath(relative));
+            SetResourceLabel(resource, name);
             return;
         }
         const auto old = m_resources_by_path.find(resource_key(resource));
         shared_ptr<IResource> cached = old != m_resources_by_path.end() && old->second.get() == &resource ? old->second : nullptr;
-        const string key = resource_path_key(relative.empty() ? string("runtime:") + resource.GetResourceTypeCstr() + ":" : relative);
-        const auto existing = m_resources_by_path.find(key);
-        if (cached && existing != m_resources_by_path.end() && existing->second != cached)
+        if (cached)
         {
-            SP_LOG_ERROR("Resource path already cached: %s", relative.c_str());
-            return;
+            const string key = resource_path_key(relative.empty() ? string("runtime:") + resource.GetResourceTypeCstr() + ":" : relative);
+            const auto existing = m_resources_by_path.find(key);
+            if (existing != m_resources_by_path.end() && existing->second != cached)
+            {
+                SP_LOG_ERROR("Resource path already cached: %s", relative.c_str());
+                return;
+            }
+            m_resources_by_path.erase(old);
+            m_resources_by_path.emplace(key, cached);
         }
-        if (cached) m_resources_by_path.erase(old);
         resource.m_resource_file_path = relative;
-        resource.SpartanObject::SetObjectName(FileSystem::GetFileNameWithoutExtensionFromFilePath(relative));
-        if (cached) m_resources_by_path.emplace(resource_key(resource), cached);
+        resource.SpartanObject::SetObjectName(name);
     }
 
     void ResourceCache::SetResourceName(IResource& resource, const string& name)
@@ -355,8 +359,8 @@ namespace spartan
 
     mutex& ResourceCache::GetInFlightMutex(const string& path)
     {
-        lock_guard<mutex> lock(m_in_flight_map_mutex);
         const string key = resource_path_key(path);
+        lock_guard<mutex> lock(m_in_flight_map_mutex);
         auto it = m_in_flight_mutexes.find(key);
         if (it == m_in_flight_mutexes.end())
         {

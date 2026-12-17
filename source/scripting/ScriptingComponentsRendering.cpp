@@ -163,12 +163,13 @@ namespace spartan::scripting
                     },
                     [](Render& self, Material* material)
                     {
-                        // accepts the raw pointer that GetMaterial returns by resolving the cached shared_ptr
+                        // GetMaterial returns a raw view of the cached object. Recover
+                        // that exact owner, even when other assets share its name.
                         if (material)
                         {
-                            if (std::shared_ptr<Material> cached = ResourceCache::GetByName<Material>(material->GetObjectName()))
+                            if (auto cached = material->weak_from_this().lock())
                             {
-                                self.SetMaterial(cached);
+                                self.SetMaterial(std::static_pointer_cast<Material>(cached));
                             }
                         }
                     },

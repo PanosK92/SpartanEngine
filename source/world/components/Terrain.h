@@ -296,6 +296,7 @@ namespace spartan
         void PushToRenderer() const;
         bool IsCpuGenerationPending() const { return m_worker_busy.load(std::memory_order_acquire) != 0; }
         bool IsGenerating() const { return m_is_generating.load(); }
+        bool IsPopulatingProps() const { return static_cast<bool>(m_props_population_step); }
         bool IsMeshCommitPending() const { return m_gpu_commit_pending.load(std::memory_order_acquire); }
         bool IsSurfaceCommitPending() const { return m_surface_commit_pending; }
         void Tick() override;
@@ -348,6 +349,8 @@ namespace spartan
         // fine height pages over the coarse cells a pad reshapes, the terrain surface itself, not an
         // overlay, the coarse mesh sinks just under them and its collision gets a hole per page cell
         bool IsDetailCell(uint32_t cell_x, uint32_t cell_z) const;
+        // PhysX heightfield sample indices in deterministic grid traversal order.
+        std::vector<uint32_t> CollectHeightfieldHoles(uint32_t x_start, uint32_t z_start, uint32_t x_count, uint32_t z_count) const;
         uint32_t GetDetailSubdivisions() const;
         // entity local height of the pages at a local xz, false where the coarse grid is the surface
         bool SampleDetailLocal(float local_x, float local_z, float& height_out) const;
@@ -442,6 +445,7 @@ namespace spartan
         void BakeTerrainMaps(bool allow_cache);
         void UploadTerrainMaps();
         void BuildCpuMesh();
+        void FinishPreload();
         void BuildTileMesh(Mesh& mesh, const bool stream_geometry);
         void CommitGpu();
         void FinalizeSurfaceCommit();
@@ -670,6 +674,7 @@ namespace spartan
         std::vector<uint8_t> m_prop_mask_pixels; // r=grass g=trees b=rocks
         std::vector<uint8_t> m_prop_mask_seed;
         std::vector<math::Vector4> m_road_exclusions; // header, grid ranges, then projected triangle pairs
+        std::vector<std::array<uint32_t, 2>> m_road_exclusions_pending;
         uint64_t m_road_exclusions_hash = 0;
         std::shared_ptr<RHI_Buffer> m_road_exclusion_buffer;
         bool m_road_exclusion_buffer_dirty = true;
@@ -736,6 +741,8 @@ namespace spartan
         bool m_defer_surface_commit = false;
         std::function<bool()> m_props_population_step;
         std::shared_ptr<Mesh> m_mesh_pending;
+        struct Preload;
+        std::unique_ptr<Preload> m_preload;
         uint32_t m_height_samples         = 0;
         uint32_t m_vertex_count           = 0;
         uint32_t m_index_count            = 0;

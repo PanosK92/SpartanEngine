@@ -47,6 +47,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Ragdoll.h"
 #include "components/RaceDriver.h"
 #include "../resource/ResourceCache.h"
+#include "../resource/import/ModelImporter.h"
+#include "../car/CarPresets.h"
 #include "../rhi/RHI_Texture.h"
 #include "../rendering/Material.h"
 #include "../rendering/Renderer.h"
@@ -56,6 +58,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../physics/PhysicsWorld.h"
 #include "../input/Input.h"
 #include "../core/Timer.h"
+#include "../core/Window.h"
+#include "../rhi/RHI_Compiler.h"
 #include "../memory/Allocator.h"
 #include "../memory/GpuMemory.h"
 #include "../rhi/RHI_Device.h"
@@ -362,7 +366,6 @@ namespace spartan
         uint64_t collision_revision = 0;
         Vector3 collision_position;
         bool collision_had_camera = false;
-        bool collision_was_playing = false;
         bool tracking_controller = false;
 
         void update_controller_interest(bool playing);
@@ -398,7 +401,10 @@ namespace spartan
             const bool playing = Engine::IsFlagSet(EngineMode::Playing);
             update_controller_interest(playing);
             const uint64_t revision = PhysicsWorld::GetCollisionInterestRevision();
-            const bool state_changed = collision_had_camera != bool(camera) || collision_was_playing != playing;
+            // Play and Stop leave the same static actors in the same grid.
+            // The controller interest, edits, teleports and retry list already
+            // invalidate their affected regions on either transition.
+            const bool state_changed = collision_had_camera != bool(camera);
             // Deactivation already has a wide hysteresis margin over activation; only re-query the spatial grid once the camera moves >= 2 m.
             const bool camera_moved = camera && (!collision_had_camera || Vector3::DistanceSquared(collision_position, position) >= 4.0f);
             const bool revision_changed = revision != collision_revision || collision_had_camera != bool(camera);
@@ -454,7 +460,6 @@ namespace spartan
             // frame even as the player descends through the activation radius.
             if (camera_moved || state_changed)
                 collision_position = position;
-            collision_was_playing = playing;
             CountWorldWork(WorldWork::physics_streaming_candidates, work.size());
             for (Entity* entity : work)
             {
@@ -507,13 +512,14 @@ namespace spartan
                 render_dirty.store(true, memory_order_relaxed);
             }
 
-            void Remove(Entity* entity)
+            template<typename Removed>
+            void RemoveIf(Removed removed)
             {
                 for (auto* list : {&lights, &ragdolls, &race_drivers, &logic, &icons, &particles, &volumes, &terrains, &ambient})
-                    erase(*list, entity);
-                erase_if(pretick, [entity](const Entity::PreTickGate* gate) { return gate->entity == entity; });
+                    erase_if(*list, removed);
+                erase_if(pretick, [&](const Entity::PreTickGate* gate) { return removed(gate->entity); });
                 // A resolve may already have excluded the queued removal.
-                if (erase(render, entity))
+                if (erase_if(render, removed))
                     render_dirty.store(true, memory_order_relaxed);
             }
         } views;
@@ -571,7 +577,7 @@ namespace spartan
         vector<uint64_t> detail_collisions;
         vector<uint64_t> detail_additions;
         vector<uint64_t> detail_removals;
-        enum class WorldIoState : uint8_t { Idle, Saving, Loading, Preparing };
+        enum class WorldIoState : uint8_t { Idle, Saving, Loading, Preparing, Warming };
         struct WorldIoOperation
         {
             atomic<WorldIoState> state = WorldIoState::Idle;
@@ -587,8 +593,10 @@ namespace spartan
             ProgressTask pending_progress;
             uint64_t pending_frame = 0;
             Stopwatch load_timer;
+            Stopwatch warmup_timer;
             WorldPreparation preparation;
             uint64_t geometry_upload_bytes = 0;
+            uint32_t settled_frames = 0;
         };
         WorldIoOperation io;
         BoundingBox bounding_box    = BoundingBox::Unit;
@@ -660,7 +668,7 @@ namespace spartan
             return current;
         }
 
-        void untrack_entity(Entity* entity)
+        void untrack_entity(Entity* entity, bool remove_from_lists = true)
         {
             if (!entity)
             {
@@ -684,8 +692,11 @@ namespace spartan
                 light = nullptr;
             }
 
-            views.Remove(entity);
-            erase(entities_pending, entity);
+            if (remove_from_lists)
+            {
+                views.RemoveIf([entity](Entity* item) { return item == entity; });
+                erase(entities_pending, entity);
+            }
         }
 
         PlaySession play;
@@ -933,24 +944,30 @@ namespace spartan
             }
         }
 
+        // Play can remove an entire population at once. Compact each borrowed
+        // view once instead of scanning all island renders for every actor.
+        const bool batch = removed.size() > 8;
+        if (batch)
+        {
+            const unordered_set<Entity*> doomed(removed.begin(), removed.end());
+            auto removed_entity = [&](Entity* entity) { return doomed.contains(entity); };
+            views.RemoveIf(removed_entity);
+            erase_if(entities_pending, removed_entity);
+        }
+        bool reset_scene = false;
         for (Entity* entity : removed)
         {
-            untrack_entity(entity);
-
-            // Streamed detail chunks share their terrain's material. Refresh the
-            // borrowed list without evicting every material and light on the island.
-            if (entity->IsTransient() && entity->GetObjectName().starts_with("terrain_detail_") && !entity->GetComponent<Light>())
-            {
-                // RemoveEntity requested a resolve. If it already ran, the chunk
-                // was excluded then and there is no second scene change.
-                Renderer::InvalidateMaterialList();
-            }
-            else
-            {
-                Renderer::ResetSceneChanges();
-                resolve = true;
-            }
+            untrack_entity(entity, !batch);
+            // Streamed detail chunks share their terrain's material.
+            reset_scene |= !entity->IsTransient() || !entity->GetObjectName().starts_with("terrain_detail_") || entity->GetComponent<Light>();
         }
+        if (reset_scene)
+        {
+            Renderer::ResetSceneChanges();
+            resolve = true;
+        }
+        else if (!removed.empty())
+            Renderer::InvalidateMaterialList();
 
         // Close each gap once, moving only the surviving ranges.
         for (size_t i = 0; i < indices.size(); ++i)
@@ -1048,6 +1065,7 @@ namespace spartan
             entities_by_id.clear();
             collision_grid = {};
             collision_retry.clear();
+            collision_had_camera = false;
             previous_collision_regions.clear();
             collision_revision = 0;
             pending_to_delete.swap(entities_pending);
@@ -1076,7 +1094,6 @@ namespace spartan
 
     void World::Shutdown()
     {
-        generated_cache::CancelMaintenance();
         ClearScene();
         Physics::ClearSharedCollisionMeshes();
         generated_cache::ClosePack();
@@ -1290,7 +1307,32 @@ namespace spartan
 
         SP_PROFILE_CPU();
 
-        if (IsPreparing())
+        if (IsWarmingUp())
+        {
+            // The editor renders the published view beneath its loading UI. Do
+            // not step simulation or hand control to scripts until it settles.
+            RenderThread::WaitForIdle();
+            if (!Window::IsMinimized())
+            {
+                const auto blas = Renderer::GetBlasStatus();
+                const auto pages = GeometryBuffer::GetPageStatistics();
+                const bool busy = blas.active || (!pages.evictions && pages.pending) || GeometryBuffer::GetPendingUploadBytes() ||
+                    !RHI_Compiler::Shaders().IsIdle() || RHI_Device::GetPipelineCompilingCount() || ThreadPool::AreTasksRunning();
+                if (busy && io.warmup_timer.GetElapsedTimeMs() < 30000.0f)
+                {
+                    io.settled_frames = 0;
+                    return;
+                }
+                if (++io.settled_frames < 2) return;
+                // A world with continuous page churn or perpetual custom jobs
+                // must still be editable, even if it never reaches idle.
+                if (busy) SP_LOG_WARNING("First frame warmup still active after 30 seconds (BLAS %u, pages %u)", blas.remaining, static_cast<uint32_t>(pages.pending));
+            }
+            world_progress.Finish();
+            io.state.store(WorldIoState::Idle, memory_order_release);
+            SP_LOG_INFO("World ready: %.2f ms from load request", io.load_timer.GetElapsedTimeMs());
+        }
+        else if (IsPreparing())
         {
             if (!io.preparation.Tick(entities, world_progress, callbacks.prepare ? callbacks.prepare : TerrainSystem::PrepareWorld, [] { ProcessPendingRemovals(); })) return;
             if (!io.geometry_upload_bytes)
@@ -1319,12 +1361,24 @@ namespace spartan
             log_gpu_geometry("world ready");
             memory_steady_log_pending = true;
             for (const string& line : generated_cache::GetStatistics()) SP_LOG_INFO("Bake cache %s", line.c_str());
-            world_progress.Finish();
-            SP_LOG_INFO("World ready: %.2f ms from load request", io.load_timer.GetElapsedTimeMs());
             log_cpu_memory("world ready");
-            // Cache maintenance and checksum index save run on a dedicated low-priority thread off ThreadPool so they never block World ready or ThreadPool::Flush.
-            generated_cache::StartBackgroundMaintenance(GetResourceDirectory());
-            io.state.store(WorldIoState::Idle, memory_order_release);
+            if (GetCamera() && Engine::IsFlagSet(EngineMode::EditorVisible) && !Engine::IsHeadless())
+            {
+                ProcessPendingAdditions();
+                resolve = true;
+                Renderer::ResetSceneChanges();
+                GetCamera()->RefreshMatrices();
+                io.warmup_timer.Start();
+                io.settled_frames = 0;
+                world_progress.SetStep("Preparing the first frame");
+                io.state.store(WorldIoState::Warming, memory_order_release);
+            }
+            else
+            {
+                world_progress.Finish();
+                io.state.store(WorldIoState::Idle, memory_order_release);
+                SP_LOG_INFO("World ready: %.2f ms from load request", io.load_timer.GetElapsedTimeMs());
+            }
         #if defined(__EMSCRIPTEN__)
             if (!file_path.empty())
             {
@@ -1355,7 +1409,7 @@ namespace spartan
 
         // notify listeners on the first tick after loading completes
         // any final pending entities are drained so subscribers see a fully populated scene
-        if (io.notify_loaded)
+        if (io.notify_loaded && !IsWarmingUp())
         {
             io.notify_loaded = false;
             ProcessPendingAdditions();
@@ -1373,7 +1427,7 @@ namespace spartan
         }
 
         // PlaySession owns the transition state; there is no second editor/play flag to drift.
-        if (Engine::IsFlagSet(EngineMode::Playing) && !play.IsActive())
+        if (!IsWarmingUp() && Engine::IsFlagSet(EngineMode::Playing) && !play.IsActive())
         {
             ProcessPendingAdditions();
             play.Begin(entities, callbacks);
@@ -1389,7 +1443,7 @@ namespace spartan
             if (IsLoadingFromFile()) return;
         }
 
-        if (Engine::IsPlayingUnpaused() && !play.IsStarting())
+        if (!IsWarmingUp() && Engine::IsPlayingUnpaused() && !play.IsStarting())
         {
             if (Light* light = GetDirectionalLight(); light && light->GetFlag(LightFlags::DayNightCycle))
                 Environment::Tick(Timer::GetDeltaTimeSec());
@@ -1401,7 +1455,7 @@ namespace spartan
         play.Tick();
 
         // during boot keep rendering, but skip sim ticks and the per entity change scan
-        if (!play.IsStarting())
+        if (!play.IsStarting() && !IsWarmingUp())
         {
             if (Engine::IsPlayingUnpaused())
                 if (callbacks.before_tick) callbacks.before_tick(static_cast<float>(Timer::GetDeltaTimeSec()));
@@ -2942,7 +2996,12 @@ namespace spartan
     bool World::IsLoadingFromFile()
     {
         const auto state = io.state.load(memory_order_acquire);
-        return state == WorldIoState::Loading || state == WorldIoState::Preparing;
+        return state == WorldIoState::Loading || state == WorldIoState::Preparing || state == WorldIoState::Warming;
+    }
+
+    bool World::IsWarmingUp()
+    {
+        return io.state.load(memory_order_acquire) == WorldIoState::Warming;
     }
 
     bool World::IsPreparing()
@@ -3072,23 +3131,11 @@ namespace spartan
                 // deserialize the resources before loading the world (XML), as it references them
                 {
                     string directory = world_file_path_to_resource_directory(file_path);
+                    const double setup_ms = timer.GetElapsedTimeMs();
 
                     {
-                        // Only private world directories contain legacy bare resources.
-                        // Root XML files such as game.xml are never material candidates.
-                        vector<string> directory_files = directory != "./" && FileSystem::IsDirectory(directory)
-                            ? FileSystem::GetFilesInDirectory(directory) : vector<string>{};
-                        for (const char* type_directory : { "meshes/", "materials/", "textures/" })
-                        {
-                            if (FileSystem::IsDirectory(directory + type_directory))
-                            {
-                                const vector<string> type_files = FileSystem::GetFilesInDirectory(directory + type_directory);
-                                directory_files.insert(directory_files.end(), type_files.begin(), type_files.end());
-                            }
-                        }
                         vector<string> files;
                         unordered_set<string> resource_paths;
-                        unordered_multimap<string, string> resources_by_name;
                         auto is_native_sv = [](string_view path) -> bool
                         {
                             const size_t dot = path.rfind('.');
@@ -3121,40 +3168,70 @@ namespace spartan
 #endif
                             return key;
                         };
-                        unordered_set<string> known_directory_keys;
-                        known_directory_keys.reserve(directory_files.size());
-                        for (const string& path : directory_files)
+                        // Most resources have explicit paths. Build the legacy filename
+                        // index only when an actual name needs resolving.
+                        unordered_multimap<string, string> resources_by_name;
+                        bool names_indexed = false;
+                        auto add_path = [&](const string& path)
                         {
-                            if (is_native_sv(path))
+                            if (resource_paths.insert(normalize_key(path)).second) files.push_back(path);
+                        };
+                        auto add_named = [&](const string& name)
+                        {
+                            if (name.empty()) return;
+                            if (!names_indexed)
                             {
-                                resources_by_name.emplace(FileSystem::GetFileNameWithoutExtensionFromFilePath(path), path);
-                                known_directory_keys.insert(normalize_key(path));
+                                for (const char* folder : { "", "meshes/", "materials/", "textures/" })
+                                {
+                                    // Root XML files such as game.xml are never material candidates.
+                                    if (!*folder && directory == "./") continue;
+                                    if (!FileSystem::IsDirectory(directory + folder)) continue;
+                                    for (const string& file : FileSystem::GetFilesInDirectory(directory + folder))
+                                    {
+                                        if (is_native_sv(file))
+                                            resources_by_name.emplace(FileSystem::GetFileNameWithoutExtensionFromFilePath(file), file);
+                                    }
+                                }
+                                names_indexed = true;
                             }
-                        }
-                        unordered_map<string, bool> dependency_exists;
-                        dependency_exists.reserve(512);
-                        auto add_dependency = [&](string_view path_sv) -> bool
+                            const auto [begin, end] = resources_by_name.equal_range(name);
+                            for (auto it = begin; it != end; ++it) add_path(it->second);
+                        };
+                        constexpr uintmax_t unknown_size = static_cast<uintmax_t>(-1);
+                        unordered_map<string, uintmax_t> dependency_sizes;
+                        vector<pair<string, string>> dependencies;
+                        unordered_map<string, pugi::xml_document> prefabs;
+                        auto queue_dependency = [&](string_view path, string_view fallback = {})
                         {
-                            if (path_sv.empty() || !is_native_sv(path_sv)) return false;
-                            string path(path_sv);
-                            if (auto found = dependency_exists.find(path); found != dependency_exists.end()) return found->second;
-                            const string key = normalize_key(path_sv);
-                            const bool exists = resource_paths.contains(key) || known_directory_keys.contains(key) || FileSystem::IsFile(path);
-                            dependency_exists.emplace(path, exists);
-                            if (exists && resource_paths.insert(key).second) files.push_back(std::move(path));
-                            return exists;
+                            if (path.empty() && fallback.empty()) return;
+                            if (!path.empty() && !dependency_sizes.try_emplace(string(path), unknown_size).second && fallback.empty()) return;
+                            dependencies.emplace_back(path, fallback);
                         };
                         function<void(pugi::xml_node)> collect_dependencies = [&](pugi::xml_node node)
                         {
                             // Ownership includes retired files awaiting cleanup; it is not a live reference.
                             if (strcmp(node.name(), "OwnedResources") == 0) return;
+                            if (strcmp(node.name(), "prefab") == 0)
+                            {
+                                const string file = node.attribute("file").as_string();
+                                if (file.ends_with(".prefab"))
+                                {
+                                    auto [it, inserted] = prefabs.try_emplace(file);
+                                    if (inserted && it->second.load_file(file.c_str()))
+                                    {
+                                        // Preload file-prefab geometry before sequential entity creation.
+                                        for (auto entity : it->second.child("Prefab").children("Entity"))
+                                            collect_dependencies(entity);
+                                    }
+                                }
+                            }
                             for (pugi::xml_attribute attribute : node.attributes())
                             {
                                 const string_view value(attribute.value());
-                                if (is_native_sv(value)) add_dependency(value);
+                                if (is_native_sv(value)) queue_dependency(value);
                                 // IResource derives its lookup name from the filename stem.
                                 const string_view name(attribute.name());
-                                if (name.size() > 5 && name.ends_with("_name"))
+                                if (!value.empty() && name.size() > 5 && name.ends_with("_name"))
                                 {
                                     char path_attr[128];
                                     const size_t stem_len = name.size() - 5;
@@ -3163,15 +3240,40 @@ namespace spartan
                                         memcpy(path_attr, name.data(), stem_len);
                                         memcpy(path_attr + stem_len, "_path", 6);
                                         const string_view saved_path(node.attribute(path_attr).value());
-                                        if (add_dependency(saved_path)) continue;
+                                        if (is_native_sv(saved_path))
+                                        {
+                                            queue_dependency(saved_path, value);
+                                            continue;
+                                        }
                                     }
-                                    const auto [begin, end] = resources_by_name.equal_range(string(value));
-                                    for (auto it = begin; it != end; ++it) add_dependency(it->second);
+                                    queue_dependency({}, value);
                                 }
                             }
                             for (pugi::xml_node child : node.children()) collect_dependencies(child);
                         };
                         collect_dependencies(world_node);
+                        const double scan_ms = timer.GetElapsedTimeMs() - setup_ms;
+                        // Probe each unique source once across the pool. Resolve names in
+                        // XML order so the same path wins even when an old path is missing.
+                        vector<pair<const string, uintmax_t>*> probes;
+                        for (auto& item : dependency_sizes) probes.push_back(&item);
+                        if (!probes.empty())
+                        {
+                            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+                            {
+                                for (uint32_t i = first; i < last; ++i)
+                                {
+                                    error_code error;
+                                    probes[i]->second = filesystem::file_size(probes[i]->first, error);
+                                }
+                            }, static_cast<uint32_t>(probes.size()));
+                        }
+                        for (const auto& [path, fallback] : dependencies)
+                        {
+                            if (!path.empty() && dependency_sizes.at(path) != unknown_size) add_path(path);
+                            else add_named(fallback);
+                        }
+                        const double resolve_ms = timer.GetElapsedTimeMs() - setup_ms - scan_ms;
 
                         // Parse referenced material XMLs in parallel to discover native texture dependencies.
                         vector<string> material_dep_files;
@@ -3232,19 +3334,31 @@ namespace spartan
                                 {
                                     if (!entry.empty() && entry[0] == '\1')
                                     {
-                                        const auto [begin, end] = resources_by_name.equal_range(entry.substr(1));
-                                        for (auto it = begin; it != end; ++it) add_dependency(it->second);
+                                        add_named(entry.substr(1));
                                     }
-                                    else if (!add_dependency(entry))
+                                    else
                                     {
-                                        missing_material_inputs.try_emplace(entry, material_dep_files[i]);
+                                        auto [it, inserted] = dependency_sizes.try_emplace(entry, unknown_size);
+                                        if (inserted)
+                                        {
+                                            error_code error;
+                                            it->second = filesystem::file_size(entry, error);
+                                        }
+                                        if (it->second != unknown_size) add_path(entry);
+                                        else missing_material_inputs.try_emplace(entry, material_dep_files[i]);
                                     }
                                 }
                             }
                         }
-                        project_health::ReportWorld(file_path, world_node, files, missing_material_inputs);
-                        SP_LOG_INFO("World dependencies: %zu native resources referenced, %zu files in resource directory",
-                            files.size(), directory_files.size());
+                        // Health checks read the same immutable XML and finish before entity
+                        // creation. Keep the diagnostic scan off the resource critical path.
+                        auto health = ThreadPool::RunDetached([&]
+                        {
+                            project_health::ReportWorld(file_path, world_node, files, missing_material_inputs);
+                        });
+                        future<void> car_catalogue;
+                        SP_LOG_INFO("World dependencies: %zu native resources referenced (setup %.2f ms, XML scan %.2f ms, file checks %.2f ms, materials %.2f ms)",
+                            files.size(), setup_ms, scan_ms, resolve_ms, timer.GetElapsedTimeMs() - setup_ms - scan_ms - resolve_ms);
 
                         // bucket files by type so we can fan each bucket out across the thread pool
                         // sequential loads here used to dominate world load time on texture heavy scenes
@@ -3307,19 +3421,24 @@ namespace spartan
                         {
                             struct ResourceJob
                             {
-                                enum class Type : uint8_t { Texture, Mesh, ForeignMesh } type;
+                                enum class Type : uint8_t { Texture, Mesh, ForeignMesh, ImportMaterial } type;
                                 string path;
                                 uint64_t size_bytes = 0;
                                 uint32_t mesh_flags = 0;
+
+                                int priority() const
+                                {
+                                    if (type == Type::ImportMaterial) return 2;
+                                    if (type == Type::ForeignMesh) return 1;
+                                    return 0;
+                                }
                             };
 
                             vector<ResourceJob> jobs;
                             jobs.reserve(texture_paths.size() + mesh_paths.size() + 8);
                             auto add_job = [&jobs](const ResourceJob::Type type, const string& path, const uint32_t mesh_flags = 0)
                             {
-                                error_code ignored;
-                                const uint64_t size_bytes = filesystem::file_size(path, ignored);
-                                jobs.push_back({ type, path, ignored ? 0ull : size_bytes, mesh_flags });
+                                jobs.push_back({ type, path, 0, mesh_flags });
                             };
                             for (const string& path : texture_paths)
                             {
@@ -3330,10 +3449,11 @@ namespace spartan
                                 add_job(ResourceJob::Type::Mesh, path);
                             }
 
-                            // Also preload car prefab body/wheel models in Pass 1 so they load in parallel across all cores
-                            // instead of stalling sequentially inside Entity::Load.
+                            const size_t native_count = jobs.size();
+                            // Include prefab and terrain imports in the initial parallel batch.
                             {
-                                unordered_set<string> queued_car_meshes;
+                                unordered_set<string> queued_models;
+                                vector<pugi::xml_node> terrains;
                                 auto enqueue_car_file = [&](const string& car_file, const bool drivable)
                                 {
                                     if (car_file.empty()) return;
@@ -3341,11 +3461,22 @@ namespace spartan
                                     if (!car_doc.load_file(car_file.c_str())) return;
                                     pugi::xml_node car_node = car_doc.child("car");
                                     if (!car_node) return;
+                                    // The first car registers its entire catalogue for the HUD.
+                                    // Keep its preset first, as in Car::Create, and finish the
+                                    // catalogue before entities or scripts can read the registry.
+                                    if (!car_catalogue.valid())
+                                    {
+                                        car_catalogue = ThreadPool::RunDetached([car_file]
+                                        {
+                                            if (::car::load_car_file(car_file))
+                                                ::car::load_car_directory(FileSystem::GetDirectoryFromFilePath(car_file));
+                                        });
+                                    }
                                     const uint32_t base_flags = Mesh::GetDefaultFlags() & ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
                                     if (pugi::xml_node body_node = car_node.child("body"))
                                     {
                                         const string model = body_node.attribute("model").as_string("");
-                                        if (!model.empty() && queued_car_meshes.insert(model).second)
+                                        if (!model.empty() && queued_models.insert(model).second)
                                         {
                                             const uint32_t flags = drivable ? (base_flags | static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry)) : base_flags;
                                             add_job(ResourceJob::Type::ForeignMesh, model, flags);
@@ -3354,7 +3485,7 @@ namespace spartan
                                     if (pugi::xml_node wheels_node = car_node.child("wheels"))
                                     {
                                         const string model = wheels_node.attribute("model").as_string("");
-                                        if (!model.empty() && queued_car_meshes.insert(model).second)
+                                        if (!model.empty() && queued_models.insert(model).second)
                                         {
                                             add_job(ResourceJob::Type::ForeignMesh, model, base_flags);
                                         }
@@ -3373,23 +3504,19 @@ namespace spartan
                                             {
                                                 enqueue_car_file(file, child.attribute("drivable").as_bool(false));
                                             }
-                                            else if (file.size() > 7 && file.compare(file.size() - 7, 7, ".prefab") == 0)
+                                            else if (auto it = prefabs.find(file); it != prefabs.end())
                                             {
-                                                pugi::xml_document prefab_doc;
-                                                if (prefab_doc.load_file(file.c_str()))
+                                                const auto prefab = it->second.child("Prefab").child("prefab");
+                                                if (string_view(prefab.attribute("type").value()) == "car")
                                                 {
-                                                    if (pugi::xml_node p = prefab_doc.child("Prefab").child("prefab"))
-                                                    {
-                                                        if (string_view(p.attribute("type").as_string("")) == "car")
-                                                        {
-                                                            const bool drivable = child.attribute("drivable")
-                                                                ? child.attribute("drivable").as_bool(false)
-                                                                : p.attribute("drivable").as_bool(false);
-                                                            enqueue_car_file(p.attribute("file").as_string(""), drivable);
-                                                        }
-                                                    }
+                                                    const bool drivable = child.attribute("drivable").as_bool(prefab.attribute("drivable").as_bool(false));
+                                                    enqueue_car_file(prefab.attribute("file").value(), drivable);
                                                 }
                                             }
+                                        }
+                                        else if (string_view(child.name()) == "terrain")
+                                        {
+                                            terrains.push_back(child);
                                         }
                                         else if (string_view(child.name()) == "Entity")
                                         {
@@ -3401,23 +3528,74 @@ namespace spartan
                                 {
                                     scan_prefabs(entities_scan);
                                 }
+                                // Keep the same import flags as before if a car also uses this model.
+                                for (const auto& terrain : terrains)
+                                {
+                                    WorldHelpers::CollectScatterImports(terrain, [&](const string& path, uint32_t flags)
+                                    {
+                                        if (queued_models.insert(path).second)
+                                            add_job(ResourceJob::Type::ForeignMesh, path, flags);
+                                    });
+                                }
+                            }
+
+                            if (jobs.size() > native_count)
+                            {
+                                vector<vector<string>> imports(jobs.size() - native_count);
+                                ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+                                {
+                                    for (uint32_t i = first; i < last; ++i)
+                                    {
+                                        const auto& job = jobs[native_count + i];
+                                        imports[i] = ModelImporter::GetCachedMaterials(job.path, job.mesh_flags);
+                                    }
+                                }, static_cast<uint32_t>(imports.size()));
+                                unordered_set<string> queued_materials;
+                                for (const auto& paths : imports)
+                                {
+                                    for (const auto& path : paths)
+                                    {
+                                        if (queued_materials.insert(path).second && FileSystem::IsEngineMaterialFile(path))
+                                            add_job(ResourceJob::Type::ImportMaterial, path);
+                                    }
+                                }
                             }
 
                             if (!jobs.empty())
                             {
-                                // largest first, a 30 mb mesh picked up last would otherwise run alone at the end
+                                const uint32_t job_count = static_cast<uint32_t>(jobs.size());
+                                // Native files were already probed during discovery. Only additional
+                                // imports and name-only references need a filesystem call here.
+                                ThreadPool::ParallelLoop([&jobs, &dependency_sizes](uint32_t first, uint32_t last)
+                                {
+                                    for (uint32_t i = first; i < last; ++i)
+                                    {
+                                        if (const auto found = dependency_sizes.find(jobs[i].path); found != dependency_sizes.end())
+                                        {
+                                            if (found->second != unknown_size) jobs[i].size_bytes = found->second;
+                                            continue;
+                                        }
+                                        error_code error;
+                                        const uint64_t size = filesystem::file_size(jobs[i].path, error);
+                                        if (!error) jobs[i].size_bytes = size;
+                                    }
+                                }, job_count);
+
+                                // A small glTF can reference a large external binary and hundreds of materials.
+                                // Start imports early so they overlap native resource reads.
                                 sort(jobs.begin(), jobs.end(), [](const ResourceJob& a, const ResourceJob& b)
                                 {
+                                    if (a.priority() != b.priority()) return a.priority() > b.priority();
                                     return a.size_bytes > b.size_bytes;
                                 });
+                                const double discovery_ms = timer.GetElapsedTimeMs();
 
                                 // the loop only decides how many workers take part, each one pulls the next job
                                 // from a shared counter so a worker that lands on small files keeps going while
                                 // another is still inside a big one, static ranges left most of the pool idle
                                 atomic<uint32_t> next_job = 0;
-                                const uint32_t job_count  = static_cast<uint32_t>(jobs.size());
-                                vector<shared_ptr<Mesh>> loaded_meshes(job_count);
-                                ThreadPool::ParallelLoop([&jobs, &loaded_meshes, &next_job, job_count, resource_count](uint32_t, uint32_t)
+                                vector<shared_ptr<Mesh>> deferred_meshes(job_count);
+                                ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
                                 {
                                     for (uint32_t i = next_job.fetch_add(1, memory_order_relaxed); i < job_count; i = next_job.fetch_add(1, memory_order_relaxed))
                                     {
@@ -3428,16 +3606,33 @@ namespace spartan
                                                 texture->PrepareForGpu();
                                             }
                                         }
+                                        else if (jobs[i].type == ResourceJob::Type::ImportMaterial)
+                                        {
+                                            // Missing sidecars fall back to regular model import.
+                                            if (jobs[i].size_bytes > 0)
+                                                ResourceCache::Load<Material>(jobs[i].path);
+                                        }
                                         else if (jobs[i].type == ResourceJob::Type::ForeignMesh)
                                         {
                                             ResourceCache::Load<Mesh>(jobs[i].path, jobs[i].mesh_flags);
                                         }
                                         else
                                         {
-                                            // Defer CreateGpuBuffers so multi-submesh BuildParentPages can fan out across all threads outside this ParallelLoop
-                                            Mesh::SetDeferGpuBuffersOnCurrentThread(true);
-                                            loaded_meshes[i] = ResourceCache::Load<Mesh>(jobs[i].path);
-                                            Mesh::SetDeferGpuBuffersOnCurrentThread(false);
+                                            // Build small meshes while their data is hot. Multi-submesh
+                                            // assets can parallelize their parent page builds after the loop.
+                                            shared_ptr<Mesh> mesh;
+                                            {
+                                                struct DeferBuffers
+                                                {
+                                                    DeferBuffers() { Mesh::SetDeferGpuBuffersOnCurrentThread(true); }
+                                                    ~DeferBuffers() { Mesh::SetDeferGpuBuffersOnCurrentThread(false); }
+                                                } defer;
+                                                mesh = ResourceCache::Load<Mesh>(jobs[i].path);
+                                            }
+                                            if (mesh && mesh->GetSubMeshCount() >= 4)
+                                                deferred_meshes[i] = move(mesh);
+                                            else if (mesh)
+                                                mesh->CreateGpuBuffers();
                                         }
 
                                         if (resource_count > 0)
@@ -3446,42 +3641,14 @@ namespace spartan
                                         }
                                     }
                                 }, job_count);
+                                const double read_ms = timer.GetElapsedTimeMs() - discovery_ms;
 
-                                // Finalize GPU buffers: small meshes in parallel across meshes, large multi-submesh meshes at top level so BuildParentPages uses all cores
-                                vector<shared_ptr<Mesh>> small_meshes;
-                                vector<shared_ptr<Mesh>> multi_submesh_meshes;
-                                small_meshes.reserve(mesh_paths.size());
-                                for (shared_ptr<Mesh>& mesh : loaded_meshes)
+                                for (const auto& mesh : deferred_meshes)
                                 {
-                                    if (!mesh)
-                                    {
-                                        continue;
-                                    }
-                                    if (mesh->GetSubMeshCount() >= 4)
-                                    {
-                                        multi_submesh_meshes.push_back(move(mesh));
-                                    }
-                                    else
-                                    {
-                                        small_meshes.push_back(move(mesh));
-                                    }
+                                    if (mesh) mesh->CreateGpuBuffers();
                                 }
-                                if (!small_meshes.empty())
-                                {
-                                    atomic<uint32_t> next_small = 0;
-                                    const uint32_t small_count  = static_cast<uint32_t>(small_meshes.size());
-                                    ThreadPool::ParallelLoop([&small_meshes, &next_small, small_count](uint32_t, uint32_t)
-                                    {
-                                        for (uint32_t i = next_small.fetch_add(1, memory_order_relaxed); i < small_count; i = next_small.fetch_add(1, memory_order_relaxed))
-                                        {
-                                            small_meshes[i]->CreateGpuBuffers();
-                                        }
-                                    }, small_count);
-                                }
-                                for (shared_ptr<Mesh>& mesh : multi_submesh_meshes)
-                                {
-                                    mesh->CreateGpuBuffers();
-                                }
+                                SP_LOG_INFO("World load: discovery %.2f ms, %u resource jobs %.2f ms, deferred mesh buffers %.2f ms",
+                                    discovery_ms, job_count, read_ms, timer.GetElapsedTimeMs() - discovery_ms - read_ms);
                             }
                         }
 
@@ -3503,6 +3670,8 @@ namespace spartan
                                 }
                             }, material_count);
                         }
+                        health.get();
+                        if (car_catalogue.valid()) car_catalogue.get();
                     }
                 }
 

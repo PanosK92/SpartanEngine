@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "ThreadPool.h"
 #include "../input/Input.h"
 #include "../world/World.h"
+#include "../geometry/GeneratedCache.h"
 #include "../scripting/Scripting.h"
 #include "../physics/PhysicsWorld.h"
 #include "../profiling/Profiler.h"
@@ -237,6 +238,7 @@ namespace spartan
 
         // world must tear down first, DestroyAccelerationStructures and entity
         // destructors still need live meshes and materials from the resource cache
+        const string resources = World::IsLoadingFromFile() ? string() : World::GetResourceDirectory();
         World::Shutdown();
         scripting::shutdown(); // close lua while rhi is still live so script-owned resources release cleanly
         ThreadPool::Shutdown();
@@ -251,6 +253,7 @@ namespace spartan
         ImageImporter::Shutdown();
         FontImporter::Shutdown();
         Settings::Shutdown();
+        generated_cache::FinishSession(resources);
     }
 
     void Engine::TickSimulation()

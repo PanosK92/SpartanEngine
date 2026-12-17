@@ -2546,7 +2546,7 @@ namespace spartan
         // island's network on the window thread in a single frame.
         const auto take_batch = [](set<Spline*>& pending)
         {
-            const size_t count = min<size_t>(pending.size(), 64);
+            const size_t count = min<size_t>(pending.size(), 256);
             auto end = next(pending.begin(), count);
             vector<Spline*> batch(pending.begin(), end);
             pending.erase(pending.begin(), end);

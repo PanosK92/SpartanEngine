@@ -171,6 +171,7 @@ namespace spartan
         void GetGeometry(uint32_t sub_mesh_index, std::vector<uint32_t>* indices, std::vector<RHI_Vertex_PosTexNorTan>* vertices);
         // any level of a sub-mesh, the returned indices are local to the returned vertices
         bool ReadGeometry(uint32_t sub_mesh_index, std::vector<uint32_t>* indices, std::vector<RHI_Vertex_PosTexNorTan>* vertices);
+        uint64_t GetGeometryHash(uint32_t sub_mesh_index);
         bool HasGeometry(uint32_t sub_mesh_index) const;
         uint64_t GetMemoryUsage() const;
         uint64_t GetCpuBytes() const;

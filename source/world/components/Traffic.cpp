@@ -132,7 +132,7 @@ namespace spartan
         m_next_spawn_index = 0;
         if (m_follow_roads)
         {
-            if (m_road_network.edges.empty() || m_road_network_revision != Spline::GetRoadNetworkRevision())
+            if (m_road_network->edges.empty() || m_road_network_revision != Spline::GetRoadNetworkRevision())
             {
                 BuildRoadNetwork();
             }
@@ -148,7 +148,7 @@ namespace spartan
 
     void Traffic::Stop()
     {
-        if (m_preload_state)
+        if (m_preload_state && !m_preload_state->succeeded.load(memory_order_acquire))
         {
             // never spin wait on the main thread, the shared state keeps the worker safe until it finishes
             m_preload_state->cancelled.store(true, memory_order_release);
@@ -407,15 +407,26 @@ namespace spartan
             return;
         }
 
-        // reuse an in-flight or finished preload for the same car file
+        // Keep preloaded resources across Play/Stop, including a fresh fleet's
+        // paints when the script changes them without changing its car files.
         if (m_preload_state && !m_preload_state->cancelled.load(std::memory_order_acquire))
         {
-            return;
+            if (m_preload_state->car_path == m_car_path)
+            {
+                if (!m_car_path.empty()) return;
+                const auto& fleet = world_systems::GetConfig().traffic_fleet;
+                const auto& loaded = m_preload_state->fleet;
+                if (equal(fleet.begin(), fleet.end(), loaded.begin(), loaded.end(), [](const auto& a, const auto& b) {
+                    return a.file == b.file && a.red == b.red && a.green == b.green && a.blue == b.blue && a.metallic == b.metallic;
+                })) return;
+            }
+            m_preload_state->cancelled.store(true, memory_order_release);
         }
 
         m_preload_state = std::make_shared<PreloadState>();
         const std::shared_ptr<PreloadState> state = m_preload_state;
         const string car_path = m_car_path;
+        state->car_path = car_path;
         if (car_path.empty())
         {
             // Keep the exact order and paints that correspond to the meshes being preloaded.
@@ -466,7 +477,7 @@ namespace spartan
 
     void Traffic::SpawnNext()
     {
-        if (!m_preload_state || !m_preload_state->completed.load(std::memory_order_acquire))
+        if (m_next_spawn_index >= m_car_count || !m_preload_state || !m_preload_state->completed.load(std::memory_order_acquire))
         {
             return;
         }
@@ -478,15 +489,7 @@ namespace spartan
             return;
         }
 
-        if (m_next_spawn_index < m_car_count)
-        {
-            if (SpawnCar(m_next_spawn_index)) m_next_spawn_index++;
-        }
-
-        if (m_next_spawn_index >= m_car_count)
-        {
-            m_preload_state.reset();
-        }
+        if (SpawnCar(m_next_spawn_index)) m_next_spawn_index++;
     }
 
     bool Traffic::SpawnCar(uint32_t index)
@@ -593,15 +596,15 @@ namespace spartan
 
     void Traffic::BuildRoadNetwork()
     {
-        m_road_network = road_traffic::BuildWorldNetwork();
+        m_road_network = road_traffic::GetVehicleNetwork();
         // Some intersections contain several connected nodes within a
         // single road width. Chaining a turn at every one can send traffic
         // back across itself. Choose an external exit and let AppendJunction
         // draw one curve from the incoming lane to the outgoing lane.
         // The map's GPS also reads this network and still needs every
         // internal edge as a possible destination.
-        const auto& nodes = m_road_network.nodes;
-        const auto& edges = m_road_network.edges;
+        const auto& nodes = m_road_network->nodes;
+        const auto& edges = m_road_network->edges;
         m_junction_exits.assign(nodes.size(), {});
         vector<bool> grouped(nodes.size(), false);
         vector<size_t> junction;
@@ -646,7 +649,7 @@ namespace spartan
         Vector3 focus, velocity;
         if (!GetPlayerState(focus,velocity)) return false;
         Camera* camera=World::GetCamera();
-        const auto& edges=m_road_network.edges;
+        const auto& edges=m_road_network->edges;
         for (uint32_t attempt=0;attempt<96;++attempt)
         {
             size_t edge;float d;
@@ -685,7 +688,7 @@ namespace spartan
         {
             Vector3 forward=velocity.LengthSquared()>4 ? velocity.Normalized() :
                 camera ? camera->GetEntity()->GetForward() : Vector3::Forward;
-            m_population.Build(m_road_network,focus,forward,500);
+            m_population.Build(*m_road_network,focus,forward,500);
             m_population_timer=0;
         }
         if (m_recycle_timer<.1f) return;
@@ -702,10 +705,10 @@ namespace spartan
             if (!FindRoadSpawn(m_random_state,driver,position,rotation))
             {
                 road_traffic::Pose pose;
-                if (!reserved || !road_traffic::RelocateOutsideRace(m_road_network, focus, m_random_state, driver, pose))
+                if (!reserved || !road_traffic::RelocateOutsideRace(*m_road_network, focus, m_random_state, driver, pose))
                     continue;
                 driver.road_offset = 0.0f;
-                driver.approach_width = m_road_network.edges[driver.road_edge].width;
+                driver.approach_width = m_road_network->edges[driver.road_edge].width;
                 position = pose.position + Vector3::Up * .65f;
                 rotation = Quaternion::FromLookRotation(pose.tangent);
             }
@@ -721,7 +724,7 @@ namespace spartan
 
     void Traffic::UpdateRoadDriver(Driver& driver, float delta_time, const vector<RoadUser>& road_users)
     {
-        if (driver.road_edge >= m_road_network.edges.size() || driver.road_path.points.size() < 2) return;
+        if (driver.road_edge >= m_road_network->edges.size() || driver.road_path.points.size() < 2) return;
         auto& path = driver.road_path;
         if (driver.physics_active)
         {
@@ -737,9 +740,9 @@ namespace spartan
         // choice through the intersection for both physical and distant cars.
         for (uint32_t i = 0; i < 8 && path.Length() - driver.road_progress < 60.0f; ++i)
         {
-            const auto& incoming = m_road_network.edges[driver.road_edge];
+            const auto& incoming = m_road_network->edges[driver.road_edge];
             const auto& junction = m_junction_exits[incoming.to];
-            const auto& exits = junction.empty() ? m_road_network.nodes[incoming.to].exits : junction;
+            const auto& exits = junction.empty() ? m_road_network->nodes[incoming.to].exits : junction;
             size_t next = road_traffic::Network::ChooseExit(incoming, exits, driver.route_random);
             if (next == road_traffic::invalid) break;
 
@@ -750,7 +753,7 @@ namespace spartan
             const float radius = driver.limits.wheelbase / tanf(driver.limits.max_steer_angle);
             auto can_turn = [&](size_t edge)
             {
-                const auto exit = m_road_network.edges[edge].lane.Sample(0.0f);
+                const auto exit = m_road_network->edges[edge].lane.Sample(0.0f);
                 const Vector3 bisector = entry.tangent + exit.tangent;
                 // A circular turn needs a chord of 2 R sin(angle / 2)
                 // along the bisector of the entry and exit directions.
@@ -774,7 +777,7 @@ namespace spartan
             driver.approach_width = path.Length() - driver.road_progress > incoming.lane.Length()
                 ? std::min(driver.approach_width, incoming.width) : incoming.width;
             path.DiscardBehind(driver.road_progress);
-            m_road_network.AppendExit(path, driver.road_edge, next);
+            m_road_network->AppendExit(path, driver.road_edge, next);
             driver.road_edge = next;
         }
         const auto current = path.Sample(driver.road_progress);
@@ -787,7 +790,7 @@ namespace spartan
         if (driver.physics_active && driver.decision_time >= 0.2f)
         {
             driver.decision_time = 0.0f;
-            const auto& edge = m_road_network.edges[driver.road_edge];
+            const auto& edge = m_road_network->edges[driver.road_edge];
             const float width = path.Length() - driver.road_progress > edge.lane.Length()
                 ? std::min(driver.approach_width, edge.width) : edge.width;
             const float room = road_cross_section::TrafficOffset(width) - driver.limits.half_width - 0.4f;

@@ -7,11 +7,14 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 #include <functional>
+#include <string>
 
 //= INCLUDES ===============
 #include <vector>
 #include <cstdint>
 //==========================
+
+namespace pugi { class xml_node; }
 
 namespace spartan
 {
@@ -21,6 +24,10 @@ namespace spartan
     class WorldHelpers
     {
     public:
+        // Include authored scatter models in the initial parallel resource load.
+        static void CollectScatterImports(const pugi::xml_node& terrain,
+            const std::function<void(const std::string&, uint32_t)>& enqueue);
+
         // spawn biome-masked grass, rocks and trees on an existing terrain
         static void PopulateTerrainBiomeProps(class Terrain* terrain);
         // Main-thread steps; returns true when all camera-first tile batches are published.

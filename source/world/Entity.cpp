@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include <cstdio>
 #include <bit>
+#include <charconv>
 #include <sstream>
 #include "Entity.h"
 #include "Prefab.h"
@@ -84,29 +85,53 @@ namespace spartan
             node.append_attribute("scale")    = scale_text;
         }
 
+        // Parse the space-separated values emitted by save_transform directly
+        // from the XML buffer. Preserve stream parsing for legacy formats and
+        // platforms without floating-point from_chars.
+        template<typename... Values>
+        void read_transform(const char* text, Values&... values)
+        {
+            if (!*text) return;
+            const char* cursor = text;
+            const char* end = text + strlen(text);
+            auto read = [&](auto& value)
+            {
+                if constexpr (requires { std::from_chars(cursor, end, value); })
+                {
+                    while (cursor != end && *cursor == ' ') ++cursor;
+                    const auto result = std::from_chars(cursor, end, value);
+                    cursor = result.ptr;
+                    return result.ec == errc{} && std::isfinite(value);
+                }
+                return false;
+            };
+            if (!(read(values) && ...))
+            {
+                istringstream stream(text);
+                (stream >> ... >> values);
+            }
+        }
+
         void load_transform_override(Entity* entity, pugi::xml_node& node)
         {
             if (pugi::xml_attribute attr = node.attribute("position"))
             {
                 Vector3 position = entity->GetPositionLocal();
-                stringstream ss(attr.as_string());
-                ss >> position.x >> position.y >> position.z;
+                read_transform(attr.as_string(), position.x, position.y, position.z);
                 entity->SetPositionLocal(position);
             }
 
             if (pugi::xml_attribute attr = node.attribute("rotation"))
             {
                 Quaternion rotation = entity->GetRotationLocal();
-                stringstream ss(attr.as_string());
-                ss >> rotation.x >> rotation.y >> rotation.z >> rotation.w;
+                read_transform(attr.as_string(), rotation.x, rotation.y, rotation.z, rotation.w);
                 entity->SetRotationLocal(rotation);
             }
 
             if (pugi::xml_attribute attr = node.attribute("scale"))
             {
                 Vector3 scale = entity->GetScaleLocal();
-                stringstream ss(attr.as_string());
-                ss >> scale.x >> scale.y >> scale.z;
+                read_transform(attr.as_string(), scale.x, scale.y, scale.z);
                 entity->SetScaleLocal(scale);
             }
         }
@@ -278,6 +303,7 @@ namespace spartan
         if (HasTag("terrain_canopy") || HasTag("terrain_scrub")) World::InvalidateEntityViews();
         m_tags.clear();
         if (m_parent) ++m_parent->m_child_data_revision;
+        if (comma_separated.empty()) return;
         stringstream ss(comma_separated);
         string tag;
         while (getline(ss, tag, ','))
@@ -343,9 +369,13 @@ namespace spartan
 
     void Entity::Stop()
     {
-        for (auto& component : m_components)
+        // Match Start's sparse traversal. A callback can remove another
+        // component, so consult the live mask again after each call.
+        for (uint32_t next = 0; (m_component_mask >> next) != 0;)
         {
-            if (component)
+            const uint32_t index = next + std::countr_zero(m_component_mask >> next);
+            next = index + 1;
+            if (Component* component = m_components[index].get())
             {
                 component->Stop();
             }
@@ -667,23 +697,9 @@ namespace spartan
             SetObjectName(node.attribute("name").as_string(m_object_name.c_str()));
             SetTagsString(node.attribute("tags").as_string(""));
 
-            {
-                string pos_str = node.attribute("position").as_string();
-                stringstream ss(pos_str);
-                ss >> m_position_local.x >> m_position_local.y >> m_position_local.z;
-            }
-
-            {
-                string rot_str = node.attribute("rotation").as_string();
-                stringstream ss(rot_str);
-                ss >> m_rotation_local.x >> m_rotation_local.y >> m_rotation_local.z >> m_rotation_local.w;
-            }
-
-            {
-                string scale_str = node.attribute("scale").as_string();
-                stringstream ss(scale_str);
-                ss >> m_scale_local.x >> m_scale_local.y >> m_scale_local.z;
-            }
+            read_transform(node.attribute("position").as_string(), m_position_local.x, m_position_local.y, m_position_local.z);
+            read_transform(node.attribute("rotation").as_string(), m_rotation_local.x, m_rotation_local.y, m_rotation_local.z, m_rotation_local.w);
+            read_transform(node.attribute("scale").as_string(), m_scale_local.x, m_scale_local.y, m_scale_local.z);
             // Load can also restore an existing entity, whose local matrix is
             // already clean. These deserialized fields bypass the normal setters.
             m_local_matrix_dirty = true;

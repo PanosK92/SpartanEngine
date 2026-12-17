@@ -81,7 +81,7 @@ namespace spartan::wildlife
             return true;
         }
 
-        Entity* Spawn(Entity* parent, const char* species, const std::string& name, float roughness, float distance)
+        void Prepare(const char* species, float roughness)
         {
             if (!attempted)
             {
@@ -92,6 +92,11 @@ namespace spartan::wildlife
                     SP_LOG_ERROR("Could not load wildlife model %s.fauna", species);
                 }
             }
+        }
+
+        Entity* Spawn(Entity* parent, const char* species, const std::string& name, float roughness, float distance)
+        {
+            Prepare(species, roughness);
             if (!material) return nullptr;
 
             Entity* body = nullptr;

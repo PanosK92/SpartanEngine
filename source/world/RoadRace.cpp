@@ -83,7 +83,7 @@ namespace spartan::road_race
         // Preserve the frame that dismisses a prompt through the next car input poll.
         bool consumed = false;
         bool held = false;
-        shared_ptr<road_traffic::Network> network;
+        shared_ptr<const road_traffic::Network> network;
         uint64_t revision = 0;
         vector<Vector3> preview_markers;
         shared_ptr<RacingLine> preview;
@@ -105,7 +105,7 @@ namespace spartan::road_race
                 return nullptr;
             if (!network || revision != Spline::GetRoadNetworkRevision())
             {
-                network = make_shared<road_traffic::Network>(road_traffic::BuildWorldNetwork());
+                network = road_traffic::GetVehicleNetwork();
                 revision = Spline::GetRoadNetworkRevision();
             }
             return BuildCourse(*network, points, course->HasTag("race_circuit"), course->HasTag("race_live"));

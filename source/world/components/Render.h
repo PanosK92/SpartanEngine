@@ -304,7 +304,8 @@ namespace spartan
         };
         const std::vector<InstanceBoundsGroup>& GetInstanceBoundsGroups() const { return m_instance_bounds_groups; }
         uint32_t GetGroupedInstanceIndex(uint32_t index) const { return m_instance_bounds_order[index]; }
-        // Parts of a scatter prototype may share an identical GPU range. CPU data and bounds stay independent.
+        // Scatter parts may share transforms until an edit. Bounds stay independent.
+        void TakeInstances(std::vector<Instance>&& instances, bool refresh_bounds = true);
         void SetInstances(const std::vector<Instance>& instances, bool refresh_bounds = true, const Render* share_if_equal = nullptr);
         // Main-thread batch: prepare independent bounds on
         // workers, then update visibility on the caller. Entries must be unique.

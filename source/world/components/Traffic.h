@@ -41,7 +41,7 @@ namespace spartan
         void Save(pugi::xml_node& node) override;
         void Load(pugi::xml_node& node) override;
 
-        const road_traffic::Network& GetRoadNetwork() const { return m_road_network; }
+        const road_traffic::Network& GetRoadNetwork() const { return *m_road_network; }
         uint64_t GetRoadNetworkRevision() const { return m_road_network_revision; }
         const road_traffic::Path* GetRoadPath(const Car* car, float& progress) const;
 
@@ -152,6 +152,7 @@ namespace spartan
 
         struct PreloadState
         {
+            std::string car_path;
             std::vector<world_systems::TrafficVehicle> fleet;
             std::atomic<bool> cancelled = false;
             std::atomic<bool> completed = false;
@@ -189,7 +190,7 @@ namespace spartan
         float GetNovelty(const Driver& driver, const math::Vector3& position) const;
 
         std::vector<Driver> m_drivers;
-        road_traffic::Network m_road_network;
+        std::shared_ptr<const road_traffic::Network> m_road_network = std::make_shared<road_traffic::Network>();
         std::vector<std::vector<size_t>> m_junction_exits;
         uint64_t m_road_network_revision = 0;
         road_traffic::LocalPopulation m_population;

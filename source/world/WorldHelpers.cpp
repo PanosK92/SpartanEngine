@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "World.h"
 #include "Entity.h"
 #include "Prefab.h"
+#include "../io/pugixml.hpp"
 #include "components/Render.h"
 #include "components/Physics.h"
 #include "components/Terrain.h"
@@ -197,6 +198,35 @@ namespace spartan
             return mesh;
         }
 
+        uint32_t scatter_import_flags()
+        {
+            return Mesh::GetDefaultFlags() | static_cast<uint32_t>(MeshFlags::ImportCombineMeshes) |
+                static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry);
+        }
+
+        // Prefab templates edit shared prototype tables. Resolve those and the
+        // built-in procedural meshes on the scene thread in authored order.
+        template<typename Visitor>
+        void visit_scatter_models(const string& primary, const string& variants, const Visitor& visit)
+        {
+            auto model = [&](string path)
+            {
+                const size_t first = path.find_first_not_of(" \t\r\n");
+                if (first == string::npos) return;
+                path = path.substr(first, path.find_last_not_of(" \t\r\n") - first + 1);
+                if (path.rfind("builtin/", 0) != 0 && !FileSystem::IsEnginePrefabFile(path)) visit(path);
+            };
+            model(primary);
+            size_t begin = 0;
+            while (begin < variants.size())
+            {
+                const size_t end = variants.find(';', begin);
+                model(variants.substr(begin, end == string::npos ? end : end - begin));
+                if (end == string::npos) break;
+                begin = end + 1;
+            }
+        }
+
         // builtin/ is one of the generated foliage meshes, anything else is an asset path
         Mesh* resolve_scatter_mesh(const string& path)
         {
@@ -295,10 +325,7 @@ namespace spartan
                 return mesh;
             }
 
-            const uint32_t flags  = Mesh::GetDefaultFlags() |
-                static_cast<uint32_t>(MeshFlags::ImportCombineMeshes) |
-                static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry);
-            shared_ptr<Mesh> mesh = ResourceCache::Load<Mesh>(path, flags);
+            shared_ptr<Mesh> mesh = ResourceCache::Load<Mesh>(path, scatter_import_flags());
 
             return mesh ? mesh.get() : nullptr;
         }
@@ -642,18 +669,162 @@ namespace spartan
             return owned;
         }
 
+        // A tile shares one footprint index across all layers and model variants.
+        // Clamping also keeps pads that extend beyond the edge of the tile.
+        struct ScatterTile
+        {
+            static constexpr uint32_t axis = 16;
+            using Pad = Terrain::PlatformFootprint;
+            Matrix world, inverse;
+            Vector3 offset;
+            Vector3 origin, scale;
+            bool has_pads = false;
+            array<vector<const Pad*>, axis * axis> pads;
+
+            uint32_t Bin(float value) const
+            {
+                return static_cast<uint32_t>(clamp(value, 0.0f, float(axis - 1)));
+            }
+
+            uint32_t Cell(float x, float z) const
+            {
+                return Bin((z - origin.z) * scale.z) * axis + Bin((x - origin.x) * scale.x);
+            }
+
+            void Build(Entity* tile, const vector<Pad>& footprints)
+            {
+                world = tile->GetMatrix();
+                inverse = world.Inverted();
+                offset = tile->GetPositionLocal();
+                Render* render = tile->GetComponent<Render>();
+                const BoundingBox box = render ? render->GetBoundingBox() : BoundingBox();
+                const bool bounded = !box.IsInfinite() && box.GetMin().IsFinite() && box.GetMax().IsFinite();
+                origin = bounded ? box.GetMin() : Vector3::Zero;
+                scale = bounded ? Vector3(axis / max(1.0f, box.GetSize().x), 0.0f, axis / max(1.0f, box.GetSize().z)) : Vector3::Zero;
+                for (const Pad& pad : footprints)
+                {
+                    if (bounded && (pad.max_x < box.GetMin().x || pad.min_x > box.GetMax().x ||
+                                    pad.max_z < box.GetMin().z || pad.min_z > box.GetMax().z))
+                        continue;
+                    has_pads = true;
+                    const uint32_t first = Cell(pad.min_x, pad.min_z);
+                    const uint32_t last = Cell(pad.max_x, pad.max_z);
+                    for (uint32_t z = first / axis; z <= last / axis; ++z)
+                        for (uint32_t x = first % axis; x <= last % axis; ++x)
+                            pads[z * axis + x].push_back(&pad);
+                }
+            }
+        };
+
+        struct ScatterPart
+        {
+            vector<Instance> packed;
+            vector<Instance> filtered;
+            double scale_sum = 0.0;
+            bool unchanged = true;
+        };
+
+        // Preserve the original index for variant selection. Packing during the split
+        // avoids a second copy of every 64-byte placement matrix on the island.
+        void prepare_scatter_tile(const vector<Matrix>& transforms, const TerrainScatterLayer& layer,
+            uint32_t tile_index, uint32_t variant_count, ScatterPart* parts,
+            Terrain* prefilter_terrain = nullptr, const ScatterTile* tile = nullptr)
+        {
+            if (transforms.empty()) return;
+            // Leave room for the random split to vary around the mean so that
+            // half of the tile buffers don't have to grow just before completion.
+            const size_t mean = transforms.size() / variant_count;
+            const size_t estimate = min(transforms.size(), mean + 8 + static_cast<size_t>(3 * sqrt(double(mean))));
+            for (uint32_t i = 0; i < variant_count; ++i)
+            {
+                parts[i].packed.reserve(estimate);
+                if (prefilter_terrain) parts[i].filtered.reserve(estimate);
+            }
+            const bool follow_surface = (layer.flags & TerrainScatterFlags_FollowSurface) && !layer.mountain_rocks;
+            for (uint32_t i = 0; i < transforms.size(); ++i)
+            {
+                const uint32_t variant = variant_count == 1 ? 0 : terrain_habitat::variant(tile_index, i, layer.seed, variant_count);
+                ScatterPart& part = parts[variant];
+                Instance local;
+                local.SetMatrix(transforms[i]);
+                part.packed.push_back(local);
+                part.scale_sum += static_cast<double>(local.scale_y);
+                if (!prefilter_terrain) continue;
+
+                const Vector3 position = tile->world * Vector3(local.position_x, local.position_y, local.position_z);
+                const float clearance = follow_surface ? 0.56f * max(local.scale_x, local.scale_z) : 0.0f;
+                bool blocked = prefilter_terrain->IsOnRoad(position.x, position.z, clearance);
+                if (!blocked && tile->has_pads)
+                {
+                    bool in_deform = false;
+                    for (const Terrain::PlatformFootprint* pad : tile->pads[tile->Cell(position.x, position.z)])
+                    {
+                        if (position.x < pad->min_x || position.x > pad->max_x ||
+                            position.z < pad->min_z || position.z > pad->max_z)
+                        {
+                            continue;
+                        }
+                        const float dx = position.x - pad->x;
+                        const float dz = position.z - pad->z;
+                        const float lx = dx * pad->cos_yaw + dz * pad->sin_yaw;
+                        const float lz = -dx * pad->sin_yaw + dz * pad->cos_yaw;
+                        if (fabsf(lx) <= pad->half_x && fabsf(lz) <= pad->half_z)
+                        {
+                            blocked = true;
+                            break;
+                        }
+                        if (fabsf(lx) <= pad->deform_hx && fabsf(lz) <= pad->deform_hz)
+                        {
+                            in_deform = true;
+                        }
+                    }
+                    if (!blocked && in_deform)
+                    {
+                        float height = position.y;
+                        if (prefilter_terrain->SampleHeight(position.x, position.z, height))
+                        {
+                            const Vector3 local_pos = tile->inverse * Vector3(position.x, height, position.z);
+                            if (fabsf(local_pos.y - local.position_y) > 1e-3f)
+                            {
+                                local.position_x = local_pos.x;
+                                local.position_y = local_pos.y;
+                                local.position_z = local_pos.z;
+                            }
+                        }
+                    }
+                }
+                if (blocked) continue;
+                if (follow_surface)
+                    prefilter_terrain->SeatSurfaceProp(local, tile->offset, layer);
+                part.filtered.push_back(local);
+            }
+
+            // Keep one allocation where the seed and the visible transforms are
+            // identical. Compare here while the worker still has both arrays hot.
+            if (prefilter_terrain)
+            {
+                for (uint32_t i = 0; i < variant_count; ++i)
+                {
+                    auto& part = parts[i];
+                    part.unchanged = part.packed.size() == part.filtered.size() &&
+                        (part.packed.empty() || memcmp(part.packed.data(), part.filtered.data(), part.packed.size() * sizeof(Instance)) == 0);
+                    if (part.unchanged) vector<Instance>().swap(part.filtered);
+                }
+            }
+        }
+
         void attach_scatter_variant(
             Mesh* mesh,
             const TerrainScatterLayer& layer,
             const vector<Entity*>& tiles,
-            const vector<vector<Matrix>>& transforms,
+            vector<ScatterPart>& parts_by_tile,
+            uint32_t variant, uint32_t variant_count,
             const vector<uint32_t>& tile_order,
             const uint32_t order_begin,
             const uint32_t order_end,
             const float terrain_band,
             vector<Render*>* bounds_pending,
-            Terrain* prefilter_terrain = nullptr,
-            const vector<Terrain::PlatformFootprint>* prefilter_pads = nullptr
+            Terrain* prefilter_terrain
         )
         {
             const bool defer_bounds = bounds_pending != nullptr;
@@ -680,130 +851,15 @@ namespace spartan
                 layer.render_distance :
                 numeric_limits<float>::max();
             const bool casts_shadows = (layer.flags & TerrainScatterFlags_CastShadows) != 0;
-            const bool follow_surface = (layer.flags & TerrainScatterFlags_FollowSurface) && !layer.mountain_rocks;
-
-            // Pack and filter instances in parallel across the batch tiles before entity creation.
-            const uint32_t span = order_end > order_begin ? (order_end - order_begin) : 0u;
-            vector<Matrix> tile_worlds(span, Matrix::Identity);
-            vector<Matrix> tile_inverses(span, Matrix::Identity);
-            vector<BoundingBox> tile_boxes(span);
-            vector<vector<Instance>> batch_packed(span);
-            vector<vector<Instance>> batch_filtered(span);
-            vector<double> tile_scale_sums(span, 0.0);
-            vector<uint32_t> tile_scale_counts(span, 0);
-            for (uint32_t k = 0; k < span; ++k)
-            {
-                const uint32_t tile_index = tile_order[order_begin + k];
-                if (tiles[tile_index] && !transforms[tile_index].empty())
-                {
-                    tile_worlds[k] = tiles[tile_index]->GetMatrix();
-                    tile_inverses[k] = tile_worlds[k].Inverted();
-                    if (Render* tile_render = tiles[tile_index]->GetComponent<Render>())
-                    {
-                        tile_boxes[k] = tile_render->GetBoundingBox();
-                    }
-                }
-            }
-            auto pack_and_filter = [&](uint32_t begin, uint32_t end)
-            {
-                vector<const Terrain::PlatformFootprint*> nearby_pads;
-                for (uint32_t k = begin; k < end; ++k)
-                {
-                    const uint32_t tile_index = tile_order[order_begin + k];
-                    if (!tiles[tile_index] || transforms[tile_index].empty()) continue;
-                    const auto& src = transforms[tile_index];
-                    auto& packed = batch_packed[k];
-                    packed.resize(src.size());
-                    double s_sum = 0.0;
-                    for (size_t i = 0; i < src.size(); ++i)
-                    {
-                        packed[i].SetMatrix(src[i]);
-                        s_sum += static_cast<double>(packed[i].scale_y);
-                    }
-                    tile_scale_sums[k]   = s_sum;
-                    tile_scale_counts[k] = static_cast<uint32_t>(src.size());
-                    if (prefilter_terrain)
-                    {
-                        const Matrix& world   = tile_worlds[k];
-                        const Matrix& inverse = tile_inverses[k];
-                        nearby_pads.clear();
-                        if (prefilter_pads && !prefilter_pads->empty())
-                        {
-                            const BoundingBox& box = tile_boxes[k];
-                            const bool has_box = !box.IsInfinite();
-                            for (const Terrain::PlatformFootprint& pad : *prefilter_pads)
-                            {
-                                if (!has_box ||
-                                    (pad.max_x >= box.GetMin().x && pad.min_x <= box.GetMax().x &&
-                                     pad.max_z >= box.GetMin().z && pad.min_z <= box.GetMax().z))
-                                {
-                                    nearby_pads.push_back(&pad);
-                                }
-                            }
-                        }
-                        auto& filtered = batch_filtered[k];
-                        filtered.reserve(packed.size());
-                        for (Instance local : packed)
-                        {
-                            const Vector3 position = world * Vector3(local.position_x, local.position_y, local.position_z);
-                            const float clearance = follow_surface ? 0.56f * max(local.scale_x, local.scale_z) : 0.0f;
-                            bool blocked = prefilter_terrain->IsOnRoad(position.x, position.z, clearance);
-                            if (!blocked && !nearby_pads.empty())
-                            {
-                                bool in_deform = false;
-                                for (const Terrain::PlatformFootprint* pad : nearby_pads)
-                                {
-                                    if (position.x < pad->min_x || position.x > pad->max_x ||
-                                        position.z < pad->min_z || position.z > pad->max_z)
-                                    {
-                                        continue;
-                                    }
-                                    const float dx = position.x - pad->x;
-                                    const float dz = position.z - pad->z;
-                                    const float lx = dx * pad->cos_yaw + dz * pad->sin_yaw;
-                                    const float lz = -dx * pad->sin_yaw + dz * pad->cos_yaw;
-                                    if (fabsf(lx) <= pad->half_x && fabsf(lz) <= pad->half_z)
-                                    {
-                                        blocked = true;
-                                        break;
-                                    }
-                                    if (fabsf(lx) <= pad->deform_hx && fabsf(lz) <= pad->deform_hz)
-                                    {
-                                        in_deform = true;
-                                    }
-                                }
-                                if (!blocked && in_deform)
-                                {
-                                    float height = position.y;
-                                    if (prefilter_terrain->SampleHeight(position.x, position.z, height))
-                                    {
-                                        const Vector3 local_pos = inverse * Vector3(position.x, height, position.z);
-                                        if (fabsf(local_pos.y - local.position_y) > 1e-3f)
-                                        {
-                                            local.position_x = local_pos.x;
-                                            local.position_y = local_pos.y;
-                                            local.position_z = local_pos.z;
-                                        }
-                                    }
-                                }
-                            }
-                            if (blocked) continue;
-                            if (follow_surface)
-                                prefilter_terrain->SeatSurfaceProp(local, tiles[tile_index]->GetPositionLocal(), layer);
-                            filtered.push_back(local);
-                        }
-                    }
-                }
-            };
-            if (span > 1) ThreadPool::ParallelLoop(pack_and_filter, span);
-            else if (span == 1) pack_and_filter(0, 1);
+            const uint32_t span = order_end - order_begin;
 
             double scale_sum     = 0.0;
             uint32_t scale_count = 0;
             for (uint32_t k = 0; k < span; ++k)
             {
-                scale_sum   += tile_scale_sums[k];
-                scale_count += tile_scale_counts[k];
+                const auto& part = parts_by_tile[k * variant_count + variant];
+                scale_sum   += part.scale_sum;
+                scale_count += static_cast<uint32_t>(part.packed.size());
             }
             const float scale_typical = scale_count > 0 ? static_cast<float>(scale_sum / static_cast<double>(scale_count)) : 1.0f;
 
@@ -820,7 +876,8 @@ namespace spartan
                 const uint32_t k          = order_index - order_begin;
                 const uint32_t tile_index = tile_order[order_index];
                 Entity* tile              = tiles[tile_index];
-                if (!tile || transforms[tile_index].empty())
+                auto& instances = parts_by_tile[k * variant_count + variant];
+                if (!tile || instances.packed.empty())
                 {
                     continue;
                 }
@@ -864,7 +921,6 @@ namespace spartan
                 }
 
                 shared_ptr<const vector<Instance>> seed;
-                const vector<Instance>& live_instances = prefilter_terrain ? batch_filtered[k] : batch_packed[k];
 
                 // One representative canopy per plant, never one per submesh.
                 Entity* acoustic_part = nullptr;
@@ -940,23 +996,21 @@ namespace spartan
                     }
                     const bool foliage = resolved_entry.foliage;
 
-                    render->SetInstances(live_instances, !defer_bounds, previous_part);
+                    if (previous_part)
+                        render->SetInstances(previous_part->GetSceneData().instances.Get(), !defer_bounds, previous_part);
+                    else
+                    {
+                        render->TakeInstances(move(instances.unchanged ? instances.packed : instances.filtered), !defer_bounds);
+                        // Retain the original seed even if all live instances were removed.
+                        if (prefilter_terrain)
+                        {
+                            seed = instances.unchanged ? render->GetSceneData().instances.Snapshot()
+                                : make_shared<const vector<Instance>>(move(instances.packed));
+                        }
+                    }
                     previous_part = render;
                     if (prefilter_terrain)
-                    {
-                        // Every part used the same unfiltered tile. Keep its original transforms
-                        // even if a road or pad removed every live instance.
-                        if (!seed)
-                        {
-                            auto& packed = batch_packed[k];
-                            if (!packed.empty() && packed.size() == live_instances.size() &&
-                                memcmp(packed.data(), live_instances.data(), packed.size() * sizeof(Instance)) == 0)
-                                seed = render->GetSceneData().instances.Snapshot();
-                            else
-                                seed = make_shared<const vector<Instance>>(move(packed));
-                        }
                         prefilter_terrain->RecordPropInstanceSeed(part->GetObjectId(), seed);
-                    }
                     if (defer_bounds) bounds_pending->push_back(render);
                     if (layer.flags & (TerrainScatterFlags_Canopy | TerrainScatterFlags_Scrub))
                     {
@@ -1028,49 +1082,15 @@ namespace spartan
             }
         }
 
-        void attach_scatter_layer(
-            const vector<Mesh*>& palette, const TerrainScatterLayer& layer,
-            const vector<Entity*>& tiles, const vector<vector<Matrix>>& transforms,
+        void attach_scatter_layer(const vector<Mesh*>& palette, const TerrainScatterLayer& layer,
+            const vector<Entity*>& tiles, vector<ScatterPart>& parts,
             const vector<uint32_t>& tile_order, uint32_t order_begin, uint32_t order_end,
-            float terrain_band, vector<Render*>* bounds_pending = nullptr,
-            Terrain* prefilter_terrain = nullptr,
-            const vector<Terrain::PlatformFootprint>* prefilter_pads = nullptr)
+            float terrain_band, vector<Render*>* bounds_pending = nullptr, Terrain* prefilter_terrain = nullptr)
         {
-            if (palette.size() == 1)
-            {
-                attach_scatter_variant(palette.front(), layer, tiles, transforms, tile_order, order_begin, order_end,
-                    terrain_band, bounds_pending, prefilter_terrain, prefilter_pads);
-                return;
-            }
-            // Place once, then assign each accepted instance to exactly one model.
-            // This preserves density and reproduces the same choices on tile refresh.
             const uint32_t variant_count = static_cast<uint32_t>(palette.size());
-            vector<vector<vector<Matrix>>> selected(variant_count, vector<vector<Matrix>>(transforms.size()));
-            const uint32_t span = order_end > order_begin ? (order_end - order_begin) : 0u;
-            auto split_tiles = [&](uint32_t begin, uint32_t end)
-            {
-                for (uint32_t k = begin; k < end; ++k)
-                {
-                    const uint32_t tile = tile_order[order_begin + k];
-                    const auto& src = transforms[tile];
-                    if (src.empty()) continue;
-                    const size_t approx = (src.size() / variant_count) + 8;
-                    for (uint32_t v = 0; v < variant_count; ++v)
-                    {
-                        selected[v][tile].reserve(approx);
-                    }
-                    for (uint32_t i = 0; i < src.size(); ++i)
-                    {
-                        const uint32_t variant = terrain_habitat::variant(tile, i, layer.seed, variant_count);
-                        selected[variant][tile].push_back(src[i]);
-                    }
-                }
-            };
-            if (span > 1) ThreadPool::ParallelLoop(split_tiles, span);
-            else if (span == 1) split_tiles(0, 1);
-            for (uint32_t variant = 0; variant < palette.size(); ++variant)
-                attach_scatter_variant(palette[variant], layer, tiles, selected[variant], tile_order, order_begin, order_end,
-                    terrain_band, bounds_pending, prefilter_terrain, prefilter_pads);
+            for (uint32_t variant = 0; variant < variant_count; ++variant)
+                attach_scatter_variant(palette[variant], layer, tiles, parts, variant, variant_count, tile_order,
+                    order_begin, order_end, terrain_band, bounds_pending, prefilter_terrain);
         }
 
         // one gpu scatter slot, there are no entities for this, the populate pass reads the height map
@@ -1330,6 +1350,24 @@ namespace spartan
         }
     }
 
+    void WorldHelpers::CollectScatterImports(const pugi::xml_node& terrain,
+        const function<void(const string&, uint32_t)>& enqueue)
+    {
+        if (!terrain.attribute("spawn_biome_props").as_bool(true)) return;
+        uint32_t index = 0;
+        for (auto layer = terrain.child("scatter").child("layer"); layer && index < terrain_scatter_max;
+             layer = layer.next_sibling("layer"), ++index)
+        {
+            if (!layer.attribute("enabled").as_bool(false) || layer.attribute("mesh_path").as_string()[0] == '\0') continue;
+            visit_scatter_models(layer.attribute("mesh_path").as_string(), layer.attribute("mesh_variants").as_string(),
+                [&](const string& path)
+                {
+                    if (FileSystem::IsSupportedModelFile(path) && !FileSystem::IsEngineMeshFile(path))
+                        enqueue(path, scatter_import_flags());
+                });
+        }
+    }
+
     void WorldHelpers::PopulateTerrainBiomeProps(Terrain* terrain)
     {
         auto step = BeginTerrainBiomeProps(terrain);
@@ -1365,25 +1403,14 @@ namespace spartan
             // Built-in meshes use the owning thread's procedural resource maps.
             vector<string> paths;
             unordered_set<string> unique_paths;
-            auto add_path = [&](string path)
-            {
-                const size_t first = path.find_first_not_of(" \t\r\n");
-                if (first == string::npos) return;
-                path = path.substr(first, path.find_last_not_of(" \t\r\n") - first + 1);
-                if (path.rfind("builtin/", 0) != 0 && unique_paths.insert(path).second) paths.push_back(move(path));
-            };
             for (const TerrainScatterLayer& layer : terrain->GetScatterLayers())
             {
                 if (!terrain->IsScatterActive(layer)) continue;
-                add_path(layer.mesh_path);
-                size_t begin = 0;
-                while (begin < layer.mesh_variants.size())
+                visit_scatter_models(layer.mesh_path, layer.mesh_variants, [&](const string& path)
                 {
-                    const size_t end = layer.mesh_variants.find(';', begin);
-                    add_path(layer.mesh_variants.substr(begin, end == string::npos ? end : end - begin));
-                    if (end == string::npos) break;
-                    begin = end + 1;
-                }
+                    if (unique_paths.insert(path).second && !ResourceCache::GetByPath<Mesh>(path))
+                        paths.push_back(path);
+                });
             }
             if (!paths.empty())
             {
@@ -1429,6 +1456,7 @@ namespace spartan
             vector<Mesh*> palette;
             uint32_t slots_per_instance = 1;
             vector<vector<Matrix>> transforms;
+            vector<ScatterPart> parts;
             vector<float> coverage;
             vector<uint64_t> cache_keys;
             vector<uint8_t> cache_hits;
@@ -1466,6 +1494,7 @@ namespace spartan
         return [terrain, tiles = std::move(tiles), tile_ids = std::move(tile_ids), tile_order, tile_count,
                 jobs = std::move(jobs), gpu_slot_pushed = std::array<bool, renderer_max_gpu_scatter_slots>{},
                 detail_slot_next = 1u, next_layer = 0u, order_done = 0u, scatter_ms = 0.0, attach_ms = 0.0,
+                pack_ms = 0.0, bounds_ms = 0.0,
                 pending = shared_ptr<scatter_batch>{}, ready = shared_future<void>{},
                 prefilter_active, prefilter_pads = std::move(prefilter_pads)]() mutable -> bool
         {
@@ -1475,7 +1504,10 @@ namespace spartan
                 Renderer::DisableGpuScatter();
                 return true;
             }
-            if (next_layer < terrain_scatter_max)
+            // Authored models are already resident on world load. Resolve
+            // the palette in one pass, keeping interactive rebuilds sliced.
+            const uint32_t layer_end = prefilter_active ? terrain_scatter_max : min(next_layer + 1, terrain_scatter_max);
+            while (next_layer < layer_end)
             {
                 TerrainScatterLayer& layer = terrain->GetScatterLayers()[next_layer++];
                 layer.instance_count       = 0;
@@ -1483,7 +1515,7 @@ namespace spartan
 
                 if (!terrain->IsScatterActive(layer))
                 {
-                    return false;
+                    continue;
                 }
 
                 if (layer.kind == TerrainScatterKind::Grass || layer.kind == TerrainScatterKind::Detail)
@@ -1497,7 +1529,7 @@ namespace spartan
                                 "terrain scatter '%s': every gpu detail slot is taken, this layer stays off",
                                 layer.name.c_str()
                             );
-                            return false;
+                            continue;
                         }
                         slot = detail_slot_next++;
                     }
@@ -1510,7 +1542,7 @@ namespace spartan
                                 "terrain scatter '%s': every gpu scatter slot is taken, this layer stays off",
                                 layer.name.c_str()
                             );
-                            return false;
+                            continue;
                         }
                         slot = detail_slot_next++;
                     }
@@ -1519,7 +1551,7 @@ namespace spartan
                     {
                         gpu_slot_pushed[slot] = true;
                     }
-                    return false;
+                    continue;
                 }
 
                 Mesh* mesh = resolve_scatter_mesh(layer.mesh_path);
@@ -1530,7 +1562,7 @@ namespace spartan
                         layer.name.c_str(),
                         layer.mesh_path.c_str()
                     );
-                    return false;
+                    continue;
                 }
 
                 scatter_job& job       = jobs.emplace_back();
@@ -1546,8 +1578,8 @@ namespace spartan
                 job.coverage.resize(tile_count, 0.0f);
                 job.cache_keys.resize(tile_count);
                 job.cache_hits.resize(tile_count);
-                return false;
             }
+            if (next_layer < terrain_scatter_max) return false;
 
             // a batch of tiles is finished across every layer before the next batch starts and the first
             // batch is tiny, so the ground the camera is on gets its trees and its rocks in a few
@@ -1567,18 +1599,19 @@ namespace spartan
                     tiles[tile_index] = tile_ids[tile_index] ? World::GetEntityById(tile_ids[tile_index]) : nullptr;
                 }
                 const string resources = World::GetResourceDirectory();
-                if (!pending)
+                auto read_batch = [&](uint32_t first)
                 {
+                    const uint32_t size = min(batch_limit, tile_count - first);
                     pending = make_shared<scatter_batch>();
-                    const uint32_t count = static_cast<uint32_t>(jobs.size()) * batch_size;
+                    const uint32_t count = static_cast<uint32_t>(jobs.size()) * size;
                     pending->reads.resize(count);
                     ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
                     {
                         for (uint32_t work = begin; work < end; ++work)
                         {
-                            const auto& job = jobs[work / batch_size];
-                            const uint32_t tile = batch_tiles[work % batch_size];
-                            if (tiles[tile])
+                            const auto& job = jobs[work / size];
+                            const uint32_t tile = tile_order[first + work % size];
+                            if (tile_ids[tile])
                                 pending->reads[work].key = terrain->GetScatterCacheKey(tile, *job.layer, &job.bounds);
                         }
                     }, count);
@@ -1599,12 +1632,11 @@ namespace spartan
                         }, count);
                     };
                     if (prefilter_active)
-                    {
                         ready = ThreadPool::AddTask(std::move(load)).share();
-                        return false;
-                    }
-                    load();
-                }
+                    else
+                        load();
+                };
+                if (!pending) read_batch(order_done);
                 if (ready.valid())
                 {
                     if (ready.wait_for(chrono::seconds(0)) != future_status::ready)
@@ -1657,7 +1689,7 @@ namespace spartan
                         }
                     }
                 };
-                ThreadPool::ParallelLoop(place, static_cast<uint32_t>(jobs.size()) * batch_size);
+                if (!missing.empty()) ThreadPool::ParallelLoop(place, static_cast<uint32_t>(jobs.size()) * batch_size);
                 // Every layer has sampled these tiles. Only the resulting transforms are needed now.
                 terrain->ReleasePlacementData(temporary_tiles);
 
@@ -1694,6 +1726,40 @@ namespace spartan
                 // joins repeatedly leave most workers idle on small plant sets.
                 scatter_ms += pending->timer.GetElapsedTimeMs();
                 pending.reset();
+                const Stopwatch pack_timer;
+                vector<ScatterTile> filters(prefilter_active ? batch_size : 0);
+                if (prefilter_active)
+                {
+                    for (uint32_t k = 0; k < batch_size; ++k)
+                        if (Entity* tile = tiles[batch_tiles[k]])
+                            filters[k].Build(tile, prefilter_pads);
+                }
+                for (auto& job : jobs) job.parts.resize(batch_size * job.palette.size());
+                // Claim work across layers. Otherwise each tiny variant starts and
+                // joins a separate parallel loop and waits on its densest tile.
+                ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+                {
+                    for (uint32_t work = begin; work < end; ++work)
+                    {
+                        auto& job = jobs[work / batch_size];
+                        const uint32_t k = work % batch_size;
+                        const uint32_t tile = batch_tiles[k];
+                        if (!tiles[tile]) continue;
+                        const uint32_t variants = static_cast<uint32_t>(job.palette.size());
+                        prepare_scatter_tile(job.transforms[tile], *job.layer, tile, variants, job.parts.data() + k * variants,
+                            prefilter_active ? terrain : nullptr, prefilter_active ? &filters[k] : nullptr);
+                        vector<Matrix>().swap(job.transforms[tile]);
+                    }
+                }, static_cast<uint32_t>(jobs.size()) * batch_size);
+                pack_ms += pack_timer.GetElapsedTimeMs();
+
+                // Keep only one batch in flight. While this thread publishes
+                // entities in order, workers can read the next batch's bakes.
+                if (prefilter_active && order_end < tile_count)
+                {
+                    read_batch(order_end);
+                    scatter_ms += pending->timer.GetElapsedTimeMs();
+                }
                 const Stopwatch attach_timer;
                 vector<Render*> bounds_pending;
                 for (scatter_job& job : jobs)
@@ -1707,23 +1773,26 @@ namespace spartan
                         job.palette,
                         *job.layer,
                         tiles,
-                        job.transforms,
+                        job.parts,
                         tile_order,
                         order_done,
                         order_end,
                         terrain->GetBlendHeight(),
                         World::IsPreparing() ? &bounds_pending : nullptr,
-                        prefilter_active ? terrain : nullptr,
-                        prefilter_active ? &prefilter_pads : nullptr
+                        prefilter_active ? terrain : nullptr
                     );
+                    job.parts.clear();
 
                     // the editor reads this while the scatter runs, keeping it live makes the props count
                     // climb instead of jumping once at the end
                     job.layer->instance_count = static_cast<uint32_t>(job.placed);
                 }
 
-                Render::RefreshBounds(bounds_pending);
                 attach_ms += attach_timer.GetElapsedTimeMs();
+                const Stopwatch bounds_timer;
+                Render::RefreshBounds(bounds_pending);
+                bounds_ms += bounds_timer.GetElapsedTimeMs();
+                if (pending) pending->timer.Start(); // only count unhidden read time
                 order_done += batch_size;
                 return false;
             }
@@ -1764,8 +1833,8 @@ namespace spartan
 
             const Stopwatch finalization;
             terrain->OnBiomePropsPopulated(prefilter_active);
-            SP_LOG_INFO("Vegetation preparation: scatter %.2f ms, entities/bounds %.2f ms, finalization %.2f ms",
-                scatter_ms, attach_ms, finalization.GetElapsedTimeMs());
+            SP_LOG_INFO("Vegetation preparation: scatter %.2f ms, pack/filter %.2f ms, entities %.2f ms, bounds %.2f ms, finalization %.2f ms",
+                scatter_ms, pack_ms, attach_ms, bounds_ms, finalization.GetElapsedTimeMs());
             return true;
         };
     }
@@ -1936,11 +2005,22 @@ namespace spartan
                 continue;
             }
 
+            const uint32_t variants = static_cast<uint32_t>(job.palette.size());
+            vector<ScatterPart> parts(order_count * variants);
+            ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+            {
+                for (uint32_t k = begin; k < end; ++k)
+                {
+                    const uint32_t tile = tile_indices[k];
+                    if (tile < tile_count && tiles[tile])
+                        prepare_scatter_tile(job.transforms[tile], *job.layer, tile, variants, parts.data() + k * variants);
+                }
+            }, order_count);
             attach_scatter_layer(
                 job.palette,
                 *job.layer,
                 tiles,
-                job.transforms,
+                parts,
                 tile_indices,
                 0,
                 order_count,

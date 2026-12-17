@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES =====================
 #include <array>
+#include <filesystem>
 #include "RHI_Viewport.h"
 #include "RHI_Definitions.h"
 #include "../resource/IResource.h"
@@ -83,6 +84,8 @@ namespace spartan
         void SaveToFile(const std::string& file_path) override;
         std::function<void()> CreateSaveTask(const std::string& file_path) override;
         bool LoadFromFile(const std::string& file_path) override;
+        static bool LoadCachedMips(const std::filesystem::path& path, uint64_t key, std::array<uint32_t, 5>& meta,
+            std::vector<RHI_Texture_Slice>& slices);
         bool CanSaveToFile() const;
 
         uint32_t GetWidth() const           { return m_width; }

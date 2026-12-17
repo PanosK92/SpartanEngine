@@ -31,6 +31,7 @@ namespace spartan
 
         // component
         void Initialize() override;
+        bool PrepareWorld() override;
         void Start() override;
         void Tick() override;
         void Remove() override;

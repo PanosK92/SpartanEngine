@@ -65,6 +65,7 @@ namespace spartan::generated_cache
             uint64_t file_size = 0;
 #if defined(_WIN32)
             HANDLE file_handle = INVALID_HANDLE_VALUE;
+            const uint8_t* view = nullptr;
 #else
             std::vector<uint8_t> fallback_data;
 #endif
@@ -85,13 +86,17 @@ namespace spartan::generated_cache
                 {
                     return true;
                 }
-                if (offset + size > file_size)
+                if (offset > file_size || size > file_size - offset)
                 {
                     return false;
                 }
 #if defined(_WIN32)
-                // Thread-local auto-reset event enables true concurrent pread via FILE_FLAG_OVERLAPPED
-                // with zero kernel file-pointer serialization and zero MapViewOfFile page-fault lock contention.
+                if (view)
+                {
+                    memcpy(dst, view + offset, size);
+                    return true;
+                }
+                // Fall back to overlapped reads if a view cannot be reserved.
                 struct LocalEvent
                 {
                     HANDLE h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -144,6 +149,11 @@ namespace spartan::generated_cache
             {
                 index.clear();
 #if defined(_WIN32)
+                if (view)
+                {
+                    UnmapViewOfFile(view);
+                    view = nullptr;
+                }
                 if (file_handle != INVALID_HANDLE_VALUE)
                 {
                     CloseHandle(file_handle);
@@ -168,9 +178,15 @@ namespace spartan::generated_cache
         std::unordered_set<uint64_t> session_written;
 
         std::mutex maintenance_mutex;
-        std::atomic<bool> cancel_maintenance = false;
+        std::atomic<uint32_t> loose_hits = 0;
         constexpr uint64_t max_pack_entry_bytes = 2ull * 1024 * 1024;    // Giant files are already 1 fast sequential read
-        constexpr uint64_t max_pack_total_bytes = 2048ull * 1024 * 1024; // Pack all small/medium entries while keeping giant blobs loose
+        // The resident working set can exceed the maintenance budget. Mapped
+        // packs only fault pages on demand. Keep the in-memory fallback bounded.
+#if defined(_WIN64)
+        constexpr uint64_t max_pack_total_bytes = 8ull * 1024 * 1024 * 1024;
+#else
+        constexpr uint64_t max_pack_total_bytes = 2ull * 1024 * 1024 * 1024;
+#endif
         std::atomic<uint64_t> serial = 0;
         std::mutex checksum_mutex;
         std::map<std::pair<uint64_t, uint64_t>, uint64_t> legacy_checksums;
@@ -333,6 +349,11 @@ namespace spartan::generated_cache
             }
             out.file_handle = file;
             out.file_size   = static_cast<uint64_t>(size_li.QuadPart);
+            if (HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr))
+            {
+                out.view = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+                CloseHandle(mapping);
+            }
 #else
             std::ifstream stream(pack_path, std::ios::binary | std::ios::ate);
             if (!stream)
@@ -379,7 +400,9 @@ namespace spartan::generated_cache
             out.index.reserve(header.entry_count);
             for (const PackEntry& entry : raw_index)
             {
-                if (entry.offset < sizeof(PackHeader) || entry.offset + entry.stored_size > header.index_offset || entry.raw_size > maximum_payload_size || entry.codec > 1)
+                if (entry.offset < sizeof(PackHeader) || entry.offset > header.index_offset ||
+                    entry.stored_size > header.index_offset - entry.offset || entry.stored_size > maximum_payload_size ||
+                    entry.raw_size > maximum_payload_size || entry.codec > 1 || (!entry.codec && entry.raw_size != entry.stored_size))
                 {
                     out.Close();
                     return false;
@@ -472,12 +495,18 @@ namespace spartan::generated_cache
             std::vector<uint8_t> decoded(static_cast<size_t>(entry.raw_size));
             if (entry.codec == 1)
             {
-                std::vector<uint8_t> compressed(static_cast<size_t>(entry.stored_size));
-                if (!active_pack.ReadAt(entry.offset, compressed.data(), compressed.size()))
+                std::vector<uint8_t> compressed;
+                const uint8_t* source = nullptr;
+#if defined(_WIN32)
+                if (active_pack.view) source = active_pack.view + entry.offset;
+#endif
+                if (!source)
                 {
-                    return false;
+                    compressed.resize(static_cast<size_t>(entry.stored_size));
+                    if (!active_pack.ReadAt(entry.offset, compressed.data(), compressed.size())) return false;
+                    source = compressed.data();
                 }
-                if (LZ4_decompress_safe(reinterpret_cast<const char*>(compressed.data()), reinterpret_cast<char*>(decoded.data()), static_cast<int>(entry.stored_size), static_cast<int>(entry.raw_size)) != static_cast<int>(entry.raw_size))
+                if (LZ4_decompress_safe(reinterpret_cast<const char*>(source), reinterpret_cast<char*>(decoded.data()), static_cast<int>(entry.stored_size), static_cast<int>(entry.raw_size)) != static_cast<int>(entry.raw_size))
                 {
                     return false;
                 }
@@ -609,10 +638,11 @@ namespace spartan::generated_cache
         bool IsPackableCategory(const std::string& category)
         {
             // Mutable hints must stay loose or a packed copy masks later writes on the next launch.
-            return category != "checksums" && category != "imported_models" && category != "geometry_capacity";
+            return category != "checksums" && category != "imported_models" && category != "geometry_capacity" &&
+                category != "terrain_preload" && category != "collision_sources";
         }
 
-        bool DecodeLooseEntryForPack(const std::filesystem::path& path, uint64_t expected_key, uint64_t& out_checksum,
+        bool DecodeLooseEntryForPack(const std::filesystem::path& path, uint64_t& out_key, uint64_t& out_checksum,
             uint64_t& out_raw_size, uint32_t& out_codec, std::vector<uint8_t>& out_stored)
         {
             std::vector<uint8_t> raw;
@@ -625,7 +655,9 @@ namespace spartan::generated_cache
             uint64_t stored_key = 0, checksum = 0, marker = 0;
             memcpy(&stored_key, raw.data(), sizeof(stored_key));
             memcpy(&checksum, raw.data() + 8, sizeof(checksum));
-            if (stored_key != expected_key) return false;
+            // Junctions share a network key but have distinct path IDs. The
+            // reader verifies both the path ID and the original payload key.
+            out_key = stored_key;
             if (length >= 24) memcpy(&marker, raw.data() + 16, sizeof(marker));
             const bool legacy = marker != magic;
             uint64_t raw_size = static_cast<uint64_t>(length) - 16;
@@ -695,6 +727,7 @@ namespace spartan::generated_cache
 
     void ClearTouched()
     {
+        loose_hits.store(0, std::memory_order_relaxed);
         for (auto& shard : session_touched)
         {
             std::lock_guard lock(shard.mutex);
@@ -810,6 +843,8 @@ namespace spartan::generated_cache
                 }
             }
             else if (fast_checksum != checksum) return false;
+            if (length <= max_pack_entry_bytes && IsPackableCategory(path.parent_path().filename().string()))
+                loose_hits.fetch_add(1, std::memory_order_relaxed);
             MarkTouchedId(id_hash);
             bytes = std::move(decoded);
             return true;
@@ -885,7 +920,6 @@ namespace spartan::generated_cache
                 std::filesystem::path path;
                 std::string category;
                 uint64_t id_hash = 0;
-                uint64_t key     = 0;
                 uint64_t size    = 0;
                 std::filesystem::file_time_type time;
                 bool active      = false;
@@ -902,10 +936,8 @@ namespace spartan::generated_cache
                     if (entry.is_symlink() || !entry.is_regular_file() || entry.path().extension() != ".bin") continue;
                     const auto stem = entry.path().stem().string();
                     if (stem.empty() || stem.size() > 20 || !std::all_of(stem.begin(), stem.end(), [](char c) { return c >= '0' && c <= '9'; })) continue;
-                    uint64_t parsed_key = 0;
-                    try { parsed_key = std::stoull(stem); } catch (...) { continue; }
                     const auto size = entry.file_size();
-                    const auto mtime = entry.last_write_time();
+                    auto mtime = entry.last_write_time();
                     const uint64_t id_hash = PathIdentityHash(entry.path());
                     const bool active = touched_snapshot.contains(id_hash);
                     if (active && mtime < touch_threshold)
@@ -913,8 +945,9 @@ namespace spartan::generated_cache
                         // Refresh LRU timestamp off the load path so cross-session eviction still knows this entry is hot.
                         std::error_code touch_error;
                         std::filesystem::last_write_time(entry.path(), now, touch_error);
+                        if (!touch_error) mtime = entry.last_write_time();
                     }
-                    entries.push_back({entry.path(), category_name, id_hash, parsed_key, size, mtime, active});
+                    entries.push_back({entry.path(), category_name, id_hash, size, mtime, active});
                     total += size;
                 }
             }
@@ -971,7 +1004,7 @@ namespace spartan::generated_cache
                 loose_overrides.insert(entry.id_hash);
             }
 
-            if (!to_pack.empty() && !cancel_maintenance.load(std::memory_order_acquire))
+            if (!to_pack.empty())
             {
                 const std::string normalized_root = NormalizeRoot(root);
                 const auto tmp_pack = root / ("world.pack.tmp." + std::to_string(serial++));
@@ -995,13 +1028,21 @@ namespace spartan::generated_cache
                         MappedPack old_pack;
                         if (OpenPackFile(root, old_pack))
                         {
-                            std::vector<uint8_t> copy_buf;
+                            // Preserve file order so a multi-GB repack can read
+                            // sequentially instead of faulting random pages.
+                            std::vector<PackEntry> surviving;
+                            surviving.reserve(old_pack.index.size());
                             for (const auto& [id_hash, old_entry] : old_pack.index)
                             {
-                                if (cancel_maintenance.load(std::memory_order_acquire)) break;
                                 if (loose_overrides.contains(id_hash)) continue;
                                 // If pack exceeded budget, drop untouched old entries
                                 if (existing_pack_size > budget && !touched_snapshot.contains(id_hash)) continue;
+                                surviving.push_back(old_entry);
+                            }
+                            std::sort(surviving.begin(), surviving.end(), [](const PackEntry& a, const PackEntry& b) { return a.offset < b.offset; });
+                            std::vector<uint8_t> copy_buf;
+                            for (const PackEntry& old_entry : surviving)
+                            {
                                 PackEntry copied = old_entry;
                                 copied.offset    = write_offset;
                                 if (copied.stored_size > 0)
@@ -1022,22 +1063,22 @@ namespace spartan::generated_cache
                     packed_loose.reserve(to_pack.size());
                     for (const auto& entry : to_pack)
                     {
-                        if (!out || cancel_maintenance.load(std::memory_order_acquire)) break;
+                        if (!out) break;
                         if (write_offset + entry.size > max_pack_total_bytes) break;
-                        uint64_t checksum = 0, raw_size = 0;
+                        uint64_t payload_key = 0, checksum = 0, raw_size = 0;
                         uint32_t codec = 0;
                         std::vector<uint8_t> stored;
                         bool ok = false;
                         {
                             std::shared_lock lock(FileMutex(entry.id_hash));
-                            ok = DecodeLooseEntryForPack(entry.path, entry.key, checksum, raw_size, codec, stored);
+                            ok = DecodeLooseEntryForPack(entry.path, payload_key, checksum, raw_size, codec, stored);
                         }
                         if (!ok) continue;
                         if (write_offset + stored.size() > max_pack_total_bytes) continue;
 
                         PackEntry pe;
                         pe.id_hash     = entry.id_hash;
-                        pe.key         = entry.key;
+                        pe.key         = payload_key;
                         pe.offset      = write_offset;
                         pe.stored_size = stored.size();
                         pe.raw_size    = raw_size;
@@ -1053,7 +1094,7 @@ namespace spartan::generated_cache
                         packed_loose.push_back(entry);
                     }
 
-                    if (out && !new_index.empty() && !cancel_maintenance.load(std::memory_order_acquire))
+                    if (out && !new_index.empty())
                     {
                         header.entry_count  = static_cast<uint32_t>(new_index.size());
                         header.index_offset = write_offset;
@@ -1062,7 +1103,7 @@ namespace spartan::generated_cache
                         out.write(reinterpret_cast<const char*>(&header), sizeof(header));
                         out.close();
 
-                        if (out && !cancel_maintenance.load(std::memory_order_acquire))
+                        if (out)
                         {
                             bool replaced = false;
                             {
@@ -1079,9 +1120,9 @@ namespace spartan::generated_cache
                                 std::filesystem::rename(tmp_pack, pack_path, rename_err);
                                 replaced = !rename_err;
 #endif
+                                if (was_active) OpenPackFile(root, active_pack);
                                 if (was_active && replaced)
                                 {
-                                    OpenPackFile(root, active_pack);
                                     std::unique_lock written_lock(written_mutex);
                                     for (const auto& entry : packed_loose)
                                     {
@@ -1116,29 +1157,15 @@ namespace spartan::generated_cache
         return result;
     }
 
-    void CancelMaintenance()
+    // A warm load should not scan the cache or rewrite gigabytes under a
+    // running game. Batch newly baked data on save or after the window closes.
+    void FinishSession(const std::string& resources)
     {
-        cancel_maintenance.store(true, std::memory_order_release);
-    }
-
-    void StartBackgroundMaintenance(const std::string& world_resources, uint64_t budget)
-    {
-        if (world_resources.empty())
-        {
-            return;
-        }
-        cancel_maintenance.store(false, std::memory_order_release);
-        // Run off ThreadPool so cache eviction/packing never stalls ThreadPool::Flush() on world switches or Play Stop.
-        std::thread([world_resources, budget]()
-        {
-#if defined(_WIN32)
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#endif
-            SaveChecksumIndex(world_resources);
-            if (!cancel_maintenance.load(std::memory_order_acquire))
-            {
-                Maintain(world_resources, budget);
-            }
-        }).detach();
+        if (resources.empty()) return;
+        SaveChecksumIndex(resources);
+        std::shared_lock lock(written_mutex);
+        const bool needs_pack = loose_hits.load(std::memory_order_relaxed) + session_written.size() >= 128;
+        lock.unlock();
+        if (needs_pack) Maintain(resources);
     }
 }

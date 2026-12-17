@@ -2442,7 +2442,11 @@ namespace spartan
             const Vector3 angular_render = TransformVehicleRotationToRender(Quaternion::Identity) * angular;
             SetWheelMotionBlur(i, angular_render);
             Entity* caliper = VehicleState().wheel_calipers[i];
-            pending_tires.push_back({GetEntity()->GetObjectId(), wheel_entity->GetObjectId(), i});
+            // Editor mode restores the assembly but the last contact samples
+            // are still from the previous Play. Only the first physics substep
+            // syncs these wheels and measures contacts for the new pose.
+            if (VehicleState().wheel_offsets_synced)
+                pending_tires.push_back({GetEntity()->GetObjectId(), wheel_entity->GetObjectId(), i});
 
             // The caliper shares the axle origin and scale, but follows the upright,
             // not the spinning wheel body. This also retains steering and camber.
@@ -2605,6 +2609,13 @@ namespace spartan
         const Quaternion rotation = wheel_entity->GetRotation();
         const Vector3 hub = wheel_entity->GetPosition() + rotation * VehicleState().wheel_mesh_center_offsets[wheel_index];
         const Matrix wheel_frame(hub, rotation, Vector3::One);
+        Vector3 normal = from_px_vec3(state.contact_normal);
+        normal = rotation.Conjugate() * (VehicleState().vehicle_render_rotation * (VehicleState().vehicle_physics_rotation.Conjugate() * normal));
+        // Contact points are relative to the rebased PhysX scene; the visual hub is in world space.
+        const Vector3 contact_world = PhysicsWorld::ToWorldPosition(from_px_vec3(state.contact_point));
+        const Vector3 point = rotation.Conjugate() * (TransformVehiclePointToRender(contact_world) - hub);
+        float distance = -normal.Dot(point);
+        grounded &= car::prepare_tire_contact_plane(normal, distance, radius);
 
         // Build immutable bindings once per wheel/size. Never modify cached
         // imported geometry: all four tires and all cars share those resources.
@@ -2622,18 +2633,23 @@ namespace spartan
         }
         if (!visual)
         {
+            if (!grounded) return;
             auto pending = std::make_unique<TireVisualState>();
             pending->cage.initialize(radius, width);
             std::vector<Entity*> entities = {wheel_entity};
             wheel_entity->GetDescendants(&entities);
-            for (Entity* entity : entities)
+            // Sidewall lettering follows the same cage as the rubber.
+            auto tire_surface = [](Entity* entity) -> Render*
             {
                 Render* render = entity->GetComponent<Render>();
-                if (!render || !render->GetMesh() || !render->GetMaterial()) continue;
-                // Explicit hero-asset contract: rigid rim, rotor and caliper are
-                // never bound. Sidewall lettering follows the same rubber cage.
+                if (!render || !render->HasGeometry() || !render->GetMaterial()) return nullptr;
                 const std::string& material = render->GetMaterial()->GetObjectName();
-                if (material.find("rubber") == std::string::npos && material.find("sidewall") == std::string::npos) continue;
+                return material.find("rubber") != std::string::npos || material.find("sidewall") != std::string::npos ? render : nullptr;
+            };
+            for (Entity* entity : entities)
+            {
+                Render* render = tire_surface(entity);
+                if (!render) continue;
                 TireVisualState::Part part;
                 part.entity_id = entity->GetObjectId();
                 part.source = std::static_pointer_cast<Mesh>(render->GetMesh()->shared_from_this());
@@ -2653,12 +2669,21 @@ namespace spartan
                     part.mesh->SetDynamic(true);
                     part.mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessSkipCache), true);
                     part.mesh->ReserveSubMeshes(part.source->GetSubMeshCount());
-                    for (uint32_t i = 0; i < part.source->GetSubMeshCount(); ++i)
+                    // Only rubber and sidewall surfaces use the private dynamic
+                    // mesh. Rims, spokes, rotors and calipers keep the source.
+                    // Preserve submesh IDs for render and material bindings.
+                    std::vector<bool> copied(part.source->GetSubMeshCount(), false);
+                    for (Entity* candidate : entities)
                     {
+                        Render* surface = tire_surface(candidate);
+                        if (!surface || surface->GetMesh() != part.source.get()) continue;
+                        const uint32_t i = surface->GetSubMeshIndex();
+                        if (i >= copied.size() || copied[i]) continue;
                         std::vector<RHI_Vertex_PosTexNorTan> vertices;
                         std::vector<uint32_t> indices;
                         if (!part.source->ReadGeometry(i, &indices, &vertices)) return;
                         part.mesh->AddResidentGeometry(vertices, indices, i);
+                        copied[i] = true;
                     }
                     part.mesh->CreateGpuBuffers();
                     part.rest_vertices = std::make_shared<const std::vector<RHI_Vertex_PosTexNorTan>>(part.mesh->GetVertices());
@@ -2713,20 +2738,12 @@ namespace spartan
                 if (Entity* entity = World::GetEntityById(part.entity_id))
                     if (Render* render = entity->GetComponent<Render>())
                     {
-                        render->SetOwnedMesh(part.mesh);
-                        render->SetMesh(part.mesh.get(), part.submesh);
+                        render->SetOwnedMesh(part.mesh, part.submesh);
                         render->SetAllowBlasUpdate(true);
                     }
             visual = std::move(pending);
         }
 
-        Vector3 normal = from_px_vec3(state.contact_normal);
-        normal = rotation.Conjugate() * (VehicleState().vehicle_render_rotation * (VehicleState().vehicle_physics_rotation.Conjugate() * normal));
-        // Contact points are relative to the rebased PhysX scene; the visual hub is in world space.
-        const Vector3 contact_world = PhysicsWorld::ToWorldPosition(from_px_vec3(state.contact_point));
-        const Vector3 point = rotation.Conjugate() * (TransformVehiclePointToRender(contact_world) - hub);
-        float distance = -normal.Dot(point);
-        grounded &= car::prepare_tire_contact_plane(normal, distance, radius);
         // At rest, keep the solved shape until the support plane moves by a
         // tenth of a millimetre. Compare to the last solve so motion accumulates.
         const float peak_loss = car::tread_loss(state.peak_wear());

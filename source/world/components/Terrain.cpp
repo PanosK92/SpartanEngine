@@ -860,6 +860,115 @@ namespace spartan
         }
     }
 
+    namespace
+    {
+        filesystem::path terrain_tile_path(const string& resources, uint64_t key)
+        {
+            auto path = generated_cache::Path(resources, "terrain_tiles", key);
+            if (!path.empty()) path.replace_extension(".mesh");
+            return path;
+        }
+
+        shared_ptr<Mesh> load_terrain_tile(const string& resources, uint64_t key)
+        {
+            const auto path = terrain_tile_path(resources, key);
+            error_code error;
+            if (path.empty() || !filesystem::exists(path, error)) return {};
+            auto tile = make_shared<Mesh>();
+            if (!tile->LoadNativeCpu(path.string()) || tile->GetSubMeshCount() != 1 || tile->GetSubMesh(0).clusters.empty())
+                return {};
+            return tile;
+        }
+    }
+
+    using RoadPair = array<uint32_t, 2>;
+    static constexpr uint32_t road_grid_size = 1024;
+    static bool valid_road_exclusions(const vector<Vector4>& cached);
+    static vector<RoadPair> pack_road_exclusions(const vector<Vector4>& source);
+
+    // Read the last load's tiles and exclusion grid while the rest of the
+    // scene loads. No world or terrain pointers escape to the worker. Actual
+    // use still requires matching final, road-graded geometry keys.
+    struct Terrain::Preload
+    {
+        // A bulk digest lets unchanged data reuse its original byte-at-a-time
+        // key. Older bakes and edited surfaces still use exactly the same keys.
+        struct Digest
+        {
+            uint64_t input = 0;
+            uint64_t key = 0;
+            bool operator==(const Digest&) const = default;
+        };
+        struct Header
+        {
+            uint64_t shoreline = 0;
+            Digest erosion, analysis, roads, exclusions;
+            bool operator==(const Header&) const = default;
+        };
+        struct Reads
+        {
+            vector<uint64_t> keys;
+            vector<shared_ptr<Mesh>> tiles;
+            vector<Vector4> exclusions;
+            vector<RoadPair> packed;
+        };
+        Header previous, current;
+        uint64_t id;
+        filesystem::path path;
+        shared_ptr<Reads> reads = make_shared<Reads>();
+        vector<uint64_t> keys;
+        future<void> ready;
+        bool pack_for_gpu;
+
+        Preload(const string& resources, uint64_t recipe, uint32_t tile_count, bool gpu_scatter)
+            : pack_for_gpu(gpu_scatter)
+        {
+            generated_cache::Hash hash;
+            hash.Add(uint32_t(1)); // preload and shoreline policy
+            hash.Add(recipe);
+            id = hash.value;
+            path = generated_cache::Path(resources, "terrain_preload", id);
+            vector<Header> headers;
+            if (!generated_cache::Load(path, id, headers, reads->keys) || headers.size() != 1 || reads->keys.size() != tile_count)
+            {
+                reads->keys.clear();
+                return;
+            }
+            previous = headers.front();
+            ready = ThreadPool::AddTask([data = reads, resources, tile_count, exclusion = previous.exclusions.key, gpu_scatter]
+            {
+                data->tiles.resize(tile_count);
+                atomic<uint32_t> next = 0;
+                ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
+                {
+                    for (uint32_t i = next.fetch_add(1); i <= tile_count; i = next.fetch_add(1))
+                    {
+                        if (i == 0)
+                        {
+                            if (exclusion && generated_cache::Load(generated_cache::Path(resources, "road_exclusions", exclusion),
+                                exclusion, data->exclusions))
+                            {
+                                if (!valid_road_exclusions(data->exclusions)) data->exclusions.clear();
+                                else if (gpu_scatter) data->packed = pack_road_exclusions(data->exclusions);
+                            }
+                        }
+                        else
+                            data->tiles[i - 1] = load_terrain_tile(resources, data->keys[i - 1]);
+                    }
+                }, min(tile_count + 1, 8u)); // leave workers for required entity and road loads
+            });
+        }
+    };
+
+    void Terrain::FinishPreload()
+    {
+        if (!m_preload) return;
+        auto load = move(m_preload);
+        if (load->ready.valid()) load->ready.get();
+        if (!load->keys.empty() && (load->keys != load->reads->keys || load->current != load->previous))
+            generated_cache::Save(load->path, load->id, vector<Preload::Header>{load->current}, load->keys);
+    }
+
     Terrain::Terrain(Entity* entity) : Component(entity)
     {
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_min_y, SetMinY, float);
@@ -2248,19 +2357,45 @@ namespace spartan
             bool loaded_from_cache  = false;
 
             LoadFromFile(cache_file.c_str());
+            // Start speculative reads only once the required dense grid is resident.
+            if (World::IsLoadingFromFile())
+            {
+                const bool gpu_scatter = !Engine::IsHeadless() && m_spawn_biome_props &&
+                    any_of(m_scatter_layers.begin(), m_scatter_layers.end(), [this](const TerrainScatterLayer& layer)
+                    {
+                        return IsScatterActive(layer) && (layer.kind == TerrainScatterKind::Grass || layer.kind == TerrainScatterKind::Detail);
+                    });
+                m_preload = make_unique<Preload>(World::GetResourceDirectory(), ComputeCacheHash(), m_tile_count * m_tile_count, gpu_scatter);
+            }
+
             if (!m_positions.empty())
             {
                 loaded_from_cache = true;
                 m_progress.SetStep("Loaded from cache");
 
-                // old caches still have a flat coast, lock it without rerunning erosion
-                const bool shoreline_moved = ApplyShorelineLock();
-                if (shoreline_moved)
+                // A shoreline pass floods the entire island. Skip it only after
+                // verifying this exact input was unchanged by the previous pass.
+                auto surface_digest = [&]
                 {
-                    m_progress.SetStep("Locking shoreline");
-                    SaveToFile(cache_file.c_str());
+                    generated_cache::Hash digest;
+                    digest.Add(m_dense_width); digest.Add(m_dense_height);
+                    digest.Add(generated_cache::HashBytes(m_positions.data(), m_positions.size() * sizeof(Vector3)));
+                    digest.Add(generated_cache::HashBytes(m_height_data.data(), m_height_data.size() * sizeof(float)));
+                    return digest.value;
+                };
+                const uint64_t surface = m_preload ? surface_digest() : 0;
+                if (!m_preload || !surface || surface != m_preload->previous.shoreline)
+                {
+                    if (ApplyShorelineLock())
+                    {
+                        m_progress.SetStep("Locking shoreline");
+                        SaveToFile(cache_file.c_str());
+                    }
+                    else if (m_preload && surface == surface_digest())
+                        m_preload->current.shoreline = surface;
                 }
-
+                else
+                    m_preload->current.shoreline = surface;
             }
 
             if (!loaded_from_cache)
@@ -2318,7 +2453,14 @@ namespace spartan
             // Erosion analysis affects placement and materials, even though the heights are already
             // baked. Preserve it too, so the first load and subsequent loads use identical inputs.
             generated_cache::Hash erosion_key;
-            erosion_key.Add(uint32_t(1)); erosion_key.Add(ComputeCacheHash()); erosion_key.Add(m_positions);
+            const uint64_t erosion_input = m_preload ? generated_cache::HashBytes(m_positions.data(), m_positions.size() * sizeof(Vector3)) : 0;
+            if (erosion_input && erosion_input == m_preload->previous.erosion.input)
+                erosion_key.value = m_preload->previous.erosion.key;
+            else
+            {
+                erosion_key.Add(uint32_t(1)); erosion_key.Add(ComputeCacheHash()); erosion_key.Add(m_positions);
+            }
+            if (m_preload) m_preload->current.erosion = {erosion_input, erosion_key.value};
             const auto erosion_path = generated_cache::Path(World::GetResourceDirectory(), "erosion", erosion_key.value);
             if (loaded_from_cache)
             {
@@ -2357,7 +2499,10 @@ namespace spartan
             m_triangle_data.clear();
             const float surface_ms = generation_timer.GetElapsedTimeMs();
             BakeTerrainMaps(true);
-            BakeHeightMapPixels();
+            // FinalizeSurfaceCommit bakes the texture after road grading. Tiny
+            // grids skip BakeTerrainMaps, so they still need their mapping here.
+            if (m_dense_width < 16 || m_dense_height < 16 || m_height_data.size() != m_positions.size())
+                BakeHeightMapPixels();
             ReapplyPropMaskHoles();
 
             // the dense erosion grid is only needed for the analysis bake above, it is tens of
@@ -2408,6 +2553,7 @@ namespace spartan
         m_props_commit_pending.store(false, memory_order_release);
         m_defer_surface_commit = false;
         m_props_population_step = {};
+        m_preload.reset();
         m_mesh_pending.reset();
         m_progress.Finish();
         m_is_generating.store(false, memory_order_release);
@@ -2423,12 +2569,8 @@ namespace spartan
         m_tile_offsets.resize(count);
         atomic<uint32_t> hits = 0;
         const string resources = World::GetResourceDirectory();
-        const auto tile_path = [&](uint64_t key)
-        {
-            auto path = generated_cache::Path(resources, "terrain_tiles", key);
-            if (!path.empty()) path.replace_extension(".mesh");
-            return path;
-        };
+        if (m_preload && m_preload->ready.valid()) m_preload->ready.get();
+        const double wait_ms = timer.GetElapsedTimeMs();
         ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
         {
             for (uint32_t i = begin; i < end; ++i)
@@ -2452,14 +2594,10 @@ namespace spartan
                     hash.Bytes(m_positions.data() + size_t(z) * m_dense_width + left,
                         size_t(right - left + 1) * sizeof(Vector3));
                 keys[i] = hash.value;
-                auto tile = make_shared<Mesh>();
-                const auto path = tile_path(hash.value);
-                if (!path.empty() && filesystem::exists(path) && tile->LoadNativeCpu(path.string()) &&
-                    tile->GetSubMeshCount() == 1 && !tile->GetSubMesh(0).clusters.empty())
-                {
-                    tiles[i] = move(tile);
-                    hits.fetch_add(1, memory_order_relaxed);
-                }
+                if (m_preload && i < m_preload->reads->tiles.size() && m_preload->reads->keys[i] == keys[i])
+                    tiles[i] = move(m_preload->reads->tiles[i]);
+                if (!tiles[i]) tiles[i] = load_terrain_tile(resources, keys[i]);
+                if (tiles[i]) hits.fetch_add(1, memory_order_relaxed);
             }
         }, count);
         if (hits.load() != count)
@@ -2476,7 +2614,7 @@ namespace spartan
                     tile->ReserveSubMeshes(1);
                     if (!tile->AddVirtualGeometry(m_tile_vertices[i], m_tile_indices[i], 0))
                         tile->AddResidentGeometry(m_tile_vertices[i], m_tile_indices[i], 0);
-                    const auto path = tile_path(keys[i]);
+                    const auto path = terrain_tile_path(resources, keys[i]);
                     if (!path.empty())
                     {
                         filesystem::create_directories(path.parent_path());
@@ -2486,6 +2624,7 @@ namespace spartan
                 }
             }, count);
         }
+        const double load_ms = timer.GetElapsedTimeMs();
         m_mesh_pending = make_shared<Mesh>();
         m_mesh_pending->SetObjectName("terrain_mesh");
         m_mesh_pending->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);
@@ -2493,8 +2632,13 @@ namespace spartan
         m_mesh_pending->ReserveSubMeshes(count);
         // Stable append order keeps the prepared mesh identical across worker scheduling.
         m_mesh_pending->AppendPreparedBatch(tiles);
-        SP_LOG_INFO("Terrain tile bake: %u hits, %u misses (missing/stale/invalid), %.2f ms",
-            hits.load(), count - hits.load(), timer.GetElapsedTimeMs());
+        if (m_preload)
+        {
+            m_preload->reads->tiles.clear();
+            m_preload->keys = move(keys);
+        }
+        SP_LOG_INFO("Terrain tile bake: %u hits, %u misses (missing/stale/invalid), %.2f ms (wait %.2f, load %.2f, append %.2f)",
+            hits.load(), count - hits.load(), timer.GetElapsedTimeMs(), wait_ms, load_ms - wait_ms, timer.GetElapsedTimeMs() - load_ms);
     }
 
     void Terrain::BuildTileMesh(Mesh& mesh, const bool stream_geometry)
@@ -2605,7 +2749,14 @@ namespace spartan
             // Roads use the sculpted seed, independently of movable building pads.
             // The same base must identify their bakes or saving a house invalidates every road.
             const auto& road_base = m_positions_seed.size() == m_positions.size() ? m_positions_seed : m_positions;
-            for (const Vector3& point : road_base) road_surface_hash.Add(point);
+            generated_cache::Hash road_input = road_surface_hash;
+            if (m_preload)
+                road_input.Add(generated_cache::HashBytes(road_base.data(), road_base.size() * sizeof(Vector3)));
+            if (m_preload && road_input.value == m_preload->previous.roads.input && road_input.value)
+                road_surface_hash.value = m_preload->previous.roads.key;
+            else
+                road_surface_hash.Bytes(road_base.data(), road_base.size() * sizeof(Vector3));
+            if (m_preload) m_preload->current.roads = {road_input.value, road_surface_hash.value};
             for (Entity* entity : World::GetEntities())
             {
                 if (!entity)
@@ -2735,6 +2886,7 @@ namespace spartan
 
         if (!m_spawn_biome_props && !m_props_commit_pending.load(memory_order_acquire))
         {
+            FinishPreload();
             m_progress.Finish();
             m_is_generating.store(false, memory_order_release);
         }
@@ -2767,6 +2919,7 @@ namespace spartan
             return;
         }
         m_props_population_step = {};
+        FinishPreload();
         m_progress.Finish();
         m_is_generating.store(false, memory_order_release);
     }
@@ -4452,41 +4605,32 @@ namespace spartan
 
         EnsureSculptGrid();
 
-        float min_x = 0.0f;
-        float min_z = 0.0f;
-        float max_x = 0.0f;
-        float max_z = 0.0f;
-        if (!m_sculpt.GetBounds(min_x, min_z, max_x, max_z))
-        {
-            return false;
-        }
+        if (!m_sculpt.HasGrid()) return false;
 
-        const TerrainGridMapping mapping = GetGridMapping();
-        const int32_t x0 = clamp(static_cast<int32_t>(floorf((min_x + mapping.offset_x) / mapping.scale_x)), 0, static_cast<int32_t>(m_dense_width) - 1);
-        const int32_t z0 = clamp(static_cast<int32_t>(floorf((min_z + mapping.offset_z) / mapping.scale_z)), 0, static_cast<int32_t>(m_dense_height) - 1);
-        const int32_t x1 = clamp(static_cast<int32_t>(ceilf((max_x + mapping.offset_x) / mapping.scale_x)), 0, static_cast<int32_t>(m_dense_width) - 1);
-        const int32_t z1 = clamp(static_cast<int32_t>(ceilf((max_z + mapping.offset_z) / mapping.scale_z)), 0, static_cast<int32_t>(m_dense_height) - 1);
-
+        // Once the lattice matches, each sparse tile maps directly to its own
+        // disjoint cells. Avoid a hash lookup per cell of the enclosing island.
+        constexpr uint32_t side = TerrainSculptLayer::tile_cells;
         const bool sync_heights = m_height_data.size() == m_positions.size();
-        bool changed            = false;
-        for (int32_t z = z0; z <= z1; z++)
+        bool changed = false;
+        for (const auto& [key, tile] : m_sculpt.GetTiles())
         {
-            const size_t row = static_cast<size_t>(z) * m_dense_width;
-            for (int32_t x = x0; x <= x1; x++)
+            if (tile.tx < 0 || tile.tz < 0 || tile.delta.size() != side * side) continue;
+            const uint64_t x0 = uint64_t(tile.tx) * side;
+            const uint64_t z0 = uint64_t(tile.tz) * side;
+            if (x0 >= m_dense_width || z0 >= m_dense_height) continue;
+            const uint32_t width = min(side, m_dense_width - static_cast<uint32_t>(x0));
+            const uint32_t height = min(side, m_dense_height - static_cast<uint32_t>(z0));
+            for (uint32_t z = 0; z < height; ++z)
             {
-                const float delta = m_sculpt.GetCell(x, z);
-                if (delta == 0.0f)
+                const size_t row = static_cast<size_t>(z0 + z) * m_dense_width + static_cast<size_t>(x0);
+                for (uint32_t x = 0; x < width; ++x)
                 {
-                    continue;
+                    const float delta = tile.delta[z * side + x];
+                    if (delta == 0.0f) continue;
+                    m_positions[row + x].y += delta;
+                    if (sync_heights) m_height_data[row + x] += delta;
+                    changed = true;
                 }
-
-                const size_t index = row + static_cast<size_t>(x);
-                m_positions[index].y += delta;
-                if (sync_heights)
-                {
-                    m_height_data[index] += delta;
-                }
-                changed = true;
             }
         }
 
@@ -4795,11 +4939,27 @@ namespace spartan
         }, static_cast<uint32_t>(occupied.size()));
     }
 
+    static bool valid_road_exclusions(const vector<Vector4>& cached)
+    {
+        constexpr uint32_t grid_size = road_grid_size;
+        bool hit = cached.size() >= 2 + grid_size * grid_size &&
+            cached[0].z > 0.0f && cached[0].w > 0.0f && cached[1].x == grid_size && cached[1].y == grid_size;
+        for (uint32_t i = 0; hit && i < grid_size * grid_size; ++i)
+        {
+            const Vector4& range = cached[2 + i];
+            hit = std::isfinite(range.x) && std::isfinite(range.y) && range.x >= 2 + grid_size * grid_size &&
+                range.y >= 0 && double(range.x) + double(range.y) * 2 <= double(cached.size()) &&
+                (range.z == 0 || (range.z > 0 && double(range.z) + road_mask_records(static_cast<uint32_t>(range.y)) <= double(cached.size()) &&
+                    range.w == (range.y > 512 ? 4u : (static_cast<uint32_t>(range.y) + 31) / 32)));
+        }
+        return hit;
+    }
+
     void Terrain::RefreshSplinePropCarves()
     {
         // The biome map is far too coarse to represent a narrow road. Build a
         // spatial index of the rendered footprint, shared by CPU and GPU scatter.
-        constexpr uint32_t grid_size = 1024;
+        constexpr uint32_t grid_size = road_grid_size;
         const Vector4 mapping = GetMappingWorld();
         if (mapping.z <= 0.0f || mapping.w <= 0.0f) return;
         const Stopwatch timer;
@@ -4822,38 +4982,61 @@ namespace spartan
                 if (!mesh || render->GetSubMeshIndex() >= mesh->GetSubMeshCount()) continue;
                 const SubMesh& sub = mesh->GetSubMesh(render->GetSubMeshIndex());
                 if (sub.root.index_count == 0) continue;
-                const GeometryRange& root = sub.root;
-                hash.Add(part->GetMatrix());
-                hash.Add(root.vertex_count); hash.Add(root.index_count);
-                hash.Bytes(mesh->GetVertices().data() + root.vertex_offset, size_t(root.vertex_count) * sizeof(RHI_Vertex_PosTexNorTan));
-                hash.Bytes(mesh->GetIndices().data() + root.index_offset, size_t(root.index_count) * sizeof(uint32_t));
-                for (const auto& cluster : sub.clusters)
-                    if (!cluster.refinements.empty()) hash.Add(cluster.refinements.front().page->checksum);
                 roads.push_back(part);
             }
         }
+
+        auto fingerprint = [&](bool bulk)
+        {
+            generated_cache::Hash digest = hash;
+            auto append = [&](const void* p, size_t size)
+            {
+                if (bulk) digest.Add(generated_cache::HashBytes(p, size));
+                else digest.Bytes(p, size);
+            };
+            for (Entity* part : roads)
+            {
+                Render* render = part->GetComponent<Render>();
+                Mesh* mesh = render->GetMesh();
+                const SubMesh& sub = mesh->GetSubMesh(render->GetSubMeshIndex());
+                const GeometryRange& root = sub.root;
+                digest.Add(part->GetMatrix());
+                digest.Add(root.vertex_count); digest.Add(root.index_count);
+                append(mesh->GetVertices().data() + root.vertex_offset, size_t(root.vertex_count) * sizeof(RHI_Vertex_PosTexNorTan));
+                append(mesh->GetIndices().data() + root.index_offset, size_t(root.index_count) * sizeof(uint32_t));
+                for (const auto& cluster : sub.clusters)
+                    if (!cluster.refinements.empty()) digest.Add(cluster.refinements.front().page->checksum);
+            }
+            return digest.value;
+        };
+        const uint64_t input = m_preload ? fingerprint(true) : 0;
+        hash.value = input && input == m_preload->previous.exclusions.input ? m_preload->previous.exclusions.key : fingerprint(false);
+        if (m_preload) m_preload->current.exclusions = {input, hash.value};
         if (!m_road_exclusions.empty() && m_road_exclusions_hash == hash.value)
         {
             return;
         }
         const auto cache_path = generated_cache::Path(World::GetResourceDirectory(), "road_exclusions", hash.value);
         vector<Vector4> cached;
-        bool hit = generated_cache::Load(cache_path, hash.value, cached) && cached.size() >= 2 + grid_size * grid_size &&
-            cached[0] == mapping && cached[1].x == grid_size && cached[1].y == grid_size;
-        for (uint32_t i = 0; hit && i < grid_size * grid_size; ++i)
+        if (m_preload && hash.value == m_preload->previous.exclusions.key)
         {
-            const Vector4& range = cached[2 + i];
-            hit = std::isfinite(range.x) && std::isfinite(range.y) && range.x >= 2 + grid_size * grid_size &&
-                range.y >= 0 && double(range.x) + double(range.y) * 2 <= double(cached.size()) &&
-                (range.z == 0 || (range.z > 0 && double(range.z) + road_mask_records(static_cast<uint32_t>(range.y)) <= double(cached.size()) &&
-                    range.w == (range.y > 512 ? 4u : (static_cast<uint32_t>(range.y) + 31) / 32)));
+            if (m_preload->ready.valid()) m_preload->ready.get();
+            cached = move(m_preload->reads->exclusions);
         }
+        bool hit = !cached.empty();
+        m_road_exclusions_pending.clear();
+        if (hit)
+            m_road_exclusions_pending = move(m_preload->reads->packed);
+        else
+            hit = generated_cache::Load(cache_path, hash.value, cached) && valid_road_exclusions(cached);
+        hit = hit && cached[0] == mapping;
         if (hit)
         {
             m_road_exclusions = move(cached);
         }
         else
         {
+            m_road_exclusions_pending.clear();
             vector<vector<Vector4>> cells(grid_size * grid_size);
             auto cell_x = [&](float x) { return clamp(static_cast<int>((x - mapping.x) * mapping.z * grid_size), 0, static_cast<int>(grid_size) - 1); };
             auto cell_z = [&](float z) { return clamp(static_cast<int>((z - mapping.y) * mapping.w * grid_size), 0, static_cast<int>(grid_size) - 1); };
@@ -4918,6 +5101,10 @@ namespace spartan
             build_road_masks(m_road_exclusions, mapping, grid_size);
             generated_cache::Save(cache_path, hash.value, m_road_exclusions);
         }
+        // The renderer still owns the upload. Avoid packing the entire road
+        // network during its first visible grass pass, even on a cache miss.
+        if (m_preload && m_preload->pack_for_gpu && m_road_exclusions_pending.empty())
+            m_road_exclusions_pending = pack_road_exclusions(m_road_exclusions);
         m_road_exclusions_hash = hash.value;
         SP_LOG_INFO("Road exclusion bake: %s, %.2f ms", hit ? "hit" : "miss (missing/stale/invalid)", timer.GetElapsedTimeMs());
         m_road_exclusion_buffer_dirty = true;
@@ -5003,7 +5190,6 @@ namespace spartan
     // Keep the CPU queries and the on-disk bake unchanged. For scatter, share identical
     // pairs of words within each cell (three XZ positions and one shoulder profile per
     // triangle). Bitwise keys preserve every float and the packed shoulder bits.
-    using RoadPair = array<uint32_t, 2>;
 
     // In dense cells even a single 16x16 mask can select thousands of triangles.
     // Refine its four-triangle blocks once at upload, keeping the original order
@@ -5158,7 +5344,8 @@ namespace spartan
     {
         if (m_road_exclusion_buffer_dirty || !m_road_exclusion_buffer)
         {
-            const vector<RoadPair> packed = pack_road_exclusions(m_road_exclusions);
+            const vector<RoadPair> packed = m_road_exclusions_pending.empty()
+                ? pack_road_exclusions(m_road_exclusions) : move(m_road_exclusions_pending);
             m_road_exclusion_buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(RoadPair),
                 static_cast<uint32_t>(packed.size()),
                 nullptr, false, "terrain_road_exclusions");
@@ -6061,7 +6248,22 @@ namespace spartan
         // building pads. The procedural recipe alone cannot identify this surface.
         // Keep live brush updates uncached; their regional repairs own the maps.
         uint64_t surface_hash = ComputeCacheHash();
-        if (allow_cache)
+        generated_cache::Hash analysis_input;
+        if (allow_cache && m_preload)
+        {
+            analysis_input.Add(surface_hash);
+            analysis_input.Add(m_dense_width); analysis_input.Add(m_dense_height);
+            analysis_input.Add(GetSeaLevelLocal());
+            analysis_input.Add(generated_cache::HashBytes(m_positions.data(), m_positions.size() * sizeof(Vector3)));
+            if (m_erosion_maps.IsValid(m_positions.size()))
+            {
+                analysis_input.Add(generated_cache::HashBytes(m_erosion_maps.wear.data(), m_positions.size() * sizeof(float)));
+                analysis_input.Add(generated_cache::HashBytes(m_erosion_maps.deposition.data(), m_positions.size() * sizeof(float)));
+            }
+        }
+        if (allow_cache && m_preload && analysis_input.value && m_preload->previous.analysis.input == analysis_input.value)
+            surface_hash = m_preload->previous.analysis.key;
+        else if (allow_cache)
         {
             auto hash_bytes = [&surface_hash](const void* data, size_t size)
             {
@@ -6086,6 +6288,7 @@ namespace spartan
                 hash_bytes(m_erosion_maps.deposition.data(), m_erosion_maps.deposition.size() * sizeof(float));
             }
         }
+        if (allow_cache && m_preload) m_preload->current.analysis = {analysis_input.value, surface_hash};
         if (!allow_cache || !LoadTerrainMapsFromCache(surface_hash))
         {
             TerrainAnalysisMaps analysis;

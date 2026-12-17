@@ -121,7 +121,19 @@ namespace spartan::ambient_wildlife
         animal.decision = 0;
     }
 
-    inline void Clear(bool remove_entities)
+    inline void PrepareModels()
+    {
+        const auto& config = world_systems::GetConfig();
+        if (!config.ambient_wildlife) return;
+        for (int i = 0; i < SpeciesCount; ++i)
+        {
+            auto rule = config.wildlife.find(names[i]);
+            if (rule != config.wildlife.end() && rule->second.count > 0)
+                models[i].Prepare(names[i], .86f);
+        }
+    }
+
+    inline void Clear(bool remove_entities, bool release_models = false)
     {
         if (remove_entities)
             if (Entity* entity = World::GetEntityById(root_id)) World::RemoveEntity(entity);
@@ -134,7 +146,7 @@ namespace spartan::ambient_wildlife
         habitats = {};
         population.clear();
         root_id = 0;
-        models = {};
+        if (release_models) models = {};
         random.seed(73191);
     }
 
@@ -142,6 +154,7 @@ namespace spartan::ambient_wildlife
     {
         const auto& rules = world_systems::GetConfig().wildlife;
         std::array<int, SpeciesCount> counts{};
+        std::vector<std::pair<int, const world_systems::WildlifePopulation*>> tagged;
         for (int i = 0; i < SpeciesCount; ++i)
         {
             auto it = rules.find(names[i]);
@@ -150,17 +163,24 @@ namespace spartan::ambient_wildlife
             counts[i] = rule.count;
             if (!rule.habitat_tags.empty() && rule.radius > 0)
             {
-                Habitat& habitat = habitats[i];
-                habitat.radius = rule.radius;
-                for (Entity* entity : World::GetEntities())
-                {
-                    for (const std::string& tag : rule.habitat_tags)
-                        if (entity->HasTag(tag) && entity->IsActive())
+                habitats[i].radius = rule.radius;
+                tagged.emplace_back(i, &rule);
+            }
+        }
+        // Read the latest editor placements once, even when multiple species
+        // live in the same habitat. Preserve entity order and avoid duplicates.
+        if (!tagged.empty())
+        {
+            for (Entity* entity : World::GetEntities())
+            {
+                if (entity->GetTags().empty() || !entity->IsActive()) continue;
+                for (const auto& [i, rule] : tagged)
+                    for (const std::string& tag : rule->habitat_tags)
+                        if (entity->HasTag(tag))
                         {
-                            habitat.centers.push_back(entity->GetPosition());
+                            habitats[i].centers.push_back(entity->GetPosition());
                             break;
                         }
-                }
             }
         }
         for (int member = 0; member < *std::max_element(counts.begin(), counts.end()); ++member)

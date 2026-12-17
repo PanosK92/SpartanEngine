@@ -2250,22 +2250,18 @@ namespace spartan
             return true;
         }
 
-        bool try_load_cached_import(Mesh* mesh_in, const string& model_name, const string& resources, uint64_t key, World::EntityBatch& entity_batch)
+        bool read_cached_nodes(const string& resources, uint64_t key, filesystem::path& mesh_path,
+                               vector<CachedImportNode>& nodes, vector<char>& strings)
         {
             if (resources.empty()) return false;
             const auto meta_path = generated_cache::Path(resources, "imported_models", key);
-            auto mesh_path = meta_path;
+            mesh_path = meta_path;
             mesh_path.replace_extension(".mesh");
 
             error_code ec;
             if (!filesystem::is_regular_file(mesh_path, ec) || ec) return false;
 
-            vector<CachedImportNode> nodes;
-            vector<char> strings;
             if (!generated_cache::Load(meta_path, key, nodes, strings) || nodes.empty()) return false;
-
-            // Validate metadata and pre-load all referenced materials before touching the scene.
-            unordered_map<string, shared_ptr<Material>> loaded_materials;
             for (size_t i = 0; i < nodes.size(); ++i)
             {
                 const auto& n = nodes[i];
@@ -2273,6 +2269,21 @@ namespace spartan
                 if (i > 0 && n.parent >= i) return false;
                 if (uint64_t(n.name_offset) + n.name_length > strings.size()) return false;
                 if (uint64_t(n.mat_offset) + n.mat_length > strings.size()) return false;
+            }
+            return true;
+        }
+
+        bool try_load_cached_import(Mesh* mesh_in, const string& model_name, const string& resources, uint64_t key, World::EntityBatch& entity_batch)
+        {
+            filesystem::path mesh_path;
+            vector<CachedImportNode> nodes;
+            vector<char> strings;
+            if (!read_cached_nodes(resources, key, mesh_path, nodes, strings)) return false;
+
+            // Validate metadata and pre-load all referenced materials before touching the scene.
+            unordered_map<string, shared_ptr<Material>> loaded_materials;
+            for (const auto& n : nodes)
+            {
                 if (n.mat_length > 0)
                 {
                     string mat_path(strings.data() + n.mat_offset, n.mat_length);
@@ -2408,6 +2419,24 @@ namespace spartan
             if (!filesystem::is_regular_file(mesh_path, ec) || ec) return;
             generated_cache::Save(meta_path, key, nodes, strings);
         }
+    }
+
+    // Feed the world loader's existing queue so one large model doesn't import
+    // all its materials on a single worker while the rest of the pool waits.
+    vector<string> ModelImporter::GetCachedMaterials(const string& file_path, uint32_t flags)
+    {
+        uint64_t key = 0;
+        if ((flags & static_cast<uint32_t>(MeshFlags::PostProcessSkipCache)) ||
+            !compute_import_cache_key(file_path, FileSystem::GetDirectoryFromFilePath(file_path), flags, key))
+            return {};
+        filesystem::path mesh_path;
+        vector<CachedImportNode> nodes;
+        vector<char> strings;
+        if (!read_cached_nodes(World::GetResourceDirectory(), key, mesh_path, nodes, strings)) return {};
+        vector<string> paths;
+        for (const auto& n : nodes)
+            if (n.mat_length) paths.emplace_back(strings.data() + n.mat_offset, n.mat_length);
+        return paths;
     }
 
     bool ModelImporter::Load(Mesh* mesh_in, const string& file_path)

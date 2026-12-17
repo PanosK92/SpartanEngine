@@ -25,6 +25,7 @@ namespace spartan
     class Entity;
     class Mesh;
     class PhysicsWorld;
+    struct CollisionPrewarm;
     namespace math { class Quaternion; }
 
     enum class PhysicsForce
@@ -123,7 +124,8 @@ namespace spartan
         static void ShiftOrigin(const math::Vector3& shift);
         static void PrefetchTerrainHeightfields(const class Terrain* terrain);
         static void ClearPrefetchedHeightfields();
-        static void PrewarmMeshes(const std::vector<Physics*>& bodies);
+        static void PrewarmMeshes(const std::vector<Physics*>& bodies, std::shared_ptr<CollisionPrewarm>& cache);
+        static void FinishPrewarm(std::shared_ptr<CollisionPrewarm>& cache);
         static void ClearSharedCollisionMeshes();
 
         // mass
@@ -324,7 +326,7 @@ namespace spartan
         void Create();
         bool CreateController();
         bool CreateConvexCompound();
-        void* BuildCollisionMesh(bool& out_is_convex);
+        void* BuildCollisionMesh(bool& out_is_convex, CollisionPrewarm* cache = nullptr);
         bool CreateShapes();
         void CreateBodies();
         void CreateBodyRange(uint32_t first, uint32_t end, bool defer_distant);

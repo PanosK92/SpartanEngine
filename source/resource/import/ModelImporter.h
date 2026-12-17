@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ====
 #include <cstdint>
 #include <string>
+#include <vector>
 //===============
 
 struct aiNode;
@@ -28,6 +29,7 @@ namespace spartan
     {
     public:
         static bool Load(Mesh* mesh, const std::string& file_path);
+        static std::vector<std::string> GetCachedMaterials(const std::string& file_path, uint32_t flags);
 
     private:
         static void ParseNode(ImportContext& ctx, const aiNode* node, Entity* parent_entity = nullptr);

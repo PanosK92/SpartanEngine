@@ -10,8 +10,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "CarRain.h"
 #include "Car.h"
 #include "../world/Entity.h"
+#include "../world/World.h"
 #include "../world/components/Render.h"
 #include "../geometry/Mesh.h"
+#include "../geometry/GeneratedCache.h"
 #include "../core/ThreadPool.h"
 #include "../profiling/Profiler.h"
 #include <array>
@@ -162,6 +164,9 @@ namespace spartan
             const float reach      = max(2.0f, shelter_reach / texel_size);
             const float edge_reach = max(1.5f, convexity_reach / texel_size);
             const float edge_m     = edge_reach * texel_size;
+            array<float, shelter_steps> distances;
+            for (uint32_t s = 0; s < shelter_steps; ++s)
+                distances[s] = powf(reach, static_cast<float>(s + 1) / static_cast<float>(shelter_steps));
             vector<float> raw_shelter(texel_count, 0.0f);
             vector<float> raw_convexity(texel_count, 0.0f);
             auto walk = [&](uint32_t start, uint32_t end)
@@ -221,9 +226,8 @@ namespace spartan
                         {
                             const float slope_side = slope * side;
                             float horizon          = slope_side / sqrtf(1.0f + slope_side * slope_side);
-                            for (uint32_t s = 0; s < shelter_steps; s++)
+                            for (const float distance : distances)
                             {
-                                const float distance = powf(reach, static_cast<float>(s + 1) / static_cast<float>(shelter_steps));
                                 float key;
                                 if (!sample(x + du * distance * side, y + dv * distance * side, key))
                                     continue;
@@ -288,7 +292,7 @@ namespace spartan
             ThreadPool::ParallelLoop(smooth, static_cast<uint32_t>(paint.size()));
         }
 
-        bool bake(Entity* root, Entity* body)
+        bool bake(Entity* root, Entity* body, bool preparing = false)
         {
             SP_PROFILE_CPU();
 
@@ -368,8 +372,50 @@ namespace spartan
                 row           += faces[f].h;
             }
 
-            // software raster, each map keeps the paint furthest out along its axis and side
             const uint32_t texel_count = atlas_w * atlas_h;
+            // Only the authored pose is stable across launches. Never generate
+            // cache files from the moving parts of a live vehicle.
+            generated_cache::Hash key;
+            filesystem::path path;
+            if (preparing)
+            {
+                key.Add(uint32_t{1}); // atlas layout and shape generator version
+                key.Add(atlas_w);
+                key.Add(atlas_h);
+                key.Add(texel_size);
+                key.Add(generated_cache::HashBytes(positions.data(), positions.size() * sizeof(Vector3)));
+                key.Add(generated_cache::HashBytes(normals.data(), normals.size() * sizeof(Vector3)));
+                key.Add(generated_cache::HashBytes(indices.data(), indices.size() * sizeof(uint32_t)));
+                path = generated_cache::Path(World::GetResourceDirectory(), "car_surface", key.value);
+                if (generated_cache::Load(path, key.value, geometry) && geometry.size() == texel_count * 2)
+                {
+                    // Rebuild the sparse list in the original face-major order.
+                    surface.assign(texel_count, surface_none);
+                    paint.clear();
+                    for (uint32_t f = 0; f < faces.size(); ++f)
+                    {
+                        const face_rect& r = faces[f];
+                        for (uint32_t y = r.y; y < r.y + r.h; ++y)
+                        {
+                            for (uint32_t x = r.x; x < r.x + r.w; ++x)
+                            {
+                                const uint32_t texel = y * atlas_w + x;
+                                if (((info_at(texel) >> 24) & 3u) != kind_face) continue;
+                                surface[texel] = height_at(texel);
+                                paint.push_back((f << 24) | texel);
+                            }
+                        }
+                    }
+                    if (!paint.empty())
+                    {
+                        ++state_version;
+                        atlas_body_id = body->GetObjectId();
+                        return true;
+                    }
+                }
+            }
+
+            // software raster, each map keeps the paint furthest out along its axis and side
             vector<float> best(texel_count, -FLT_MAX);
             vector<Vector3> best_normal(texel_count, Vector3::Zero);
             for (size_t i = 0; i + 2 < indices.size(); i += 3)
@@ -493,6 +539,7 @@ namespace spartan
             if (paint.empty())
                 return false;
             bake_shape();
+            if (preparing) generated_cache::Save(path, key.value, geometry);
 
             state_version++;
             atlas_body_id = body->GetObjectId();
@@ -511,7 +558,7 @@ namespace spartan
 
         Entity* root = car->GetRootEntity();
         Entity* body = car->GetBodyEntity();
-        if (root && body && bake(root, body))
+        if (root && body && bake(root, body, true))
         {
             prepared_root_id = root->GetObjectId();
         }

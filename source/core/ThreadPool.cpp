@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES =================
 #include "pch.h"
 #include "ThreadPool.h"
+#include "../world/World.h"
 #include "../error_handling/CrashHandler.h"
 #include <thread>
 #include <condition_variable>
@@ -312,7 +313,10 @@ namespace spartan
         // Keep the chunk distribution for per-frame loops, but avoid waking
         // every worker in the pool for visibility lists, TLAS packing and
         // vertex skinning while simulation and rendering are already running.
-        const uint32_t helpers = work_total <= 65536u ? min(workers, 8u) - 1 : workers - 1;
+        // During loading even a short list can contain a whole terrain or
+        // hundreds of collision meshes. There is no live simulation to starve.
+        const bool limit_helpers = workers > 8 && work_total <= 65536u && !World::IsLoadingFromFile();
+        const uint32_t helpers = limit_helpers ? 7 : workers - 1;
         bool queued            = false;
         {
             lock_guard<mutex> lock(task_mutex);

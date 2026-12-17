@@ -23,19 +23,21 @@ namespace spartan
     {
         if (stage == Stage::Idle) return false;
         if (stage == Stage::Ready) return true;
-        constexpr float slice_ms = 10.0f;
+        constexpr float slice_ms = 24.0f;
         const Stopwatch slice;
         if (stage == Stage::Preparing)
         {
             if (prepare && !prepare(entities, progress)) return false;
             commit_removals();
+            SP_LOG_INFO("World preparation: landscape and population ready at %.2f ms", ElapsedMs());
             stage = Stage::Text;
             if (slice.GetElapsedTimeMs() >= slice_ms) return false;
         }
 
         // Keep the passes ordered. Each batch joins its workers before returning to the
         // editor, so a reset between ticks never leaves workers or component pointers alive.
-        auto prewarm = [&]<typename T>(Stage next, const char* detail, size_t limit, void (*run)(const vector<T*>&))
+        auto prewarm = [&]<typename T, typename... Args>(Stage next, const char* detail, size_t limit,
+                                                         void (*run)(const vector<T*>&, Args&...), Args&... args)
         {
             vector<T*> items;
             items.reserve(limit);
@@ -59,18 +61,25 @@ namespace spartan
                 if (!items.empty())
                 {
                     progress.SetDetail(string(detail) + " (" + to_string(begin * 100 / entities.size()) + "%)");
-                    run(items);
+                    run(items, args...);
                     items.clear();
                 }
                 if (slice.GetElapsedTimeMs() >= slice_ms) return false;
             }
             cursor = 0;
             stage = next;
+            SP_LOG_INFO("World preparation: %s complete at %.2f ms", detail, ElapsedMs());
             return true;
         };
         if (stage == Stage::Text && !prewarm(Stage::Bounds, "Preparing 3D text geometry", 128, Text3D::PrewarmBatch)) return false;
         if (stage == Stage::Bounds && !prewarm(Stage::Collision, "Computing scene bounds", 512, Render::RefreshBounds)) return false;
-        if (stage == Stage::Collision && !prewarm(Stage::Components, "Preparing collision meshes", 64, Physics::PrewarmMeshes)) return false;
+        // Keep enough independent mesh cooks in flight for a full worker pool,
+        // even where most entities in the batch have no eligible shape.
+        if (stage == Stage::Collision)
+        {
+            if (!prewarm(Stage::Components, "Preparing collision meshes", 1024, Physics::PrewarmMeshes, collision)) return false;
+            Physics::FinishPrewarm(collision);
+        }
 
         // Complete model preloads and bake navigation before editor entry. Live agents
         // still spawn in play mode; a failed asset must not wedge the loading screen.
@@ -95,6 +104,7 @@ namespace spartan
         World::ProcessPendingAdditions();
         if (cursor < entities.size()) return false;
         stage = Stage::Ready;
+        SP_LOG_INFO("World preparation: component setup complete at %.2f ms", ElapsedMs());
         return true;
     }
 }

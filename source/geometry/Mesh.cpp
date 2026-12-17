@@ -11,6 +11,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world/World.h"
 #include <fstream>
 #include <shared_mutex>
+#include <sstream>
+#include <SDL3/SDL_iostream.h>
 #include "Mesh.h"
 #include "../rhi/RHI_Buffer.h"
 #include "../rhi/RHI_Device.h"
@@ -99,8 +101,9 @@ namespace spartan
 
         void read_directory(istream& infile, uint64_t length, const string& file_path, vector<SubMesh>& sub_meshes,
             size_t vertex_count, const vector<uint32_t>& indices, const vector<Sb_MeshletBounds>& meshlets,
-            const vector<uint32_t>& meshlet_vertices, const vector<uint32_t>& meshlet_micro_indices)
+            const vector<uint32_t>& meshlet_vertices, const vector<uint32_t>& meshlet_micro_indices, bool compact = false)
         {
+            uint64_t omitted = 0;
             auto read = [&](auto& value) { infile.read(reinterpret_cast<char*>(&value), sizeof(value)); };
             auto read_box = [&]()
             {
@@ -167,7 +170,7 @@ namespace spartan
                             throw runtime_error("Invalid geometry refinement error");
                         previous_error = error;
                         source->file = file_path;
-                        source->offset = static_cast<uint64_t>(infile.tellg());
+                        source->offset = static_cast<uint64_t>(infile.tellg()) + omitted;
                         if (!source->size || source->size > 128 * 1024 || source->offset > length ||
                             source->size > length - source->offset) throw runtime_error("Invalid geometry page extent");
                         if (file_path.empty())
@@ -177,12 +180,42 @@ namespace spartan
                             if (generated_cache::HashBytes(source->bytes.data(), source->size) != source->checksum)
                                 throw runtime_error("Invalid embedded geometry page");
                         }
+                        else if (compact) omitted += source->size;
                         else infile.seekg(source->size, ios::cur);
                         cluster.refinements.push_back({error, move(source)});
                     }
                 }
                 if (first_meshlet != root.meshlet_count || first_index != root.index_count)
                     throw runtime_error("Incomplete virtual geometry proxy");
+            }
+            if (compact && static_cast<uint64_t>(infile.tellg()) + omitted != length)
+                throw runtime_error("Incomplete compact geometry directory");
+        }
+
+        // The generated mesh is immutable for a given recipe. Cache its resident
+        // ranges and page directory together, leaving streamed bytes in the original
+        // file. Page offsets remain absolute even though the cache omits their data.
+        void cache_resident_ranges(const filesystem::path& path, uint64_t key, string_view source, const vector<SubMesh>& subs)
+        {
+            vector<char> bytes;
+            size_t cursor = 0;
+            for (const auto& sub : subs)
+            {
+                for (const auto& cluster : sub.clusters)
+                {
+                    for (const auto& level : cluster.refinements)
+                    {
+                        const auto& page = *level.page;
+                        if (page.offset < cursor || page.offset + page.size > source.size()) return;
+                        bytes.insert(bytes.end(), source.data() + cursor, source.data() + page.offset);
+                        cursor = static_cast<size_t>(page.offset + page.size);
+                    }
+                }
+            }
+            if (cursor && bytes.size() + source.size() - cursor < source.size() / 2)
+            {
+                bytes.insert(bytes.end(), source.data() + cursor, source.data() + source.size());
+                generated_cache::Save(path, key, bytes);
             }
         }
 
@@ -451,11 +484,7 @@ namespace spartan
     {
         const Stopwatch timer;
 
-        if (FileSystem::IsSupportedModelFile(file_path)) // foreign
-        {
-            if (!ModelImporter::Load(this, file_path)) return false;
-        }
-        else if (FileSystem::IsEngineMeshFile(file_path)) // native
+        if (FileSystem::IsEngineMeshFile(file_path))
         {
             uint32_t version;
             if (!LoadNativeCpu(file_path, &version)) return false;
@@ -472,14 +501,20 @@ namespace spartan
                 CreateGpuBuffers();
             }
         }
+        else if (FileSystem::IsSupportedModelFile(file_path))
+        {
+            if (!ModelImporter::Load(this, file_path)) return false;
+            SetResourceFilePath(file_path);
+        }
         else
         {
             SP_LOG_ERROR("Failed to load mesh %s: format not supported", file_path.c_str());
             return false;
         }
-        SetResourceFilePath(file_path);
         m_object_size = GetMemoryUsage();
-        SP_LOG_INFO("Loading \"%s\" took %d ms", FileSystem::GetFileNameFromFilePath(file_path).c_str(), static_cast<int>(timer.GetElapsedTimeMs()));
+        // Flushing a log entry for every tiny mesh serializes all the load workers.
+        if (!defer_gpu_buffers_on_thread || timer.GetElapsedTimeMs() >= 100.0)
+            SP_LOG_INFO("Loading \"%s\" took %d ms", FileSystem::GetFileNameFromFilePath(file_path).c_str(), static_cast<int>(timer.GetElapsedTimeMs()));
         return true;
     }
 
@@ -626,17 +661,6 @@ namespace spartan
 
     bool Mesh::LoadNativeCpu(const string& file_path, uint32_t* file_version)
     {
-        // Thread-local I/O buffer avoids 1 MB zero-init allocations per mesh load (~2 GB saved on large worlds)
-        thread_local vector<char> io_buffer(256 * 1024);
-        ifstream infile;
-        infile.rdbuf()->pubsetbuf(io_buffer.data(), static_cast<streamsize>(io_buffer.size()));
-        infile.open(file_path, ios::binary);
-        if (!infile)
-        {
-            SP_LOG_ERROR("Failed to open file: %s", file_path.c_str());
-            return false;
-        }
-
         // Read into temporary CPU storage. A failed reload leaves live geometry intact.
         vector<SubMesh> sub_meshes;
         vector<RHI_Vertex_PosTexNorTan> vertices;
@@ -644,9 +668,55 @@ namespace spartan
         vector<Sb_MeshletBounds> meshlets;
         uint32_t flags = 0;
         MeshType mesh_type = MeshType::Max;
-        infile.exceptions(ios::failbit | ios::badbit);
         try
         {
+            // Directory entries are interleaved with page payloads. A seek per page
+            // discards the file buffer and can read the same range hundreds of times.
+            // Seek in memory for normal meshes and cap scratch space per worker.
+            const auto length = filesystem::file_size(file_path);
+            istringstream memory(ios::binary);
+            ifstream disk;
+            const bool buffered = length <= 32ull * 1024 * 1024;
+            filesystem::path proxy_path;
+            generated_cache::Hash key;
+            bool compact = false;
+            if (buffered && length >= 1024 * 1024)
+            {
+                const auto resources = World::GetResourceDirectory();
+                const filesystem::path path(file_path);
+                error_code error;
+                if (!resources.empty() && path.parent_path() == generated_cache::Root(resources) / "terrain_tiles")
+                {
+                    const auto modified = filesystem::last_write_time(path, error);
+                    key.Add(uint32_t{1});
+                    key.Add(file_path);
+                    key.Add(length);
+                    key.Add(modified.time_since_epoch().count());
+                    if (!error) proxy_path = generated_cache::Path(resources, "mesh_residency", key.value);
+                    vector<char> bytes;
+                    if (generated_cache::Load(proxy_path, key.value, bytes) && !bytes.empty() && bytes.size() < length)
+                    {
+                        memory.str(string(bytes.data(), bytes.size()));
+                        compact = true;
+                    }
+                }
+            }
+            if (buffered && !compact)
+            {
+                const auto path = filesystem::path(file_path).u8string();
+                unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> file(
+                    SDL_IOFromFile(reinterpret_cast<const char*>(path.c_str()), "rb"), SDL_CloseIO);
+                string bytes(static_cast<size_t>(length), '\0');
+                if (!file || SDL_ReadIO(file.get(), bytes.data(), bytes.size()) != bytes.size())
+                    throw runtime_error("Unable to read native mesh");
+                memory.str(move(bytes));
+            }
+            else if (!buffered)
+            {
+                disk.open(file_path, ios::binary);
+            }
+            istream& infile = buffered ? static_cast<istream&>(memory) : static_cast<istream&>(disk);
+            infile.exceptions(ios::failbit | ios::badbit);
 
             uint32_t version;
             infile.read(reinterpret_cast<char*>(&version), sizeof(uint32_t));
@@ -772,8 +842,10 @@ namespace spartan
 
             if (version >= 8)
             {
-                read_directory(infile, filesystem::file_size(file_path), filesystem::absolute(file_path).string(),
-                    sub_meshes, vertices.size(), indices, meshlets, meshlet_vertices, meshlet_micro_indices);
+                read_directory(infile, length, filesystem::absolute(file_path).string(),
+                    sub_meshes, vertices.size(), indices, meshlets, meshlet_vertices, meshlet_micro_indices, compact);
+                if (!compact && !proxy_path.empty() && static_cast<uint64_t>(infile.tellg()) == length)
+                    cache_resident_ranges(proxy_path, key.value, memory.view(), sub_meshes);
             }
             for (auto& sub : sub_meshes)
             {
@@ -791,11 +863,6 @@ namespace spartan
             m_meshlet_micro_indices = std::move(meshlet_micro_indices);
             m_flags = flags;
             m_type = mesh_type;
-            infile.close();
-
-            // one line per mesh, a line per sub mesh was a thousand lines on a large world
-            SP_LOG_INFO("Mesh '%s': loaded %u sub-meshes, %u vertices, %u indices", m_object_name.c_str(), submesh_count, vertex_count, index_count);
-
             SetResourceFilePath(file_path);
             return true;
         }
@@ -922,6 +989,45 @@ namespace spartan
             m_meshlet_vertices.size() * sizeof(uint32_t) +
             m_meshlet_micro_indices.size() * sizeof(uint32_t);
         return size;
+    }
+
+    // Fingerprint the inputs to ReadGeometry without decoding and welding the finest pages.
+    // Zero means the caller must take the ordinary geometry path.
+    uint64_t Mesh::GetGeometryHash(uint32_t sub_mesh_index)
+    {
+        lock_guard lock(m_mutex);
+        if (!restore_cpu_geometry_locked() || !HasGeometry(sub_mesh_index)) return 0;
+        const SubMesh& sub = m_sub_meshes[sub_mesh_index];
+        const GeometryRange& root = sub.root;
+        if (size_t(root.vertex_offset) + root.vertex_count > m_vertices.size() ||
+            size_t(root.index_offset) + root.index_count > m_indices.size()) return 0;
+
+        generated_cache::Hash hash;
+        hash.Add(uint32_t{1}); // ReadGeometry, page decoding and welding
+        hash.Add(uint32_t{MESHOPTIMIZER_VERSION});
+        hash.Add(generated_cache::HashBytes(m_vertices.data() + root.vertex_offset, size_t(root.vertex_count) * sizeof(m_vertices[0])));
+        hash.Add(generated_cache::HashBytes(m_indices.data() + root.index_offset, size_t(root.index_count) * sizeof(m_indices[0])));
+        if (sub.clusters.empty() || sub.HasResidentRootOnly()) return hash.value;
+
+        hash.Add(sub.clusters.size());
+        for (const GeometryCluster& cluster : sub.clusters)
+        {
+            hash.Add(cluster.refinements.empty());
+            if (cluster.refinements.empty())
+            {
+                const size_t index = size_t(root.meshlet_offset) + cluster.first_meshlet;
+                if (index >= m_meshlets.size()) return 0;
+                hash.Add(m_meshlets[index].first_index_tri_count);
+                hash.Add(cluster.index_count);
+            }
+            else
+            {
+                const auto& page = cluster.refinements.front().page;
+                if (!page || !page->checksum) return 0;
+                hash.Add(page->checksum);
+            }
+        }
+        return hash.value;
     }
 
     void Mesh::GetGeometry(uint32_t sub_mesh_index, vector<uint32_t>* indices, vector<RHI_Vertex_PosTexNorTan>* vertices)
@@ -3242,7 +3348,7 @@ namespace spartan
         }
         if (!detail.pending.valid())
         {
-            if (reads_started >= 32) return false;
+            if (reads_started >= (World::IsWarmingUp() ? 256u : 32u)) return false;
             ++reads_started;
             auto owner = weak_from_this();
             auto decode = make_shared<packaged_task<ReferenceGeometry::Decoded()>>([owner, index]()
@@ -3258,7 +3364,8 @@ namespace spartan
             return false;
         }
         // Allow one oversized mesh to make progress, then yield until the next frame.
-        if (bytes_appended >= 8ull * 1024 * 1024 || detail.pending.wait_for(chrono::seconds(0)) != future_status::ready) return false;
+        const uint64_t append_budget = (World::IsWarmingUp() ? 64ull : 8ull) * 1024 * 1024;
+        if (bytes_appended >= append_budget || detail.pending.wait_for(chrono::seconds(0)) != future_status::ready) return false;
 
         ReferenceGeometry::Decoded result;
         try

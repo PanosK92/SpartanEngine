@@ -90,6 +90,7 @@ namespace spartan
         static bool New();
         static bool IsLoadingFromFile();
         static bool IsPreparing();
+        static bool IsWarmingUp();
         static void ProcessPendingLoad();
         static bool IsSaving();
         // Empty until a world has a file path; generated caches must not spill into the project root.

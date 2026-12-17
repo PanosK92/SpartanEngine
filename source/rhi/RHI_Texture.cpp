@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ================================
 #include "pch.h"
 #include <fstream>
+#include <SDL3/SDL_iostream.h>
 #include "RHI_Texture.h"
 #include "RHI_TextureStreaming.h"
 #include "RHI_Buffer.h"
@@ -653,12 +654,6 @@ namespace spartan
             ofs.write(reinterpret_cast<const char*>(data), static_cast<streamsize>(size));
             return ofs.good();
         }
-
-        bool read_all(ifstream& ifs, void* data, size_t size)
-        {
-            ifs.read(reinterpret_cast<char*>(data), static_cast<streamsize>(size));
-            return ifs.good();
-        }
     }
 
     RHI_Texture::RHI_Texture() : IResource(ResourceType::Texture)
@@ -852,6 +847,51 @@ namespace spartan
         return true;
     }
 
+    // Both compressed source textures and packed materials store two length-prefixed
+    // arrays. Copy validated bytes directly into their mips, avoiding a full-size
+    // temporary copy and a second zero-fill for every texture on a cache hit.
+    bool RHI_Texture::LoadCachedMips(const filesystem::path& path, uint64_t key, array<uint32_t, 5>& meta,
+        vector<RHI_Texture_Slice>& slices) try
+    {
+        if (path.empty()) return false;
+        generated_cache::ReadMeasurement measurement{path.parent_path().filename().string()};
+        vector<uint8_t> bytes;
+        if (!generated_cache::ReadPayload(path, key, bytes))
+        {
+            error_code error;
+            measurement.missing = !filesystem::exists(path, error);
+            return false;
+        }
+        constexpr size_t header = sizeof(uint64_t) * 2 + sizeof(uint32_t) * 5;
+        if (bytes.size() < header) return false;
+        uint64_t fields, size;
+        memcpy(&fields, bytes.data(), sizeof(fields));
+        memcpy(meta.data(), bytes.data() + sizeof(fields), meta.size() * sizeof(uint32_t));
+        memcpy(&size, bytes.data() + header - sizeof(size), sizeof(size));
+        if (fields != meta.size() || size != bytes.size() - header) return false;
+        const auto format = static_cast<RHI_Format>(meta[2]);
+        const uint32_t width = meta[0], height = meta[1], count = meta[4];
+        if (!width || width > 65536 || !height || height > 65536 || static_cast<uint32_t>(format) != meta[2] || !IsCompressedFormat(format) ||
+            count != mips::compute_count(width, height)) return false;
+
+        vector<RHI_Texture_Slice> loaded(1);
+        loaded[0].mips.resize(count);
+        size_t cursor = header;
+        for (uint32_t mip = 0; mip < count; ++mip)
+        {
+            const size_t length = CalculateMipSize(max(1u, width >> mip), max(1u, height >> mip), 1, format, 8, 4);
+            if (length > bytes.size() - cursor) return false;
+            const auto* first = reinterpret_cast<const std::byte*>(bytes.data() + cursor);
+            loaded[0].mips[mip].bytes.assign(first, first + length);
+            cursor += length;
+        }
+        if (cursor != bytes.size()) return false;
+        slices = move(loaded);
+        measurement.hit = true;
+        return true;
+    }
+    catch (const exception&) { return false; }
+
     bool RHI_Texture::ReadFromFile(const string& file_path)
     {
         // a read outside a world load (thumbnails, previews, a material edit) must not put the whole engine
@@ -906,45 +946,19 @@ namespace spartan
                     src_key.Add(requested_target);
 
                     const auto cache_path = gpu_compression::texture_cache_path(cache_dir, "source_texture_mips", src_key.value);
-                    vector<uint32_t> meta;
-                    vector<uint8_t> bytes;
-                    if (generated_cache::Load(cache_path, src_key.value, meta, bytes) && meta.size() == 5)
+                    array<uint32_t, 5> meta;
+                    if (LoadCachedMips(cache_path, src_key.value, meta, m_slices))
                     {
-                        const uint32_t w          = meta[0];
-                        const uint32_t h          = meta[1];
-                        const RHI_Format fmt      = static_cast<RHI_Format>(meta[2]);
-                        const uint32_t flag_delta = meta[3];
-                        const uint32_t mip_count  = meta[4];
-                        if (w > 0 && w <= 65536 && h > 0 && h <= 65536 && IsCompressedFormat(fmt) &&
-                            mip_count > 0 && mip_count == mips::compute_count(w, h))
-                        {
-                            size_t expected_size = 0;
-                            for (uint32_t mip = 0; mip < mip_count; ++mip)
-                                expected_size += CalculateMipSize(max(1u, w >> mip), max(1u, h >> mip), 1, fmt, 8, 4);
-                            if (bytes.size() == expected_size)
-                            {
-                                m_width            = w;
-                                m_height           = h;
-                                m_mip_count        = mip_count;
-                                m_format           = fmt;
-                                m_channel_count    = rhi_to_format_channel_count(fmt);
-                                m_bits_per_channel = rhi_format_to_bits_per_channel(fmt);
-                                constexpr uint32_t delta_mask = RHI_Texture_Greyscale | RHI_Texture_Srgb | RHI_Texture_Transparent;
-                                m_flags            = (m_flags & ~delta_mask) | (flag_delta & delta_mask) | RHI_Texture_Srv;
-                                m_viewport         = RHI_Viewport(0, 0, static_cast<float>(m_width), static_cast<float>(m_height));
-                                m_slices.resize(1);
-                                m_slices[0].mips.resize(mip_count);
-                                size_t cursor = 0;
-                                for (uint32_t mip = 0; mip < mip_count; ++mip)
-                                {
-                                    const size_t sz = CalculateMipSize(max(1u, w >> mip), max(1u, h >> mip), 1, fmt, 8, 4);
-                                    m_slices[0].mips[mip].bytes.resize(sz);
-                                    memcpy(m_slices[0].mips[mip].bytes.data(), bytes.data() + cursor, sz);
-                                    cursor += sz;
-                                }
-                                loaded_compressed_cache = true;
-                            }
-                        }
+                        m_width            = meta[0];
+                        m_height           = meta[1];
+                        m_format           = static_cast<RHI_Format>(meta[2]);
+                        m_mip_count        = meta[4];
+                        m_channel_count    = rhi_to_format_channel_count(m_format);
+                        m_bits_per_channel = rhi_format_to_bits_per_channel(m_format);
+                        constexpr uint32_t delta_mask = RHI_Texture_Greyscale | RHI_Texture_Srgb | RHI_Texture_Transparent;
+                        m_flags            = (m_flags & ~delta_mask) | (meta[3] & delta_mask) | RHI_Texture_Srv;
+                        m_viewport         = RHI_Viewport(0, 0, static_cast<float>(m_width), static_cast<float>(m_height));
+                        loaded_compressed_cache = true;
                     }
                     if (!loaded_compressed_cache)
                     {
@@ -962,8 +976,12 @@ namespace spartan
         // load native compressed bytes
         else if (FileSystem::IsEngineTextureFile(file_path))
         {
-            ifstream ifs(file_path, ios::binary);
-            if (!ifs.is_open())
+            // Read each mip straight into its final allocation. MSVC filebuf
+            // otherwise breaks even binary reads into 4095-byte fread calls.
+            const auto path = filesystem::path(file_path).u8string();
+            unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> file(
+                SDL_IOFromFile(reinterpret_cast<const char*>(path.c_str()), "rb"), SDL_CloseIO);
+            if (!file)
             {
                 SP_LOG_ERROR("Failed to open native texture %s", file_path.c_str());
                 Breadcrumbs::EndMarker(); // texture_load
@@ -971,7 +989,7 @@ namespace spartan
             }
 
             binary_format::header hdr{};
-            if (!binary_format::read_all(ifs, &hdr, sizeof(hdr)))
+            if (SDL_ReadIO(file.get(), &hdr, sizeof(hdr)) != sizeof(hdr))
             {
                 SP_LOG_ERROR("Failed to read header for %s", file_path.c_str());
                 Breadcrumbs::EndMarker(); // texture_load
@@ -1003,7 +1021,7 @@ namespace spartan
                 for (uint32_t mip_index = 0; mip_index < m_mip_count; mip_index++)
                 {
                     uint64_t byte_count = 0;
-                    if (!binary_format::read_all(ifs, &byte_count, sizeof(byte_count)) || byte_count == 0)
+                    if (SDL_ReadIO(file.get(), &byte_count, sizeof(byte_count)) != sizeof(byte_count) || byte_count == 0)
                     {
                         SP_LOG_ERROR("Failed to read size for slice %u mip %u in %s", array_index, mip_index, file_path.c_str());
                         Breadcrumbs::EndMarker(); // texture_load
@@ -1012,7 +1030,7 @@ namespace spartan
 
                     RHI_Texture_Mip& mip = slice.mips[mip_index];
                     mip.bytes.resize(static_cast<size_t>(byte_count));
-                    if (!binary_format::read_all(ifs, mip.bytes.data(), static_cast<size_t>(byte_count)))
+                    if (SDL_ReadIO(file.get(), mip.bytes.data(), mip.bytes.size()) != byte_count)
                     {
                         SP_LOG_ERROR("Failed to read data for slice %u mip %u in %s", array_index, mip_index, file_path.c_str());
                         Breadcrumbs::EndMarker(); // texture_load

@@ -1753,7 +1753,7 @@ void Viewport::OnTickVisible()
         }
 
         // Keep the camera's aspect ratio current, but defer render target allocations during a load.
-        if (loading)
+        if (loading && !World::IsWarmingUp())
         {
             resize_settle_timer = 0.0;
         }

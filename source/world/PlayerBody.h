@@ -242,6 +242,7 @@ namespace spartan::player_body
         {
             std::shared_ptr<Mesh> mesh;
             std::shared_ptr<PreloadState> preload;
+            std::string model_path;
             Entity* root                  = nullptr;
             Animator* animator            = nullptr;
             std::vector<Entity*> head_entities;
@@ -463,6 +464,7 @@ namespace spartan::player_body
 
             // ensure rest pose is evaluated before reading bind joints
             animator->ApplyBindPose();
+            animator->SetSkinInactiveBindPose(false);
 
             state.mesh     = mesh;
             state.root     = root;
@@ -507,6 +509,7 @@ namespace spartan::player_body
                 return true;
             }
 
+            state.model_path = model_path;
             if (std::shared_ptr<Mesh> cached = ResourceCache::GetByPath<Mesh>(model_path))
             {
                 Entity* cached_root = cached->GetRootEntity();
@@ -570,6 +573,13 @@ namespace spartan::player_body
 
         inline void start_session()
         {
+            // A Play-time script can override the model chosen during world
+            // preparation. Leave the previous hidden rig with its mesh cache.
+            if (!state.model_path.empty() && state.model_path != world_systems::GetPlayerModel())
+            {
+                cancel_preload();
+                state = {};
+            }
             if (!load())
             {
                 return;
@@ -1163,6 +1173,28 @@ namespace spartan::player_body
         }
     }
 
+    // Start after companion scripts choose the model, in parallel with terrain
+    // preparation. Do not claim an existing authored rig for the editor camera.
+    inline void BeginPreparation()
+    {
+        using namespace detail;
+        if (!state.preload && !state.root && !state.load_failed &&
+            is_player_camera(World::GetGameplayCamera()) &&
+            !ResourceCache::GetByPath<Mesh>(world_systems::GetPlayerModel()))
+        {
+            load();
+        }
+    }
+
+    inline bool FinishPreparation()
+    {
+        using namespace detail;
+        if (!state.preload) return true;
+        if (!state.preload->completed.load(std::memory_order_acquire)) return false;
+        load(); // adopt the hidden rig on the main thread before publishing the world
+        return true; // a missing optional model must not prevent opening a world
+    }
+
     inline void Stop()
     {
         using namespace detail;
@@ -1176,8 +1208,8 @@ namespace spartan::player_body
             state.animator->SetFootIkEnabled(false);
             state.animator->SetMinSkinInterval(1u);
             state.animator->SetClothExposure(1.0f);
-            state.animator->Stop();
             show_body(false);
+            state.animator->Stop();
         }
         state.started    = false;
         state.clip.clear();

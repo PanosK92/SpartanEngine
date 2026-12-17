@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/Terrain.h"
 #include "components/Animator.h"
 #include "../geometry/Mesh.h"
+#include "../profiling/Profiler.h"
 #include "../resource/ResourceCache.h"
 #include "../io/pugixml.hpp"
 using namespace std;
@@ -161,19 +162,24 @@ namespace spartan
             return;
         }
         phase = Phase::Stopping;
+        const Stopwatch timer;
         if (callbacks.stop_play)
         {
+            SP_PROFILE_CPU_START("play_stop_systems");
             callbacks.stop_play();
+            SP_PROFILE_CPU_END();
         }
         StopFast();
         Environment::SetSettings(snapshot->environment);
         Reset();
+        SP_LOG_INFO("play stop complete: %.2f ms", timer.GetElapsedTimeMs());
     }
 
     // Restores transforms, stops play components, restores any terrain sculpt edits or
     // deleted authored subtrees, and removes play-spawned entities without reloading the world.
     bool PlaySession::StopFast()
     {
+        SP_PROFILE_CPU_START("play_stop_components");
         const vector<Entity*> entities = World::GetEntities();
         for (Entity* entity : entities)
         {
@@ -183,6 +189,8 @@ namespace spartan
             }
         }
 
+        SP_PROFILE_CPU_END();
+        SP_PROFILE_CPU_START("play_restore_poses");
         for (const auto& [id, sculpt] : snapshot->sculpt)
         {
             Entity* entity   = World::GetEntityById(id);
@@ -216,19 +224,26 @@ namespace spartan
             World::ProcessPendingAdditions();
         }
 
-        // keep cached mesh cloning templates alive across play sessions
-        unordered_set<Entity*> protected_templates;
-        for (const auto& resource : ResourceCache::GetByType(ResourceType::Mesh))
+        // Publication preserves order. Transient spawns and removals leave
+        // the authored IDs in sequence, so avoid a hash table in that case.
+        size_t matched = 0;
+        const auto& live = World::GetEntities();
+        for (Entity* entity : live)
         {
-            const auto mesh = static_pointer_cast<Mesh>(resource);
-            if (Entity* root = mesh ? mesh->GetRootEntity() : nullptr)
-            {
-                protected_templates.insert(root);
-                vector<Entity*> descendants;
-                root->GetDescendants(&descendants);
-                protected_templates.insert(descendants.begin(), descendants.end());
-            }
+            if (matched == authored_poses.size()) break;
+            if (entity && entity->GetObjectId() == authored_poses[matched].id)
+                ++matched;
         }
+        const bool ordered = matched == authored_poses.size();
+        if (!ordered) EnsurePoseLookup();
+        size_t cursor = 0;
+        auto original_pose = [&](uint64_t id) -> const Pose*
+        {
+            if (ordered)
+                return cursor < authored_poses.size() && authored_poses[cursor].id == id ? &authored_poses[cursor++].pose : nullptr;
+            auto it = pose_index.find(id);
+            return it != pose_index.end() ? &authored_poses[it->second].pose : nullptr;
+        };
 
         auto has_transient_ancestor = [](Entity* entity) -> bool
         {
@@ -242,36 +257,50 @@ namespace spartan
             return false;
         };
 
-        EnsurePoseLookup();
         unordered_set<Entity*> spawned;
-        for (Entity* entity : World::GetEntities())
+        vector<Animator*> animators;
+        for (Entity* entity : live)
         {
             if (!entity)
             {
                 continue;
             }
-            if (auto it = pose_index.find(entity->GetObjectId()); it != pose_index.end())
+            if (const Pose* pose = original_pose(entity->GetObjectId()))
             {
-                const Pose& pose = authored_poses[it->second].pose;
-                entity->SetPositionLocal(pose.position);
-                entity->SetRotationLocal(pose.rotation);
-                entity->SetScaleLocal(pose.scale);
+                entity->SetPositionLocal(pose->position);
+                entity->SetRotationLocal(pose->rotation);
+                entity->SetScaleLocal(pose->scale);
             }
-            // transient subtrees, cached mesh templates and prefab hierarchies are owned outside play-spawn cleanup
-            else if (!has_transient_ancestor(entity) && !protected_templates.contains(entity) && !entity->HasPrefabData() && !entity->IsPrefabOwned())
+            else if (!has_transient_ancestor(entity) && !entity->HasPrefabData() && !entity->IsPrefabOwned())
             {
                 spawned.insert(entity);
             }
+            if (Animator* animator = entity->GetComponent<Animator>())
+                animators.push_back(animator);
         }
 
-        // the pose restore puts bones back at mid-play values, re-bind so skinned meshes leave play at rest
-        for (Entity* entity : World::GetEntities())
+        // Only walk cached templates when something might actually be removed.
+        if (!spawned.empty())
         {
-            if (Animator* animator = entity->GetComponent<Animator>())
+            for (const auto& resource : ResourceCache::GetByType(ResourceType::Mesh))
             {
-                animator->ApplyBindPose();
+                const auto mesh = static_pointer_cast<Mesh>(resource);
+                if (Entity* root = mesh ? mesh->GetRootEntity() : nullptr)
+                {
+                    spawned.erase(root);
+                    vector<Entity*> descendants;
+                    root->GetDescendants(&descendants);
+                    for (Entity* child : descendants) spawned.erase(child);
+                    if (spawned.empty()) break;
+                }
             }
         }
+
+        // Re-bind after restoring all bone transforms.
+        SP_PROFILE_CPU_END();
+        SP_PROFILE_CPU_START("play_restore_animators");
+        for (Animator* animator : animators) animator->ApplyBindPose();
+        SP_PROFILE_CPU_END();
 
         // removal takes the descendants too, so only the topmost spawned entity is removed
         for (Entity* entity : spawned)

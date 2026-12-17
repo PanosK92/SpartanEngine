@@ -181,7 +181,7 @@ namespace spartan
         CreateMaterial();
     }
 
-    void SkidMarks::Start()
+    bool SkidMarks::PrepareWorld()
     {
         // Allocate the four trail meshes with the rest of the vehicle. Creating
         // their entities on the first slip also forces a world resolve mid-drive.
@@ -191,6 +191,15 @@ namespace spartan
             ValidateSettings();
             EnsureInitialized();
         }
+        return true;
+    }
+
+    void SkidMarks::Start()
+    {
+        // Runtime vehicles and trail size edits have no world preparation pass.
+        if (m_initialized && m_trails[0].capacity_quads != std::clamp(m_max_segments, 32u, 16384u))
+            Remove();
+        PrepareWorld();
     }
 
     void SkidMarks::Tick()

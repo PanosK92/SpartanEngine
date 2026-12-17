@@ -607,10 +607,12 @@ namespace spartan::road_details
             ++cache_recooked;
             SaveDetails(group, key);
         }
-        // the gpu has them now, collision cooking restores the few it needs from the bake
+        // Keep collision geometry until the normal post-preparation sweep.
+        // Restoring each guardrail separately re-decodes the whole road block.
         for (size_t i = 0; i < parts.size(); ++i)
         {
-            if (parts[i].shape == 2 && meshes[i])
+            if (parts[i].shape == 2 && meshes[i] &&
+                !(World::IsPreparing() && entities[i] && entities[i]->GetComponent<Physics>()))
             {
                 meshes[i]->ReleaseCpuGeometry();
             }
@@ -798,7 +800,7 @@ namespace spartan::road_details
         return hazard_signature ? sig : key;
     }
 
-    inline void Tick(float dt)
+    inline void Tick(float dt, bool prefetch_only = false)
     {
         // Road furniture is baked during world preparation. Runtime traffic only
         // follows those roads; rediscovery and terrain cache-key sampling belong
@@ -883,6 +885,21 @@ namespace spartan::road_details
                 preparation_signatures[j.id] = j.sig;
                 preparation_keys[j.id]       = j.key;
             }
+        }
+        if (prefetch_only)
+        {
+            // Prop placement starts after the final terrain grading and
+            // junction solve. Decode the first batch during that work.
+            if (guardrails_ready)
+            {
+                for (const Road& road : roads)
+                {
+                    if (pending_bakes.size() >= 24) break;
+                    if (auto it = preparation_keys.find(road.id); it != preparation_keys.end())
+                        PrefetchBake(it->second);
+                }
+            }
+            return;
         }
         cursor%=roads.size();
         Road& record=roads[cursor++];

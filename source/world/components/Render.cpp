@@ -835,6 +835,15 @@ namespace spartan
         m_instance_range = make_shared<InstanceRange>(m_global_instance_offset, count);
     }
 
+    void Render::TakeInstances(vector<Instance>&& instances, bool refresh_bounds)
+    {
+        // Adopt the worker's storage. SetInstances recognizes its own buffer
+        // and performs the usual physics, bounds and GPU updates without copying.
+        auto& values = m_scene->instances.m_values;
+        values = make_shared<vector<Instance>>(move(instances));
+        SetInstances(*values, refresh_bounds);
+    }
+
     void Render::SetInstances(const vector<Instance>& instances, bool refresh_bounds, const Render* share_if_equal)
     {
         InvalidateSpatialBounds();
@@ -870,7 +879,8 @@ namespace spartan
         const uint32_t count = static_cast<uint32_t>(instances.size());
         const bool identical = share_if_equal && share_if_equal != this &&
             share_if_equal->m_scene->instances.size() == count &&
-            memcmp(share_if_equal->m_scene->instances.data(), instances.data(), count * sizeof(Instance)) == 0;
+            (share_if_equal->m_scene->instances.data() == instances.data() ||
+             memcmp(share_if_equal->m_scene->instances.data(), instances.data(), count * sizeof(Instance)) == 0);
         auto& values = m_scene->instances.m_values;
         if (identical)
             values = share_if_equal->m_scene->instances.m_values;
