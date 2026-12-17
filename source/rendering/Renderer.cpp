@@ -3812,6 +3812,7 @@ namespace spartan
         Renderer::view().frame.set_bit(restir, 1 << 3);
         Renderer::view().frame.set_bit(ray_traced_gi, 1 << 4);
         Renderer::view().frame.set_bit(cvar_subsurface_scattering.GetValueAs<bool>(),                       1 << 5);
+        Renderer::view().frame.set_bit(cvar_cloud_motion.GetValueAs<bool>(),                                 1 << 6);
     }
 
     void Renderer::UpdateFrameCb_StereoXr()
@@ -5453,10 +5454,11 @@ namespace spartan
                 properties[count].terrain_coating_scale = material->GetProperty(MaterialProperty::TerrainCoatingScale);
 
                 // Water encloses a medium even when a generic material defaults to a thin pane.
-                properties[count].dielectric_flags =
+                properties[count].surface_flags =
                     material->GetProperty(MaterialProperty::ThinWalled) != 0.0f &&
                     material->GetProperty(MaterialProperty::IsWater) == 0.0f ? 1u : 0u;
-                properties[count].dielectric_flags |= material->GetProperty(MaterialProperty::Gltf) == 1.0f ? 2u : 0u;
+                properties[count].surface_flags |= material->GetProperty(MaterialProperty::Gltf) == 1.0f ? 2u : 0u;
+                properties[count].surface_flags |= material->GetProperty(MaterialProperty::WindAnimation) == 2.0f ? 4u : 0u;
 
                 // flags describe slot 0 maps (detail/mask maps in slots 1..3 are indexed explicitly by shaders)
                 const bool has_packed_slot0 = material->GetTexture(MaterialTextureType::Packed, 0) != nullptr;
@@ -8916,7 +8918,10 @@ namespace spartan
                                            abs(Quaternion::Dot(light_rotation, m_pass_state.cloud_environment.light_rotation)) < 0.99999f ||
                                            abs(light_intensity - m_pass_state.cloud_environment.light_intensity) > max(1.0f, abs(m_pass_state.cloud_environment.light_intensity) * 0.05f) ||
                                            abs(cloud_coverage - m_pass_state.cloud_environment.coverage) > 0.1f;
-        const bool wind_changed          = (wind - m_pass_state.cloud_environment.wind).LengthSquared() > 4.0f;
+        // Only invalidate the frozen field when the mode changes. Gusts still drive the ground wind.
+        const bool motion_enabled        = (view().frame.options & (1u << 6)) != 0;
+        const bool motion_changed        = motion_enabled != m_pass_state.cloud_environment.motion_enabled;
+        const bool wind_changed          = motion_enabled && (wind - m_pass_state.cloud_environment.wind).LengthSquared() > 4.0f;
         const bool seed_changed          = cloud_seed_offset != m_pass_state.cloud_environment.seed_offset;
         const auto environment = World::GetEnvironment();
         const bool celestial_changed = (environment.moon - m_pass_state.cloud_environment.sky_moon).LengthSquared() > 0.0001f ||
@@ -8931,7 +8936,7 @@ namespace spartan
             m_pass_state.cloud_environment.environment_ready = false;
         }
         const bool environment_changed = !m_pass_state.atmosphere_lut_produced || !m_pass_state.cloud_noise_produced ||
-            lighting_changed || wind_changed || seed_changed || time_discontinuous;
+            lighting_changed || motion_changed || wind_changed || seed_changed || time_discontinuous;
         m_pass_state.sky.state_changed_this_frame = environment_changed || camera_teleported;
         if (m_pass_state.sky.state_changed_this_frame)
         {
@@ -8949,6 +8954,7 @@ namespace spartan
         m_pass_state.cloud_environment.light_rotation  = light_rotation;
         m_pass_state.cloud_environment.light_intensity = light_intensity;
         m_pass_state.cloud_environment.coverage        = cloud_coverage;
+        m_pass_state.cloud_environment.motion_enabled  = motion_enabled;
         m_pass_state.cloud_environment.wind            = wind;
         m_pass_state.cloud_environment.seed_offset     = cloud_seed_offset;
         m_pass_state.cloud_environment.time            = Renderer::view().frame.time;

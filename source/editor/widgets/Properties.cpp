@@ -3098,10 +3098,11 @@ void Properties::ShowMaterial(Material* material, Render* render) const
                     material->SetProperty(MaterialProperty::CullMode, static_cast<float>(cull_mode_index));
                 }
 
-                bool wind_animation = material->GetProperty(MaterialProperty::WindAnimation) != 0.0f;
-                if (property_toggle("Sway in wind", &wind_animation, "Vertices move with the world's wind, for grass, leaves and flags."))
+                static vector<string> wind_labels = { "Off", "Sway", "Stems" };
+                uint32_t wind_animation = static_cast<uint32_t>(material->GetProperty(MaterialProperty::WindAnimation));
+                if (property_segmented("Wind", wind_labels, &wind_animation, "Sway moves trunks and branches together. Stems bends rooted grass clumps and crops with the meadow gusts."))
                 {
-                    material->SetProperty(MaterialProperty::WindAnimation, wind_animation ? 1.0f : 0.0f);
+                    material->SetProperty(MaterialProperty::WindAnimation, static_cast<float>(wind_animation));
                 }
 
                 bool motion_blur_radial = material->GetProperty(MaterialProperty::MotionBlurRadial) != 0.0f;

@@ -20,6 +20,23 @@ rejection prevent opposite-side projection. Both raster geometry paths,
 tessellation, ray-traced reflections and path tracing evaluate the deposits.
 G-buffer material B stores deposit coverage, including clearcoat suppression.
 
+## Height imprints
+
+Use `Render:AddImprint(position, rotation, half_size, color, roughness, depth, material_path)`
+for a fine depression on a terrain tile or an ordinary non-instanced mesh. The
+projector's local +Z faces out of the surface. Local X and Y span the height
+texture. With `Quaternion.FromEulerAngles(-90, 0, 0)` on horizontal ground,
+U increases towards +X and V towards −Z. Project the same box onto each tile
+that crosses a seam.
+
+The material XML supplies a linear height map in slot zero. White leaves the
+surface intact. Black recesses it by `depth` metres. Leave a white border.
+The tint is linear RGBA and roughness applies to the bottom of the recess.
+The shader shares the terrain rut ray march and derives the wall normals
+from the height field. The effect is visual and leaves collision unchanged.
+The call returns false for an unsupported receiver, invalid dimensions or
+missing height map. `Render:ClearImprints()` keeps scratches and deposits.
+
 ## Vehicle spray
 
 Every active drivable car automatically samples each grounded wheel's actual

@@ -241,6 +241,7 @@ namespace spartan
     TConsoleVar<float> cvar_mist_height                    ("r.atmosphere.mist_height",         300.0f, "altitude scale of additional haze in metres; does not change baseline atmospheric air");
     TConsoleVar<float> cvar_ground_mist                    ("r.atmosphere.ground_mist",         1.0f,   "ground mist relative to mist density, strongest in sheltered valleys");
     TConsoleVar<float> cvar_mist_variation                 ("r.atmosphere.mist_variation",      0.65f,  "wind driven variation in additional mist, 0 to 1");
+    TConsoleVar<float> cvar_cloud_motion                   ("r.atmosphere.cloud_motion",        1.0f,   "animate cloud drift and shape changes independently of the day cycle");
     TConsoleVar<float> cvar_ssao                           ("r.ssao",                           1.0f,   "screen space ambient occlusion, unavailable while path tracing is enabled");
     TConsoleVar<float> cvar_ssao_half_res                  ("r.ssao_half_res",                  -1.0f,  "half-resolution ssao (-1 = auto above 1440p, 0 = full-res, 1 = half-res)");
     TConsoleVar<float> cvar_subsurface_scattering          ("r.subsurface_scattering",          1.0f,   "screen space subsurface scattering for materials with a subsurface radius (skin, wax, marble), 0 falls back to wrapped diffuse");

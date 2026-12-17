@@ -3555,6 +3555,7 @@ namespace spartan
                 // even on older worlds so edits in Render Options survive saving.
                 for (const char* name : { "r.atmosphere.mist_density", "r.atmosphere.mist_height",
                                          "r.atmosphere.ground_mist", "r.atmosphere.mist_variation",
+                                         "r.atmosphere.cloud_motion",
                                          "r.grade.exposure", "r.grade.warmth", "r.grade.tint", "r.grade.contrast",
                                          "r.grade.highlights", "r.grade.saturation", "r.grass_dryness" })
                 {

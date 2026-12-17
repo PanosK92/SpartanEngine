@@ -132,7 +132,8 @@ namespace spartan
         // Runtime deposits follow this receiver, independently of material sharing and mesh UVs.
         struct Decal { DecalParameters parameters; Material* source_material = nullptr; };
         void AddDecal(const DecalParameters& world_decal, Material* source_material = nullptr);
-        void ClearDecals() { m_decals.clear(); m_scene->has_decals = false; }
+        void ClearDecals();
+        void ClearImprints();
         uint32_t GetDecalCount() const { return static_cast<uint32_t>(m_decals.size()); }
         const std::vector<Decal>& GetDecals() const { return m_decals; }
         static constexpr uint32_t decal_capacity = decal_max_per_receiver;

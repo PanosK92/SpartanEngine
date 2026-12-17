@@ -266,7 +266,7 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     float3 decal_fallback   = normalize(cross(abs(geometric.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), geometric));
     float3 decal_tangent    = decal_len_sq > 1e-12f ? decal_ortho * rsqrt(decal_len_sq) : decal_fallback;
     float3 decal_bitangent  = cross(geometric, decal_tangent);
-    apply_decals(uint2(geo.decal_offset, geo.decal_count), hit_pos, geometric,
+    apply_decals(uint2(geo.decal_offset, geo.decal_count), hit_pos, geometric, ray.Direction,
         decal_tangent * footprint, decal_bitangent * footprint, albedo, normal_world,
         roughness, metallic, occlusion, emission);
 

@@ -83,6 +83,7 @@ namespace spartan
     extern TConsoleVar<float> cvar_mist_height;
     extern TConsoleVar<float> cvar_ground_mist;
     extern TConsoleVar<float> cvar_mist_variation;
+    extern TConsoleVar<float> cvar_cloud_motion;
     extern TConsoleVar<float> cvar_ssao;
     extern TConsoleVar<float> cvar_ssao_half_res;
     extern TConsoleVar<float> cvar_subsurface_scattering;

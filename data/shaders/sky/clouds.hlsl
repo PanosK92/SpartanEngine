@@ -246,7 +246,14 @@ float cloud_remap_soft(float v, float old_min, float old_max, float new_min, flo
 
 float cloud_time()
 {
-    return (float)buffer_frame.time;
+    return is_cloud_motion_enabled() ? (float)buffer_frame.time : 0.0;
+}
+
+// Velocity and history must follow the same cloud field. Camera reprojection
+// remains active even when the world holds the seeded clouds still.
+float2 cloud_frame_drift()
+{
+    return is_cloud_motion_enabled() ? buffer_frame.wind.xz * cumulus_wind_speed_mul * buffer_frame.delta_time : float2(0.0, 0.0);
 }
 
 // horizontal drift applied to the cloud noise sampling positions. negative wind*time so a
@@ -1098,8 +1105,7 @@ float2 cloud_velocity(float3 view_dir, float distance, bool is_cloud)
     {
         previous_position = current_position;
         // Tall cumulus still moves with cumulus wind. Altitude is not a layer ID.
-        float wind_multiplier = cumulus_wind_speed_mul;
-        previous_position.xz -= buffer_frame.wind.xz * wind_multiplier * buffer_frame.delta_time;
+        previous_position.xz -= cloud_frame_drift();
     }
 
     matrix current_vp = pass_is_right_eye() ? buffer_frame.view_projection_unjittered_right : buffer_frame.view_projection_unjittered;
@@ -1246,8 +1252,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 
     float reprojection_distance = current_distance > 0.0 ? current_distance : 10000.0;
     float3 world_position = get_camera_position() + view_dir * reprojection_distance;
-    float wind_multiplier = cumulus_wind_speed_mul;
-    world_position.xz -= buffer_frame.wind.xz * wind_multiplier * buffer_frame.delta_time;
+    world_position.xz -= cloud_frame_drift();
     matrix previous_vp = pass_is_right_eye() ? buffer_frame.view_projection_previous_unjittered_right : buffer_frame.view_projection_previous_unjittered;
     float4 previous_clip = mul(float4(world_position, 1.0), previous_vp);
     float2 previous_uv = ndc_to_uv(previous_clip.xy / max(previous_clip.w, 1e-6));

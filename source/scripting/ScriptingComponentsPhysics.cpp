@@ -85,6 +85,8 @@ namespace spartan::scripting
                 "IsClothReleased",              &Physics::IsClothReleased,
                 "IsGrounded",                   &Physics::IsGrounded,
                 "GetGroundEntity",              &Physics::GetGroundEntity,
+                "Move",                         &Physics::Move,
+                "GetControllerTopLocal",        &Physics::GetControllerTopLocal,
                 "GetBodyType",                  &Physics::GetBodyType,
                 "SetBodyType",                  &Physics::SetBodyType,
                 "IsStatic",                     &Physics::IsStatic,

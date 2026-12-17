@@ -40,6 +40,8 @@ namespace spartan
     void Render::AddDecal(const DecalParameters& world_decal, Material* source_material)
     {
         if (!world_decal.world_to_decal.IsFinite() || HasInstancing()) return;
+        // An imprint can be the only reference to a material in the scene.
+        if (world_decal.kind == 2) Renderer::InvalidateMaterialList();
         DecalParameters decal = world_decal;
         decal.world_to_decal = m_entity_ptr->GetMatrix() * world_decal.world_to_decal;
         // Keep up to 16 damage marks; fresh dirt must not silently repair scratched paint.
@@ -50,10 +52,31 @@ namespace spartan
             const bool replace_scratch = decal.kind == 1 && scratch_count >= 16;
             const auto oldest = std::find_if(m_decals.begin(), m_decals.end(),
                 [replace_scratch](const Decal& d) { return (d.parameters.kind == 1) == replace_scratch; });
-            if (oldest != m_decals.end()) m_decals.erase(oldest);
+            if (oldest != m_decals.end())
+            {
+                if (oldest->parameters.kind == 2) Renderer::InvalidateMaterialList();
+                m_decals.erase(oldest);
+            }
         }
         m_decals.push_back({decal, source_material});
         m_scene->has_decals = true;
+    }
+
+    void Render::ClearDecals()
+    {
+        if (m_decals.empty()) return;
+        m_decals.clear();
+        m_scene->has_decals = false;
+        Renderer::InvalidateMaterialList();
+    }
+
+    void Render::ClearImprints()
+    {
+        if (std::erase_if(m_decals, [](const Decal& d) { return d.parameters.kind == 2; }))
+        {
+            m_scene->has_decals = !m_decals.empty();
+            Renderer::InvalidateMaterialList();
+        }
     }
 
     bool Render::ExcludesTerrainBlend() const

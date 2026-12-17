@@ -987,17 +987,18 @@ struct MaterialParameters
     SHARED_FLOAT terrain_coating         SHARED_DEFAULT(0.0f);
     SHARED_FLOAT terrain_coating_scale   SHARED_DEFAULT(3.0f);
 
-    // Dielectric interface classification is independent of estimated shell thickness.
-    SHARED_UINT dielectric_flags SHARED_DEFAULT(0); // bit 0: thin surface, no interior medium, bit 1: normal map green points up (gltf)
+    // Additional surface flags. Thin walls, glTF normals, flexible stems.
+    SHARED_UINT surface_flags SHARED_DEFAULT(0);
     // burley diffusion distance per color channel in meters, zero means the material has no diffusion profile
     SHARED_FLOAT3 subsurface_radius SHARED_DEFAULT(spartan::math::Vector3::Zero);
 
 #ifndef __cplusplus
     bool has_subsurface_profile() { return subsurface_scattering > 0.0f && max(max(subsurface_radius.x, subsurface_radius.y), subsurface_radius.z) > 0.0f; }
     bool is_foliage()            { return (flags & ((1u << 11) | (1u << 12) | (1u << 21))) != 0u; }
-    bool is_thin_walled()        { return (dielectric_flags & 1u) != 0; }
+    bool is_thin_walled()        { return (surface_flags & 1u) != 0; }
     // the left handed import mirrors the tangent frame, so the bitangent rebuilt from cross(n, t) points down the texture
-    bool is_normal_green_up()    { return (dielectric_flags & 2u) != 0; }
+    bool is_normal_green_up()    { return (surface_flags & 2u) != 0; }
+    bool has_stem_wind()         { return (surface_flags & 4u) != 0; }
     bool has_texture_albedo()    { return (flags & (1 << 2))  != 0; }
     bool has_texture_normal()    { return (flags & (1 << 1))  != 0; }
     bool has_texture_height()    { return (flags & (1 << 0))  != 0; }

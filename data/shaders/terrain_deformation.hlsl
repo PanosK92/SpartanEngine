@@ -75,54 +75,76 @@ float terrain_deformation_tread(float2 world_xz, float2 along, float2 across)
     return smoothstep(0.0f, 0.12f, lug) * (1.0f - smoothstep(0.45f, 0.57f, lug)) * smoothstep(0.08f, 0.2f, row) * (1.0f - smoothstep(0.8f, 0.92f, row));
 }
 
-// the terrain under the ruts stays flat, so the view ray is marched through the exaggerated rut surface to find
-// the point it really shows, the near wall hides the floor behind it and a berm hides the ground past it
-// view_dir points from the camera to the pixel, returns the xz that is seen and the field offset there
-float2 terrain_deformation_parallax(float3 position, float3 view_dir, out float offset)
+// The scrolling physical field and fine, projected material heights use the same
+// ray crossing. Texture zero selects the physical field. Heights are in metres.
+struct DeformationField
 {
-    offset = 0.0f;
-    float scale  = terrain_deformation_visual_scale;
-    float top    = terrain_deformation_berm_max * scale;
-    float bottom = terrain_deformation_depth_max * scale;
+    uint texture_index;
+    float depth;
+    float2 dx, dy;
 
-    // a grazing ray would cross metres of field, the march is capped to the reach of a steep one
-    float dy     = min(view_dir.y, -0.2f);
-    float2 slope = view_dir.xz / -dy;
-    float2 start = position.xz - slope * top;
-    float2 end   = position.xz + slope * bottom;
-    if (!terrain_deformation_overlaps(min(start, end), max(start, end)))
+    float height_at(float2 p)
     {
-        return position.xz;
+        if (texture_index == 0)
+            return terrain_deformation_offset(p) * terrain_deformation_visual_scale;
+        float h = material_textures[NonUniformResourceIndex(texture_index)].SampleGrad(GET_SAMPLER(sampler_bilinear_clamp), p, dx, dy).a;
+        return (h - 1.0f) * depth;
     }
+};
 
-    // the ray height relative to the flat ground falls from the berm top to the deepest floor
+float2 deformation_intersect(DeformationField field, float2 origin, float2 slope, float top, out float offset)
+{
     static const int steps = 24;
     float height_previous  = top;
-    float field_previous   = terrain_deformation_offset(start) * scale;
-    float2 xz_previous     = start;
+    float2 previous        = origin - slope * top;
+    float field_previous   = field.height_at(previous);
+    // Untouched texels cover most of a projected print.
+    if (top == 0.0f && field_previous >= 0.0f)
+    {
+        offset = 0.0f;
+        return origin;
+    }
     for (int i = 1; i <= steps; i++)
     {
         float t      = (float)i / (float)steps;
-        float height = lerp(top, -bottom, t);
-        float2 xz    = position.xz + slope * (-height);
-        float field  = terrain_deformation_offset(xz) * scale;
-        if (height <= field)
+        float height = lerp(top, -field.depth, t);
+        float2 p     = origin - slope * height;
+        float sample_height = field.height_at(p);
+        if (height <= sample_height)
         {
             // the crossing between the last two samples
             float above = height_previous - field_previous;
-            float below = field - height;
+            float below = sample_height - height;
             float w     = above / max(above + below, 1e-5f);
-            float2 hit  = lerp(xz_previous, xz, w);
-            offset      = terrain_deformation_offset(hit);
+            float2 hit  = lerp(previous, p, w);
+            offset      = field.height_at(hit);
             return hit;
         }
         height_previous = height;
-        field_previous  = field;
-        xz_previous     = xz;
+        field_previous  = sample_height;
+        previous        = p;
     }
 
-    offset = terrain_deformation_offset(position.xz);
-    return position.xz;
+    offset = field.height_at(origin);
+    return origin;
+}
+
+// view_dir points from the camera to the pixel. Return the visible xz and
+// the physical (unamplified) offset used by the tire and vegetation shaders.
+float2 terrain_deformation_parallax(float3 position, float3 view_dir, out float offset)
+{
+    offset = 0.0f;
+    float top = terrain_deformation_berm_max * terrain_deformation_visual_scale;
+    DeformationField field = (DeformationField)0;
+    field.depth = terrain_deformation_depth_max * terrain_deformation_visual_scale;
+    float2 slope = view_dir.xz / max(-view_dir.y, 0.2f);
+    float2 start = position.xz - slope * top;
+    float2 end   = position.xz + slope * field.depth;
+    if (!terrain_deformation_overlaps(min(start, end), max(start, end)))
+        return position.xz;
+    float2 hit = deformation_intersect(field, position.xz, slope, top, offset);
+    offset /= terrain_deformation_visual_scale;
+    return hit;
 }
 
 #endif

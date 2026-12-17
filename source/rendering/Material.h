@@ -108,7 +108,7 @@ namespace spartan
         IsTerrain,                  // slope-based texture mapping
         IsGrassBlade,               // grass blade specific effects
         IsFlower,                   // flower specific effects
-        WindAnimation,              // vertex wind animation
+        WindAnimation,              // 0 still, 1 woody sway, 2 flexible stems
         ColorVariationFromInstance, // per-instance color variation
         IsWater,                    // water flow animation
         MotionBlurRadial,           // rotational motion blur instead of linear (wheels)

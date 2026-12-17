@@ -251,7 +251,7 @@ PathSurface reconstruct_path_surface(float ray_t, uint instance_index, uint prim
 
     float decal_occlusion = 1.0f;
     float footprint = explicit_lod >= 0.0f ? 0.001f * exp2(explicit_lod) : max(ray_t * 0.001f, 0.001f);
-    apply_decals(uint2(geo.decal_offset, geo.decal_count), hit_position, geometric_normal,
+    apply_decals(uint2(geo.decal_offset, geo.decal_count), hit_position, geometric_normal, ray.Direction,
         tangent_world * footprint, cross(geometric_normal, tangent_world) * footprint,
         albedo, normal_world, roughness, metallic, decal_occlusion, emission);
     payload.hit_position     = hit_position;

@@ -200,12 +200,11 @@ namespace spartan
         {
             cached_scene_materials.clear();
             cached_material_states.clear();
-            for (const RenderSceneData* data : World::GetRenderSceneData())
+            auto visit_material = [&](Material* material)
             {
-                Material* material = data->material;
                 if (!material || !material->Visit(stamp))
                 {
-                    continue;
+                    return;
                 }
                 cached_scene_materials.push_back(material);
                 auto [it, inserted] = material_state_hashes.try_emplace(material->GetObjectId());
@@ -215,6 +214,17 @@ namespace spartan
                     it->second.hash = compute_material_hash(material);
                     it->second.revision = material->GetRevision();
                     slots_changed = true;
+                }
+            };
+            for (const RenderSceneData* data : World::GetRenderSceneData())
+            {
+                visit_material(data->material);
+                if (data->has_decals)
+                {
+                    for (const auto& decal : data->render->GetDecals())
+                    {
+                        if (decal.parameters.kind == 2) visit_material(decal.source_material);
+                    }
                 }
             }
         }

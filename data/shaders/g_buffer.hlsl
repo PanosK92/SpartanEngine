@@ -2322,7 +2322,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         }
     }
 
-    float decal_coverage = apply_decals(vertex.decal_range, position_world, normalize(vertex.normal), dpdx_world, dpdy_world,
+    float decal_coverage = apply_decals(vertex.decal_range, position_world, normalize(vertex.normal), camera_to_pixel / max(distance, 1e-4f), dpdx_world, dpdy_world,
         albedo.rgb, normal, roughness, metalness, occlusion, emission);
 
     // the occupied car (draws flagged with bit 7) carries its own water and dirt

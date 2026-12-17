@@ -518,6 +518,14 @@ namespace spartan::player_body
                 ResourceCache::Remove(cached);
             }
 
+            // First-person movement also works without a visible body. Only
+            // require a rig if the project explicitly selected one.
+            if (world_systems::GetConfig().player_model.empty() && !FileSystem::Exists(model_path))
+            {
+                state.load_failed = true;
+                return false;
+            }
+
             uint32_t flags = Mesh::GetDefaultFlags();
             flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale);
             flags &= ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);

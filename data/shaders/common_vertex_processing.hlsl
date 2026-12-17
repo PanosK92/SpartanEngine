@@ -382,6 +382,13 @@ struct wind_sample
     float  micro;          // signed high-frequency jitter, [-0.5, 0.5]
 };
 
+// Both individual blades and authored plants sample the same travelling fronts.
+// The instance wind cache stores the raw gust for current and previous frames.
+float grass_pressure(float gust)
+{
+    return grass_wind_response() * (0.4f + 0.9f * smoothstep(0.2f, 1.0f, gust));
+}
+
 wind_sample evaluate_wind(
     float3 world_position,
     float time_offset
@@ -431,17 +438,7 @@ wind_sample evaluate_wind(
     s.bend_dir_world = float3(dir_xz.x, 0.0f, dir_xz.y);
     // the mean breeze keeps every blade leaning, gusts add on top, calm and gusted grass differing by
     // more than about 3x reads as patches switching on and off rather than as one field of wind
-    float ambient_pressure = 0.4f;
-    float gust_pressure = smoothstep(
-        0.2f,
-        1.0f,
-        wf.b
-    );
-    float wind_response = grass_wind_response();
-    s.bend_strength = wind_response * (
-        ambient_pressure +
-        gust_pressure * 0.9f
-    );
+    s.bend_strength = grass_pressure(wf.b);
     s.gust           = wf.b;
     s.micro          = wf.a - 0.5f;
     return s;
@@ -888,6 +885,27 @@ void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, flo
         float3 axis = state.axis;
         float3 offset = position_world - instance_pos;
         float height = max(0.0f, dot(offset, instance_up));
+        MaterialParameters plant = GetMaterial();
+        if (plant.has_stem_wind())
+        {
+            // A tuft contains many roots. Bend only the vertical part of each
+            // offset so the outer blades stay planted. Taller stems are stiffer.
+            float length_m = max(plant.local_height * length(transform[1].xyz), 0.001f);
+            float h = saturate(height / length_m);
+            float stiffness = smoothstep(0.32f, 2.25f, length_m);
+            float flex = lerp(sqrt(h), h * sqrt(h), stiffness);
+            float flutter = sin(time * (5.5f + inst.y * 1.6f) + inst.x) * ws.gust;
+            float angle = grass_pressure(ws.gust) * (1.0f + 0.09f * flutter)
+                        * lerp(65.0f, 23.0f, stiffness) * DEG_TO_RAD * flex;
+            float3x3 bend = rotation_matrix(axis, angle);
+            position_world += (mul(bend, instance_up) - instance_up) * height;
+#ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
+            normal_world = normalize(mul(bend, normal_world));
+            tangent_world = normalize(mul(bend, tangent_world));
+#endif
+            apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up, h * flex, time_offset, position_world);
+            return;
+        }
         float root_weight = smoothstep(0.0f, 0.4f, height);
 
         // Two bends about the root: a slow sway that grows with height (trunks) and a

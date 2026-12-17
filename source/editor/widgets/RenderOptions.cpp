@@ -899,6 +899,7 @@ namespace
             cvar_slider("Height", "r.atmosphere.mist_height", "Altitude scale of the extra haze.", 1.0f, 5000.0f, "%.0f m", 1.0f, 0.0f, 1, ImGuiSliderFlags_Logarithmic);
             cvar_slider("Ground mist", "r.atmosphere.ground_mist", "Mist hugging the ground relative to the mist amount, strongest in sheltered valleys.", 0.0f, 3.0f, "%.2f", 1.0f, 10.0f, 1);
             cvar_slider("Variation", "r.atmosphere.mist_variation", "Wind driven patchiness of the mist.", 0.0f, 1.0f, "%.2f", 1.0f, 0.0f, 1);
+            cvar_toggle("Cloud motion", "r.atmosphere.cloud_motion", "Let clouds drift and change shape. Ground wind and the day cycle are independent.");
             cvar_slider("Grass dryness", "r.grass_dryness", "Dry patches across grass blades and distant fields.", 0.0f, 1.0f, "%.0f%%", 100.0f);
 
             bool changed = false;

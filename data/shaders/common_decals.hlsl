@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 // Receiver-scoped projection: no depth bias, floating polygons, UV seams or opposite-side bleed.
 #ifndef SPARTAN_DECALS
 #define SPARTAN_DECALS
+#include "terrain_deformation.hlsl"
 StructuredBuffer<DecalParameters> decals : register(t66);
 
 float decal_height(float2 p, float seed, float grass, uint kind)
@@ -31,7 +32,7 @@ float decal_height(float2 p, float seed, float grass, uint kind)
     return blob * lerp(grain, 0.35f + fibers * 0.65f, grass);
 }
 
-float apply_decals(uint2 range, float3 position, float3 geometric_normal, float3 dpdx, float3 dpdy,
+float apply_decals(uint2 range, float3 position, float3 geometric_normal, float3 ray_dir, float3 dpdx, float3 dpdy,
     inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness,
     inout float occlusion, inout float3 emission)
 {
@@ -45,6 +46,37 @@ float apply_decals(uint2 range, float3 position, float3 geometric_normal, float3
         float3 gz = float3(d.world_to_decal[0][2], d.world_to_decal[1][2], d.world_to_decal[2][2]);
         float facing = smoothstep(0.15f, 0.65f, dot(geometric_normal, normalize(gz)));
         if (any(abs(q) > 1.0f) || facing == 0.0f) continue;
+        if (d.kind == 2)
+        {
+            if (d.source_material == 0xffffffffu) continue;
+            DeformationField field;
+            field.texture_index = get_material_texture_index(d.source_material, material_texture_index_packed);
+            if (field.texture_index == 0u || !material_parameters[d.source_material].has_texture_height()) continue;
+            field.depth = d.surface.y;
+            field.dx = float2(dot(dpdx, gx), dot(dpdx, gy)) * 0.5f;
+            field.dy = float2(dot(dpdy, gx), dot(dpdy, gy)) * 0.5f;
+            float2 slope = float2(dot(ray_dir, gx), dot(ray_dir, gy)) * (0.5f / max(-dot(ray_dir, geometric_normal), 0.2f));
+            float offset;
+            float2 uv = deformation_intersect(field, q.xy * 0.5f + 0.5f, slope, 0.0f, offset);
+            if (offset >= 0.0f) continue;
+
+            // Convert UV derivatives of the displaced height back to a world-space slope.
+            uint width, height;
+            material_textures[NonUniformResourceIndex(field.texture_index)].GetDimensions(width, height);
+            float2 e = max(1.0f / float2(width, height), max(abs(field.dx), abs(field.dy)));
+            float du = field.height_at(uv + float2(e.x,0)) - field.height_at(uv - float2(e.x,0));
+            float dv = field.height_at(uv + float2(0,e.y)) - field.height_at(uv - float2(0,e.y));
+            float3 grad = (du * gx / e.x + dv * gy / e.y) * 0.25f;
+            grad -= geometric_normal * dot(grad, geometric_normal);
+            float pressure = saturate(-offset / field.depth);
+            float blend = smoothstep(0.0f, 0.18f, pressure) * facing * d.color.a * (1.0f - smoothstep(0.65f, 1.0f, abs(q.z)));
+            normal = normalize(normal - grad * blend);
+            albedo = lerp(albedo, d.color.rgb * (1.0f - 0.45f * pressure), blend);
+            roughness = lerp(roughness, d.surface.x, blend * pressure);
+            occlusion *= 1.0f - 0.48f * blend * pressure;
+            coverage_total += (1.0f - coverage_total) * blend;
+            continue;
+        }
         // Evaluate footprint explicitly: derivatives inside divergent decal bounds are undefined.
         float footprint = max(length(float2(dot(dpdx, gx), dot(dpdx, gy))),
                               length(float2(dot(dpdy, gx), dot(dpdy, gy))));

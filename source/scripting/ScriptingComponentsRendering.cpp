@@ -113,6 +113,26 @@ namespace spartan::scripting
                 sol::base_classes,              sol::bases<Component>(),
                 "GetDecalCount",                &Render::GetDecalCount,
                 "ClearDecals",                  &Render::ClearDecals,
+                "ClearImprints",                &Render::ClearImprints,
+                "AddImprint", [](Render& self, const Vector3& position, const Quaternion& rotation, const Vector3& half_size, const Vector4& color, float roughness, float depth, const string& material_path)
+                {
+                    if (self.HasInstancing() || !position.IsFinite() || !half_size.IsFinite() ||
+                        half_size.x <= 0 || half_size.y <= 0 || half_size.z <= 0 || !isfinite(depth) || depth <= 0 || !isfinite(roughness))
+                        return false;
+
+                    auto source = ResourceCache::Load<Material>(material_path);
+                    if (!source || !source->GetTexture(MaterialTextureType::Height)) return false;
+                    if (source->GetResourceState() == ResourceState::Max) source->PrepareForGpu();
+
+                    DecalParameters decal;
+                    decal.kind = 2;
+                    decal.world_to_decal = Matrix(position, rotation, half_size).Inverted();
+                    if (!decal.world_to_decal.IsFinite()) return false;
+                    decal.color = Vector4(color.x, color.y, color.z, std::clamp(color.w, 0.0f, 1.0f));
+                    decal.surface = Vector4(std::clamp(roughness, 0.0f, 1.0f), depth, 0.0f, 0.0f);
+                    self.AddDecal(decal, source.get());
+                    return true;
+                },
                 "AddDecal", [](Render& self, const Vector3& position, const Quaternion& rotation, const Vector3& half_size, const Vector4& color, float roughness, float relief, float seed, Material* source)
                 {
                     if (!position.IsFinite() || !half_size.IsFinite() || half_size.x <= 0 || half_size.y <= 0 || half_size.z <= 0)
