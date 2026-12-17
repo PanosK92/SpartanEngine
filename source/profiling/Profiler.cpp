@@ -2283,12 +2283,12 @@ namespace spartan
             const Color text    = Color(0.80f, 0.82f, 0.85f, 1.0f);
             const Color muted   = Color(0.65f, 0.69f, 0.74f, 1.0f);
             const Color dim     = Color(0.54f, 0.59f, 0.65f, 1.0f);
+            const Color good    = Color(0.42f, 0.80f, 0.53f, 1.0f);
             const Color warn    = Color(0.88f, 0.66f, 0.32f, 1.0f);
             const Color bad     = Color(0.90f, 0.42f, 0.42f, 1.0f);
             const Color cpu     = accent;
             const Color render  = Color(0.34f, 0.77f, 0.69f, 1.0f);
             const Color gpu     = Color(0.60f, 0.52f, 0.84f, 1.0f);
-            const Color graph   = Color(accent.r, accent.g, accent.b, 0.60f);
             const Color memory  = Color(0.50f, 0.56f, 0.65f, 1.0f);
             const Color peak    = Color(1.0f, 1.0f, 1.0f, 0.45f);
             const Color budget  = Color(1.0f, 1.0f, 1.0f, 0.22f);
@@ -2370,15 +2370,23 @@ namespace spartan
             return color;
         }
 
-        // Leave a small margin for scheduler jitter at the cap. The graph and summary use the same thresholds.
+        // Leave a small margin for scheduler jitter when counting late frames at the cap.
         bool late_frame(const float ms, const float budget_ms)
         {
             return ms > budget_ms * 1.05f;
         }
 
-        Color health_color(const float ms, const float budget_ms)
+        // Judge the displayed rate against 60 FPS even on high-refresh displays.
+        Color fps_color(const float fps)
         {
-            return ms > budget_ms * 1.5f ? overlay_color::bad : overlay_color::warn;
+            if (fps <= 0.0f)
+                return overlay_color::text; // waiting for the first sample
+
+            const float displayed_fps = round(fps);
+            if (displayed_fps >= 60.0f)
+                return overlay_color::good;
+
+            return displayed_fps >= 30.0f ? overlay_color::warn : overlay_color::bad;
         }
 
         // brand strings carry trademarks and core counts that only cost width
@@ -2638,12 +2646,9 @@ namespace spartan
         char buffer[128];
 
         // One line with separate space for the frame rate, frame time and limiting factor.
-        const bool healthy = !late_frame(snapshot.frame_ms, snapshot.budget_ms);
-        const Color status = health_color(snapshot.frame_ms, snapshot.budget_ms);
         {
-            // the number only takes a color when something is wrong
             snprintf(buffer, sizeof(buffer), "%.0f", snapshot.fps);
-            text(font_large, buffer, left, y, healthy ? col::text : status);
+            text(font_large, buffer, left, y, fps_color(snapshot.fps));
 
             const float baseline = y + font_large->GetAscent();
             const float mid      = y + font_large->GetAscent() * 0.58f;
@@ -2748,7 +2753,7 @@ namespace spartan
             y += font_small->GetLineHeight() + px(12.0f);
         }
 
-        // frame time graph, newest frame on the right, bars are only colored when they miss the budget
+        // Bar height shows render time. Color includes generated frames, like the FPS readout.
         {
             text(font_small, "FRAME TIME   10 s", left, y, col::dim);
             if (snapshot.presents > 1)
@@ -2783,8 +2788,8 @@ namespace spartan
                 if (value_ms == 0.0f)
                     continue;
                 const float height = max(hairline, min(value_ms / snapshot.graph_max_ms, 1.0f) * graph_height);
-                const Color color = late_frame(value_ms, snapshot.budget_ms) ? health_color(value_ms, snapshot.budget_ms) : col::graph;
-                rect(x1 - pitch + 1.0f, graph_y1 - height, x1, graph_y1, color);
+                const float fps = 1000.0f * snapshot.presents / value_ms;
+                rect(x1 - pitch + 1.0f, graph_y1 - height, x1, graph_y1, with_alpha(fps_color(fps), 0.70f));
             }
 
             // dashed budget line
