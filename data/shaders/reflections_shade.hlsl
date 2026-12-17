@@ -348,13 +348,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 out_direct = 0.0f;
     if (light_count > 0u && cached_direct_share < 1.0f)
     {
+#ifndef RT_FEW_SHADOW_LIGHTS
         float3 top_c[6] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
         float  top_w[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
         uint   top_i[6] = { 0u,   0u,   0u,   0u,   0u,   0u   };
+#endif
         Surface hit_surface  = (Surface)0;
         hit_surface.position = position;
         hit_surface.normal   = normal;
-        for (uint i = 0; i < light_count; i++)
+        uint first_light = light_parameters[0].intensity > 0.0f ? 0u : 1u;
+        for (uint i = first_light; i < light_count; i++)
         {
             LightParameters light_p = light_parameters[i];
 
@@ -375,7 +378,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 if (!is_directional)
                 {
                     float extent = max(light_p.range, 0.0f);
-                    if (is_area) extent += 0.5f * length(float2(light_p.area_width, light_p.area_height));
+                    if (is_area) extent += light_p.area_radius;
                     extent += 0.001f; // keep the boundary conservative after float roundoff
                     if (light_p.range <= 0.0f || dot(center_to_light, center_to_light) > extent * extent)
                         continue;
@@ -384,12 +387,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
             // Share range, cone and area attenuation with primary surface lighting.
             Light hit_light;
-            hit_light.Build(i, hit_surface);
+            hit_light.Build(i, hit_surface, pass_bool(pass_reflections_shade::light_culling));
             float3 to_light      = -hit_light.to_pixel;
             float attenuation    = hit_light.attenuation;
             float light_distance = hit_light.distance_to_pixel;
 
-            float n_dot_l = saturate(dot(normal, to_light));
+            float n_dot_l = hit_light.n_dot_l;
             if (n_dot_l <= 0.0f || attenuation <= 0.0f)
                 continue;
 
@@ -415,10 +418,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             }
             float filter2        = source_alpha * source_alpha * 0.35f + area_alpha * area_alpha;
             float hit_alpha      = material_reflection_alpha(mat, roughness);
-            float filtered_alpha = saturate(sqrt(hit_alpha * hit_alpha + filter2));
-            float alpha2         = filtered_alpha * filtered_alpha;
+            float alpha2         = saturate(hit_alpha * hit_alpha + filter2);
 
-            float3 radiance = light_p.color.rgb * light_p.intensity * attenuation * n_dot_l;
+            float3 radiance = hit_light.radiance;
 
             // base, the same layering light.hlsl runs, coat and sheen take their energy from what is below
             float3 F             = base_fresnel(F0, metallic, mat.ior, clearcoat, l_dot_h);
@@ -454,6 +456,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             {
                 out_direct += cand_c;
             }
+#ifdef RT_FEW_SHADOW_LIGHTS
+            else
+            {
+                out_direct += cand_c * ray_trace_shadow_deterministic(light_p, position, normal);
+            }
+#else
             else if (is_directional)
             {
                 out_direct += cand_c * ray_trace_shadow_deterministic(light_p, position, normal);
@@ -478,7 +486,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                     }
                 }
             }
+#endif
         }
+#ifndef RT_FEW_SHADOW_LIGHTS
         [unroll]
         for (uint k = 0u; k < 6u; k++)
         {
@@ -487,6 +497,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 out_direct += top_c[k] * ray_trace_shadow_deterministic(light_parameters[top_i[k]], position, normal);
             }
         }
+#endif
     }
 
     // diffuse bounce from the radiance cache, the dim sky fallback gated by one visibility ray covers

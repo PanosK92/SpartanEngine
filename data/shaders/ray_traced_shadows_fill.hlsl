@@ -42,24 +42,8 @@ float2 fill_trace_fast_opaque_shadow(float3 origin, float3 direction, float t_ma
 }
 
 // Inline exact sun shadow ray for the ~1-2% boundary/silhouette pixels where the 4 checkerboard neighbours disagree
-float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_ws)
+float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_ws, float3 light_dir, bool thin_foliage)
 {
-    LightParameters sun = light_parameters[0];
-    bool sun_casts      = (sun.flags & (1u << 0)) != 0u && (sun.flags & (1u << 3)) != 0u && sun.intensity > 0.0f;
-    if (!sun_casts)
-    {
-        return shadow_mask_pack(1.0f, 0.0f);
-    }
-
-    MaterialParameters material = material_parameters[get_material_index(uv)];
-    bool has_scattering = material.subsurface_scattering > 0.0f;
-    bool thin_foliage   = has_scattering && material.is_foliage();
-    float3 light_dir    = normalize(-sun.direction);
-    if (dot(normal_ws, light_dir) <= 0.0f && !has_scattering)
-    {
-        return shadow_mask_pack(0.0f, 0.0f);
-    }
-
     float3 to_camera      = get_camera_position() - pos_ws;
     float camera_distance = length(to_camera);
     float base_offset     = 0.01f + camera_distance * 0.0001f;
@@ -239,6 +223,91 @@ float4 fill_signal(float4 samples[4], float4 weights, float tie_threshold)
     return shadow_mask_pack(0.0f, best_blocked.g);
 }
 
+// Local lights still use the same reconstruction weights when the sun has a
+// constant mask. Reject those sun pixels before fetching any traced neighbours.
+float4 fill_sun_mask(uint2 pixel, float2 uv, float3 pos_ws, float3 normal, float depth,
+    uint2 neighbours[4], int2 first, int2 last, int2 lower, int2 upper,
+    float4 weights, float raw_weight_sum, float tie_threshold)
+{
+    LightParameters sun = light_parameters[0];
+    bool sun_casts      = (sun.flags & (1u << 0)) != 0u && (sun.flags & (1u << 3)) != 0u && sun.intensity > 0.0f;
+    [branch]
+    if (!sun_casts)
+        return shadow_mask_pack(1.0f, 0.0f);
+
+    MaterialParameters material = material_parameters[get_material_index(uv)];
+    bool has_scattering = material.subsurface_scattering > 0.0f;
+    float3 light_dir    = normalize(-sun.direction);
+    [branch]
+    if (!has_scattering && dot(normal, light_dir) <= 0.0f)
+        return shadow_mask_pack(0.0f, 0.0f);
+
+    float4 samples[4];
+    [unroll]
+    for (uint i = 0; i < 4; i++)
+    {
+        samples[i] = tex_uav[neighbours[i]];
+    }
+
+    // Check the 4 immediate traced neighbours first, then the symmetric outer ring (+/-2..3 px) so
+    // every parity sees equal coverage on all sides while staying fully unrolled and fast.
+    bool has_lit     = false;
+    bool has_blocked = false;
+    bool has_partial = false;
+    [unroll]
+    for (uint i = 0; i < 4; i++)
+    {
+        float3 vis     = shadow_mask_unpack(samples[i]);
+        float  max_vis = max(vis.r, max(vis.g, vis.b));
+        bool   is_lit  = all(vis >= 0.99f) || (samples[i].g <= 0.0f && max_vis > 0.5f);
+        bool   is_dark = max_vis <= 0.01f;
+        has_lit        = has_lit || is_lit;
+        has_blocked    = has_blocked || is_dark;
+        has_partial    = has_partial || (!is_lit && !is_dark);
+    }
+
+    bool need_edge_trace = (has_lit && has_blocked) || has_partial || (raw_weight_sum <= 0.05f);
+    if (!need_edge_trace && depth < fill_shadow_ray_max)
+    {
+        int2 ring_lo = lower - 2;
+        int2 ring_hi = upper + 2;
+        int2 ring_taps[12] =
+        {
+            int2(ring_lo.x, ring_lo.y),
+            int2(lower.x,   ring_lo.y),
+            int2(upper.x,   ring_lo.y),
+            int2(ring_hi.x, ring_lo.y),
+            int2(ring_lo.x, lower.y),
+            int2(ring_hi.x, lower.y),
+            int2(ring_lo.x, upper.y),
+            int2(ring_hi.x, upper.y),
+            int2(ring_lo.x, ring_hi.y),
+            int2(lower.x,   ring_hi.y),
+            int2(upper.x,   ring_hi.y),
+            int2(ring_hi.x, ring_hi.y)
+        };
+        [unroll]
+        for (uint r = 0; r < 12; r++)
+        {
+            uint2 tap      = uint2(clamp(ring_taps[r], first, last));
+            float4 s       = tex_uav[tap];
+            float3 vis     = shadow_mask_unpack(s);
+            float  max_vis = max(vis.r, max(vis.g, vis.b));
+            bool   is_lit  = all(vis >= 0.99f) || (s.g <= 0.0f && max_vis > 0.5f);
+            bool   is_dark = max_vis <= 0.01f;
+            has_lit        = has_lit || is_lit;
+            has_blocked    = has_blocked || is_dark;
+            has_partial    = has_partial || (!is_lit && !is_dark);
+        }
+        need_edge_trace = (has_lit && has_blocked) || has_partial;
+    }
+
+    if (need_edge_trace && depth < fill_shadow_ray_max)
+        return fill_trace_sun_edge(pixel, uv, pos_ws, normal, light_dir, has_scattering && material.is_foliage());
+
+    return fill_signal(samples, weights, tie_threshold);
+}
+
 [numthreads(8, 8, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
@@ -327,89 +396,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     float tie_threshold = lerp(0.48f, 0.52f, noise_blue(float2(pixel), false));
 
+    tex_uav[pixel] = fill_sun_mask(pixel, uv, pos_ws, normal, depth, neighbours, first, last, lower, upper,
+                                    weights, raw_weight_sum, tie_threshold);
+
     float4 samples[4];
-    [unroll]
-    for (uint i = 0; i < 4; i++)
-    {
-        samples[i] = tex_uav[neighbours[i]];
-    }
-
-    // Check the 4 immediate traced neighbours first, then the symmetric outer ring (+/-2..3 px) so
-    // every parity sees equal coverage on all sides while staying fully unrolled and fast.
-    bool has_lit     = false;
-    bool has_blocked = false;
-    bool has_partial = false;
-    [unroll]
-    for (uint i = 0; i < 4; i++)
-    {
-        float3 vis     = shadow_mask_unpack(samples[i]);
-        float  max_vis = max(vis.r, max(vis.g, vis.b));
-        bool   is_lit  = all(vis >= 0.99f) || (samples[i].g <= 0.0f && max_vis > 0.5f);
-        bool   is_dark = max_vis <= 0.01f;
-        has_lit        = has_lit || is_lit;
-        has_blocked    = has_blocked || is_dark;
-        has_partial    = has_partial || (!is_lit && !is_dark);
-    }
-
-    bool need_edge_trace = (has_lit && has_blocked) || has_partial || (raw_weight_sum <= 0.05f);
-    if (!need_edge_trace)
-    {
-        int2 ring_lo = lower - 2;
-        int2 ring_hi = upper + 2;
-        int2 ring_taps[12] =
-        {
-            int2(ring_lo.x, ring_lo.y),
-            int2(lower.x,   ring_lo.y),
-            int2(upper.x,   ring_lo.y),
-            int2(ring_hi.x, ring_lo.y),
-            int2(ring_lo.x, lower.y),
-            int2(ring_hi.x, lower.y),
-            int2(ring_lo.x, upper.y),
-            int2(ring_hi.x, upper.y),
-            int2(ring_lo.x, ring_hi.y),
-            int2(lower.x,   ring_hi.y),
-            int2(upper.x,   ring_hi.y),
-            int2(ring_hi.x, ring_hi.y)
-        };
-        [unroll]
-        for (uint r = 0; r < 12; r++)
-        {
-            uint2 tap      = uint2(clamp(ring_taps[r], first, last));
-            float4 s       = tex_uav[tap];
-            float3 vis     = shadow_mask_unpack(s);
-            float  max_vis = max(vis.r, max(vis.g, vis.b));
-            bool   is_lit  = all(vis >= 0.99f) || (s.g <= 0.0f && max_vis > 0.5f);
-            bool   is_dark = max_vis <= 0.01f;
-            has_lit        = has_lit || is_lit;
-            has_blocked    = has_blocked || is_dark;
-            has_partial    = has_partial || (!is_lit && !is_dark);
-        }
-        need_edge_trace = (has_lit && has_blocked) || has_partial;
-    }
-
-    LightParameters sun = light_parameters[0];
-    bool sun_casts      = (sun.flags & (1u << 0)) != 0u && (sun.flags & (1u << 3)) != 0u && sun.intensity > 0.0f;
-    MaterialParameters fill_mat = material_parameters[get_material_index(uv)];
-    bool fill_scattering = fill_mat.subsurface_scattering > 0.0f;
-    bool sun_backfacing  = sun_casts && !fill_scattering && dot(normal, normalize(-sun.direction)) <= 0.0f;
-
-    if (!sun_casts)
-    {
-        tex_uav[pixel] = shadow_mask_pack(1.0f, 0.0f);
-    }
-    else if (sun_backfacing)
-    {
-        tex_uav[pixel] = shadow_mask_pack(0.0f, 0.0f);
-    }
-    else if (need_edge_trace && depth < fill_shadow_ray_max)
-    {
-        tex_uav[pixel] = fill_trace_sun_edge(pixel, uv, pos_ws, normal);
-    }
-    else
-    {
-        tex_uav[pixel] = fill_signal(samples, weights, tie_threshold);
-    }
-
     for (uint slice = 0; slice < slices; slice++)
     {
         uint light_i = pass_uint(pass_ray_traced_shadows::local_shadow_lights + slice);

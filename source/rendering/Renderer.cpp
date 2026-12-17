@@ -5806,6 +5806,19 @@ namespace spartan
             light_buffer_entry.direction_right                   = light_component->GetEntity()->GetRight();
             light_buffer_entry.area_width                        = light_component->GetAreaWidth();
             light_buffer_entry.area_height                       = light_component->GetAreaHeight();
+            if (light_component->GetLightType() == LightType::Area)
+            {
+                // The frame is constant for every receiver, even for a moving panel.
+                light_buffer_entry.direction_right.Normalize();
+                light_buffer_entry.area_up = Vector3::Cross(light_buffer_entry.direction, light_buffer_entry.direction_right).Normalized();
+                light_buffer_entry.area_radius = 0.5f * Vector2(light_buffer_entry.area_width, light_buffer_entry.area_height).Length();
+            }
+            if (light_component->GetLightType() == LightType::Spot)
+            {
+                const float angle = lighting::lighting_spot_half_angle(light_buffer_entry.angle);
+                light_buffer_entry.spot_cos_outer = std::cos(angle);
+                light_buffer_entry.spot_angle_scale = 1.0f / max(0.000001f, std::cos(angle * 0.9f) - light_buffer_entry.spot_cos_outer);
+            }
             const uint64_t light_identity = light_component->GetEntity()->GetObjectId();
             light_buffer_entry.identity_low = static_cast<uint32_t>(light_identity);
             light_buffer_entry.identity_high = static_cast<uint32_t>(light_identity >> 32u);

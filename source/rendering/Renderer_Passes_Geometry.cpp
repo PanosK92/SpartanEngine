@@ -2034,12 +2034,22 @@ namespace spartan
         }
 
         // 2) Specialized per-category material resolve dispatches over only the tiles that contain that category.
+        // Use the uploaded frame values. Ground wetness, authored puddles and the car's
+        // water/dirt atlas can all remain visible long after rain stops.
+        const auto& frame = view().frame;
+        const bool dry = frame.weather.x == 0.0f && frame.weather.y == 0.0f && frame.weather.z == 0.0f && frame.weather.w == 0.0f &&
+                         frame.rain_vehicle.x == 0.0f && frame.rain_car_atlas.w == 0.0f;
+        auto opaque_shader = [dry](Renderer_Shader regular, Renderer_Shader dry_variant)
+        {
+            RHI_Shader* shader = dry ? GetShader(dry_variant) : nullptr;
+            return shader && shader->IsCompiled() ? dry_variant : regular;
+        };
         const Renderer_Shader resolve_shaders[VIS_CATEGORY_COUNT] =
         {
-            Renderer_Shader::visibility_resolve_opaque_c,
+            opaque_shader(Renderer_Shader::visibility_resolve_opaque_c, Renderer_Shader::visibility_resolve_opaque_dry_c),
             Renderer_Shader::visibility_resolve_alpha_c,
             Renderer_Shader::visibility_resolve_impostor_c,
-            Renderer_Shader::visibility_resolve_opaque_standard_c,
+            opaque_shader(Renderer_Shader::visibility_resolve_opaque_standard_c, Renderer_Shader::visibility_resolve_opaque_standard_dry_c),
             Renderer_Shader::visibility_resolve_opaque_terrain_c
         };
         const char* resolve_names[VIS_CATEGORY_COUNT] =

@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_resources.hlsl"
 //====================
 
+#ifndef BLUR_LENS
 float compute_gaussian_weight(int sample_distance, const float sigma2)
 {
     float g = 1.0f / sqrt(6.28318530f * sigma2);
@@ -111,14 +112,79 @@ void composite_backdrop(uint3 thread_id)
     tex_uav[pos]          = float4(backdrop, tex_uav[pos].a);
 }
 
+// Dispatch dimensions are rounded up to whole thread groups.
+[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
+{
+    const uint phase = pass_uint(pass_blur::phase);
+    if (phase == pass_blur::downsample)
+    {
+        downsample_backdrop(thread_id);
+        return;
+    }
+    if (phase == pass_blur::composite)
+    {
+        composite_backdrop(thread_id);
+        return;
+    }
+
+    const bool vertical = pass_bool(pass_blur::vertical);
+    const float2 direction = vertical ? float2(0.0f, 1.0f) : float2(1.0f, 0.0f);
+
+    float2 resolution_in;
+    tex.GetDimensions(resolution_in.x, resolution_in.y);
+    float2 resolution_out;
+    tex_uav.GetDimensions(resolution_out.x, resolution_out.y);
+
+    if (vertical)
+    {
+        float2 temp    = resolution_in;
+        resolution_in  = resolution_out;
+        resolution_out = temp;
+    }
+    const float radius = pass_float(pass_blur::radius);
+    const float sigma  = radius / 3.0f;
+    const int  extent = max(1, int(ceil(radius)));
+    const uint pairs  = uint(extent) + 1u;
+    if (radius > 0.0f && pairs <= max_pairs)
+    {
+        if (lane < pairs)
+        {
+            int offset = -extent + int(lane) * 2;
+            float w0   = exp(-float(offset * offset) / (2.0f * sigma * sigma));
+            float w1   = (offset + 1 <= extent) ? exp(-float((offset + 1) * (offset + 1)) / (2.0f * sigma * sigma)) : 0.0f;
+            gs_pairs[lane] = float2(float(offset) + w1 / (w0 + w1), w0 + w1);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (any(thread_id.xy >= resolution_in))
+        return;
+
+    const float2 uv = (thread_id.xy + 0.5f) / resolution_in;
+    // Only the vertical pass writes back to the original image. Scratch alpha is never sampled.
+    float alpha = 1.0f;
+    [branch]
+    if (vertical)
+        alpha = tex_uav[thread_id.xy].a;
+    float3 color = gaussian_blur(thread_id.xy, resolution_in, resolution_out, uv, radius, sigma * sigma, direction);
+    tex_uav[thread_id.xy] = float4(color, alpha);
+}
+#else
+// Keep the large lens halo out of the threadgroup allocation for ordinary blur.
 // Preserve the exact point-sampled Gaussian on the premultiplied lens layer.
 // A row (or column) of eight outputs shares its halo and all Gaussian weights.
 static const int lens_max_reach = 48;
 groupshared float4 lens_texels[8 * (8 + 2 * lens_max_reach)];
 groupshared float lens_weights[lens_max_reach + 1];
 
-void blur_lens(uint2 pixel, uint lane, int2 resolution, bool vertical)
+[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
+    const uint2 pixel = thread_id.xy;
+    const bool vertical = pass_bool(pass_blur::vertical);
+    int2 resolution;
+    tex_uav.GetDimensions(resolution.x, resolution.y);
     float sigma = max(buffer_frame.lens_rain.y * resolution.y * 0.25f, 0.5f);
     int reach = min(int(ceil(sigma * 2.5f)), lens_max_reach);
     if (lane <= uint(reach))
@@ -148,62 +214,4 @@ void blur_lens(uint2 pixel, uint lane, int2 resolution, bool vertical)
     }
     tex_uav[pixel] = sum / weights;
 }
-
-[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
-{
-    const uint phase = pass_uint(pass_blur::phase);
-    if (phase == pass_blur::downsample)
-    {
-        downsample_backdrop(thread_id);
-        return;
-    }
-    if (phase == pass_blur::composite)
-    {
-        composite_backdrop(thread_id);
-        return;
-    }
-
-    const float2 direction = pass_bool(pass_blur::vertical) ? float2(0.0f, 1.0f) : float2(1.0f, 0.0f);
-
-    float2 resolution_in;
-    tex.GetDimensions(resolution_in.x, resolution_in.y);
-    float2 resolution_out;
-    tex_uav.GetDimensions(resolution_out.x, resolution_out.y);
-
-    if (phase == pass_blur::lens)
-    {
-        blur_lens(thread_id.xy, lane, int2(resolution_out), direction.y != 0.0f);
-        return;
-    }
-    if (direction.y == 1.0f)
-    {
-        float2 temp    = resolution_in;
-        resolution_in  = resolution_out;
-        resolution_out = temp;
-    }
-    const float radius = pass_float(pass_blur::radius);
-    const float sigma  = radius / 3.0f;
-    const int  extent = max(1, int(ceil(radius)));
-    const uint pairs  = uint(extent) + 1u;
-    if (radius > 0.0f && pairs <= max_pairs)
-    {
-        if (lane < pairs)
-        {
-            int offset = -extent + int(lane) * 2;
-            float w0   = exp(-float(offset * offset) / (2.0f * sigma * sigma));
-            float w1   = (offset + 1 <= extent) ? exp(-float((offset + 1) * (offset + 1)) / (2.0f * sigma * sigma)) : 0.0f;
-            gs_pairs[lane] = float2(float(offset) + w1 / (w0 + w1), w0 + w1);
-        }
-        GroupMemoryBarrierWithGroupSync();
-    }
-
-    // dispatch dimensions are rounded up to whole thread groups
-    if (any(thread_id.xy >= resolution_in))
-        return;
-
-    const float2 uv = (thread_id.xy + 0.5f) / resolution_in;
-    float4 color = tex_uav[thread_id.xy];
-    color.rgb = gaussian_blur(thread_id.xy, resolution_in, resolution_out, uv, radius, sigma * sigma, direction);
-    tex_uav[thread_id.xy] = color;
-}
+#endif

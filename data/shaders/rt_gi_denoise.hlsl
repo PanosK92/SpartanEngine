@@ -16,17 +16,21 @@ Commercial use requires written permission and negotiated payment terms.
 // tex     = input irradiance (rgb = irradiance, a = temporal history age)
 // tex_uav = denoised output (rgb = irradiance, a = temporal history age)
 
-// Each 8x8 group shares its reconstructed guides, with a halo for steps 1, 2 and 4.
+// Each 8x8 group shares irradiance and reconstructed guides for steps 1, 2 and 4.
 // Preserve the unflipped normal: each center orients its taps with its own view vector.
 struct RtGiDenoiseGuide
 {
     float3 position;
     float3 normal;
+    float4 irradiance;
     // Zero for sky. A tap must match both the surface class and the center.
     uint   surface;
 };
 
-groupshared RtGiDenoiseGuide gs_guides[16][16];
+// The largest filter is a cross. Its bottom four rows only use columns 4..11,
+// which fit in the unused corners of the top four rows by toggling bit 3 of x.
+// The two square filters fit in the first twelve rows without wrapping.
+groupshared RtGiDenoiseGuide gs_guides[12][16];
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThreadID)
@@ -38,29 +42,28 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
     int2 center   = int2(local_id.xy) + step_size;
     int2 origin   = int2(thread_id.xy) - center;
 
-    for (int y = int(local_id.y); y < 8 + 2 * step_size; y += 8)
+    // Distribute the 10x10 square, 12x12 square or 16x16 cross over 64 lanes.
+    uint count = step_size == 1 ? 100u : (step_size == 2 ? 144u : 192u);
+    [loop]
+    for (uint i = local_id.y * 8u + local_id.x; i < count; i += 64u)
     {
-        for (int x = int(local_id.x); x < 8 + 2 * step_size; x += 8)
+        uint x = step_size == 1 ? i % 10u : (step_size == 2 ? i % 12u : i % 16u);
+        uint y = step_size == 1 ? i / 10u : (step_size == 2 ? i / 12u : i / 16u);
+        bool bottom = step_size == 4 && y < 4u && (x < 4u || x >= 12u);
+        int2 offset = bottom ? int2(x ^ 8u, y + 12u) : int2(x, y);
+        int2 p = clamp(origin + offset, int2(0, 0), int2(active_res) - 1);
+        float depth = tex_depth.Load(int3(p, 0)).r;
+        if (depth > 0.0f)
         {
-            // The final cross filter never reads the four corners.
-            if (step_size == 4 && (x < 4 || x >= 12) && (y < 4 || y >= 12))
-                continue;
-
-            int2 p = clamp(origin + int2(x, y), int2(0, 0), int2(active_res) - 1);
-            float depth = tex_depth.Load(int3(p, 0)).r;
-            if (depth > 0.0f)
-            {
-                float2 uv  = (float2(p) + 0.5f) / resolution;
-                uint2 bits = tex_normal[uint2(p)];
-                gs_guides[y][x].surface = rt_gi_leaf(bits) ? 2u : 1u;
-                gs_guides[y][x].position = get_position(depth, render_uv_to_screen_uv(uv));
-                gs_guides[y][x].normal   = rt_gi_guide(bits);
-            }
-            else
-            {
-                gs_guides[y][x].surface = 0u;
-            }
+            float2 uv  = (float2(p) + 0.5f) / resolution;
+            uint2 bits = tex_normal[uint2(p)];
+            gs_guides[y][x].irradiance = tex[uint2(p)];
+            gs_guides[y][x].surface    = rt_gi_leaf(bits) ? 2u : 1u;
+            gs_guides[y][x].position   = get_position(depth, render_uv_to_screen_uv(uv));
+            gs_guides[y][x].normal     = rt_gi_guide(bits);
         }
+        else
+            gs_guides[y][x].surface = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -75,7 +78,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
     }
 
     // multi-scale steps (1, 2, 4) cancel 1-px stochastic penumbra noise on pass 0 without smearing contact shadows
-    float4 center_sample = tex[thread_id.xy];
+    float4 center_sample = gs_guides[center.y][center.x].irradiance;
     float3 center_rgb    = center_sample.rgb;
     float  center_age    = center_sample.a;
 
@@ -116,6 +119,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
     for (uint i = 0u; i < tap_count; i++)
     {
         int2 tap = center + k_offsets_8[i] * step_size;
+        if (tap.y >= 12)
+            tap = int2(tap.x ^ 8, tap.y - 12);
         if (surface != gs_guides[tap.y][tap.x].surface)
             continue;
 
@@ -135,8 +140,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 local_id : SV_GroupThr
         if (plane_cost > -log2(0.02f))
             continue;
 
-        int2   np        = clamp(origin + tap, int2(0, 0), int2(active_res) - 1);
-        float3 nrgb      = tex[uint2(np)].rgb;
+        float3 nrgb      = gs_guides[tap.y][tap.x].irradiance.rgb;
         float  ref_luma  = max(center_luma, luminance(nrgb));
         float  phi_color = max(ref_luma * color_scale + color_floor, color_floor);
         float  n2        = ndot * ndot;

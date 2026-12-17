@@ -82,20 +82,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     float2 uv = (float2(pixel) + 0.5f) / float2(size);
     uint phase = pass_uint(pass_bloom::phase);
+#ifndef BLOOM_UPSAMPLE
+    // Only validate the scene once, before invalid channels reach other mips.
+    float3 filtered;
     [branch]
-    if (phase <= pass_bloom::downsample)
-    {
-        // Only validate the scene once, before invalid channels reach other mips.
-        float3 filtered;
-        [branch]
-        if (phase == pass_bloom::prefilter)
-            filtered = bloom_downsample(uv, true);
-        else
-            filtered = bloom_downsample(uv, false);
-        tex_uav[pixel] = float4(min(filtered, 65504.0f), 1.0f);
-        return;
-    }
-
+    if (phase == pass_bloom::prefilter)
+        filtered = bloom_downsample(uv, true);
+    else
+        filtered = bloom_downsample(uv, false);
+    tex_uav[pixel] = float4(min(filtered, 65504.0f), 1.0f);
+#else
     // Reconstruct each pyramid level in place, then blend into a separate
     // frame target. Only the final composite takes its alpha from the scene.
     float3 low = bloom_upsample(uv);
@@ -108,4 +104,5 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     float3 color = lerp(high.rgb, low, pass_float(pass_bloom::weight));
     tex_uav[pixel] = float4(color, high.a);
+#endif
 }

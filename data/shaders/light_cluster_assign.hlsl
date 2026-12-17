@@ -55,8 +55,7 @@ bool light_intersects_cluster(LightParameters light, float3 aabb_min, float3 aab
             return false;
 
         // wrap the rectangle with a sphere that also covers the range falloff
-        float half_diag = 0.5f * sqrt(light.area_width * light.area_width + light.area_height * light.area_height);
-        radius          = light.range + half_diag;
+        radius += light.area_radius;
     }
 
     float3 center_view = world_to_view(center_ws, true);

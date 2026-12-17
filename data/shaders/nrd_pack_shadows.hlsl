@@ -97,8 +97,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         light_size            = 0.1f;
         if ((light.flags & (1u << 6)) != 0u)
         {
-            float3 right   = normalize(light.direction_right);
-            float3 up      = normalize(cross(light.direction, right));
+            float3 right   = light.direction_right;
+            float3 up      = light.area_up;
             float3 offset  = position - light.position;
             target        += right * clamp(dot(offset, right), -light.area_width * 0.5f, light.area_width * 0.5f);
             target        += up * clamp(dot(offset, up), -light.area_height * 0.5f, light.area_height * 0.5f);

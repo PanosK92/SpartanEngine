@@ -355,7 +355,12 @@ void evaluate_light(
     inout float3 out_specular)
 {
     Light light;
+#ifdef LIGHT_STANDARD
+    // A backlit thin sheet can still transmit. Ordinary opaque BRDFs cannot.
+    light.Build(light_index, surface, surface.subsurface_scattering <= 0.0f);
+#else
     light.Build(light_index, surface);
+#endif
 
     // raw light energy without n_dot_l, sss needs it since light.radiance bakes n_dot_l in
     float3 light_radiance_raw = light.color * light.intensity * light.attenuation;
@@ -468,6 +473,7 @@ void evaluate_light(
                     L_shadow_primary = sample_nrd_local_shadow(surface.uv, light.nrd_local_shadow_slot(), linearize_depth(surface.depth));
                 }
             }
+        #ifndef LIGHT_MASKS_ONLY
             else if (use_rt_inline)
             {
             #ifdef RAY_TRACING_ENABLED
@@ -479,6 +485,7 @@ void evaluate_light(
             {
                 L_shadow_primary = compute_shadow(surface, light);
             }
+        #endif
 
             if (light.is_directional())
             {
@@ -818,8 +825,9 @@ void light_pixel(uint2 pixel)
 
     // Slot zero is the sun. Keep one copy of the entire shadow and BRDF path
     // in the loop, including when only the sun contributes to this pixel.
-    uint light_count = total_lights > 0u ? range.y + 1u : 0u;
-    [loop] for (uint k = 0u; k < light_count; k++)
+    // A disabled sun still reserves slot zero, but lights no surfaces.
+    uint first = total_lights > 0u && light_parameters[0].intensity > 0.0f ? 0u : 1u;
+    [loop] for (uint k = first; k <= range.y; k++)
     {
         uint light_idx = 0u;
         if (k != 0u)

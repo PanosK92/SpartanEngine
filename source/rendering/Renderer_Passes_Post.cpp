@@ -244,7 +244,7 @@ namespace spartan
 
         // the drops sit on the lens itself, the scene's focus and motion blur never reach them, the bloom does
         bool lens_ready = true;
-        for (Renderer_Shader kernel : { Renderer_Shader::lens_rain_c, Renderer_Shader::blur_c, Renderer_Shader::lens_rain_composite_c, Renderer_Shader::lens_drops_c })
+        for (Renderer_Shader kernel : { Renderer_Shader::lens_rain_c, Renderer_Shader::blur_lens_c, Renderer_Shader::lens_rain_composite_c, Renderer_Shader::lens_drops_c })
         {
             RHI_Shader* shader = GetShader(kernel);
             lens_ready         = lens_ready && shader && shader->IsCompiled();
@@ -311,8 +311,7 @@ namespace spartan
                 pass.Bind("lens_state", lens_state);
             });
             {
-                RenderPass pass("lens_rain_defocus", Renderer_Shader::blur_c);
-                pass.Set(pass_blur::phase, pass_blur::lens);
+                RenderPass pass("lens_rain_defocus", Renderer_Shader::blur_lens_c);
                 pass.Set(pass_blur::vertical, false);
                 pass.Bind(Renderer_BindingsSrv::tex, lens_layer);
                 pass.Bind(Renderer_BindingsUav::tex, lens_scratch, 0, 1);
@@ -365,7 +364,9 @@ namespace spartan
             Pass_AutoExposure(tex_exposure, GetRenderTarget(Renderer_RenderTarget::gbuffer_depth), eye_layer);
         }
 
-        if (cvar_bloom.GetValueAs<bool>())
+        RHI_Shader* bloom_downsample = GetShader(Renderer_Shader::bloom_downsample_c);
+        RHI_Shader* bloom_upsample   = GetShader(Renderer_Shader::bloom_upsample_c);
+        if (cvar_bloom.GetValueAs<bool>() && bloom_downsample && bloom_downsample->IsCompiled() && bloom_upsample && bloom_upsample->IsCompiled())
         {
             Pass_Bloom(tex_in, tex_out);
             swap(tex_in, tex_out);
@@ -510,9 +511,8 @@ namespace spartan
 
         RHI_CommandList::BeginMarker("bloom_prefilter");
         {
-            pass.Shader(Renderer_Shader::bloom_c, "bloom_prefilter");
+            pass.Shader(Renderer_Shader::bloom_downsample_c, "bloom_prefilter");
             pass.Set(pass_bloom::phase, pass_bloom::prefilter);
-            pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
             pass.Bind(Renderer_BindingsSrv::tex, tex_in, input_mip, input_mip_range);
             pass.Bind(Renderer_BindingsUav::tex, pyramid, 0, 1);
             dispatch_mip(0);
@@ -524,9 +524,8 @@ namespace spartan
         // Explicit, disjoint per-mip views let the RHI track each dependency.
         RHI_CommandList::BeginMarker("bloom_downsample");
         {
-            pass.Shader(Renderer_Shader::bloom_c, "bloom_downsample");
+            pass.Shader(Renderer_Shader::bloom_downsample_c, "bloom_downsample");
             pass.Set(pass_bloom::phase, pass_bloom::downsample);
-            pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
             for (uint32_t mip = 1; mip < mip_count; mip++)
             {
                 pass.Bind(Renderer_BindingsSrv::tex, pyramid, mip - 1, 1);
@@ -538,7 +537,7 @@ namespace spartan
 
         RHI_CommandList::BeginMarker("bloom_reconstruct");
         {
-            pass.Shader(Renderer_Shader::bloom_c, "bloom_reconstruct");
+            pass.Shader(Renderer_Shader::bloom_upsample_c, "bloom_reconstruct");
             pass.Set(pass_bloom::phase, pass_bloom::reconstruct);
             pass.Set(pass_bloom::weight, clamp(cvar_bloom_scatter.GetValue(), 0.05f, 0.95f));
             pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
@@ -557,7 +556,7 @@ namespace spartan
         {
             // At unit intensity about 4% of the scene's energy moves into the halo.
             const float weight = 1.0f - exp2(-0.06f * max(cvar_bloom.GetValue(), 0.0f));
-            pass.Shader(Renderer_Shader::bloom_c, "bloom_composite");
+            pass.Shader(Renderer_Shader::bloom_upsample_c, "bloom_composite");
             pass.Set(pass_bloom::phase, pass_bloom::composite);
             pass.Set(pass_bloom::weight, weight);
             pass.Bind(Renderer_BindingsSrv::tex, pyramid, 0, 1);

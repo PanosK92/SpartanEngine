@@ -112,8 +112,8 @@ void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light
         // Area emitters are one-sided, matching Light::compute_attenuation_area.
         if (dot(-to_light, light.direction) <= 0.0f)
             return;
-        area_right = normalize(light.direction_right);
-        area_up = normalize(cross(light.direction, area_right));
+        area_right = light.direction_right;
+        area_up = light.area_up;
         float3 from_center = -to_light;
         float3 closest = light.position
             + area_right * clamp(dot(from_center, area_right), -light.area_width * 0.5f, light.area_width * 0.5f)
@@ -171,9 +171,9 @@ void trace_local_light_shadow(uint2 launch_id, uint slice, LightParameters light
     float center_distance = length(to_light);
     float vis_avg         = visibility_sum / float(sample_count);
     float glass_t_max     = min(max(center_distance - emitter_safety, 0.001f), SHADOW_RAY_MAX_DISTANCE);
-    float4 visibility     = (vis_avg > 0.0f && !is_area && camera_distance < 10.0f && center_distance < 8.0f)
-        ? trace_glass_shadow(vis_avg, ray_origin, to_light / center_distance, glass_t_max)
-        : float4(vis_avg.xxx, -1.0f);
+    float4 visibility     = float4(vis_avg.xxx, -1.0f);
+    [branch] if (vis_avg > 0.0f && !is_area && camera_distance < 10.0f && center_distance < 8.0f)
+        visibility = trace_glass_shadow(vis_avg, ray_origin, to_light / center_distance, glass_t_max);
     write_local_shadow(launch_id, slice, visibility.rgb, shadow_blocker_distance(any_hit, hit_min, visibility.w));
 }
 
@@ -276,14 +276,17 @@ void ray_gen()
                 float normal_sign  = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
                 float sample_offset = max(base_offset, rt_lod_offset(camera_distance));
                 float3 origin      = shadow_ray_origin(pos_relative, offset_normal, sample_offset * normal_sign);
-                float2 vis         = camera_distance > 35.0f
-                    ? trace_fast_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE)
-                    : (thin_foliage
-                        ? rt_trace_canopy_transmission(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE)
-                        : trace_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE));
-                float4 glass       = (vis.x > 0.0f && camera_distance < 12.0f)
-                    ? trace_glass_shadow(vis.x, origin, sample_dir, min(SHADOW_RAY_MAX_DISTANCE, 12.0f))
-                    : float4(vis.x.xxx, -1.0f);
+                // Keep the ray queries inside distinct branches. A select may run all three.
+                float2 vis;
+                [branch] if (camera_distance > 35.0f)
+                    vis = trace_fast_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE);
+                else if (thin_foliage)
+                    vis = rt_trace_canopy_transmission(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE);
+                else
+                    vis = trace_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE);
+                float4 glass = float4(vis.x.xxx, -1.0f);
+                [branch] if (vis.x > 0.0f && camera_distance < 12.0f)
+                    glass = trace_glass_shadow(vis.x, origin, sample_dir, min(SHADOW_RAY_MAX_DISTANCE, 12.0f));
                 transmission      += glass.rgb;
                 float distance     = shadow_blocker_distance(vis.x < 0.99f, vis.y, glass.w);
                 if (distance > 0.0f)
@@ -312,10 +315,8 @@ void ray_gen()
             float facing = dot(normal_ws, light.position - pos_ws);
             if ((light.flags & (1u << 6)) != 0u)
             {
-                float3 right = normalize(light.direction_right);
-                float3 up = normalize(cross(light.direction, right));
-                facing += 0.5f * (light.area_width * abs(dot(normal_ws, right))
-                               + light.area_height * abs(dot(normal_ws, up)));
+                facing += 0.5f * (light.area_width * abs(dot(normal_ws, light.direction_right))
+                               + light.area_height * abs(dot(normal_ws, light.area_up)));
             }
             if (facing < -0.001f)
             {

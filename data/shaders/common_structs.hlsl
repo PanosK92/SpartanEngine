@@ -261,6 +261,7 @@ struct Light
     float3 to_pixel;
     float3 forward;
     float3 right;
+    float3 up;
     float  distance_to_pixel;
     float  angle;
     float  near;
@@ -271,7 +272,6 @@ struct Light
     float  n_dot_l;
     float  attenuation;
     float  cos_outer;
-    float  cos_inner;
     float  angle_scale;
  
     bool is_directional()           { return flags & uint(1U << 0); }
@@ -295,18 +295,16 @@ struct Light
         if (ies_slot != 0u)
             return light_ies_attenuation(ies_slot, to_pixel, forward, right, angle);
 
-        // cos_outer, cos_inner, angle_scale are precomputed once in Build
         float cd          = dot(to_pixel, forward);
         float attenuation = saturate((cd - cos_outer) * angle_scale);
         return attenuation * attenuation;
     }
 
-    // builds an orthonormal basis for the area light using the entity's authored right vector
-    // so the rectangle aligns with the gizmo and any explicit rotation around the forward axis
+    // Renderer::UpdateLights builds the orthonormal frame once per panel.
     void compute_area_light_basis(out float3 light_right, out float3 light_up)
     {
-        light_right = normalize(right);
-        light_up    = normalize(cross(forward, light_right));
+        light_right = right;
+        light_up    = up;
     }
 
     // finds the closest point on the rectangular area light to the surface position
@@ -373,17 +371,29 @@ struct Light
     // moment of its solid angle is half the sum of each spherical edge's
     // angle times its unit rotation axis. Projecting this onto the receiving
     // normal gives the exact diffuse cosine integral for a fully visible panel.
-    float compute_attenuation_area(float3 surface_position)
+    float compute_attenuation_area(float3 offset, float3 normal, bool front_only)
     {
-        float3 offset = surface_position - position;
         float z = dot(offset, forward);
         if (z <= 0.0f)
             return 0.0f;
 
         float3 u, v;
         compute_area_light_basis(u, v);
-        float2 center = float2(dot(offset, u), dot(offset, v));
         float2 size = float2(area_width, area_height);
+        if (front_only)
+        {
+            // Reject only when all four corners lie below the receiver's horizon.
+            // The moment subtracts opposite edges. Keep the full integral
+            // when the projected width is tiny or the receiver is grazing.
+            float2 projected = abs(float2(dot(normal, u), dot(normal, v)));
+            float extent = 0.5f * dot(size, projected);
+            float below = dot(normal, offset) - extent;
+            float scale = distance_to_pixel + size.x + size.y;
+            if (below * z * min(size.x, size.y) > 1e-6f * scale * scale * scale)
+                return 0.0f;
+        }
+
+        float2 center = float2(dot(offset, u), dot(offset, v));
         float2 outside = max(abs(center) - 0.5f * size, 0.0f);
         float window = compute_attenuation_range(sqrt(dot(outside, outside) + z * z));
         if (window <= 0.0f)
@@ -401,14 +411,25 @@ struct Light
         float4 edge = float4(lo.y, hi.x, hi.y, lo.x);
         float4 radius_sq = z * z + edge * edge;
         float4 radius = sqrt(radius_sq);
-        float4 angle = atan2(size.xyxy * radius, radius_sq + (lo * hi).xyxy);
-        float4 k = 0.5f * angle / radius;
+        float4 y = size.xyxy * radius;
+        float4 x = radius_sq + (lo * hi).xyxy;
+    #ifdef API_D3D12
+        // DXIL (including Metal) expands atan2 into all four quadrants.
+        // Positive edge lengths and z > 0 guarantee angles in [0, pi].
+        float4 angle = atan(y / select(x == 0.0f, 1.0f, x));
+        angle = select(x < 0.0f, angle + PI, angle);
+        angle = select(x == 0.0f, PI_HALF, angle);
+    #else
+        float4 angle = atan2(y, x);
+    #endif
+        // Apply the common half factor once after normalizing the moment.
+        float4 k = angle / radius;
         float3 moment = u * (z * (k.w - k.y)) + v * (z * (k.x - k.z))
                       + forward * dot(k, float4(-lo.y, hi.x, hi.y, -lo.x));
         float projected_area = length(moment);
         if (projected_area > 0.0f)
             to_pixel = moment / projected_area;
-        return window * projected_area;
+        return 0.5f * window * projected_area;
     }
 
     // karis 2013 area light roughness widening, spreads the specular lobe to match the light's angular extent
@@ -419,7 +440,8 @@ struct Light
         return saturate(roughness_alpha + solid_angle / (2.0f * roughness_alpha + solid_angle));
     }
 
-    void Build(uint light_index, Surface surface)
+    // Volume samples have their own angular integral and no surface normal.
+    void Load(uint light_index)
     {
         LightParameters light            = light_parameters[light_index];
         index                            = light_index;
@@ -434,19 +456,21 @@ struct Light
         area_height                      = light.area_height;
         forward                          = (is_point() && !is_area()) ? float3(0.0f, 0.0f, 1.0f) : light.direction.xyz;
         right                            = light.direction_right.xyz;
-        distance_to_pixel                = length(surface.position - position);
+        up                               = light.area_up;
+        cos_outer                        = light.spot_cos_outer;
+        angle_scale                      = light.spot_angle_scale;
+    }
 
-        // precompute spot cone trig once per pixel per light, used by surface and volumetric paths
-        cos_outer   = cos(angle);
-        cos_inner   = cos(angle * 0.9f);
-        angle_scale = 1.0f / max(0.000001f, cos_inner - cos_outer);
-        
+    void Build(uint light_index, Surface surface, bool front_only = false)
+    {
+        Load(light_index);
         float3 delta = surface.position - position;
+        distance_to_pixel = length(delta);
         to_pixel = is_directional() || distance_to_pixel == 0.0f ? forward : delta / distance_to_pixel;
         attenuation = 1.0f;
         if (is_area())
         {
-            attenuation = compute_attenuation_area(surface.position);
+            attenuation = compute_attenuation_area(delta, surface.normal, front_only);
         }
         else if (!is_directional())
         {

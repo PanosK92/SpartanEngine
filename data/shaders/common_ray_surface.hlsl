@@ -420,8 +420,8 @@ float ray_trace_shadow(LightParameters light_p, float3 hit_position, float3 hit_
     else if (is_area)
     {
         // a point on the rectangle from the light's authored right vector
-        float3 area_right   = normalize(light_p.direction_right.xyz);
-        float3 area_up      = normalize(cross(light_p.direction.xyz, area_right));
+        float3 area_right   = light_p.direction_right;
+        float3 area_up      = light_p.area_up;
         float  safety       = min(light_p.area_width, light_p.area_height) * 0.5f + 0.005f;
         float3 sample_point = light_p.position.xyz + area_right * disk_r.x * (light_p.area_width * 0.5f) + area_up * disk_r.y * (light_p.area_height * 0.5f);
         float3 to_light     = sample_point - origin;
@@ -487,9 +487,7 @@ float3 ray_light_irradiance(uint light_index, float3 position, float3 normal)
     hit_surface.normal   = normal;
     Light light;
     light.Build(light_index, hit_surface);
-    float n_dot_l = saturate(dot(normal, -light.to_pixel));
-    LightParameters light_p = light_parameters[light_index];
-    return light_p.color.rgb * light_p.intensity * light.attenuation * n_dot_l;
+    return light.radiance;
 }
 
 // what a lambert surface in the open sees when the cache has nothing yet, the darkest sky mip
@@ -538,7 +536,9 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
 
     if (light_count > 0u && (light_parameters[0].flags & 1u) != 0u)
     {
-        float3 incoming = ray_light_irradiance(0u, position, normal);
+        // Slot zero is directional. No range, cone or rectangle integration.
+        LightParameters sun = light_parameters[0];
+        float3 incoming = sun.color.rgb * sun.intensity * saturate(dot(normal, -sun.direction));
         if (any(incoming > 0.0f))
         {
             incoming *= ray_trace_shadow_deterministic(light_parameters[0], position, normal);
@@ -549,9 +549,11 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
 
     if (light_count > first_local)
     {
+#ifndef RT_FEW_SHADOW_LIGHTS
         float3 top_c[6] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
         float  top_w[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
         uint   top_i[6] = { 0u,   0u,   0u,   0u,   0u,   0u   };
+#endif
 
         for (uint i = first_local; i < light_count; i++)
         {
@@ -576,6 +578,9 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
                 continue;
             }
 
+#ifdef RT_FEW_SHADOW_LIGHTS
+            direct += incoming * ray_trace_shadow_deterministic(light_p, position, normal);
+#else
             // insert into sorted top-6 deterministic slots (no random reservoir boiling)
             float3 cand_c = incoming;
             float  cand_w = weight;
@@ -596,8 +601,10 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
                     cand_i   = prev_i;
                 }
             }
+#endif
         }
 
+#ifndef RT_FEW_SHADOW_LIGHTS
         [unroll]
         for (uint k = 0u; k < 6u; k++)
         {
@@ -606,6 +613,7 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
                 direct += top_c[k] * ray_trace_shadow_deterministic(light_parameters[top_i[k]], position, normal);
             }
         }
+#endif
     }
 
     return direct * INV_PI;

@@ -1589,6 +1589,7 @@ namespace spartan
             { Renderer_Shader::light_c,                               RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, rt ? "RAY_TRACING_ENABLED" : nullptr },
             { Renderer_Shader::light_standard_c,                      RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_STANDARD" },
             { Renderer_Shader::light_standard_lean_c,                 RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_FRAME_LEAN", true, true },
+            { Renderer_Shader::light_standard_masked_c,               RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_FRAME_LEAN", true, true, "LIGHT_MASKS_ONLY" },
             { Renderer_Shader::light_classify_c,                      RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_CLASSIFY" },
             { Renderer_Shader::light_cluster_assign_c,                RHI_Shader_Type::Compute, "light_cluster_assign.hlsl"                                                  },
             { Renderer_Shader::light_cluster_visualize_c,             RHI_Shader_Type::Compute, "light_cluster_visualize.hlsl"                                               },
@@ -1603,10 +1604,12 @@ namespace spartan
             { Renderer_Shader::light_image_based_c,                   RHI_Shader_Type::Compute, "light_image_based.hlsl"                                                     },
 
             // blur
-            { Renderer_Shader::blur_c,                                RHI_Shader_Type::Compute, "blur.hlsl"                                                                    },
+            { Renderer_Shader::blur_c,                                RHI_Shader_Type::Compute, "blur.hlsl"                                                                 },
+            { Renderer_Shader::blur_lens_c,                           RHI_Shader_Type::Compute, "blur.hlsl",                                  RHI_Vertex_Type::Max, "BLUR_LENS" },
 
             // bloom
-            { Renderer_Shader::bloom_c,                               RHI_Shader_Type::Compute, "bloom.hlsl"                                                                   },
+            { Renderer_Shader::bloom_downsample_c,                    RHI_Shader_Type::Compute, "bloom.hlsl"                                                                },
+            { Renderer_Shader::bloom_upsample_c,                      RHI_Shader_Type::Compute, "bloom.hlsl",                                 RHI_Vertex_Type::Max, "BLOOM_UPSAMPLE" },
 
             // amd fidelityfx
             { Renderer_Shader::ffx_cas_c,                             RHI_Shader_Type::Compute, "amd_fidelity_fx/cas.hlsl"                                                   },
@@ -1682,6 +1685,8 @@ namespace spartan
             { Renderer_Shader::visibility_classify_c,                 RHI_Shader_Type::Compute,       "visibility_classify.hlsl",                   RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_c,           RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_standard_c,  RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, nullptr, true },
+            { Renderer_Shader::visibility_resolve_opaque_dry_c,       RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_DRY", true, false, nullptr, true },
+            { Renderer_Shader::visibility_resolve_opaque_standard_dry_c, RHI_Shader_Type::Compute,    "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, "MATERIAL_DRY", true },
             { Renderer_Shader::visibility_resolve_opaque_terrain_c,   RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_TERRAIN", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_alpha_c,            RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "ALPHA_SPECIALIZED", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_impostor_c,         RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "IMPOSTOR_SPECIALIZED", true, false, nullptr, true },
@@ -1702,6 +1707,7 @@ namespace spartan
             { Renderer_Shader::ray_miss_r,                            RHI_Shader_Type::RayMiss,       "ray_hit.hlsl",                         RHI_Vertex_Type::Max, nullptr, true, true },
             { Renderer_Shader::ray_hit_r,                             RHI_Shader_Type::RayHit,        "ray_hit.hlsl",                         RHI_Vertex_Type::Max, nullptr, true, true },
             { Renderer_Shader::reflections_shade_c,                   RHI_Shader_Type::Compute,       "reflections_shade.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::reflections_shade_few_lights_c,        RHI_Shader_Type::Compute,       "reflections_shade.hlsl",               RHI_Vertex_Type::Max, "RT_FEW_SHADOW_LIGHTS",        true,  true },
             { Renderer_Shader::nrd_pack_reflections_c,                RHI_Shader_Type::Compute,       "nrd_pack_reflections.hlsl",            RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::nrd_unpack_reflections_c,              RHI_Shader_Type::Compute,       "nrd_unpack_reflections.hlsl",          RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::shadows_ray_generation_r,              RHI_Shader_Type::RayGeneration, "ray_traced_shadows.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
@@ -1714,6 +1720,7 @@ namespace spartan
             { Renderer_Shader::path_tracing_nrd_resolve_c,              RHI_Shader_Type::Compute,       "path_tracing_nrd_resolve.hlsl",        RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_probe_place_c,                   RHI_Shader_Type::Compute,       "rt_gi_probe_place.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_probe_trace_c,                   RHI_Shader_Type::Compute,       "rt_gi_probe_trace.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::rt_gi_probe_trace_few_lights_c,        RHI_Shader_Type::Compute,       "rt_gi_probe_trace.hlsl",               RHI_Vertex_Type::Max, "RT_FEW_SHADOW_LIGHTS",        true,  true },
             { Renderer_Shader::rt_gi_probe_filter_c,                  RHI_Shader_Type::Compute,       "rt_gi_probe_filter.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_integrate_c,                     RHI_Shader_Type::Compute,       "rt_gi_integrate.hlsl",                 RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_temporal_c,                      RHI_Shader_Type::Compute,       "rt_gi_temporal.hlsl",                  RHI_Vertex_Type::Max, nullptr,                       true,  true },

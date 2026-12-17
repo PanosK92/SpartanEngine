@@ -830,7 +830,6 @@ namespace pass_blur
     static const SHARED_UINT gaussian   = 0;
     static const SHARED_UINT downsample = 1;
     static const SHARED_UINT composite  = 2;
-    static const SHARED_UINT lens       = 3;
 }
 
 namespace pass_particles
@@ -1055,12 +1054,17 @@ struct LightParameters
     SHARED_UINT   screen_space_shadow_slice_index;
     SHARED_FLOAT  area_width;
     SHARED_FLOAT  area_height;
+    // Per-light constants shared by raster, ray hits and volume samples.
+    SHARED_FLOAT3 area_up;
+    SHARED_FLOAT  area_radius;
+    SHARED_FLOAT  spot_cos_outer;
+    SHARED_FLOAT  spot_angle_scale;
+    SHARED_UINT   identity_low;
+    SHARED_UINT   identity_high;
     SHARED_MATRIX transform[6];
     SHARED_FLOAT2 atlas_offsets[6];
     SHARED_FLOAT2 atlas_scales[6];
     SHARED_FLOAT2 atlas_texel_sizes[6];
-    SHARED_UINT   identity_low;
-    SHARED_UINT   identity_high;
 };
 
 struct Aabb

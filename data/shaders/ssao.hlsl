@@ -667,12 +667,30 @@ float soil_contact(float3 delta, float height, float bias)
 // tex     = input (bent offset * visibility, visibility)
 // tex2    = meta  (view depth, age / max frames, second moment, variance)
 // tex_uav = intermediate (bent offset * vis, vis) or final (bent normal, visibility)
-#define DENOISE_LDS_W (THREAD_GROUP_COUNT_X + 2)
-#define DENOISE_LDS_H (THREAD_GROUP_COUNT_Y + 2)
+#define DENOISE_LDS_W (THREAD_GROUP_COUNT_X + 6)
+#define DENOISE_LDS_H (THREAD_GROUP_COUNT_Y + 6)
 #define DENOISE_LDS_N (DENOISE_LDS_W * DENOISE_LDS_H)
 groupshared float4 g_lds_ao[DENOISE_LDS_N];
 groupshared float4 g_lds_normal_depth[DENOISE_LDS_N];
 groupshared uint   gs_denoise_has_geo;
+
+// Four strips of eight per ring, then the four corner blocks. The axial pass
+// needs no corners. Coordinates are relative to the first output in the tile.
+int2 denoise_halo_coord(uint i, uint reach)
+{
+    if (i < 32u * reach)
+    {
+        int ring = int(i >> 5u);
+        int edge = (i & 8u) ? 8 + ring : -1 - ring;
+        int along = int(i & 7u);
+        return (i & 16u) ? int2(along, edge) : int2(edge, along);
+    }
+
+    uint corner = (i - 32u * reach) >> 2u;
+    int x = int(corner % 3u);
+    int y = int(corner / 3u);
+    return int2((i & 1u) ? 8 + x : -1 - x, (i & 2u) ? 8 + y : -1 - y);
+}
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_GroupThreadID, uint3 group_id : SV_GroupID)
@@ -715,23 +733,25 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     const float4 ao_c = tex.Load(int3(c_clamped, 0));
     const uint2 packed_c = tex_normal[gb_c];
     const float3 n_geo_c = ssao_unpack_guide_normal(packed_c);
-    // pass 0 (step == 1) caches the 10x10 neighborhood in LDS (1.56 loads/thread vs 9 loads/thread)
-    if (step == 1)
+    // Share both the loads and the decoded guide normals across all taps.
+    // Each 8x8 group reads 100, 128 or 196 unique positions respectively.
+    const int2 tile_origin = int2(group_id.xy) * int2(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y);
+    const int2 lds_c       = int2(group_thread_id.xy) + 3;
+    const int center       = lds_c.y * DENOISE_LDS_W + lds_c.x;
+    g_lds_ao[center] = ao_c;
+    g_lds_normal_depth[center] = float4(n_geo_c, meta_self.r);
+    const uint reach      = min(uint(step), 3u);
+    const uint halo_count = step == 1 ? 36u : (step == 2 ? 64u : 132u);
+    [loop]
+    for (uint i = thread_idx; i < halo_count; i += 64u)
     {
-        const int2 tile_origin = int2(group_id.xy) * int2(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y) - 1;
-        const uint center = (group_thread_id.y + 1u) * DENOISE_LDS_W + group_thread_id.x + 1u;
-        g_lds_ao[center] = ao_c;
-        g_lds_normal_depth[center] = float4(n_geo_c, meta_self.r);
-        if (thread_idx < 36u)
-        {
-            const uint2 halo       = ssao_halo_coord(thread_idx);
-            const uint i           = halo.y * DENOISE_LDS_W + halo.x;
-            const int2 scoord      = clamp(tile_origin + int2(halo), int2(0, 0), max_coord);
-            g_lds_ao[i]            = tex.Load(int3(scoord, 0));
-            g_lds_normal_depth[i]  = float4(ssao_guide_normal(ssao_to_gbuffer_fast(uint2(scoord), gb_map)), tex2.Load(int3(scoord, 0)).r);
-        }
-        GroupMemoryBarrierWithGroupSync();
+        const int2 halo = denoise_halo_coord(i, reach);
+        const int idx   = (halo.y + 3) * DENOISE_LDS_W + halo.x + 3;
+        const int2 q    = clamp(tile_origin + halo, int2(0, 0), max_coord);
+        g_lds_ao[idx] = tex.Load(int3(q, 0));
+        g_lds_normal_depth[idx] = float4(ssao_guide_normal(ssao_to_gbuffer_fast(uint2(q), gb_map)), tex2.Load(int3(q, 0)).r);
     }
+    GroupMemoryBarrierWithGroupSync();
 
     const int2 c = int2(thread_id.xy);
     if (any(c > max_coord))
@@ -741,7 +761,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
     if (!is_geo_self)
     {
-        tex_uav[c] = is_final ? float4(get_normal(gb_c), 1.0f) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+        tex_uav[c] = is_final ? float4(gbuffer_unpack_normal(packed_c), 1.0f) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
     }
 
@@ -798,7 +818,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
             1.0f, 2.0f, 1.0f
         };
 
-        const int2 lds_c = int2(group_thread_id.xy) + 1;
         [unroll]
         for (int j = 0; j < 8; ++j)
         {
@@ -840,24 +859,23 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         {
             const int2  off = step == 2 ? offsets_axial[j] : offsets_diagonal[j];
             const int2  q   = clamp(c + off, int2(0, 0), max_coord);
-            const float z_q = tex2.Load(int3(q, 0)).r;
-            if (z_q >= g_ssao_sky_threshold)
+            const int p_idx = center + off.y * DENOISE_LDS_W + off.x;
+            const float4 n_z = g_lds_normal_depth[p_idx];
+            if (n_z.w >= g_ssao_sky_threshold)
             {
                 continue;
             }
 
-            const float4 ao_q    = tex.Load(int3(q, 0));
-            const float3 n_geo_q = ssao_guide_normal(ssao_to_gbuffer_fast(uint2(q), gb_map));
-
+            const float4 ao_q    = g_lds_ao[p_idx];
             const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
-            const float3 pos_v_q = ssao_view_position(uv_q, z_q, unproj);
+            const float3 pos_v_q = ssao_view_position(uv_q, n_z.w, unproj);
             const float  height  = dot(pos_v_q - pos_v_c, nv_c);
             const float  plane_d = abs(height);
             if (soil)
                 contact += soil_contact(pos_v_q - pos_v_c, height, contact_bias) * (1.0f / 4.0f);
 
             const float  e_z     = plane_d * inv_sigma_plane;
-            const float  e_n     = sigma_n * (1.0f - saturate(dot(n_geo_q, n_geo_c)));
+            const float  e_n     = sigma_n * (1.0f - saturate(dot(n_z.xyz, n_geo_c)));
             const float  e_v     = abs(ao_q.w - ao_c.w) * inv_phi_v;
             const float  w       = tap_weight * exp2(-(e_z * e_z * 1.442695f + e_n + e_v));
             sum  += ao_q * w;
@@ -873,7 +891,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
     if (is_final)
     {
         // reconstruct bent normal against the shading normal (matching cortao_writeResult's offset basis)
-        const float3 n_shade     = get_normal(gb_c);
+        const float3 n_shade     = gbuffer_unpack_normal(packed_c);
         const float3 direction   = n_shade * filtered.w + filtered.xyz;
         const float3 bent_normal = dot(direction, n_shade) > 1e-5f ? normalize(direction) : n_shade;
         const float  visibility  = pow(saturate(filtered.w), g_ao_power);

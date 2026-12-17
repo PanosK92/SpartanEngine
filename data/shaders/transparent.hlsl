@@ -177,7 +177,7 @@ void evaluate_forward_light(
 )
 {
     Light light;
-    light.Build(light_index, surface);
+    light.Build(light_index, surface, true);
 
     if (!light.can_contribute() || !any(light.radiance > 0.0f))
     {

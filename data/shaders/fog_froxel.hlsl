@@ -54,7 +54,7 @@ bool fog_air_light_visible(uint3 group_id, uint index)
     LightParameters light = light_parameters[volumetric_light_indices[index]];
     float extent = light.range;
     if ((light.flags & (1u << 6)) != 0u)
-        extent += 0.5f * length(float2(light.area_width, light.area_height));
+        extent += light.area_radius;
     float3 delta = light.position - center;
     if ((light.flags & 1u) == 0u)
     {
@@ -339,7 +339,7 @@ float3 fog_light_samples(
     {
         float radius = parameters.range;
         if ((parameters.flags & (1u << 6)) != 0u)
-            radius += 0.5f * length(float2(parameters.area_width, parameters.area_height));
+            radius += parameters.area_radius;
         float3 delta0 = positions[0] - parameters.position;
         float3 delta1 = (count == 1u ? positions[0] : positions[1]) - parameters.position;
         // Every light sample is outside the finite attenuation support. Include
@@ -349,7 +349,7 @@ float3 fog_light_samples(
             return 0.0f;
     }
     Light light;
-    light.Build(light_index, surface);
+    light.Load(light_index);
     // The GPU bit now denotes the scattering distance budget, not an authored
     // enable switch. Celestial underwater transport always includes sunlight.
     if (!light.is_volumetric() && !(in_water && light.is_directional()))

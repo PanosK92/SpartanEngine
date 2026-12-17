@@ -2325,6 +2325,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     float decal_coverage = apply_decals(vertex.decal_range, position_world, normalize(vertex.normal), camera_to_pixel / max(distance, 1e-4f), dpdx_world, dpdy_world,
         albedo.rgb, normal, roughness, metalness, occlusion, emission);
 
+#ifndef MATERIAL_DRY
     // The body carries the exterior rain atlas. A part can independently
     // carry wheel impacts, including draws outside the body (rolling gear).
     bool rain_vehicle = (vertex.draw_flags & (1u << 7)) != 0u;
@@ -2356,9 +2357,11 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         }
         decal_coverage = lerp(decal_coverage, 1.0f, dirt);
     }
+#endif
 
     albedo.a = lerp(albedo.a, 1.0f, decal_coverage);
 
+#ifndef MATERIAL_DRY
     // standing water, ground surfaces only so interiors and props stay dry
     bool is_road            = (material.flags & (1u << 22)) != 0;
     bool is_paint           = (material.flags & (1u << 23)) != 0;
@@ -2428,6 +2431,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
                 footprint, albedo.rgb, normal, roughness);
         }
     }
+#endif
     // geometric specular antialiasing, yamada 2018, the screen space normal variance is folded
     // into the ggx width so sub pixel detail (normal maps AND tightly curved smooth metals) rolls off into roughness instead of shimmering
     {
