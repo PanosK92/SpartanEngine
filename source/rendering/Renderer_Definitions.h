@@ -499,6 +499,7 @@ namespace spartan
         // water on the occupied car
         car_rain_clear_c,
         car_rain_simulate_c,
+        car_rain_wipe_c,
         car_rain_spawn_c,
         car_rain_spatial_c,
         car_dirt_erode_c,
@@ -734,7 +735,6 @@ namespace spartan
         car_rain_surface, // axis coordinate of the paint per atlas texel, uploaded once per bake
         car_rain_micro,   // bead mass or a sub-texel ridge and its evaporation stamp
         car_rain_ids,     // the drop covering each texel
-        car_rain_film,    // pending sweeps, committed once per step
         // soil, wetness and damage share the car's surface coordinates
         car_dirt_color,   // rgb sqrt encoded albedo and coverage, 8 bits each
         car_dirt_state,   // wet until in 1/16 s of the dirt clock << 8 | coarseness

@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../geometry/GeneratedCache.h"
 #include "../core/ThreadPool.h"
 #include "../profiling/Profiler.h"
+#include "CarPresets.h"
 #include <array>
 #include <vector>
 #include <cfloat>
@@ -55,7 +56,8 @@ namespace spartan
         {
             kind_empty = 0, // no paint
             kind_face  = 1, // paint facing along this map's axis and side
-            kind_other = 2  // paint that belongs to another map, a drop walking onto it changes map
+            kind_other = 2, // paint that belongs to another map, a drop walking onto it changes map
+            kind_windshield = 3 // owning face, reachable by the blades
         };
 
         struct face_rect
@@ -80,6 +82,30 @@ namespace spartan
         vector<float> surface;        // the gpu copy, axis coordinate where the texel belongs to its own map
         vector<uint32_t> geometry;    // height and packed normal, kind, shelter and convexity per texel
         vector<uint32_t> paint;       // face id and texel for GPU impacts
+        uint32_t windshield_count = 0;
+
+        struct BladeTip
+        {
+            uint64_t id = 0;
+            Vector3 offset;
+
+            bool Sample(Vector3& p) const
+            {
+                // Accumulate in chassis space to retain sub-millimetre motion
+                // near reversal even far from the world origin.
+                Entity* node = World::GetEntityById(id);
+                p = offset;
+                while (node && node != baked_root)
+                {
+                    if (!node->GetActive())
+                        return false;
+                    p = p * node->GetLocalMatrix();
+                    node = node->GetParent();
+                }
+                return node == baked_root && p.IsFinite();
+            }
+        };
+        BladeTip inner_tip, outer_tip;
 
         CarRain::Conditions weather;
         float elapsed      = 0.0f;
@@ -292,9 +318,43 @@ namespace spartan
             ThreadPool::ParallelLoop(smooth, static_cast<uint32_t>(paint.size()));
         }
 
-        bool bake(Entity* root, Entity* body, bool preparing = false)
+        void index_windshield()
+        {
+            // Keep one impact list. A wipe dispatch only visits its glass prefix.
+            auto end = partition(paint.begin(), paint.end(), [](uint32_t entry)
+            {
+                return ((info_at(entry & 0xffffffu) >> 24) & 3u) == kind_windshield;
+            });
+            windshield_count = static_cast<uint32_t>(end - paint.begin());
+        }
+
+        bool bake(const Car* car, bool preparing = false)
         {
             SP_PROFILE_CPU();
+
+            Entity* root = car->GetRootEntity();
+            Entity* body = car->GetBodyEntity();
+            Entity* pane = nullptr;
+            Entity* arm = nullptr;
+            const car::car_definition* definition = car->GetDefinition();
+            if (definition && !definition->wiper.glass.empty())
+            {
+                const auto& wiper = definition->wiper;
+                pane = body->GetDescendantByName(wiper.glass);
+                arm = body->GetDescendantByName(wiper.arm);
+                Entity* inner = body->GetDescendantByName(wiper.inner);
+                Entity* outer = body->GetDescendantByName(wiper.outer);
+                if (pane && arm && inner && outer)
+                {
+                    inner_tip = { inner->GetObjectId(), Vector3(wiper.inner_offset[0], wiper.inner_offset[1], wiper.inner_offset[2]) };
+                    outer_tip = { outer->GetObjectId(), Vector3(wiper.outer_offset[0], wiper.outer_offset[1], wiper.outer_offset[2]) };
+                }
+                else
+                {
+                    SP_LOG_WARNING("Incomplete windshield wiper binding on %s", definition->name.c_str());
+                    pane = arm = nullptr;
+                }
+            }
 
             // A model swap keeps the physics root. Walk the new body directly, even
             // before the world's render list refreshes. Wheels are separate siblings.
@@ -305,6 +365,7 @@ namespace spartan
             vector<Vector3> positions;
             vector<Vector3> normals;
             vector<uint32_t> indices;
+            vector<uint8_t> windshield;
             vector<uint32_t> mesh_indices;
             vector<RHI_Vertex_PosTexNorTan> mesh_vertices;
             for (Entity* entity : parts)
@@ -316,7 +377,15 @@ namespace spartan
                 if (!render || !render->GetMesh() || render->HasInstancing())
                     continue;
 
+                // Baking the arm at park would leave a permanent dam across the pane.
+                if (arm && (entity == arm || entity->IsDescendantOf(arm)))
+                    continue;
                 render->GetMesh()->GetGeometry(render->GetSubMeshIndex(), &mesh_indices, &mesh_vertices);
+                if (pane)
+                {
+                    const bool glass = entity == pane || entity->IsDescendantOf(pane);
+                    windshield.insert(windshield.end(), mesh_vertices.size(), glass ? 1u : 0u);
+                }
                 // Keep the millimetre detail when the car is kilometres from the world origin.
                 Matrix linear = entity->GetMatrix();
                 const Vector3 offset = linear.GetTranslation() - root_position;
@@ -379,13 +448,15 @@ namespace spartan
             filesystem::path path;
             if (preparing)
             {
-                key.Add(uint32_t{1}); // atlas layout and shape generator version
+                key.Add(pane ? 2u : 1u); // preserve existing bakes for cars without a blade
                 key.Add(atlas_w);
                 key.Add(atlas_h);
                 key.Add(texel_size);
                 key.Add(generated_cache::HashBytes(positions.data(), positions.size() * sizeof(Vector3)));
                 key.Add(generated_cache::HashBytes(normals.data(), normals.size() * sizeof(Vector3)));
                 key.Add(generated_cache::HashBytes(indices.data(), indices.size() * sizeof(uint32_t)));
+                if (pane)
+                    key.Add(generated_cache::HashBytes(windshield.data(), windshield.size()));
                 path = generated_cache::Path(World::GetResourceDirectory(), "car_surface", key.value);
                 if (generated_cache::Load(path, key.value, geometry) && geometry.size() == texel_count * 2)
                 {
@@ -400,7 +471,7 @@ namespace spartan
                             for (uint32_t x = r.x; x < r.x + r.w; ++x)
                             {
                                 const uint32_t texel = y * atlas_w + x;
-                                if (((info_at(texel) >> 24) & 3u) != kind_face) continue;
+                                if (((info_at(texel) >> 24) & 1u) == 0u) continue;
                                 surface[texel] = height_at(texel);
                                 paint.push_back((f << 24) | texel);
                             }
@@ -408,6 +479,7 @@ namespace spartan
                     }
                     if (!paint.empty())
                     {
+                        index_windshield();
                         ++state_version;
                         atlas_body_id = body->GetObjectId();
                         return true;
@@ -417,6 +489,7 @@ namespace spartan
 
             // software raster, each map keeps the paint furthest out along its axis and side
             vector<float> best(texel_count, -FLT_MAX);
+            vector<uint8_t> best_kind(texel_count);
             vector<Vector3> best_normal(texel_count, Vector3::Zero);
             for (size_t i = 0; i + 2 < indices.size(); i += 3)
             {
@@ -463,6 +536,7 @@ namespace spartan
                         if (key <= best[texel])
                             return;
                         best[texel]   = key;
+                        best_kind[texel] = pane && windshield[i0] ? kind_windshield : kind_face;
                         Vector3 n     = (normals[i0] * w0 + normals[i1] * w1 + normals[i2] * w2).Normalized();
                         best_normal[texel] = n.Dot(geometric) > 0.3f ? n : geometric;
                     };
@@ -526,7 +600,7 @@ namespace spartan
                         const Vector3& n  = best_normal[texel];
                         const bool own    = face_of(n) == f && get(n, axis) * sign > 0.0f;
                         geometry[texel * 2]     = bit_cast<uint32_t>(best[texel] * sign);
-                        geometry[texel * 2 + 1] = pack_info(n, own ? kind_face : kind_other);
+                        geometry[texel * 2 + 1] = pack_info(n, own ? best_kind[texel] : kind_other);
                         if (own)
                         {
                             surface[texel] = height_at(texel);
@@ -539,6 +613,7 @@ namespace spartan
             if (paint.empty())
                 return false;
             bake_shape();
+            index_windshield();
             if (preparing) generated_cache::Save(path, key.value, geometry);
 
             state_version++;
@@ -558,7 +633,7 @@ namespace spartan
 
         Entity* root = car->GetRootEntity();
         Entity* body = car->GetBodyEntity();
-        if (root && body && bake(root, body, true))
+        if (root && body && bake(car, true))
         {
             prepared_root_id = root->GetObjectId();
         }
@@ -585,7 +660,7 @@ namespace spartan
         if (!active || root != baked_root || !same_body)
         {
             const bool resident = same_body && (root == baked_root || prepared_root_id == root->GetObjectId());
-            if (!resident && !bake(root, body))
+            if (!resident && !bake(car))
             {
                 // A model still being attached must retry on the next tick.
                 Clear();
@@ -620,6 +695,10 @@ namespace spartan
         water.surface      = surface;
         water.geometry     = geometry;
         water.paint        = paint;
+        water.windshield_count = 0;
+        if (water.active && windshield_count && inner_tip.Sample(water.wiper.start) && outer_tip.Sample(water.wiper.end)
+            && Vector3::DistanceSquared(water.wiper.start, water.wiper.end) > 1e-6f)
+            water.windshield_count = windshield_count;
         for (uint32_t face = 0; face < faces.size(); ++face)
         {
             const face_rect& r = faces[face];
@@ -658,6 +737,8 @@ namespace spartan
         surface.clear();
         geometry.clear();
         paint.clear();
+        inner_tip = outer_tip = {};
+        windshield_count = 0;
         atlas_w = 0;
         atlas_h = 0;
     }

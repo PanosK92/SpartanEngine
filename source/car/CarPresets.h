@@ -653,6 +653,14 @@ namespace car
         float       angle    = 0.0f;               // degrees at fully open
     };
 
+    // The body script poses the linkage. Each contact point rides its own tip.
+    struct windshield_wiper
+    {
+        std::string glass, arm, inner, outer;
+        float inner_offset[3] = {};
+        float outer_offset[3] = {};
+    };
+
     // where the car wants a part of its driver, in body model space with the body at rest: the seat, the rim of the
     // steering wheel, a pedal. the car owns these, a character only reads them, so one body fits every cabin.
     // forward and up orient the anchor, what they mean depends on the anchor and is listed in docs/physics_and_vehicles.md
@@ -714,6 +722,7 @@ namespace car
         float       steering_wheel_axis[3] = { 0.0f, 0.0f, 1.0f }; // column axis in the wheel's parent space
         float       steering_wheel_lock    = 0.0f;                  // degrees of wheel rotation at full steering input
         std::vector<body_opening> body_openings;
+        windshield_wiper wiper;
         // steering rim in column space, metres to the tube centreline, tube radius and offset towards the driver
         float rim_radius = 0.0f;
         float rim_tube   = 0.0f;

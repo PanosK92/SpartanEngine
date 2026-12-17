@@ -169,6 +169,14 @@ To add a car:
 3. Make a prefab for it (copy the existing one), or reference the `.car` from `RaceDriver`, `RouteDriver` or `Traffic`.
 4. Validate it through the MCP bridge with `vehicle_validate` and `vehicle_dyno`, then drive it.
 
+### Windshield water
+
+An optional `<wiper>` inside `<body>` connects one animated blade to the GPU rain simulation. Set `glass` to the windshield node and `arm` to the moving assembly's root. The rain atlas skips the arm so water can run across its parked position.
+
+Set `inner` and `outer` to the nodes that carry the ends of the rubber lip. Specify each contact point in metres relative to its node using `inner_x`, `inner_y`, `inner_z` and the corresponding `outer_*` attributes. The body script controls the linkage and speed. The simulation follows the two contacts between frames, pushes beads and film toward the leading edge, and lets the collected water merge and drain when the blade reverses.
+
+The marked pane receives finer impacts for the same rainfall rate. Each bead deforms under gravity, vehicle acceleration and relative airflow before overcoming surface tension and sliding. Smaller beads sit deeper in the air boundary layer. Nearby impacts send a short capillary pulse through the film. Merging drops conserve mass and momentum, and thin trails break up into beads as they drain.
+
 ### Driving and cameras
 
 The player enters and exits cars in play mode; `CarReset` returns the player car to its spawn point. Cameras (`CarView`): chase (GT7-inspired, speed-dependent), hood and wheel. The driving HUD and telemetry panels are in [`CarHud.cpp`](../source/car/CarHud.cpp); **F3** (or the gamepad touchpad) toggles the telemetry HUD.

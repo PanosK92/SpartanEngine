@@ -546,6 +546,7 @@ namespace spartan
             state.initialized = false;
             CreateCarRainTargets(water.width, water.height, water.surface.data());
             state.geometry = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 8, water.width * water.height, water.geometry.data(), false, "rain_geometry");
+            state.film = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, water.width * water.height, nullptr, false, "rain_film");
             state.paint = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, static_cast<uint32_t>(water.paint.size()), water.paint.data(), false, "rain_paint");
         }
         if (!water.active)
@@ -566,6 +567,7 @@ namespace spartan
 
         RHI_Shader* clear    = GetShader(Renderer_Shader::car_rain_clear_c);
         RHI_Shader* move     = GetShader(Renderer_Shader::car_rain_simulate_c);
+        RHI_Shader* wipe     = GetShader(Renderer_Shader::car_rain_wipe_c);
         RHI_Shader* spawn    = GetShader(Renderer_Shader::car_rain_spawn_c);
         RHI_Shader* spatial  = GetShader(Renderer_Shader::car_rain_spatial_c);
         RHI_Shader* erode    = GetShader(Renderer_Shader::car_dirt_erode_c);
@@ -630,7 +632,7 @@ namespace spartan
         {
             pass.Bind("tex_car_rain_micro_uav", Renderer_RenderTarget::car_rain_micro);
             pass.Bind("tex_car_rain_ids_uav", Renderer_RenderTarget::car_rain_ids);
-            pass.Bind("rain_film", Renderer_RenderTarget::car_rain_film);
+            pass.Bind("rain_film", state.film.get());
         };
 
         if (state.wet && !reset_water && !reset_dirt && dt > 0.0f)
@@ -657,6 +659,36 @@ namespace spartan
             const uint32_t columns = (water.width + 7u) / 8u;
             pass.Dispatch(columns, max((water.height + 7u) / 8u, (CAR_RAIN_GRID_SIZE + columns * 64u - 1u) / (columns * 64u)));
         }
+
+        // Move the water already on the pane before this frame's new impacts.
+        const SurfaceWiper& previous = state.previous_wiper;
+        const SurfaceWiper& current = water.wiper;
+        if (state.wet && !reset_water && dt > 0.0f && water.windshield_count && state.has_previous_wiper &&
+            wipe && wipe->IsCompiled() && (Vector3::DistanceSquared(previous.end, current.end) >= 1e-10f ||
+                                           Vector3::DistanceSquared(previous.start, current.start) >= 1e-10f))
+        {
+            pass.Shader(wipe);
+            pass.Set(pass_car_rain::previous_start, previous.start);
+            pass.Set(pass_car_rain::previous_end, previous.end);
+            pass.Set(pass_car_rain::current_start, current.start);
+            pass.Set(pass_car_rain::current_end, current.end);
+            pass.Set(pass_car_rain::dt, water.delta_time);
+            pass.Set(pass_car_rain::count, water.windshield_count);
+            for (uint32_t phase : { pass_car_rain::gather, pass_car_rain::release })
+            {
+                pass.Set(pass_car_rain::phase, phase);
+                bind_drops();
+                pass.Bind("rain_geometry", state.geometry.get());
+                pass.Bind("rain_paint", state.paint.get());
+                pass.Bind("rain_loads", state.loads.get());
+                pass.Bind("rain_film", state.film.get());
+                pass.Bind("tex_car_rain_micro_uav", Renderer_RenderTarget::car_rain_micro);
+                const uint32_t count = water.windshield_count + (phase == pass_car_rain::gather ? CAR_RAIN_CAPACITY : 0u);
+                pass.Dispatch((count + 63u) / 64u, 1);
+            }
+        }
+        state.previous_wiper = current;
+        state.has_previous_wiper = state.wet && water.windshield_count != 0;
 
         if (raining && (dt > 0.0f || warmup))
         {

@@ -12,11 +12,21 @@ uint rain_coating_hash(uint2 cell)
     return hash_mix(cell.x * 1664525u + cell.y * 22695477u + 1013904223u);
 }
 
-float rain_contact_pin(uint2 cell, float clock)
+float rain_contact_pin(uint2 cell, float clock, bool glass, RainParticle d)
 {
     float coarse = float(rain_coating_hash(cell >> 2u) & 65535u) / 65535.0f;
     float fine   = float(rain_coating_hash(cell + uint2(7919u, 104729u)) & 65535u) / 65535.0f;
     float wet    = saturate(rain_mg(cell, clock) / max(rain_residue(), 1e-6f));
+    if (glass)
+    {
+        // A receding contact line slips more easily than a stationary one.
+        // Only a freshly wetted channel can sustain that lubrication.
+        float2 film = rain_micro(cell);
+        wet *= exp2(-max(0.0f, clock - film.y) * 0.9f);
+        float slip = smoothstep(0.0f, 0.035f, length(d.velocity));
+        float hysteresis = lerp(0.10f, 0.031f, wet) * (1.0f - 0.39f * slip);
+        return drop_pinning(hysteresis) * (0.30f + 0.42f * (coarse + fine) + 0.56f * d.seed + rain_snag(cell));
+    }
     return drop_pinning(lerp(0.25f, 0.08f, wet)) * (0.6f + 0.4f * (coarse + fine) + rain_snag(cell));
 }
 
@@ -47,7 +57,12 @@ float rain_wetting_course(uint index, RainParticle d, uint2 cell, float3 normal,
     uint v        = rain_axis_v(d.face / 2u);
     float2 uv     = float2(front[u], front[v]);
     float2 across = float2(side[u], side[v]);
-    float bias    = rain_coating_bias(uv / 0.041f, across) * 0.85f + rain_coating_bias(uv / 0.013f, across) * 0.70f;
+    bool glass    = rain_windshield(cell);
+    // The panel has a common grain, but the advancing edge of each cap
+    // samples different defects. Vary smoothly with distance, never by frame.
+    float2 shift  = glass ? frac(d.seed * float2(73.7f, 31.17f)) * 64.0f : 0.0f;
+    float bias    = rain_coating_bias(uv / 0.041f, across) * (glass ? 0.32f : 0.85f)
+                  + rain_coating_bias(uv / 0.013f + shift, across) * (glass ? 0.98f : 0.70f);
     float course  = bias / (1.0f + 1.6f * speed);
 
     uint2 centre;
@@ -71,16 +86,24 @@ float rain_wetting_course(uint index, RainParticle d, uint2 cell, float3 normal,
                 continue;
 
             float3 target;
-            float mass, strength;
-            if (rain_neighbour(tap, index, target, mass))
+            float radius, strength;
+            if (rain_neighbour(tap, index, target, radius))
             {
+                float mass = (2.0f * drop_pi / 3.0f) * drop_water_density * radius * radius * radius;
                 strength = min(4.0f, mass * 1e6f);
+                // Only close menisci can bridge the gap. Distant large
+                // drops must not funnel whole streams into the same path.
+                if (glass)
+                {
+                    float gap = length(target - d.position) - radius - d.radius;
+                    strength *= saturate(1.0f - gap / pitch);
+                }
             }
             else
             {
                 float2 film = rain_micro(tap);
                 float age   = clock - film.y;
-                if (film.x >= 0.0f || age <= 0.0f || age >= 60.0f)
+                if (film.x >= 0.0f || age <= 0.0f || age >= (glass ? 4.0f : 60.0f))
                     continue;
 
                 // Recover the sub-texel centreline used by rain_car_trail.
@@ -89,7 +112,7 @@ float rain_wetting_course(uint index, RainParticle d, uint2 cell, float3 normal,
                 float bias  = (float((bits >> 6u) & 127u) - 63.0f) / 42.0f;
                 float2 perp = (bits & 32u) != 0u ? float2(tilt, 1.0f) : float2(1.0f, tilt);
                 target      = rain_position(d.face, tap, -bias * perp / (1.0f + tilt * tilt));
-                strength    = float(bits >> 16u) / 255.0f * (1.0f - age / 60.0f);
+                strength    = float(bits >> 16u) / 255.0f * (glass ? 0.35f * exp2(-1.3f * age) : 1.0f - age / 60.0f);
             }
 
             float3 gap = (target - d.position) / pitch;
@@ -160,6 +183,33 @@ bool rain_walk(uint index, inout RainParticle d, inout uint2 cell, float3 normal
     return true;
 }
 
+// A fresh hit stamps the film even if all its water became a particle.
+// Propagate a damped capillary pulse to nearby contact lines. Convert short
+// ages on the evaporation clock back to seconds at the current ventilation.
+float3 rain_impact_wave(RainParticle d, uint2 cell, float3 n, float clock, float clock_rate)
+{
+    float3 wave = 0.0f;
+    int4 rect = int4(buffer_frame.rain_car_faces[d.face]);
+    [unroll]
+    for (int k = 0; k < 4; ++k)
+    {
+        int2 tap = int2(cell) + (k < 2 ? int2(2 * k - 1, 0) : int2(0, 2 * k - 5));
+        if (any(tap < rect.xy) || any(tap >= rect.xy + rect.zw))
+            continue;
+        float2 m = rain_micro(uint2(tap));
+        float age = (clock - m.y) / clock_rate;
+        if (m.x < 0.0f || m.y <= 0.0f || age <= 0.0f || age > 0.38f || !rain_windshield(uint2(tap)))
+            continue;
+        float3 delta = d.position - rain_position(d.face, uint2(tap), 0.0f);
+        delta -= n * dot(delta, n);
+        float distance_m = length(delta);
+        float t = max(0.0f, age - distance_m / 0.22f);
+        float pulse = sin(48.0f * t) * exp(-13.0f * t);
+        wave += delta * (pulse * saturate(1.0f - distance_m / 0.009f) / max(distance_m, 0.001f));
+    }
+    return wave;
+}
+
 // specific is gravity minus vehicle acceleration, air is wind minus vehicle
 // velocity. All vectors are in the body frame, positions and radii in metres.
 void rain_move(uint index, inout RainParticle d, float dt, float3 specific, float3 air, float dryness, float clock)
@@ -174,11 +224,20 @@ void rain_move(uint index, inout RainParticle d, float dt, float3 specific, floa
     }
 
     float3 normal     = rain_normal(cell);
+    bool glass        = rain_windshield(cell);
     float radius      = drop_radius(d.mass);
     float air_speed   = length(air);
     float wind_normal = dot(air, normal);
     bool sheltered    = air_speed > 0.01f && wind_normal > 0.2f * air_speed;
     float3 flow       = (air - normal * wind_normal) * drop_boundary_layer * (sheltered ? 0.25f : 1.0f);
+    if (glass)
+    {
+        // Small caps sit deeper in the boundary layer. Blend into the wake
+        // through a turn and use air speed relative to the moving cap.
+        float wake = smoothstep(-0.1f, 0.5f, wind_normal / max(air_speed, 0.01f));
+        float layer = lerp(0.12f, 0.64f, smoothstep(0.0005f, 0.0025f, radius));
+        flow = (air - normal * wind_normal) * layer * (1.0f - 0.75f * wake) - d.velocity;
+    }
     float flow_speed  = length(flow);
     float area        = 0.5f * drop_pi * radius * radius;
     float3 force      = specific * d.mass + flow * (0.5f * drop_air_density * drop_drag_coefficient * area * flow_speed);
@@ -191,14 +250,36 @@ void rain_move(uint index, inout RainParticle d, float dt, float3 specific, floa
     }
 
     float3 along = force - normal * outward;
-    float pin    = rain_contact_pin(cell, clock) * radius;
-    d.lean       = along / max(max(pin, 1e-9f), 0.5f * length(along));
+    float pin    = rain_contact_pin(cell, clock, glass, d) * radius;
+    float friction = drop_contact_friction;
+    if (glass)
+    {
+        // Model the contact line as a relaxing cap. Store its strain in
+        // radii so an acceleration first bends the cap, then mobilises the
+        // footprint. Larger drops take longer to reverse their deformation.
+        float clock_rate = drop_ventilation(air_speed * drop_boundary_layer, 0.00015f) * max(dryness / 0.03f, 1.0f);
+        float3 wave = rain_impact_wave(d, cell, normal, clock, clock_rate);
+        float stiffness = drop_pinning(0.045f) * radius + d.mass * 3.0f;
+        float tau = min(0.15f, 0.032f + 3.5f * sqrt(d.mass / drop_surface_tension)) * lerp(0.8f, 1.2f, d.seed);
+        float3 previous = d.lean - normal * dot(normal, d.lean);
+        float3 target = along / stiffness + wave * 1.8f;
+        float response = 1.0f - exp(-dt / tau);
+        d.lean = lerp(previous, target, response);
+        // Integrate the stress over the step rather than using the end
+        // value for the whole frame. The remaining impulse goes into slip.
+        along = (target + (previous - target) * (response * tau / dt)) * stiffness;
+        friction *= lerp(0.56f, 0.86f, frac(d.seed * 11.7f));
+    }
+    else
+    {
+        d.lean = along / max(max(pin, 1e-9f), 0.5f * length(along));
+    }
 
     // Solve for the speed after contact friction and the additional quadratic
     // drag of the spreading rim. Its resistance doubles at 0.18 m/s.
     float3 momentum = d.velocity * d.mass + along * dt;
     float impulse   = length(momentum);
-    float drag_dt   = drop_contact_friction * radius * dt;
+    float drag_dt   = friction * radius * dt;
     float mass_drag = d.mass + drag_dt;
     float linear_v  = max(0.0f, impulse - pin * dt) / mass_drag;
     float k         = drag_dt / (mass_drag * 0.18f);

@@ -1099,6 +1099,17 @@ namespace car
                 read_vector(cockpit, "eye", definition.cockpit_eye);
             }
 
+            if (pugi::xml_node node = body.child("wiper"))
+            {
+                windshield_wiper& wiper = definition.wiper;
+                wiper.glass = node.attribute("glass").as_string();
+                wiper.arm   = node.attribute("arm").as_string();
+                wiper.inner = node.attribute("inner").as_string();
+                wiper.outer = node.attribute("outer").as_string();
+                read_vector(node, "inner", wiper.inner_offset);
+                read_vector(node, "outer", wiper.outer_offset);
+            }
+
             if (pugi::xml_node steering_wheel = body.child("steering_wheel"))
             {
                 definition.steering_wheel_part = steering_wheel.attribute("part").as_string("");

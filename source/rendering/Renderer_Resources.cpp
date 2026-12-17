@@ -76,7 +76,6 @@ namespace spartan
                 case Renderer_RenderTarget::car_rain_surface:
                 case Renderer_RenderTarget::car_rain_micro:
                 case Renderer_RenderTarget::car_rain_ids:
-                case Renderer_RenderTarget::car_rain_film:
                 case Renderer_RenderTarget::car_dirt_color:
                 case Renderer_RenderTarget::car_dirt_state:
                 case Renderer_RenderTarget::car_dirt_wear:
@@ -1732,6 +1731,7 @@ namespace spartan
             // water on the occupied car
             { Renderer_Shader::car_rain_clear_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "CLEAR"                          },
             { Renderer_Shader::car_rain_simulate_c,                   RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "SIMULATE"                       },
+            { Renderer_Shader::car_rain_wipe_c,                       RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "RAIN_WIPE"                      },
             { Renderer_Shader::car_rain_spawn_c,                      RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "SPAWN"                          },
             { Renderer_Shader::car_rain_spatial_c,                    RHI_Shader_Type::Compute, "car_rain.hlsl",                              RHI_Vertex_Type::Max, "RAIN_SPATIAL" },
             { Renderer_Shader::car_dirt_erode_c,                      RHI_Shader_Type::Compute, "car_dirt.hlsl",                              RHI_Vertex_Type::Max, "CAR_ERODE"                      },
@@ -2171,7 +2171,6 @@ namespace spartan
         };
         create(Renderer_RenderTarget::car_rain_micro, RHI_Format::R32G32_Float, "car_rain_micro");
         create(Renderer_RenderTarget::car_rain_ids,   RHI_Format::R32_Uint, "car_rain_ids");
-        create(Renderer_RenderTarget::car_rain_film,  RHI_Format::R32_Uint, "car_rain_film");
         create(Renderer_RenderTarget::car_dirt_color, RHI_Format::R32_Uint, "car_dirt_color");
         create(Renderer_RenderTarget::car_dirt_state, RHI_Format::R32_Uint, "car_dirt_state");
         create(Renderer_RenderTarget::car_dirt_wear,  RHI_Format::R32_Uint, "car_dirt_wear");

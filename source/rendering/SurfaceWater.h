@@ -22,6 +22,12 @@ namespace spartan
     };
     static_assert(sizeof(SurfaceDirtCommand) == 64);
 
+    // Inner and outer ends of the moving rubber edge in chassis metres.
+    struct SurfaceWiper
+    {
+        math::Vector3 start, end;
+    };
+
     // Borrowed CPU payloads remain alive and immutable until rendering finishes this frame.
     struct SurfaceWater
     {
@@ -41,6 +47,8 @@ namespace spartan
         std::span<const float> surface;
         std::span<const uint32_t> geometry; // pairs of float height bits and snorm8 xyz | kind:2 | shelter:3 | convexity:3
         std::span<const uint32_t> paint;    // face << 24 | texel
+        uint32_t windshield_count = 0;      // leading entries in paint
+        SurfaceWiper wiper;
 
         // Per-frame input to the GPU simulation in the car's coordinate frame.
         math::Vector3 specific, air, gravity;

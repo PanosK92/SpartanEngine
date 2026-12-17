@@ -29,7 +29,13 @@ uint2 rain_cell(uint texel)
 }
 
 uint2 rain_geometry_at(uint2 cell) { return rain_geometry[cell.y * rain_width() + cell.x]; }
-uint rain_kind(uint2 cell) { return (rain_geometry_at(cell).y >> 24u) & 3u; }
+bool rain_windshield(uint2 cell) { return ((rain_geometry_at(cell).y >> 24u) & 3u) == 3u; }
+uint rain_kind(uint2 cell)
+{
+    // Both glass (3) and paint (1) own their surface on this face.
+    uint kind = (rain_geometry_at(cell).y >> 24u) & 3u;
+    return (kind & 1u) != 0u ? 1u : kind;
+}
 float rain_shelter(uint2 cell) { return float((rain_geometry_at(cell).y >> 26u) & 7u) / 7.0f; }
 float rain_convexity(uint2 cell) { return float(rain_geometry_at(cell).y >> 29u) / 7.0f; }
 

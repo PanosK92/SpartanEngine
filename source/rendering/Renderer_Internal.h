@@ -163,7 +163,9 @@ namespace spartan
         struct SurfaceWaterState
         {
             SurfaceWater frame;
-            std::shared_ptr<RHI_Buffer> geometry, paint, particles, pool, links, loads;
+            std::shared_ptr<RHI_Buffer> geometry, paint, particles, pool, links, loads, film;
+            SurfaceWiper previous_wiper;
+            bool has_previous_wiper = false;
             uint32_t version = 0;
             uint32_t reset = 0;
             uint32_t dirt_version = 0;

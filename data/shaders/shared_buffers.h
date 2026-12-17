@@ -685,6 +685,14 @@ namespace pass_car_rain
     static const SHARED_UINT insert       = 0;
     static const SHARED_UINT target       = 1;
     static const SHARED_UINT merge        = 2;
+
+    // Wipe reuses the weather slots for chassis-space blade endpoints.
+    static const SHARED_UINT previous_start = 0;  // float3
+    static const SHARED_UINT previous_end   = 4;  // float3
+    static const SHARED_UINT current_start  = 8;  // float3
+    static const SHARED_UINT current_end    = 12; // float3
+    static const SHARED_UINT gather         = 0;
+    static const SHARED_UINT release        = 1;
 }
 
 // every ocean shader through ocean_common.hlsl

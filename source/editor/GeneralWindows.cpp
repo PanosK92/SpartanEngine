@@ -666,6 +666,7 @@ license.)";
             { "P",               "-",                "Show / Hide Showroom Paint Panel" },
             { "-",               "Create / Back",    "Toggle Controller Feedback" },
             { "L",               "D-Pad Up",         "Headlights (Off / Low / High)" },
+            { "K",               "-",                "Windshield Wipers (Off / Slow / Fast)" },
             { "Automatic",       "Automatic",        "Brake Lights (On Brake)"   }
         };
 
