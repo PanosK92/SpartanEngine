@@ -115,6 +115,7 @@ namespace spartan::scripting
                 sol::base_classes, sol::bases<Component>(),
                 "SetLimbIk",              &Animator::SetLimbIk,
                 "SetLimbIkPole",          &Animator::SetLimbIkPole,
+                "SetHandGrip",            &Animator::SetHandGrip,
                 "ClearLimbIk",            &Animator::ClearLimbIk,
                 "GetLimbIkWeight",        &Animator::GetLimbIkWeight,
                 "GetJointPosition",       &Animator::GetJointPosition,
