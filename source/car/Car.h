@@ -220,6 +220,9 @@ namespace spartan
         float GetHeadlightLevel() const { return m_headlight_level; }
         float GetRearLampLevel() const { return m_rear_lamp_level; }
         float GetStopLamp() const { return m_stop_lamp; }
+        // Spline cars animate their lights without ticking a sleeping chassis.
+        void TickLamps(float delta_time, float brake, bool abs_active = false);
+        void TickTrafficBody(float delta_time, float acceleration, float speed, float curvature, float camera_distance_squared);
         // Visual override for paused takes, leaves pedal input and lamp targets untouched.
         void SetReplayLamps(float headlights, float rear, float stop)
         {
@@ -308,7 +311,6 @@ namespace spartan
         void ApplyPaintAll();
         void ApplyLamps();
         void SwitchLamps();
-        void TickLamps();
         // drives the incandescence of each brake rotor from its simulated temperature
         void TickBrakeGlow();
         // finds the opening and steering wheel parts in a freshly created body
@@ -380,6 +382,13 @@ namespace spartan
         float m_stop_flash_hold   = 0.0f;  // seconds the stop lamps keep flashing after the abs last worked
         float m_stop_flash_phase  = 0.0f;
         float m_steering_request  = 0.0f;
+
+        struct TrafficBody
+        {
+            math::Quaternion rest;
+            math::Vector2 angle, rate, applied; // pitch and roll in vehicle space
+            bool active = false;
+        } m_traffic_body;
 
         // every wheel owns its rotor material so each one glows with its own brake temperature
         std::shared_ptr<Material> m_brake_rotors[4];

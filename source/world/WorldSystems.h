@@ -30,11 +30,37 @@ namespace spartan::world_systems
         std::string habitat_tag;
     };
 
+    struct TrafficLens
+    {
+        float x = 0, y = 0, z = 0, width = 0, height = 0;
+        bool operator==(const TrafficLens&) const = default;
+    };
+
+    struct TrafficIndicators
+    {
+        TrafficLens front, rear, side;
+        bool operator==(const TrafficIndicators&) const = default;
+    };
+
     struct TrafficVehicle
     {
         std::string file;
         float red, green, blue;
         bool metallic;
+        TrafficIndicators indicators;
+    };
+
+    struct TrafficRules
+    {
+        std::string directory; // empty for worlds without roadside controls
+        float arterial_width = 12.0f;
+        float minimum_arm = 20.0f;
+        float green = 16.0f;
+        float amber = 3.0f;
+        float clearance = 2.0f;
+        float stop_hold = 1.0f;
+        int signal_t = 3;
+        int signal_cross = 1;
     };
 
     // Green wood fallback for worlds without tree material overrides.
@@ -67,6 +93,7 @@ namespace spartan::world_systems
         std::unordered_map<std::string, WildlifePopulation> wildlife;
         std::unordered_map<std::string, MarinePopulation> marine_populations;
         std::vector<TrafficVehicle> traffic_fleet;
+        TrafficRules traffic_rules;
         std::vector<TreeWoodRule> tree_wood_rules;
         std::vector<CourseOption> course_options;
         bool ambient_atmosphere = false;

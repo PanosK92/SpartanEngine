@@ -700,10 +700,11 @@ namespace spartan
             0.2f
         );
         const float ride_height = VehicleState().vehicle_simulation->design_ride_pose().height;
-        const float accel = 8.0f;
-        const float brake_decel = 14.0f;
+        const float accel = cheap_acceleration;
+        const float brake_decel = cheap_braking;
         const float lateral_damp = 10.0f;
-        const float drag = 0.35f;
+        // Road guidance commands net acceleration, including coasting.
+        const float drag = VehicleState().vehicle_road_surface ? 0.0f : 0.35f;
 
         Vector3 position;
         Quaternion rotation;
@@ -724,33 +725,8 @@ namespace spartan
                 Quaternion::FromLookRotation(VehicleState().vehicle_road_tangent, normal), std::min(dt * 8.0f, 1.0f));
             const Vector3 offset = position - VehicleState().vehicle_road_position;
             position.y = VehicleState().vehicle_road_position.y - (normal.x * offset.x + normal.z * offset.z) / std::max(normal.y, 0.1f) + ride_height;
-            // Overlapping graded approaches can sit slightly above the route's
-            // centre line. Probe front corners and rear centre so the bumper clears
-            // the next deck without 9 static raycasts per substep per traffic car.
-            Vector3 planar_heading(heading.x, 0.0f, heading.z);
-            planar_heading.Normalize();
-            const float route_ride_y = position.y;
-            const Vector3 across(planar_heading.z, 0.0f, -planar_heading.x);
-            const float probe_half_length = wheelbase * 0.5f + 1.5f;
-            const float probe_half_width  = std::max(spec.width * 0.5f, 1.1f);
-            const Vector3 probe_offsets[3] =
-            {
-                planar_heading * probe_half_length + across * probe_half_width,
-                planar_heading * probe_half_length - across * probe_half_width,
-                -planar_heading * probe_half_length
-            };
-            for (const Vector3& probe_offset : probe_offsets)
-            {
-                Vector3 support;
-                if (PhysicsWorld::RaycastStatic(position + probe_offset + Vector3::Up, Vector3::Down, 3.0f, support))
-                {
-                    const float support_y = support.y + (normal.x * probe_offset.x + normal.z * probe_offset.z) / std::max(normal.y, 0.1f) + ride_height;
-                    if (support_y - position.y < 0.75f) position.y = std::max(position.y, support_y);
-                }
-            }
-            // Allow the collision hull a little suspension travel over a raised
-            // seam; the visual wheel radius is not the hull's lowest corner.
-            if (position.y > route_ride_y + 0.02f) position.y += 0.2f;
+            // The lane plane already follows both axles. Probing arbitrary static
+            // geometry here made the body climb curbs, rails and adjacent decks.
             body->setGlobalPose(to_px_transform(position, rotation));
         }
         else if (PhysicsWorld::RaycastStatic(ray_origin, Vector3::Down, 8.0f, hit_position))
@@ -802,7 +778,13 @@ namespace spartan
         const float handbrake = std::clamp(VehicleState().vehicle_simulation->get_handbrake(), 0.0f, 1.0f);
 
         float drive = throttle * accel;
-        if (fabsf(forward_speed) > 0.5f)
+        if (VehicleState().vehicle_road_surface)
+        {
+            // Continue braking below walking speed. Road traffic cannot
+            // select reverse, and signed_speed is clamped at rest below.
+            drive -= brake * brake_decel;
+        }
+        else if (fabsf(forward_speed) > 0.5f)
         {
             drive -= brake * brake_decel * (forward_speed >= 0.0f ? 1.0f : -1.0f);
         }
@@ -842,13 +824,17 @@ namespace spartan
             Vector3 correction = (error - lane_forward * Vector3::Dot(error, lane_forward)) * 6.0f;
             if (correction.LengthSquared() > 4.0f) correction = correction.Normalized() * 2.0f;
             velocity = lane_forward * std::max(signed_speed, 0.0f) + correction;
+            // PhysX takes multiple steps between cheap updates. Carry the
+            // grade through those steps instead of stair-stepping every 20 ms.
+            const Vector3 normal = VehicleState().vehicle_road_normal;
+            velocity.y = -(normal.x * velocity.x + normal.z * velocity.z) / std::max(normal.y, 0.1f);
             yaw_rate = 0.0f; // orientation follows the same graded lane above
         }
-        body->setLinearVelocity(PxVec3(velocity.x, 0.0f, velocity.z));
+        body->setLinearVelocity(PxVec3(velocity.x, velocity.y, velocity.z));
         body->setAngularVelocity(PxVec3(0.0f, yaw_rate, 0.0f));
         body->wakeUp();
 
-        const float roll_speed = signed_speed / std::max(wheel_radius, 0.05f);
+        const float roll_speed = (VehicleState().vehicle_road_surface ? std::max(signed_speed, 0.0f) : signed_speed) / std::max(wheel_radius, 0.05f);
         VehicleState().cheap_wheel_angular_speed = roll_speed;
         VehicleState().cheap_wheel_roll += roll_speed * dt;
     }

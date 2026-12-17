@@ -960,6 +960,12 @@ namespace spartan::road_details
             if (guardrails_ready) SaveDetails(group, hash);
             save_ms += phase.GetElapsedTimeMs();
         }
+        // Keep the furniture bake independent of gameplay. A traffic policy
+        // replaces the decorative yield signs on both fresh and cached roads.
+        if (!world_systems::GetConfig().traffic_rules.directory.empty())
+            for (Entity* child : group->GetChildren())
+                if (child->GetObjectName() == "roadside_yield")
+                    World::RemoveEntity(child);
         if (preparation_time.GetElapsedTimeMs() > 1000.0f)
             SP_LOG_INFO("Roadside preparation '%s': %.2f ms", entity->GetObjectName().c_str(), preparation_time.GetElapsedTimeMs());
     }

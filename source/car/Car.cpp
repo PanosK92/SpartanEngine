@@ -2198,6 +2198,9 @@ namespace spartan
             }
         }
 
+        // The simplified cars use exposed emissive faces, with no cover
+        // glass. Keep the stop lamp red beside a flashing amber indicator.
+        const float stop_gain = m_externally_controlled && GetVehicleSimMode() == VehicleSimMode::Cheap ? 12.0f : lamp_gain_stop;
         for (const LampMaterial& lamp : m_lamp_red)
         {
             float position = lamp.emission;
@@ -2205,28 +2208,27 @@ namespace spartan
             {
                 position = lamp.stop_only ? 0.0f : lamp.emission * lamp_gain_position * m_rear_lamp_level;
             }
-            const float stop = lamp.emission * lamp_gain_stop * m_stop_lamp;
+            const float stop = lamp.emission * stop_gain * m_stop_lamp;
             lamp.material->SetPropertyRuntime(MaterialProperty::EmissiveFromAlbedo, std::max(position, stop));
         }
     }
 
-    void Car::TickLamps()
+    void Car::TickLamps(float delta_time, float brake, bool abs_active)
     {
         // a car that ticks owns its lamps from the start, switched off means dark lenses, only display cars keep the authored glow
         bool moving      = !m_lamps_switched;
         m_lamps_ticked   = true;
         m_lamps_switched = true;
-        const float dt   = std::clamp(static_cast<float>(Timer::GetDeltaTimeSec()), 0.0f, 0.1f);
+        const float dt   = std::clamp(delta_time, 0.0f, 0.1f);
 
         // the stop lamps follow the brake pedal, a stop hard enough to wake the abs flashes them like an emergency stop signal
-        Physics* physics = m_vehicle_entity ? m_vehicle_entity->GetComponent<Physics>() : nullptr;
-        if (physics && m_is_drivable && Engine::IsFlagSet(EngineMode::Playing))
+        if (m_is_drivable && Engine::IsFlagSet(EngineMode::Playing))
         {
             // a paused car holds what the pedal last asked for
             if (!Engine::IsFlagSet(EngineMode::Paused))
             {
-                const bool braking = CarPhysics::Get(*physics).GetVehicleBrake() > stop_lamp_pedal_threshold;
-                m_stop_flash_hold  = (braking && CarPhysics::Get(*physics).IsAbsActiveAny()) ? stop_lamp_flash_hold : std::max(m_stop_flash_hold - dt, 0.0f);
+                const bool braking = brake > stop_lamp_pedal_threshold;
+                m_stop_flash_hold  = (braking && abs_active) ? stop_lamp_flash_hold : std::max(m_stop_flash_hold - dt, 0.0f);
                 if (braking && m_stop_flash_hold > 0.0f)
                 {
                     m_stop_flash_phase = fmodf(m_stop_flash_phase + dt * stop_lamp_flash_hz, 1.0f);
@@ -2255,6 +2257,58 @@ namespace spartan
         {
             ApplyLamps();
         }
+    }
+
+    void Car::TickTrafficBody(float delta_time, float acceleration, float speed, float curvature, float camera_distance_squared)
+    {
+        if (!m_externally_controlled || m_is_occupied || !m_body_entity || !m_definition || delta_time <= 0.0f)
+            return;
+
+        // Rotate only the fitted shell around the axle line. The chassis
+        // root and the four wheel entities keep their road pose.
+        auto& body = m_traffic_body;
+        constexpr float near_sq = 70.0f * 70.0f;
+        constexpr float far_sq = 130.0f * 130.0f;
+        if (camera_distance_squared >= far_sq)
+        {
+            if (body.active)
+            {
+                m_body_entity->SetRotationLocal(body.rest);
+                body = {};
+            }
+            return;
+        }
+        if (!body.active)
+        {
+            body.rest = m_body_entity->GetRotationLocal();
+            body.active = true;
+        }
+
+        // Approximate the sprung mass as four equal corner springs. Mass
+        // cancels between acceleration torque and stiffness. A shorter roll
+        // lever accounts for the roll centre and anti-roll bars.
+        const auto& spec = m_definition->performance;
+        const float omega = math::pi * std::clamp(spec.front_spring_freq + spec.rear_spring_freq, 2.0f, 5.0f);
+        const float wheelbase = std::max(spec.wheelbase, 1.5f);
+        const float track = std::max(0.5f * (spec.track_front + spec.track_rear), 1.0f);
+        const float compliance = 4.0f * (spec.height * 0.33f) / (omega * omega);
+        const float pitch = -acceleration * compliance / (wheelbase * wheelbase);
+        const float roll = speed * speed * curvature * compliance * 0.65f / (track * track);
+        const math::Vector2 target(std::clamp(pitch, -0.016f, 0.016f), std::clamp(roll, -0.024f, 0.024f));
+
+        // Closed-form critically damped response remains stable when distant
+        // cars batch several frames into a single update.
+        const float decay = expf(-omega * delta_time);
+        const math::Vector2 error = body.angle - target;
+        const math::Vector2 step = (body.rate + error * omega) * delta_time;
+        body.angle = target + (error + step) * decay;
+        body.rate = (body.rate - step * omega) * decay;
+
+        const float fade = std::min(1.0f, (far_sq - camera_distance_squared) / (far_sq - near_sq));
+        const math::Vector2 angle = body.angle * fade;
+        if (math::Vector2::DistanceSquared(angle, body.applied) < 1.0e-8f) return;
+        body.applied = angle;
+        m_body_entity->SetRotationLocal(math::Quaternion::FromYawPitchRoll(0.0f, angle.x, angle.y) * body.rest);
     }
 
     void Car::TickBrakeGlow()
@@ -2946,6 +3000,7 @@ namespace spartan
 
     void Car::CreateDrivableModel(Physics* physics, bool replacing)
     {
+        m_traffic_body = {};
         auto& vehicle = CarPhysics::Get(*physics);
         vehicle.ClearSuspensionVisuals();
         std::vector<Entity*> excluded;
@@ -3216,7 +3271,10 @@ namespace spartan
         // Keep collision under the driver even when another camera owns the view.
         if (m_is_occupied && is_playing)
             PhysicsWorld::SetCollisionInterest(this, GetRootEntity()->GetPosition(), Physics::activation_distance);
-        TickLamps();
+        const Physics* lamp_body = m_vehicle_entity && m_is_drivable && is_playing ? m_vehicle_entity->GetComponent<Physics>() : nullptr;
+        const float lamp_brake = lamp_body ? CarPhysics::Get(*lamp_body).GetVehicleBrake() : 0.0f;
+        TickLamps(static_cast<float>(Timer::GetDeltaTimeSec()), lamp_brake,
+            lamp_body && lamp_brake > stop_lamp_pedal_threshold && CarPhysics::Get(*lamp_body).IsAbsActiveAny());
         TickBrakeGlow();
 
         if (m_dyno)

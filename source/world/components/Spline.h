@@ -160,6 +160,7 @@ namespace spartan
         const std::vector<math::Vector2>& GetSidewalkRanges() const { return m_sidewalk_ranges; }
         void SetSidewalkRanges(const std::vector<math::Vector2>& ranges) { m_sidewalk_ranges = ranges; }
         bool IsJunctionSegment(size_t i) const { return i < m_junction_segments.size() && m_junction_segments[i] != 0; }
+        const auto& GetJunctionPatches() const { return m_junction_patches; }
         void SetSidewalkWidth(float width)            { m_sidewalk_width = width; }
         float GetCurbHeight() const                   { return m_curb_height; }
         void SetCurbHeight(float height)              { m_curb_height = height; }

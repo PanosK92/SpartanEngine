@@ -39,6 +39,9 @@ namespace spartan
         void SetVehicleBrakeReverseEnabled(bool enabled);
         bool GetVehicleBrakeReverseEnabled() const;
         void SetVehicleFullSteeringLock(bool enabled);
+        // Acceleration in m/s² at full pedal on a guided, cheap chassis.
+        static constexpr float cheap_acceleration = 8.0f;
+        static constexpr float cheap_braking = 14.0f;
         void SetVehicleRoadSurface(const math::Vector3& position, const math::Vector3& tangent);
         void SetVehicleSimMode(VehicleSimMode mode);
         VehicleSimMode GetVehicleSimMode() const;

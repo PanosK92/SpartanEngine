@@ -287,7 +287,7 @@ namespace spartan::road_traffic
         }
 
         // only the curve from the end of the incoming lane to the start of the outgoing one
-        void AppendJunction(Path& path, size_t incoming, size_t outgoing) const
+        void AppendJunction(Path& path, size_t incoming, size_t outgoing, bool circular_turn = false) const
         {
             if (edges[incoming].sidewalk)
             {
@@ -306,7 +306,7 @@ namespace spartan::road_traffic
                 }
             };
             const Node& junction = nodes[edges[incoming].to];
-            if (junction.exits.size() == 2 && outgoing != edges[incoming].reverse && Vector3::Dot(a.tangent, b.tangent) < 0.95f)
+            if ((circular_turn || junction.exits.size() == 2) && outgoing != edges[incoming].reverse && Vector3::Dot(a.tangent, b.tangent) < 0.95f)
             {
                 // Circular-arc handles keep opposing lanes separate through an
                 // elbow and avoid the oversized cubic's empty outer corner.

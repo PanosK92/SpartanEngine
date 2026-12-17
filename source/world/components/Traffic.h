@@ -12,6 +12,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../math/Quaternion.h"
 #include "../../world/RoadTraffic.h"
 #include "../../world/RoadPopulation.h"
+#include "../../world/TrafficPlan.h"
+#include "../../world/TrafficPassing.h"
 #include "../../world/WorldSystems.h"
 #include <array>
 #include <atomic>
@@ -26,6 +28,7 @@ namespace spartan
     class Car;
     class Entity;
     class Physics;
+    namespace road_traffic { class Furniture; }
 
     class Traffic : public Component
     {
@@ -60,7 +63,9 @@ namespace spartan
             float mass = 1500.0f;
             float wheelbase = 2.7f;
             float half_width = 1.0f;
+            float half_length = 2.25f;
             float wheel_radius = 0.34f;
+            float ride_height = 0.64f;
             float max_steer_angle = 0.6f;
             float lateral_acceleration = 8.0f;
             float acceleration = 3.0f;
@@ -142,10 +147,23 @@ namespace spartan
             bool plan_initialized = false;
             size_t road_edge = road_traffic::invalid;
             road_traffic::Path road_path;
+            std::vector<size_t> route;
+            std::vector<road_traffic::Crossing> crossings;
+            float stop_distance = 1000.0f;
             float road_elapsed = 0.0f;
             float road_progress = 0.0f;
             float road_offset = 0.0f;
+            float road_shift = 0.0f;
+            float road_acceleration = 0.0f;
             float approach_width = 0.0f;
+            float lane_bias = 0;
+            float reaction = 0;
+            float corner_station = -100.0f;
+            float corner_limit_sq = 0;
+            float blink_time = 0;
+            int blink_direction = 0;
+            Entity* indicator = nullptr;
+            road_traffic::Passing passing;
             uint32_t route_random = 1;
             std::unordered_map<uint64_t, uint16_t> visits;
         };
@@ -161,6 +179,8 @@ namespace spartan
 
         void BeginSpawn();
         void BuildRoadNetwork();
+        void UpdateSignals(float delta_time);
+        void PrepareRoute(Driver& driver, float delta_time);
         void UpdatePopulation(float delta_time);
         bool FindRoadSpawn(uint32_t index, Driver& driver, math::Vector3& position, math::Quaternion& rotation);
         struct RoadUser
@@ -168,8 +188,12 @@ namespace spartan
             math::Vector3 position;
             math::Vector3 velocity;
             math::Vector3 half_axis;
+            float width = 1;
+            const Driver* owner = nullptr; // null for the player and racers
         };
-        void UpdateRoadDriver(Driver& driver, float delta_time, const std::vector<RoadUser>& road_users);
+        std::vector<RoadUser> m_road_users;
+        void ControlJunctions(float delta_time, const std::vector<RoadUser>& road_users);
+        void UpdateRoadDriver(Driver& driver, float delta_time, const std::vector<RoadUser>& road_users, float camera_distance_sq);
         void SpawnNext();
         bool SpawnCar(uint32_t index);
         void InitializeLimits(Driver& driver);
@@ -191,7 +215,10 @@ namespace spartan
 
         std::vector<Driver> m_drivers;
         std::shared_ptr<const road_traffic::Network> m_road_network = std::make_shared<road_traffic::Network>();
-        std::vector<std::vector<size_t>> m_junction_exits;
+        road_traffic::TrafficPlan m_plan;
+        std::unique_ptr<road_traffic::Furniture> m_furniture;
+        std::array<road_traffic::Control, 8> m_signals{};
+        double m_signal_time = 0;
         uint64_t m_road_network_revision = 0;
         road_traffic::LocalPopulation m_population;
         float m_population_timer = 0.0f;

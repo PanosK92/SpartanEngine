@@ -25,6 +25,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../resource/ResourceCache.h"
 #include "../../world/Entity.h"
 #include "../../world/World.h"
+#include "../TrafficFurniture.h"
+#include "../TrafficIndicators.h"
+#include "Terrain.h"
 #include "../../io/pugixml.hpp"
 #include <unordered_set>
 
@@ -84,6 +87,41 @@ namespace spartan
         {
             return std::isfinite(value) && value > 0.0f ? value : fallback;
         }
+
+        // The lane is a polyline. Use the axle contact points for grade and
+        // heading so the chassis doesn't pitch or yaw in steps at each vertex.
+        road_traffic::Pose road_pose(const road_traffic::Path& path, float distance, float wheelbase)
+        {
+            auto pose = path.Sample(distance);
+            const float half = std::min({wheelbase * 0.5f, distance, path.Length() - distance});
+            if (half > 0.05f)
+            {
+                const Vector3 rear = path.Sample(distance - half).position;
+                const Vector3 front = path.Sample(distance + half).position;
+                const Vector3 chord = front - rear;
+                if (planar(chord).LengthSquared() > 0.01f)
+                {
+                    pose.tangent = chord.Normalized();
+                    pose.position.y = (rear.y + front.y) * 0.5f;
+                }
+            }
+            return pose;
+        }
+
+        // A speed envelope for constant braking, with a short response time.
+        // Both simulation modes use the same limits and release the brake from
+        // rest with a ramp instead of applying full throttle on a green light.
+        float road_acceleration(float speed, float target, float distance, float previous, float dt, float caution = 1.0f)
+        {
+            constexpr float braking = 2.5f;
+            constexpr float response = 0.3f;
+            const float stop_speed = sqrtf(2.0f * braking * std::max(distance - 0.06f, 0.0f));
+            const float approach = (stop_speed - speed) / response - braking;
+            const float demand = std::min(approach, (target - speed) * 2.0f);
+            // Allow sudden braking if a player cuts in, or an exit gets blocked.
+            const float fall = demand < -3.5f ? 8.0f : 7.0f * dt;
+            return std::clamp(previous + std::clamp(demand - previous, -fall, 4.0f * dt / caution), -7.0f, 2.0f / caution);
+        }
     }
 
     Traffic::Traffic(Entity* entity) : Component(entity)
@@ -102,6 +140,7 @@ namespace spartan
     Traffic::~Traffic()
     {
         Stop();
+        if (m_furniture) m_furniture->Clear();
     }
 
     bool Traffic::PrepareWorld()
@@ -182,14 +221,15 @@ namespace spartan
             return;
         }
 
-        UpdatePopulation(static_cast<float>(Timer::GetDeltaTimeSec()));
+        const float delta_time = std::clamp(static_cast<float>(Timer::GetDeltaTimeSec()), 0.0f, 0.1f);
+        UpdateSignals(delta_time);
+        UpdatePopulation(delta_time);
         SpawnNext();
         if (m_drivers.empty())
         {
             return;
         }
 
-        const float delta_time = std::clamp(static_cast<float>(Timer::GetDeltaTimeSec()), 0.0f, 0.1f);
         const vector<Car*> cars = Car::GetAll();
         static vector<Car*> sorted_cars;
         sorted_cars = cars;
@@ -209,10 +249,14 @@ namespace spartan
             const float span = definition ? definition->performance.length - definition->performance.width : 2.8f;
             return horizontal(car->GetRootEntity()->GetForward()) * std::max(0.5f * span, 0.0f);
         };
-        vector<RoadUser> road_users;
+        // Pack a stable snapshot once. No driver sees a mix of old and new
+        // poses, and proximity tests only touch this compact array.
+        auto& road_users = m_road_users;
+        road_users.clear();
+        road_users.reserve(cars.size() + 1);
         const Car* viewed = Car::GetViewed();
         if (has_player)
-            road_users.push_back({player_position, player_velocity, half_axis(viewed)});
+            road_users.push_back({player_position, player_velocity, half_axis(viewed), viewed ? 1.0f : 0.45f});
         for (Car* car : cars)
         {
             if (!car || car == viewed || !car->GetAiDriver())
@@ -225,7 +269,7 @@ namespace spartan
             }
         }
 
-        // Limit simultaneous full-PhysX traffic vehicles to the nearest 8 cars and pace
+        // Limit simultaneous collision-enabled traffic vehicles to the nearest 8 cars and pace
         // activations to 1 per frame so dense traffic jams never spike PhysX simulation.
         constexpr uint32_t max_active_physics_cars = 8;
         static vector<pair<float, size_t>> physics_candidates;
@@ -248,6 +292,14 @@ namespace spartan
                 driver.entity = nullptr;
                 driver.physics = nullptr;
                 continue;
+            }
+            if (m_follow_roads)
+            {
+                PrepareRoute(driver, delta_time);
+                const Vector3 forward = driver.entity->GetForward();
+                const float span = std::max(0.0f, driver.limits.half_length - driver.limits.half_width);
+                road_users.push_back({driver.entity->GetPosition(), forward * driver.spline_speed,
+                    forward * span, driver.limits.half_width, &driver});
             }
             if (has_player)
             {
@@ -278,6 +330,8 @@ namespace spartan
             physics_desired[idx] = 1;
         }
 
+        if (m_follow_roads) ControlJunctions(delta_time, road_users);
+        const Vector3 eye = camera ? camera->GetEntity()->GetPosition() : player_position;
         uint32_t activations_this_frame = 0;
         for (size_t i = 0; i < m_drivers.size(); ++i)
         {
@@ -303,12 +357,12 @@ namespace spartan
             if (m_follow_roads)
             {
                 driver.road_elapsed += delta_time;
+                const Vector3 center = driver.entity->GetPosition();
+                const float cam_dist_sq = Vector3::DistanceSquared(center, eye);
                 // Batch pose updates on distant, offscreen spline cars. Moving one chassis
                 // also updates every mesh in its hierarchy.
                 if (!driver.physics_active && camera && driver.road_elapsed < 0.14f)
                 {
-                    const Vector3 center = driver.entity->GetPosition();
-                    const float cam_dist_sq = Vector3::DistanceSquared(center, camera->GetEntity()->GetPosition());
                     if (cam_dist_sq > 60.0f * 60.0f)
                     {
                         const uint64_t interval = cam_dist_sq > 200.0f * 200.0f ? 8ull : 4ull;
@@ -318,7 +372,7 @@ namespace spartan
                             continue;
                     }
                 }
-                UpdateRoadDriver(driver, driver.physics_active ? delta_time : driver.road_elapsed, road_users);
+                UpdateRoadDriver(driver, driver.physics_active ? delta_time : driver.road_elapsed, road_users, cam_dist_sq);
                 driver.road_elapsed = 0.0f;
                 continue;
             }
@@ -417,7 +471,8 @@ namespace spartan
                 const auto& fleet = world_systems::GetConfig().traffic_fleet;
                 const auto& loaded = m_preload_state->fleet;
                 if (equal(fleet.begin(), fleet.end(), loaded.begin(), loaded.end(), [](const auto& a, const auto& b) {
-                    return a.file == b.file && a.red == b.red && a.green == b.green && a.blue == b.blue && a.metallic == b.metallic;
+                    return a.file == b.file && a.red == b.red && a.green == b.green && a.blue == b.blue &&
+                        a.metallic == b.metallic && a.indicators == b.indicators;
                 })) return;
             }
             m_preload_state->cancelled.store(true, memory_order_release);
@@ -544,6 +599,7 @@ namespace spartan
 
         entity->SetObjectName("traffic_car_" + to_string(index + 1));
         entity->SetTransient(true);
+        if (m_follow_roads) position.y += car->GetRootHeight();
         entity->SetPosition(position);
         entity->SetRotation(rotation);
         physics->SetBodyTransform(position, rotation);
@@ -569,13 +625,19 @@ namespace spartan
         driver.spline_speed = driver.cruise_speed;
         if (m_follow_roads)
         {
-            driver.cruise_speed = 11.0f + static_cast<float>(index % 7); // 40-61 km/h
-            driver.spline_speed = 0.0f;
+            // Stable per-driver differences, independent of the route RNG.
+            const uint32_t traits = (index + 1) * 2654435761u;
+            driver.caution = 0.86f + ((traits >> 8) & 255) * (0.30f / 255);
+            driver.lane_bias = ((traits >> 16) & 255) * (0.30f / 255) - 0.15f;
+            driver.cruise_speed = (13.0f + (traits & 255) * (1.6f / 255)) / driver.caution;
+            driver.spline_speed = std::min(driver.cruise_speed, 8.0f);
+            if (!fleet.empty())
+                driver.indicator = road_traffic::AttachIndicators(car->GetBodyEntity(), fleet[index % fleet.size()]);
         }
         InitializeLimits(driver);
         const Vector3 initial_velocity =
             horizontal(entity->GetForward()) *
-            (m_follow_roads ? 0.0f : std::min(driver.cruise_speed, 10.0f));
+            (m_follow_roads ? driver.spline_speed : std::min(driver.cruise_speed, 10.0f));
         physics->SetLinearVelocity(initial_velocity);
         m_drivers.push_back(std::move(driver));
         return true;
@@ -596,52 +658,86 @@ namespace spartan
 
     void Traffic::BuildRoadNetwork()
     {
-        m_road_network = road_traffic::GetVehicleNetwork();
-        // Some intersections contain several connected nodes within a
-        // single road width. Chaining a turn at every one can send traffic
-        // back across itself. Choose an external exit and let AppendJunction
-        // draw one curve from the incoming lane to the outgoing lane.
-        // The map's GPS also reads this network and still needs every
-        // internal edge as a possible destination.
-        const auto& nodes = m_road_network->nodes;
-        const auto& edges = m_road_network->edges;
-        m_junction_exits.assign(nodes.size(), {});
-        vector<bool> grouped(nodes.size(), false);
-        vector<size_t> junction;
-        for (size_t start = 0; start < nodes.size(); ++start)
+        using namespace road_traffic;
+        m_road_network = GetVehicleNetwork();
+        const auto& rules = world_systems::GetConfig().traffic_rules;
+        vector<JunctionDeck> decks;
+        if (!rules.directory.empty())
         {
-            if (grouped[start] || nodes[start].exits.size() < 2)
-                continue;
-            junction.assign(1, start);
-            grouped[start] = true;
-            for (size_t i = 0; i < junction.size(); ++i)
+            unordered_set<uint64_t> visited;
+            for (const auto& edge : m_road_network->edges)
             {
-                for (size_t exit : nodes[junction[i]].exits)
+                if (!visited.insert(edge.road).second) continue;
+                Entity* road = World::GetEntityById(edge.road);
+                Spline* spline = road ? road->GetComponent<Spline>() : nullptr;
+                if (!spline) continue;
+                const Matrix& transform = road->GetMatrix();
+                for (const auto& patch : spline->GetJunctionPatches())
                 {
-                    const auto& edge = edges[exit];
-                    if (grouped[edge.to] || nodes[edge.to].exits.size() < 2 || edge.lane.Length() > edge.width * 0.5f)
-                        continue;
-                    if (Vector3::DistanceSquared(nodes[start].position, nodes[edge.to].position) > edge.width * edge.width)
-                        continue;
-                    grouped[edge.to] = true;
-                    junction.push_back(edge.to);
+                    auto& deck = decks.emplace_back();
+                    deck.center = transform * patch.center;
+                    deck.boundary.reserve(patch.boundary.size());
+                    for (const auto& point : patch.boundary)
+                    {
+                        deck.boundary.push_back(transform * point);
+                        deck.radius = std::max(deck.radius, (deck.boundary.back() - deck.center).Length());
+                    }
                 }
             }
-            if (junction.size() == 1)
-                continue;
-            vector<size_t> exits;
-            for (size_t node : junction)
-                for (size_t exit : nodes[node].exits)
-                    if (find(junction.begin(), junction.end(), edges[exit].to) == junction.end())
-                        exits.push_back(exit);
-            if (exits.size() >= 2)
-                for (size_t node : junction)
-                    m_junction_exits[node] = exits;
+        }
+        m_plan.Build(*m_road_network, rules, decks);
+        if (m_furniture)
+        {
+            m_furniture->Clear();
+            m_furniture.reset();
+        }
+        if (!rules.directory.empty())
+        {
+            m_furniture = make_unique<Furniture>();
+            Terrain* terrain = Terrain::FindActive();
+            uint32_t counts[7]{};
+            unordered_set<size_t> signal_junctions;
+            for (size_t i = 0; i < m_plan.lanes.size(); ++i)
+            {
+                const auto& lane = m_plan.lanes[i];
+                if (!lane.place || lane.control == Control::None || lane.control == Control::Priority) continue;
+                Vector3 pole = lane.pole;
+                float ground = pole.y;
+                if (terrain && terrain->SampleHeight(pole.x, pole.z, ground) && fabsf(ground - pole.y) < 1.5f)
+                    pole.y = ground;
+                const size_t model = static_cast<size_t>(lane.control);
+                if (lane.group != invalid) signal_junctions.insert(lane.junction);
+                m_furniture->Add(pole, lane.forward, model, lane.group);
+                if (lane.junction != invalid)
+                    m_furniture->AddLine(m_road_network->edges[i], lane);
+                ++counts[model];
+            }
+            m_furniture->Publish(rules.directory);
+            m_signals.fill(Control::None);
+            m_signal_time = 0;
+            UpdateSignals(0);
+            SP_LOG_INFO("Traffic controls: %u signalized junctions, %u heads, %u stops, %u yields, %u left, %u right",
+                static_cast<uint32_t>(signal_junctions.size()), counts[0], counts[3], counts[4], counts[5], counts[6]);
         }
         m_road_network_revision = Spline::GetRoadNetworkRevision();
         m_population.Clear();
         m_population_timer = 10.0f;
         m_recycle_timer = 0.0f;
+    }
+
+    void Traffic::UpdateSignals(float delta_time)
+    {
+        if (!m_furniture) return;
+        m_signal_time += delta_time;
+        for (size_t group = 0; group < m_signals.size(); ++group)
+        {
+            const auto color = road_traffic::Signal(world_systems::GetConfig().traffic_rules, group, m_signal_time);
+            if (m_signals[group] != color)
+            {
+                m_signals[group] = color;
+                m_furniture->SetSignal(group, static_cast<size_t>(color));
+            }
+        }
     }
 
     bool Traffic::FindRoadSpawn(uint32_t index, Driver& driver, Vector3& position, Quaternion& rotation)
@@ -654,7 +750,18 @@ namespace spartan
         {
             size_t edge;float d;
             if (!m_population.Sample(m_random_state,edge,d)) return false;
-            const auto pose=edges[edge].lane.Sample(d);
+            // Leave braking room at both ends and never start inside a junction.
+            const auto& approach = m_plan.lanes[edge];
+            if (approach.exits.empty()) continue;
+            const auto& lane = m_plan.Lane(*m_road_network, edge);
+            if (!approach.adjusted.points.empty())
+            {
+                const auto& original = edges[edge].lane;
+                const float estimate = d * lane.Length() / original.Length();
+                d = lane.Project(original.Sample(d).position, std::max(0.0f, estimate - 50.0f), std::min(lane.Length(), estimate + 50.0f));
+            }
+            if (d < 5.0f || lane.Length() - d < approach.setback + 24.0f) continue;
+            const auto pose = lane.Sample(d);
             if (road_race::Reserves(pose.position)) continue;
             const float distance=(pose.position-focus).Length();
             if (distance<65 || distance>500) continue;
@@ -666,11 +773,11 @@ namespace spartan
                 if (root && root!=driver.entity && (root->GetPosition()-pose.position).LengthSquared()<25.0f*25.0f) {clear=false;break;}
             }
             if (!clear) continue;
-            driver.road_edge=edge;driver.road_path=edges[edge].lane;driver.road_progress=d;
+            driver.road_edge=edge;driver.road_path=lane;driver.road_progress=d;
             driver.road_offset = 0.0f;
             driver.approach_width = edges[edge].width;
             driver.route_random=m_random_state | 1u;
-            position=pose.position+Vector3::Up*.65f;
+            position=pose.position;
             rotation=Quaternion::FromLookRotation(pose.tangent);
             return true;
         }
@@ -709,20 +816,32 @@ namespace spartan
                     continue;
                 driver.road_offset = 0.0f;
                 driver.approach_width = m_road_network->edges[driver.road_edge].width;
-                position = pose.position + Vector3::Up * .65f;
+                position = pose.position;
                 rotation = Quaternion::FromLookRotation(pose.tangent);
             }
             SetPhysicsActive(driver,false);
+            position.y += driver.car->GetRootHeight();
+            driver.route.clear();
+            driver.crossings.clear();
+            driver.road_shift = 0;
+            driver.road_acceleration = 0;
+            driver.passing = {};
+            driver.reaction = 0;
+            driver.corner_station = -100.0f;
+            driver.blink_direction = 0;
+            if (driver.indicator) road_traffic::FlashIndicators(driver.indicator, 0, false);
+            driver.stalled_time = 0;
+            driver.physics_cooldown = 0;
             driver.entity->SetPositionAndRotation(position,rotation);
             driver.physics->SetBodyTransform(position,rotation);
-            driver.spline_speed=driver.cruise_speed;driver.transition_time=2.0f;
+            driver.spline_speed=std::min(driver.cruise_speed, 8.0f);driver.transition_time=2.0f;
             driver.road_elapsed = 0.0f;
             driver.last_position=position;driver.visits.clear();
             if (!reserved) recycled = true;
         }
     }
 
-    void Traffic::UpdateRoadDriver(Driver& driver, float delta_time, const vector<RoadUser>& road_users)
+    void Traffic::PrepareRoute(Driver& driver, float delta_time)
     {
         if (driver.road_edge >= m_road_network->edges.size() || driver.road_path.points.size() < 2) return;
         auto& path = driver.road_path;
@@ -734,92 +853,224 @@ namespace spartan
             driver.spline_speed = velocity.IsFinite() ? planar(velocity).Length() : 0.0f;
             driver.previous_speed = driver.spline_speed;
             driver.road_progress = path.Project(driver.entity->GetPosition(), std::max(0.0f, driver.road_progress - 4.0f),
-                std::min(path.Length(), driver.road_progress + std::max(driver.spline_speed * delta_time * 3.0f, 12.0f)));
+                std::min(path.Length(), driver.road_progress + std::max(driver.spline_speed * delta_time * 3.0f, 12.0f)), true);
         }
-        // Commit one choice per junction approach. The stored path carries that
-        // choice through the intersection for both physical and distant cars.
-        for (uint32_t i = 0; i < 8 && path.Length() - driver.road_progress < 60.0f; ++i)
+        std::erase_if(driver.crossings, [&](const auto& turn) { return driver.road_progress > turn.clear; });
+        // Include enough of the next trip for a full stop, even when several
+        // short blocks fit inside the braking distance.
+        if (path.Length() - driver.road_progress < 95.0f)
         {
-            const auto& incoming = m_road_network->edges[driver.road_edge];
-            const auto& junction = m_junction_exits[incoming.to];
-            const auto& exits = junction.empty() ? m_road_network->nodes[incoming.to].exits : junction;
-            size_t next = road_traffic::Network::ChooseExit(incoming, exits, driver.route_random);
-            if (next == road_traffic::invalid) break;
+            const float before = driver.road_progress;
+            path.DiscardBehind(driver.road_progress);
+            driver.corner_station -= before - driver.road_progress;
+            for (auto& turn : driver.crossings)
+            {
+                turn.stop -= before - driver.road_progress;
+                turn.clear -= before - driver.road_progress;
+            }
+            for (int i = 0; i < 16 && path.Length() - driver.road_progress < 95.0f; ++i)
+            {
+                if (driver.route.empty())
+                    m_plan.Route(*m_road_network, driver.road_edge, driver.route_random, driver.route);
+                if (driver.route.empty()) break;
 
-            // A tight connection can double back across the incoming lane
-            // within a car length. Prefer a turn this vehicle can complete
-            // without reversing into traffic. Keep unavoidable dead ends.
-            const auto entry = incoming.lane.Sample(incoming.lane.Length());
-            const float radius = driver.limits.wheelbase / tanf(driver.limits.max_steer_angle);
-            auto can_turn = [&](size_t edge)
-            {
-                const auto exit = m_road_network->edges[edge].lane.Sample(0.0f);
-                const Vector3 bisector = entry.tangent + exit.tangent;
-                // A circular turn needs a chord of 2 R sin(angle / 2)
-                // along the bisector of the entry and exit directions.
-                const float chord = radius * (entry.tangent - exit.tangent).Length();
-                return bisector.LengthSquared() > 0.01f &&
-                    (exit.position - entry.position).Dot(bisector) >= chord * bisector.Length();
-            };
-            if (!can_turn(next))
-            {
-                for (size_t candidate : exits)
+                const size_t next = driver.route.back();
+                driver.route.pop_back();
+                const auto& incoming = m_road_network->edges[driver.road_edge];
+                const auto& plan = m_plan.lanes[driver.road_edge];
+                driver.approach_width = path.Length() - driver.road_progress > incoming.lane.Length()
+                    ? std::min(driver.approach_width, incoming.width) : incoming.width;
+                const float stop = path.Length() - plan.LineSetback() - driver.limits.half_length - 0.6f;
+                m_road_network->AppendJunction(path, driver.road_edge, next, true);
+                if (plan.junction != road_traffic::invalid || plan.control == road_traffic::Control::Right ||
+                    plan.control == road_traffic::Control::Left)
                 {
-                    if (candidate != incoming.reverse && can_turn(candidate))
-                    {
-                        next = candidate;
-                        break;
-                    }
+                    const auto& outgoing = m_road_network->edges[next];
+                    const auto& departure = m_plan.lanes[outgoing.reverse];
+                    const float clear = path.Length() + departure.setback + driver.limits.half_length;
+                    auto& turn = driver.crossings.emplace_back(driver.road_edge, next, stop, clear);
+                    const float bend = incoming.lane.Sample(incoming.lane.Length()).tangent.Cross(outgoing.lane.Sample(0).tangent).y;
+                    turn.direction = plan.control == road_traffic::Control::Left ? -1 :
+                        plan.control == road_traffic::Control::Right ? 1 : bend < -0.48f ? -1 : bend > 0.48f ? 1 : 0;
+                }
+                for (const auto& point : m_plan.Lane(*m_road_network, next).points) path.Add(point);
+                driver.road_edge = next;
+            }
+        }
+        // Fail closed at an isolated or unusable endpoint. Never wrap a car
+        // to the start or feed a zero-length lookahead into steering.
+        driver.stop_distance = std::max(0.0f, path.Length() - driver.road_progress - 3.0f);
+    }
+
+    void Traffic::ControlJunctions(float delta_time, const vector<RoadUser>& road_users)
+    {
+        using namespace road_traffic;
+        const auto& rules = world_systems::GetConfig().traffic_rules;
+        const auto& edges = m_road_network->edges;
+        struct Request
+        {
+            Driver* driver;
+            Crossing* turn;
+            size_t junction;
+            float distance;
+            float arrival;
+            int priority;
+        };
+        static vector<Request> requests;
+        requests.clear();
+        requests.reserve(m_drivers.size());
+        for (Driver& driver : m_drivers)
+        {
+            if (!driver.entity) continue;
+            bool requested = false;
+            for (Crossing& turn : driver.crossings)
+            {
+                const auto& arm = m_plan.lanes[turn.incoming];
+                if (arm.junction == invalid) continue; // signed elbow, no competing approaches
+                const float distance = turn.stop - driver.road_progress;
+                const float speed = driver.spline_speed;
+                if (turn.committed)
+                {
+                    // Keep occupying this junction until the tail has cleared,
+                    // even on red or while approaching another nearby stop.
+                    requests.push_back({&driver, &turn, arm.junction, distance, 0, -1});
+                    continue;
+                }
+                const auto control = arm.group == invalid ? arm.control : m_signals[arm.group];
+                if (turn.MustStop(control, distance, speed, delta_time, rules.stop_hold))
+                {
+                    driver.stop_distance = std::min(driver.stop_distance, distance);
+                    break;
+                }
+                // Request only the next junction but keep looking for stops
+                // within braking distance on the next block.
+                if (requested) continue;
+                requested = true;
+                const float arrival = distance / std::max(speed, 2.0f);
+                if (arrival < 4.5f)
+                {
+                    // Opposing left turns give way to through movements.
+                    const bool left = turn.direction < 0;
+                    const bool minor = control == Control::Yield || control == Control::Stop;
+                    requests.push_back({&driver, &turn, arm.junction, distance, arrival, (minor ? 2 : 0) + (left ? 1 : 0)});
                 }
             }
-            // road_edge advances when we *plan* a turn. Until the car
-            // reaches that edge, keep the narrowest approach in the path.
-            driver.approach_width = path.Length() - driver.road_progress > incoming.lane.Length()
-                ? std::min(driver.approach_width, incoming.width) : incoming.width;
-            path.DiscardBehind(driver.road_progress);
-            m_road_network->AppendExit(path, driver.road_edge, next);
-            driver.road_edge = next;
         }
-        const auto current = path.Sample(driver.road_progress);
+
+        // Stable tie breaking avoids two courteous drivers repeatedly
+        // surrendering to each other. Only arbitrate the local fleet.
+        std::sort(requests.begin(), requests.end(), [](const Request& a, const Request& b)
+        {
+            return tie(a.junction, a.priority, a.arrival, a.driver) < tie(b.junction, b.priority, b.arrival, b.driver);
+        });
+        for (auto it = requests.begin(); it != requests.end(); ++it)
+        {
+            Driver& driver = *it->driver;
+            Crossing& turn = *it->turn;
+            if (turn.committed) continue;
+            bool wait = false;
+            for (auto other = it; other != requests.begin();)
+            {
+                --other;
+                if (other->junction != it->junction) break;
+                const Crossing& prior = *other->turn;
+                if (prior.incoming == turn.incoming) continue; // ordinary following
+                if (edges[prior.incoming].reverse == turn.outgoing && edges[turn.incoming].reverse == prior.outgoing)
+                    continue; // separated opposing lanes
+                if (prior.committed || other->arrival < it->arrival + 2.8f)
+                {
+                    wait = true;
+                    break;
+                }
+            }
+
+            // Do not enter a blocked box. Check space for a whole car on
+            // the receiving lane and account for unregulated player/racer
+            // motion through the crossing at the expected time of arrival.
+            const auto& lane = edges[turn.outgoing].lane;
+            const auto exit = lane.Sample(4.0f);
+            auto blocked = [&](const Vector3& position)
+            {
+                const Vector3 delta = position - exit.position;
+                return fabsf(delta.y) < 3.0f && fabsf(delta.Dot(exit.tangent)) < 5.5f &&
+                    fabsf(delta.Dot(Vector3::Up.Cross(exit.tangent))) < 2.2f;
+            };
+            for (const auto& user : road_users)
+            {
+                if (wait) break;
+                if (user.owner == &driver) continue;
+                if ((!user.owner || user.owner->spline_speed < 2.0f) && blocked(user.position))
+                {
+                    wait = true;
+                    break;
+                }
+                if (user.owner) continue;
+                const Vector3 center = m_road_network->nodes[it->junction].position;
+                const float closest = std::clamp((center - user.position).Dot(user.velocity) /
+                    std::max(0.01f, user.velocity.LengthSquared()), 0.0f, 3.0f);
+                const float radius = std::max(edges[turn.incoming].width, edges[turn.outgoing].width) * 0.5f + 1.5f;
+                if (closest + 1.0f > it->arrival && (user.position + user.velocity * closest - center).LengthSquared() < radius * radius)
+                    wait = true;
+            }
+            if (wait)
+                driver.stop_distance = std::min(driver.stop_distance, it->distance);
+            else if (driver.reaction <= 0 && it->distance <= std::max(0.3f, driver.spline_speed * 0.25f))
+                turn.committed = true;
+        }
+    }
+
+    void Traffic::UpdateRoadDriver(Driver& driver, float delta_time, const vector<RoadUser>& road_users, float camera_distance_sq)
+    {
+        if (driver.road_path.points.size() < 2) return;
+        const auto& path = driver.road_path;
+        const auto current = road_pose(path, driver.road_progress, driver.limits.wheelbase);
         const float lookahead = std::clamp(3.0f + driver.spline_speed * 0.35f, 3.0f, 8.0f);
         auto target = path.Sample(driver.road_progress + lookahead);
         // An outer traffic lane can clip a rail end or fallen tree on
         // the island. Check the physical road before steering into it.
         // Keep the correction until the rear axle has passed the object.
+        const auto& edge = m_road_network->edges[driver.road_edge];
+        const float edge_length = m_plan.Lane(*m_road_network, driver.road_edge).Length();
+        auto clearance = [&](float shift)
+        {
+            const Vector3 box(driver.limits.half_width + 0.35f, 0.3f, 0.1f);
+            auto centre = [&](float d)
+            {
+                const auto pose = path.Sample(driver.road_progress + d);
+                return pose.position + Vector3::Up.Cross(pose.tangent) * shift + Vector3::Up * 0.6f;
+            };
+            // A pass has already validated a long straight. Cover 63 m in
+            // that lane with the same six sweeps used on a 33 m bend.
+            const float stride = shift < -3.0f ? 11.0f : 6.0f;
+            Vector3 from = centre(-3.0f);
+            for (int i = 1; i <= 6; ++i)
+            {
+                const float d = stride * i - 3.0f;
+                const Vector3 to = centre(d);
+                PhysicsRaycastHit hit;
+                if (PhysicsWorld::BoxCastStatic(from, to - from, box, (to - from).Length(), hit) && hit.normal.y < 0.65f)
+                    return d - stride + hit.distance;
+                from = to;
+            }
+            return 1000.0f;
+        };
         driver.decision_time += delta_time;
-        if (driver.physics_active && driver.decision_time >= 0.2f)
+        if (driver.physics_active && driver.decision_time >= 0.2f &&
+            (driver.decision_time * driver.spline_speed >= 2.0f || driver.decision_time >= 0.85f))
         {
             driver.decision_time = 0.0f;
-            const auto& edge = m_road_network->edges[driver.road_edge];
-            const float width = path.Length() - driver.road_progress > edge.lane.Length()
+            const float width = path.Length() - driver.road_progress > edge_length
                 ? std::min(driver.approach_width, edge.width) : edge.width;
             const float room = road_cross_section::TrafficOffset(width) - driver.limits.half_width - 0.4f;
             const float offset = -std::clamp(room, 0.0f, 1.8f);
-            auto clearance = [&](float shift)
-            {
-                const Vector3 box(driver.limits.half_width + 0.35f, 0.3f, 0.1f);
-                auto centre = [&](float d)
-                {
-                    const auto pose = path.Sample(driver.road_progress + d);
-                    return pose.position + Vector3::Up.Cross(pose.tangent) * shift + Vector3::Up * 0.6f;
-                };
-                Vector3 from = centre(-3.0f);
-                for (float d = 3.0f; d < 35.0f; d += 6.0f)
-                {
-                    const Vector3 to = centre(d);
-                    PhysicsRaycastHit hit;
-                    if (PhysicsWorld::BoxCastStatic(from, to - from, box, (to - from).Length(), hit) && hit.normal.y < 0.65f)
-                        return d - 6.0f + hit.distance;
-                    from = to;
-                }
-                return 1000.0f;
-            };
             const float gap = clearance(0.0f);
+            driver.passing.outer_clear = gap >= 35.0f;
             // A driver yielding at an angled junction can stop with its
             // nose in our safety margin. At walking speed use spare room
             // on our side, but never steer around a queue in our own lane.
             const bool waiting = std::any_of(road_users.begin(), road_users.end(), [&](const RoadUser& car)
             {
+                if (car.owner) return false;
                 const Vector3 delta = car.position - current.position;
                 const Vector3 right = Vector3::Up.Cross(current.tangent);
                 const float along = delta.Dot(current.tangent);
@@ -839,6 +1090,7 @@ namespace spartan
                 // Leave a racer already passing on the inside room to finish.
                 const bool alongside = std::any_of(road_users.begin(), road_users.end(), [&](const RoadUser& car)
                 {
+                    if (car.owner == &driver) return false;
                     const Vector3 delta = car.position - current.position;
                     const float side = delta.Dot(Vector3::Up.Cross(current.tangent));
                     const float gap = delta.Dot(current.tangent);
@@ -852,136 +1104,139 @@ namespace spartan
         }
         // The simplified chassis corrects lateral drift against the supplied
         // road position. Give it the same line as the steering controller.
-        const float shift = driver.physics_active ? driver.road_offset : 0.0f;
-        const Vector3 lane = current.position + Vector3::Up.Cross(current.tangent) * shift;
-        CarPhysics::Get(*driver.physics).SetVehicleRoadSurface(lane, current.tangent);
-        target.position += Vector3::Up.Cross(target.tangent) * shift;
-        float target_speed_squared = driver.cruise_speed * driver.cruise_speed;
-        // Brake before curves, including the connector through a junction.
-        // Both probes advance monotonically. Walk the nearby segments once instead
-        // of binary-searching the full road and interpolating 26 unused positions.
-        size_t left = std::clamp(static_cast<size_t>(std::upper_bound(path.distances.begin(), path.distances.end(),
-            driver.road_progress + 1.0f) - path.distances.begin()), size_t(1), path.points.size() - 1);
-        size_t right = left;
-        auto tangent = [&](float distance, size_t& end)
+        if (!driver.physics_active)
+            driver.road_offset = 0.0f;
+        driver.passing.Update(delta_time, driver, current, edge.width, edge_length, road_users, clearance);
+        const float shift = driver.road_shift;
+        const float drift = driver.passing.lateral_speed / std::max(5.0f, driver.spline_speed);
+        const Vector3 right = Vector3::Up.Cross(current.tangent);
+        const Vector3 lane = current.position + right * shift;
+        if (driver.physics_active)
+            CarPhysics::Get(*driver.physics).SetVehicleRoadSurface(lane, (current.tangent + right * drift).Normalized());
+        target.position += Vector3::Up.Cross(target.tangent) * (shift + drift * lookahead);
+
+        // The bend limit is a function of distance, not time. Stopped cars
+        // reuse it indefinitely. Sample out to the full cruising braking range.
+        if (fabsf(driver.road_progress - driver.corner_station) >= 1.5f)
         {
-            while (end + 1 < path.points.size() && path.distances[end] <= distance) ++end;
-            return horizontal((path.points[end] - path.points[end - 1]).Normalized());
-        };
-        for (float ahead = 3.0f; ahead <= 40.0f; ahead += 3.0f)
-        {
-            const Vector3 a = tangent(driver.road_progress + ahead - 2.0f, left);
-            const Vector3 b = tangent(driver.road_progress + ahead + 2.0f, right);
-            const float curvature = (b - a).Length() / 4.0f;
-            const float corner_speed_squared = 2.5f / std::max(curvature, 0.001f);
-            target_speed_squared = std::min(target_speed_squared,
-                corner_speed_squared + 4.0f * std::max(ahead - 5.0f, 0.0f));
+            driver.corner_station = driver.road_progress;
+            driver.corner_limit_sq = driver.cruise_speed * driver.cruise_speed;
+            size_t back = std::clamp(static_cast<size_t>(std::upper_bound(path.distances.begin(), path.distances.end(),
+                driver.road_progress + 1.0f) - path.distances.begin()), size_t(1), path.points.size() - 1);
+            size_t front = back;
+            auto tangent = [&](float distance, size_t& end)
+            {
+                while (end + 1 < path.points.size() && path.distances[end] <= distance) ++end;
+                const Vector3 step = path.points[end] - path.points[end - 1];
+                return step / (path.distances[end] - path.distances[end - 1]);
+            };
+            const float lateral = 2.45f / driver.caution;
+            for (float ahead = 3.0f; ahead <= 72.0f; ahead += 3.0f)
+            {
+                const float braking = 4.0f * std::max(ahead - 6.5f, 0.0f);
+                if (braking >= driver.corner_limit_sq) break;
+                const Vector3 a = tangent(driver.road_progress + ahead - 2.0f, back);
+                const Vector3 b = tangent(driver.road_progress + ahead + 2.0f, front);
+                const float bend_sq = planar(b - a).LengthSquared();
+                if (bend_sq > 0.0001f)
+                    driver.corner_limit_sq = std::min(driver.corner_limit_sq, 4.0f * lateral / sqrtf(bend_sq) + braking);
+            }
         }
-        // All limits are nonnegative, so compare their squares and take a
-        // single root after the curve scan instead of two per sample.
-        float target_speed = sqrtf(target_speed_squared);
-        // Test the planned lane, not a straight ray that cuts a curved road.
-        // Headway includes the player and keeps distant traffic from overlapping.
+        float target_speed = std::min(sqrtf(driver.corner_limit_sq), driver.passing.speed_limit);
+        // Project traffic on the actual route, including the planned turn.
+        // Look far enough ahead to stop behind a queue at cruising speed.
+        float stop_distance = driver.stop_distance;
+        const float speed = driver.spline_speed;
+        const float extent = 16.0f + speed * speed / 5.0f;
         const Vector3 position = driver.entity->GetPosition();
-        auto avoid = [&](const Vector3& obstacle, float speed, const RoadUser* racer, const Driver* traffic = nullptr)
+        const float radius_sq = (extent + 5.0f) * (extent + 5.0f);
+        const float headway = 1.35f * driver.caution;
+        const float buffer = 1.35f * driver.caution;
+        auto avoid = [&](const RoadUser& other, const Vector3& obstacle)
         {
-            const float extent = std::max(15.0f, driver.spline_speed * 2.5f);
-            if ((obstacle - position).LengthSquared() > (extent + 10.0f) * (extent + 10.0f)) return;
+            if ((obstacle - position).LengthSquared() > radius_sq) return;
             const float d = path.Project(obstacle, driver.road_progress, std::min(path.Length(), driver.road_progress + extent));
-            const auto contact = path.Sample(d);
-            const Vector3 separation = obstacle - contact.position - Vector3::Up.Cross(contact.tangent) * shift;
             const float gap = d - driver.road_progress;
-            // At a junction the nose or tail of a stopped car can occupy
-            // our lane while its centre is still a full lane away.
-            float clearance_squared = 3.6f;
-            if (racer)
-            {
-                const float clearance = 2.7f + fabsf(racer->half_axis.Dot(Vector3::Up.Cross(contact.tangent)));
-                clearance_squared = clearance * clearance;
-            }
-            else if (traffic && gap > 0.5f)
-            {
-                // Two approaches can merge without their centre lines
-                // crossing. Leave space for the lead car's angled tail.
-                const Vector3 heading = traffic->entity->GetForward();
-                if (heading.Dot(contact.tangent) > 0.5f)
-                {
-                    const float angle = fabsf(heading.Dot(Vector3::Up.Cross(contact.tangent)));
-                    const float clearance = driver.limits.half_width + traffic->limits.half_width + 0.25f
-                        + (traffic->limits.wheelbase * 0.5f + 1.0f) * angle;
-                    clearance_squared = clearance * clearance;
-                }
-            }
-            if (gap > 0.5f && fabsf(separation.y) < 3.0f && planar(separation).LengthSquared() < clearance_squared)
-            {
-                // At walking speed leave bumper clearance, so a stopped queue
-                // can inch out of a junction. Keep normal spacing at road speed.
-                const float spacing = 5.5f + std::min(driver.spline_speed, 1.5f);
-                target_speed = std::min(target_speed, std::max(0.0f, speed + (gap - spacing - driver.spline_speed * 1.2f) * 0.6f));
-            }
-        };
-        // Look at least a stopping distance ahead on both approaches.
-        // A fast car on the through road can arrive before a nearer car
-        // turning across it. A late stop can block both lanes indefinitely.
-        auto stopping_distance = [](float speed)
-        {
-            return std::clamp(6.0f + speed * speed / 8.0f, 12.0f, 45.0f);
-        };
-        const float horizon = stopping_distance(driver.spline_speed);
-        const Vector3 approach = path.Sample(driver.road_progress + horizon).position - position;
-        auto cross_xz = [](const Vector3& a, const Vector3& b) { return a.x * b.z - a.z * b.x; };
-        for (const Driver& other : m_drivers)
-        {
-            if (&other == &driver || !other.entity) continue;
-            const Vector3 obstacle = other.entity->GetPosition();
-            avoid(obstacle, other.spline_speed, nullptr, &other);
+            if (gap < 0.5f) return;
+            const auto contact = path.Sample(d);
+            const Vector3 across = Vector3::Up.Cross(contact.tangent);
+            const Vector3 separation = obstacle - contact.position - across * shift;
+            // Include the angled tail of a merging car, but exclude the nose
+            // of a car waiting at the stop line on an adjoining road.
+            const float along = other.half_axis.Dot(contact.tangent);
+            const float tail = !other.owner || along > 0.5f ? fabsf(other.half_axis.Dot(across)) : 0.0f;
+            const float margin = other.owner ? 0.15f : 0.7f;
+            const float clearance = driver.limits.half_width + other.width + margin + tail;
+            if (fabsf(separation.y) >= 3.0f || planar(separation).LengthSquared() >= clearance * clearance) return;
 
-            const Vector3 offset = obstacle - position;
-            const float other_horizon = stopping_distance(other.spline_speed);
-            const float reach = horizon + other_horizon;
-            if (offset.LengthSquared() > reach * reach || other.road_path.points.size() < 2) continue;
-            const Vector3 crossing = other.road_path.Sample(other.road_progress + other_horizon).position - obstacle;
-            const float determinant = cross_xz(approach, crossing);
-            if (fabsf(determinant) < horizon * other_horizon * 0.35f) continue;
-            const float u = cross_xz(offset, crossing) / determinant;
-            const float v = cross_xz(offset, approach) / determinant;
-            if (u <= 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) continue;
-            if (fabsf(approach.y * u - crossing.y * v - offset.y) >= 3.0f) continue;
-            const float gap = u * horizon;
-            const float other_gap = v * other_horizon;
-            const float arrival = gap / std::max(driver.spline_speed, 1.0f);
-            const float other_arrival = other_gap / std::max(other.spline_speed, 1.0f);
-            // Once a car enters the crossing, give it room to finish the
-            // turn, even if it has slowed down. Break ties in stable order.
-            if (gap <= 5.0f || other_gap <= 5.0f)
-            {
-                if (gap < other_gap - 0.5f || (fabsf(gap - other_gap) <= 0.5f && &driver < &other)) continue;
-            }
-            else if (other.spline_speed < 0.5f || arrival < other_arrival - 0.05f
-                || (fabsf(arrival - other_arrival) <= 0.05f && &driver < &other)
-                || arrival > other_arrival + 0.75f + 6.0f / std::max(other.spline_speed, 1.0f))
-            {
-                continue;
-            }
-            target_speed = std::min(target_speed, sqrtf(6.0f * std::max(gap - 5.0f, 0.0f)));
-        }
-        for (const RoadUser& car : road_users)
+            const float lead = std::max(0.0f, other.velocity.Dot(contact.tangent));
+            const float room = gap - driver.limits.half_length - other.width - fabsf(along) - buffer;
+            target_speed = std::min(target_speed, std::max(0.0f, lead + (room - lead * headway) * 0.5f));
+            stop_distance = std::min(stop_distance, room + lead * lead / 5.0f);
+        };
+        for (const RoadUser& other : road_users)
         {
-            const float speed = std::max(0.0f, Vector3::Dot(car.velocity, current.tangent));
-            avoid(car.position, speed, &car);
-            if (speed < driver.spline_speed)
-                avoid(car.position + car.velocity * 0.35f, speed, &car);
+            if (other.owner == &driver) continue;
+            avoid(other, other.position);
+            if (other.owner) continue;
+            // Check predicted cut-ins and crossing traffic without any casts.
+            // A car moving away in a neighbouring lane costs no extra projection.
+            const Vector3 delta = other.position - position;
+            if (fabsf(delta.y) >= 3.0f) continue;
+            const float side = delta.Dot(right);
+            const float across = other.velocity.Dot(right);
+            if (side * across >= 0.0f || fabsf(across) < 0.35f) continue;
+            const float t = std::min(-side / across, 1.25f);
+            const float arrival_gap = delta.Dot(current.tangent) + (other.velocity.Dot(current.tangent) - speed) * t;
+            if (arrival_gap > -4.0f && arrival_gap < 10.0f + speed * headway)
+                avoid(other, other.position + other.velocity * t);
         }
 
+        // Start a queue in a wave after a light changes. Only delay departure
+        // from rest, never the response to braking traffic.
+        const bool held = stop_distance <= 0.25f && speed < 0.3f;
+        if (held)
+            driver.reaction = 0.22f + 1.25f * (driver.caution - 0.86f);
+        else
+            driver.reaction = std::max(0.0f, driver.reaction - delta_time);
+        const bool stopped = held || (driver.reaction > 0 && speed < 0.3f);
+        driver.road_acceleration = stopped ? 0.0f :
+            road_acceleration(speed, target_speed, stop_distance, driver.road_acceleration, delta_time, driver.caution);
+        driver.throttle = std::max(0.0f, driver.road_acceleration / CarPhysics::cheap_acceleration);
+        driver.brake = stopped ? 1.0f : std::max(0.0f, -driver.road_acceleration / CarPhysics::cheap_braking);
+
+        const Vector3 relative = target.position - position;
+        const float curvature = 2.0f * Vector3::Dot(horizontal(driver.entity->GetRight()), relative) / std::max(planar(relative).LengthSquared(), 1.0f);
+        if (driver.indicator)
+        {
+            int direction = driver.passing.indicator;
+            if (!direction && !driver.crossings.empty())
+            {
+                const auto& turn = driver.crossings.front();
+                const float distance = turn.stop - driver.road_progress;
+                // Signal before braking and keep flashing through a queue.
+                // Do not signal a later turn before clearing the first.
+                if (distance < std::clamp(speed * 3.0f, 24.0f, 45.0f) ||
+                    (driver.blink_direction == turn.direction && distance < 48.0f))
+                    direction = turn.direction;
+            }
+            if (camera_distance_sq > 125.0f * 125.0f) direction = 0;
+            if (direction || driver.blink_direction)
+            {
+                constexpr float cycle = 0.66f;
+                const bool was_lit = driver.blink_time < cycle * 0.5f;
+                driver.blink_time = direction == driver.blink_direction ? driver.blink_time + delta_time : 0.0f;
+                if (driver.blink_time >= cycle) driver.blink_time -= cycle;
+                const bool lit = driver.blink_time < cycle * 0.5f;
+                if (lit != was_lit || driver.blink_direction != direction)
+                    road_traffic::FlashIndicators(driver.indicator, direction, lit);
+                driver.blink_direction = direction;
+            }
+        }
+        driver.car->TickTrafficBody(delta_time, driver.road_acceleration, speed, curvature, camera_distance_sq);
         if (driver.physics_active)
         {
-            const Vector3 relative = target.position - position;
-            const float curvature = 2.0f * Vector3::Dot(horizontal(driver.entity->GetRight()), relative) / std::max(planar(relative).LengthSquared(), 1.0f);
-            // Traffic needs full steering lock for low-speed junction turns.
             driver.steering = std::clamp(atanf(curvature * driver.limits.wheelbase) / driver.limits.max_steer_angle, -1.0f, 1.0f);
-            driver.throttle = std::clamp((target_speed - driver.spline_speed) * 0.3f, 0.0f, 0.65f);
-            driver.brake = std::clamp((driver.spline_speed - target_speed) * 0.4f, 0.0f, 1.0f);
-            if (target_speed < 0.1f) { driver.throttle = 0.0f; driver.brake = 1.0f; }
             driver.car->SetSteering(driver.steering);
             driver.car->SetThrottle(driver.throttle);
             driver.car->SetBrake(driver.brake);
@@ -989,7 +1244,7 @@ namespace spartan
 
             // A chassis wedged on a road seam can report wheel speed without
             // advancing. Measure progress on the ground and ignore normal queues.
-            if (driver.throttle < 0.3f || planar(position - driver.last_position).LengthSquared() > 0.25f * 0.25f)
+            if (driver.road_acceleration < 1.0f || planar(position - driver.last_position).LengthSquared() > 0.25f * 0.25f)
             {
                 driver.stalled_time = 0.0f;
                 driver.last_position = position;
@@ -1001,11 +1256,7 @@ namespace spartan
                 const float clearance_sq = 6.0f * 6.0f;
                 const bool clear = std::none_of(road_users.begin(), road_users.end(), [&](const RoadUser& other)
                     {
-                        return (position - other.position).LengthSquared() < clearance_sq;
-                    }) &&
-                    std::none_of(m_drivers.begin(), m_drivers.end(), [&](const Driver& other)
-                    {
-                        return &driver != &other && other.entity && (position - other.entity->GetPosition()).LengthSquared() < clearance_sq;
+                        return other.owner != &driver && (position - other.position).LengthSquared() < clearance_sq;
                     });
                 if (clear)
                 {
@@ -1019,17 +1270,30 @@ namespace spartan
         }
         else
         {
-            driver.spline_speed += std::clamp(target_speed - driver.spline_speed, -4.0f * delta_time, 2.0f * delta_time);
-            driver.road_progress = std::min(driver.road_progress + driver.spline_speed * delta_time, path.Length());
-            const auto pose = path.Sample(driver.road_progress);
-            float ride = driver.limits.wheel_radius + 0.3f;
-            if (driver.car->GetDefinition()) ride = driver.limits.wheel_radius + std::max(driver.car->GetDefinition()->performance.suspension_height, 0.1f);
+            driver.car->TickLamps(delta_time, driver.brake);
+            // A stationary queue needs lamps and decisions but no transform
+            // propagation through the body and four wheel hierarchies.
+            if (stopped && speed == 0.0f && driver.transition_time >= 1.0f) return;
+            driver.spline_speed = stopped ? 0.0f : std::max(0.0f, speed + driver.road_acceleration * delta_time);
+            const float travel = 0.5f * (speed + driver.spline_speed) * delta_time;
+            const float step = std::min(travel, std::max(stop_distance, 0.0f));
+            if (step < travel) driver.spline_speed = 0.0f;
+            driver.road_progress = std::min(driver.road_progress + step, path.Length());
+            const auto pose = road_pose(path, driver.road_progress, driver.limits.wheelbase);
+            const Vector3 ride = Vector3::Up * driver.limits.ride_height;
+            Vector3 root = pose.position + Vector3::Up.Cross(pose.tangent) * shift + ride;
+            Quaternion rotation = Quaternion::FromLookRotation(pose.tangent + Vector3::Up.Cross(pose.tangent) * drift);
+            // Decay only the handoff error. Blending towards a moving target
+            // lost several metres of travel, then jumped forward after 2 s.
             driver.transition_time += delta_time;
-            const float blend=driver.transition_time<2.0f ? 1.0f-expf(-3.0f*delta_time) : 1.0f;
-            driver.entity->SetPositionAndRotation(
-                Vector3::Lerp(driver.entity->GetPosition(),pose.position+Vector3::Up*ride,blend),
-                Quaternion::Lerp(driver.entity->GetRotation(),Quaternion::FromLookRotation(pose.tangent),blend));
-            CarPhysics::Get(*driver.physics).UpdateTrafficWheels(driver.spline_speed, signed_angle(horizontal(current.tangent), horizontal(target.tangent)) / lookahead, delta_time);
+            if (driver.transition_time < 1.0f)
+            {
+                const float retained = expf(-7.0f * delta_time);
+                root += (position - lane - ride) * retained;
+                rotation = Quaternion::Lerp(rotation, driver.entity->GetRotation(), retained * (1.0f - driver.transition_time));
+            }
+            driver.entity->SetPositionAndRotation(root, rotation);
+            CarPhysics::Get(*driver.physics).UpdateTrafficWheels(driver.spline_speed, curvature, delta_time);
         }
     }
 
@@ -1043,9 +1307,11 @@ namespace spartan
 
         const car::car_preset& preset = definition->performance;
         VehicleLimits& limits = driver.limits;
+        limits.ride_height = positive_or(driver.car->GetRootHeight(), limits.ride_height);
         limits.mass = std::max(positive_or(preset.mass, limits.mass), 300.0f);
         limits.wheelbase = std::max(positive_or(preset.wheelbase, limits.wheelbase), 1.5f);
         limits.half_width = std::max(positive_or(preset.width, limits.half_width * 2.0f) * 0.5f, 0.7f);
+        limits.half_length = std::max(positive_or(preset.length, limits.half_length * 2.0f) * 0.5f, limits.wheelbase * 0.5f);
         limits.wheel_radius = std::max(positive_or((preset.front_wheel_radius + preset.rear_wheel_radius) * 0.5f, limits.wheel_radius), 0.2f);
         limits.max_steer_angle = std::clamp(positive_or(preset.max_steer_angle, limits.max_steer_angle), 0.25f, 0.9f);
         limits.lateral_acceleration = std::clamp(positive_or(preset.tire_friction, 0.8f) * gravity, 4.0f, 16.0f);
@@ -1187,14 +1453,9 @@ namespace spartan
             CarPhysics::Get(*driver.physics).SetVehicleSimulationActive(true);
             Vector3 spawn_position = driver.entity->GetPosition();
             Vector3 ground;
-            bool has_ground = false;
-            if (m_follow_roads && driver.road_path.points.size() > 1)
-            {
-                ground = driver.road_path.Sample(driver.road_progress).position;
-                has_ground = true;
-            }
-            else has_ground = SampleGround(spawn_position, ground);
-            if (has_ground)
+            // The spline chassis already has the physical ride height and
+            // grade. Wake it exactly where it was drawn, preserving its climb.
+            if (!m_follow_roads && SampleGround(spawn_position, ground))
             {
                 // match cheap ride height, wheel radius plus suspension height above road
                 float ride = std::max(driver.limits.wheel_radius, 0.2f) + 0.3f;
@@ -1210,7 +1471,7 @@ namespace spartan
                 spawn_position.y = ground.y + ride;
             }
             driver.physics->SetBodyTransform(spawn_position, driver.entity->GetRotation());
-            const Vector3 forward = horizontal(driver.entity->GetForward());
+            const Vector3 forward = m_follow_roads ? driver.entity->GetForward() : horizontal(driver.entity->GetForward());
             const float safe_speed = std::isfinite(driver.spline_speed) ? std::clamp(driver.spline_speed, 0.0f, driver.cruise_speed) : 0.0f;
             driver.spline_speed = safe_speed;
             driver.physics->SetLinearVelocity(forward * safe_speed);

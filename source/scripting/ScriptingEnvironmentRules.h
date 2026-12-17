@@ -45,6 +45,27 @@ namespace spartan::scripting
             world_systems::GetMutableConfig().marine_populations[species] = std::move(rule);
         };
 
+        table["SetTrafficRules"] = [](sol::table settings)
+        {
+            world_systems::TrafficRules rules;
+            rules.directory = settings.get_or("directory", std::string{});
+            if (!rules.directory.empty() && rules.directory.back() != '/') rules.directory += '/';
+            auto number = [&](const char* name, float fallback, float maximum)
+            {
+                const float value = settings.get_or(name, float(fallback));
+                return std::isfinite(value) && value > 0 ? std::min(value, maximum) : fallback;
+            };
+            rules.arterial_width = number("arterial_width", rules.arterial_width, 50);
+            rules.minimum_arm = number("minimum_arm", rules.minimum_arm, 200);
+            rules.green = number("green", rules.green, 180);
+            rules.amber = number("amber", rules.amber, 10);
+            rules.clearance = number("all_red", rules.clearance, 10);
+            rules.stop_hold = number("stop_hold", rules.stop_hold, 5);
+            rules.signal_t = std::clamp(settings.get_or("signal_t", 3), 0, 4);
+            rules.signal_cross = std::clamp(settings.get_or("signal_cross", 1), 0, 5);
+            world_systems::GetMutableConfig().traffic_rules = std::move(rules);
+        };
+
         table["SetTrafficFleet"] = [](sol::table entries)
         {
             auto& fleet = world_systems::GetMutableConfig().traffic_fleet;
@@ -58,7 +79,20 @@ namespace spartan::scripting
                 const std::string file = entry->get_or("file", std::string{});
                 if (!file.ends_with(".car")) continue;
                 const auto channel = [&](const char* key) { return std::clamp(entry->get_or(key, 1.0f), 0.0f, 1.0f); };
-                fleet.push_back({file, channel("r"), channel("g"), channel("b"), entry->get_or("metallic", false)});
+                fleet.push_back({file, channel("r"), channel("g"), channel("b"), entry->get_or("metallic", false), {}});
+                if (const sol::optional<sol::table> indicators = (*entry)["indicators"])
+                {
+                    const auto lens = [&](const char* name) -> world_systems::TrafficLens
+                    {
+                        const sol::optional<sol::table> values = (*indicators)[name];
+                        if (!values || values->size() != 5) return {};
+                        const float x = values->get_or(1, 0.0f), y = values->get_or(2, 0.0f), z = values->get_or(3, 0.0f);
+                        const float w = values->get_or(4, 0.0f), h = values->get_or(5, 0.0f);
+                        if (!(x > 0 && x < 5 && std::abs(y) < 5 && std::abs(z) < 20 && w > 0 && w < 2 && h > 0 && h < 2)) return {};
+                        return {x, y, z, w, h};
+                    };
+                    fleet.back().indicators = {lens("front"), lens("rear"), lens("side")};
+                }
             }
         };
 
