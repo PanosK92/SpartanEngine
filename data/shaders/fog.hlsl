@@ -132,20 +132,38 @@ void compute_volumetric_light_sample(Light light, float3 sample_pos, out float3 
         return;
     }
 
-    const float soft_radius = 0.05f;
-
     if (light.is_area())
     {
-        float3 closest    = light.compute_closest_point_on_area(sample_pos);
-        float3 to_light   = closest - sample_pos;
-        float  dist       = length(to_light);
-        light_dir         = (dist > 1e-4f) ? to_light / dist : light.forward;
+        float3 offset = sample_pos - light.position;
+        float z = dot(offset, light.forward);
+        light_dir = -light.forward;
+        local_atten = 0.0f;
+        if (z <= 0.0f)
+            return;
 
-        float dist_eff    = max(dist, soft_radius);
-        float range_atten = light.compute_attenuation_range(dist);
-        float emitter_area = max(light.area_width * light.area_height, 0.0001f);
-        float emission_cos = saturate(dot(light.forward, -light_dir));
-        local_atten        = min((range_atten / (dist_eff * dist_eff)) * emission_cos * emitter_area, PI);
+        float3 to_light = light.compute_closest_point_on_area(sample_pos) - sample_pos;
+        float dist = length(to_light);
+        float window = light.compute_attenuation_range(dist);
+        if (window <= 0.0f)
+            return;
+        light_dir = dist > 1e-4f ? to_light / dist : -light.forward;
+
+        // A volume integrates radiance over solid angle without a receiving
+        // cosine. Sum the two spherical triangles, up to 2 pi at the panel.
+        float3 u, v;
+        light.compute_area_light_basis(u, v);
+        float3 dx = light.area_width * u;
+        float3 dy = light.area_height * v;
+        float3 a = offset - 0.5f * (dx + dy);
+        float3 b = a + dx;
+        float3 c = b + dy;
+        float3 d = a + dy;
+        float ra = length(a), rb = length(b), rc = length(c), rd = length(d);
+        float ac = ra * rc + dot(a, c);
+        float determinant = z * light.area_width * light.area_height;
+        float abc = atan2(determinant, rb * ac + dot(a, b) * rc + dot(b, c) * ra);
+        float acd = atan2(determinant, rd * ac + dot(a, d) * rc + dot(d, c) * ra);
+        local_atten = 2.0f * window * (abc + acd);
         return;
     }
 
@@ -153,11 +171,10 @@ void compute_volumetric_light_sample(Light light, float3 sample_pos, out float3 
     float  dist     = length(to_light);
     light_dir       = (dist > 1e-4f) ? to_light / dist : float3(0.0f, 1.0f, 0.0f);
 
-    float dist_eff    = max(dist, soft_radius);
     float range_atten = light.compute_attenuation_range(dist);
     // Bound the peak of an unresolved emitter by the footprint being lit.
     // A single sample passing centimetres from the bulb represents a whole cell.
-    local_atten       = range_atten / (dist_eff * dist_eff + sample_radius * sample_radius);
+    local_atten       = range_atten * lighting_inverse_square(dist * dist + sample_radius * sample_radius);
 
     if (light.is_spot())
     {

@@ -151,9 +151,9 @@ namespace spartan
         // range
         void SetRange(float range);
         auto GetRange() const { return m_range; }
-        // the range at which the light has faded to a quarter lux, the range follows it until it is edited
+        // Estimated distance to 0.25 lux in the brightest direction before the range fade.
         float GetRangeSensible() const;
-        // on axis illuminance in lux at a distance in meters, what a surface facing the light receives
+        // on-axis illuminance in lux before the user-defined range fade
         float GetIlluminanceAt(const float distance) const;
 
         // angle
@@ -246,6 +246,7 @@ namespace spartan
         float m_area_height              = 1.0f;  // area light height in meters
         std::string m_ies_file_path;
         uint32_t m_ies_slot              = 0;     // 1 based ies atlas tile, 0 for the analytic cone
+        float m_ies_solid_angle          = 0.0f;  // profile integral at the current opening, in steradians
         uint32_t m_index                 = 0;
         uint32_t m_screen_space_shadows_slice_index = 0;
         math::BoundingBox m_bounding_box = math::BoundingBox::Zero;

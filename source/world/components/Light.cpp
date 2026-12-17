@@ -40,46 +40,14 @@ namespace spartan
         const float cascade_depth          = cascade_depth_behind + cascade_depth_ahead;
         const float cascade_far_max_extent = FLT_MAX;
 
-        float get_sensible_range(const LightType type, const float photometric_intensity = 0.0f, const float angle_rad = math::deg_to_rad * 30.0f)
+        bool is_sensible_range(const Light& light)
         {
-            const float illuminance_cutoff_lux = 0.25f;
-            const float min_range              = 0.5f;
-
-            if (type == LightType::Directional)
-            {
-                return numeric_limits<float>::max();
-            }
-            else if (type == LightType::Point)
-            {
-                const float denominator = 4.0f * pi * illuminance_cutoff_lux;
-                return max(min_range, sqrt(max(photometric_intensity, 0.0f) / denominator));
-            }
-            else if (type == LightType::Spot)
-            {
-                const float solid_angle = lighting::lighting_spot_solid_angle(angle_rad);
-                const float candela     = max(photometric_intensity, 0.0f) / solid_angle;
-                return max(min_range, sqrt(candela / illuminance_cutoff_lux));
-            }
-            else if (type == LightType::Area)
-            {
-                // on axis illuminance of a lambertian emitter falls off as flux / (pi * d^2)
-                const float denominator = pi * illuminance_cutoff_lux;
-                return max(min_range, sqrt(max(photometric_intensity, 0.0f) / denominator));
-            }
-
-            return 0.0f;
-        }
-
-        bool is_sensible_range(const float range, const LightType type, const float photometric_intensity, const float angle_rad)
-        {
-            if (type == LightType::Directional)
-            {
+            if (light.GetLightType() == LightType::Directional)
                 return false;
-            }
 
-            const float sensible_range = get_sensible_range(type, photometric_intensity, angle_rad);
-            const float tolerance      = max(0.01f, sensible_range * 0.001f);
-            return abs(range - sensible_range) <= tolerance;
+            const float sensible = light.GetRangeSensible();
+            const float tolerance = max(0.01f, sensible * 0.001f);
+            return abs(light.GetRange() - sensible) <= tolerance;
         }
 
         Color get_sensible_color(const LightType type)
@@ -127,7 +95,7 @@ namespace spartan
 
         SetColor(get_sensible_color(m_light_type));
         SetIntensity(LightIntensity::bulb_500_watt);
-        SetRange(get_sensible_range(m_light_type, m_intensity_photometric, m_angle_rad));
+        SetRange(GetRangeSensible());
         SetFlag(LightFlags::Shadows);
     }
 
@@ -204,10 +172,8 @@ namespace spartan
         m_color_rgb = settings.color;
         m_temperature_kelvin = settings.temperature;
         m_intensity = settings.intensity;
-        m_intensity_photometric = settings.intensity_photometric;
+        m_intensity_photometric = isfinite(settings.intensity_photometric) ? max(settings.intensity_photometric, 0.0f) : 0.0f;
         m_preset = settings.preset;
-        m_range = settings.range;
-        m_angle_rad = settings.angle;
         m_area_width = settings.area_width;
         m_area_height = settings.area_height;
         m_draw_distance = settings.draw_distance;
@@ -215,7 +181,11 @@ namespace spartan
         m_distance_volumetric = settings.volumetric_distance;
         if (settings.ies_profile != m_ies_file_path) SetIesProfile(settings.ies_profile);
         // Acquiring an IES profile selects its default cone. Preserve the authored cone.
-        m_angle_rad = lighting::lighting_spot_half_angle(settings.angle);
+        const float angle = lighting::lighting_spot_half_angle(isfinite(settings.angle) ? settings.angle : m_angle_rad);
+        if (m_ies_slot && m_angle_rad != angle)
+            m_ies_solid_angle = ies::get_solid_angle(m_ies_slot, angle);
+        m_angle_rad = angle;
+        m_range = settings.range;
         m_screen_space_shadows_slice_index = 0;
         UpdateMatrices();
     }
@@ -274,7 +244,7 @@ namespace spartan
         }
         settings.intensity_photometric = intensity_attribute.as_float(settings.intensity_photometric);
         settings.angle            = lighting::lighting_spot_half_angle(node.attribute("angle").as_float(settings.angle));
-        settings.range                = node.attribute("range").as_float(get_sensible_range(settings.type, settings.intensity_photometric, settings.angle));
+        settings.range                = node.attribute("range").as_float(settings.range);
         settings.preset               = static_cast<LightPreset>(node.attribute("preset").as_int(static_cast<int>(settings.preset)));
         settings.area_width           = node.attribute("area_width").as_float(settings.area_width);
         settings.area_height          = node.attribute("area_height").as_float(settings.area_height);
@@ -282,7 +252,15 @@ namespace spartan
         settings.shadow_distance     = node.attribute("distance_shadows").as_float(settings.shadow_distance);
         settings.volumetric_distance  = node.attribute("distance_volumetric").as_float(settings.volumetric_distance);
         settings.ies_profile = node.attribute("ies_profile").as_string("");
+        if (!settings.ies_profile.empty() && !node.attribute("angle"))
+        {
+            // Older or hand-authored lights may specify only a profile.
+            SetIesProfile(settings.ies_profile);
+            settings.angle = GetAngle();
+        }
         ApplySettings(settings);
+        if (!node.attribute("range"))
+            SetRange(GetRangeSensible());
     }
 
     void Light::SetFlag(const LightFlags flag, const bool enable)
@@ -304,7 +282,7 @@ namespace spartan
         m_light_type = type;
 
         SetColor(get_sensible_color(m_light_type));
-        SetRange(get_sensible_range(m_light_type, m_intensity_photometric, m_angle_rad));
+        SetRange(GetRangeSensible());
 
         if (m_light_type == LightType::Directional)
         {
@@ -446,7 +424,7 @@ namespace spartan
             m_intensity = intensity;
             return;
         }
-        const bool update_range = is_sensible_range(m_range, m_light_type, m_intensity_photometric, m_angle_rad);
+        const bool update_range = is_sensible_range(*this);
         m_intensity = intensity;
 
         if (intensity == LightIntensity::bulb_stadium)
@@ -484,45 +462,65 @@ namespace spartan
 
         if (update_range)
         {
-            SetRange(get_sensible_range(m_light_type, m_intensity_photometric, m_angle_rad));
+            SetRange(GetRangeSensible());
         }
     }
 
     void Light::SetIntensity(const float photometric_intensity)
     {
-        const bool update_range = is_sensible_range(m_range, m_light_type, m_intensity_photometric, m_angle_rad);
-        m_intensity_photometric = photometric_intensity;
+        if (!isfinite(photometric_intensity))
+            return;
+
+        const bool update_range = is_sensible_range(*this);
+        m_intensity_photometric = max(photometric_intensity, 0.0f);
         m_intensity             = LightIntensity::custom;
 
         if (update_range)
         {
-            SetRange(get_sensible_range(m_light_type, m_intensity_photometric, m_angle_rad));
+            SetRange(GetRangeSensible());
         }
     }
 
     float Light::GetRangeSensible() const
     {
-        return get_sensible_range(m_light_type, m_intensity_photometric, m_angle_rad);
+        if (m_light_type == LightType::Directional)
+            return numeric_limits<float>::max();
+        if (m_light_type == LightType::Max)
+            return 0.0f;
+
+        // Set the cutoff by the brightest direction, even for an off-axis
+        // headlight beam. For a rectangle use its far-field peak intensity.
+        const float peak_cd = m_light_type == LightType::Area
+            ? max(m_intensity_photometric, 0.0f) / pi
+            : GetIntensityRadiometric() * lighting::lighting_luminous_efficacy;
+        constexpr float cutoff_lux = 0.25f;
+        return max(0.5f, sqrt(peak_cd / cutoff_lux));
     }
 
     float Light::GetIlluminanceAt(const float distance) const
     {
-        const float flux        = max(m_intensity_photometric, 0.0f);
-        const float distance_sq = max(distance * distance, 0.0001f);
-        if (m_light_type == LightType::Point)
+        const float intensity = GetIntensityRadiometric() * lighting::lighting_luminous_efficacy;
+        if (m_light_type == LightType::Directional)
+            return intensity;
+
+        if (m_light_type == LightType::Area)
         {
-            return flux / (4.0f * pi * distance_sq);
-        }
-        else if (m_light_type == LightType::Spot)
-        {
-            return flux / lighting::lighting_spot_solid_angle(m_angle_rad) / distance_sq;
-        }
-        else if (m_light_type == LightType::Area)
-        {
-            return flux / (pi * distance_sq);
+            // Projected solid angle of a parallel, centered rectangle. This
+            // tends to pi at the panel and area / distance² in the far field.
+            const float x = 0.5f * m_area_width;
+            const float y = 0.5f * m_area_height;
+            const float a = sqrt(distance * distance + x * x);
+            const float b = sqrt(distance * distance + y * y);
+            return intensity * 2.0f * (x / a * atan(y / a) + y / b * atan(x / b));
         }
 
-        return m_intensity_photometric;
+        float illuminance = intensity * lighting::lighting_inverse_square(distance * distance);
+        if (GetIesSlot() != 0)
+        {
+            if (const IesProfileInfo* profile = ies::get_info(m_ies_slot))
+                illuminance *= profile->axis_factor;
+        }
+        return illuminance;
     }
 
     LightIntensityUnit Light::GetIntensityUnit() const
@@ -587,34 +585,28 @@ namespace spartan
             return photometric_intensity / luminous_efficacy;
         }
 
-        // convert luminous flux to radiant flux.
-        float radiant_flux = photometric_intensity / luminous_efficacy;
+        const float stored_flux = photometric_intensity / luminous_efficacy;
 
         if (m_light_type == LightType::Point)
         {
             // point lights emit isotropically across the full sphere.
-            return radiant_flux / (4.0f * pi);
+            return stored_flux / (4.0f * pi);
         }
 
         if (m_light_type == LightType::Spot)
         {
             // the gpu scales the peak normalized profile, so the flux spreads over the profile's own solid angle
-            if (const IesProfileInfo* profile = ies::get_info(m_ies_slot))
-            {
-                return radiant_flux / max(profile->solid_angle, 1e-6f);
-            }
-
-            // Normalize the complete beam, including its soft angular falloff.
-            return radiant_flux / lighting::lighting_spot_solid_angle(m_angle_rad);
+            const float solid_angle = m_ies_slot ? m_ies_solid_angle : lighting::lighting_spot_solid_angle(m_angle_rad);
+            return solid_angle > 0.0f ? stored_flux / solid_angle : 0.0f;
         }
 
         if (m_light_type == LightType::Area)
         {
             const float emitter_area = max(m_area_width * m_area_height, 0.0001f);
-            return radiant_flux / (pi * emitter_area);
+            return stored_flux / (pi * emitter_area);
         }
 
-        return radiant_flux / (4.0f * pi);
+        return 0.0f;
     }
 
     void Light::SetFlags(uint32_t flags)
@@ -651,17 +643,22 @@ namespace spartan
 
     void Light::SetAngle(float angle)
     {
+        if (!isfinite(angle))
+            return;
+
         angle = lighting::lighting_spot_half_angle(angle);
         if (angle == m_angle_rad)
         {
             return;
         }
 
-        const bool update_range = is_sensible_range(m_range, m_light_type, m_intensity_photometric, m_angle_rad);
+        const bool update_range = is_sensible_range(*this);
         m_angle_rad = angle;
+        if (m_ies_slot)
+            m_ies_solid_angle = ies::get_solid_angle(m_ies_slot, angle);
         if (update_range)
         {
-            m_range = get_sensible_range(m_light_type, m_intensity_photometric, m_angle_rad);
+            m_range = GetRangeSensible();
         }
 
         UpdateMatrices();
@@ -669,28 +666,22 @@ namespace spartan
 
     void Light::SetIesProfile(const string& file_path)
     {
-        if (file_path.empty())
-        {
-            m_ies_file_path.clear();
-            m_ies_slot = 0;
+        const uint32_t slot = file_path.empty() ? 0 : ies::acquire(file_path);
+        if (!file_path.empty() && !slot)
             return;
-        }
 
-        const uint32_t slot = ies::acquire(file_path);
-        if (slot == 0)
-        {
-            return;
-        }
-
+        const bool update_range = is_sensible_range(*this);
         m_ies_file_path = file_path;
-        m_ies_slot      = slot;
-
-        // the atlas tile spans the shadow frustum of a spot with exactly this half angle
+        m_ies_slot = slot;
+        m_ies_solid_angle = 0.0f;
         if (const IesProfileInfo* profile = ies::get_info(slot))
         {
-            m_angle_rad = lighting::lighting_spot_half_angle(profile->extent_rad);
-            UpdateMatrices();
+            m_angle_rad = profile->extent_rad;
+            m_ies_solid_angle = profile->solid_angle;
         }
+        if (update_range)
+            m_range = GetRangeSensible();
+        UpdateMatrices();
     }
 
     float Light::GetIesLumens() const

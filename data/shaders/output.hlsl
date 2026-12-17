@@ -10,13 +10,32 @@ Commercial use requires written permission and negotiated payment terms.
 //====================
 
 // ==============================================================================================
-// gran turismo 7 tone mapper implementation
-// port of the c++ siggraph 2025 presentation code
+// Gran Turismo 7 tone mapper, ICtCp path
+// https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp
+// MIT License
+//
+// Copyright (c) 2025 Polyphony Digital Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 // ==============================================================================================
 
-// The GT7 core takes framebuffer units, with 1.0 = 100 display nits.
-// in gran turismo, 1.0 in linear frame-buffer space = REFERENCE_LUMINANCE cd/m^2 (100 nits)
-// sdr paper white defines the target luminance for sdr tone mapping (250 nits)
+// The GT7 framebuffer uses 100 nits per unit. Its SDR target is 2.5 units.
 static const float gt7_sdr_paper_white = 250.0f; // cd/m^2
 static const float gt7_ref_luminance   = 100.0f; // cd/m^2 <-> 1.0f
 
@@ -67,7 +86,7 @@ float gt7_smooth_step(float x, float edge0, float edge1)
 // color space helpers: st-2084 (pq)
 // ----------------------------------------------------------------------------------------------
 
-// inverse eotf: linear light (nits) -> perceptual signal (0-1)
+// GT7 framebuffer units -> PQ. Do not clip scene highlights before mapping.
 float gt7_inverse_eotf(float v)
 {
     const float m1  = 0.1593017578125f;
@@ -79,11 +98,13 @@ float gt7_inverse_eotf(float v)
 
     float y = gt7_fb_to_nits(v) / pqc;
     float ym = pow(max(y, 0.0f), m1);
-    
-    return exp2(m2 * (log2(c1 + c2 * ym) - log2(1.0f + c3 * ym)));
+    // Evaluate the PQ ratio around one. Subtracting two nearly equal log2
+    // values loses precision in highlights, amplified by the inverse transform.
+    float delta = ((c1 - 1.0f) + (c2 - c3) * ym) / (1.0f + c3 * ym);
+    return pow(1.0f + delta, m2);
 }
 
-// eotf: perceptual signal (0-1) -> linear light (nits)
+// PQ -> GT7 framebuffer units
 float gt7_eotf(float n)
 {
     const float m1  = 0.1593017578125f;
@@ -146,20 +167,18 @@ void gt7_ictcp_to_rgb(float3 ictcp, out float3 rgb)
 // the s-curve
 // ----------------------------------------------------------------------------------------------
 
-// precomputed gt7 curve constants, built once per dispatch and reused per channel
+// Curve constants shared by all three channels.
 struct gt7_curve
 {
-    float peak_intensity;
     float mid_point;
     float toe_strength;
     float ka;
     float kb;
     float kc;
     float shoulder_threshold;
-    float recovery;
 };
 
-gt7_curve gt7_make_curve(float peak_intensity, float mid_point, float toe_strength, float recovery)
+gt7_curve gt7_make_curve(float peak_intensity)
 {
     const float alpha          = 0.25f;
     const float linear_section = 0.444f;
@@ -167,14 +186,12 @@ gt7_curve gt7_make_curve(float peak_intensity, float mid_point, float toe_streng
     float k = (linear_section - 1.0f) / (alpha - 1.0f);
 
     gt7_curve c;
-    c.peak_intensity     = peak_intensity;
-    c.mid_point          = mid_point;
-    c.toe_strength       = toe_strength;
+    c.mid_point          = 0.538f;
+    c.toe_strength       = 1.280f;
     c.ka                 = peak_intensity * linear_section + peak_intensity * k;
     c.kb                 = -peak_intensity * k * exp(linear_section / k);
     c.kc                 = -1.0f / (k * peak_intensity);
     c.shoulder_threshold = linear_section * peak_intensity;
-    c.recovery           = recovery;
     return c;
 }
 
@@ -188,17 +205,7 @@ float gt7_evaluate_curve(float x, gt7_curve c)
     // shoulder for highlights
     if (x >= c.shoulder_threshold)
     {
-        float reference = c.ka + c.kb * exp(x * c.kc);
-        if (c.recovery <= 0.0f)
-            return reference;
-
-        // The reference shoulder crosses display white at 1.47 times peak.
-        // Extend the same unit-slope join toward white asymptotically so
-        // sunlit cloud layers still separate several stops above the road.
-        float room = c.peak_intensity - c.shoulder_threshold;
-        float over = x - c.shoulder_threshold;
-        float rolled = c.shoulder_threshold + room * (over / (room + over));
-        return lerp(reference, rolled, c.recovery);
+        return c.ka + c.kb * exp(x * c.kc);
     }
 
     // toe and linear blend for shadows and mids
@@ -211,30 +218,21 @@ float gt7_evaluate_curve(float x, gt7_curve c)
 // ----------------------------------------------------------------------------------------------
 // main algorithm
 // ----------------------------------------------------------------------------------------------
-float3 gran_turismo_7(float3 rgb, float max_display_nits, bool is_hdr)
+// Linear Rec.2020 in and out. SDR returns relative RGB, HDR returns framebuffer units.
+float3 gran_turismo_7(float3 rgb_rec2020, float max_display_nits, bool is_hdr)
 {
-    float3 rgb_rec2020 = gt7_to_rec2020(rgb);
-
     // determine target peak luminance, the curve tunings assume sdr paper white = 250 nits
     // so peak below 250 is undefined per the polyphony digital reference
-    float target_nits = is_hdr ? clamp(max_display_nits, 250.0f, 10000.0f) : gt7_sdr_paper_white;
+    float target_nits = is_hdr ? clamp(max_display_nits, gt7_sdr_paper_white, 10000.0f) : gt7_sdr_paper_white;
     float fb_target   = gt7_nits_to_fb(target_nits);
 
-    // Keep the reference transform at a neutral grade. Negative contrast
-    // opens the toe without lifting black, and reducing Highlights recovers
-    // detail above white as well as reducing scene brightness.
-    float3 grade = pass_float3(pass_output::grade);
-    float recovery = smoothstep(0.0f, 0.40f, -grade.y);
-    float toe_strength = 1.280f + 0.48f * min(grade.x, 0.0f);
-    gt7_curve curve         = gt7_make_curve(fb_target, 0.538f, toe_strength, recovery);
+    gt7_curve curve         = gt7_make_curve(fb_target);
     const float blend_ratio = 0.6f;
     const float fade_start  = 0.98f;
-    float fade_end          = 1.16f + 0.10f * recovery;
+    const float fade_end    = 1.16f;
 
-    // pre-compute target luminance in ucs space
-    float3 target_ucs;
-    gt7_rgb_to_ictcp(float3(fb_target, fb_target, fb_target), target_ucs);
-    float ucs_target_lum = target_ucs.x;
+    // Neutral Rec.2020 maps to three identical LMS values, so I is simply PQ(target).
+    float ucs_target_lum = gt7_inverse_eotf(fb_target);
 
     // analyze brightness using ictcp
     float3 ucs;
@@ -258,27 +256,7 @@ float3 gran_turismo_7(float3 rgb, float max_display_nits, bool is_hdr)
     // blend paths, clamp to display peak, then apply sdr correction
     float3 out_rgb       = (1.0f - blend_ratio) * skewed_rgb + blend_ratio * scaled_rgb;
     float sdr_correction = is_hdr ? 1.0f : (1.0f / gt7_nits_to_fb(gt7_sdr_paper_white));
-    out_rgb              = sdr_correction * min(out_rgb, fb_target);
-
-    if (is_hdr)
-    {
-        return max(out_rgb, 0.0f);
-    }
-
-    float3 display = gt7_to_rec709(out_rgb);
-    if (recovery > 0.0f)
-    {
-        // Conversion from 2020 can push a saturated highlight outside 709.
-        // Ease its chroma into the last tenth of the available range while
-        // keeping luminance and the direction from neutral fixed.
-        float y = saturate(luminance(display));
-        float chroma = max(display.r, max(display.g, display.b)) - y;
-        float room = 1.0f - y;
-        float over = max(0.0f, chroma - 0.90f * room);
-        float excess = over * over / max(over + 0.10f * room, 1e-6f);
-        display += (y.xxx - display) * (recovery * excess / max(chroma, 1e-6f));
-    }
-    return max(display, 0.0f);
+    return sdr_correction * min(out_rgb, fb_target);
 }
 
 // ==============================================================================================
@@ -457,7 +435,7 @@ float3 linear_rec2020_to_hdr10(float3 color)
     static const float c1 = 3424.0 / 4096.0;
     static const float c2 = 2413.0 / 4096.0 * 32;
     static const float c3 = 2392.0 / 4096.0 * 32;
-    float3 cp = pow(abs(color), m1);
+    float3 cp = pow(saturate(color), m1);
     color = pow((c1 + c2 * cp) / (1 + c3 * cp), m2);
 
     return color;
@@ -491,13 +469,19 @@ float3 grade_scene(float3 color)
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
+    uint2 size;
+    tex_uav.GetDimensions(size.x, size.y);
+    if (any(thread_id.xy >= size))
+        return;
+
     // get input data
     uint tone_mapping      = pass_uint(pass_output::tonemapping);
     bool force_sdr         = pass_bool(pass_output::force_sdr);
     float4 color           = tex[thread_id.xy];
 
-    // the scene buffer stays radiometric until the display path.
-    // convert once here so exposure and tone mapping operate in photometric display space.
+    // Scene-linear Rec.709 is stored as nits / 683. Reconstruction can undershoot
+    // black. Reject invalid samples before grading or evaluating fractional powers.
+    color.rgb = max(select(isfinite(color.rgb), color.rgb, 0.0f), 0.0f);
     color.rgb = radiometric_to_photometric(color.rgb);
 
     // apply the camera exposure once before tone mapping
@@ -525,7 +509,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         case 4: // gran turismo 7
             // Exposure produces relative RGB where 1 is paper white. GT7's
             // reference framebuffer instead uses 1 = 100 nits and white = 250.
-            color.rgb = gran_turismo_7(color.rgb * gt7_nits_to_fb(gt7_sdr_paper_white), max_nits, is_hdr);
+            color.rgb = gt7_to_rec2020(color.rgb) * gt7_nits_to_fb(gt7_sdr_paper_white);
+            color.rgb = gran_turismo_7(color.rgb, max_nits, is_hdr);
+            // Restrict only the SDR destination gamut. scRGB needs signed values.
+            if (!is_hdr)
+                color.rgb = saturate(gt7_to_rec709(color.rgb));
             break;
         case 5: // reference agx neutral
             color.rgb = agx_neutral(color.rgb);

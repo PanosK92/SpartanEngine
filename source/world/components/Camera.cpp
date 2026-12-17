@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../rhi/RHI_Viewport.h"
 #include "../../display/Display.h"
 #include "../../xr/Xr.h"
+#include "../../../data/shaders/shared_lighting.h"
 SP_WARNINGS_OFF
 #include "../io/pugixml.hpp"
 SP_WARNINGS_ON
@@ -95,6 +96,12 @@ namespace spartan
             SetFlag(CameraFlags::IsDirty, true);
         }
         ComputeMatrices();
+    }
+
+    float Camera::GetExposure() const
+    {
+        const float ev100 = log2f((m_aperture * m_aperture) / m_shutter_speed * (100.0f / m_iso));
+        return lighting::lighting_exposure_from_ev100(ev100);
     }
 
     CameraSettings Camera::GetSettings() const

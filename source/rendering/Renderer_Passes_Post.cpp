@@ -40,7 +40,7 @@ namespace spartan
         TConsoleVar<float> grade_warmth    ("r.grade.warmth",     0.0f, "White balance from cool to warm");
         TConsoleVar<float> grade_tint      ("r.grade.tint",       0.0f, "White balance from green to magenta");
         TConsoleVar<float> grade_contrast  ("r.grade.contrast",   0.0f, "Midtone contrast around 18 percent grey");
-        TConsoleVar<float> grade_highlights("r.grade.highlights", 0.0f, "Highlight brightness above middle grey. Negative values also soften the GT7 shoulder");
+        TConsoleVar<float> grade_highlights("r.grade.highlights", 0.0f, "Highlight brightness above middle grey before tone mapping");
         TConsoleVar<float> grade_saturation("r.grade.saturation", 1.0f, "Colour saturation, 0 for greyscale");
 
         // The render thread can fall back after the main thread selects a method.
@@ -338,9 +338,6 @@ namespace spartan
                 eye_layer == rhi_all_mips ||
                 eye_layer == 0
             );
-        RHI_Texture* tex_exposure_previous =
-            GetRenderTarget(Renderer_RenderTarget::auto_exposure_previous);
-
         if (meter_auto_exposure)
         {
             RHI_Texture* tex_exposure       = tex_in;
@@ -366,11 +363,7 @@ namespace spartan
             }
             Pass_Downscale(tex_exposure, Renderer_DownsampleFilter::Average, tex_exposure_mip_0);
             Pass_AutoExposure(tex_exposure, GetRenderTarget(Renderer_RenderTarget::gbuffer_depth), eye_layer);
-            Renderer::view().exposure.history_reset = false;
         }
-        Renderer::view().exposure.camera          = m_frame_packet.camera_identity;
-        Renderer::view().exposure.history_texture = tex_exposure_previous;
-        Renderer::view().exposure.was_automatic   = auto_exposure_enabled;
 
         if (cvar_bloom.GetValueAs<bool>())
         {
@@ -382,7 +375,9 @@ namespace spartan
 
         // the hmd is sdr and its srgb swapchain encodes on write, so the eyes stay linear sdr,
         // the desktop mirror and the vr screenshot encode for their own targets
-        Pass_Tonemap(tex_in, tex_out, xr_stereo, xr_stereo);
+        // Asset previews are sampled as sRGB by the UI and saved as SDR.
+        const bool force_sdr = xr_stereo || IsSecondaryViewActive();
+        Pass_Tonemap(tex_in, tex_out, force_sdr, xr_stereo);
         swap(tex_in, tex_out);
 
         // vr captures after both eyes from the stereo buffer, mid eye would race the right eye overwrite
@@ -391,7 +386,7 @@ namespace spartan
             Pass_Screenshot(tex_pre_tonemap);
         }
 
-        Pass_PostProcess_DisplayEffects(tex_in, tex_out, true, xr_stereo);
+        Pass_PostProcess_DisplayEffects(tex_in, tex_out, !force_sdr, force_sdr);
 
         if (tex_in != rt_frame_output)
         {

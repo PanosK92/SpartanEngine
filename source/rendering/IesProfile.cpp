@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ====================
 #include "pch.h"
 #include "IesProfile.h"
+#include "../../data/shaders/shared_lighting.h"
 #include "../core/ThreadPool.h"
 #include "../rhi/RHI_Texture.h"
 #include "../rhi/RHI_Vertex.h"
@@ -351,6 +352,30 @@ namespace spartan
             return min(tangent * 1.03f, tangent_max);
         }
 
+        // Integrate the peak-normalized texture over the projected directions.
+        // dΩ = dx dy / (1 + x² + y²)^(3/2) on the plane one metre ahead.
+        float integrate_profile(const uint16_t* tile, float tangent)
+        {
+            constexpr uint32_t n = ies::tile_size;
+            const float texel = 2.0f * tangent / n;
+            double sum = 0.0;
+            for (uint32_t row = 0; row < n; ++row)
+            {
+                const float y = (row + 0.5f) * (2.0f / n) - 1.0f;
+                for (uint32_t column = 0; column < n; ++column)
+                {
+                    const uint16_t value = tile[row * n + column];
+                    if (value == 0)
+                        continue;
+                    const float x = (column + 0.5f) * (2.0f / n) - 1.0f;
+                    const float r2 = 1.0f + tangent * tangent * (x * x + y * y);
+                    const float fade = lighting::lighting_ies_border(max(abs(x), abs(y)));
+                    sum += vertex_pack::half_to_float(value) * fade / (r2 * sqrt(r2));
+                }
+            }
+            return static_cast<float>(sum * texel * texel);
+        }
+
         void rebuild_atlas()
         {
             const uint32_t count = static_cast<uint32_t>(profiles.size());
@@ -411,9 +436,7 @@ namespace spartan
 
         const float tangent   = compute_tile_tangent(data);
         const uint32_t n      = tile_size;
-        const float texel     = 2.0f * tangent / static_cast<float>(n);
         vector<float> candela(static_cast<size_t>(n) * n);
-        vector<float> solid_angle_weights(static_cast<size_t>(n) * n);
         // Sample independent rows in parallel. The solid-angle integral below
         // stays in raster order so the resulting flux is unchanged.
         vector<float> row_peaks(n);
@@ -429,7 +452,6 @@ namespace spartan
                     const float r2     = 1.0f + x * x + y * y;
                     const size_t index = static_cast<size_t>(row) * n + column;
                     candela[index]             = candela_at(data, Vector3(x, y, 1.0f) / sqrt(r2));
-                    solid_angle_weights[index] = texel * texel / (r2 * sqrt(r2));
                     row_peak                   = max(row_peak, candela[index]);
                 }
                 row_peaks[row] = row_peak;
@@ -443,15 +465,14 @@ namespace spartan
             return 0;
         }
 
-        float solid_angle = 0.0f;
         const size_t offset = atlas_texels.size();
         atlas_texels.resize(offset + candela.size());
         for (size_t i = 0; i < candela.size(); i++)
         {
-            const float normalized  = candela[i] / peak;
-            solid_angle            += normalized * solid_angle_weights[i];
-            atlas_texels[offset + i] = vertex_pack::float_to_half(normalized);
+            atlas_texels[offset + i] = vertex_pack::float_to_half(candela[i] / peak);
         }
+        const uint16_t* tile = atlas_texels.data() + offset;
+        const float solid_angle = integrate_profile(tile, tangent);
 
         // get_info hands out pointers into this vector, it must never reallocate
         profiles.reserve(max_profiles);
@@ -462,6 +483,10 @@ namespace spartan
         entry.info.extent_rad   = atan(tangent);
         entry.info.solid_angle  = solid_angle;
         entry.info.peak_candela = peak;
+        // The axis lies between four texel centers, as in the bilinear GPU lookup.
+        const size_t center = (n / 2) * n + n / 2;
+        entry.info.axis_factor = 0.25f * (vertex_pack::half_to_float(tile[center]) + vertex_pack::half_to_float(tile[center - 1])
+                                       + vertex_pack::half_to_float(tile[center - n]) + vertex_pack::half_to_float(tile[center - n - 1]));
         entry.info.lumens       = peak * solid_angle;
         profiles.push_back(entry);
         rebuild_atlas();
@@ -478,6 +503,22 @@ namespace spartan
             return nullptr;
         }
         return &profiles[slot - 1].info;
+    }
+
+    float ies::get_solid_angle(uint32_t slot, float angle)
+    {
+        lock_guard<mutex> lock(profiles_mutex);
+        if (slot == 0 || slot > profiles.size())
+            return 0.0f;
+
+        const auto& info = profiles[slot - 1].info;
+        // Ignore float round trips through serialized radians or editor degrees.
+        if (abs(angle - info.extent_rad) < 1e-6f)
+            return info.solid_angle;
+
+        // A custom opening stretches the projection. Reintegrate only when
+        // the angle changes, preserving the lamp's flux at the new scale.
+        return integrate_profile(atlas_texels.data() + (slot - 1) * tile_size * tile_size, tan(angle));
     }
 
     RHI_Texture* ies::get_atlas()

@@ -228,7 +228,7 @@ float light_ies_attenuation(uint slot, float3 dir_from_light, float3 forward, fl
     uv.y        = (float(slot - 1u) + uv.y) / tiles;
 
     // the tile border would otherwise print a hard square where a profile still carries light
-    return tex_ies.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0.0f) * saturate((1.0f - edge) * 50.0f);
+    return tex_ies.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0.0f) * lighting_ies_border(edge);
 }
 
 // angular emission of a spot, the measured profile when one is attached, otherwise the soft cone
@@ -286,26 +286,7 @@ struct Light
 
     float compute_attenuation_range(const float distance_to_light)
     {
-        if (far <= 0.0f)
-            return 0.0f;
-
-        // smooth window so lights fade out instead of popping at the range boundary
-        float ratio  = distance_to_light / far;
-        float ratio2 = ratio * ratio;
-        float window = saturate(1.0f - ratio2 * ratio2);
-        return window * window;
-    }
-
-    float compute_attenuation_inverse_square(const float distance_to_light)
-    {
-        return 1.0f / (distance_to_light * distance_to_light + 0.0001f);
-    }
-
-    float compute_attenuation_distance(const float3 surface_position)
-    {
-        float d = length(surface_position - position);
-
-        return compute_attenuation_inverse_square(d) * compute_attenuation_range(d);
+        return lighting_range_window(distance_to_light, far);
     }
 
     float compute_attenuation_angle()
@@ -388,100 +369,46 @@ struct Light
         return representative_point;
     }
 
-    float compute_attenuation_area(const float3 surface_position)
+    // Integrate the directions from the rectangle to the receiver. The first
+    // moment of its solid angle is half the sum of each spherical edge's
+    // angle times its unit rotation axis. Projecting this onto the receiving
+    // normal gives the exact diffuse cosine integral for a fully visible panel.
+    float compute_attenuation_area(float3 surface_position)
     {
-        float3 closest_point = compute_closest_point_on_area(surface_position);
-        float3 to_surface   = surface_position - closest_point;
-        float d             = length(to_surface);
-        float3 direction_ws = d > 0.0001f ? to_surface / d : forward;
-        float emission_cos  = saturate(dot(forward, direction_ws));
-        float emitter_area  = max(area_width * area_height, 0.0001f);
+        float3 offset = surface_position - position;
+        float z = dot(offset, forward);
+        if (z <= 0.0f)
+            return 0.0f;
 
-        // intensity holds radiance, irradiance from a lambertian emitter cannot exceed pi * radiance
-        // (emitter filling the whole hemisphere), so cap the near field where a * cos / d^2 diverges
-        float attenuation = compute_attenuation_inverse_square(d) * compute_attenuation_range(d) * emission_cos * emitter_area;
-        return min(attenuation, PI);
-    }
+        float3 u, v;
+        compute_area_light_basis(u, v);
+        float2 center = float2(dot(offset, u), dot(offset, v));
+        float2 size = float2(area_width, area_height);
+        float2 outside = max(abs(center) - 0.5f * size, 0.0f);
+        float window = compute_attenuation_range(sqrt(dot(outside, outside) + z * z));
+        if (window <= 0.0f)
+            return 0.0f;
 
-    float compute_attenuation(const float3 surface_position)
-    {
-        float attenuation = 0.0f;
-        
-        if (is_directional())
-        {
-            attenuation = 1.0f;
-        }
-        else if (is_point())
-        {
-            attenuation = compute_attenuation_distance(surface_position);
-        }
-        else if (is_spot())
-        {
-            attenuation = compute_attenuation_distance(surface_position) * compute_attenuation_angle();
-        }
-        else if (is_area())
-        {
-            attenuation = compute_attenuation_area(surface_position);
-        }
+        // In the far field the opposite edges cancel to float precision.
+        float d2 = dot(offset, offset);
+        if (d2 > 1024.0f * dot(size, size))
+            return window * area_width * area_height * z * rsqrt(d2) / d2;
 
-        return attenuation;
-    }
-
-    float compute_attenuation_volumetric(const float3 vol_position)
-    {
-        float atten = 1.0f;
-
-        if (is_directional())
-        {
-            atten = 1.0f;
-        }
-        else if (is_point() || is_spot() || is_area())
-        {
-            float dist_to_vol = length(vol_position - position);
-            atten = compute_attenuation_inverse_square(dist_to_vol) * compute_attenuation_range(dist_to_vol);
-
-            if (is_spot())
-            {
-                // direction from light to point, cos_outer/inner/angle_scale precomputed in Build
-                float3 to_vol = normalize(vol_position - position);
-                uint ies_slot = light_ies_slot(flags);
-                if (ies_slot != 0u)
-                {
-                    atten *= light_ies_attenuation(ies_slot, to_vol, forward, right, angle);
-                }
-                else
-                {
-                    float cd          = dot(to_vol, forward);
-                    float atten_angle = saturate((cd - cos_outer) * angle_scale);
-                    atten *= atten_angle * atten_angle;
-                }
-            }
-            else if (is_area())
-            {
-                float emitter_area = max(area_width * area_height, 0.0001f);
-                float3 to_vol = dist_to_vol > 0.0001f ? (vol_position - position) / dist_to_vol : forward;
-                atten *= saturate(dot(forward, to_vol)) * emitter_area;
-                atten  = min(atten, PI);
-            }
-        }
-
-        return atten;
-    }
-    
-    float3 compute_direction(float3 light_position, float3 fragment_position)
-    {
-        float3 direction = 0.0f;
-        
-        if (is_directional())
-        {
-            direction = normalize(forward.xyz);
-        }
-        else if (is_point() || is_spot() || is_area())
-        {
-            direction = normalize(fragment_position - light_position);
-        }
-
-        return direction;
+        // Bottom, right, top and left. Work in the emitter frame to avoid
+        // subtracting almost parallel world-space directions for thin strips.
+        float2 lo = center - 0.5f * size;
+        float2 hi = center + 0.5f * size;
+        float4 edge = float4(lo.y, hi.x, hi.y, lo.x);
+        float4 radius_sq = z * z + edge * edge;
+        float4 radius = sqrt(radius_sq);
+        float4 angle = atan2(size.xyxy * radius, radius_sq + (lo * hi).xyxy);
+        float4 k = 0.5f * angle / radius;
+        float3 moment = u * (z * (k.w - k.y)) + v * (z * (k.x - k.z))
+                      + forward * dot(k, float4(-lo.y, hi.x, hi.y, -lo.x));
+        float projected_area = length(moment);
+        if (projected_area > 0.0f)
+            to_pixel = moment / projected_area;
+        return window * projected_area;
     }
 
     // karis 2013 area light roughness widening, spreads the specular lobe to match the light's angular extent
@@ -514,18 +441,22 @@ struct Light
         cos_inner   = cos(angle * 0.9f);
         angle_scale = 1.0f / max(0.000001f, cos_inner - cos_outer);
         
-        // for area lights, point the brdf direction at the rectangle centroid so it stays
-        // camera independent and produces a valid lambertian cosine even when the closest
-        // point on the rectangle is coplanar with the surface (eg floor under a tall tube)
-        // distance attenuation in compute_attenuation_area still uses the closest point
-        // and the specular lobe is widened by compute_area_roughness_modification
-        to_pixel = compute_direction(position, surface.position);
-        
+        float3 delta = surface.position - position;
+        to_pixel = is_directional() || distance_to_pixel == 0.0f ? forward : delta / distance_to_pixel;
+        attenuation = 1.0f;
+        if (is_area())
+        {
+            attenuation = compute_attenuation_area(surface.position);
+        }
+        else if (!is_directional())
+        {
+            attenuation = lighting_inverse_square(dot(delta, delta)) * compute_attenuation_range(distance_to_pixel);
+            if (is_spot())
+                attenuation *= compute_attenuation_angle();
+        }
+
         n_dot_l = saturate(dot(surface.normal, -to_pixel));
-        
-        // compute attenuation
-        attenuation = compute_attenuation(surface.position);
-        
+
         radiance = color * intensity * attenuation * n_dot_l;
     }
 

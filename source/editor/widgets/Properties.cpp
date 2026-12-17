@@ -1044,12 +1044,16 @@ namespace
             return source_x + (axis_x1 - source_x) * ImClamp(distance / extent, 0.0f, 1.0f);
         };
 
-        // brightness is judged on a log scale between the quarter lux the engine fades to and a close surface
+        // Include the same smooth range fade as the surface shader in both lux readouts.
+        auto received_lux = [&](const float distance)
+        {
+            return light->GetIlluminanceAt(distance) * lighting::lighting_range_window(distance, range);
+        };
         const float e_min   = 0.25f;
-        const float e_ref   = ImMax(light->GetIlluminanceAt(ImMax(extent * 0.02f, 0.05f)), e_min * 2.0f);
+        const float e_ref   = ImMax(received_lux(ImMax(extent * 0.02f, 0.05f)), e_min * 2.0f);
         auto fade = [&](const float distance)
         {
-            const float e = light->GetIlluminanceAt(ImMax(distance, 0.001f));
+            const float e = received_lux(ImMax(distance, 0.001f));
             return ImClamp(logf(ImMax(e, e_min) / e_min) / logf(e_ref / e_min), 0.0f, 1.0f);
         };
 
@@ -1111,9 +1115,9 @@ namespace
         // what a surface facing the light receives at a near and a far distance
         const float near_distance = ImMax(ImMin(1.0f, range * 0.5f), 0.1f);
         const float far_distance  = range * 0.5f > near_distance * 1.5f ? range * 0.5f : range;
-        snprintf(text, sizeof(text), "%s lx at %.1f m", format::grouped(light->GetIlluminanceAt(near_distance)).c_str(), near_distance);
+        snprintf(text, sizeof(text), "%s lx at %.1f m", format::grouped(received_lux(near_distance)).c_str(), near_distance);
         draw_list->AddText(ImVec2(min.x + pad, max.y - pad - ImGui::GetTextLineHeight()), ImGui::EditorUi::color(ImGui::Style::color_text_muted), text);
-        snprintf(text, sizeof(text), "%.1f lx at %.1f m", light->GetIlluminanceAt(far_distance), far_distance);
+        snprintf(text, sizeof(text), "%.1f lx at %.1f m", received_lux(far_distance), far_distance);
         const ImVec2 far_size = ImGui::CalcTextSize(text);
         const float far_x     = to_x(far_distance);
         const float gap       = ImGui::EditorUi::scaled(6.0f);
@@ -1724,6 +1728,7 @@ void Properties::ShowLight(spartan::Light* light) const
         bool shadows              = light->GetFlag(spartan::LightFlags::Shadows);
         bool shadows_screen_space = light->GetFlag(spartan::LightFlags::ShadowsScreenSpace);
         float range               = light->GetRange();
+        bool range_edited         = false;
         float area_width          = light->GetAreaWidth();
         float area_height         = light->GetAreaHeight();
         color_picker_light->SetColor(light->GetColor());
@@ -1831,20 +1836,21 @@ void Properties::ShowLight(spartan::Light* light) const
             {
                 const float sensible = light->GetRangeSensible();
                 const bool is_auto   = fabsf(range - sensible) <= ImMax(0.01f, sensible * 0.001f);
-                layout::begin_property("Range", "hard cutoff distance, the light stays inverse square until here and then stops. auto follows the distance where it fades to a quarter lux");
+                layout::begin_property("Range", "The light fades smoothly to zero at this distance. Auto estimates where peak illuminance would reach 0.25 lux without the fade.");
                 ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - (is_auto ? 0.0f : trailing_button_width("Auto") + design::spacing_sm));
-                ImGui::SliderFloat("##range", &range, 0.1f, 1000.0f, "%.1f m", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+                range_edited = ImGui::SliderFloat("##range", &range, 0.1f, 1000.0f, "%.1f m", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
                 ImGui::EditorUi::decorate_field();
-                if (!is_auto && trailing_button("Auto", "go back to the distance where the light has faded to a quarter lux, it then follows intensity changes again"))
+                if (!is_auto && trailing_button("Auto", "Track changes to intensity and beam angle again."))
                 {
                     range = sensible;
+                    range_edited = true;
                 }
 
                 const float cut = light->GetIlluminanceAt(range);
                 if (!is_auto && intensity > 0.0f && cut > 2.0f)
                 {
                     char text[160];
-                    snprintf(text, sizeof(text), "The light is still %.0f lx where the range cuts it, expect a visible edge. It fades out on its own at %.1f m.", cut, sensible);
+                    snprintf(text, sizeof(text), "Without the fade, on-axis illuminance here would be %.0f lx. Auto would use %.1f m.", cut, sensible);
                     layout::note(text, design::warning());
                 }
             }
@@ -1919,7 +1925,8 @@ void Properties::ShowLight(spartan::Light* light) const
         {
             light->SetAngle(angle * math::deg_to_rad * 0.5f);
         }
-        if (range != light->GetRange())
+        // Intensity, angle and IES changes may already have updated the automatic range.
+        if (range_edited)
         {
             light->SetRange(range);
         }

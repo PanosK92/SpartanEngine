@@ -121,6 +121,8 @@ namespace spartan
         float GetAperture() const { return m_aperture; }
         void SetAperture(const float aperture)
         {
+            if (!std::isfinite(aperture))
+                return;
             const float aperture_new = std::max(aperture, 0.01f);
             if (m_aperture != aperture_new)
             {
@@ -133,6 +135,8 @@ namespace spartan
         float GetShutterSpeed() const { return m_shutter_speed; }
         void SetShutterSpeed(const float shutter_speed)
         {
+            if (!std::isfinite(shutter_speed))
+                return;
             const float shutter_speed_new = std::max(shutter_speed, 0.0001f);
             if (m_shutter_speed != shutter_speed_new)
             {
@@ -145,6 +149,8 @@ namespace spartan
         float GetIso() const { return m_iso; }
         void SetIso(const float iso)
         {
+            if (!std::isfinite(iso))
+                return;
             const float iso_new = std::max(iso, 1.0f);
             if (m_iso != iso_new)
             {
@@ -191,20 +197,7 @@ namespace spartan
             }
         }
 
-        float GetExposure() const
-        {
-            const float aperture = std::max(m_aperture, 0.01f);
-            const float shutter  = std::max(m_shutter_speed, 0.0001f);
-            const float iso      = std::max(m_iso, 1.0f);
-
-            // compute ev100 from the physical camera controls.
-            float ev100 = std::log2((aperture * aperture) / shutter * (100.0f / iso));
-
-            // convert ev100 to a scene-linear exposure scale with the standard
-            // saturation-based speed constant used by physically based cameras.
-            const float calibration_constant = 1.2f;
-            return 1.0f / (calibration_constant * std::exp2(ev100));
-        }
+        float GetExposure() const;
 
         // planes/projection
         void SetProjection(ProjectionType projection);

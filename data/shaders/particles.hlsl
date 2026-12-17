@@ -2393,8 +2393,8 @@ particle_output main_ps(ps_input input)
         {
             // Thin vapor scatters a fraction of the incident light. Roll off
             // unoccluded sky fill in dark interiors without clipping its hue.
-            float peak = max(lit_color.r, max(lit_color.g, lit_color.b));
-            lit_color *= 0.25 / (1.0 + peak * get_effective_exposure());
+            float peak_nits = radiometric_to_photometric(max(lit_color.r, max(lit_color.g, lit_color.b)));
+            lit_color *= 0.25 / (1.0 + peak_nits * get_effective_exposure());
         }
     }
     else if (lighting_mode == particle_lighting_emissive)

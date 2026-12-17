@@ -28,6 +28,8 @@ namespace spartan
         static void Initialize();
         static void Shutdown();
         static void Load(const std::string& file_path, const uint32_t slice_index, RHI_Texture* texture);
+        // Decode one display pixel in place. SDR white is 1, HDR uses 80 nits per unit.
+        static void DecodeToLinearRec709(float rgb[3], ImageColorSpace color_space);
         // EXR output is linear Rec.709; HDR10 is converted to scRGB (1 = 80 nits).
         static void Save(const std::string& file_path, const uint32_t width, const uint32_t height, const uint32_t channel_count, const uint32_t bits_per_channel, void* data, ImageColorSpace color_space = ImageColorSpace::LinearRec709);
         // a jpeg with a gain map (ultra hdr): every viewer opens it as the sdr image, hdr aware ones (chrome, edge, android) apply the

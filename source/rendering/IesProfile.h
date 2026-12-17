@@ -30,6 +30,7 @@ namespace spartan
         float extent_rad   = 0.0f; // half angle of the tile, a spot using the profile takes it as its angle
         float solid_angle  = 0.0f; // integral of the peak normalized profile over the tile, steradians
         float peak_candela = 0.0f; // brightest direction in the file
+        float axis_factor  = 0.0f; // on-axis intensity divided by peak intensity
         float lumens       = 0.0f; // flux the file emits inside the tile, peak_candela * solid_angle
     };
 
@@ -41,6 +42,7 @@ namespace spartan
         // loads a file once and returns its 1 based atlas tile, 0 when the file cannot be used
         uint32_t acquire(const std::string& file_path);
         const IesProfileInfo* get_info(uint32_t slot);
+        float get_solid_angle(uint32_t slot, float angle);
 
         // null until the first profile is acquired
         RHI_Texture* get_atlas();

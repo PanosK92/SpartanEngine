@@ -58,6 +58,11 @@ namespace spartan
 
         void set_hdr_metadata(const VkSwapchainKHR& swapchain)
         {
+            // The HDR10 surface color space can be available without VK_EXT_hdr_metadata.
+            auto set_metadata = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(vkGetDeviceProcAddr(RHI_Context::device, "vkSetHdrMetadataEXT"));
+            if (!set_metadata)
+                return;
+
             VkHdrMetadataEXT hdr_metadata          = {};
             hdr_metadata.sType                     = VK_STRUCTURE_TYPE_HDR_METADATA_EXT;
             hdr_metadata.displayPrimaryRed.x       = 0.708f;
@@ -83,9 +88,7 @@ namespace spartan
                 return;
             }
 
-            PFN_vkSetHdrMetadataEXT pfnVkSetHdrMetadataEXT = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(RHI_Context::device , "vkSetHdrMetadataEXT");
-            SP_ASSERT(pfnVkSetHdrMetadataEXT != nullptr);
-            pfnVkSetHdrMetadataEXT(RHI_Context::device, 1, &swapchain, &hdr_metadata);
+            set_metadata(RHI_Context::device, 1, &swapchain, &hdr_metadata);
         }
 
         VkSurfaceCapabilitiesKHR get_surface_capabilities(const VkSurfaceKHR surface)
@@ -147,24 +150,24 @@ namespace spartan
         {
             vector<VkSurfaceFormatKHR> supported_formats = get_supported_surface_formats(surface);
 
-            // NV supports RHI_Format::B8R8G8A8_Unorm instead of RHI_Format::R8G8B8A8_Unorm
-            if ((*format) == RHI_Format::R8G8B8A8_Unorm && RHI_Device::GetPrimaryPhysicalDevice()->IsNvidia())
+            const auto supports = [&](RHI_Format candidate)
             {
-                (*format) = RHI_Format::B8R8G8A8_Unorm;
-            }
-
-            for (const VkSurfaceFormatKHR& supported_format : supported_formats)
-            {
-                bool support_format      = supported_format.format == vulkan_format[rhi_format_to_index(*format)];
-                bool support_color_space = supported_format.colorSpace == color_space;
-
-                if (support_format && support_color_space)
+                return any_of(supported_formats.begin(), supported_formats.end(), [&](const VkSurfaceFormatKHR& available)
                 {
-                    return true;
-                }
-            }
+                    return available.format == vulkan_format[rhi_format_to_index(candidate)] && available.colorSpace == color_space;
+                });
+            };
 
-            return false;
+            if (supports(*format))
+                return true;
+
+            if (color_space != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+                return false;
+            const auto alternative = *format == RHI_Format::R8G8B8A8_Unorm ? RHI_Format::B8R8G8A8_Unorm : RHI_Format::R8G8B8A8_Unorm;
+            if (!supports(alternative))
+                return false;
+            *format = alternative;
+            return true;
         }
 
         VkCompositeAlphaFlagBitsKHR get_supported_composite_alpha_format(const VkSurfaceKHR surface)
@@ -399,15 +402,21 @@ namespace spartan
     
         // check surface supports the requested format and color space, fall back to SDR if not supported
         VkColorSpaceKHR color_space = get_color_space(m_format);
-        if (!is_format_and_color_space_supported(static_cast<VkSurfaceKHR>(m_rhi_surface), &m_format, color_space))
+        const auto surface = static_cast<VkSurfaceKHR>(m_rhi_surface);
+        if (m_format == format_hdr && !is_format_and_color_space_supported(surface, &m_format, color_space))
         {
             SP_LOG_WARNING("HDR format (%s, %d) not supported by surface. Falling back to SDR."
                            "On NVIDIA Optimus laptops, switch to 'High-performance NVIDIA processor' in NVIDIA Control Panel or Windows Graphics Settings,"
                            "or update to NVIDIA driver 551.xx+ for Vulkan HDR support.", rhi_format_to_string(m_format), color_space);
 
             ConsoleRegistry::Get().SetValueFromString("r.hdr", "0");
-            m_format    = format_sdr; 
-            color_space = get_color_space(m_format); 
+            m_format    = format_sdr;
+            color_space = get_color_space(m_format);
+        }
+        if (m_format != format_hdr && !is_format_and_color_space_supported(surface, &m_format, color_space))
+        {
+            SP_LOG_ERROR("Surface supports neither RGBA8 nor BGRA8 SDR presentation");
+            return;
         }
 
         // only wait when replacing an in-flight swapchain, initial create has nothing to sync and
@@ -776,14 +785,8 @@ namespace spartan
     
         RHI_Format new_format = enabled ? format_hdr : format_sdr;
     
-        // nvidia supports B8R8G8A8_Unorm instead of R8G8B8A8_Unorm
-        if (new_format == RHI_Format::R8G8B8A8_Unorm && RHI_Device::GetPrimaryPhysicalDevice()->IsNvidia())
-        {
-            new_format = RHI_Format::B8R8G8A8_Unorm;
-        }
-    
         // the format is applied in Create, updating it here would mismatch pipelines rendering between SetHdr and Create
-        if (new_format != m_format)
+        if (enabled != IsHdr())
         {
             m_format_pending = new_format;
             m_is_dirty       = true;

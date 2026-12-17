@@ -609,7 +609,8 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         float3 traced;
         if (hit.hit)
         {
-            float3 diffuse  = hit.albedo * (1.0f - hit.metallic);
+            float3 diffuse, specular;
+            ray_surface_energy(hit, -mirror_dir, diffuse, specular);
             float3 radiance = hit.emission;
 
             float confidence;
@@ -640,13 +641,10 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
                 radiance += diffuse * indirect;
             }
 
-            float  hit_ndv   = max(saturate(dot(hit.normal, -mirror_dir)), 0.04f);
-            float3 hit_F0    = lerp(0.04f, hit.albedo, hit.metallic);
-            float2 hit_env   = ray_env_brdf(hit.roughness, hit_ndv);
             float3 hit_refl  = reflect(mirror_dir, hit.normal);
             float  hit_horiz = saturate(1.0f + dot(hit_refl, hit.geometric_normal));
             float3 sky_spec  = tex5.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(hit_refl), hit.roughness * hit.roughness * (mip_count - 1.0f)).rgb;
-            radiance        += sky_spec * (hit_F0 * hit_env.x + hit_env.y) * hit_horiz * hit_horiz * (confidence * cell_openness);
+            radiance        += sky_spec * specular * hit_horiz * hit_horiz * (confidence * cell_openness);
             traced           = radiance;
         }
         else
@@ -746,7 +744,8 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         sh_load_l2(tex_transparent_sky_sh, sky_sh);
         float3 ibl_diffuse = sh_irradiance_l2(surface.normal, sky_sh, max(surface.occlusion, 0.1f)) * INV_PI * diffuse_energy * surf_sky_openness;
 
-        surface_radiance = ((direct_diffuse + ibl_diffuse) * surface.albedo + direct_specular + reflection * spec_energy + surface.emissive) * surface.alpha;
+        // BRDF_Diffuse already includes albedo. Only the sky irradiance still needs it.
+        surface_radiance = (direct_diffuse + ibl_diffuse * surface.albedo + direct_specular + reflection * spec_energy + surface.emissive) * surface.alpha;
         transmittance    = (1.0f - surface.alpha).xxx;
     }
 

@@ -348,6 +348,17 @@ float2 ray_env_brdf(float roughness, float n_dot_v)
     return float2(-1.04f, 1.04f) * a004 + r.zw;
 }
 
+// Secondary hits use the split sum for their reflected fraction. Reserve it
+// before applying the unit-albedo lighting from the cache, as in primary IBL.
+void ray_surface_energy(RaySurface s, float3 view_dir, out float3 diffuse, out float3 specular)
+{
+    float  n_dot_v = max(saturate(dot(s.normal, view_dir)), 0.04f);
+    float3 f0      = lerp(0.04f, s.albedo, s.metallic);
+    float2 env     = ray_env_brdf(s.roughness, n_dot_v);
+    specular       = saturate(f0 * env.x + env.y);
+    diffuse        = s.albedo * (1.0f - s.metallic) * (1.0f - specular);
+}
+
 float ray_spatial_hash_unit(float2 pixel_xy)
 {
     return noise_blue(pixel_xy, false);
@@ -730,7 +741,8 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
 // not converged yet), diffuse bounce from the cache and sky specular weighted by cell openness
 float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky, float sky_mip_count, float2 pixel, uint light_count, bool deterministic_shadow = false)
 {
-    float3 diffuse  = s.albedo * (1.0f - s.metallic);
+    float3 diffuse, specular;
+    ray_surface_energy(s, view_dir, diffuse, specular);
     float3 radiance = s.emission;
 
     // smooth 2x2 tangent-plane filtered world radiance cache lookup eliminates 0.25m voxel tiles on secondary reflection hits
@@ -760,15 +772,12 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
     float3 indirect   = lerp(open_sky, cached, confidence);
     radiance         += diffuse * indirect;
 
-    float  n_dot_v    = max(saturate(dot(s.normal, view_dir)), 0.04f);
-    float3 F0         = lerp(0.04f, s.albedo, s.metallic);
-    float2 env        = ray_env_brdf(s.roughness, n_dot_v);
     float3 reflected  = reflect(-view_dir, s.normal);
     float  horizon    = saturate(1.0f + dot(reflected, s.geometric_normal));
     // only trust sky specular on secondary bounces once cache openness has been measured so indoor glossy hits never fire sky glints
     float  openness   = confidence * cell_openness;
     float3 sky_spec   = sky.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflected), s.roughness * s.roughness * (sky_mip_count - 1.0f)).rgb;
-    radiance         += sky_spec * (F0 * env.x + env.y) * horizon * horizon * openness;
+    radiance         += sky_spec * specular * horizon * horizon * openness;
     return radiance;
 }
 

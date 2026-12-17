@@ -133,7 +133,7 @@ namespace spartan
                 }
                 sum += row * sin(angle) * cos(angle);
             }
-            lux = static_cast<float>(sum * (2.0 * math::pi * math::pi * 683.0) / (double(w) * h));
+            lux = static_cast<float>(sum * (2.0 * math::pi * math::pi * lighting::lighting_luminous_efficacy) / (double(w) * h));
             if (!isfinite(lux) || lux <= 0.0f)
                 return nullptr;
             texture->PrepareForGpu();
@@ -1827,7 +1827,7 @@ namespace spartan
             m_frame_packet.has_directional_light     = true;
             m_frame_packet.sun_direction             = sun->GetEntity() ? sun->GetEntity()->GetForward() : Vector3::Down;
             m_frame_packet.sun_color                 = sun->GetColor();
-            m_frame_packet.sun_intensity             = sun->GetIntensityLumens();
+            m_frame_packet.sun_intensity             = sun->GetIntensityPhotometric(); // lux
             m_frame_packet.sun_intensity_radiometric = sun->GetIntensityRadiometric();
             m_frame_packet.sun_casts_shadows         = sun->GetFlag(LightFlags::Shadows);
         }
@@ -2405,6 +2405,9 @@ namespace spartan
         UpdateDrawCalls();
         TickUploadBindlessDependencies();
         UpdateFrameConstantBuffer();
+        // The primary packet is prepared later. Snapshot the preview camera
+        // here so its meter and frame constants use the same view.
+        PrepareFramePacket(true, true, false);
         ProduceFrame();
 
         // runs on the display ready frame, after post process, so the backdrop stays flat
@@ -6033,7 +6036,7 @@ namespace spartan
         {
             Sb_Light& sun         = m_bindless_lights[0];
             sun.color             = Color(1.0f, 1.0f, 1.0f, 1.0f);
-            sun.intensity         = 85000.0f / 683.0f; // lux to radiometric, matches Light::GetIntensityRadiometric
+            sun.intensity         = 85000.0f / lighting::lighting_luminous_efficacy;
             sun.direction         = Vector3(0.35f, -0.82f, -0.45f).Normalized();
             sun.direction_right   = Vector3(0.79f, 0.0f, 0.61f).Normalized();
             sun.flags             = 1 << 0; // directional, deliberately without shadows or volumetrics
@@ -9738,11 +9741,15 @@ namespace spartan
         if (denoiser.preview_valid)
             target = denoiser.preview.get();
 
-        // Exposure and display encoding are still required to display linear radiance.
-        Pass_AutoExposure(history.accumulation.get());
+        // Meter the accumulated radiance only in automatic mode. Manual
+        // exposure comes directly from the camera in the frame constants.
+        if (m_frame_packet.camera_auto_exposure_enabled)
+        {
+            Pass_AutoExposure(history.accumulation.get());
+            RHI_CommandList::Blit(GetRenderTarget(Renderer_RenderTarget::auto_exposure),
+                GetRenderTarget(Renderer_RenderTarget::auto_exposure_previous), false);
+        }
         Pass_Tonemap(target, output);
-        RHI_CommandList::Blit(GetRenderTarget(Renderer_RenderTarget::auto_exposure),
-            GetRenderTarget(Renderer_RenderTarget::auto_exposure_previous), false);
         Pass_Screenshot(target);
         m_taau_reset_history = true;
         m_pass_state.hiz_history_valid = false;
@@ -9893,6 +9900,29 @@ namespace spartan
         RHI_SyncPrimitive* uploads_timeline_ptr = m_frame_packet.tlas_prepared_on_main ? m_frame_packet.uploads_timeline : uploads.timeline.get();
         const uint64_t uploads_timeline_val     = m_frame_packet.tlas_prepared_on_main ? m_frame_packet.uploads_value : uploads.value;
 
+        // Raster and path tracing share the view's meter. Both must start at
+        // the measured target when the camera, mode or history texture changes.
+        Camera* exposure_camera = m_frame_packet.valid ? m_frame_packet.camera_identity : GetViewCamera();
+        const bool has_early_camera = exposure_camera != nullptr;
+        const bool auto_exposure_enabled = has_early_camera && (m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_enabled
+            : exposure_camera->GetExposureMode() == CameraExposureMode::automatic);
+        RHI_Texture* tex_exposure_previous = GetRenderTarget(Renderer_RenderTarget::auto_exposure_previous);
+        auto& exposure = view().exposure;
+        exposure.history_reset = auto_exposure_enabled &&
+            (exposure_camera != exposure.camera || tex_exposure_previous != exposure.history_texture || !exposure.was_automatic);
+        exposure.camera          = exposure_camera;
+        exposure.history_texture = tex_exposure_previous;
+        exposure.was_automatic   = auto_exposure_enabled;
+        if (exposure.history_reset)
+        {
+            // Record the clear before the geometry submission that async GI
+            // waits on. Both queues can sample the old exposure for lighting.
+            RHI_Device::Bind(RHI_Frame_List::Graphics);
+            RHI_CommandList::ClearTexture(tex_exposure_previous, Color::standard_black);
+            if (RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent())
+                RHI_CommandList::PrepareTextureForCompute(tex_exposure_previous);
+        }
+
         if (IsPathTracingActive())
         {
             RHI_Device::Bind(RHI_Frame_List::ComputeA);
@@ -9933,8 +9963,6 @@ namespace spartan
             m_pass_state.path_tracing.environment_path.clear();
             ResetPathTracing();
         }
-
-        const bool has_early_camera = m_frame_packet.valid ? m_frame_packet.has_camera : (Renderer::GetViewCamera() != nullptr);
 
         // Reuse the visibility result only after the frame slot's GPU work has
         // completed. Keep water after a positive result to cover camera motion.
@@ -10020,22 +10048,10 @@ namespace spartan
         m_cross_queue_sync.pending_compute_timeline_value = batch_a_value;
         RHI_Device::SetFrameWait(batch_a_timeline, batch_a_value);
 
-        // Fog uses the previous exposure for light rejection. On a reset it
-        // must run on graphics after the texture has been cleared.
-        RHI_Texture* tex_exposure_previous = GetRenderTarget(Renderer_RenderTarget::auto_exposure_previous);
-        const bool auto_exposure_enabled = has_early_camera && (m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_enabled
-            : Renderer::GetViewCamera()->GetExposureMode() == CameraExposureMode::automatic);
-        if (has_early_camera)
-        {
-            Camera* camera = m_frame_packet.valid ? m_frame_packet.camera_identity : Renderer::GetViewCamera();
-            auto& exposure = Renderer::view().exposure;
-            exposure.history_reset = auto_exposure_enabled &&
-                (camera != exposure.camera || tex_exposure_previous != exposure.history_texture || !exposure.was_automatic);
-        }
-
         // Inland fog samples the sky, TLAS and the last ocean state. It needs
         // no screen-space inputs, so it can share the sky submission during culling.
-        const bool fog_with_sky = update_skysphere && fog_prepared_async && !water_visible && !Renderer::view().exposure.history_reset &&
+        // On a meter reset, fog must wait for the graphics queue to clear the previous exposure.
+        const bool fog_with_sky = update_skysphere && fog_prepared_async && !water_visible && !exposure.history_reset &&
             !IsRestirActive() && RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
         RHI_CommandList* sky_commands = nullptr;
         RHI_Work sky_work;
@@ -10260,14 +10276,6 @@ namespace spartan
                     gi_after_clouds ? 0 : cloud_dependency->value
                 );
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
-            }
-
-            if (Renderer::view().exposure.history_reset)
-            {
-                RHI_CommandList::ClearTexture(
-                    tex_exposure_previous,
-                    Color::standard_black
-                );
             }
 
             // Graphics waits for the sky before sampling it in fog or reflections.

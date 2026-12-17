@@ -181,19 +181,6 @@ bool restir_pdf_valid(float pdf)
 // nee
 static const float MIN_AREA_LIGHT_SOLID_ANGLE = 1e-4f;
 
-// smooth range window matching compute_attenuation_range in common_structs.hlsl, keeps restir falloff consistent with raster
-float restir_range_window(float dist, float range)
-{
-    if (range <= 0.0f)
-    {
-        return 0.0f;
-    }
-    float ratio  = dist / range;
-    float ratio2 = ratio * ratio;
-    float window = saturate(1.0f - ratio2 * ratio2);
-    return window * window;
-}
-
 // spot cone shared by the primary nee candidate and the reuse re-evaluation
 float restir_spot_factor(LightParameters light, float3 dir_to_light)
 {
@@ -227,7 +214,7 @@ bool restir_dirac_light_radiance(uint light_index, float3 pos, out float3 radian
         return true;
     }
 
-    float attenuation = restir_range_window(dist, light.range) / (dist * dist + 0.0001f);
+    float attenuation = lighting_range_window(dist, light.range) * lighting_inverse_square(distance_sq);
     attenuation      *= restir_spot_factor(light, to / dist);
     radiance          = light.color.rgb * light.intensity * attenuation;
     return true;
@@ -829,7 +816,7 @@ bool restir_reconstruct_area_endpoint(inout PathSample s, float3 origin)
     LightParameters light = light_parameters[s.endpoint_light];
     s.rc_normal = light.direction;
     s.rc_geometric_normal = light.direction;
-    s.rc_L_nee = light.color.rgb * light.intensity * restir_range_window(length(s.rc_pos - origin), light.range);
+    s.rc_L_nee = light.color.rgb * light.intensity * lighting_range_window(length(s.rc_pos - origin), light.range);
     return all(isfinite(s.rc_L_nee));
 }
 
@@ -1523,7 +1510,6 @@ float restir_area_endpoint_mis(uint path_length, bool is_nee, float nee_pdf, flo
 
 float light_pick_weight(LightParameters l);
 float compute_total_light_weight();
-float restir_range_window(float distance, float range);
 
 float restir_analytic_area_source_pdf(uint light_index, float3 origin, float3 endpoint, float3 direction, uint vertex)
 {
@@ -1589,7 +1575,7 @@ bool restir_trace_analytic_area_light(float3 origin, float3 direction, float max
         float3 up = normalize(cross(light.direction, right));
         if (abs(dot(rel, right)) <= 0.5f * light.area_width && abs(dot(rel, up)) <= 0.5f * light.area_height)
         {
-            float atten = restir_range_window(t, light.range);
+            float atten = lighting_range_window(t, light.range);
             if (atten > 0.0f)
             {
                 hit_index = i;
@@ -2235,14 +2221,14 @@ RestirLightSample sample_direct_lighting_at_vertex(
                     float cosine = dot(light.direction, -candidate.direction);
                     if (cosine <= 0.0f) continue;
                     point_pdf = distance_sq / (light.area_width * light.area_height * cosine);
-                    attenuation = restir_range_window(distance, light.range);
+                    attenuation = lighting_range_window(distance, light.range);
                 }
                 else
                 {
                     if (light.range <= 0.0f || distance >= light.range) continue;
                     candidate.endpoint_dirac = true;
                     candidate.endpoint_normal = -candidate.direction;
-                    attenuation = restir_range_window(distance, light.range) / (distance_sq + 0.0001f);
+                    attenuation = lighting_range_window(distance, light.range) * lighting_inverse_square(distance_sq);
                     attenuation *= restir_spot_factor(light, candidate.direction);
                 }
             }

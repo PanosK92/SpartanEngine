@@ -129,58 +129,9 @@ namespace spartan
         s_frame_latency_by_swapchain.erase(it);
     }
 
-    // cache last applied color space per swapchain so resize does not re-spam SetHDRMetaData
+    // SetColorSpace1 describes the encoding. Windows recommends mapping to
+    // the current monitor's peak instead of sending static HDR10 metadata.
     static unordered_map<IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE> s_color_space_by_swapchain;
-    static unordered_map<IDXGISwapChain3*, bool> s_hdr10_metadata_active;
-
-    static void clear_hdr_metadata(IDXGISwapChain3* swapchain)
-    {
-        const auto it = s_hdr10_metadata_active.find(swapchain);
-        if (it == s_hdr10_metadata_active.end() || !it->second)
-        {
-            return;
-        }
-
-        Microsoft::WRL::ComPtr<IDXGISwapChain4> swapchain4;
-        if (FAILED(swapchain->QueryInterface(IID_PPV_ARGS(&swapchain4))))
-        {
-            return;
-        }
-        swapchain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
-        s_hdr10_metadata_active[swapchain] = false;
-    }
-
-    static void set_hdr_metadata(IDXGISwapChain3* swapchain)
-    {
-        Microsoft::WRL::ComPtr<IDXGISwapChain4> swapchain4;
-        if (FAILED(swapchain->QueryInterface(IID_PPV_ARGS(&swapchain4))))
-        {
-            return;
-        }
-
-        // chromaticity in units of 0.00002, luminance in nits
-        DXGI_HDR_METADATA_HDR10 meta = {};
-        meta.RedPrimary[0]               = static_cast<UINT16>(0.708f * 50000.0f);
-        meta.RedPrimary[1]               = static_cast<UINT16>(0.292f * 50000.0f);
-        meta.GreenPrimary[0]             = static_cast<UINT16>(0.170f * 50000.0f);
-        meta.GreenPrimary[1]             = static_cast<UINT16>(0.797f * 50000.0f);
-        meta.BluePrimary[0]              = static_cast<UINT16>(0.131f * 50000.0f);
-        meta.BluePrimary[1]              = static_cast<UINT16>(0.046f * 50000.0f);
-        meta.WhitePoint[0]               = static_cast<UINT16>(0.3127f * 50000.0f);
-        meta.WhitePoint[1]               = static_cast<UINT16>(0.3290f * 50000.0f);
-        meta.MaxMasteringLuminance       = static_cast<UINT>(Display::GetLuminanceMax());
-        meta.MinMasteringLuminance       = static_cast<UINT>(0.001f * 10000.0f);
-        meta.MaxContentLightLevel        = 2000;
-        meta.MaxFrameAverageLightLevel   = 500;
-
-        HRESULT result = swapchain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof(meta), &meta);
-        if (FAILED(result))
-        {
-            SP_LOG_WARNING("Failed to set DXGI HDR10 metadata");
-            return;
-        }
-        s_hdr10_metadata_active[swapchain] = true;
-    }
 
     static bool set_swapchain_color_space(IDXGISwapChain3* swapchain, const RHI_Format format)
     {
@@ -192,7 +143,7 @@ namespace spartan
         DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         if (format == RHI_Format::R16G16B16A16_Float)
         {
-            // linear rec.709, 1.0 = 80 nits, required for windowed d3d12 hdr
+            // linear scRGB, 1.0 = 80 nits
             color_space = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
         }
         else if (format == RHI_Format::R10G10B10A2_Unorm)
@@ -222,16 +173,6 @@ namespace spartan
         }
         s_color_space_by_swapchain[swapchain] = color_space;
 
-        // hdr10 metadata goes with the pq color space
-        if (format == RHI_Format::R10G10B10A2_Unorm)
-        {
-            set_hdr_metadata(swapchain);
-        }
-        else
-        {
-            clear_hdr_metadata(swapchain);
-        }
-
         return true;
     }
 
@@ -240,7 +181,6 @@ namespace spartan
         if (swapchain)
         {
             s_color_space_by_swapchain.erase(swapchain);
-            s_hdr10_metadata_active.erase(swapchain);
         }
     }
 

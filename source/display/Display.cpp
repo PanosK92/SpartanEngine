@@ -19,6 +19,8 @@ SP_WARNINGS_OFF
 #include <wrl.h>
 #endif
 #include <SDL3/SDL_video.h>
+#include <algorithm>
+#include <cmath>
 #include <future>
 SP_WARNINGS_ON
 //==========================
@@ -35,7 +37,8 @@ namespace spartan
         bool display_modes_enumerated = false;
         bool luminance_max_valid = false;
         bool sdr_white_nits_valid = false;
-        float luminance_max = 350.0f;
+        constexpr float fallback_peak_nits = 350.0f;
+        float luminance_max = fallback_peak_nits;
         float sdr_white_nits = 203.0f;
 
         float cache_luminance_max(const float value)
@@ -57,94 +60,47 @@ namespace spartan
 
         float query_luminance_max()
         {
-            float value = 350.0f;
-
             #if defined(_WIN32)
             #pragma comment(lib, "dxgi.lib")
 
-            // create dxgi factory
-            Microsoft::WRL::ComPtr<IDXGIFactory6> factory;
+            // Match the monitor used for SDR white. On hybrid systems it may
+            // be attached to a different adapter from the one rendering.
+            const HMONITOR monitor = MonitorFromWindow(static_cast<HWND>(Window::GetHandleRaw()), MONITOR_DEFAULTTONEAREST);
+            if (!monitor)
+            {
+                return fallback_peak_nits;
+            }
+
+            Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
             if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
             {
                 SP_LOG_ERROR("Failed to create DXGI factory");
-                return value;
+                return fallback_peak_nits;
             }
 
-            // enumerate and get the primary adapter (gpu)
             Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-            for (UINT i = 0; DXGI_ERROR_NOT_FOUND != factory->EnumAdapters1(i, &adapter); ++i)
+            for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &adapter)); ++i)
             {
-                DXGI_ADAPTER_DESC1 desc;
-                adapter->GetDesc1(&desc);
-                if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+                Microsoft::WRL::ComPtr<IDXGIOutput> output;
+                for (UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, &output)); ++j)
                 {
-                    continue;
-                }
-
-                break;
-            }
-
-            if (!adapter)
-            {
-                SP_LOG_ERROR("No DXGI adapter found");
-                return value;
-            }
-
-            // find primary display by detecting which display is being intersected the most by the engine window
-            Microsoft::WRL::ComPtr<IDXGIOutput> output_primary;
-            {
-                UINT i = 0;
-                Microsoft::WRL::ComPtr<IDXGIOutput> output_current;
-                float best_intersection_area = -1;
-                RECT window_rect;
-                GetWindowRect(static_cast<HWND>(Window::GetHandleRaw()), &window_rect);
-                while (adapter->EnumOutputs(i, &output_current) != DXGI_ERROR_NOT_FOUND)
-                {
-                    // get the rectangle bounds of the app window
-                    int ax1 = window_rect.left;
-                    int ay1 = window_rect.top;
-                    int ax2 = window_rect.right;
-                    int ay2 = window_rect.bottom;
-
-                    // get the rectangle bounds of current output
-                    DXGI_OUTPUT_DESC desc;
-                    if (FAILED(output_current->GetDesc(&desc)))
+                    Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
+                    DXGI_OUTPUT_DESC1 desc = {};
+                    if (FAILED(output.As(&output6)) || FAILED(output6->GetDesc1(&desc)) || desc.Monitor != monitor)
                     {
-                        SP_LOG_ERROR("Failed to get output description");
-                        return value;
+                        continue;
                     }
 
-                    RECT r  = desc.DesktopCoordinates;
-                    int bx1 = r.left;
-                    int by1 = r.top;
-                    int bx2 = r.right;
-                    int by2 = r.bottom;
-
-                    // compute the intersection
-                    int intersect_area = max(0, min(ax2, bx2) - max(ax1, bx1)) * max(0, min(ay2, by2) - max(ay1, by1));
-                    if (intersect_area > best_intersection_area)
+                    // Match the GT7 paper white floor and the ST 2084 ceiling.
+                    if (std::isfinite(desc.MaxLuminance) && desc.MaxLuminance > 0.0f)
                     {
-                        output_primary = output_current;
-                        best_intersection_area = static_cast<float>(intersect_area);
+                        return std::clamp(desc.MaxLuminance, 250.0f, 10000.0f);
                     }
-
-                    i++;
-                }
-            }
-
-            // get display capabilities
-            Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
-            if (SUCCEEDED(output_primary.As(&output6)))
-            {
-                DXGI_OUTPUT_DESC1 desc;
-                if (SUCCEEDED(output6->GetDesc1(&desc)))
-                {
-                    value = desc.MaxLuminance;
                 }
             }
             #endif
 
-            return value;
+            return fallback_peak_nits;
         }
     }
 
@@ -350,6 +306,8 @@ namespace spartan
 
     void Display::InvalidateProperties()
     {
+        // A pending startup query may describe the previous HDR state.
+        luminance_max_task = {};
         luminance_max_valid = false;
         sdr_white_nits_valid = false;
     }

@@ -546,28 +546,7 @@ namespace spartan
                         converted[index + 2] = bits_per_channel == 16 ? half_to_float(src_half[index + 2]) : src_float[index + 2];
                         converted[index + 3] = bits_per_channel == 16 ? half_to_float(src_half[index + 3]) : src_float[index + 3];
 
-                        float* rgb = converted.data() + index;
-                        if (color_space == ImageColorSpace::Srgb)
-                        {
-                            for (uint32_t c = 0; c < 3; c++)
-                            {
-                                rgb[c] = rgb[c] <= 0.04045f ? rgb[c] / 12.92f : pow((rgb[c] + 0.055f) / 1.055f, 2.4f);
-                            }
-                        }
-                        else if (color_space == ImageColorSpace::Hdr10)
-                        {
-                            // ST.2084 to linear Rec.2020, expressed in scRGB units.
-                            for (uint32_t c = 0; c < 3; c++)
-                            {
-                                const float p = pow(saturate_float(rgb[c]), 1.0f / 78.84375f);
-                                rgb[c] = pow(max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f) * 125.0f;
-                            }
-                            const float r = rgb[0], g = rgb[1], b = rgb[2];
-                            // Retain negative and >1 values: they carry HDR/wide gamut.
-                            rgb[0] =  1.6604910f * r - 0.5876411f * g - 0.0728499f * b;
-                            rgb[1] = -0.1245505f * r + 1.1328999f * g - 0.0083494f * b;
-                            rgb[2] = -0.0181508f * r - 0.1005789f * g + 1.1187297f * b;
-                        }
+                        ImageImporter::DecodeToLinearRec709(converted.data() + index, color_space);
                     }
                 }
             }, height);
@@ -677,6 +656,31 @@ namespace spartan
 
             SP_ASSERT(segment.size() == jpeg_mpf_segment_size);
             return segment;
+        }
+    }
+
+    void ImageImporter::DecodeToLinearRec709(float rgb[3], ImageColorSpace color_space)
+    {
+        if (color_space == ImageColorSpace::Srgb)
+        {
+            for (uint32_t c = 0; c < 3; c++)
+            {
+                rgb[c] = rgb[c] <= 0.04045f ? rgb[c] / 12.92f : pow((rgb[c] + 0.055f) / 1.055f, 2.4f);
+            }
+        }
+        else if (color_space == ImageColorSpace::Hdr10)
+        {
+            // ST.2084 to linear Rec.2020, expressed in scRGB units.
+            for (uint32_t c = 0; c < 3; c++)
+            {
+                const float p = pow(saturate_float(rgb[c]), 1.0f / 78.84375f);
+                rgb[c] = pow(max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f) * 125.0f;
+            }
+            const float r = rgb[0], g = rgb[1], b = rgb[2];
+            // Retain negative and >1 values: they carry HDR/wide gamut.
+            rgb[0] =  1.6604910f * r - 0.5876411f * g - 0.0728499f * b;
+            rgb[1] = -0.1245505f * r + 1.1328999f * g - 0.0083494f * b;
+            rgb[2] = -0.0181508f * r - 0.1005789f * g + 1.1187297f * b;
         }
     }
 

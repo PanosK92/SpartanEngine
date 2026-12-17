@@ -23,11 +23,13 @@ static const uint  metering_max_dimension  = 128;    // mip size used for meteri
 static const float weight_fixed_point      = 1024.0f;
 
 groupshared uint g_histogram[histogram_bin_count];
+groupshared uint g_bin_fraction[histogram_bin_count];
 
 [numthreads(16, 16, 1)]
 void main_cs(uint group_index : SV_GroupIndex)
 {
     g_histogram[group_index] = 0;
+    g_bin_fraction[group_index] = 0;
     GroupMemoryBarrierWithGroupSync();
 
     // pick a mip small enough to be cheap but large enough to preserve the luminance distribution
@@ -53,7 +55,8 @@ void main_cs(uint group_index : SV_GroupIndex)
         uint y = (i / sample_w) * step_y;
 
         float3 color   = tex.Load(int3(x, y, mip)).rgb;
-        float lum_nits = dot(radiometric_to_photometric(color), float3(0.2126f, 0.7152f, 0.0722f));
+        color = max(select(isfinite(color), color, 0.0f), 0.0f);
+        float lum_nits = luminance(radiometric_to_photometric(color));
 
         // photographic center weighted metering mask
         float2 ndc   = (float2(x + 0.5f, y + 0.5f) / float2(w, h)) * 2.0f - 1.0f;
@@ -69,12 +72,15 @@ void main_cs(uint group_index : SV_GroupIndex)
             weight *= depth > 0.0f ? 1.0f : 0.12f;
         }
 
-        // nan resolves to the histogram floor through the max below
         float log2_lum   = log2(max(lum_nits, exp2(histogram_log2_min)));
         float normalized = saturate((log2_lum - histogram_log2_min) / (histogram_log2_max - histogram_log2_min));
-        uint bin         = (uint)(normalized * (histogram_bin_count - 1) + 0.5f);
-
-        InterlockedAdd(g_histogram[bin], (uint)(weight * weight_fixed_point));
+        // Retain the mean within each bin so a uniform patch meters continuously
+        // instead of jumping by 0.1 EV. 128² samples * 1024 * 255 fits in uint.
+        float position = normalized * (histogram_bin_count - 1);
+        uint bin = (uint)position;
+        uint sample_weight = (uint)(weight * weight_fixed_point);
+        InterlockedAdd(g_histogram[bin], sample_weight);
+        InterlockedAdd(g_bin_fraction[bin], (uint)(frac(position) * 255.0f * sample_weight + 0.5f));
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -98,8 +104,11 @@ void main_cs(uint group_index : SV_GroupIndex)
     for (uint bin = 0; bin < histogram_bin_count; bin++)
     {
         float bin_weight  = g_histogram[bin];
+        if (bin_weight == 0.0f)
+            continue;
         float band_weight = max(min(cumulative + bin_weight, weight_high) - max(cumulative, weight_low), 0.0f);
-        float bin_log2    = histogram_log2_min + (bin / (float)(histogram_bin_count - 1)) * (histogram_log2_max - histogram_log2_min);
+        float position    = bin + g_bin_fraction[bin] / (255.0f * bin_weight);
+        float bin_log2    = lerp(histogram_log2_min, histogram_log2_max, position / (histogram_bin_count - 1));
         log2_sum         += bin_log2 * band_weight;
         weight_sum       += band_weight;
         cumulative       += bin_weight;
@@ -107,22 +116,11 @@ void main_cs(uint group_index : SV_GroupIndex)
     float avg_nits = exp2(log2_sum / max(weight_sum, 0.000001f));
     avg_nits       = clamp(avg_nits, avg_nits_min, avg_nits_max);
 
-    // Meter to middle grey in scene-linear display units. A luminance-dependent
-    // daytime key approached 0.7 (near display white after the output transfer),
-    // so entering a shaded forest raised its midtones and bleached sunlit leaves.
-    // Keep headroom for highlights; artistic bias belongs in compensation.
-    float key = 0.22f;
-    // Retain the low-light adaptation curve so night is not lifted to middle grey.
-    float dark_t = saturate((log2(avg_nits + 1e-4f) + 2.0f) / 8.0f);
-    key = lerp(0.018f, key, dark_t * dark_t);
-
-    // exposure compensation is an artist controlled bias in stops, positive brightens
+    // Use the same saturation exposure as the manual camera. Retain the
+    // night adaptation limit (EV100 ~1.47) before applying compensation.
+    float metered_ev100 = lighting_meter_ev100(avg_nits);
     float exposure_compensation = pass_float(pass_auto_exposure::exposure_compensation);
-
-    // map the metered average to the key in display units where 1 is paper white
-    // Limit the meter before compensation, so +1 stop always doubles exposure,
-    // including at night. 0.30 is an artistic adaptation limit (about EV 1.47).
-    float target_exposure = min(key / avg_nits, 0.30f) * exp2(exposure_compensation);
+    float target_exposure = min(lighting_exposure_from_ev100(metered_ev100), 0.30f) * exp2(exposure_compensation);
 
     float prev_exposure = tex2.Load(int3(0, 0, 0)).r;
     if (!isfinite(prev_exposure) || prev_exposure <= 0.0f)

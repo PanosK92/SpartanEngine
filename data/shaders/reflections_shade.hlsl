@@ -368,7 +368,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             if (pass_bool(pass_reflections_shade::light_culling))
             {
                 float3 center_to_light = is_directional ? -light_p.direction : light_p.position - position;
-                if (dot(normal, center_to_light) <= 0.0f)
+                // A panel's integrated light direction can be above the horizon
+                // even when the direction to its center is below it.
+                if (!is_area && dot(normal, center_to_light) <= 0.0f)
                     continue;
                 if (!is_directional)
                 {

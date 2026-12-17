@@ -169,9 +169,31 @@ Open [the lighting example](../worlds/lighting_example.world), which starts in *
 
 Use the fins on the left to compare shadow edges and the spheres on the right to compare reflection width. Differences on the spheres also depend on the reflection pipeline, so the center exhibit is the clearest test of diffuse color transfer.
 
+## From light to display
+
+[`Light`](../source/world/components/Light.cpp) converts the authored intensity before the renderer uploads it. Distances are in metres. The table shows the quantities before the common storage scale.
+
+| Source | Authored quantity | Quantity used in shading |
+| --- | --- | --- |
+| Sun | Illuminance in lux above the atmosphere | Lux attenuated by atmospheric transmission at the surface |
+| Point | Flux in lumens | Candela = lumens / (4π) |
+| Spot | Flux in lumens | Peak candela = lumens / effective beam solid angle in steradians, including the soft edge or IES profile |
+| One-sided rectangular panel | Flux in lumens | Luminance in nits = lumens / (π × area in m²) |
+
+A 1,000 lumen point source emits about 79.6 candela in every direction. A surface facing it at 2 m receives 19.9 lux before shadows and range fading. A perfectly diffuse 18% grey card then sends about 1.14 nits toward the camera (`19.9 × 0.18 / π`). One nit is one candela per square metre. Electrical watts alone cannot tell you a bulb's output in lumens.
+
+Lighting, emissive materials, reflections and bloom use linear Rec.709 RGB. Spartan divides photometric values by 683 for storage. The [meter](../data/shaders/auto_exposure.hlsl) and [output pass](../data/shaders/output.hlsl) each undo that scale when reading the scene. The meter writes a multiplier and leaves the scene untouched. Vendor upscalers temporarily rescale the image and reverse that step afterward.
+
 ## Camera
 
-[`Camera`](../source/world/components/Camera.h) is physically based: aperture (f-stop), shutter speed and ISO determine exposure (EV100) in manual mode; automatic mode adapts from scene luminance with compensation. Aperture and shutter speed also drive depth of field and motion blur. Tonemappers are ACES, AgX, Reinhard, ACES Nautilus and Gran Turismo 7 (default), with HDR10 output.
+The [manual camera](../source/world/components/Camera.cpp) uses `EV100 = log2(f_number² / shutter_seconds × 100 / ISO)`. The [automatic meter](../data/shaders/auto_exposure.hlsl) selects the centre-weighted 50th–90th percentile band, downweights sky and uses its geometric mean luminance L in nits. Its reflected-light calibration is `EV100 = log2(L × 100 / 12.5)`. Both use [the same saturation exposure](../data/shaders/shared_lighting.h), `1 / (1.2 × 2^EV100)`. A uniform 128-nit field meters at EV100 10, equivalent to f/4, 1/64 s, ISO 100. Automatic mode limits the meter to 20,000 nits and the maximum multiplier to 0.30 before compensation. Adding one stop doubles the target multiplier. Adaptation interpolates in stops.
+
+The output pass applies camera exposure and the scene grade once. For the default [GT7 ICtCp operator](https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp), relative white maps to 2.5 linear Rec.2020 framebuffer units (250 nits at 100 nits per unit). Highlights can exceed this input reference white.
+
+- **SDR** uses the 250-nit curve and scales the result by 0.4. Conversion to Rec.709 and clipping to the destination gamut precede sRGB encoding. The headset uses a linear SDR intermediate and its sRGB target encodes on write.
+- **HDR10** uses the monitor peak within 250–10,000 nits, then encodes absolute Rec.2020 luminance with ST 2084 (PQ). The desktop SDR white setting scales the UI independently. The shader also supports linear scRGB at 80 nits per unit.
+
+Finite light ranges, approximate specular lobes, the compressed visible solar disc and indirect-light outlier limits remain real-time approximations. The direct sun uses its own illuminance.
 
 ## Materials
 

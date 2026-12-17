@@ -27,6 +27,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rhi/RHI_Buffer.h"
 #include "../rhi/RHI_CommandList.h"
 #include "../rhi/RHI_Device.h"
+#include "../rhi/RHI_SwapChain.h"
+#include "../../data/shaders/shared_lighting.h"
 #include "../world/World.h"
 #include "../world/Entity.h"
 #include "../world/components/Camera.h"
@@ -224,6 +226,35 @@ namespace spartan
             pixel[1] = 0x7e00; // NaN must fail
             valid &= !ValidateCenterPixel(pixel, 1, 1, 16, 4);
             if (!valid) error = "Pixel validation accepted invalid output or rejected green";
+            return valid;
+        });
+        RunTest("Render.Photometry", [](std::string& error)
+        {
+            Entity* entity = World::CreateEntity();
+            Camera* camera = entity->AddComponent<Camera>();
+            camera->SetExposureMode(CameraExposureMode::manual);
+            camera->SetAperture(4.0f);
+            camera->SetShutterSpeed(1.0f / 64.0f);
+            camera->SetIso(100.0f);
+            const float exposure = camera->GetExposure();
+            const float metered = lighting::lighting_exposure_from_ev100(lighting::lighting_meter_ev100(128.0f));
+            bool valid = std::abs(exposure * 1.2f * 1024.0f - 1.0f) < 1e-5f && std::abs(exposure - metered) < 1e-8f;
+            camera->SetIso(200.0f);
+            valid &= std::abs(camera->GetExposure() - 2.0f * exposure) < 1e-8f;
+            if (!valid) error = "Manual and metered EV100 calibration disagree";
+
+            Light* light = entity->AddComponent<Light>();
+            light->SetLightType(LightType::Point);
+            light->SetIntensity(400.0f * math::pi); // 100 cd
+            valid &= std::abs(light->GetIlluminanceAt(2.0f) - 25.0f) < 0.001f;
+            light->SetLightType(LightType::Area);
+            light->SetAreaWidth(2.0f);
+            light->SetAreaHeight(1.0f);
+            light->SetIntensity(200.0f * math::pi); // 100 cd/m²
+            valid &= std::abs(light->GetIntensityRadiometric() * lighting::lighting_luminous_efficacy - 100.0f) < 0.001f;
+            valid &= std::abs(light->GetIlluminanceAt(0.0f) - 100.0f * math::pi) < 0.001f;
+            if (!valid && error.empty()) error = "Light flux or illuminance conversion failed";
+            World::RemoveEntity(entity);
             return valid;
         });
         RunTest("Road.VerticalProfile", [](std::string& error)
@@ -1032,9 +1063,18 @@ namespace spartan
             return (value & 0x8000) ? -magnitude : magnitude;
         };
         const uint16_t* pixel = static_cast<const uint16_t*>(data) + (static_cast<size_t>(height / 2) * width + width / 2) * 4;
-        const float r = half_to_float(pixel[0]), g = half_to_float(pixel[1]), b = half_to_float(pixel[2]);
-        SP_LOG_INFO("Render fixture center RGB: %.5f, %.5f, %.5f", r, g, b);
-        return std::isfinite(r) && std::isfinite(g) && std::isfinite(b) && g > std::max(r, b) * 1.5f + 0.01f;
+        float rgb[] = { half_to_float(pixel[0]), half_to_float(pixel[1]), half_to_float(pixel[2]) };
+        if (!std::isfinite(rgb[0]) || !std::isfinite(rgb[1]) || !std::isfinite(rgb[2]))
+            return false;
+
+        // A green Rec.709 emitter has nonzero red and blue in PQ Rec.2020.
+        // Compare the channel ratios in the original linear primaries.
+        const RHI_SwapChain* swapchain = RHI_Device::GetSwapChain();
+        const bool hdr = swapchain && swapchain->IsHdr();
+        const bool pq = hdr && swapchain->GetFormat() == RHI_Format::R10G10B10A2_Unorm;
+        ImageImporter::DecodeToLinearRec709(rgb, pq ? ImageColorSpace::Hdr10 : (hdr ? ImageColorSpace::LinearRec709 : ImageColorSpace::Srgb));
+        SP_LOG_INFO("Render fixture linear Rec.709: %.5f, %.5f, %.5f", rgb[0], rgb[1], rgb[2]);
+        return rgb[1] > std::max(rgb[0], rgb[2]) * 1.5f + 0.01f;
     }
 
     bool SmokeTest::Test_Render_BasicCube(std::string& out_error)

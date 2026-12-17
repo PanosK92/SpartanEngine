@@ -361,7 +361,8 @@ namespace spartan
         void set_hdr_metadata(void* swapchain, const VkHdrMetadataEXT* metadata)
         {
             VkSwapchainKHR vk_swapchain = static_cast<VkSwapchainKHR>(swapchain);
-            functions.pOutSetHdrMetadataEXT(RHI_Context::device, 1, &vk_swapchain, metadata);
+            if (functions.pOutSetHdrMetadataEXT)
+                functions.pOutSetHdrMetadataEXT(RHI_Context::device, 1, &vk_swapchain, metadata);
         }
     }
     #else

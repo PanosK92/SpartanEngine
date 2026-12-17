@@ -212,8 +212,11 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
         float  solid_angle;
         sample_spherical_rectangle(shading_pos, rect_origin, ex, ey, xi, light_sample_pos, solid_angle);
 
-        if (solid_angle < MIN_AREA_LIGHT_SOLID_ANGLE)
-            return 0.0f;
+        // Tiny or distant emitters lose precision in the spherical excess
+        // calculation. Sample their area instead of losing their entire flux.
+        bool sample_area = solid_angle < MIN_AREA_LIGHT_SOLID_ANGLE;
+        if (sample_area)
+            light_sample_pos = light.position + (xi.x - 0.5f) * ex + (xi.y - 0.5f) * ey;
 
         float3 to_light = light_sample_pos - shading_pos;
         light_dist      = length(to_light);
@@ -225,9 +228,10 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
         if (cos_light <= 0.0f)
             return 0.0f;
 
-        light_pdf   = 1.0f / solid_angle;
+        light_pdf = sample_area ? (light_dist * light_dist) / (cos_light * light.area_width * light.area_height)
+                                : 1.0f / solid_angle;
         // the 1/d^2 term is baked into the solid angle pdf, only the artistic range window applies
-        attenuation = restir_range_window(light_dist, light.range);
+        attenuation = lighting_range_window(light_dist, light.range);
     }
     else if (is_point || is_spot)
     {
@@ -242,7 +246,7 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
             return 0.0f;
         }
 
-        attenuation = restir_range_window(light_dist, light.range) / (light_dist * light_dist + 0.0001f);
+        attenuation = lighting_range_window(light_dist, light.range) * lighting_inverse_square(dot(to_light, to_light));
 
         if (is_spot)
         {
