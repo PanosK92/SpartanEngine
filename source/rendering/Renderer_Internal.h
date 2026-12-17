@@ -164,8 +164,7 @@ namespace spartan
         {
             SurfaceWater frame;
             std::shared_ptr<RHI_Buffer> geometry, paint, particles, pool, links, loads, film;
-            SurfaceWiper previous_wiper;
-            bool has_previous_wiper = false;
+            std::array<SurfaceWiper, SurfaceWater::wipers_max> previous_wipers{};
             uint32_t version = 0;
             uint32_t reset = 0;
             uint32_t dirt_version = 0;

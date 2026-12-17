@@ -26,6 +26,7 @@ namespace spartan
     struct SurfaceWiper
     {
         math::Vector3 start, end;
+        bool active = false;
     };
 
     // Borrowed CPU payloads remain alive and immutable until rendering finishes this frame.
@@ -33,6 +34,7 @@ namespace spartan
     {
         static constexpr uint32_t drops_max = 131000;
         static constexpr uint32_t dirt_commands_max = 256;
+        static constexpr uint32_t wipers_max = 2;
         uint64_t entity_id = 0; // physics root, supplies the atlas coordinate frame
         uint64_t body_id = 0;   // only this model's subtree is in the atlas
         bool active = false;
@@ -48,7 +50,7 @@ namespace spartan
         std::span<const uint32_t> geometry; // pairs of float height bits and snorm8 xyz | kind:2 | shelter:3 | convexity:3
         std::span<const uint32_t> paint;    // face << 24 | texel
         uint32_t windshield_count = 0;      // leading entries in paint
-        SurfaceWiper wiper;
+        std::array<SurfaceWiper, wipers_max> wipers{};
 
         // Per-frame input to the GPU simulation in the car's coordinate frame.
         math::Vector3 specific, air, gravity;

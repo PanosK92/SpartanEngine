@@ -1099,9 +1099,9 @@ namespace car
                 read_vector(cockpit, "eye", definition.cockpit_eye);
             }
 
-            if (pugi::xml_node node = body.child("wiper"))
+            for (pugi::xml_node node : body.children("wiper"))
             {
-                windshield_wiper& wiper = definition.wiper;
+                windshield_wiper& wiper = definition.wipers.emplace_back();
                 wiper.glass = node.attribute("glass").as_string();
                 wiper.arm   = node.attribute("arm").as_string();
                 wiper.inner = node.attribute("inner").as_string();

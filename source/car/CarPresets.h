@@ -722,7 +722,7 @@ namespace car
         float       steering_wheel_axis[3] = { 0.0f, 0.0f, 1.0f }; // column axis in the wheel's parent space
         float       steering_wheel_lock    = 0.0f;                  // degrees of wheel rotation at full steering input
         std::vector<body_opening> body_openings;
-        windshield_wiper wiper;
+        std::vector<windshield_wiper> wipers;
         // steering rim in column space, metres to the tube centreline, tube radius and offset towards the driver
         float rim_radius = 0.0f;
         float rim_tube   = 0.0f;

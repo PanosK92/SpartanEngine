@@ -105,7 +105,31 @@ namespace spartan
                 return node == baked_root && p.IsFinite();
             }
         };
-        BladeTip inner_tip, outer_tip;
+        struct BladeBinding
+        {
+            BladeTip inner, outer;
+        };
+        array<BladeBinding, SurfaceWater::wipers_max> blades{};
+
+        // A multi-material arm can have generated mesh leaves with the same
+        // names as its articulated joints. Prefer the joint in that case.
+        Entity* blade_tip(Entity* arm, const string& name)
+        {
+            if (!arm || name.empty())
+                return nullptr;
+            vector<Entity*> parts;
+            arm->GetDescendants(&parts);
+            Entity* leaf = nullptr;
+            for (Entity* part : parts)
+            {
+                if (part->GetObjectName() != name)
+                    continue;
+                if (part->HasChildren())
+                    return part;
+                leaf = part;
+            }
+            return leaf;
+        }
 
         CarRain::Conditions weather;
         float elapsed      = 0.0f;
@@ -335,24 +359,28 @@ namespace spartan
             Entity* root = car->GetRootEntity();
             Entity* body = car->GetBodyEntity();
             Entity* pane = nullptr;
-            Entity* arm = nullptr;
+            vector<Entity*> arms;
+            blades = {};
             const car::car_definition* definition = car->GetDefinition();
-            if (definition && !definition->wiper.glass.empty())
+            if (definition)
             {
-                const auto& wiper = definition->wiper;
-                pane = body->GetDescendantByName(wiper.glass);
-                arm = body->GetDescendantByName(wiper.arm);
-                Entity* inner = body->GetDescendantByName(wiper.inner);
-                Entity* outer = body->GetDescendantByName(wiper.outer);
-                if (pane && arm && inner && outer)
+                for (const auto& wiper : definition->wipers)
                 {
-                    inner_tip = { inner->GetObjectId(), Vector3(wiper.inner_offset[0], wiper.inner_offset[1], wiper.inner_offset[2]) };
-                    outer_tip = { outer->GetObjectId(), Vector3(wiper.outer_offset[0], wiper.outer_offset[1], wiper.outer_offset[2]) };
-                }
-                else
-                {
-                    SP_LOG_WARNING("Incomplete windshield wiper binding on %s", definition->name.c_str());
-                    pane = arm = nullptr;
+                    Entity* glass = body->GetDescendantByName(wiper.glass);
+                    Entity* arm = body->GetDescendantByName(wiper.arm);
+                    Entity* inner = blade_tip(arm, wiper.inner);
+                    Entity* outer = blade_tip(arm, wiper.outer);
+                    if (!glass || !inner || !outer || (pane && pane != glass) || arms.size() >= blades.size() ||
+                        find(arms.begin(), arms.end(), arm) != arms.end())
+                    {
+                        SP_LOG_WARNING("Invalid windshield wiper '%s' on %s", wiper.arm.c_str(), definition->name.c_str());
+                        continue;
+                    }
+                    pane = glass;
+                    BladeBinding& blade = blades[arms.size()];
+                    blade.inner = { inner->GetObjectId(), Vector3(wiper.inner_offset[0], wiper.inner_offset[1], wiper.inner_offset[2]) };
+                    blade.outer = { outer->GetObjectId(), Vector3(wiper.outer_offset[0], wiper.outer_offset[1], wiper.outer_offset[2]) };
+                    arms.push_back(arm);
                 }
             }
 
@@ -378,7 +406,7 @@ namespace spartan
                     continue;
 
                 // Baking the arm at park would leave a permanent dam across the pane.
-                if (arm && (entity == arm || entity->IsDescendantOf(arm)))
+                if (any_of(arms.begin(), arms.end(), [entity](Entity* arm) { return entity == arm || entity->IsDescendantOf(arm); }))
                     continue;
                 render->GetMesh()->GetGeometry(render->GetSubMeshIndex(), &mesh_indices, &mesh_vertices);
                 if (pane)
@@ -695,10 +723,15 @@ namespace spartan
         water.surface      = surface;
         water.geometry     = geometry;
         water.paint        = paint;
-        water.windshield_count = 0;
-        if (water.active && windshield_count && inner_tip.Sample(water.wiper.start) && outer_tip.Sample(water.wiper.end)
-            && Vector3::DistanceSquared(water.wiper.start, water.wiper.end) > 1e-6f)
-            water.windshield_count = windshield_count;
+        water.windshield_count = water.active ? windshield_count : 0;
+        for (size_t i = 0; i < blades.size(); ++i)
+        {
+            const BladeBinding& blade = blades[i];
+            SurfaceWiper& wiper = water.wipers[i];
+            wiper.active = water.windshield_count && blade.inner.id &&
+                blade.inner.Sample(wiper.start) && blade.outer.Sample(wiper.end) &&
+                Vector3::DistanceSquared(wiper.start, wiper.end) > 1e-6f;
+        }
         for (uint32_t face = 0; face < faces.size(); ++face)
         {
             const face_rect& r = faces[face];
@@ -737,7 +770,7 @@ namespace spartan
         surface.clear();
         geometry.clear();
         paint.clear();
-        inner_tip = outer_tip = {};
+        blades = {};
         windshield_count = 0;
         atlas_w = 0;
         atlas_h = 0;

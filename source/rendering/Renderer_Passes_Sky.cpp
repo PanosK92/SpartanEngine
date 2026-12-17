@@ -660,13 +660,18 @@ namespace spartan
             pass.Dispatch(columns, max((water.height + 7u) / 8u, (CAR_RAIN_GRID_SIZE + columns * 64u - 1u) / (columns * 64u)));
         }
 
-        // Move the water already on the pane before this frame's new impacts.
-        const SurfaceWiper& previous = state.previous_wiper;
-        const SurfaceWiper& current = water.wiper;
-        if (state.wet && !reset_water && dt > 0.0f && water.windshield_count && state.has_previous_wiper &&
-            wipe && wipe->IsCompiled() && (Vector3::DistanceSquared(previous.end, current.end) >= 1e-10f ||
-                                           Vector3::DistanceSquared(previous.start, current.start) >= 1e-10f))
+        // Finish gathering and releasing each blade's water before the next
+        // visits the overlap. Both sweeps precede this frame's new impacts.
+        for (size_t i = 0; i < water.wipers.size(); ++i)
         {
+            const SurfaceWiper& previous = state.previous_wipers[i];
+            const SurfaceWiper& current = water.wipers[i];
+            if (!state.wet || reset_water || dt <= 0.0f || !water.windshield_count || !previous.active ||
+                !current.active || !wipe || !wipe->IsCompiled() ||
+                (Vector3::DistanceSquared(previous.end, current.end) < 1e-10f &&
+                 Vector3::DistanceSquared(previous.start, current.start) < 1e-10f))
+                continue;
+
             pass.Shader(wipe);
             pass.Set(pass_car_rain::previous_start, previous.start);
             pass.Set(pass_car_rain::previous_end, previous.end);
@@ -687,8 +692,9 @@ namespace spartan
                 pass.Dispatch((count + 63u) / 64u, 1);
             }
         }
-        state.previous_wiper = current;
-        state.has_previous_wiper = state.wet && water.windshield_count != 0;
+        state.previous_wipers = water.wipers;
+        if (!state.wet)
+            state.previous_wipers = {};
 
         if (raining && (dt > 0.0f || warmup))
         {
