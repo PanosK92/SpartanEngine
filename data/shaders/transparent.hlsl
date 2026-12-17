@@ -605,7 +605,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         // Opaque solids, including no-shadow and hidden-primary instances.
         RaySurface hit = ray_surface_trace(refl_ray, cone, 0x19);
 
-        // shade glass reflection hits using the world radiance cache, with shadow/sky occlusion only when a hit cell is uncached
+        // Refresh direct and indirect lighting independently on glass reflection hits.
         float3 traced;
         if (hit.hit)
         {
@@ -615,19 +615,18 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             float confidence;
             float cell_openness;
             float3 cell_direct;
-            float3 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, cell_openness, cell_direct);
+            float direct_confidence;
+            float3 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, cell_openness, cell_direct, direct_confidence);
 
             if (any(diffuse > 0.0f))
             {
-                float3 direct = cell_direct;
-                if (confidence < 0.25f && pass_uint(pass_transparent::light_count) > 0u && (light_parameters[0].flags & 1u) != 0u)
+                uint   light_count = pass_uint(pass_transparent::light_count);
+                float3 direct      = light_count > 0u ? cell_direct : 0.0f;
+                [branch]
+                if (direct_confidence < 0.25f && light_count > 0u)
                 {
-                    float3 sun_irrad = ray_light_irradiance(0u, hit.position, hit.normal);
-                    if (any(sun_irrad > 0.0f))
-                    {
-                        float sun_vis = ray_trace_shadow_deterministic(light_parameters[0], hit.position, hit.normal);
-                        direct        = lerp(sun_irrad * sun_vis * INV_PI, cell_direct, saturate(confidence * 4.0f));
-                    }
+                    float3 fresh = ray_direct_light_diffuse(hit.position, hit.normal, vertex.position.xy, light_count);
+                    direct       = lerp(fresh, cell_direct, saturate(direct_confidence * 4.0f));
                 }
                 radiance += diffuse * direct;
 

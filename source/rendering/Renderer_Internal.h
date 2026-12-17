@@ -500,7 +500,6 @@ namespace spartan
             bool render_world                   = false;
             bool scene_recorded                 = false;
             bool xr_should_render               = false;
-            bool update_skysphere               = false;
             bool has_camera                     = false;
             bool camera_is_perspective          = true;
             bool has_directional_light          = false;

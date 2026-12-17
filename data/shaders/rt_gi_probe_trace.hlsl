@@ -141,13 +141,13 @@ float4 rt_gi_trace_single_ray(
             }
         }
 
-        // Bound the emitted component independently. A dim prior sample in this
-        // direction may have missed the emitter entirely.
+        // Bound reflected light here. Emission is limited once directional
+        // history is available, including on a probe's first trace.
         float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
         float knee        = min(8.0f,  paper_white * 20.0f);
         float shoulder    = min(16.0f, paper_white * 40.0f);
         radiance = rt_gi_compress_radiance(max(radiance - hit.emission, 0.0f), knee, shoulder)
-                 + rt_gi_compress_radiance(hit.emission, 12.0f, 8.0f);
+                 + hit.emission;
     }
 
     // also bound extreme unoccluded sun-disc sky-miss spikes without dimming normal daylight entering windows
@@ -442,6 +442,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     // lumen-style probe-space temporal filter (TemporalFilterProbes):
     // uses exact locked match for stationary uniform & adaptive probes, and unbiased 2x2 uniform reprojection in motion
+    float prev_wsum = 0.0f;
     if (reproj_valid)
     {
         float2 atlas_res;
@@ -453,7 +454,6 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
         float3 prev_rad_sum    = 0.0f;
         float  prev_dist_sum   = 0.0f;
-        float  prev_wsum       = 0.0f;
         bool   stable_receiver = false;
 
         if (locked_prev_idx != rt_gi_probe_invalid)
@@ -583,7 +583,11 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // Rays in one cell can alternate between a nearby panel and the
             // sky through a window even when the receiver is unchanged.
             bool   occluder_cleared = !leaf && !stable_receiver && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
-            if (!occluder_cleared && !emitter_hit)
+            if (emitter_hit)
+            {
+                final_rad = radiance_limit_emitter(final_rad, prev_rad);
+            }
+            else if (!occluder_cleared)
             {
                 // soft-compress single-frame stray sky and reflected spikes relative to converged history in exposure-aware units
                 // so indoor probes peeking through narrow gaps do not pop into glowing clouds
@@ -611,7 +615,14 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             final_rad  = lerp(final_rad, prev_rad, history_weight);
             final_dist = lerp(final_dist, prev_dist, history_weight);
         }
-        else
+    }
+
+    // New probes and disocclusions both lack a prior directional sample.
+    if (prev_wsum <= 1e-3f)
+    {
+        if (emitter_hit)
+            final_rad = radiance_limit_emitter(final_rad, 0.0f);
+        else if (reproj_valid)
         {
             // freshly allocated / disoccluded probe with zero temporal history: bound raw 1-ray spikes on frame 0
             // so thin-geometry adaptive probes popping under TAA jitter never inject 40x single-ray blobs

@@ -737,12 +737,12 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
     float confidence;
     float cell_openness;
     float3 cell_direct;
-    float3 cached     = radiance_cache_lookup_filtered(s.position, s.normal, 0.0f, confidence, cell_openness, cell_direct);
+    float direct_confidence;
+    float3 cached = radiance_cache_lookup_filtered(s.position, s.normal, 0.0f, confidence, cell_openness, cell_direct, direct_confidence);
 
-    if (any(diffuse > 0.0f))
+    if (light_count > 0u && any(diffuse > 0.0f))
     {
-        bool cache_direct_trusted = confidence >= 0.85f && (any(cell_direct > 0.0f) || light_count == 0u);
-        float3 direct = cache_direct_trusted
+        float3 direct = direct_confidence >= 0.85f
             ? cell_direct
             : ray_direct_light_diffuse(s.position, s.normal, pixel, light_count);
         radiance += diffuse * direct;

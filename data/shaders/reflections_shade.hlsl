@@ -334,15 +334,19 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float  cache_confidence;
     float  cache_openness;
     float3 cache_direct;
-    float3 cached = radiance_cache_lookup_filtered(position, normal, 0.0f, cache_confidence, cache_openness, cache_direct);
+    float  direct_confidence;
+    float3 cached = radiance_cache_lookup_filtered(position, normal, 0.0f, cache_confidence, cache_openness, cache_direct, direct_confidence);
 
-    cached_share      *= cache_confidence;
-    bool shade_hit     = cached_share < 1.0f;
+    // An expired lamp sample only needs fresh direct lighting. Keep a
+    // converged bounce so this does not trigger another reflection ray.
+    float cached_direct_share = light_count > 0u ? cached_share * direct_confidence : 0.0f;
+    cached_share             *= cache_confidence;
+    bool shade_hit            = cached_share < 1.0f;
 
     // analytic lights: directional and unshadowed lights are exact, and the top 6 strongest shadowed local
     // lights are resolved deterministically (zero stochastic RIS boiling in multi-lamp interiors like garages)
     float3 out_direct = 0.0f;
-    if (shade_hit)
+    if (light_count > 0u && cached_direct_share < 1.0f)
     {
         float3 top_c[6] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
         float  top_w[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -563,16 +567,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             float3 coat_env = trace_bounce ? bounce_light : sky_specular;
             ibl_specular   += coat_env * coat_weight * coat_tint;
         }
-        shaded = out_direct + diffuse_color * indirect + ibl_specular;
+        shaded = diffuse_color * indirect + ibl_specular;
     }
-    if (cached_share > 0.0f)
-    {
-        // everything that reaches the cell, bounced and direct, its diffuse reflects it as is, and across the hundreds
-        // of hits the lobe gathers its specular layers see the same average
-        float3 cell_light     = cached + cache_direct;
-        float3 cell_specular  = env_energy + coat_weight * coat_tint;
-        shaded                = lerp(shaded, (diffuse_color + cell_specular) * cell_light, cached_share);
-    }
+    float3 cell_response = diffuse_color + env_energy + coat_weight * coat_tint;
+    shaded  = lerp(shaded, cell_response * cached, cached_share);
+    shaded += lerp(out_direct, cell_response * cache_direct, cached_direct_share);
 
     // Bound known mesh lights in scene units. A sparse but legitimate emitter
     // would otherwise be clipped here and again against a dark neighborhood.

@@ -1795,8 +1795,6 @@ namespace spartan
             return;
         }
 
-        m_frame_packet.update_skysphere = secondary_render_root_active ? false : UpdateSkysphereConvergenceState();
-
         if (Camera* camera = GetViewCamera())
         {
             m_frame_packet.has_camera                        = true;
@@ -4255,6 +4253,10 @@ namespace spartan
         // emissive triangle nee pool, must precede the cb upload because it writes the count
         // into Renderer::view().frame, the buffer upload itself piggybacks on the same cmd_list
         BuildEmissiveTriangleNeePool();
+
+        // All cache users must see a lighting cut on the frame it happens.
+        if (!secondary_render_root_active)
+            UpdateSkysphereConvergenceState();
 
         GetBuffer(Renderer_Buffer::ConstantFrame)->Update(&Renderer::view().frame);
     }
@@ -8892,13 +8894,14 @@ namespace spartan
 
     // draw calls
 
-    bool Renderer::UpdateSkysphereConvergenceState()
+    void Renderer::UpdateSkysphereConvergenceState()
     {
         const uint32_t temporal_convergence_frames = 8;
         Light* directional_light         = World::GetDirectionalLight();
         const bool has_directional_light = directional_light != nullptr;
         const Quaternion light_rotation  = has_directional_light && directional_light->GetEntity() ? directional_light->GetEntity()->GetRotation() : Quaternion::Identity;
-        const float light_intensity      = has_directional_light ? directional_light->GetIntensityPhotometric() : 0.0f;
+        const float light_intensity      = has_directional_light && directional_light->GetEntity() && directional_light->GetEntity()->GetActive()
+            ? directional_light->GetIntensityPhotometric() : 0.0f;
         const float cloud_coverage       = Environment::GetCloudCoverageEffective();
         const Vector3 wind               = World::GetWind();
         const Vector2 cloud_seed_offset  = World::GetCloudSeedOffset();
@@ -8918,8 +8921,17 @@ namespace spartan
         const auto environment = World::GetEnvironment();
         const bool celestial_changed = (environment.moon - m_pass_state.cloud_environment.sky_moon).LengthSquared() > 0.0001f ||
             (environment.equatorial_x - m_pass_state.cloud_environment.sky_equatorial_x).LengthSquared() > 0.0001f;
+        const bool lighting_changed = m_pass_state.sky.first_frame || light_changed || celestial_changed;
+        if (lighting_changed)
+        {
+            // A world load or sudden sun change invalidates both screen and world lighting.
+            // Use the fresh sky until all eight strips of the new cloud panorama are ready.
+            view().frame.radiance_cache_reset_frame          = view().frame.frame;
+            m_pass_state.rt_gi_history.valid                 = false;
+            m_pass_state.cloud_environment.environment_ready = false;
+        }
         const bool environment_changed = !m_pass_state.atmosphere_lut_produced || !m_pass_state.cloud_noise_produced ||
-            celestial_changed || m_pass_state.sky.first_frame || light_changed || wind_changed || seed_changed || time_discontinuous;
+            lighting_changed || wind_changed || seed_changed || time_discontinuous;
         m_pass_state.sky.state_changed_this_frame = environment_changed || camera_teleported;
         if (m_pass_state.sky.state_changed_this_frame)
         {
@@ -8956,10 +8968,6 @@ namespace spartan
 
         m_pass_state.sky.first_frame           = false;
         m_pass_state.sky.had_directional_light = has_directional_light;
-
-        // a world without a directional light still has a sun in light slot 0, the default one
-        // UpdateLights writes, so the panorama keeps refreshing instead of stalling on black
-        return true;
     }
 
     void Renderer::SetStandardResources(RHI_CommandList* cmd_list)
@@ -9854,10 +9862,7 @@ namespace spartan
         {
             m_pass_state.sky.first_frame = true;
         }
-        const bool update_skysphere =
-            secondary_render_root_active
-                ? false
-                : (m_frame_packet.valid ? m_frame_packet.update_skysphere : UpdateSkysphereConvergenceState());
+        const bool update_skysphere = !secondary_render_root_active;
 
         RHI_Work uploads;
         if (m_frame_packet.tlas_prepared_on_main)

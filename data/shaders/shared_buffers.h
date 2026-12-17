@@ -230,7 +230,7 @@ struct FrameBufferData
     // UTC fraction of the calendar day; the star catalogue uses the ephemeris transform below.
     SHARED_FLOAT  time_of_day;
     SHARED_FLOAT  grass_dryness; // 0..1 seasonal drying, shared by blades and terrain
-    SHARED_FLOAT  padding_radial_2;
+    SHARED_UINT   radiance_cache_reset_frame; // first frame under the current lighting, shared by GI and reflections
     SHARED_FLOAT4 celestial_moon; // xyz observer direction, w illuminated fraction
     SHARED_FLOAT4 celestial_sun; // xyz observer direction, w lunar angular radius
     SHARED_FLOAT4 equatorial_x;

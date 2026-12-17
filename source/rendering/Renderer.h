@@ -493,7 +493,7 @@ namespace spartan
         void ResetPathTracing();
         void Pass_PathTracing(bool sky_changed);
         void ProduceFrame();
-        bool UpdateSkysphereConvergenceState();
+        void UpdateSkysphereConvergenceState();
         void Pass_ComputeBatchA(
             bool update_skysphere,
             RHI_SyncPrimitive* upload_timeline = nullptr,
