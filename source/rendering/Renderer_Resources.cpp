@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/ParticleWake.h"
 #include "SurfaceWater.h"
 #include "../resource/ResourceCache.h"
+#include "../resource/import/ImageImporter.h"
 #include "../display/Display.h"
 #include "../rhi/RHI_Texture.h"
 #include "../rhi/RHI_Shader.h"
@@ -259,6 +260,10 @@ namespace spartan
         at(buffers, Renderer_Buffer::CarDirtCommands) = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, sizeof(SurfaceDirtCommand), SurfaceWater::dirt_commands_max * renderer_frame_resource_count,
             nullptr, true, "car_dirt_commands");
+        static_assert(renderer_draw_data_buffer_count <= 4); // DrawData.flags bits 30-31
+        at(buffers, Renderer_Buffer::CarDirtEntries) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, sizeof(Vector4), SurfaceWater::dirt_entries_max * renderer_draw_data_buffer_count,
+            nullptr, true, "car_dirt_entries");
         at(buffers, Renderer_Buffer::LensDrops) = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(LensDrop)), LENS_DROPS_MAX * 2, nullptr, false, "lens_drops");
         {
@@ -1961,6 +1966,51 @@ namespace spartan
 
             at(standard_textures, Renderer_StandardTexture::Black) = create_solid_texture("black_texture", std::byte{0},   std::byte{0},   std::byte{0},   std::byte{255});
             at(standard_textures, Renderer_StandardTexture::White) = create_solid_texture("white_texture", std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255});
+        }
+
+        // Optional project scans. Keep the layer order in sync with common_car_dirt.hlsl.
+        // Both maps use all four channels, including AO and height in alpha. The RHI
+        // builds separate mip chains per slice and the shader decodes sRGB on color only.
+        {
+            constexpr array<const char*, 3> layers = { "dirt", "mud", "grass" };
+            constexpr uint32_t size = 512;
+            const string directory = string(ResourceCache::GetProjectDirectory()) + "surfaces/car_dirt/";
+            auto load_array = [&](const char* name, const char* suffix, const array<uint8_t, 4>& neutral)
+            {
+                vector<RHI_Texture_Slice> slices(layers.size());
+                ThreadPool::ParallelLoop([&](uint32_t start, uint32_t end)
+                {
+                    for (uint32_t i = start; i < end; ++i)
+                    {
+                        uint32_t w, h;
+                        vector<uint8_t> pixels;
+                        if (ImageImporter::LoadSdrRgba8(directory + layers[i] + suffix, w, h, pixels) && w == size && h == size)
+                        {
+                            auto& bytes = slices[i].mips.emplace_back().bytes;
+                            bytes.resize(pixels.size());
+                            memcpy(bytes.data(), pixels.data(), pixels.size());
+                        }
+                    }
+                }, static_cast<uint32_t>(layers.size()));
+
+                // A partial set cannot form a texture array. Keep all three layer indices valid.
+                uint32_t extent = size;
+                if (any_of(slices.begin(), slices.end(), [](const auto& slice) { return slice.mips.empty(); }))
+                {
+                    extent = 1;
+                    RHI_Texture_Mip pixel;
+                    pixel.bytes.resize(4);
+                    memcpy(pixel.bytes.data(), neutral.data(), 4);
+                    for (auto& slice : slices)
+                        slice.mips = { pixel };
+                }
+                auto texture = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, extent, extent, static_cast<uint32_t>(layers.size()), 1,
+                    RHI_Format::R8G8B8A8_Unorm, RHI_Texture_Srv, name, move(slices));
+                texture->ClearData();
+                return texture;
+            };
+            at(standard_textures, Renderer_StandardTexture::Car_dirt_albedo) = load_array("car_dirt_albedo", "_color.png",  { 117, 117, 117, 255 });
+            at(standard_textures, Renderer_StandardTexture::Car_dirt_detail) = load_array("car_dirt_detail", "_detail.png", { 128, 128, 204, 128 });
         }
 
         // yale bright star catalog, sorted into an angular grid for the night sky draw

@@ -40,7 +40,7 @@ void rain_exchange_dirt(uint2 cell, inout RainLoad carried, bool sweep, float st
         float covered = float(color >> 24u) / 255.0f;
         float deposit = amount * saturate(1.0f - covered / hold);
         float share   = deposit / max(covered + deposit, 1e-4f);
-        float coarse  = float(state & 255u) / 255.0f;
+        float coarse  = dirt_coarse(state);
         float3 rgb    = float3(color & 255u, (color >> 8u) & 255u, (color >> 16u) & 255u) / 255.0f;
         float3 tint   = rgb * rgb;
         if (deposit > 0.0f)
@@ -87,7 +87,8 @@ void rain_exchange_dirt(uint2 cell, inout RainLoad carried, bool sweep, float st
         }
 
         uint until = uint(min((clock + (deposit > 0.0f ? 150.0f : 60.0f)) * 16.0f, 16777215.0f));
-        uint grain = uint(saturate(coarse) * 255.0f + 0.5f);
+        // A new tide mark is fine silt, irrespective of the source clumps.
+        uint grain = dirt_grain(coarse, share > 0.5f ? 0u : dirt_layer(state));
         uint next  = (max(state >> 8u, until) << 8u) | grain;
 #if defined(API_WEBGPU)
         tex_car_dirt_state_uav[cell] = next;

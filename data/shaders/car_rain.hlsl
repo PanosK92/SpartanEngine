@@ -11,20 +11,6 @@ Commercial use requires written permission and negotiated payment terms.
 // film before new impacts. No count, particle, or texel is read back.
 #include "car_rain_common.hlsl"
 
-struct RainParticle
-{
-    float3 position;
-    float mass;
-    float3 velocity;
-    float seed;
-    float steer;
-    float course;
-    float remaining;
-    uint face;
-    float3 lean;
-    float radius;
-};
-
 // Same layout as the draw data read by common_rain.hlsl.
 struct CarRainDropData
 {
@@ -35,24 +21,13 @@ struct CarRainDropData
     float speed;
 };
 
-struct RainLoad
-{
-    float3 color;
-    float mass;
-    float coarse;
-};
-
 [[vk::image_format("rg32f")]] RWTexture2D<float2> tex_car_rain_micro_uav : register(u73);
 [[vk::image_format("r32ui")]] RWTexture2D<uint> tex_car_rain_ids_uav     : register(u74);
 // Linear scratch permits atomic accumulation on backends without texture atomics.
 RWStructuredBuffer<uint> rain_film : register(u82);
 RWStructuredBuffer<CarRainDropData> rain_draw : register(u76);
-RWStructuredBuffer<RainParticle> rain_particles : register(u77);
-RWStructuredBuffer<uint> rain_pool : register(u78);
 RWStructuredBuffer<uint4> rain_links : register(u79);
-RWStructuredBuffer<RainLoad> rain_loads : register(u80);
 
-static const uint rain_none = 0xffffffffu;
 static const float rain_glass_bead_mg = 0.24f;
 
 // First word is the number of slots in use, followed by the free stack,
@@ -79,18 +54,6 @@ float rain_mg(uint2 cell, float clock)
     float mg = m.x < 0.0f ? float(uint(-m.x) >> 16u) * (rain_residue() / 255.0f) : m.x;
     return mg * saturate(1.0f - (clock - m.y) / buffer_frame.rain_car_micro.x);
 }
-
-#if defined(SPAWN) || defined(RAIN_WIPE)
-uint rain_allocate()
-{
-    uint slot;
-    InterlockedAdd(rain_pool[0], 1u, slot);
-    if (slot < CAR_RAIN_CAPACITY)
-        return rain_pool[slot + 1u];
-    InterlockedAdd(rain_pool[0], 0xffffffffu);
-    return rain_none;
-}
-#endif
 
 #if defined(SIMULATE) || defined(RAIN_SPATIAL)
 #include "car_rain_sediment.hlsl"

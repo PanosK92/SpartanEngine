@@ -8,7 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "car_rain_common.hlsl"
 
 // common_car_dirt.hlsl reads RGB as sqrt(linear albedo), A as coverage.
-// Each state word holds a wet-until time at 16 Hz and a byte of coarseness.
+// Each state word holds a wet-until time at 16 Hz and a packed material byte.
 uint dirt_byte(float value)
 {
     return uint(saturate(value) * 255.0f + 0.5f);
@@ -47,19 +47,16 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 
     float3 n = rain_normal(cell);
     float3 air = pass_float3(pass_car_rain::air);
-    float3 falling = air + pass_float3(pass_car_rain::gravity) * (7.0f / 9.81f);
-    float rain = pass_float(pass_car_rain::rain) * pass_float(pass_car_rain::exposure);
-    float strike = rain * max(0.0f, -dot(n, falling));
     float open = (1.0f - rain_shelter(cell)) * (1.0f - 0.6f * cut);
     float edge = rain_convexity(cell);
     uint state = tex_car_dirt_state_uav[cell];
-    float coarse = float(state & 255u) / 255.0f;
+    float coarse = dirt_coarse(state);
     bool wet = float(state >> 8) > buffer_frame.car_dirt.x * 16.0f;
     float coverage = float(color >> 24) / 255.0f;
 
-    // Wind lifts dry dust off exposed panels. Slurry clings until dry,
-    // but direct rain both rewets the deposit and washes away loose grains.
-    float rate = 0.0004f * strike * open * sqrt(open) * (wet ? 1.5f : 1.0f) * (1.0f - 0.5f * coarse);
+    // Only actual bead paths exchange wet sediment. Never infer a wash
+    // across a panel from the weather scalar or its normal.
+    float rate = 0.0f;
     if (!wet)
     {
         float flow = dot(n, air);
@@ -72,9 +69,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         float left = coverage * exp(-rate * (1.0f + edge) * dt);
         tex_car_dirt_color_uav[cell] = (color & 0x00ffffffu) | (dirt_round(left, key) << 24);
     }
-    if (strike > 0.0f)
-        tex_car_dirt_state_uav[cell] = (max(state >> 8, dirt_deadline(60.0f)) << 8) | (state & 255u);
-    if (steel && (wet || strike > 0.0f))
+    if (steel && wet)
     {
         float rust = float(wear >> 24) / 255.0f + dt / 240.0f * (1.0f + coverage);
         tex_car_dirt_wear_uav[cell] = (wear & 0x00ffffffu) | (dirt_round(rust, key ^ 0x577b87a1u) << 24);
@@ -116,9 +111,9 @@ uint dirt_pack(float3 albedo, float coverage)
     return rgb.x | (rgb.y << 8) | (rgb.z << 16) | (dirt_byte(coverage) << 24);
 }
 
-// Spray and dust from different wheels can hit the same texel concurrently.
+// Plumes from different wheels can hit the same texel concurrently.
 // Retry the actual packed blend against the winning sample without spinning.
-void dirt_deposit(uint2 cell, float4 material, float amount, float moisture, float open)
+void dirt_deposit(uint2 cell, float4 material, float amount, float moisture, float open, uint layer)
 {
     uint wear;
     DIRT_READ(tex_car_dirt_wear_uav[cell], wear);
@@ -150,8 +145,9 @@ void dirt_deposit(uint2 cell, float4 material, float amount, float moisture, flo
     [loop]
     for (uint i = 0u; i < 8u; ++i)
     {
-        float coarse = float(previous & 255u) / 255.0f;
-        uint state = (max(previous >> 8, until) << 8) | dirt_byte(lerp(coarse, material.w, share));
+        float coarse = dirt_coarse(previous);
+        uint source = share > 0.33f ? layer : dirt_layer(previous);
+        uint state = (max(previous >> 8, until) << 8) | dirt_grain(lerp(coarse, material.w, share), source);
         uint actual;
         DIRT_COMMIT(tex_car_dirt_state_uav[cell], previous, state, actual);
         if (actual == previous)
@@ -164,40 +160,6 @@ float3 dirt_size()
 {
     // X faces span YZ, Y faces span XZ. Exclude the maps' one-cell borders.
     return (float3(buffer_frame.rain_car_faces[2].z, buffer_frame.rain_car_faces[0].zw) - 2.0f) * rain_pitch();
-}
-
-float dirt_dust_weight(uint2 cell, float3 pos, float3 n, float3 wheel, float3 travel, out float wake)
-{
-    float h = max(0.0f, pos.y - buffer_frame.rain_car_box.y);
-    float low = exp(-h / 0.35f);
-    wake = max(0.0f, -dot(n, travel)) * (0.15f + 0.85f * low);
-    float3 delta = pos - wheel;
-    float plume = exp(-length(delta.xz) / 0.45f - h / 0.5f) * (dot(delta, travel) < 0.0f ? 1.0f : 0.35f);
-    float cloud = 0.02f + 0.9f * low + 0.6f * wake + 1.2f * plume + 0.06f * saturate(n.y);
-    return cloud * (0.35f + 1.3f * rain_shelter(cell)) * (1.0f - 0.6f * rain_convexity(cell));
-}
-
-void dirt_dust(DirtCommand cmd, uint lane, uint seed)
-{
-    uint count = pass_uint(pass_car_rain::paint_count);
-    float grains = cmd.normal.w;
-    uint samples = min(1024u, uint(grains + drop_random(seed)));
-    float amount = min(0.15f, 0.022f * max(1.0f, grains / 1024.0f));
-    [loop]
-    for (uint i = lane; i < samples; i += dirt_group_size)
-    {
-        uint entry = rain_paint[min(count - 1u, uint(drop_random(seed) * count))];
-        uint2 cell = rain_cell(entry);
-        float3 pos = rain_position(entry >> 24, cell, 0.0f);
-        float wake;
-        float weight = dirt_dust_weight(cell, pos, rain_normal(cell), cmd.position.xyz, cmd.velocity.xyz, wake);
-        if (drop_random(seed) * 2.4f <= weight)
-        {
-            float4 material = cmd.color;
-            material.rgb *= 0.88f + 0.24f * drop_random(seed);
-            dirt_deposit(cell, material, amount * (0.5f + drop_random(seed)), cmd.velocity.w, 0.22f + 0.6f * wake);
-        }
-    }
 }
 
 // Recover the actual exterior surface near a collision mesh point. Prefer the
@@ -224,124 +186,39 @@ bool dirt_contact(float3 p, float3 n, float tolerance, out uint face, out uint2 
     return false;
 }
 
-// Launch in the wheel's local frame. Each segment is tested on all three
-// incoming projections, so a clump can land under an arch or on a curved sill.
-bool dirt_trace(DirtCommand cmd, uint seed, out float3 hit, out float3 normal, out float3 velocity)
+// The world simulation already intersected the posed mesh. Start a bead
+// only when the impact also lies on the exterior rain simulation surface.
+void dirt_runoff(DirtCommand cmd, inout uint seed)
 {
-    hit = cmd.position.xyz;
-    normal = 0.0f;
-    velocity = cmd.velocity.xyz;
-    float speed = length(velocity);
-    float width = length(cmd.normal.xyz);
-    if (speed < 0.1f || width < 0.001f)
-        return false;
-
-    float3 up = cmd.normal.xyz / width;
-    float3 axle = abs(up.x) < 0.9f ? float3(1, 0, 0) : float3(0, 0, 1);
-    float3 across = normalize(axle - up * dot(up, axle));
-    hit += across * (width * (drop_random(seed) - 0.5f));
-    velocity += (drop_random(seed) - 0.5f) * speed * 0.5f * across;
-    velocity += (drop_random(seed) - 0.5f) * speed * 0.45f * up;
-    float dt = min(0.018f, 0.05f / speed);
-    float3 specific = pass_float3(pass_car_rain::specific);
-    float3 air = pass_float3(pass_car_rain::air);
-    [loop]
-    for (uint i = 0; i < 32u; ++i)
-    {
-        velocity += (specific + (air - velocity) * 0.8f) * dt;
-        float3 step = velocity * dt;
-        hit += step;
-        if (dot(hit - cmd.position.xyz, up) < -0.10f)
-            return false;
-        [loop]
-        for (uint axis = 0u; axis < 3u; ++axis)
-        {
-            uint face = axis * 2u + (step[axis] > 0.0f ? 1u : 0u);
-            uint2 cell;
-            float2 offset;
-            if (!rain_locate(face, hit, cell, offset))
-                continue;
-            if (rain_kind(cell) != 1u)
-                continue;
-            float3 n = rain_normal(cell);
-            float approach = -dot(step, n);
-            float3 surface = rain_position(face, cell, offset);
-            float depth = dot(surface - hit, n);
-            if (approach > 0.0f && depth >= -0.002f && depth <= approach + 0.002f)
-            {
-                float3 p = hit - step * saturate(depth / approach);
-                if (rain_project(face, p, cell, normal))
-                {
-                    hit = p;
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
-float dirt_gauss(inout uint seed)
-{
-    float r = sqrt(-2.0f * log(max(1e-6f, drop_random(seed))));
-    return r * cos(2.0f * drop_pi * drop_random(seed));
-}
-
-// One clump per 32 lanes. Each lane paints a strip of the core, a satellite
-// on the splash tail and, for dry material, a grain in the surrounding halo.
-void dirt_spray(DirtCommand cmd, uint lane, uint group_seed)
-{
-    uint clump = lane / 32u;
-    uint count = min(4u, uint(cmd.normal.w + drop_random(group_seed)));
-    if (clump >= count)
-        return;
-    lane %= 32u;
-    uint seed = hash_mix(group_seed + clump);
-    float3 p, n, v;
-    if (!dirt_trace(cmd, seed, p, n, v))
-        return;
-
-    float3 t = v - n * dot(v, n);
-    float slide = length(t);
-    if (slide < 0.05f)
-        t = cross(n, abs(n.y) < 0.9f ? float3(0, 1, 0) : float3(1, 0, 0));
-    t = normalize(t);
-    float3 b = cross(n, t);
-    float wet = cmd.velocity.w;
-    float energy = clamp((-dot(v, n) + slide * 0.5f) / 8.0f, 0.15f, 1.5f);
-    float pitch = rain_pitch();
-    float radius = (0.0025f + 0.0055f * wet) * (0.75f + 0.5f * energy);
-    float along = radius * (1.0f + min(2.5f, slide * 0.07f) * (0.4f + 0.6f * wet));
-    seed = hash_mix(seed + lane);
+    float3 p = cmd.position.xyz;
+    float3 n = cmd.normal.xyz;
     uint face;
     uint2 cell;
-    float x = (int(lane) - 6) * pitch;
-    if (abs(x) <= along)
-    {
-        [loop]
-        for (int j = -3; j <= 3; ++j)
-        {
-            float y = j * pitch;
-            float r2 = x * x / (along * along) + y * y / (radius * radius);
-            if (r2 < 0.7f + 0.3f * drop_random(seed) && dirt_contact(p + t * x + b * y, n, 0.025f, face, cell))
-                dirt_deposit(cell, cmd.color, (0.45f + 0.5f * wet) * (1.0f - 0.45f * r2), wet, 0.6f);
-        }
-    }
-    if (lane < 5.0f + 18.0f * wet + 12.0f * energy)
-    {
-        float u = -log(max(drop_random(seed), 1e-5f)) * (0.006f + 0.012f * energy + 0.0015f * slide);
-        u *= drop_random(seed) < 0.18f ? -0.35f : 1.0f;
-        float s = dirt_gauss(seed) * (0.003f + 0.007f * energy) * (1.0f + abs(u) * 25.0f);
-        if (dirt_contact(p + t * u + b * s, n, 0.025f, face, cell))
-            dirt_deposit(cell, cmd.color, (0.2f + 0.55f * drop_random(seed)) * (0.55f + 0.45f * wet), wet, 0.6f);
-    }
-    if (lane < 28.0f * (1.0f - wet))
-    {
-        float3 dust = p + t * (0.01f + 0.025f * dirt_gauss(seed));
-        dust += b * (0.02f * dirt_gauss(seed));
-        if (dirt_contact(dust, n, 0.025f, face, cell))
-            dirt_deposit(cell, float4(cmd.color.rgb, 0.0f), 0.04f + 0.05f * drop_random(seed), 0.0f, 0.22f);
-    }
+    if (!dirt_contact(p, n, 0.006f, face, cell) || dot(n, rain_normal(cell)) < 0.65f)
+        return;
+    float3 tangent = cmd.velocity.xyz - n * dot(n, cmd.velocity.xyz);
+    float energy = cmd.normal.w;
+    // Reserve space for glass and blade runoff as the rain spawner does.
+    uint used;
+    InterlockedOr(rain_pool[0], 0u, used);
+    if (used >= CAR_RAIN_CAPACITY - 8192u)
+        return;
+    uint i = rain_allocate();
+    if (i == rain_none)
+        return;
+    RainParticle d = (RainParticle)0;
+    d.position = p;
+    d.face = rain_face(n);
+    d.mass = (1.4f + 6.0f * drop_random(seed)) * energy * 1e-6f;
+    d.seed = drop_random(seed);
+    d.velocity = tangent * min(0.08f, 0.55f / max(length(tangent), 0.001f));
+    d.lean = d.velocity * 2.0f;
+    rain_particles[i] = d;
+    RainLoad load;
+    load.mass = cmd.velocity.w;
+    load.color = cmd.color.rgb * load.mass;
+    load.coarse = cmd.color.w * load.mass;
+    rain_loads[i] = load;
 }
 
 // A cut ploughs grit out to its shoulder. A later pass deepens the cut and
@@ -353,7 +230,7 @@ void dirt_cut(uint face, uint2 cell, float3 heading, float depth, float strands,
     uint state, color;
     DIRT_READ(tex_car_dirt_state_uav[cell], state);
     DIRT_READ(tex_car_dirt_color_uav[cell], color);
-    float coarse = float(state & 255u) / 255.0f;
+    float coarse = dirt_coarse(state);
     float coverage = float(color >> 24) / 255.0f;
     depth = saturate(depth * (1.0f + 1.2f * coverage * (0.4f + coarse)));
     if (coverage > 0.0f)
@@ -366,7 +243,7 @@ void dirt_cut(uint face, uint2 cell, float3 heading, float depth, float strands,
             uint berm_face;
             uint2 berm;
             if (dirt_contact(shoulder, rain_normal(cell), 0.03f, berm_face, berm))
-                dirt_deposit(berm, float4(dirt_albedo(color), coarse), 0.7f * coverage, 0.3f, 1.0f);
+                dirt_deposit(berm, float4(dirt_albedo(color), coarse), 0.7f * coverage, 0.3f, 1.0f, dirt_layer(state));
         }
     }
 
@@ -455,13 +332,12 @@ void dirt_scrape(DirtCommand cmd, uint lane, uint seed)
 
 // The two authoring controls use the same body maps and packing as live events.
 // Soil approximates repeated passes through dust and spray without replaying a drive.
-void dirt_soil(DirtCommand cmd, uint lane, uint seed)
+void dirt_soil(DirtCommand cmd, uint lane)
 {
     float target = cmd.normal.w;
     float wet = cmd.velocity.w;
     float3 size = dirt_size();
     float3 center = buffer_frame.rain_car_box.xyz + size * float3(0.5f, 0.0f, 0.5f);
-    float3 travel = float3(0, 0, 1);
     uint count = pass_uint(pass_car_rain::paint_count);
     [loop]
     for (uint i = lane; i < count; i += dirt_group_size * 128u)
@@ -478,17 +354,12 @@ void dirt_soil(DirtCommand cmd, uint lane, uint seed)
         float3 pos = rain_position(entry >> 24, cell, 0.0f);
         float3 n = rain_normal(cell);
         float3 wheel = center + sign(pos - center) * float3(size.x * 0.5f - 0.15f, 0.0f, size.z * 0.3f);
-        float wake;
-        float dust = dirt_dust_weight(cell, pos, n, wheel, travel, wake);
         float low = exp(-max(0.0f, pos.y - center.y) / 0.35f);
         float facing = 0.25f + 0.6f * saturate(-n.z) + 0.4f * abs(n.x) + 0.5f * saturate(-n.y);
         float reach = exp(-length(pos.xz - wheel.xz) / (pos.z < wheel.z ? 0.9f : 0.35f));
-        float mud = low * (1.6f * reach + 0.5f) * facing;
-        float tint = drop_random(seed);
-        float speckle = drop_random(seed);
-        float amount = saturate(target) * ((1.0f - wet) * dust + (0.3f + wet) * mud);
-        float4 material = float4(cmd.color.rgb * lerp(1.6f, 1.0f, wet) * (0.88f + 0.24f * tint), wet * 0.5f);
-        dirt_deposit(cell, material, amount * (0.35f + speckle * 1.8f), wet, lerp(0.22f + 0.6f * wake, 0.6f, wet));
+        float splash = low * reach * facing * (0.45f + rain_shelter(cell));
+        float4 material = float4(cmd.color.rgb * lerp(1.4f, 1.0f, wet), 0.6f);
+        dirt_deposit(cell, material, saturate(target) * splash * 3.0f, wet, 0.9f, wet > 0.5f ? 1u : 0u);
     }
 }
 
@@ -555,16 +426,15 @@ void main_cs(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint seed = hash_mix(pass_uint(pass_car_rain::seed) * 0x9e3779b9u + group.x);
     switch (uint(cmd.position.w))
     {
-        case 1u: dirt_dust(cmd, lane, hash_mix(seed + lane)); break;
+        case 1u: if (lane == 0u) dirt_runoff(cmd, seed); break;
         case 2u: dirt_scrape(cmd, lane, seed); break;
         case 3u:
         {
             uint sample_id = group.y * dirt_group_size + lane;
-            dirt_soil(cmd, sample_id, hash_mix(seed + sample_id));
+            dirt_soil(cmd, sample_id);
             break;
         }
         case 4u: dirt_sideswipe(cmd.normal.w, lane, seed); break;
-        case 5u: dirt_spray(cmd, lane, seed); break;
     }
 }
 #endif

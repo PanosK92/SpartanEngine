@@ -290,6 +290,8 @@ namespace spartan
         float ResolveSeaLevelWorld() const;
         // baked analysis and biome mask at a world xz, false when nothing is baked yet
         bool SampleSurface(float world_x, float world_z, TerrainSurfaceSample& sample_out) const;
+        // Bilinear shares of the active ground layers, including layer paint. False when no layer contributes.
+        bool SampleLayerWeights(float world_x, float world_z, std::array<float, terrain_layer_max>& weights, TerrainSurfaceSample* sample_out = nullptr) const;
         // reload the layer materials from surfaces and hand the whole set to the renderer
         void RefreshLayers();
         // hand the current layer set, analysis maps and world mapping to the renderer
@@ -320,6 +322,8 @@ namespace spartan
         std::function<void()> CreateSculptSaveTask(const std::string& directory) const;
         // tile_N child -> 0-based index, or -1
         static int ParseTileIndex(Entity* entity);
+        // Resolve both the coarse heightfield and the streamed detail mesh at a contact.
+        static Terrain* FromCollider(Entity* entity);
         uint32_t GetTileCountAxis() const { return m_tile_count; }
         void SetTileCountAxis(uint32_t count);
         uint32_t GetTileEntityCount() const { return static_cast<uint32_t>(m_tile_offsets.size()); }
@@ -452,6 +456,7 @@ namespace spartan
         void CommitProps();
         void FinishGenerate();
         void BakePropMask();
+        struct LayerSampling;
         // map space rect, inclusive, the full bake and the region rebake share this
         bool BakePropMaskCells(int32_t mx0, int32_t mz0, int32_t mx1, int32_t mz1);
         // after a full bake, seed from the fresh pixels and punch the road and pad holes again
@@ -471,7 +476,15 @@ namespace spartan
         // true for any thread other than the generating worker while it is rebuilding the arrays
         bool IsHeightfieldUnsafe() const;
         // SampleSurface without the worker guard, for the scatter pool the worker itself waits on
-        struct SurfaceSampling;
+        struct SurfaceSampling
+        {
+            math::Vector4 mapping;
+            TerrainGridMapping grid;
+            math::Matrix inverse;
+            float sea;
+
+            explicit SurfaceSampling(const Terrain& terrain);
+        };
         bool SampleSurfaceUnguarded(float world_x, float world_z, TerrainSurfaceSample& sample_out, const SurfaceSampling& sampling, bool habitat) const;
         // the local mapping shifted into world xz, for every sampler that is handed world coordinates
         math::Vector4 GetMappingWorld() const;

@@ -7,13 +7,14 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 #include "../rendering/SurfaceWater.h"
+#include <functional>
 
 namespace spartan
 {
     class Entity;
 
-    // Gameplay submits contacts and material samples. The GPU owns the dirt, wear
-    // and sediment carried by drops on the same six faces as the car's rain.
+    // Wheel impacts follow individual mesh instances. The exterior rain atlas
+    // handles runoff, the sediment it carries and paint damage.
     class CarDirt
     {
     public:
@@ -22,11 +23,14 @@ namespace spartan
             math::Vector3 color = math::Vector3(0.2f, 0.14f, 0.085f);
             float moisture      = 0.0f;
             float coarseness    = 0.0f;
+            bool grass          = false;
+            bool rinse          = false;
         };
 
-        // World-space inputs. Spray velocity is relative to the vehicle.
-        static void Spray(Entity* root, const math::Vector3& origin, const math::Vector3& normal, float width, const math::Vector3& velocity, const Deposit& deposit, float count);
-        static void Dust(Entity* root, const math::Vector3& contact, const math::Vector3& velocity, const Deposit& deposit, float grains);
+        // First intersection in world space. Velocity is relative to the vehicle.
+        static void Impact(uint64_t entity_id, const math::Vector3& position, const math::Vector3& normal, float radius, float amount,
+            const Deposit& deposit, const math::Vector3& velocity = math::Vector3::Zero);
+        static void Rain(float dt, const std::function<bool(const math::Vector3&, const math::Vector3&)>& blocked);
         static void Scrape(Entity* root, const math::Vector3& position, const math::Vector3& normal, const math::Vector3& slide, float severity, float length);
 
         static void FillSurfaceWater(SurfaceWater& water);
@@ -36,7 +40,6 @@ namespace spartan
         static bool IsActive();
 
         // HUD, scripting and diagnostics use area estimates from the same events.
-        // The actual coverage and cut depth stay on the GPU.
         static float GetCoverage();
         static float GetDamage(float depth);
     };

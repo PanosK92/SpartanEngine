@@ -898,6 +898,14 @@ namespace spartan
             return false;
         }
 
+        bool has_part_dirt(const SurfaceWater& water)
+        {
+            // Never upload a partial packet: the receiver ranges refer to the same array.
+            return !secondary_render_root_active && !water.dirt_receivers.empty() && !water.dirt_entries.empty() &&
+                water.dirt_receivers.size() <= SurfaceWater::dirt_receivers_max &&
+                water.dirt_entries.size() <= SurfaceWater::dirt_entries_max;
+        }
+
         // a secondary view borrows the frame from the primary camera, the entity history
         // belongs to that other camera so reusing it writes bogus velocity, which shows up
         // as motion blur and taa smear on the preview
@@ -2960,8 +2968,7 @@ namespace spartan
             else
                 RHI_CommandList::UpdateBuffer(buffer, offset, size, Weather::GetOcclusionHeights());
         }
-        // No per-drop or per-texel uploads. Only the current frame's wheel and
-        // collision inputs cross to the renderer, in the car's coordinate frame.
+        // Commands for the chassis atlas and marks attached to individual moving parts.
         SurfaceWaterState& water = m_pass_state.surface_water;
         water.frame = Renderer::GetSurfaceWater();
         water.command_count = 0;
@@ -2975,6 +2982,19 @@ namespace spartan
                 memcpy(static_cast<char*>(mapped) + offset, water.frame.dirt_commands.data(), size);
             else
                 RHI_CommandList::UpdateBuffer(buffer, offset, size, water.frame.dirt_commands.data());
+        }
+        if (has_part_dirt(water.frame))
+        {
+            RHI_Buffer* buffer = GetBuffer(Renderer_Buffer::CarDirtEntries);
+            const uint32_t offset = m_frame_resource_index * SurfaceWater::dirt_entries_max * sizeof(Vector4);
+            const uint32_t size = static_cast<uint32_t>(water.frame.dirt_entries.size_bytes());
+            if (void* mapped = buffer->GetMappedData())
+            {
+                memcpy(static_cast<char*>(mapped) + offset, water.frame.dirt_entries.data(), size);
+                buffer->MarkDirty(offset, size);
+            }
+            else
+                RHI_CommandList::UpdateBuffer(buffer, offset, size, water.frame.dirt_entries.data());
         }
         // mark synced even when empty so later imgui/editor WriteDrawData can stage mid-frame on d3d12
         m_draw_data_gpu_synced = true;
@@ -6432,6 +6452,16 @@ namespace spartan
             classify_geometry(dc, dc.render->GetMaterial());
             sort_keys[i] = { draw_sort_key(dc.is_transparent, dc.render->GetMaterial()->GetIndex(), dc.distance_squared), i };
         }
+        // Build once before the parallel draw fill. The primary ring slot is in bits
+        // 30-31, and the 1-based receiver in 16-29 is independent of chassis rain (bit 7).
+        pmr::unordered_map<uint64_t, uint32_t> part_dirt(FrameAllocator::GetResource());
+        const SurfaceWater& water = GetSurfaceWater();
+        if (has_part_dirt(water))
+        {
+            part_dirt.reserve(water.dirt_receivers.size());
+            for (uint32_t i = 0; i < water.dirt_receivers.size(); ++i)
+                part_dirt.emplace(water.dirt_receivers[i], (m_frame_resource_index << 30) | ((i + 1u) << 16));
+        }
         auto write_draws = [&](uint32_t first, uint32_t last)
         {
             for (uint32_t i = first; i < last; ++i)
@@ -6445,6 +6475,11 @@ namespace spartan
                 render->SetMotionBlurId(motion <= motion_id_max ? motion : 0);
 
                 fill_draw_data(m_draw_data_cpu[data_index], entity->GetMatrix(), matrix_previous_for_velocity(entity), material->GetIndex(), material->IsTransparent() ? 1 : 0, render);
+                if (!part_dirt.empty())
+                {
+                    if (auto it = part_dirt.find(entity->GetObjectId()); it != part_dirt.end())
+                        m_draw_data_cpu[data_index].flags |= it->second;
+                }
 
                 Renderer_DrawCall& draw_call = unsorted_draw_calls[draw_call_base + i];
                 draw_call.render             = render;
@@ -9031,9 +9066,12 @@ namespace spartan
             RHI_CommandList::SetTexture("tex_car_rain_micro", GetRenderTarget(Renderer_RenderTarget::car_rain_micro));
             RHI_CommandList::SetTexture("tex_car_rain_ids", GetRenderTarget(Renderer_RenderTarget::car_rain_ids));
             RHI_CommandList::SetBuffer("car_rain_drops", GetBuffer(Renderer_Buffer::CarRainDrops));
+            RHI_CommandList::SetBuffer("car_dirt_entries", GetBuffer(Renderer_Buffer::CarDirtEntries));
             RHI_CommandList::SetTexture("tex_car_dirt_color", GetRenderTarget(Renderer_RenderTarget::car_dirt_color));
             RHI_CommandList::SetTexture("tex_car_dirt_state", GetRenderTarget(Renderer_RenderTarget::car_dirt_state));
             RHI_CommandList::SetTexture("tex_car_dirt_wear", GetRenderTarget(Renderer_RenderTarget::car_dirt_wear));
+            RHI_CommandList::SetTexture("tex_car_dirt_albedo", GetStandardTexture(Renderer_StandardTexture::Car_dirt_albedo));
+            RHI_CommandList::SetTexture("tex_car_dirt_detail", GetStandardTexture(Renderer_StandardTexture::Car_dirt_detail));
         }
 
         // terrain analysis maps, bound globally because the raster, reflection and gi paths all

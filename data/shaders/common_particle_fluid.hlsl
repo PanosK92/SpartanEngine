@@ -26,7 +26,7 @@ static const float fluid_fade_top   = 1.5f;
 
 Texture3D<float4> tex_fluid_velocity : register(t51); // xyz = metres per second, w = one inside a solid
 Texture3D<float4> tex_fluid_scalar   : register(t52); // r = total density, g = heat, b = density weighted age, a = density still on a tread
-Texture3D<float4> tex_fluid_color    : register(t55); // rgb = smoke and dust albedo
+Texture3D<float4> tex_fluid_color    : register(t55); // rgb = smoke and dust albedo, a = occupied
 
 // Rigid bodies are also rain occluders while the air grid is idle.
 #if defined(SIMULATE) || defined(FLUID_ADVECT) || defined(VOLUME_COMPOSITE)
@@ -97,10 +97,17 @@ float4 fluid_sample_scalar(float3 position)
     return all(isfinite(scalar)) ? scalar : 0.0f;
 }
 
+// Trilinear filtering across the plume boundary must ignore empty air.
+// Binary occupancy keeps all eight bits of pigment even in the thinnest haze.
+float3 fluid_color_at_uvw(float3 uvw)
+{
+    float4 color = tex_fluid_color.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0.0f);
+    return all(isfinite(color)) ? saturate(color.rgb / max(color.a, 1e-6f)) : 0.0f;
+}
+
 float3 fluid_sample_color(float3 position)
 {
-    float3 color = tex_fluid_color.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), fluid_uvw(position), 0.0f).rgb;
-    return all(isfinite(color)) ? saturate(color) : float3(0.85f, 0.85f, 0.85f);
+    return fluid_color_at_uvw(fluid_uvw(position));
 }
 
 float fluid_sample_density(float3 position)

@@ -15,7 +15,7 @@ namespace spartan
     class Entity;
 
     // Bake six orthographic height maps of the occupied car once per body.
-    // Rain, road dirt and paint wear share the same maps on the GPU.
+    // Rain, transported sediment and paint wear share the same maps on the GPU.
     class CarRain
     {
     public:

@@ -112,6 +112,7 @@ namespace spartan
         // entity access
         Entity* GetRootEntity() const  { return m_vehicle_entity ? m_vehicle_entity : m_body_entity; }
         Entity* GetBodyEntity() const  { return m_body_entity; }
+        const CarSurfaceEffects* GetSurfaceEffects() const { return m_surface_effects.get(); }
         const car::car_definition* GetDefinition() const { return m_definition; }
 
         // vehicle interaction

@@ -94,6 +94,9 @@ namespace spartan
         bool clearing        = false; // takes the bare ground the grass pockets leave open, whatever the slope and height bands say
 
         uint32_t flags = TerrainLayerFlags_None;
+        // Linear dry pigment for ejected grains. Negative means use the
+        // surface type's default when a layer has no measured albedo.
+        std::array<float, 3> particle_tint = {-1.0f, -1.0f, -1.0f};
     };
 
     // the default rule set, tuned so a terrain with only grass, rock and sand present still reads

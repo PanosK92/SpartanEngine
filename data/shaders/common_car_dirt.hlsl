@@ -5,16 +5,18 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-// the dirt on the occupied car, deposited in the rain atlas by car_dirt.hlsl and carried by car_rain_sediment.hlsl
-// a texel is a few millimetres of paint holding a deposit, the pixel resolves it into grains finer than the texel, so the
-// dirt reads as overspray: a few specks where little landed, a speckled haze, and a crust once enough has built up
-// requires common_rain.hlsl, the atlas mapping is the one the car's water uses
+// Wheel deposits use part space. Scuffs and runoff use the rain projections.
+// Tileable scans supply the sub-texel relief, pigment and response to light.
 #ifndef SPARTAN_CAR_DIRT
 #define SPARTAN_CAR_DIRT
 
+StructuredBuffer<float4> car_dirt_entries : register(t80);
 Texture2D<uint> tex_car_dirt_color : register(t90); // rgb sqrt encoded albedo and coverage, 8 bits each
-Texture2D<uint> tex_car_dirt_state : register(t91); // wet until in 1/16 s of the dirt clock << 8 | coarseness
+Texture2D<uint> tex_car_dirt_state : register(t91); // drying deadline:24 | material:2 | coarseness:6
 Texture2D<uint> tex_car_dirt_wear  : register(t93); // paint cut depth | groove direction << 8 | strands << 16 | rust << 24
+
+Texture2DArray<float4> tex_car_dirt_albedo : register(t94); // sRGB pigment, AO
+Texture2DArray<float4> tex_car_dirt_detail : register(t95); // normal XY, roughness, height
 
 // the last stretch of drying, where the dark wet sheen fades into the pale crust
 static const float car_dirt_dry_seconds = 50.0f;
@@ -92,11 +94,72 @@ float car_wear_strands(float2 q, float2 dir, float strands, out float slope)
     return groove * scale;
 }
 
-float car_dirt_layers(float2 atlas, float2 q, float3 n, uint axis, float3x3 r, float footprint, float rinsed,
+float car_dirt_material(float2 q, float3 n, uint axis, float3x3 r, float3 view, float footprint,
+    float mass, float3 color, float layer, float coarse, float wet, float2 gradient, float rinsed, float groove,
+    inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float occlusion, inout float3 emission)
+{
+    // Sample in surface metres. March through the raised layer toward the
+    // paint along the viewing ray and interpolate the first height crossing.
+    // Explicit LOD also works in the compute visibility resolve.
+    float repeat = layer == 2.0f ? 0.19f : 0.26f;
+    float lod = max(0.0f, log2(max(1.0f, footprint * 512.0f / repeat)));
+    float height = mass * (0.0008f + 0.0035f * coarse);
+    float2 uv = q / repeat;
+    float resolved = 1.0f - smoothstep(0.0015f, 0.006f, footprint);
+    [branch]
+    if (height * resolved > 0.00015f)
+    {
+        float vn = dot(view, n);
+        float2 ray = rain_plane(view - n * vn, axis) * (height * resolved / (repeat * max(0.24f, vn)));
+        float previous = 1.0f;
+        [loop]
+        for (uint i = 0u; i <= 6u; ++i)
+        {
+            float level = 1.0f - float(i) / 6.0f;
+            float h = tex_car_dirt_detail.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), float3(uv + ray * level, layer), lod).a;
+            float gap = level - h;
+            if (gap <= 0.0f)
+            {
+                uv += ray * (level + saturate(-gap / max(previous - gap, 1e-5f)) / 6.0f);
+                break;
+            }
+            previous = gap;
+        }
+    }
+
+    float4 pigment = tex_car_dirt_albedo.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), float3(uv, layer), lod);
+    float4 detail = tex_car_dirt_detail.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), float3(uv, layer), lod);
+    // The coarsest mip gives the scan's reference color. Preserve local
+    // variation while tinting deposits with the soil actually driven over.
+    float3 mean = tex_car_dirt_albedo.SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), float3(0.5f, 0.5f, layer), 9.0f).rgb;
+    float3 grain = clamp(srgb_to_linear(pigment.rgb) / max(srgb_to_linear(mean), 0.02f), 0.22f, 2.8f);
+    float3 dirt = color * lerp(1.0f, grain, 0.85f) * lerp(1.0f, 0.39f, wet);
+    float dirt_roughness = lerp(0.54f + detail.b * 0.43f, 0.10f + detail.b * 0.32f, wet);
+
+    // Thin splatter breaks up along the scan's ridges. Thick overlapping
+    // clods form a continuous crust, even when the detail is below a pixel.
+    float edge = (detail.a - 0.5f) * (1.0f - smoothstep(0.16f, 0.58f, mass));
+    float coverage = saturate(1.0f - exp(-mass * 4.5f)) * saturate(1.05f + edge * 2.4f);
+    coverage = max(coverage, groove);
+    coverage *= 1.0f - rinsed;
+
+    // Slope of the deposited mass gives the raised rim its own highlight.
+    float2 relief = (detail.rg * 2.0f - 1.0f) * lerp(0.85f, 0.44f, wet);
+    relief -= gradient * 0.0025f * resolved;
+    float3 tilt = mul(rain_lift(relief, axis, n), r);
+    normal = normalize(normal + tilt * coverage);
+    albedo = lerp(albedo, dirt, coverage);
+    roughness = lerp(roughness, dirt_roughness, coverage);
+    metalness *= 1.0f - coverage;
+    occlusion *= lerp(1.0f, pigment.a, coverage);
+    emission *= 1.0f - coverage;
+    return coverage;
+}
+
+float car_dirt_layers(float2 atlas, float2 q, float3 n, uint axis, float3x3 r, float3 view, float footprint, float rinsed,
     inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float occlusion, inout float3 emission)
 {
     // the deposit and the damage, bilinear so the fields follow the spray and the strokes instead of the texel grid
-    int2 texel = int2(floor(atlas));
     float2 f   = atlas - 0.5f;
     int2 t0    = int2(floor(f));
     float2 w   = f - floor(f);
@@ -165,51 +228,20 @@ float car_dirt_layers(float2 atlas, float2 q, float3 n, uint axis, float3x3 r, f
         return stripped;
 
     float3 color = (d00.rgb * (wt.x * d00.a) + d10.rgb * (wt.y * d10.a) + d01.rgb * (wt.z * d01.a) + d11.rgb * (wt.w * d11.a)) / mass;
-    uint state   = tex_car_dirt_state.Load(int3(texel, 0));
-    float coarse = float(state & 0xffu) / 255.0f;
-    float wet    = saturate((float(state >> 8) / 16.0f - buffer_frame.car_dirt.x) / car_dirt_dry_seconds);
+    // Select the strongest contributor at the edge of the footprint. The
+    // nearest texel there can be bare paint with no drying time or material.
+    float4 weighted = wt * float4(d00.a, d10.a, d01.a, d11.a);
+    uint pick = weighted.x >= max(weighted.y, max(weighted.z, weighted.w)) ? 0u :
+        (weighted.y >= max(weighted.z, weighted.w) ? 1u : (weighted.z >= weighted.w ? 2u : 3u));
+    uint state = tex_car_dirt_state.Load(int3(t0 + int2(pick & 1u, pick >> 1u), 0));
+    float layer = float((state >> 6u) & 3u);
+    float coarse = float(state & 63u) / 63.0f;
+    float wet = saturate((float(state >> 8) / 16.0f - buffer_frame.car_dirt.x) / car_dirt_dry_seconds);
 
-    // grains, a fine powder octave and a coarser one of crumbs and droplets, both finer than a texel
-    // powder scatters far more light than the paint it hides, a thin layer already greys the paint out
-    float density   = 1.0f - exp(-mass * 2.6f);
-    float cell_fine = lerp(0.0007f, 0.0013f, coarse);
-    float cell_big  = lerp(0.0015f, 0.0036f, coarse);
-    float2 slope_fine = 0.0f;
-    float2 slope_big  = 0.0f;
-    float fine = car_dirt_grains(q, cell_fine, density, 3u, slope_fine);
-    float big  = car_dirt_grains(q, cell_big, density * lerp(0.35f, 0.85f, coarse), 11u, slope_big);
-    float grains = 1.0f - (1.0f - fine) * (1.0f - big);
-
-    // grains smaller than the pixel average out to the share of the paint they hide
-    float expected  = saturate(density * 1.15f);
-    float resolved  = saturate(cell_fine / max(footprint, 1e-6f) * 0.8f - 0.3f);
-    float film      = smoothstep(0.6f, 1.0f, mass);
-    float coverage  = max(lerp(expected, grains, resolved), film);
-    // a thin powder is a haze, it takes a thick layer to hide the paint completely
-    coverage       *= lerp(0.78f, 1.0f, saturate(coarse * 2.0f + mass));
-    // mud settles into the grooves first, a scratch reads as a dark line through a light film
-    coverage        = max(coverage, lines * saturate(mass * 3.0f) * saturate(cut * 2.0f));
-    // The script commits the wash after the last panel is rinsed. Reveal each
-    // cleaned panel as the jets pass it, leaving the underlying scratches intact.
-    coverage       *= 1.0f - rinsed;
-
-    // dry crumbs stand proud of the paint, wet slurry levels into a smooth skin
-    float resolved_big = saturate(cell_big / max(footprint, 1e-6f) * 0.8f - 0.3f);
-    float2 relief      = (slope_big * resolved_big * coarse + slope_fine * resolved * 0.4f) * lerp(0.45f, 0.12f, wet);
-    float3 tilt        = mul(rain_lift(relief, axis, n), r);
-    normal             = normalize(normal - tilt * coverage);
-
-    // every crumb its own shade, water fills the pores so wet dirt is darker and glossy until it dries pale and matte
-    float variation      = rain_hash(int2(floor(q / cell_big)), 23u);
-    float3 dry           = color * lerp(0.82f, 1.16f, variation);
-    float3 dirt          = dry * lerp(1.0f, 0.42f, wet);
-    float dirt_roughness = lerp(lerp(0.7f, 0.95f, coarse), 0.2f, wet);
-    albedo     = lerp(albedo, dirt, coverage);
-    roughness  = lerp(roughness, dirt_roughness, coverage);
-    metalness  = lerp(metalness, 0.0f, coverage);
-    occlusion *= 1.0f - 0.2f * coverage * coarse * (1.0f - wet);
-    emission  *= 1.0f - coverage;
-    return max(coverage, stripped);
+    float2 gradient = float2(lerp(d10.a - d00.a, d11.a - d01.a, w.y), lerp(d01.a - d00.a, d11.a - d10.a, w.x));
+    float groove = lines * saturate(mass * 3.0f) * saturate(cut * 2.0f);
+    return max(stripped, car_dirt_material(q, n, axis, r, view, footprint, mass, color, layer, coarse, wet,
+        gradient / buffer_frame.rain_car_box.w, rinsed, groove, albedo, normal, roughness, metalness, occlusion, emission));
 }
 
 float2 car_wash_noise(float2 p)
@@ -262,8 +294,97 @@ float car_wash_apply(float front, float2 bed, float2 q, float3 n, uint axis, flo
     return foam;
 }
 
+// One bucket per local 12.5 cm cell and receiver, laid out by CarDirt::pack_marks.
+// Always compare receiver IDs, since a collision in the hash must never move
+// dirt between objects or across a wheel's moving and non-moving parts.
+float car_part_dirt(uint flags, float4x4 transform, float3 position, float3 geometric_normal, float3 view, float footprint,
+    inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float occlusion, inout float3 emission)
+{
+    uint id = (flags >> 16u) & 16383u;
+    uint base = (flags >> 30u) * 262144u;
+    float3 scale = car_dirt_entries[base + 16384u + id - 1u].xyz;
+    float3 a = transform[0].xyz / scale.x;
+    float3 b = transform[1].xyz / scale.y;
+    float3 c = transform[2].xyz / scale.z;
+    float3x3 inv = float3x3(cross(b,c), cross(c,a), cross(a,b));
+    float det = dot(a, inv[0]);
+    if (abs(det) < 1e-8f)
+        return 0.0f;
+    float3 p = mul(inv, position - transform[3].xyz) / det;
+    float3 n = normalize(mul(float3x3(a,b,c), geometric_normal));
+    uint3 cell = uint3(int3(floor(p * 8.0f)));
+    uint h = (cell.x * 73856093u) ^ (cell.y * 19349663u) ^ (cell.z * 83492791u) ^ (id * 2654435761u);
+    uint bucket = (((h ^ (h >> 16u)) << 3u) & 16383u) | (cell.x & 1u) | ((cell.y & 1u) << 1u) | ((cell.z & 1u) << 2u);
+    uint2 range = uint2(car_dirt_entries[base + bucket].xy);
+    if (range.x == range.y)
+        return 0.0f;
+
+    float3 abs_n = abs(n);
+    uint axis = abs_n.x > abs_n.y ? (abs_n.x > abs_n.z ? 0u : 2u) : (abs_n.y > abs_n.z ? 1u : 2u);
+    float2 q = rain_plane(p, axis);
+    float mass = 0.0f, strongest = 0.0f, wet = 0.0f;
+    float3 color = 0.0f, slope = 0.0f;
+    uint material = 0u;
+    float breakup = -1.0f, fragments = 0.0f;
+    [loop]
+    for (uint i = range.x; i < range.y; ++i)
+    {
+        float4 link = car_dirt_entries[base + i];
+        float3 d = p - link.xyz;
+        float dist2 = dot(d,d);
+        if (dist2 > 0.0036f)
+            continue;
+        uint slot = base + uint(link.w);
+        float radius = car_dirt_entries[slot].w;
+        float4 slide = car_dirt_entries[slot + 3u];
+        if (dist2 > radius * radius || (uint(slide.w) >> 8u) != id)
+            continue;
+        float4 face = car_dirt_entries[slot + 1u];
+        float depth = abs(dot(d, face.xyz));
+        float facing = dot(n, face.xyz);
+        if (depth > min(0.012f, radius * 0.43f) || facing < 0.18f)
+            continue;
+
+        // A glancing impact leaves a narrow streak along its slide. Break
+        // the rim with two scales of noise locked to the moving surface.
+        if (breakup < 0.0f)
+        {
+            float2 clumps = car_wash_noise(q * 86.0f);
+            float2 fine = car_wash_noise(q * 312.0f);
+            float resolved = 1.0f - smoothstep(0.002f, 0.007f, footprint);
+            breakup = 0.14f + 0.51f * clumps.x + 0.34f * lerp(0.5f, fine.x, resolved);
+            fragments = lerp(0.04f, smoothstep(0.69f, 0.9f, fine.y * 0.72f + clumps.y * 0.28f), resolved);
+        }
+        float along = dot(d, slide.xyz) / radius;
+        float3 across = d / radius - slide.xyz * along;
+        float r2 = dist2 / (radius * radius) + dot(slide.xyz,slide.xyz) * dot(across,across) * (2.1f + 1.7f * along);
+        float core = saturate((breakup - r2 + 0.12f * along) * 3.7f);
+        float rim = fragments * saturate(1.6f - r2) * saturate(4.0f * (1.0f - dist2 / (radius * radius)));
+        float profile = max(core, rim) * saturate(1.8f * facing - 0.32f);
+        float weight = profile * face.w;
+        if (weight <= 0.0f)
+            continue;
+        float4 pigment = car_dirt_entries[slot + 2u];
+        color += weight * pigment.rgb;
+        wet += weight * saturate((pigment.a - buffer_frame.car_dirt.x) / car_dirt_dry_seconds);
+        slope -= weight * (1.0f - profile) * d * (4.0f / (radius * radius));
+        mass += weight;
+        if (weight > strongest)
+        {
+            strongest = weight;
+            material = uint(slide.w) & 255u;
+        }
+    }
+    if (mass < 0.004f)
+        return 0.0f;
+    float3x3 r = float3x3(normalize(a), normalize(b), normalize(c));
+    return car_dirt_material(q, n, axis, r, mul(r, view), footprint, min(1.0f, mass), color / mass,
+        float(material >> 6u), float(material & 63u) / 63.0f, wet / mass, rain_plane(slope, axis), 0.0f, 0.0f,
+        albedo, normal, roughness, metalness, occlusion, emission);
+}
+
 // Returns the share of the clearcoat hidden by deposits or damage, zero off the car's exterior.
-float car_dirt_apply(float3 position, float3 geometric_normal, float footprint, inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float occlusion, inout float3 emission, bool film_only = false)
+float car_dirt_apply(float3 position, float3 geometric_normal, float3 view, float footprint, inout float3 albedo, inout float3 normal, inout float roughness, inout float metalness, inout float occlusion, inout float3 emission, bool film_only = false)
 {
     // the same mapping as rain_car(), car local, the face the normal looks along
     float3x3 r = float3x3(buffer_frame.rain_vehicle_axis[0].xyz, buffer_frame.rain_vehicle_axis[1].xyz, buffer_frame.rain_vehicle_axis[2].xyz);
@@ -302,7 +423,7 @@ float car_dirt_apply(float3 position, float3 geometric_normal, float footprint, 
     // Forward glass shares the exterior atlas but does not bind the paint or scuff textures.
     float dirt = 0.0f;
     if (!film_only)
-        dirt = car_dirt_layers(atlas, q, n, axis, r, footprint, rinsed, albedo, normal, roughness, metalness, occlusion, emission);
+        dirt = car_dirt_layers(atlas, q, n, axis, r, mul(r, view), footprint, rinsed, albedo, normal, roughness, metalness, occlusion, emission);
     [branch]
     if (mode != 0u)
     {

@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "visual/VisualApiReflection.h"
 #include "../car/Car.h"
 #include "../car/CarPhysics.h"
+#include "../car/CarSurfaceEffects.h"
 #include "../car/CarSimulation.h"
 #include "../physics/PhysicsWorld.h"
 #include "../world/Entity.h"
@@ -92,7 +93,7 @@ namespace spartan::scripting
         // Sample the same loaded radius, friction work (W) and tread sector (C) as the tire solver.
         // A locked wheel can cook one patch while the rest of the belt stays cold.
         type["GetWheelTreadState"] = [](Physics& self, WheelIndex wheel)
-            -> std::tuple<float, math::Vector3, float, float, bool, float, math::Vector3>
+            -> std::tuple<float, math::Vector3, float, float, bool, float, math::Vector3, math::Vector3, float, float>
         {
             const CarPhysics& car_physics = CarPhysics::Get(self);
             const auto* simulation = car_physics.GetVehicleSimulation();
@@ -105,8 +106,14 @@ namespace spartan::scripting
             const auto& hub = state.hub_position;
             const auto center = car_physics.TransformVehiclePointToRender(PhysicsWorld::ToWorldPosition(math::Vector3(hub.x, hub.y, hub.z)));
             const bool dry_pavement = state.contact_surface == ::car::surface_asphalt || state.contact_surface == ::car::surface_concrete;
+            // Reuse the contact already sampled during the car tick. Lua
+            // drives the slip plume while rolling debris uses the same mix.
+            const Car* car = car_physics.GetCar();
+            const auto* effects = car ? car->GetSurfaceEffects() : nullptr;
+            const auto plume = effects ? effects->GetWheelPlume(i) : CarSurfaceEffects::Plume{};
             return { state.effective_radius, math::Vector3(velocity.x, velocity.y, velocity.z), state.slip_power,
-                state.thermal.contact_average(state.tread_phase), dry_pavement, state.water_depth, center };
+                state.thermal.contact_average(state.tread_phase), dry_pavement && plume.loose <= 0.0f, state.water_depth, center,
+                plume.tint, plume.loose, plume.moisture };
         };
         type["GetWheelTempGripFactor"] = vehicle_method(&CarPhysics::GetWheelTempGripFactor);
         type["GetWheelBrakeTemp"] = vehicle_method(&CarPhysics::GetWheelBrakeTemp);

@@ -1227,6 +1227,12 @@ namespace spartan
         rule_node.append_attribute("clearing")        = rule.clearing;
         rule_node.append_attribute("parallax")        = rule.parallax;
         rule_node.append_attribute("normal_strength") = rule.normal_strength;
+        if (rule.particle_tint[0] >= 0.0f)
+        {
+            rule_node.append_attribute("particle_tint_r") = rule.particle_tint[0];
+            rule_node.append_attribute("particle_tint_g") = rule.particle_tint[1];
+            rule_node.append_attribute("particle_tint_b") = rule.particle_tint[2];
+        }
     }
 
     void Terrain::LoadLayerRule(const pugi::xml_node& rule_node, TerrainLayerRule& rule)
@@ -1284,6 +1290,11 @@ namespace spartan
         rule.clearing        = rule_node.attribute("clearing").as_bool(clearing_default);
         rule.parallax        = clamp(rule_node.attribute("parallax").as_float(parallax_default), 0.0f, 0.5f);
         rule.normal_strength = clamp(rule_node.attribute("normal_strength").as_float(normal_default), 0.0f, 4.0f);
+        rule.particle_tint = {
+            rule_node.attribute("particle_tint_r").as_float(-1.0f),
+            rule_node.attribute("particle_tint_g").as_float(-1.0f),
+            rule_node.attribute("particle_tint_b").as_float(-1.0f)
+        };
     }
 
     void Terrain::SaveScatterLayer(pugi::xml_node& layer_node, const TerrainScatterLayer& layer)
@@ -1900,20 +1911,12 @@ namespace spartan
 
     // A scatter job samples a tile thousands of times. Resolve the water entity
     // and invert the terrain transform once for the entire job.
-    struct Terrain::SurfaceSampling
+    Terrain::SurfaceSampling::SurfaceSampling(const Terrain& terrain)
+        : mapping(terrain.GetMappingWorld()), grid(terrain.GetGridMapping()),
+          inverse(terrain.GetEntity() ? terrain.GetEntity()->GetMatrix().Inverted() : Matrix()),
+          sea(terrain.GetSeaLevelLocal())
     {
-        Vector4 mapping;
-        TerrainGridMapping grid;
-        Matrix inverse;
-        float sea;
-
-        explicit SurfaceSampling(const Terrain& terrain)
-            : mapping(terrain.GetMappingWorld()), grid(terrain.GetGridMapping()),
-              inverse(terrain.GetEntity() ? terrain.GetEntity()->GetMatrix().Inverted() : Matrix()),
-              sea(terrain.GetSeaLevelLocal())
-        {
-        }
-    };
+    }
 
     bool Terrain::SampleSurface(float world_x, float world_z, TerrainSurfaceSample& sample_out) const
     {
@@ -6741,6 +6744,22 @@ namespace spartan
     void Terrain::SetTileCountAxis(uint32_t count)
     {
         m_tile_count = max(count, 1u);
+    }
+
+    Terrain* Terrain::FromCollider(Entity* entity)
+    {
+        if (!entity) return nullptr;
+        if (Terrain* terrain = entity->GetComponent<Terrain>()) return terrain;
+        Entity* parent = entity->GetParent();
+        if (!parent) return nullptr;
+
+        // Roads and scattered props can live under the same terrain. Only
+        // the generated ground tiles inherit its material layers.
+        const Physics* physics = entity->GetComponent<Physics>();
+        if (physics && (physics->GetBodyType() == BodyType::Heightfield ||
+                        entity->GetObjectName().starts_with("terrain_detail_")))
+            return parent->GetComponent<Terrain>();
+        return nullptr;
     }
 
     int Terrain::ParseTileIndex(Entity* entity)

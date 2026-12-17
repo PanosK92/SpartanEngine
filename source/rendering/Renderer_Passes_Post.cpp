@@ -1127,7 +1127,7 @@ namespace spartan
                         state.pressure[i] = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, width, height, depth, 1, RHI_Format::R32_Float, flags, i == 0 ? "particle_fluid_pressure_a" : "particle_fluid_pressure_b");
                         RHI_CommandList::ClearTexture(state.velocity[i].get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
                         RHI_CommandList::ClearTexture(state.scalar[i].get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
-                        RHI_CommandList::ClearTexture(state.color[i].get(), Color(0.85f, 0.85f, 0.85f, 1.0f));
+                        RHI_CommandList::ClearTexture(state.color[i].get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
                         RHI_CommandList::ClearTexture(state.pressure[i].get(), Color(0.0f, 0.0f, 0.0f, 0.0f));
                     }
                     state.aux   = make_shared<RHI_Texture>(RHI_Texture_Type::Type3D, width, height, depth, 1, RHI_Format::R16G16B16A16_Float, flags, "particle_fluid_aux");
@@ -1756,7 +1756,9 @@ namespace spartan
         for (uint32_t i = 0; i < emitter_count; i++)
         {
             const auto mode = snapshots[i].render_mode;
-            const bool allow_traced = mode == ParticleRenderMode::Leaf || mode == ParticleRenderMode::LeafLitter || (emitter_params[i].rain_occluded == 0u && (mode == ParticleRenderMode::Billboard || mode == ParticleRenderMode::Volumetric));
+            const bool allow_traced = mode == ParticleRenderMode::Leaf || mode == ParticleRenderMode::LeafLitter ||
+                (emitter_params[i].rain_occluded == 0u && (mode == ParticleRenderMode::Billboard ||
+                    mode == ParticleRenderMode::Volumetric || mode == ParticleRenderMode::GrassClipping));
             emitter_params[i].collision_traced = tlas_collision && allow_traced ? 1u : 0u;
         }
 

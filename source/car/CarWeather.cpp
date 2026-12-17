@@ -7,6 +7,8 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "CarPhysics.h"
+#include "CarSimulation.h"
+#include "CarSurfaceEffects.h"
 #include "CarPresets.h"
 #include "CarWeather.h"
 #include "CarRain.h"
@@ -60,37 +62,6 @@ namespace spartan
         vector<ReplayCar> replay;
         bool replay_lens = false;
 
-        ParticleSystem* make_mist(Entity* root, uint64_t& id)
-        {
-            Entity* source = World::CreateEntity();
-            id = source->GetObjectId();
-            source->SetObjectName("tyre_mist");
-            source->SetTransient(true);
-            source->SetParent(root);
-            auto* p = source->AddComponent<ParticleSystem>();
-            p->ApplyPreset(ParticlePreset::Steam);
-            p->SetRenderMode(ParticleRenderMode::Vapor);
-            p->SetLightingMode(ParticleLightingMode::Lit);
-            p->SetBlendMode(ParticleBlendMode::Alpha);
-            p->SetMaxParticles(192);
-            p->SetLifetime(0.38f);
-            p->SetEmissionRadius(0.11f);
-            p->SetStartSize(0.27f);
-            p->SetStartColor(Color(0.78f, 0.86f, 0.96f, 0.42f));
-            p->SetEndColor(Color(0.83f, 0.89f, 0.97f, 0.0f));
-            p->SetDirectionalBlend(1.0f);
-            p->SetEmissionConeAngle(0.34f);
-            // Air entrained behind the tyre initially carries the droplets with
-            // the car. Drag peels the plume away before it reaches the chase lens.
-            p->SetVelocityInheritance(0.59f);
-            p->SetGravityModifier(-0.78f);
-            p->SetDrag(3.8f);
-            p->SetWindInfluence(0.55f);
-            p->SetTurbulenceStrength(0.8f);
-            p->SetSoftDepthScale(5.0f);
-            return p;
-        }
-
         // The same water under the rear tyres drives both the visible plume and lens impacts.
         float tick_mist(ReplayCar& car, Entity* root, bool nearby)
         {
@@ -123,7 +94,7 @@ namespace spartan
                     continue;
                 if (!p)
                 {
-                    p = make_mist(root, car.mist[i]);
+                    p = CarSurfaceEffects::CreateMist(root, car.mist[i]);
                     p->SetPlaybackMotion(car.step, car.velocity);
                 }
                 const Vector3 rear = -travel / speed;
@@ -186,8 +157,21 @@ namespace spartan
                 Physics* physics = root ? root->GetComponent<Physics>() : nullptr;
                 initial_velocity = physics ? physics->GetLinearVelocity() : Vector3::Zero;
                 const Vector3 behind = position - (root ? root->GetPosition() : position);
-                if (view == CarView::Chase && physics && behind.Dot(root->GetForward()) < 0.0f)
-                    spray = water_drops::spray_flux(Weather::GetWetness(), initial_velocity.Length(), behind.Length(), 4);
+                if (view == CarView::Chase && physics && behind.Dot(initial_velocity) < 0.0f)
+                {
+                    // The lens crosses the wake of each loaded tyre. Global wetness alone
+                    // would miss authored pools and keep spraying under cover and in flight.
+                    auto* sim = CarPhysics::Get(*physics).GetVehicleSimulation();
+                    if (sim && CarPhysics::Get(*physics).IsVehicleSimulationActive())
+                    {
+                        for (int i = 0; i < car::wheel_count; ++i)
+                        {
+                            const auto& wheel = sim->get_wheel_state(i);
+                            const float film = min(2.0f, CarSurfaceEffects::SprayDepth(wheel) / water_drops::road_film_depth);
+                            spray += water_drops::spray_flux(film, initial_velocity.Length(), behind.Length(), 1);
+                        }
+                    }
+                }
             }
             if (!camera || !outside || amount <= 0.0f)
             {
@@ -292,7 +276,7 @@ namespace spartan
         drop_vehicle = nullptr;
 
         // the water and the dirt stay on the car the player last drove, stepping out does not dry or wash it
-        // the atlas is kept baked in dry weather too, the dirt lives in its texels
+        // Keep the same receiver lifetime in dry weather, including the exterior wear and sediment atlas.
         Car* occupied = nullptr;
         Car* previous = nullptr;
         for (Car* car : Car::GetAll())

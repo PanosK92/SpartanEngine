@@ -11,6 +11,8 @@ Commercial use requires written permission and negotiated payment terms.
 namespace car { struct car_preset; class Simulation; }
 namespace spartan
 {
+    struct RHI_Vertex_PosTexNorTan;
+
     class CarPhysics final : public PhysicsBody
     {
     public:
@@ -49,6 +51,8 @@ namespace spartan
         // vehicle wheel entities (visual meshes that rotate with physics)
         void SetWheelEntity(WheelIndex wheel, Entity* entity);
         Entity* GetWheelEntity(WheelIndex wheel) const;
+        // Submesh-local positions before cage deformation. Valid until the tyre is rebound.
+        const RHI_Vertex_PosTexNorTan* GetTireRestVertices(WheelIndex wheel, uint64_t entity_id) const;
         void RefreshTireBounds();
         void SetWheelMotionBlur(int wheel_index, const math::Vector3& angular_velocity);
 

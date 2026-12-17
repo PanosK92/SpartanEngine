@@ -313,11 +313,10 @@ float3 fluid_previous_color(float3 position)
     float3 uvw = fluid_previous_uvw(position);
     if (!all(isfinite(uvw)) || any(uvw < 0.0f) || any(uvw > 1.0f))
     {
-        return float3(0.85f, 0.85f, 0.85f);
+        return 0.0f;
     }
 
-    float3 color = tex_fluid_color.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0.0f).rgb;
-    return all(isfinite(color)) ? saturate(color) : float3(0.85f, 0.85f, 0.85f);
+    return fluid_color_at_uvw(uvw);
 }
 
 float fluid_free_density(int3 cell)
@@ -435,7 +434,7 @@ void main_cs(uint3 id : SV_DispatchThreadID)
         // the filter reads across the surface, a floor holding nothing would bleed the smoke lying on
         // it away one sample at a time, so the ground keeps a copy of what rests on top of it
         float4 resting       = 0.0f;
-        float3 resting_color = float3(0.85f, 0.85f, 0.85f);
+        float3 resting_color = 0.0f;
         if (solid.ground && history && solid.distance >= -h)
         {
             float3 normal = pass_float4(pass_particles_fluid::ground_plane).xyz;
@@ -448,7 +447,7 @@ void main_cs(uint3 id : SV_DispatchThreadID)
 
         tex_fluid_velocity_uav[id] = float4(solid.velocity, 1.0f);
         tex_fluid_scalar_uav[id]   = resting;
-        tex_fluid_color_uav[id]    = float4(resting_color, 1.0f);
+        tex_fluid_color_uav[id]    = resting.r > 0.0f ? float4(resting_color, 1.0f) : 0.0f;
         return;
     }
 
@@ -456,7 +455,7 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     // there, a midpoint step so a parcel going around a tire is traced around it rather than through it
     float3 velocity  = ambient;
     float4 scalar    = 0.0f;
-    float3 color_rgb = float3(0.85f, 0.85f, 0.85f);
+    float3 color_rgb = 0.0f;
     if (history)
     {
         float3 v0   = fluid_previous_velocity(position, ambient);
@@ -569,14 +568,9 @@ void main_cs(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    if (!all(isfinite(color_rgb)))
-    {
-        color_rgb = float3(0.85f, 0.85f, 0.85f);
-    }
-
     tex_fluid_velocity_uav[id] = float4(velocity, 0.0f);
     tex_fluid_scalar_uav[id]   = scalar;
-    tex_fluid_color_uav[id]    = float4(saturate(color_rgb), 1.0f);
+    tex_fluid_color_uav[id]    = scalar.r > 0.0f && all(isfinite(color_rgb)) ? float4(saturate(color_rgb), 1.0f) : 0.0f;
 }
 
 #elif defined(FLUID_VORTICITY)

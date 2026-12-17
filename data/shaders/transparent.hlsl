@@ -443,15 +443,23 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
     if (thin_glass && !is_front_face)
         normal = pane_normal;
 
-    // An exterior soap layer scatters light rather than refracting the cabin behind it.
-    // Reuse the same moving edge and coverage texture as the surrounding body panels.
-    float wash_foam = 0.0f;
+    // A hit on a transparent part also blocks transmission through that pane.
+    float coating = 0.0f;
+    bool dirty_part = ((vertex.draw_flags >> 16u) & 16383u) != 0u;
+    bool washing = rain_vehicle && buffer_frame.rain_car_micro.w > 0.0f;
     [branch]
-    if (rain_vehicle && car_dirt_active() && buffer_frame.rain_car_micro.w > 0.0f)
+    if ((dirty_part || washing) && car_dirt_active())
     {
         float3 exterior = normal * face_sign;
-        wash_foam = car_dirt_apply(position_world, exterior_normal, max(length(dpdx_world), length(dpdy_world)),
-            albedo.rgb, exterior, roughness, metalness, occlusion, emission, true);
+        float width = max(length(dpdx_world), length(dpdy_world));
+        if (dirty_part)
+            coating = car_part_dirt(vertex.draw_flags, draw_data[buffer_pass.draw_index].transform, position_world, exterior_normal,
+                view_dir, width, albedo.rgb, exterior, roughness, metalness, occlusion, emission);
+        if (washing)
+        {
+            float soap = car_dirt_apply(position_world, exterior_normal, view_dir, width, albedo.rgb, exterior, roughness, metalness, occlusion, emission, true);
+            coating = lerp(coating, 1.0f, soap);
+        }
         normal = exterior * face_sign;
     }
 
@@ -481,9 +489,9 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         normal = normalize(normal - view_dir * (dot(normal, view_dir) - 0.001f));
     }
 
-    const bool  soaped        = wash_foam > 0.005f;
-    const float alpha         = soaped ? wash_foam : saturate(albedo.a);
-    const bool  alpha_blended = material.alpha_blend > 0.0f || soaped;
+    const bool  coated        = coating > 0.005f;
+    const float alpha         = coated ? lerp(material.alpha_blend > 0.0f ? saturate(albedo.a) : 0.0f, 1.0f, coating) : saturate(albedo.a);
+    const bool  alpha_blended = material.alpha_blend > 0.0f || coated;
     const bool  is_glass      = !alpha_blended;
 
     float ior_material  = max(material.ior, 1.0001f);

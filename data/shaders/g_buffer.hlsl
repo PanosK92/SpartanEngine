@@ -2325,23 +2325,36 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     float decal_coverage = apply_decals(vertex.decal_range, position_world, normalize(vertex.normal), camera_to_pixel / max(distance, 1e-4f), dpdx_world, dpdy_world,
         albedo.rgb, normal, roughness, metalness, occlusion, emission);
 
-    // the occupied car (draws flagged with bit 7) carries its own water and dirt
-#if defined(INDIRECT_DRAW)
-    bool rain_vehicle = (_draw.flags & (1u << 7)) != 0;
-#elif !defined(GRASS_SPECIALIZED)
-    bool rain_vehicle = (draw_data[buffer_pass.draw_index].flags & (1u << 7)) != 0;
-#else
-    bool rain_vehicle = false;
-#endif
-
-    // dirt, under the water, it strips the coat and on glass it is grit the light cannot pass
-    bool dirt_detail = false;
-    if (rain_vehicle && car_dirt_active())
+    // The body carries the exterior rain atlas. A part can independently
+    // carry wheel impacts, including draws outside the body (rolling gear).
+    bool rain_vehicle = (vertex.draw_flags & (1u << 7)) != 0u;
+    uint part_id = (vertex.draw_flags >> 16u) & 16383u;
+    [branch]
+    if ((rain_vehicle || part_id != 0u) && car_dirt_active())
     {
-        float dirt = car_dirt_apply(position_world, normalize(vertex.normal), max(length(dpdx_world), length(dpdy_world)),
-            albedo.rgb, normal, roughness, metalness, occlusion, emission);
-        decal_coverage = 1.0f - (1.0f - decal_coverage) * (1.0f - dirt);
-        dirt_detail    = dirt > 0.0f;
+        float dirt = 0.0f;
+        float3 dir = -camera_to_pixel / max(distance, 1e-4f);
+        float width = max(length(dpdx_world), length(dpdy_world));
+#if !defined(GRASS_SPECIALIZED)
+        [branch]
+        if (part_id != 0u)
+        {
+#if defined(INDIRECT_DRAW)
+            float4x4 transform = _draw.transform;
+#else
+            float4x4 transform = draw_data[buffer_pass.draw_index].transform;
+#endif
+            dirt = car_part_dirt(vertex.draw_flags, transform, position_world, normalize(vertex.normal), dir, width,
+                albedo.rgb, normal, roughness, metalness, occlusion, emission);
+        }
+#endif
+        if (rain_vehicle)
+        {
+            float film = car_dirt_apply(position_world, normalize(vertex.normal), dir, width,
+                albedo.rgb, normal, roughness, metalness, occlusion, emission);
+            dirt = lerp(dirt, 1.0f, film);
+        }
+        decal_coverage = lerp(decal_coverage, 1.0f, dirt);
     }
 
     albedo.a = lerp(albedo.a, 1.0f, decal_coverage);

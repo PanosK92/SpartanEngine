@@ -148,8 +148,13 @@ namespace spartan
             float fy = y - iy;
             fx = fx * fx * (3.0f - 2.0f * fx);
             fy = fy * fy * (3.0f - 2.0f * fy);
-            const float bottom = std::lerp(puddle_hash(ix, iy), puddle_hash(ix + 1.0f, iy), fx);
-            const float top    = std::lerp(puddle_hash(ix, iy + 1.0f), puddle_hash(ix + 1.0f, iy + 1.0f), fx);
+            // road_noise wraps both corners of the lattice, including in negative map coordinates.
+            const float x0 = ix - floorf(ix / 289.0f) * 289.0f;
+            const float y0 = iy - floorf(iy / 289.0f) * 289.0f;
+            const float x1 = x0 == 288.0f ? 0.0f : x0 + 1.0f;
+            const float y1 = y0 == 288.0f ? 0.0f : y0 + 1.0f;
+            const float bottom = std::lerp(puddle_hash(x0, y0), puddle_hash(x1, y0), fx);
+            const float top    = std::lerp(puddle_hash(x0, y1), puddle_hash(x1, y1), fx);
             return std::lerp(bottom, top, fy);
         }
 
@@ -486,14 +491,14 @@ namespace spartan
         // the sheet a downpour keeps running across sealed ground, about a millimetre at full rain, soil drinks most of it
         const float film = wetness * exposure * (0.00008f + 0.0009f * rain) * (porous ? 0.3f : 1.0f);
 
-        // same level, basin and ragged shoreline as puddle_apply(), 0.08 height units read as a centimetre of water
-        const float puddliness = max(World::GetPuddliness(), puddles * exposure * (porous ? 0.55f : 1.0f));
+        // Match ground_water_apply's drainage and basin. The renderer also resolves sub-tread material relief.
+        const float puddliness = max(World::GetPuddliness(), puddles * exposure * (porous ? 0.55f : 0.7f));
         float standing = 0.0f;
         if (puddliness > 0.0f)
         {
             const float ragged = puddle_noise(position.x * 4.3f + 7.1f, position.z * 4.3f + 3.9f) * 0.05f;
             const float height = puddle_basin(position.x, position.z) + ragged + (porous ? 0.035f : 0.0f);
-            const float level  = std::lerp(0.25f, 0.49f, puddliness);
+            const float level  = std::lerp(0.25f, 0.45f, puddliness);
             const float fade   = clamp(puddliness / 0.15f, 0.0f, 1.0f);
             standing           = max(0.0f, level - height) * 0.125f * fade * fade * (3.0f - 2.0f * fade);
         }

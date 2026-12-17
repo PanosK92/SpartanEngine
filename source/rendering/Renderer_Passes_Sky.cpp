@@ -555,7 +555,7 @@ namespace spartan
         // Once both the coating and the last film have dried, wipe the pool
         // once and let dry cars skip all water dispatches until the next shower.
         const bool raining     = water.rain > 0.0f && water.exposure > 0.0f;
-        const bool dried       = state.wet && !raining && water.wetness <= 0.0f && water.clock - state.last_rain >= water.micro_life;
+        const bool dried       = state.wet && !raining && !water.wheel_water && water.wetness <= 0.0f && water.clock - state.last_rain >= water.micro_life;
         const bool reset_water = !state.initialized || state.reset != water.reset || dried;
         const bool reset_dirt  = !state.initialized || state.dirt_version != water.dirt_version;
         const bool reset_wear  = !state.initialized || state.wear_version != water.wear_version;
@@ -593,7 +593,7 @@ namespace spartan
         state.initialized  = true;
         if (reset_water)
             state.wet = false;
-        if (raining)
+        if (raining || water.wheel_water)
         {
             state.last_rain = water.clock;
             state.wet = true;
@@ -709,6 +709,21 @@ namespace spartan
             pass.Set(pass_car_rain::warmup, warmup ? 1u : 0u);
             pass.Dispatch((samples + 63u) / 64u, 1);
         }
+        // Wheel spray can add runoff. Finish all allocations before building
+        // the neighbour list and freeing absorbed droplets.
+        if (state.command_count)
+        {
+            begin(deposit);
+            bind_dirt();
+            bind_drops();
+            pass.Bind("rain_loads", state.loads.get());
+            pass.Bind("rain_geometry", state.geometry.get());
+            pass.Bind("rain_paint", state.paint.get());
+            pass.Bind("car_dirt_commands", Renderer_Buffer::CarDirtCommands);
+            pass.Set(pass_car_rain::offset, m_frame_resource_index * SurfaceWater::dirt_commands_max);
+            pass.Set(pass_car_rain::count, state.command_count);
+            pass.Dispatch(state.command_count, water.soil_body ? 128u : 1u);
+        }
         if (state.wet)
         {
             begin(spatial);
@@ -733,17 +748,6 @@ namespace spartan
             pass.Bind("rain_geometry", state.geometry.get());
             pass.Bind("rain_paint", state.paint.get());
             pass.Dispatch((paint_count + 2047u) / 2048u, 1);
-        }
-        if (state.command_count)
-        {
-            begin(deposit);
-            bind_dirt();
-            pass.Bind("rain_geometry", state.geometry.get());
-            pass.Bind("rain_paint", state.paint.get());
-            pass.Bind("car_dirt_commands", Renderer_Buffer::CarDirtCommands);
-            pass.Set(pass_car_rain::offset, m_frame_resource_index * SurfaceWater::dirt_commands_max);
-            pass.Set(pass_car_rain::count, state.command_count);
-            pass.Dispatch(state.command_count, water.soil_body ? 128u : 1u);
         }
     }
 }

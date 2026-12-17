@@ -213,8 +213,7 @@ namespace spartan
             }
 
             Entity* entity = static_cast<Entity*>(actor->userData);
-            const Physics* physics = entity->GetComponent<Physics>();
-            if (entity->GetComponent<Terrain>() || (physics && physics->GetBodyType() == BodyType::Heightfield))
+            if (Terrain::FromCollider(entity))
             {
                 return car::surface_dirt;
             }
@@ -248,7 +247,7 @@ namespace spartan
             {
                 return car::surface_grass;
             }
-            if (name.find("dirt") != string::npos)
+            if (name.find("dirt") != string::npos || name.find("soil") != string::npos || name.find("mud") != string::npos)
             {
                 return car::surface_dirt;
             }
@@ -276,12 +275,13 @@ namespace spartan
             }
 
             const bool porous = surface == car::surface_dirt || surface == car::surface_grass || surface == car::surface_gravel;
-            float depth       = Weather::GetWaterDepth(Vector3(point.x, point.y, point.z), porous);
+            // The puddle field and shelter grid stay in world space when the physics scene rebases.
+            const Vector3 map = PhysicsWorld::ToWorldPosition(Vector3(point.x, point.y, point.z));
+            float depth       = Weather::GetWaterDepth(map, porous);
 
             // on the sea bed the tire stands in the ocean, any depth past a flooded tread grips the same, the
             // hull and tire drag in CarWater carry the rest of what deep water does to the car
             float sea_level = 0.0f;
-            const Vector3 map = PhysicsWorld::ToWorldPosition(Vector3(point.x, point.y, point.z));
             if (Renderer::GetOceanSeaLevel(sea_level) && map.y < sea_level + 6.0f)
             {
                 float water = 0.0f;
@@ -1113,6 +1113,18 @@ namespace spartan
         return nullptr;
     }
 
+    const RHI_Vertex_PosTexNorTan* CarPhysics::GetTireRestVertices(WheelIndex wheel, uint64_t entity_id) const
+    {
+        const size_t i = static_cast<size_t>(wheel);
+        if (!m_vehicle || i >= std::size(m_vehicle->tire_visuals)) return nullptr;
+        const auto& visual = m_vehicle->tire_visuals[i];
+        if (visual)
+            for (const auto& part : visual->parts)
+                if (part.entity_id == entity_id)
+                    return part.rest_vertices->data() + part.mesh->GetSubMesh(part.submesh).root.vertex_offset;
+        return nullptr;
+    }
+
     void CarPhysics::SetChassisEntity(Entity* entity, const vector<Entity*>& entities_to_exclude)
     {
         if (physics.GetBodyType() != BodyType::Custom)
@@ -1231,9 +1243,11 @@ namespace spartan
             if (PxRigidDynamic* actor = resolve_suspension_visual_actor(multibody, inst.role, inst.corner, inst.index))
             {
                 const PxTransform actor_local_px = chassis_px.transformInv(actor->getGlobalPose());
-                Vector3    act_pos_c;
-                Quaternion act_rot_c;
-                from_px_transform(actor_local_px, act_pos_c, act_rot_c);
+                // Already in chassis space. Applying the scene origin here
+                // puts suspension members kilometres away after a model swap.
+                const Vector3 act_pos_c = from_px_vec3(actor_local_px.p);
+                const auto& q = actor_local_px.q;
+                const Quaternion act_rot_c(q.x, q.y, q.z, q.w);
                 inst.offset_pos = act_rot_c.Conjugate() * (vis_pos_c - act_pos_c);
                 inst.offset_rot = (act_rot_c.Conjugate() * vis_rot_c).Normalized();
                 inst.captured   = true;

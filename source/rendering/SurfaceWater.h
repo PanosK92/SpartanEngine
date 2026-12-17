@@ -16,8 +16,8 @@ namespace spartan
     struct SurfaceDirtCommand
     {
         math::Vector4 position; // xyz origin, w command kind
-        math::Vector4 normal;   // xyz normal (scaled by tread width for spray), w amount
-        math::Vector4 velocity; // xyz travel, w moisture or scrape length
+        math::Vector4 normal;   // xyz unit normal at the impact, w amount
+        math::Vector4 velocity; // xyz tangential travel, w removed sediment for a rinse or scrape length
         math::Vector4 color;    // rgb dry albedo, w coarseness or scrape width
     };
     static_assert(sizeof(SurfaceDirtCommand) == 64);
@@ -34,6 +34,8 @@ namespace spartan
     {
         static constexpr uint32_t drops_max = 131000;
         static constexpr uint32_t dirt_commands_max = 256;
+        static constexpr uint32_t dirt_entries_max = 262144;
+        static constexpr uint32_t dirt_receivers_max = (1u << 14) - 1u;
         static constexpr uint32_t wipers_max = 2;
         uint64_t entity_id = 0; // physics root, supplies the atlas coordinate frame
         uint64_t body_id = 0;   // only this model's subtree is in the atlas
@@ -61,11 +63,16 @@ namespace spartan
         // the dirt and the paint damage on the same car, in the same atlas
         bool dirt_active = false;
         bool dirt_dirty = false;
+        bool wheel_water = false; // wheel impacts can start runoff even after rain stops
         bool soil_body = false; // a whole-body authoring command needs more than one group
         uint32_t dirt_version = 0; // wash clears deposits and sediment carried by drops
         uint32_t wear_version = 0; // only repair or changing bodies clears scratches
         float dirt_clock = 0;
         std::span<const SurfaceDirtCommand> dirt_commands;
+        // The first entries index marks by receiver. IDs identify individual render entities
+        // even when wheels share a mesh or moving parts share a material with the chassis.
+        std::span<const uint64_t> dirt_receivers;
+        std::span<const math::Vector4> dirt_entries;
         math::Vector4 wash_film; // this frame only, foam, water, car-local Z of the gantry, wash stage
     };
 

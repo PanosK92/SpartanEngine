@@ -2479,6 +2479,9 @@ namespace spartan
         pass.Bind("tex_car_rain_micro", Renderer_RenderTarget::car_rain_micro);
         pass.Bind("tex_car_rain_ids", Renderer_RenderTarget::car_rain_ids);
         pass.Bind("car_rain_drops", Renderer_Buffer::CarRainDrops);
+        pass.Bind("car_dirt_entries", Renderer_Buffer::CarDirtEntries);
+        pass.Bind("tex_car_dirt_albedo", Renderer_StandardTexture::Car_dirt_albedo);
+        pass.Bind("tex_car_dirt_detail", Renderer_StandardTexture::Car_dirt_detail);
         pass.Bind(Renderer_BindingsUav::cluster_light_grid, Renderer_Buffer::ClusterLightGrid);
         pass.Bind(Renderer_BindingsUav::cluster_light_indices, Renderer_Buffer::ClusterLightIndices);
 

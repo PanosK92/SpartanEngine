@@ -17,6 +17,53 @@ StructuredBuffer<uint> rain_paint     : register(t76);
 [[vk::image_format("r32ui")]] RWTexture2D<uint> tex_car_dirt_state_uav : register(u91);
 [[vk::image_format("r32ui")]] RWTexture2D<uint> tex_car_dirt_wear_uav  : register(u92);
 
+// Low byte of the dirt state. The upper 24 bits remain the drying deadline.
+float dirt_coarse(uint state) { return float(state & 63u) / 63.0f; }
+uint dirt_grain(float coarse, uint layer) { return uint(saturate(coarse) * 63.0f + 0.5f) | (layer << 6u); }
+uint dirt_layer(uint state) { return (state >> 6u) & 3u; }
+
+// Rain and wheel impacts share a single free list. Allocation and release
+// are separated by dispatch boundaries so an incoming splash never reuses
+// a particle whose sediment or spatial links are still being read.
+struct RainParticle
+{
+    float3 position;
+    float mass;
+    float3 velocity;
+    float seed;
+    float steer;
+    float course;
+    float remaining;
+    uint face;
+    float3 lean;
+    float radius;
+};
+
+struct RainLoad
+{
+    float3 color;
+    float mass;
+    float coarse;
+};
+
+RWStructuredBuffer<RainParticle> rain_particles : register(u77);
+RWStructuredBuffer<uint> rain_pool : register(u78);
+RWStructuredBuffer<RainLoad> rain_loads : register(u80);
+
+static const uint rain_none = 0xffffffffu;
+
+#if defined(SPAWN) || defined(RAIN_WIPE) || defined(CAR_DEPOSIT)
+uint rain_allocate()
+{
+    uint slot;
+    InterlockedAdd(rain_pool[0], 1u, slot);
+    if (slot < CAR_RAIN_CAPACITY)
+        return rain_pool[slot + 1u];
+    InterlockedAdd(rain_pool[0], 0xffffffffu);
+    return rain_none;
+}
+#endif
+
 uint rain_width()  { return uint(buffer_frame.rain_car_atlas.x); }
 float rain_pitch() { return buffer_frame.rain_car_box.w; }
 uint rain_axis_u(uint axis) { return axis == 0u ? 1u : 0u; }

@@ -64,6 +64,7 @@ namespace spartan
         Firefly,    // small pulsing luminous core
         LeafLitter, // surface-seeded leaves, lifted by wind into the leaf simulation
         Vapor,      // soft, evolving wisps for thin exhaust
+        GrassClipping, // short, tumbling blades with finite ballistic lifetimes
         Count
     };
 

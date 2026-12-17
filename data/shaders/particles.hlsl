@@ -26,6 +26,7 @@ static const uint particle_blend_additive      = 2u;
 static const uint particle_lighting_lit        = 0u;
 static const uint particle_lighting_unlit      = 1u;
 static const uint particle_lighting_emissive   = 2u;
+static const uint particle_grass_clipping      = 7u; // ParticleRenderMode::GrassClipping
 // how much of the skylight a billboard collects, kept in step with volume_sky_fill so the billboard
 // and volumetric paths do not disagree on smoke color when an emitter switches between them
 static const float particle_sky_fill           = 0.48f;
@@ -34,6 +35,25 @@ static const float leaf_translucency           = 0.5f;
 // how fast the texture churn boils, and how many cycles of it fit across one puff
 static const float churn_speed                 = 1.1f;
 static const float churn_frequency             = 5.0f;
+
+// One word for the fade target, including colours brighter than white.
+// RGB9E5 stores three nine-bit mantissas times 2^(shared exponent - 24).
+uint particle_pack_rgb9e5(float3 rgb)
+{
+    rgb = clamp(rgb, 0.0f, 65408.0f);
+    float peak = max(rgb.r, max(rgb.g, rgb.b));
+    // Round up to the next exponent if the largest mantissa would round to 512.
+    uint exponent = clamp(asuint(peak * (512.0f / 511.5f)) >> 23u, 111u, 142u) - 111u;
+    float scale = asfloat((127u + 24u - exponent) << 23u);
+    uint3 m = min(uint3(rgb * scale + 0.5f), 511u);
+    return m.x | (m.y << 9u) | (m.z << 18u) | (exponent << 27u);
+}
+
+float3 particle_unpack_rgb9e5(uint packed)
+{
+    uint3 m = uint3(packed, packed >> 9u, packed >> 18u) & 511u;
+    return float3(m) * asfloat((127u - 24u + (packed >> 27u)) << 23u);
+}
 
 float rng(uint seed)
 {
@@ -90,6 +110,14 @@ float3 random_in_cone(uint seed, float3 axis, float cone_angle)
 bool is_leaf_mode(uint render_mode)
 {
     return render_mode == 2u || render_mode == 5u;
+}
+
+// Grass uses wake_axis and wake_origin for current and previous orientation
+// (unit quaternions), birth_effect for angular velocity and a stable shape seed.
+// The ballistic ground plane and normal particle lifetime remain available.
+float3 clipping_rotate(float4 q, float3 v)
+{
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
 bool in_view_frustum(float3 position)
@@ -295,12 +323,21 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     p.start_size    = emitter.start_size * r_size;
     p.end_size      = emitter.end_size * r_size;
     p.birth_color  = emitter.start_color;
+    p.end_rgb9e5   = particle_pack_rgb9e5(emitter.end_color.rgb);
     p.wake_origin  = float4(emitter.position, max(emitter.wake_strength, emitter.rollup_strength * 3.0));
     float3 travel  = float3(emitter.emitter_velocity.x, 0.0, emitter.emitter_velocity.z);
     float3 forward = safe_normalize(cross(emitter.vortex_axis, float3(0, 1, 0)), float3(0, 0, 1));
     p.wake_axis    = float4(length(travel) > 2.0 ? normalize(travel) : forward, emitter.vortex_radius);
     p.birth_effect = float4(emitter.thermal_strength, emitter.thermal_decay, emitter.rollup_strength, emitter.emissive_strength);
-    if (is_leaf_mode(emitter.render_mode))
+    if (emitter.render_mode == particle_grass_clipping)
+    {
+        float angle = rng(seed + 193u) * 3.14159265;
+        p.wake_axis = float4(random_direction(seed + 527u) * sin(angle), cos(angle));
+        p.wake_origin = p.wake_axis;
+        float spin = min(35.0, 6.0 + 0.8 * length(p.velocity) + 12.0 * rng(seed + 461u));
+        p.birth_effect = float4(random_direction(seed + 823u) * spin, rng(seed + 985u));
+    }
+    else if (is_leaf_mode(emitter.render_mode))
     {
         float3 normal  = random_direction(seed + 523u);
         float3 tangent = safe_normalize(cross(normal, random_direction(seed + 811u)), safe_normalize(cross(normal, float3(0, 1, 0)), float3(1, 0, 0)));
@@ -1348,6 +1385,35 @@ void simulate_leaf(inout Particle p, uint index, EmitterParams emitter)
     particle_buffer_a[index] = p;
 }
 
+float4 clipping_turn(float4 q, float4 rotation)
+{
+    return normalize(float4(rotation.w * q.xyz + q.w * rotation.xyz + cross(rotation.xyz, q.xyz),
+                            rotation.w * q.w - dot(rotation.xyz, q.xyz)));
+}
+
+void move_clipping(inout Particle p, float3 air, float drag, float dt)
+{
+    // A blade coasts edge-on but brakes and turns as its broad face catches
+    // the air. The changing projected area feeds the tumble back into flight.
+    p.wake_origin = p.wake_axis;
+    float3 n = clipping_rotate(p.wake_axis, float3(0, 0, 1));
+    float3 relative = p.velocity - air;
+    float vn = dot(relative, n);
+    float3 normal_flow = n * vn;
+    float3 tangent_flow = relative - normal_flow;
+    float resistance = drag * lerp(0.85, 1.2, p.birth_effect.w);
+    p.velocity = air + tangent_flow * exp(-resistance * 0.56 * dt) +
+                       normal_flow * exp(-resistance * (1.8 + 0.08 * abs(vn)) * dt);
+    float3 torque = cross(n, tangent_flow) * (7.0 * clamp(vn, -1.0, 1.0));
+    float3 omega = (p.birth_effect.xyz + torque * dt) * exp(-1.45 * dt);
+    float speed = max(length(omega), 1e-5);
+    float3 axis = omega / speed;
+    speed = min(speed, 40.0);
+    float angle = 0.5 * dt * speed;
+    p.wake_axis = clipping_turn(p.wake_axis, float4(axis * sin(angle), cos(angle)));
+    p.birth_effect.xyz = axis * speed;
+}
+
 [numthreads(256, 1, 1)]
 void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
@@ -1389,6 +1455,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
 
     const bool ballistic = dot(p.ground_plane.xyz, p.ground_plane.xyz) > 0.5;
+    const bool clipping = emitter.render_mode == particle_grass_clipping;
     const bool is_nozzle_flame = emitter.lighting_mode == particle_lighting_emissive && emitter.blend_mode == particle_blend_additive && p.max_lifetime < 0.30;
     float3 body_flow = is_nozzle_flame ? 0.0 : body_wake_velocity(p.position, emitter);
     // Light smoke/dust curls strongly in passing car wakes; heavy sparks/gravel deflect subtly in slipstreams.
@@ -1416,7 +1483,10 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     // Exponential relaxation gives the same damping at different frame rates.
     float3 wind_velocity = buffer_frame.wind * emitter.wind_influence;
     float3 air_velocity  = lerp(wind_velocity + body_flow, fluid_velocity, fluid_weight_here);
-    p.velocity = lerp(air_velocity, p.velocity, exp(-emitter.drag * dt));
+    if (clipping)
+        move_clipping(p, air_velocity, emitter.drag, dt);
+    else
+        p.velocity = lerp(air_velocity, p.velocity, exp(-emitter.drag * dt));
     if (tracer > 0.0)
     {
         // a parcel of smoke has next to no inertia of its own, it is wherever the air took it
@@ -1435,7 +1505,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     //
     // a shrinking authored ramp is a spark or a flame tapering out, not a gas entraining air, so that
     // keeps the plain interpolation and nothing here touches it
-    bool entrains = p.end_size > p.start_size;
+    bool entrains = !clipping && p.end_size > p.start_size;
     if (entrains)
     {
         // the air the parcel moves through, the solved one where it is carried by it, so a parcel riding
@@ -1465,12 +1535,14 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     // the tread vortex, the rollup, the thermal and the shoulder pair are formulas for what the fluid
     // solves for real, smoke that lives in the grid takes none of them anywhere inside it
     float3 velocity_free = p.velocity;
-    float3 wake_velocity = apply_tire_aerodynamics(p, emitter, age_seconds) * (1.0 - tracer_zone);
+    float3 wake_velocity = 0.0;
+    if (!clipping)
+        wake_velocity = apply_tire_aerodynamics(p, emitter, age_seconds) * (1.0 - tracer_zone);
     p.velocity = lerp(p.velocity, velocity_free, tracer_zone);
 
     // the shoulder pair already models this wake properly, the generic radial push would double it
     // rain follows the camera, it must not be shoved aside by it
-    if (p.wake_origin.w <= 0.0 && emitter.rain_occluded == 0u && tracer_zone < 0.5)
+    if (!clipping && p.wake_origin.w <= 0.0 && emitter.rain_occluded == 0u && tracer_zone < 0.5)
     {
         apply_moving_emitter_push(p, emitter);
     }
@@ -1499,7 +1571,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         float3 hit_pos    = new_pos;
         float3 hit_normal = p.ground_plane.xyz;
 
-        if (plane_dist < 0.0)
+        if (plane_dist < (clipping ? 0.004 : 0.0))
         {
             hit_pos = new_pos - hit_normal * plane_dist;
             bounced = true;
@@ -1508,11 +1580,17 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         {
             bounced = leaf_trace_contact(p.position, new_pos, emitter, hit_pos, hit_normal, false);
         }
+        else if (clipping && age_seconds > 0.025)
+        {
+            float height;
+            uint probe = leaf_depth_probe(new_pos, distance(p.position, new_pos), true, hit_pos, hit_normal, height);
+            bounced = probe == leaf_probe_contact && height <= 0.0 && dot(p.position - hit_pos, hit_normal) >= 0.0;
+        }
 
         if (bounced)
         {
             float3 n   = safe_normalize(hit_normal, float3(0, 1, 0));
-            new_pos    = hit_pos + n * 0.015;
+            new_pos    = hit_pos + n * (clipping ? 0.004 : 0.015);
             float  v_n = dot(p.velocity, n);
             if (v_n < 0.0)
             {
@@ -1521,6 +1599,20 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
                 float  restitution = is_spark ? lerp(0.42, 0.68, seed_hash) : lerp(0.28, 0.46, seed_hash);
                 float  friction    = is_spark ? 0.84 : 0.64;
                 float  scatter     = is_spark ? 0.28 : 0.16;
+                if (clipping)
+                {
+                    // Supple fragments lose most of their speed on impact.
+                    // Ease the nearer face onto the support as the spin dies.
+                    float3 face = clipping_rotate(p.wake_axis, float3(0, 0, 1));
+                    float3 target = dot(face, n) < 0.0 ? -n : n;
+                    float4 turn = normalize(float4(cross(face, target), 1.0 + dot(face, target)));
+                    float settle = 1.0 - 0.7 * smoothstep(0.3, 3.5, -v_n);
+                    p.wake_axis = clipping_turn(p.wake_axis, lerp(float4(0, 0, 0, 1), turn, settle));
+                    p.birth_effect.xyz *= 1.0 - settle;
+                    restitution = lerp(0.06, 0.19, seed_hash);
+                    friction = 0.54;
+                    scatter = 0.1;
+                }
                 float3 jitter_dir  = random_direction(index * 1664525u + emitter.frame * 1013904223u);
                 float3 tangent_jit = jitter_dir - n * dot(jitter_dir, n);
                 if (!is_spark && abs(v_n) < 0.35 && length(v_t) < 0.45)
@@ -1536,7 +1628,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
     // Tire smoke is born against the road. A lifetime-relative grace period can
     // leave it without collision for a full second, allowing the wake to bury it.
-    bool collision_ready = (emitter.render_mode == 1u || p.birth_effect.z > 0.0) ? age_seconds > 0.03 : age_for_collision > 0.18;
+    bool collision_ready = (clipping || emitter.render_mode == 1u || p.birth_effect.z > 0.0) ? age_seconds > 0.03 : age_for_collision > 0.18;
     if (!ballistic && emitter.rain_occluded == 0u && collision_ready && tracer_zone < 0.5 && distance(p.position, emitter.position) > emitter.collision_clearance)
     {
     #ifdef RAY_TRACING_ENABLED
@@ -1592,10 +1684,9 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     // normalized age: 0 = just born, 1 = about to die
     float t = 1.0 - saturate(p.lifetime / p.max_lifetime);
 
-    // A narrow young jet expands into billows, then disperses. Birth colour is immutable:
-    // changing the throttle must not recolour or erase smoke already left behind.
+    // Crossing onto a new surface must leave both ends of the old plume's colour ramp intact.
     float te = entrains ? 1.0 - (1.0 - t) * (1.0 - t) : t;
-    p.color.rgb = lerp(p.birth_color.rgb, emitter.end_color.rgb, t);
+    p.color.rgb = lerp(p.birth_color.rgb, particle_unpack_rgb9e5(p.end_rgb9e5), t);
 
     // for an entraining parcel the authored ramp is a floor rather than the answer, so an effect still
     // reaches the size it was authored to reach when it is moving too slowly to entrain its way there,
@@ -1666,6 +1757,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
 
     Particle p = particle_buffer_a[index];
     bool leaf = is_leaf_mode(emitter.render_mode);
+    bool clipping = emitter.render_mode == particle_grass_clipping;
 
     // skip dead, invisible or foreign emitter particles
     if (p.lifetime <= 0.0 || p.max_lifetime <= 0.0 || p.color.a <= 0.0 || p.emitter_index != emitter_index ||
@@ -1720,8 +1812,8 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     float2 c = quad[corner];
     bool luminous = emitter.lighting_mode == particle_lighting_emissive && emitter.blend_mode == particle_blend_additive;
     float taper = p.end_size / max(p.start_size, 0.001);
-    bool flame = !leaf && luminous && p.max_lifetime < 0.30 && taper > 0.10 && taper < 0.6;
-    bool spark = !leaf && luminous && p.start_size < 0.075 && taper <= 0.12;
+    bool flame = !leaf && !clipping && luminous && p.max_lifetime < 0.30 && taper > 0.10 && taper < 0.6;
+    bool spark = !leaf && !clipping && luminous && p.start_size < 0.075 && taper <= 0.12;
     o.emissive_shape = float2(flame ? 1.0 : 0.0, spark ? 1.0 : 0.0);
 
     float3 world          = p.position;
@@ -1729,7 +1821,18 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     float  streak_share   = 1.0;
     float  alignment      = 0.0;
 
-    if (leaf)
+    if (clipping)
+    {
+        // Short torn grass, occasionally two blades joined near the base.
+        // Preserve the previous orientation for motion blur during a tumble.
+        float width = lerp(0.18, 0.34, p.birth_effect.w);
+        float3 local = float3(c.x * width, c.y, 0.0) * 0.5;
+        world = p.position + clipping_rotate(p.wake_axis, local) * p.size;
+        previous_world = p.previous_position + clipping_rotate(p.wake_origin, local) * p.previous_size;
+        float3 normal = clipping_rotate(p.wake_axis, float3(0, 0, 1));
+        o.contact_normal = dot(normal, get_camera_position() - p.position) < 0.0 ? -normal : normal;
+    }
+    else if (leaf)
     {
         // a leaf is drawn in its own simulated plane in flight and at rest alike, so landing is not a
         // switch between two looks, and it is lit two sided from the face the camera sees
@@ -1833,7 +1936,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     o.nature_shape.y = max(p.max_lifetime - p.lifetime, 0.0);
     // negative marks a leaf drawn in its own plane, minus two when the camera sees its underside
     if (leaf) o.nature_shape.y = dot(p.wake_axis.xyz, get_camera_position() - p.position) < 0.0 ? -2.0 : -1.0;
-    float fade_in  = saturate(age_t / (luminous || emitter.render_mode == 6u ? 0.04 : 0.2));
+    float fade_in  = saturate(age_t / (luminous || clipping || emitter.render_mode == 6u ? 0.04 : 0.2));
     if (leaf) fade_in = saturate(p.ground_plane.w / 0.75);
     float alpha = p.color.a * fade_in * streak_share;
     if (emitter.render_mode >= 2u)
@@ -1873,15 +1976,25 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     o.lin_depth = linearize_depth(clip_c.z / max(clip_c.w, 1e-6));
     // A rain streak spans a range of depths. Testing its head alone leaks its
     // far end through nearby opaque surfaces when looking across a moving car.
-    if (leaf || emitter.rain_occluded != 0u) o.lin_depth = linearize_depth(clip.z / max(clip.w, 1e-6));
+    if (leaf || clipping || emitter.rain_occluded != 0u) o.lin_depth = linearize_depth(clip.z / max(clip.w, 1e-6));
     o.rot       = float2(cos(ang), sin(ang));
     o.use_tex   = use_texture;
     o.position_world = p.position;
-    if (leaf || emitter.rain_occluded != 0u) o.position_world = world;
+    if (leaf || clipping || emitter.rain_occluded != 0u) o.position_world = world;
     o.age_t     = age_t;
     o.render_params = float4((float)emitter.blend_mode, (float)emitter.lighting_mode, p.birth_effect.w, emitter.soft_depth_scale);
     if (leaf) o.render_params.w = 1000.0;
     o.flipbook  = float4((float)emitter.flipbook_rows, (float)emitter.flipbook_columns, emitter.flipbook_fps, rng(index * 1664525u + 1013904223u));
+    if (clipping)
+    {
+        o.use_tex = 0.0;
+        o.flipbook.w = p.birth_effect.w;
+        o.color *= lerp(float3(0.76, 0.89, 0.68), float3(1.48, 1.08, 0.82), frac(p.birth_effect.w * 23.7));
+        if (emitter.lighting_mode == particle_lighting_lit)
+            o.render_params.z = under_cover(p.position) ? 0.18 : 1.0;
+        else
+            o.render_params.z = emitter.emissive_strength;
+    }
     o.churn     = emitter.churn_strength;
     return o;
 }
@@ -2145,9 +2258,10 @@ float leaf_noise(float2 p)
 
 particle_output main_ps(ps_input input)
 {
+    uint nature = (uint)round(input.nature_shape.x);
     // radial disc, discard outside the unit circle so the quad never reads as a square
     float dist = length(input.local);
-    if (dist > 1.0)
+    if (dist > 1.0 && nature != particle_grass_clipping)
     {
         discard;
     }
@@ -2172,8 +2286,32 @@ particle_output main_ps(ps_input input)
     float alpha_mask  = 1.0;
     float leaf_height = 0.0;
     bool leaf_blade   = false;
-    uint nature = (uint)round(input.nature_shape.x);
-    if (nature == 6u)
+    if (nature == particle_grass_clipping)
+    {
+        // A bent midrib, tapered edges and an oblique, sometimes split cut.
+        // Keep all detail in blade space so it turns with the fragment.
+        float seed = input.flipbook.w;
+        float t = input.local.y * 0.5 + 0.5;
+        float bend = (frac(seed * 17.3) - 0.5) * 2.4 * t * (1.0 - t);
+        float x = input.local.x - bend;
+        float half_width = lerp(0.28, 0.50, frac(seed * 31.7)) * (1.0 - 0.76 * t * t);
+        float cut = t - 0.92 + x * (frac(seed * 8.9) - 0.5) * 0.36;
+        float edge = max(abs(x) - half_width, max(cut, 0.055 - t - x * 0.07) * 3.0);
+        if (seed > 0.57)
+        {
+            float side = seed > 0.78 ? -1.0 : 1.0;
+            float second = abs(input.local.x - side * (t * 0.98 + 0.03) + bend * 0.38);
+            edge = min(edge, max(second - 0.22 * (1.0 - t), max(0.085 - t, t - (0.48 + 0.3 * frac(seed * 13.4))) * 3.0));
+        }
+        float feather = clamp(fwidth(edge), 0.025, 1.0);
+        alpha_mask = saturate(0.5 - edge / feather);
+        falloff = 1.0;
+        float rib = saturate(1.0 - abs(x) / max(half_width, 0.01));
+        leaf_blade = true;
+        leaf_height = 0.014 * rib;
+        base_color *= lerp(0.70, 1.12, t) * (1.0 + rib * rib * 0.24);
+    }
+    else if (nature == 6u)
     {
         // Keep the density field attached to the puff. Shear its outer layers
         // around the core as it expands, without screen-space or frame jitter.

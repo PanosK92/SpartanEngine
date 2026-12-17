@@ -1494,7 +1494,7 @@ struct Particle
     SHARED_UINT owner_id_low  SHARED_DEFAULT(0);
     SHARED_UINT owner_id_high SHARED_DEFAULT(0);
     SHARED_UINT fluid_deposited SHARED_DEFAULT(0); // this parcel also fed the Eulerian grid at birth
-    SHARED_UINT owner_padding_1 SHARED_DEFAULT(0);
+    SHARED_UINT end_rgb9e5 SHARED_DEFAULT(0); // HDR fade colour captured at birth
 };
 
 // gpu emitter parameters

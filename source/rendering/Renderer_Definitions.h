@@ -796,6 +796,7 @@ namespace spartan
         RainOcclusion,             // topmost static surface height per cell around the camera, ring-buffered per frame
         CarRainDrops,              // current render data and last frame's wetting targets
         CarDirtCommands,           // wheel and contact inputs, ring-buffered per frame
+        CarDirtEntries,            // per-part ranges and local marks for the primary view
         LensDrops,                 // the drops on the camera lens, the live half and the work half, gpu resident
         LensState,                 // their counters, merge grid, merge targets and wet trail
         DrawData,                  // bindless per-draw data (transforms, material index, etc.)
@@ -887,6 +888,8 @@ namespace spartan
         Sky_star_grid,
         Cortao_occluder_lut,
         Cortao_bent_normal_lut,
+        Car_dirt_albedo,
+        Car_dirt_detail,
         Black,
         White,
         Max

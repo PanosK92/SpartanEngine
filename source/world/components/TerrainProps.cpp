@@ -767,26 +767,61 @@ namespace spartan
         );
     }
 
-    bool Terrain::BakePropMaskCells(int32_t mx0, int32_t mz0, int32_t mx1, int32_t mz1)
+    // Share the terrain shader's CPU layer selection between scatter baking and
+    // point queries. Keep the common inputs for the duration of a bake or query.
+    struct Terrain::LayerSampling
     {
-        const size_t cell_count = static_cast<size_t>(m_map_width) * m_map_height;
-        if (m_map_a_pixels.size() != cell_count * 4 || m_map_b_pixels.size() != cell_count * 4 ||
-            m_prop_mask_pixels.size() != cell_count * 4 || m_layer_dominant.size() != cell_count ||
-            m_positions.size() != static_cast<size_t>(m_dense_width) * m_dense_height ||
-            m_dense_width < 2 || m_dense_height < 2)
+        struct Cell
         {
-            return false;
+            float height, slope, insolation, deposition, river;
+            uint32_t dominant;
+            float total;
+            array<float, terrain_layer_max> picked;
+        };
+
+        const Terrain& terrain;
+        const SurfaceSampling surface;
+        const perlin_sampler perlin = make_perlin_sampler();
+        const float snow_local;
+        const Vector3 wind      = World::GetWind();
+        const float wind_length = wind.Length();
+        Vector3 translation     = Vector3::Zero;
+
+        // find layer indices by name so a reordered rule table still maps correctly
+        int grass_i  = -1;
+        int rock_i   = -1;
+        int gravel_i = -1;
+        int forest_i = -1;
+        int sand_i   = -1;
+        int dirt_i   = -1;
+        int snow_i   = -1;
+        int moss_i   = -1;
+
+        explicit LayerSampling(const Terrain& source)
+            : terrain(source), surface(source), snow_local(source.GetSnowLevelLocal())
+        {
+            if (Entity* entity = terrain.GetEntity())
+                translation = entity->GetMatrix().GetTranslation();
+
+            for (uint32_t i = 0; i < terrain_layer_max; i++)
+            {
+                const string& name = terrain.m_layer_rules[i].name;
+                if (name == "whispy_grass_meadow") grass_i = static_cast<int>(i);
+                if (name == "rock") rock_i = static_cast<int>(i);
+                if (name == "gravel") gravel_i = static_cast<int>(i);
+                if (name == "forest_floor") forest_i = static_cast<int>(i);
+                if (name == "sand") sand_i = static_cast<int>(i);
+                if (name == "dirt") dirt_i = static_cast<int>(i);
+                if (name == "snow") snow_i = static_cast<int>(i);
+                if (name == "moss") moss_i = static_cast<int>(i);
+            }
         }
 
-        mx0 = clamp(mx0, 0, static_cast<int32_t>(m_map_width) - 1);
-        mx1 = clamp(mx1, 0, static_cast<int32_t>(m_map_width) - 1);
-        mz0 = clamp(mz0, 0, static_cast<int32_t>(m_map_height) - 1);
-        mz1 = clamp(mz1, 0, static_cast<int32_t>(m_map_height) - 1);
-        if (mx1 < mx0 || mz1 < mz0)
-        {
-            return false;
-        }
+        Cell Pick(uint32_t ax, uint32_t az) const;
+    };
 
+    Terrain::LayerSampling::Cell Terrain::LayerSampling::Pick(uint32_t ax, uint32_t az) const
+    {
         // cpu port of terrain_layer_weight, scores each biome then packs grass/tree/rock channels
         // the constants below mirror common_terrain.hlsl, they must move together or the props end up
         // scattered over ground the surface shader painted as something else
@@ -823,19 +858,8 @@ namespace spartan
 
         // the same threshold noise the surface shader applies, without it the mask edges trace
         // contour lines while the texture edges grow fingers, and the props end up on the wrong side
-        const perlin_sampler perlin = make_perlin_sampler();
-        const float slope_jitter    = 0.22f;
-        const float height_jitter   = 4.0f;
-        const float sea_local       = GetSeaLevelLocal();
-        const float snow_local      = GetSnowLevelLocal();
-        const Vector3 wind          = World::GetWind();
-        const float wind_length     = wind.Length();
-        Vector3 translation         = Vector3::Zero;
-        if (Entity* entity = GetEntity())
-        {
-            translation = entity->GetMatrix().GetTranslation();
-        }
-
+        const float slope_jitter  = 0.22f;
+        const float height_jitter = 4.0f;
         auto layer_weight = [&](const TerrainLayerRule& rule, float height, float slope_rad, float world_x, float world_z,
             const Vector3& normal, float jitter,
             float curvature, float flow, float occlusion, float deposition,
@@ -851,7 +875,7 @@ namespace spartan
             // terrain_snow_weight, the accumulation model capped by the authored slope band
             if (rule.flags & TerrainLayerFlags_Snow)
             {
-                if (m_snow_amount <= 0.0f)
+                if (terrain.m_snow_amount <= 0.0f)
                 {
                     return 0.0f;
                 }
@@ -875,11 +899,11 @@ namespace spartan
                     slope_domain_min,
                     slope_domain_max
                 );
-                return snow * m_snow_amount * slope_band * rule.weight_bias;
+                return snow * terrain.m_snow_amount * slope_band * rule.weight_bias;
             }
 
             const float height_for_band = (rule.flags & TerrainLayerFlags_BelowSea) ?
-                (height - sea_local) : height;
+                (height - surface.sea) : height;
             const float height_jittered = height_for_band + jitter * height_jitter;
 
             // altitude gained per metre travelled horizontally, a feather written in altitude covers
@@ -922,38 +946,196 @@ namespace spartan
             if (rule.flags & (TerrainLayerFlags_Woodland | TerrainLayerFlags_Open))
             {
                 const float woodland = terrain_habitat_shared::habitat_woodland(world_x, world_z,
-                    height - sea_local, slope_rad * math::rad_to_deg, insolation, deposition);
+                    height - surface.sea, slope_rad * math::rad_to_deg, insolation, deposition);
                 if (rule.flags & TerrainLayerFlags_Woodland) weight *= woodland;
                 if (rule.flags & TerrainLayerFlags_Open) weight *= 1.0f - woodland * 0.8f;
             }
             return weight * exp2f(clamp(push, -1.0f, 1.0f) * 1.25f) * rule.weight_bias;
         };
 
-        // find layer indices by name so a reordered rule table still maps correctly
-        int grass_i  = -1;
-        int rock_i   = -1;
-        int gravel_i = -1;
-        int forest_i = -1;
-        int sand_i   = -1;
-        int dirt_i   = -1;
-        int snow_i   = -1;
-        int moss_i   = -1;
-        for (uint32_t i = 0; i < terrain_layer_max; i++)
+        // Analysis maps and the shader span n-1 intervals. Texel-centred nearest-cell
+        // sampling shifted these masks and flattened the positive terrain edges.
+        Vector3 pos;
+        pos.x = lerp(terrain.m_positions.front().x, terrain.m_positions.back().x, static_cast<float>(ax) / max(terrain.m_map_width - 1u, 1u));
+        pos.z = lerp(terrain.m_positions.front().z, terrain.m_positions.back().z, static_cast<float>(az) / max(terrain.m_map_height - 1u, 1u));
+        const float y_c = TerrainSystem::SampleHeight(terrain.m_positions, terrain.m_dense_width, terrain.m_dense_height, pos.x, pos.z, surface.grid);
+        pos.y = y_c;
+        const Vector3 normal = TerrainSystem::SampleNormal(terrain.m_positions, terrain.m_dense_width, terrain.m_dense_height, pos.x, pos.z, surface.grid);
+        const float slope = acosf(clamp(normal.y, -1.0f, 1.0f));
+
+        // the shader jitters in world xz
+        const float world_x = pos.x + translation.x;
+        const float world_z = pos.z + translation.z;
+        const float jitter  = terrain_jitter(perlin, world_x, world_z, 0.0f);
+
+        const size_t offset = (static_cast<size_t>(az) * terrain.m_map_width + ax) * 4;
+        const float curvature   = terrain.m_map_a_pixels[offset + 0] * (1.0f / 255.0f);
+        const float flow        = terrain.m_map_a_pixels[offset + 1] * (1.0f / 255.0f);
+        const float occlusion   = terrain.m_map_a_pixels[offset + 2] * (1.0f / 255.0f);
+        const float deposition  = terrain.m_map_a_pixels[offset + 3] * (1.0f / 255.0f);
+        const float wear        = terrain.m_map_b_pixels[offset + 0] * (1.0f / 255.0f);
+        const float insolation  = terrain.m_map_b_pixels[offset + 1] * (1.0f / 255.0f);
+        const float river       = terrain.m_map_b_pixels[offset + 2] * (1.0f / 255.0f);
+        const float talus       = terrain.m_map_b_pixels[offset + 3] * (1.0f / 255.0f);
+
+        // same pick as the surface shader, sand dirt and snow keep their share so grass
+        // cannot inherit ground it does not own, the per layer breakup is seeded by the
+        // layer's position in the shader block, which only counts the enabled layers
+        float scores[terrain_layer_max] = {};
+        uint32_t shader_index = 0;
+        for (uint32_t layer = 0; layer < terrain_layer_max; layer++)
         {
-            if (m_layer_rules[i].name == "whispy_grass_meadow") grass_i = static_cast<int>(i);
-            if (m_layer_rules[i].name == "rock") rock_i = static_cast<int>(i);
-            if (m_layer_rules[i].name == "gravel") gravel_i = static_cast<int>(i);
-            if (m_layer_rules[i].name == "forest_floor") forest_i = static_cast<int>(i);
-            if (m_layer_rules[i].name == "sand") sand_i = static_cast<int>(i);
-            if (m_layer_rules[i].name == "dirt") dirt_i = static_cast<int>(i);
-            if (m_layer_rules[i].name == "snow") snow_i = static_cast<int>(i);
-            if (m_layer_rules[i].name == "moss") moss_i = static_cast<int>(i);
+            if (!terrain.IsLayerEnabled(layer))
+            {
+                continue;
+            }
+
+            scores[layer] = layer_weight(
+                terrain.m_layer_rules[layer], y_c, slope, world_x, world_z, normal, jitter,
+                curvature, flow, occlusion, deposition, wear, insolation, talus
+            );
+
+            // Match the river sediment blend in terrain_layer_weight.
+            if (river > 0.0f)
+            {
+                const float sediment = int(layer) == sand_i ? 2.4f : (int(layer) == gravel_i ? 1.8f : 0.0f);
+                scores[layer] = lerp(scores[layer], sediment, river);
+            }
+            if (scores[layer] > 0.0f)
+            {
+                const float breakup = terrain_jitter(perlin, world_x, world_z, 3.1f + static_cast<float>(shader_index) * 2.3f);
+                scores[layer]      *= lerp(0.55f, 1.45f, saturate(breakup * 0.5f + 0.5f));
+            }
+            const auto& mask = terrain.m_paint_pixels[layer];
+            if (!mask.empty())
+            {
+                const float px = float(ax * (paint_resolution - 1)) / max(terrain.m_map_width - 1u, 1u);
+                const float pz = float(az * (paint_resolution - 1)) / max(terrain.m_map_height - 1u, 1u);
+                const int x0 = int(px), z0 = int(pz);
+                const int x1 = min(x0 + 1, paint_resolution - 1), z1 = min(z0 + 1, paint_resolution - 1);
+                const float a = lerp(float(mask[z0 * paint_resolution + x0]), float(mask[z0 * paint_resolution + x1]), px - x0);
+                const float b = lerp(float(mask[z1 * paint_resolution + x0]), float(mask[z1 * paint_resolution + x1]), px - x0);
+                const float paint = lerp(a, b, pz - z0) / 255.0f;
+                scores[layer] += paint / max(1.0f - paint, 0.0001f);
+            }
+            shader_index++;
         }
 
-        const uint32_t dense_w = m_dense_width;
-        const uint32_t dense_h = m_dense_height;
-        const TerrainGridMapping mapping = GetGridMapping();
+        const uint32_t keep = clamp(terrain.m_layer_quality, 1u, 4u);
+        array<float, terrain_layer_max> picked = {};
+        uint32_t dominant_layer = 0;
+        for (uint32_t slot = 0; slot < keep; slot++)
+        {
+            float best_score = 0.0f;
+            int best_layer   = -1;
+            for (uint32_t layer = 0; layer < terrain_layer_max; layer++)
+            {
+                if (scores[layer] > best_score)
+                {
+                    best_score = scores[layer];
+                    best_layer = static_cast<int>(layer);
+                }
+            }
+            if (best_layer < 0)
+            {
+                break;
+            }
+            if (slot == 0)
+            {
+                dominant_layer = static_cast<uint32_t>(best_layer);
+            }
+            scores[best_layer] = 0.0f;
+            picked[best_layer] = best_score;
+        }
 
+        // the rank cut is a step, subtracting the highest rejected score pins a layer to zero
+        // as it enters and leaves the set, same as terrain_pick_layers, without it the prop
+        // mask steps where the surface fades and grass stops on a hard line
+        float rejected = 0.0f;
+        for (uint32_t layer = 0; layer < terrain_layer_max; layer++)
+        {
+            rejected = max(rejected, scores[layer]); // the winners were zeroed as they were consumed
+        }
+
+        float total = 0.0f;
+        for (uint32_t layer = 0; layer < terrain_layer_max; layer++)
+        {
+            picked[layer] = max(picked[layer] - rejected, 0.0f);
+            total += picked[layer];
+        }
+
+        return { y_c, slope, insolation, deposition, river, dominant_layer, total, picked };
+    }
+
+    bool Terrain::SampleLayerWeights(float world_x, float world_z, array<float, terrain_layer_max>& weights, TerrainSurfaceSample* sample_out) const
+    {
+        weights.fill(0.0f);
+        if (IsHeightfieldUnsafe() || !GetEntity() || m_map_width == 0 || m_map_height == 0 ||
+            m_dense_width < 2 || m_dense_height < 2 ||
+            m_positions.size() != static_cast<size_t>(m_dense_width) * m_dense_height ||
+            m_map_a_pixels.size() != static_cast<size_t>(m_map_width) * m_map_height * 4 ||
+            m_map_b_pixels.size() != m_map_a_pixels.size())
+            return false;
+
+        const LayerSampling sampling(*this);
+        const Vector4& mapping = sampling.surface.mapping;
+        const float u = (world_x - mapping.x) * mapping.z;
+        const float v = (world_z - mapping.y) * mapping.w;
+        if (!std::isfinite(u) || !std::isfinite(v) || u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f)
+            return false;
+
+        if (sample_out && !SampleSurfaceUnguarded(world_x, world_z, *sample_out, sampling.surface, true))
+            return false;
+
+        // Interpolate normalized shares. A strongly painted cell must not
+        // overwhelm its neighbors just because its raw score is much larger.
+        const float x = u * (m_map_width - 1);
+        const float z = v * (m_map_height - 1);
+        const uint32_t x0 = static_cast<uint32_t>(x);
+        const uint32_t z0 = static_cast<uint32_t>(z);
+        const float tx = x - x0;
+        const float tz = z - z0;
+        float coverage = 0.0f;
+        auto accumulate_cell = [&](uint32_t ax, uint32_t az, float blend)
+        {
+            if (blend <= 0.0f) return;
+            const auto cell = sampling.Pick(ax, az);
+            if (cell.total <= 1e-6f) return;
+            const float scale = blend / cell.total;
+            for (uint32_t layer = 0; layer < terrain_layer_max; ++layer)
+                weights[layer] += cell.picked[layer] * scale;
+            coverage += blend;
+        };
+        accumulate_cell(x0,     z0,     (1.0f - tx) * (1.0f - tz));
+        accumulate_cell(x0 + 1, z0,     tx * (1.0f - tz));
+        accumulate_cell(x0,     z0 + 1, (1.0f - tx) * tz);
+        accumulate_cell(x0 + 1, z0 + 1, tx * tz);
+        if (coverage == 0.0f) return false;
+        for (float& weight : weights) weight /= coverage;
+        return true;
+    }
+
+    bool Terrain::BakePropMaskCells(int32_t mx0, int32_t mz0, int32_t mx1, int32_t mz1)
+    {
+        const size_t cell_count = static_cast<size_t>(m_map_width) * m_map_height;
+        if (m_map_a_pixels.size() != cell_count * 4 || m_map_b_pixels.size() != cell_count * 4 ||
+            m_prop_mask_pixels.size() != cell_count * 4 || m_layer_dominant.size() != cell_count ||
+            m_positions.size() != static_cast<size_t>(m_dense_width) * m_dense_height ||
+            m_dense_width < 2 || m_dense_height < 2)
+        {
+            return false;
+        }
+
+        mx0 = clamp(mx0, 0, static_cast<int32_t>(m_map_width) - 1);
+        mx1 = clamp(mx1, 0, static_cast<int32_t>(m_map_width) - 1);
+        mz0 = clamp(mz0, 0, static_cast<int32_t>(m_map_height) - 1);
+        mz1 = clamp(mz1, 0, static_cast<int32_t>(m_map_height) - 1);
+        if (mx1 < mx0 || mz1 < mz0)
+        {
+            return false;
+        }
+
+        const LayerSampling sampling(*this);
         const uint32_t span_x = static_cast<uint32_t>(mx1 - mx0 + 1);
         const uint32_t span_z = static_cast<uint32_t>(mz1 - mz0 + 1);
 
@@ -965,161 +1147,39 @@ namespace spartan
                 const uint32_t az = static_cast<uint32_t>(mz0) + k / span_x;
                 const uint32_t i  = az * m_map_width + ax;
 
-                // Analysis maps and the shader span n-1 intervals. Texel-centred nearest-cell
-                // sampling shifted these masks and flattened the positive terrain edges.
-                Vector3 pos;
-                pos.x = lerp(m_positions.front().x, m_positions.back().x, static_cast<float>(ax) / max(m_map_width - 1u, 1u));
-                pos.z = lerp(m_positions.front().z, m_positions.back().z, static_cast<float>(az) / max(m_map_height - 1u, 1u));
-                const float y_c = TerrainSystem::SampleHeight(m_positions, dense_w, dense_h, pos.x, pos.z, mapping);
-                pos.y = y_c;
-                const Vector3 normal = TerrainSystem::SampleNormal(m_positions, dense_w, dense_h, pos.x, pos.z, mapping);
-                const float slope = acosf(clamp(normal.y, -1.0f, 1.0f));
-
-                // the shader jitters in world xz
-                const float world_x = pos.x + translation.x;
-                const float world_z = pos.z + translation.z;
-                const float jitter  = terrain_jitter(perlin, world_x, world_z, 0.0f);
-
                 const size_t offset = static_cast<size_t>(i) * 4;
-                const float curvature   = m_map_a_pixels[offset + 0] * (1.0f / 255.0f);
-                const float flow        = m_map_a_pixels[offset + 1] * (1.0f / 255.0f);
-                const float occlusion   = m_map_a_pixels[offset + 2] * (1.0f / 255.0f);
-                const float deposition  = m_map_a_pixels[offset + 3] * (1.0f / 255.0f);
-                const float wear        = m_map_b_pixels[offset + 0] * (1.0f / 255.0f);
-                const float insolation  = m_map_b_pixels[offset + 1] * (1.0f / 255.0f);
-                const float river       = m_map_b_pixels[offset + 2] * (1.0f / 255.0f);
-                const float talus       = m_map_b_pixels[offset + 3] * (1.0f / 255.0f);
-
-                auto score = [&](int layer_index) -> float
-                {
-                    if (layer_index < 0)
-                    {
-                        return 0.0f;
-                    }
-                    if (!IsLayerEnabled(static_cast<uint32_t>(layer_index)))
-                    {
-                        return 0.0f;
-                    }
-                    return layer_weight(
-                        m_layer_rules[static_cast<size_t>(layer_index)],
-                        y_c, slope, world_x, world_z, normal, jitter,
-                        curvature, flow, occlusion, deposition, wear, insolation, talus
-                    );
-                };
-
-                // same pick as the surface shader, sand dirt and snow keep their share so grass
-                // cannot inherit ground it does not own, the per layer breakup is seeded by the
-                // layer's position in the shader block, which only counts the enabled layers
-                float scores[terrain_layer_max];
-                uint32_t shader_index = 0;
-                for (uint32_t layer = 0; layer < terrain_layer_max; layer++)
-                {
-                    scores[layer] = score(static_cast<int>(layer));
-                    if (!IsLayerEnabled(layer))
-                    {
-                        continue;
-                    }
-
-                    // Match the river sediment blend in terrain_layer_weight.
-                    if (river > 0.0f)
-                    {
-                        const float sediment = int(layer) == sand_i ? 2.4f : (int(layer) == gravel_i ? 1.8f : 0.0f);
-                        scores[layer] = lerp(scores[layer], sediment, river);
-                    }
-                    if (scores[layer] > 0.0f)
-                    {
-                        const float breakup = terrain_jitter(perlin, world_x, world_z, 3.1f + static_cast<float>(shader_index) * 2.3f);
-                        scores[layer]      *= lerp(0.55f, 1.45f, saturate(breakup * 0.5f + 0.5f));
-                    }
-                    const auto& mask = m_paint_pixels[layer];
-                    if (!mask.empty())
-                    {
-                        const float px = float(ax * (paint_resolution - 1)) / max(m_map_width - 1u, 1u);
-                        const float pz = float(az * (paint_resolution - 1)) / max(m_map_height - 1u, 1u);
-                        const int x0 = int(px), z0 = int(pz);
-                        const int x1 = min(x0 + 1, paint_resolution - 1), z1 = min(z0 + 1, paint_resolution - 1);
-                        const float a = lerp(float(mask[z0 * paint_resolution + x0]), float(mask[z0 * paint_resolution + x1]), px - x0);
-                        const float b = lerp(float(mask[z1 * paint_resolution + x0]), float(mask[z1 * paint_resolution + x1]), px - x0);
-                        const float paint = lerp(a, b, pz - z0) / 255.0f;
-                        scores[layer] += paint / max(1.0f - paint, 0.0001f);
-                    }
-                    shader_index++;
-                }
-
-                const uint32_t keep = clamp(m_layer_quality, 1u, 4u);
-                float picked[terrain_layer_max] = {};
-                uint32_t dominant_layer = 0;
-                for (uint32_t slot = 0; slot < keep; slot++)
-                {
-                    float best_score = 0.0f;
-                    int best_layer   = -1;
-                    for (uint32_t layer = 0; layer < terrain_layer_max; layer++)
-                    {
-                        if (scores[layer] > best_score)
-                        {
-                            best_score = scores[layer];
-                            best_layer = static_cast<int>(layer);
-                        }
-                    }
-                    if (best_layer < 0)
-                    {
-                        break;
-                    }
-                    if (slot == 0)
-                    {
-                        dominant_layer = static_cast<uint32_t>(best_layer);
-                    }
-                    scores[best_layer] = 0.0f;
-                    picked[best_layer] = best_score;
-                }
-
-                // the rank cut is a step, subtracting the highest rejected score pins a layer to zero
-                // as it enters and leaves the set, same as terrain_pick_layers, without it the prop
-                // mask steps where the surface fades and grass stops on a hard line
-                float rejected = 0.0f;
-                for (uint32_t layer = 0; layer < terrain_layer_max; layer++)
-                {
-                    rejected = max(rejected, scores[layer]); // the winners were zeroed as they were consumed
-                }
-
-                float total = 0.0f;
-                for (uint32_t layer = 0; layer < terrain_layer_max; layer++)
-                {
-                    picked[layer] = max(picked[layer] - rejected, 0.0f);
-                    total += picked[layer];
-                }
-
+                const auto cell = sampling.Pick(ax, az);
                 float grass = 0.0f;
                 float trees = 0.0f;
                 float rock  = 0.0f;
-                if (total > 1e-6f)
+                if (cell.total > 1e-6f)
                 {
-                    const float inv = 1.0f / total;
+                    const float inv = 1.0f / cell.total;
                     auto share = [&](int layer_index) -> float
                     {
-                        return (layer_index >= 0) ? picked[layer_index] * inv : 0.0f;
+                        return (layer_index >= 0) ? cell.picked[layer_index] * inv : 0.0f;
                     };
 
-                    const float slope_deg  = slope * math::rad_to_deg;
-                    const float above_sea  = y_c - sea_local;
-                    const float below_snow = snow_local - y_c;
-                    const float grass_w    = share(grass_i);
-                    const float forest_w   = share(forest_i);
-                    const float moss_w     = share(moss_i);
-                    const float rock_w     = share(rock_i);
-                    const float gravel_w   = share(gravel_i);
-                    const float dirt_w     = share(dirt_i);
-                    const float sand_w     = share(sand_i);
-                    const float snow_w     = share(snow_i);
+                    const float slope_deg  = cell.slope * math::rad_to_deg;
+                    const float above_sea  = cell.height - sampling.surface.sea;
+                    const float below_snow = sampling.snow_local - cell.height;
+                    const float grass_w    = share(sampling.grass_i);
+                    const float forest_w   = share(sampling.forest_i);
+                    const float moss_w     = share(sampling.moss_i);
+                    const float rock_w     = share(sampling.rock_i);
+                    const float gravel_w   = share(sampling.gravel_i);
+                    const float dirt_w     = share(sampling.dirt_i);
+                    const float sand_w     = share(sampling.sand_i);
+                    const float snow_w     = share(sampling.snow_i);
 
                     // the surface pick is the biome, props follow the same shares the shader painted
                     const float living  = grass_w + forest_w * 0.9f + moss_w * 0.45f;
                     const float mineral = rock_w + gravel_w * 0.9f + dirt_w * 0.55f;
                     const float barren  = sand_w + snow_w;
 
-                    const float shade = 1.0f - insolation;
+                    const float shade = 1.0f - cell.insolation;
                     const float altitude = saturate(
-                        (y_c - sea_local) / max(snow_local - sea_local, 1.0f)
+                        (cell.height - sampling.surface.sea) / max(sampling.snow_local - sampling.surface.sea, 1.0f)
                     );
                     const float alpine          = saturate((altitude - 0.55f) / 0.45f);
                     const float tree_line       = m_snow_amount > 0.0f ? saturate(1.0f - alpine * 1.35f) : 1.0f;
@@ -1140,7 +1200,7 @@ namespace spartan
 
                     // trees fill living ground, forest is dense, meadows get groves, and mountain pines cling to steeper slopes
                     float tree_raw = forest_w
-                        + grass_w * lerp(0.55f, 0.98f, saturate(shade * 1.15f + deposition * 0.35f))
+                        + grass_w * lerp(0.55f, 0.98f, saturate(shade * 1.15f + cell.deposition * 0.35f))
                         + moss_w * 0.35f;
                     tree_raw *= tree_slope_soft;
                     tree_raw *= tree_line;
@@ -1165,10 +1225,10 @@ namespace spartan
                     rock = saturate(rock_raw);
                 }
 
-                grass *= saturate(1.0f - river * 2.0f);
-                trees *= saturate(1.0f - river * 2.0f);
+                grass *= saturate(1.0f - cell.river * 2.0f);
+                trees *= saturate(1.0f - cell.river * 2.0f);
                 // Favour loose stones on the gravel fringe, keeping the bed clear.
-                rock = lerp(rock, 1.0f, saturate(river * 2.0f)) * saturate((1.0f - river) * 3.0f);
+                rock = lerp(rock, 1.0f, saturate(cell.river * 2.0f)) * saturate((1.0f - cell.river) * 3.0f);
                 m_prop_mask_pixels[offset + 0] = static_cast<uint8_t>(grass * 255.0f + 0.5f);
                 m_prop_mask_pixels[offset + 1] = static_cast<uint8_t>(trees * 255.0f + 0.5f);
                 m_prop_mask_pixels[offset + 2] = static_cast<uint8_t>(rock * 255.0f + 0.5f);
@@ -1176,8 +1236,8 @@ namespace spartan
                 // the gpu scatter pass reads it out of alpha, which is what lets a ground type gate
                 // apply to grass and detail instead of only to mesh layers. it is an index and not a
                 // weight, so anything sampling it has to use a point tap
-                m_prop_mask_pixels[offset + 3] = static_cast<uint8_t>(dominant_layer);
-                m_layer_dominant[i]            = static_cast<uint8_t>(dominant_layer);
+                m_prop_mask_pixels[offset + 3] = static_cast<uint8_t>(cell.dominant);
+                m_layer_dominant[i]            = static_cast<uint8_t>(cell.dominant);
             }
         };
         ThreadPool::ParallelLoop(bake, span_x * span_z);
