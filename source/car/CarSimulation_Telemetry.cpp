@@ -397,6 +397,7 @@ namespace car
                 for (const char* prefix : {"fl", "fr", "rl", "rr"})
                     fprintf(file, ",%s_surface_name,%s_surface_grip,%s_surface_rolling,%s_surface_mixed", prefix, prefix, prefix, prefix);
                 fputs(",stability_active,target_yaw_rate,fl_stability_brake_torque,fr_stability_brake_torque,rl_stability_brake_torque,rr_stability_brake_torque", file);
+                fputs(",abs_level,tc_level,stability_level,steering_level,steering_active,active_drivetrain", file);
                 fputs(",engine_net_output_torque,engine_demand,engine_drag_nm,engine_pumping_nm,exhaust_load", file);
                 fputs(",front_arb_twist_rad,front_arb_torque_nm,fl_arb_arm_world_y_n,fr_arb_arm_world_y_n", file);
                 fputs(",rear_arb_twist_rad,rear_arb_torque_nm,rl_arb_arm_world_y_n,rr_arb_arm_world_y_n", file);
@@ -600,6 +601,8 @@ namespace car
                     assisted_actuators.target_yaw_rate, assisted_actuators.stability_brake_torque[0],
                     assisted_actuators.stability_brake_torque[1], assisted_actuators.stability_brake_torque[2],
                     assisted_actuators.stability_brake_torque[3]);
+                fprintf(file, ",%d,%d,%d,%d,%d,%d", get_abs_level(), get_tc_level(), get_stability_level(),
+                    get_steering_level(), steering_assist_active ? 1 : 0, active_drivetrain());
                 fprintf(file, ",%.6g,%.6g,%.6g,%.6g,%.6g", engine_net_output_torque, engine_demand,
                     engine_drag_torque, engine_pumping_torque, exhaust_load);
                 for (const auto* bar : {&multibody.front_arb, &multibody.rear_arb})

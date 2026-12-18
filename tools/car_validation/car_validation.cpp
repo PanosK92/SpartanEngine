@@ -111,6 +111,8 @@ struct fixture
     float air = 20, road = 20, pressure = 101325;
     PxVec3 wind = PxVec3(0);
     mutable spartan::PhysicsSceneOrigin origin;
+    bool dirt_straight = false;
+    bool engage_front = false;
 
     void record(car::Simulation& vehicle, const char* name) const
     {
@@ -128,6 +130,7 @@ struct fixture
             params.scene->shiftOrigin(-origin.offset);
             origin.offset = PxVec3(0);
         }
+        if (dirt_straight) vehicle.surface_resolver = [](const PxRigidActor*) { return car::surface_dirt; };
         vehicle.get_spec() = preset;
         vehicle.environment_enabled = true;
         vehicle.ambient_temperature = air;
@@ -139,6 +142,8 @@ struct fixture
         if (chassis && (!vehicle.set_chassis(chassis->shapes, chassis->vertices, params.physics) ||
             vehicle.get_body()->getNbShapes() != chassis->shapes.size()))
             throw std::runtime_error("Incomplete validation chassis assembly");
+        if (engage_front && !vehicle.set_four_wheel_drive(true))
+            throw std::runtime_error("Could not engage front axle");
         vehicle.set_parked(false);
         vehicle.set_handbrake(0);
         for (int i = 0; i < 4; ++i)
@@ -254,6 +259,17 @@ struct fixture
                     vehicle.set_assembly_pose(PxTransform(PxVec3(0, read("pos_y"), 0)));
                 record(vehicle, "replay.csv");
             }
+            if (columns.contains("abs_level"))
+            {
+                vehicle.set_abs_level(int(read("abs_level")));
+                vehicle.set_tc_level(int(read("tc_level")));
+                vehicle.set_stability_level(int(read("stability_level")));
+                vehicle.set_steering_level(int(read("steering_level")));
+                const int drive = int(read("active_drivetrain"));
+                if (vehicle.active_drivetrain() != drive &&
+                    (!vehicle.set_four_wheel_drive(drive == 2) || vehicle.active_drivetrain() != drive))
+                    throw std::runtime_error("Replay drivetrain mismatch");
+            }
             vehicle.set_throttle(read("target_throttle"));
             vehicle.set_brake(read("target_brake"));
             vehicle.set_steering(read("target_steering"), columns.contains("direct_rack") && read("direct_rack") != 0);
@@ -264,30 +280,44 @@ struct fixture
         if (!frame || !file.eof()) throw std::runtime_error("Incomplete replay input");
     }
 
+    struct stop_protocol
+    {
+        float target_ms;
+        float approach_ms;
+        int count;
+        int rank; // ascending, zero for the mean
+        bool crossing;
+        bool cool_last;
+        const char* trace;
+    };
+
+    static constexpr stop_protocol best_60    {60 * 0.44704f, 60 * 0.44704f + 3 * 0.44704f, 5, 1, true, false, "crossing_stops.csv"};
+    static constexpr stop_protocol second_70  {70 * 0.44704f, 70 * 0.44704f + 3 * 0.44704f, 6, 2, false, true, "repeated_stops.csv"};
+    static constexpr stop_protocol median_100 {100 * 0.44704f, 100 * 0.44704f + 3 * 0.44704f, 3, 2, false, false, "high_speed_stop.csv"};
+    static constexpr stop_protocol median_70  {70 * 0.44704f, 80 * 0.44704f, 3, 2, true, false, "crossing_70.csv"};
+    static constexpr stop_protocol mean_100kmh{100 / 3.6f, 105 / 3.6f, 10, 0, false, false, "ten_stops.csv"};
+
     // Keep tire wear, tread hot spots and rotor heat between stops.
-    // Only the 70 mph protocol adds a sixth stop after a mile of cooling.
-    float repeated_stops(const car::car_preset& preset, std::ostream& out, int target_mph) const
+    float repeated_stops(const car::car_preset& preset, std::ostream& out, const stop_protocol& protocol) const
     {
         constexpr float mph = 0.44704f;
-        const float target = target_mph * mph;
-        const bool crossing = target_mph == 60;
-        const bool high_speed = target_mph == 100;
+        const float target = protocol.target_ms;
+        const bool crossing = protocol.crossing;
         car::Simulation vehicle;
         initialize(vehicle, preset);
         std::ofstream log;
         if (!traces.empty())
         {
-            log.open(traces / (crossing ? "crossing_stops.csv" : high_speed ? "high_speed_stop.csv" : "repeated_stops.csv"));
+            log.open(traces / protocol.trace);
             log.exceptions(std::ios::badbit | std::ios::failbit);
             log << "stop,approach_m,entry_mph,distance_m,corrected_m,fl_entry_c,rl_entry_c,fl_exit_c,rl_exit_c,fl_tread_c,rl_tread_c,peak_slip_deg\n";
         }
-        float distances[6];
+        std::vector<float> distances(protocol.count, -1);
         float speed = 0;
         bool valid = true;
-        const int count = crossing ? 5 : high_speed ? 3 : 6;
+        const int count = protocol.count;
         for (int run = 0; run < count; ++run)
         {
-            distances[run] = -1;
             if (!valid) continue;
             vehicle.set_brake(0);
             float approach = 0;
@@ -298,10 +328,10 @@ struct fixture
                 approach += (last + speed) * 0.5f * dt;
             };
             // Leave enough speed for a clean lift before first pedal contact.
-            const float approach_speed = target + 3 * mph;
+            const float approach_speed = protocol.approach_ms;
             vehicle.set_throttle(1);
             for (int i = 0; i * dt < 40 && speed < approach_speed; ++i) advance();
-            if (run == 5)
+            if (protocol.cool_last && run == count - 1)
             {
                 float pedal = 0;
                 for (int i = 0; i * dt < 90 && approach < 1609.344f; ++i)
@@ -316,8 +346,7 @@ struct fixture
             vehicle.set_throttle(0);
             if (crossing)
             {
-                // Apply the brakes at 63 mph. Start measuring at the
-                // downward crossing, after the initial pedal take-up.
+                // Brake above the target and measure from the downward crossing.
                 if (speed < approach_speed) { valid = false; continue; }
             }
             else
@@ -355,8 +384,14 @@ struct fixture
         }
         for (int run = 0; run < count; ++run) out << ',' << distances[run];
         if (!valid) return -1;
-        std::sort(distances, distances + count);
-        return distances[crossing ? 0 : 1];
+        if (protocol.rank == 0)
+        {
+            float sum = 0;
+            for (float distance : distances) sum += distance;
+            return sum / count;
+        }
+        std::sort(distances.begin(), distances.end());
+        return distances[protocol.rank - 1];
     }
 
     void count_near_lock(car::Simulation& vehicle, float speed, float (&seconds)[car::wheel_count]) const
@@ -968,15 +1003,15 @@ struct fixture
             out << ',' << run.gear << ',' << run.rpm << ',' << run.lowest_gear << ',' << run.speed_loss;
         for (float seconds : near_lock) out << ',' << (d70 >= 0 ? seconds : -1.0f);
         braking_curve(preset, out);
-        const float second_best = repeated_stops(preset, out, 70);
+        const float second_best = repeated_stops(preset, out, second_70);
         out << ',' << second_best;
-        const float median = repeated_stops(preset, out, 100);
+        const float median = repeated_stops(preset, out, median_100);
         out << ',' << median;
         for (int g = 2; g < car::max_gears; ++g)
             out << ',' << (g < preset.gear_count ? preset.overall_ratio(g) : 0.0f);
         individual_stops(preset, out);
         out << ',' << brake_entry << ',' << d60_kmh << ',' << d120_kmh;
-        const float best = repeated_stops(preset, out, 60);
+        const float best = repeated_stops(preset, out, best_60);
         out << ',' << best;
         passing_data third, sixth;
         const float time3 = passing(preset, 30 / 3.6f, 60 / 3.6f, "third_30kmh.csv", third, 3);
@@ -1243,6 +1278,207 @@ struct fixture
     // Repeat the playground inputs at a fixed entry speed. Leave the
     // preset steering assist on so the traces include controller behavior.
     enum class steering_test { stick, direct, recovery, early };
+
+    // How wide is the controllable region between an ordinary corner and
+    // a spin? Run one steering policy at fixed exit pedal positions.
+    // Only the normal driver inputs reach the car. Never apply yaw torque.
+    void slide(const car::car_preset& preset, const std::string& id, std::ostream& out,
+        float turn_in, float gain, bool grid, float pedal_swing) const
+    {
+        enum class controls { standard, no_tc, wheel };
+        const auto trial = [&](bool dirt, controls mode, float turn, float pedal)
+        {
+            car::Simulation vehicle;
+            if (dirt) vehicle.surface_resolver = [](const PxRigidActor*) { return car::surface_dirt; };
+            initialize(vehicle, preset);
+            vehicle.set_throttle(0.8f);
+            const float entry = (dirt ? 45 : 60) / 3.6f;
+            float speed = 0;
+            for (int i = 0; i * dt < 30 && speed < entry; ++i) speed = step(vehicle);
+            if (speed < entry) throw std::runtime_error("Unreachable corner entry for " + id);
+            vehicle.set_throttle(0.12f);
+            for (int i = 0; i * dt < 0.35f; ++i) speed = step(vehicle);
+            const bool direct = mode == controls::wheel;
+            if (mode != controls::standard) vehicle.set_tc_level(0);
+            if (direct)
+            {
+                vehicle.set_steering_level(0);
+                vehicle.set_stability_level(0);
+                vehicle.set_abs_level(0);
+            }
+            const auto* body = vehicle.get_body();
+            const float dz = PxClamp(preset.steering_deadzone, 0.0f, 0.95f);
+            float peak = 0, held = 0, longest = 0, tc = 0, total = 0;
+            const float swing = PxMin(pedal_swing, 1.0f - pedal);
+            float min_slip = 180, max_slip = -180, pedal_error = 0;
+            int samples = 0;
+            float last_beta = 0, beta = 0, yaw = 0, filtered_rate = 0, command = 0;
+            const auto sense = [&]()
+            {
+                const auto pose = body->getGlobalPose();
+                const auto local = pose.q.rotateInv(body->getLinearVelocity());
+                yaw = pose.q.rotateInv(body->getAngularVelocity()).y;
+                beta = -atan2f(local.x, local.z);
+            };
+            sense();
+            const int update = PxMax(1, int(roundf(0.05f / dt)));
+            for (int i = 0; i * dt < 5.5f; ++i)
+            {
+                const float t = i * dt;
+                if (i % update == 0)
+                {
+                    // A 20 Hz test driver unwinds as sideslip develops.
+                    // Request the same road angle before the car's own aids.
+                    const float rate = (beta - last_beta) / (update * dt);
+                    last_beta = beta;
+                    filtered_rate += 0.45f * (rate - filtered_rate);
+                    const float correction = PxMax(0.0f, beta - 0.065f + 0.12f * filtered_rate);
+                    const float angle = PxClamp(turn * PxMin(1.0f, t / 0.4f) - gain * correction,
+                        -preset.max_steer_angle, preset.max_steer_angle);
+                    const float rack = vehicle.rack_from_road_angle(angle);
+                    const float axis = PxMin(powf(fabsf(rack), 1.0f / preset.steering_linearity) /
+                        PxMax(vehicle.get_steering_speed_limit(), 0.01f), 1.0f);
+                    command = direct ? rack : copysignf(dz + (1 - dz) * axis, rack);
+                }
+                vehicle.set_steering(command, direct);
+                // Two small pedal cycles after the ramp. Keep an unmodulated
+                // full-throttle row as a control and preserve the mean demand.
+                float request = 0.12f + (pedal - 0.12f) * PxClamp((t - 0.75f) / 0.4f, 0.0f, 1.0f);
+                if (swing > 0 && t >= 1.5f) request += swing * sinf(PxPi * (t - 1.5f));
+                vehicle.set_throttle(request);
+                speed = step(vehicle);
+                sense();
+                const float slip = beta * 180 / PxPi;
+                if (t >= 2.5f)
+                {
+                    min_slip = PxMin(min_slip, slip);
+                    max_slip = PxMax(max_slip, slip);
+                    pedal_error += fabsf(vehicle.get_throttle() - request);
+                    ++samples;
+                }
+                if (t >= 1.15f)
+                {
+                    const bool sustained = slip >= 8 && slip <= 25 && speed > 8 && yaw > 0.15f;
+                    held = sustained ? held + dt : 0;
+                    if (sustained) total += dt;
+                    longest = PxMax(longest, held);
+                    if (vehicle.is_tc_active()) tc += dt;
+                }
+                peak = PxMax(peak, fabsf(slip));
+                if (peak > 60) break;
+            }
+            const char* control = direct ? "wheel" : mode == controls::no_tc ? "no_tc" : "standard";
+            out << id << ',' << (dirt ? "dirt" : "asphalt") << ',' << control << ',' << pedal << ',' << peak
+                << ',' << longest << ',' << total << ',' << tc << ',' << int(peak > 60) << ',' << speed * 3.6f
+                << ',' << beta * 180 / PxPi << ',' << turn << ',' << gain << ',' << swing
+                << ',' << (samples && peak <= 60 ? max_slip - min_slip : -1)
+                << ',' << (samples && peak <= 60 ? pedal_error / samples : -1) << '\n';
+        };
+        if (grid)
+        {
+            for (float turn : {0.105f, 0.120f, 0.135f})
+            for (int n = 0; n <= 8; ++n)
+                trial(false, controls::standard, turn, 0.6f + n * 0.05f);
+            return;
+        }
+        for (bool dirt : {false, true})
+        for (controls mode : {controls::standard, controls::no_tc, controls::wheel})
+        for (int n = 0; n <= 6; ++n)
+            trial(dirt, mode, turn_in, 0.4f + n * 0.1f);
+    }
+
+    // Distinguish a tight circle from a powerslide by measuring rotation
+    // while the driven tires are actually slipping.
+    void rotation(const car::car_preset& preset, const std::string& id, std::ostream& out) const
+    {
+        // Keep the installed front axle in the assembly in both modes.
+        // Exercise the selector at rest and reject a shift under way.
+        for (int mode = 0; mode <= int(preset.part_time_4wd); ++mode)
+        for (bool dirt : {false, true})
+        for (int test = 0; test < 3; ++test)
+        {
+            const bool pull = test != 2;
+            const bool power = test != 0;
+            car::Simulation vehicle;
+            if (dirt) vehicle.surface_resolver = [](const PxRigidActor*) { return car::surface_dirt; };
+            initialize(vehicle, preset);
+            if (preset.part_time_4wd && (vehicle.active_drivetrain() != 0 ||
+                (mode && (!vehicle.set_four_wheel_drive(true) || vehicle.active_drivetrain() != 2))))
+                throw std::runtime_error("Invalid transfer case selection for " + id);
+            const float entry = (pull ? 60 : 20) / 3.6f;
+            vehicle.set_throttle(1);
+            float speed = 0;
+            float front_drive = 0;
+            for (int i = 0; i * dt < 30 && speed < entry; ++i)
+            {
+                speed = step(vehicle);
+                front_drive = PxMax(front_drive, fabsf(vehicle.get_wheel_state(car::front_left).drive_torque));
+            }
+            if (preset.part_time_4wd && (front_drive > 1.0f) != (mode != 0))
+                throw std::runtime_error("Front drive torque disagrees with transfer case for " + id);
+            if (speed < entry) throw std::runtime_error("Rotation test failed to reach entry speed for " + id);
+            if (preset.part_time_4wd && vehicle.set_four_wheel_drive(!mode))
+                throw std::runtime_error("Transfer case shifted at speed for " + id);
+            if (preset.rear_spool)
+            {
+                const float left = vehicle.get_wheel_angular_velocity(car::rear_left);
+                const float right = vehicle.get_wheel_angular_velocity(car::rear_right);
+                if (!(left > 0 && right > 0 && fabsf(left - right) < 0.05f * (left + right)))
+                    throw std::runtime_error("Rear spool failed to co-rotate for " + id);
+            }
+            const auto* body = vehicle.get_body();
+            auto forward = body->getGlobalPose().q.getBasisVector2();
+            float rear_difference = 0, rear_rotation = 0;
+            float heading = 0, at_release = 0, peak = 0, sliding = 0, rear_lock = 0, front_lock = 0, roll = 0;
+            for (int i = 0; i * dt < (power ? 8 : 3); ++i)
+            {
+                const float t = i * dt;
+                const bool lever = pull && t >= 0.4f && t < 1.4f;
+                vehicle.set_steering(1);
+                vehicle.set_handbrake(lever ? 1.0f : 0.0f);
+                vehicle.set_throttle(power && (!pull || t >= 1.4f) ? 1.0f : 0.0f);
+                speed = step(vehicle);
+                if (lever && vehicle.get_assist_state().stability_active)
+                    throw std::runtime_error("Stability control opposed handbraking for " + id);
+                const auto q = body->getGlobalPose().q;
+                const auto next = q.getBasisVector2();
+                heading += atan2f(forward.z * next.x - forward.x * next.z, forward.x * next.x + forward.z * next.z);
+                forward = next;
+                const auto velocity = q.rotateInv(body->getLinearVelocity());
+                const float beta = atan2f(fabsf(velocity.x), velocity.z);
+                if (speed > 2) peak = PxMax(peak, beta);
+                roll = PxMax(roll, fabsf(atan2f(q.getBasisVector0().y, q.getBasisVector1().y)));
+                const auto& rl = vehicle.get_wheel_state(2);
+                const auto& rr = vehicle.get_wheel_state(3);
+                if (power && t >= 1.4f)
+                {
+                    rear_difference += fabsf(rl.angular_velocity - rr.angular_velocity) * dt;
+                    rear_rotation += (fabsf(rl.angular_velocity) + fabsf(rr.angular_velocity)) * 0.5f * dt;
+                }
+                if (lever)
+                {
+                    at_release = heading;
+                    for (int w = 0; w < 4; ++w)
+                    {
+                        const auto& wheel = vehicle.get_wheel_state(w);
+                        if (wheel.grounded && fabsf(wheel.angular_velocity * wheel.effective_radius) < 0.05f * speed)
+                            (w < 2 ? front_lock : rear_lock) += 0.5f * dt;
+                    }
+                }
+                if (power && t >= 1.4f && speed > 2 && beta > PxPi / 9 && rl.grounded && rr.grounded &&
+                    rl.wheel_speed_slip > 0.2f && rr.wheel_speed_slip > 0.2f)
+                    sliding += dt;
+            }
+            if (power && preset.rear_spool && (rear_rotation < 1.0f || rear_difference > 0.03f * rear_rotation))
+                throw std::runtime_error("Rear spool lost synchronisation under power for " + id);
+            constexpr float degrees = 180.0f / PxPi;
+            out << id << ',' << (dirt ? "dirt" : "asphalt") << ',' << (pull ? power ? "pull_power" : "pull" : "power")
+                << ',' << front_lock << ',' << rear_lock << ',' << at_release * degrees << ',' << heading * degrees
+                << ',' << peak * degrees << ',' << sliding << ',' << roll * degrees << ',' << speed * 3.6f
+                << ',' << vehicle.active_drivetrain() << ',' << vehicle.get_abs_level() << ',' << vehicle.get_tc_level()
+                << ',' << vehicle.get_stability_level() << ',' << vehicle.get_steering_level() << '\n';
+        }
+    }
 
     void handbrake_turn(const car::car_preset& preset, float hold, const char* name, std::ostream& out,
         steering_test steering = steering_test::stick) const
@@ -1538,7 +1774,8 @@ struct fixture
         if (car::rolling_coefficient(0, 20, 1) != 0 || car::rolling_coefficient(base, 0, 1) != base ||
             rolling != car::rolling_coefficient(base, -20, 1) || !(rolling > base) ||
             !(car::rolling_coefficient(base, 20, 0.8f) > rolling && car::rolling_coefficient(base, 20, 1.2f) < rolling) ||
-            car::rolling_coefficient(base, 32, 1) != car::rolling_coefficient(base, 100, 1))
+            !(car::rolling_coefficient(base, 50, 1) > car::rolling_coefficient(base, 32, 1)) ||
+            car::rolling_coefficient(base, 60, 1) != car::rolling_coefficient(base, 100, 1))
             throw std::runtime_error("Invalid rolling resistance response to speed or inflation");
 
         // Approximate free-rolling radii in mm digitized from Fig. 6.1.
@@ -2350,7 +2587,7 @@ struct fixture
     }
 
     static constexpr int staged_speeds[] = {40, 60, 80, 100, 120, 130, 140, 160, 180, 200, 220, 230, 240, 260};
-    static constexpr int staged_mph[] = {30, 40, 50, 70, 80, 90};
+    static constexpr int staged_mph[] = {30, 40, 50, 70, 80, 90, 130};
     static_assert(staged_mph[0] == 30, "The launch rpm and clutch heat window ends at the first split");
 
     static void staged_header(std::ostream& out, bool grid)
@@ -2361,7 +2598,7 @@ struct fixture
         else
         {
             for (int speed : staged_speeds) out << ",staged_" << speed << "kmh_s";
-            out << ",staged_100mph_s,staged_quarter_mile_s,staged_400m_s,staged_400m_kmh,staged_1000m_s,staged_1000m_kmh";
+            out << ",staged_100mph_s,staged_quarter_mile_s,staged_400m_s,staged_400m_kmh,staged_1000m_s,staged_1000m_kmh,staged_trap_kmh";
         }
         for (int speed : staged_mph)
             if (!grid || speed < 60) out << ",staged_" << speed << "mph_s";
@@ -2370,13 +2607,13 @@ struct fixture
     }
 
     void staged_start(const car::car_preset& preset, std::ostream& out, float initial = 1, float ramp = 0,
-        bool fixed_hold = false, float redline_fraction = -1) const
+        bool fixed_hold = false, float redline_fraction = -1, bool terminal = false) const
     {
         car::Simulation vehicle;
         initialize(vehicle, preset);
         const bool diagnostics = fixed_hold || ramp > 0;
         if (fixed_hold) record(vehicle, "launch_hold.csv");
-        else if (!diagnostics) record(vehicle, "staged.csv");
+        else if (!diagnostics && !terminal) record(vehicle, "staged.csv");
         vehicle.set_brake(0.7f);
         for (int i = 0; i * dt < 0.35f; ++i) step(vehicle);
         const bool governed = preset.launch_control_rpm > 0 && preset.tc_enabled && preset.assists.traction_control_level > 0;
@@ -2403,12 +2640,13 @@ struct fixture
             else
             {
                 for (int kmh : staged_speeds) out << ",-1";
-                out << ",-1,-1,-1,-1,-1,-1";
+                out << ",-1,-1,-1,-1,-1,-1,-1";
             }
             if (!diagnostics)
                 for (int speed : staged_mph)
                     if (!grid || speed < 60) out << ",-1";
             if (!diagnostics) out << ",-1,-1,-1,-1,-1,-1";
+            if (terminal) out << ",-1,-1,-1,0";
             return;
         }
         int gear = vehicle.get_current_gear(), up = 0, down = 0, limited = 0;
@@ -2433,8 +2671,8 @@ struct fixture
         const auto axle_speed = [&]()
         {
             const auto& corners = vehicle.get_multibody_state().corners;
-            const float front = preset.drivetrain_type == 2 ? preset.torque_split_front :
-                                (preset.drivetrain_type == 1 ? 1.0f : 0.0f);
+            const float front = vehicle.active_drivetrain() == 2 ? preset.torque_split_front :
+                                (vehicle.active_drivetrain() == 1 ? 1.0f : 0.0f);
             double speed = 0;
             for (int w = 0; w < car::wheel_count; ++w)
             {
@@ -2452,10 +2690,16 @@ struct fixture
         for (float& time : splits) time = -1;
         float t400 = -1, v400 = -1, t1000 = -1, v1000 = -1;
         constexpr float quarter_mile = 402.336f;
+        constexpr float trap_length = 66 * 0.3048f;
+        float trap_entry = -1;
         constexpr float start = 3 * 0.44704f;
         constexpr float finish = 60 * 0.44704f;
         float hundred_kmh = -1;
-        for (int i = 0; i * dt < 40; ++i)
+        const int window = PxMax(1, int(roundf(5 / dt)));
+        double speed_sum = 0;
+        float previous = -1, sustained = -1, best = -1, elapsed = 0;
+        int stable = 0;
+        for (int i = 0; i * dt < (terminal ? 180 : 40); ++i)
         {
             if (ramp > 0) vehicle.set_throttle(initial + (1 - initial) * PxMin(i * dt / ramp, 1.0f));
             const float last = speed;
@@ -2537,6 +2781,8 @@ struct fixture
             const float travel = dt * (last + speed) * 0.5f;
             if (rollout < 0 && distance + travel >= 0.3048f)
                 rollout = (i + (0.3048f - distance) / travel) * dt;
+            if (trap_entry < 0 && distance + travel >= quarter_mile - trap_length)
+                trap_entry = (i + (quarter_mile - trap_length - distance) / travel) * dt;
             if (quarter < 0 && distance + travel >= quarter_mile)
                 quarter = (i + (quarter_mile - distance) / travel) * dt;
             auto standing = [&](float metres, float& time, float& exit_speed)
@@ -2551,6 +2797,23 @@ struct fixture
             standing(400, t400, v400);
             standing(1000, t1000, v1000);
             distance += travel;
+            if (terminal)
+            {
+                // Average over limiter cycling. A single tall-gear change
+                // or transient overshoot is not a terminal speed.
+                speed_sum += 0.5 * (last + speed);
+                if ((i + 1) % window == 0)
+                {
+                    elapsed = (i + 1) * dt;
+                    sustained = float(speed_sum * 3.6 / window);
+                    speed_sum = 0;
+                    best = PxMax(best, sustained);
+                    stable = elapsed >= 40 && sustained > 0 && fabsf(sustained - previous) < 0.25f ? stable + 1 : 0;
+                    previous = sustained;
+                    if (stable >= 3) break;
+                }
+                continue;
+            }
             // Some cars cross a published speed only after the standing kilometre.
             if (diagnostics ? sixty >= 0 : (times[std::size(staged_speeds) - 1] >= 0 && t1000 >= 0)) break;
         }
@@ -2564,6 +2827,7 @@ struct fixture
         {
             for (float time : times) out << ',' << time;
             out << ',' << hundred_mph << ',' << quarter << ',' << t400 << ',' << v400 << ',' << t1000 << ',' << v1000;
+            out << ',' << (trap_entry >= 0 && quarter > trap_entry ? 3.6f * trap_length / (quarter - trap_entry) : -1);
         }
         if (!diagnostics)
             for (size_t j = 0; j < std::size(staged_mph); ++j)
@@ -2576,6 +2840,7 @@ struct fixture
             else out << ",-1,-1";
         }
         write_shifts();
+        if (terminal) out << ',' << best << ',' << sustained << ',' << elapsed << ',' << int(stable >= 3);
     }
 
     float rolling_start(const car::car_preset& preset) const
@@ -2610,6 +2875,228 @@ struct fixture
                 return (i + (60 * mph - last) / (speed - last)) * dt;
         }
         return -1;
+    }
+
+    // Each level gets a fresh assembly and identical pedal inputs. The lead-in
+    // runs without assists so tire temperature and entry speed are comparable.
+    void assists(const car::car_preset& preset, const std::string& id, std::ostream& out) const
+    {
+        // A partial request should stop the opening stroke at the requested
+        // position. Exercise the actual input path without engine or tire lag.
+        car::Simulation pedal;
+        pedal.get_spec() = preset;
+        pedal.get_spec().throttle_smoothing = 8;
+        pedal.get_spec().brake_smoothing = 4;
+        pedal.set_active_gear(0);
+        pedal.set_brake(0.7f);
+        pedal.set_throttle(0.7f);
+        for (int i = 0; i * dt < 0.5f; ++i) pedal.update_input(dt);
+        if (pedal.get_throttle() != 0.7f) throw std::runtime_error("Partial pedal failed to settle");
+        pedal.set_throttle(0.8f);
+        pedal.set_brake(0.8f);
+        for (int i = 0; i * dt < 0.06f; ++i)
+        {
+            pedal.update_input(dt);
+            if (pedal.get_throttle() > 0.8f) throw std::runtime_error("Pedal overshoot");
+            if (pedal.get_brake() != pedal.get_throttle()) throw std::runtime_error("Reverse pedal response mismatch");
+        }
+        if (pedal.get_throttle() != 0.8f) throw std::runtime_error("Slow pedal correction");
+        pedal.set_throttle(0);
+        pedal.set_brake(0);
+        pedal.update_input(dt);
+        if (pedal.get_throttle() != 0 || pedal.get_brake() != 0) throw std::runtime_error("Delayed pedal release");
+        pedal.set_manual_transmission(true);
+        pedal.set_brake(1);
+        pedal.update_input(dt);
+        if (pedal.get_brake() != PxMin(1.0f, 4 * dt)) throw std::runtime_error("Manual reverse lost service brakes");
+
+        // The label for audio and spray must not turn the underlying road
+        // into a different material as a wheel crosses the edge of a puddle.
+        car::wheel probe;
+        auto slide_factor = [&](float depth)
+        {
+            probe.set_contact_surface(probe.road_surface, depth);
+            return car::longitudinal_slide_factor(100.0f / 3.6f, probe.road_surface, probe.water_depth);
+        };
+        const float dry = slide_factor(0);
+        const float thin = slide_factor(0.000199f);
+        const float wet = slide_factor(0.000201f);
+        if (probe.contact_surface != car::surface_wet_asphalt || !(dry < thin && thin < wet && wet - thin < 0.001f)
+            || slide_factor(0) != dry || probe.contact_surface != car::surface_asphalt)
+            throw std::runtime_error("Discontinuous asphalt sliding force across water film");
+
+        enum class trial { launch, stop, dirt_stop, split_stop, split_esc, dwell, stick, wheel, toggle_tc, toggle_abs };
+        constexpr float period = 1.0f / 0.7f, dwell = 0.5f, end = period + dwell;
+        for (auto test : {trial::launch, trial::stop, trial::dirt_stop, trial::split_stop, trial::split_esc, trial::dwell,
+                          trial::stick, trial::wheel, trial::toggle_tc, trial::toggle_abs})
+        for (int level = 0; level <= 5; ++level)
+        {
+            const bool toggle = test == trial::toggle_tc || test == trial::toggle_abs;
+            if (level != 5 && (toggle || test == trial::wheel)) continue;
+            const bool launch = test == trial::launch || test == trial::toggle_tc;
+            const bool steering = test == trial::stick || test == trial::wheel;
+            const bool turn = test == trial::dwell || steering;
+            const bool stop = !launch && !turn;
+            const bool dirt = launch || test == trial::dirt_stop || test == trial::toggle_abs;
+            const bool split_esc = test == trial::split_esc;
+            const bool split = test == trial::split_stop || split_esc;
+            const char* name = test == trial::toggle_tc ? "toggle_tc" : test == trial::toggle_abs ? "toggle_abs" :
+                               test == trial::stick ? "stick" : test == trial::wheel ? "wheel" :
+                               split_esc ? "split_esc" : launch ? "launch" : turn ? "sine_dwell" : "stop";
+            car::Simulation vehicle;
+            auto soil = [](const PxRigidActor*) { return car::surface_dirt; };
+            if (launch) vehicle.surface_resolver = soil;
+            if (test == trial::toggle_tc) vehicle.surface_resolver = [](const PxRigidActor*) { return car::surface_ice; };
+            initialize(vehicle, preset);
+            auto configure = [&](int abs_level, int tc_level, int stability_level, int steering_level)
+            {
+                vehicle.set_abs_level(abs_level);
+                vehicle.set_tc_level(tc_level);
+                vehicle.set_stability_level(stability_level);
+                vehicle.set_steering_level(steering_level);
+                if (vehicle.get_abs_level() != abs_level || vehicle.get_tc_level() != tc_level ||
+                    vehicle.get_stability_level() != stability_level || vehicle.get_steering_level() != steering_level)
+                    throw std::runtime_error("Assist level readback failed for " + id);
+            };
+            // All stops and reversals use the same controlled run-up. A
+            // high-power car may spin long before reaching the test gate.
+            configure(0, launch ? 0 : 3, 0, 0);
+            const auto* body = vehicle.get_body();
+            float speed = 0;
+            const float target = (turn ? 80 : 100) / 3.6f;
+            if (!launch)
+            {
+                for (int i = 0; i * dt < 40 && speed < target + 1; ++i)
+                {
+                    vehicle.set_throttle(PxMin(1.0f, 0.35f + 0.2f * i * dt));
+                    speed = step(vehicle);
+                }
+                vehicle.set_throttle(0);
+                // Approach on asphalt, then coast onto the test surface. Keep
+                // the 3 mm water film on the left half of a fixed lane across
+                // origin shifts. The engine queries water at local contacts.
+                if (dirt) vehicle.surface_resolver = soil;
+                if (split)
+                {
+                    static thread_local const PxVec3* offset;
+                    static thread_local PxVec3 right;
+                    static thread_local float edge;
+                    const auto pose = body->getGlobalPose();
+                    offset = &origin.offset;
+                    right = pose.q.getBasisVector0();
+                    right.y = 0;
+                    edge = (pose.p + *offset).dot(right);
+                    vehicle.water_resolver = [](const PxVec3& p, car::surface_type road)
+                    {
+                        if (road != car::surface_asphalt) throw std::runtime_error("Split lane lost its road material");
+                        return (p + *offset).dot(right) < edge ? 0.003f : 0.0f;
+                    };
+                }
+                for (int i = 0; i * dt < 10 && speed > target; ++i) speed = step(vehicle);
+            }
+            const bool reached = launch || fabsf(speed - target) < 0.1f;
+            const float entry = speed;
+            // Hold ABS at four for the split ESC sweep. Level zero repeats
+            // the corresponding split ABS run and serves as a control.
+            const int abs_level = split_esc ? 4 : stop ? level : 0, tc_level = launch ? level : 0;
+            const int esc_level = test == trial::dwell || split_esc ? level : 0;
+            configure(abs_level, tc_level, esc_level, steering ? level : 0);
+            if (stop) vehicle.set_brake(1);
+            if (launch) vehicle.set_throttle(1);
+            float distance = 0, near_lock[car::wheel_count] = {};
+            float slip_sum = 0, peak_slip = 0, cut_sum = 0, peak_cut = 0;
+            float peak_beta = 0, peak_yaw = 0, residual1 = 0, residual2 = 0;
+            int steps = 0, contacts = 0, tc_ticks = 0, abs_ticks = 0, esc_ticks = 0;
+            float peak_rack = 0, steering_time = 0, split_time = 0, toggle_time = -1;
+            bool paused = false;
+            const float duration = launch ? 4.0f : turn ? end + 1.75f : 20.0f;
+            while (reached && steps * dt < duration && (!stop || speed > 0.1f / 3.6f))
+            {
+                const float t = steps * dt;
+                float command = 0;
+                if (turn)
+                {
+                    // Play the same waveform on the stick and wheel axes.
+                    const float phase = t - PxClamp(t - 0.75f * period, 0.0f, dwell);
+                    const float angle = t < end ? 270 * sinf(phase * PxTwoPi / period) : 0;
+                    command = angle / car::Simulation::handwheel_lock_degrees;
+                    vehicle.set_steering(command, test != trial::stick);
+                }
+                const float last = speed;
+                speed = step(vehicle);
+                ++steps;
+                distance += (last + speed) * 0.5f * dt;
+                count_near_lock(vehicle, last, near_lock);
+                tc_ticks += vehicle.is_tc_active();
+                abs_ticks += vehicle.is_abs_active_any();
+                esc_ticks += vehicle.get_assist_state().stability_active;
+                const float cut = vehicle.get_tc_reduction();
+                if (((!tc_level || paused) && (vehicle.is_tc_active() || cut != 0)) ||
+                    ((!abs_level || paused) && vehicle.is_abs_active_any()) || (!esc_level && esc_ticks))
+                    throw std::runtime_error("Disabled assist intervened for " + id);
+                // Separate trials prevent mid-intervention toggles from
+                // contaminating the constant-level launch and stop results.
+                if (toggle && toggle_time < 0 && (vehicle.is_tc_active() || vehicle.is_abs_active_any()))
+                {
+                    configure(0, 0, 0, 0);
+                    if (vehicle.is_tc_active() || vehicle.get_tc_reduction() != 0 || vehicle.is_abs_active_any())
+                        throw std::runtime_error("Assist retained active state after disabling for " + id);
+                    toggle_time = steps * dt;
+                    paused = true;
+                }
+                else if (paused && steps * dt >= toggle_time + 0.2f)
+                {
+                    configure(abs_level, tc_level, 0, 0);
+                    paused = false;
+                }
+                if (vehicle.is_steering_assist_active())
+                {
+                    if (test != trial::stick || !level)
+                        throw std::runtime_error("Unexpected steering assistance for " + id);
+                    steering_time += dt;
+                }
+                if (turn && test != trial::stick)
+                {
+                    const float input = vehicle.get_steering();
+                    const float drive = copysignf(powf(fabsf(input), preset.steering_linearity), input);
+                    if (fabsf(drive - command) > 0.001f)
+                        throw std::runtime_error("Steering wheel command altered for " + id);
+                }
+                peak_rack = PxMax(peak_rack, fabsf(vehicle.get_rack_fraction()));
+                if (split && vehicle.get_wheel_state(car::front_left).water_depth > 0 &&
+                    vehicle.get_wheel_state(car::front_right).water_depth == 0) split_time += dt;
+                cut_sum += cut;
+                peak_cut = PxMax(peak_cut, cut);
+                for (int i = 0; i < car::wheel_count; ++i)
+                {
+                    const auto& w = vehicle.get_wheel_state(i);
+                    if (!vehicle.is_driven(i) || !w.grounded) continue;
+                    const float slip = PxMax(0.0f, w.slip_ratio);
+                    slip_sum += slip;
+                    peak_slip = PxMax(peak_slip, slip);
+                    ++contacts;
+                }
+                const auto local = body->getGlobalPose().q.rotateInv(body->getLinearVelocity());
+                if (speed > 2) peak_beta = PxMax(peak_beta, fabsf(atan2f(local.x, local.z)));
+                const float yaw = fabsf(body->getAngularVelocity().y);
+                peak_yaw = PxMax(peak_yaw, yaw);
+                if (t < end + 1.0f) residual1 = yaw;
+                if (t < end + 1.75f) residual2 = yaw;
+            }
+            const bool valid = reached && steps && (!stop || speed <= 0.1f / 3.6f) && (!launch || contacts) &&
+                               (!split || split_time > 0) && (!toggle || (toggle_time >= 0 && !paused));
+            const float fraction = steps ? 1.0f / steps : 0;
+            out << id << ',' << (test == trial::toggle_tc ? "ice" : split ? "wet_dry" : dirt ? "dirt" : "asphalt") << ',' << name
+                << ',' << level << ',' << valid << ',' << entry * 3.6f << ',' << speed * 3.6f << ',' << steps * dt
+                << ',' << (contacts ? slip_sum / contacts : -1) << ',' << peak_slip << ',' << tc_ticks * fraction
+                << ',' << cut_sum * fraction << ',' << peak_cut << ',' << distance << ',' << abs_ticks * fraction;
+            for (float seconds : near_lock) out << ',' << seconds;
+            out << ',' << esc_ticks * dt << ',' << peak_beta * 180 / PxPi << ',' << peak_yaw
+                << ',' << (turn && peak_yaw > 0.01f ? residual1 / peak_yaw : -1)
+                << ',' << (turn && peak_yaw > 0.01f ? residual2 / peak_yaw : -1)
+                << ',' << steering_time << ',' << peak_rack << ',' << split_time << ',' << toggle_time << '\n';
+            if (!valid) throw std::runtime_error("Incomplete assist trial " + std::string(name) + " for " + id);
+        }
     }
 
     // Paired direct handwheel inputs at the lower bound of the Euro NCAP
@@ -2783,14 +3270,32 @@ try
     const bool suspension = argc >= 11 && std::string(argv[argc - 5]) == "--suspension";
     if (suspension) argc -= 5;
     const bool road_load_only = argc >= 6 && std::string(argv[argc - 1]) == "--road-load";
-    const bool straight = argc >= 6 && std::string(argv[argc - 1]) == "--straight";
+    const bool dirt = argc >= 6 && std::string(argv[argc - 1]) == "--dirt";
+    const bool terminal = argc >= 6 && std::string(argv[argc - 1]) == "--speed";
+    const bool brakes = argc >= 6 && std::string(argv[argc - 1]) == "--brakes";
+    const bool straight = terminal || brakes || dirt || (argc >= 6 && std::string(argv[argc - 1]) == "--straight");
     const bool launch_grid = argc >= 6 && std::string(argv[argc - 1]) == "--launch-grid";
-    const bool subset = road_load_only || launch_grid || straight;
+    const bool modulate = argc >= 9 && std::string(argv[argc - 4]) == "--slide";
+    const float pedal_swing = modulate ? std::stof(argv[argc - 1]) : 0;
+    if (modulate) --argc;
+    if (!(pedal_swing >= 0 && pedal_swing <= 0.1f))
+        throw std::runtime_error("Expected a pedal amplitude between 0 and 0.1");
+    const bool slide_settings = argc >= 8 && std::string(argv[argc - 3]) == "--slide";
+    const float turn_in = slide_settings ? std::stof(argv[argc - 2]) : 0.12f;
+    const float unwind_gain = slide_settings ? std::stof(argv[argc - 1]) : 1.05f;
+    if (!(turn_in > 0 && turn_in < PxHalfPi && unwind_gain >= 0 && std::isfinite(unwind_gain)))
+        throw std::runtime_error("Expected a positive turn angle below pi/2 and nonnegative countersteering gain");
+    if (slide_settings) argc -= 2;
+    const bool slide_grid = argc >= 6 && std::string(argv[argc - 1]) == "--slide-grid";
+    const bool slide = slide_grid || (argc >= 6 && std::string(argv[argc - 1]) == "--slide");
+    const bool rotation = argc >= 6 && std::string(argv[argc - 1]) == "--rotation";
+    const bool assists = argc >= 6 && std::string(argv[argc - 1]) == "--assists";
+    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists;
     if (subset) --argc;
     const bool replay = !subset && argc == 8 && std::string(argv[6]) == "--replay" && std::string(argv[5]) != "-";
     const bool turn = !subset && argc == 10 && std::string(argv[6]) == "--turn" && std::string(argv[5]) != "-";
     if (!replay && !turn && argc != 5 && argc != 6 && argc != 12)
-        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
+        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
     if (suspension && !turn) throw std::runtime_error("Suspension overrides require a steering trace");
     if (replay && !setups.empty()) throw std::runtime_error("Replay requires the original vehicle setup");
     const bool single = argc > 5 && std::string(argv[5]) != "-";
@@ -2843,7 +3348,7 @@ try
             throw std::runtime_error("Invalid air or road temperature, pressure or wind");
     }
     std::ofstream output, coast, engine_map;
-    if (!turn && !replay && !launch_grid && !straight && (road_load_only || single))
+    if (!turn && !replay && !launch_grid && !straight && !slide && !rotation && !assists && (road_load_only || single))
     {
         coast.exceptions(std::ios::badbit | std::ios::failbit);
         coast.open(fs::path(argv[2]) / "road_load.csv");
@@ -2852,7 +3357,29 @@ try
         engine_map.open(fs::path(argv[2]) / "full_load.csv");
         engine_map << "car,rpm,torque_nm,peak_nm\n";
     }
-    if (launch_grid)
+    if (slide)
+    {
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(fs::path(argv[2]) / (slide_grid ? "slide_grid.csv" : "slide.csv"));
+        output << "car,surface,control,pedal,peak_slip_deg,longest_s,total_s,tc_s,over_60_deg,exit_kmh,exit_slip_deg,turn_rad,unwind_gain,pedal_swing,late_slip_span_deg,late_pedal_mae\n";
+    }
+    else if (rotation)
+    {
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(fs::path(argv[2]) / "rotation.csv");
+        output << "car,surface,test,front_lock_s,rear_lock_s,release_deg,heading_deg,peak_slip_deg,powerslide_s,roll_deg,exit_kmh,"
+                  "drivetrain,abs_level,tc_level,stability_level,steering_level\n";
+    }
+    else if (assists)
+    {
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(fs::path(argv[2]) / "assists.csv");
+        output << "car,surface,test,level,valid,entry_kmh,exit_kmh,duration_s,mean_driven_slip,peak_driven_slip,tc_duty,"
+                  "mean_tc_cut,peak_tc_cut,distance_m,abs_duty,fl_near_lock_s,fr_near_lock_s,rl_near_lock_s,rr_near_lock_s,"
+                  "esc_active_s,peak_slip_deg,peak_yaw_rad_s,residual_1s,residual_1_75s,"
+                  "steering_active_s,peak_rack_fraction,split_s,toggle_s\n";
+    }
+    else if (launch_grid)
     {
         output.open(fs::path(argv[2]) / "launch_grid.csv");
         output.exceptions(std::ios::badbit | std::ios::failbit);
@@ -2860,14 +3387,31 @@ try
         fixture::staged_header(output, true);
         output << '\n';
     }
-    else if (straight)
+    else if (brakes)
     {
-        output.open(fs::path(argv[2]) / "straight.csv");
+        output.open(fs::path(argv[2]) / "brakes.csv");
         output.exceptions(std::ios::badbit | std::ios::failbit);
         output << "car,mass_kg,hz";
+        for (int run = 1; run <= fixture::mean_100kmh.count; ++run) output << ",brake_100kmh_run_" << run << "_m";
+        output << ",brake_100kmh_mean_m";
+        for (int run = 1; run <= fixture::median_70.count; ++run) output << ",brake_70mph_crossing_" << run << "_m";
+        output << ",brake_70mph_median_m\n";
+    }
+    else if (straight)
+    {
+        output.open(fs::path(argv[2]) / (terminal ? "speed.csv" : dirt ? "dirt.csv" : "straight.csv"));
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output << "car,mass_kg,hz";
+        if (dirt) output << ",drivetrain";
         fixture::staged_header(output, false);
-        for (int run = 1; run <= 5; ++run) output << ",brake_60mph_run_" << run << "_m";
-        output << ",brake_60mph_best_m\n";
+        if (terminal)
+            output << ",best_5s_kmh,last_5s_kmh,elapsed_s,converged\n";
+        else
+        {
+            const int mph = dirt ? 70 : 60;
+            for (int run = 1; run <= (dirt ? 6 : 5); ++run) output << ",brake_" << mph << "mph_run_" << run << "_m";
+            output << (dirt ? ",brake_70mph_second_best_m\n" : ",brake_60mph_best_m\n");
+        }
     }
     else if (!turn && !replay && !road_load_only)
     {
@@ -2955,12 +3499,49 @@ try
             }
             if (turn)
                 rig.steering_trace(preset, argv[7], std::stof(argv[8]), std::stoi(argv[9]));
-            else if (straight)
+            else if (slide)
+                rig.slide(preset, id, output, turn_in, unwind_gain, slide_grid, pedal_swing);
+            else if (rotation)
+            {
+                if (single) rig.static_ride(preset);
+                rig.rotation(preset, id, output);
+            }
+            else if (assists)
+                rig.assists(preset, id, output);
+            else if (brakes)
             {
                 output << id << ',' << preset.mass << ',' << hz;
-                rig.staged_start(preset, output);
-                const float best = rig.repeated_stops(preset, output, 60);
-                output << ',' << best << '\n';
+                const float mean = rig.repeated_stops(preset, output, fixture::mean_100kmh);
+                output << ',' << mean;
+                const float median = rig.repeated_stops(preset, output, fixture::median_70);
+                output << ',' << median << '\n';
+            }
+            else if (straight)
+            {
+                rig.dirt_straight = dirt;
+                for (int mode = 0; mode <= int(dirt && preset.part_time_4wd); ++mode)
+                {
+                    rig.engage_front = mode != 0;
+                    output << id << ',' << preset.mass << ',' << hz;
+                    if (dirt)
+                    {
+                        const int drive = preset.part_time_4wd && !mode ? 0 : preset.drivetrain_type;
+                        output << ',' << drive;
+                        if (single)
+                        {
+                            rig.traces = fs::path(argv[2]) / (drive == 2 ? "awd" : drive == 1 ? "fwd" : "rwd");
+                            fs::create_directories(rig.traces);
+                        }
+                    }
+                    rig.staged_start(preset, output, 1, 0, false, -1, terminal);
+                    if (terminal)
+                    {
+                        output << '\n';
+                        continue;
+                    }
+                    const float best = rig.repeated_stops(preset, output, dirt ? fixture::second_70 : fixture::best_60);
+                    output << ',' << best << '\n';
+                }
             }
             else if (launch_grid)
             {

@@ -343,6 +343,8 @@ namespace spartan
         bool              m_camera_follows  = false;    // auto-enter car when play mode starts
         bool              m_was_playing     = false;    // tracks play mode state for auto-enter
         bool              m_externally_controlled  = false;    // external control owns vehicle input and interaction
+        bool              m_pad_steering           = false;    // keep stick control through a countersteer reversal
+        float             m_wheel_at_pad_input     = 0.0f;
         bool              m_entry_scripted  = false;
         bool              m_enter_requested = false;
         bool              m_exit_requested  = false;

@@ -23,6 +23,7 @@ namespace spartan
     namespace
     { 
         Controller gamepad;
+        math::Vector2 controller_thumb_left_raw = math::Vector2::Zero;
         math::Vector2 controller_thumb_left  = math::Vector2::Zero;
         math::Vector2 controller_thumb_right = math::Vector2::Zero;
         float controller_trigger_left        = 0.0f;
@@ -60,16 +61,19 @@ namespace spartan
             effect[9] = pulse ? 25 : 0;
         }
 
-        float get_normalized_axis_value(const Controller& controller, uint32_t axis)
+        float get_normalized_axis_value(const Controller& controller, uint32_t axis, float* raw = nullptr)
         {
             // initialize result
             float normalized = 0.0f;
+            if (raw) *raw = 0.0f;
         
             // check if controller is a gamepad
             if (controller.type == ControllerType::Gamepad && controller.sdl_pointer)
             {
                 // get raw axis value
                 int16_t value = SDL_GetGamepadAxis(static_cast<SDL_Gamepad*>(controller.sdl_pointer), static_cast<SDL_GamepadAxis>(axis));
+                const float range = value < 0 ? 32768.0f : 32767.0f;
+                if (raw) *raw = static_cast<float>(value) / range;
 
                 // Pedals are unipolar; a stick dead zone discards 24% of their travel.
                 if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)
@@ -86,11 +90,6 @@ namespace spartan
                     value -= (value > 0) ? deadzone : -deadzone;
                 }
         
-                // compute range
-                const float range_negative = 32768.0f;
-                const float range_positive = 32767.0f;
-                float range = (value < 0) ? range_negative : range_positive;
-        
                 // normalize to [-1.0, 1.0]
                 normalized = static_cast<float>(value) / (range - deadzone);
             }
@@ -103,7 +102,7 @@ namespace spartan
     {
         if (!gamepad.is_connected)
         {
-            controller_thumb_left = controller_thumb_right = Vector2::Zero;
+            controller_thumb_left_raw = controller_thumb_left = controller_thumb_right = Vector2::Zero;
             controller_trigger_left = controller_trigger_right = 0.0f;
             std::fill(m_keys.begin() + key_index_gamepad, m_keys.end(), false);
             return;
@@ -118,8 +117,8 @@ namespace spartan
         // analog inputs
         controller_trigger_left  = get_normalized_axis_value(gamepad, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
         controller_trigger_right = get_normalized_axis_value(gamepad, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
-        controller_thumb_left.x  = get_normalized_axis_value(gamepad, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_LEFTX);
-        controller_thumb_left.y  = get_normalized_axis_value(gamepad, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_LEFTY);
+        controller_thumb_left.x  = get_normalized_axis_value(gamepad, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_LEFTX, &controller_thumb_left_raw.x);
+        controller_thumb_left.y  = get_normalized_axis_value(gamepad, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_LEFTY, &controller_thumb_left_raw.y);
         controller_thumb_right.x = get_normalized_axis_value(gamepad, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_RIGHTX);
         controller_thumb_right.y = get_normalized_axis_value(gamepad, SDL_GamepadAxis::SDL_GAMEPAD_AXIS_RIGHTY);
     
@@ -158,7 +157,7 @@ namespace spartan
             effects_failed = false;
             feedback_sent = 0;
             last_effect = {};
-            controller_thumb_left = controller_thumb_right = Vector2::Zero;
+            controller_thumb_left_raw = controller_thumb_left = controller_thumb_right = Vector2::Zero;
             controller_trigger_left = controller_trigger_right = 0.0f;
             std::fill(m_keys.begin() + key_index_gamepad, m_keys.end(), false);
         }
@@ -264,6 +263,11 @@ namespace spartan
         }
 
         return controller_thumb_left;
+    }
+
+    const Vector2& Input::GetGamepadThumbStickLeftRaw()
+    {
+        return IsBlockedByUi() ? Vector2::Zero : controller_thumb_left_raw;
     }
 
     const Vector2& Input::GetGamepadThumbStickRight()

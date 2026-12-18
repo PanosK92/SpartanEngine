@@ -160,6 +160,7 @@ namespace car
             read_float(node, "steering_speed_reference", assists.steering_speed_reference);
             read_float(node, "abs_level", assists.abs_level);
             read_float(node, "traction_control_level", assists.traction_control_level);
+            read_float(node, "stability_level", assists.stability_level);
         }
 
         void load_validation_targets(pugi::xml_node node, validation_targets& validation)
@@ -272,6 +273,9 @@ namespace car
             require(finite_range(preset.tire_friction, 0.3f, 2.5f), "tire_friction");
             require(preset.gear_count >= 3 && preset.gear_count <= max_gears, "gear_count");
             require(preset.drivetrain_type >= 0 && preset.drivetrain_type <= 2, "drivetrain_type");
+            require(!preset.part_time_4wd || preset.drivetrain_type == 2, "part_time_4wd");
+            require(!preset.center_release_on_handbrake || preset.drivetrain_type == 2, "center_release_on_handbrake");
+            require(!preset.rear_spool || preset.drivetrain_type != 1, "rear_spool");
             require(preset.diff_type >= 0 && preset.diff_type <= 2, "diff_type");
             if (preset.diff_type == 2)
             {
@@ -437,6 +441,7 @@ namespace car
                     finite_range(preset.steering_bar_stiffness, 1.0f, 100000.0f) &&
                     finite_range(preset.steering_bar_stop, 0.0f, 3.14159265f), "steering_column");
             require(finite_range(preset.steering_rate, 0.1f, 20.0f) && finite_range(preset.steering_linearity, 0.1f, 5.0f), "steering_response");
+            require(std::isfinite(preset.throttle_smoothing) && preset.throttle_smoothing > 0, "throttle_smoothing");
             require(std::isfinite(preset.brake_smoothing) && preset.brake_smoothing > 0, "brake_smoothing");
             require(finite_range(preset.steering_deadzone, 0.0f, 0.5f) && finite_range(preset.input_deadzone, 0.0f, 0.5f), "input_deadzones");
             require(finite_range(preset.center_of_mass_x, -preset.width * 0.5f, preset.width * 0.5f), "center_of_mass_x");
@@ -536,6 +541,7 @@ namespace car
             require(finite_range(preset.assists.steering_speed_reference, 5.0f, 100.0f), "steering_speed_reference");
             require(finite_range(preset.assists.abs_level, 0.0f, 1.0f), "abs_level");
             require(finite_range(preset.assists.traction_control_level, 0.0f, 1.0f), "traction_control_level");
+            require(finite_range(preset.assists.stability_level, 0.0f, 1.0f), "stability_level");
             require(finite_range(preset.validation.settle_speed_max, 0.001f, 1.0f), "settle_speed_max");
             require(finite_range(preset.validation.zero_to_100_min, 0.5f, 30.0f) && finite_range(preset.validation.zero_to_100_max, 0.5f, 30.0f) && preset.validation.zero_to_100_min < preset.validation.zero_to_100_max, "zero_to_100_range");
             require(finite_range(preset.validation.braking_distance_min, 5.0f, 200.0f) && finite_range(preset.validation.braking_distance_max, 5.0f, 200.0f) && preset.validation.braking_distance_min < preset.validation.braking_distance_max, "braking_distance_range");
@@ -910,6 +916,9 @@ namespace car
                 { "pitch_aero_enabled",         &car_preset::pitch_aero_enabled },
                 { "abs_enabled",                &car_preset::abs_enabled },
                 { "tc_enabled",                 &car_preset::tc_enabled },
+                { "center_release_on_handbrake", &car_preset::center_release_on_handbrake },
+                { "part_time_4wd",               &car_preset::part_time_4wd },
+                { "rear_spool",                  &car_preset::rear_spool },
                 { "tc_use_tire_peak",           &car_preset::tc_use_tire_peak },
                 { "turbo_enabled",              &car_preset::turbo_enabled },
                 { "electric_enabled",           &car_preset::electric_enabled }
@@ -1245,6 +1254,26 @@ namespace car
         load_suspension_geometry(root.child("front_suspension"), definition.performance.front_geometry);
         load_suspension_geometry(root.child("rear_suspension"), definition.performance.rear_geometry);
         load_assists(root.child("assists"), definition.performance.assists);
+        // A project may specify the same initial driving aids for the entire
+        // catalogue. Keep the vehicle's valve rates, slip calibration and
+        // other hardware parameters, and leave standalone presets usable.
+        const auto profile_path = filesystem::path(path).parent_path().parent_path() / "assists.xml";
+        pugi::xml_document profile;
+        const auto result_profile = profile.load_file(profile_path.c_str());
+        if (result_profile.status != pugi::status_file_not_found)
+        {
+            const auto node = profile.child("assists");
+            if (!result_profile || !node)
+            {
+                SP_LOG_ERROR("invalid driving aid profile %s, expected an assists element", profile_path.string().c_str());
+                return nullptr;
+            }
+            auto& preset = definition.performance;
+            read_bool(node, "abs_enabled", preset.abs_enabled);
+            read_bool(node, "tc_enabled", preset.tc_enabled);
+            read_bool(node, "yaw_control_enabled", preset.yaw_control_enabled);
+            load_assists(node, preset.assists);
+        }
         load_validation_targets(root.child("validation"), definition.performance.validation);
         load_vehicle_packaging(root, path, definition.performance);
         derive_engine_layout(definition.performance);

@@ -269,7 +269,8 @@ namespace car
             wear = 0;
         }
 
-        surface_type contact_surface      = surface_asphalt;
+        surface_type road_surface         = surface_asphalt; // underlying material for tire forces and water queries
+        surface_type contact_surface      = surface_asphalt; // includes the visible water film for effects and telemetry
         float        surface_grip         = 0.0f; // load-weighted multiplier relative to dry asphalt
         float        surface_rolling      = 0.0f; // load-weighted rolling resistance multiplier
         bool         mixed_surface        = false;
@@ -315,6 +316,14 @@ namespace car
         float        water_depth          = 0.0f; // metres; environment/bench can author standing water
         float        soil_resistance      = 0.0f; // N, compacting a fresh rut in soft ground
         float        dissipated_energy_j  = 0.0f;
+
+        void set_contact_surface(surface_type road, float depth)
+        {
+            road_surface = road;
+            water_depth = PxMax(depth, 0.0f);
+            const bool sealed = road == surface_asphalt || road == surface_concrete;
+            contact_surface = sealed && water_depth > 0.0002f ? surface_wet_asphalt : road;
+        }
     };
 
     // one row is a slice of tread across the width, its columns straddle the contact arc so the

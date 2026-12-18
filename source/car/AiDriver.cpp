@@ -273,8 +273,9 @@ namespace spartan
         const float ice_w      = power * (2.0f * pi / 60.0f) * 0.92f;
         const float motor_w    = max(spec.electric_motor_power_kw, 0.0f) * 1000.0f * 0.92f;
         peak_power_w           = clamp(ice_w + motor_w, 40000.0f, 1500000.0f);
-        is_awd                 = spec.drivetrain_type == 2;
-        traction_ratio         = is_awd ? 0.95f : (spec.drivetrain_type == 0 ? 0.68f : 0.55f);
+        const int drive        = simulation->active_drivetrain();
+        is_awd                 = drive == 2;
+        traction_ratio         = is_awd ? 0.95f : (drive == 0 ? 0.68f : 0.55f);
 
         // Analytical rollover threshold so tall long-travel vehicles (UTVs/SUVs) never tip on lap 1
         const float half_track = max(spec.track_front, width * 0.75f) * 0.5f;
@@ -487,15 +488,15 @@ namespace spartan
             m_handback.drs_active          = CarPhysics::Get(*physics).GetDrsActive();
             CarPhysics::Get(*physics).SetManualTransmission(false);
             CarPhysics::Get(*physics).SetVehicleBrakeReverseEnabled(false);
-            CarPhysics::Get(*physics).SetAbsEnabled(true);
-            CarPhysics::Get(*physics).SetTcEnabled(true);
             if (car::Simulation* simulation = CarPhysics::Get(*physics).GetVehicleSimulation())
             {
-                car::car_preset& spec                 = simulation->get_spec();
-                m_handback.steering_speed_reduction   = spec.assists.steering_speed_reduction;
-                m_handback.yaw_control                = spec.yaw_control_enabled;
-                spec.assists.steering_speed_reduction = 0.0f;
-                spec.yaw_control_enabled              = true;
+                const auto& spec = simulation->get_spec();
+                m_handback.assists = spec.assists;
+                m_handback.yaw_control = spec.yaw_control_enabled;
+                simulation->set_abs_level(3);
+                simulation->set_tc_level(3);
+                simulation->set_stability_level(5);
+                simulation->set_steering_level(0);
             }
         }
 
@@ -570,9 +571,10 @@ namespace spartan
             CarPhysics::Get(*physics).SetDrsActive(m_handback.drs_active);
             if (car::Simulation* simulation = CarPhysics::Get(*physics).GetVehicleSimulation())
             {
-                car::car_preset& spec                 = simulation->get_spec();
-                spec.assists.steering_speed_reduction = m_handback.steering_speed_reduction;
-                spec.yaw_control_enabled              = m_handback.yaw_control;
+                simulation->set_stability_level(0);
+                auto& spec = simulation->get_spec();
+                spec.assists = m_handback.assists;
+                spec.yaw_control_enabled = m_handback.yaw_control;
             }
         }
         m_car->SetExternallyControlled(m_handback.externally_controlled);

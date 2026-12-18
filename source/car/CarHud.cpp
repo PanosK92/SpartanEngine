@@ -831,20 +831,65 @@ namespace spartan::car_hud
         ImGui::EndDisabled();
     }
 
+    static int driving_aid_slider(const char* label, int level, bool active, const char* hint)
+    {
+        ImGui::TableNextColumn();
+        ImGui::PushID(label);
+        active = active && level > 0;
+        // Keep both lines of controls compact. The slider's entire width accepts input.
+        char format[48];
+        snprintf(format, sizeof(format), "%s   %s", label, level ? "%d / 5" : "Off");
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, IM_COL32(48, 100, 119, 255));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, IM_COL32(39, 112, 134, 255));
+        ImGui::PushStyleColor(ImGuiCol_Text, active ? telemetry::green : telemetry::ink);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::SliderInt("##level", &level, 0, 5, format, ImGuiSliderFlags_NoInput);
+        ImGui::PopStyleColor(3);
+        if (active)
+        {
+            const ImVec2 pos = ImGui::GetItemRectMin();
+            const float height = ImGui::GetItemRectSize().y;
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(pos.x + height * 0.4f, pos.y + height * 0.5f),
+                height * 0.11f, ImGui::GetColorU32(telemetry::green));
+        }
+        if (ImGui::BeginItemTooltip())
+        {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 23.0f);
+            ImGui::TextUnformatted(hint);
+            ImGui::Spacing();
+            ImGui::TextUnformatted("0 turns this aid off. The green dot marks an intervention.");
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+        ImGui::PopID();
+        return level;
+    }
+
     static void draw_driving_controls(Car* car_instance, Physics* physics, const telemetry::snapshot& s)
     {
         auto& vehicle = CarPhysics::Get(*physics);
-        auto& spec = vehicle.GetVehicleSimulation()->get_spec();
+        auto& simulation = *vehicle.GetVehicleSimulation();
+        auto& spec = simulation.get_spec();
         draw_recovery(car_instance);
         ImGui::SeparatorText("Driving aids");
-        ImGui::BeginDisabled(!s.full_simulation);
+        ImGui::BeginDisabled(!s.full_simulation || car_instance->IsExternallyControlled());
         ImGui::PushID(physics);
         ImGui::PushID(s.name.c_str());
-        auto* storage = ImGui::GetStateStorage();
-        const ImGuiID key = ImGui::GetID("steering_assist_strength");
-        if (s.steering_enabled) storage->SetFloat(key, spec.assists.steering_speed_reduction);
         if (ImGui::BeginTable("##assists", 2, ImGuiTableFlags_SizingStretchSame))
         {
+            const int abs_level = driving_aid_slider("ABS", s.abs_level, s.abs_active,
+                "Anti-lock braking\n1 allows more tire slip. 5 keeps more grip available for steering.");
+            if (abs_level != s.abs_level) simulation.set_abs_level(abs_level);
+            const int tc_level = driving_aid_slider("Traction", s.tc_level, s.tc_active,
+                "Traction control\n1 allows more wheelspin. 5 cuts torque earlier and more strongly.");
+            if (tc_level != s.tc_level) simulation.set_tc_level(tc_level);
+            const int stability_level = driving_aid_slider("Stability", s.stability_level, s.stability_active,
+                "Stability control\n1 allows more rotation. 5 intervenes earlier with individual brakes and engine torque.");
+            if (stability_level != s.stability_level) simulation.set_stability_level(stability_level);
+            const int steering_level = driving_aid_slider("Steering", s.steering_level, s.steering_active,
+                "Steering assistance\nHigher levels limit steering more at speed and add more countersteer in slides.\nDirect steering wheel input bypasses this aid.");
+            if (steering_level != s.steering_level) simulation.set_steering_level(steering_level);
+
             auto toggle = [](const char* label, bool enabled, bool active = false)
             {
                 ImGui::TableNextColumn();
@@ -853,22 +898,22 @@ namespace spartan::car_hud
                 if (active) ImGui::PopStyleColor();
                 return changed;
             };
-            bool abs = false;
-            for (const auto& w : s.wheels) abs |= w.abs;
-            if (toggle("ABS", s.abs_enabled, abs)) vehicle.SetAbsEnabled(!s.abs_enabled);
-            if (toggle("Traction", s.tc_enabled, s.tc_active)) vehicle.SetTcEnabled(!s.tc_enabled);
-            if (toggle("Stability", s.stability_enabled, s.stability_active)) spec.yaw_control_enabled = !s.stability_enabled;
-            if (toggle("Steering", s.steering_enabled))
-                spec.assists.steering_speed_reduction = s.steering_enabled ? 0.0f : storage->GetFloat(key, car::assist_settings().steering_speed_reduction);
             if (toggle("Auto shift", s.automatic)) vehicle.SetManualTransmission(s.automatic);
             if (toggle("DRS", s.drs_enabled, s.drs_active)) vehicle.SetDrsEnabled(!s.drs_enabled);
             if (toggle("Turbo", s.turbo)) vehicle.SetTurboEnabled(!s.turbo);
+            if (spec.part_time_4wd)
+            {
+                const bool engaged = simulation.active_drivetrain() == 2;
+                if (toggle("4WD", engaged)) simulation.set_four_wheel_drive(!engaged);
+                hud_tooltip("Stop the car and wheels to switch between rear drive and four-wheel drive.");
+            }
             ImGui::EndTable();
         }
         ImGui::PopID();
         ImGui::PopID();
         ImGui::EndDisabled();
         if (!s.full_simulation) ImGui::TextWrapped("Choose Full physics in Setup to enable assists and detailed telemetry.");
+        else if (car_instance->IsExternallyControlled()) ImGui::TextWrapped("Take control of this car to change its driving aids.");
 
         ImGui::SeparatorText("Lighting");
         int lights = static_cast<int>(car_instance->GetHeadlights());
@@ -927,13 +972,15 @@ namespace spartan::car_hud
         s.temp_range = spec.tire_temp_range;
         s.tc_reduction = CarPhysics::Get(*physics).GetTcReduction();
         s.distance = simulation->get_distance_m();
-        s.abs_enabled = CarPhysics::Get(*physics).GetAbsEnabled();
-        s.stability_enabled = spec.yaw_control_enabled;
+        s.abs_level = simulation->get_abs_level();
+        s.tc_level = simulation->get_tc_level();
+        s.stability_level = simulation->get_stability_level();
+        s.steering_level = simulation->get_steering_level();
+        s.abs_active = simulation->is_abs_active_any();
+        s.tc_active = simulation->is_tc_active();
         s.stability_active = simulation->get_assist_state().stability_active;
-        s.steering_enabled = spec.assists.steering_speed_reduction > 0;
+        s.steering_active = simulation->is_steering_assist_active();
         s.automatic = !CarPhysics::Get(*physics).GetManualTransmission();
-        s.tc_enabled = CarPhysics::Get(*physics).GetTcEnabled();
-        s.tc_active = CarPhysics::Get(*physics).IsTcActive();
         s.drs_enabled = CarPhysics::Get(*physics).GetDrsEnabled();
         s.drs_active = CarPhysics::Get(*physics).GetDrsActive();
         s.turbo = CarPhysics::Get(*physics).GetTurboEnabled();
@@ -1953,8 +2000,9 @@ namespace spartan::car_hud
             ImGui::Text("Clutch: %.0f%%   Slip: %.0f RPM", s.get_clutch()*100, s.get_current_engine_rpm()-input_rpm);
             ImGui::Text("Gearbox input: %.0f RPM   %s", input_rpm, s.get_is_shifting() ? "SHIFTING" : "engaged");
             ImGui::Text("Shaft: %.1f Nm   Twist: %.4f rad", s.get_driveshaft_torque(), s.get_driveshaft_twist());
-            ImGui::Text("Differential: %s   %s", s.get_diff_type_name(), p.drivetrain_type == 0 ? "RWD" : p.drivetrain_type == 1 ? "FWD" : "AWD");
-            if (p.drivetrain_type == 2) ImGui::Text("Front torque split: %.0f%%", p.torque_split_front*100);
+            const int drive = s.active_drivetrain();
+            ImGui::Text("Differential: %s   %s", p.rear_spool ? "Rear spool" : s.get_diff_type_name(), drive == 0 ? "RWD" : drive == 1 ? "FWD" : "AWD");
+            if (drive == 2) ImGui::Text("Front torque split: %.0f%%", p.torque_split_front*100);
             ImGui::TextDisabled("Selected gear pair is highlighted in orange.");
         }
         if (ImGui::CollapsingHeader("Electric motor and energy storage", ImGuiTreeNodeFlags_DefaultOpen))
@@ -1977,8 +2025,17 @@ namespace spartan::car_hud
             ImGui::Text("Engine drag %.1f Nm   Pumping %.1f Nm   Firing demand %.0f%%",
                 s.get_engine_drag_torque(), s.get_engine_pumping_torque(), 100.0f * s.get_exhaust_load());
             ImGui::Text("Boost: %s   %.2f / %.2f bar", s.get_turbo_enabled() ? "enabled" : "not fitted", s.get_boost_pressure(), p.boost_max_pressure);
-            ImGui::Text("ABS: %s   TC: %s", s.is_abs_active_any() ? "ACTIVE" : "idle", s.is_tc_active() ? "ACTIVE" : "idle");
-            ImGui::Text("Yaw control: %s", p.yaw_control_enabled ? "enabled" : "disabled");
+            const auto aid = [](const char* label, int level, bool active)
+            {
+                if (active) ImGui::PushStyleColor(ImGuiCol_Text, telemetry::green);
+                if (level) ImGui::Text("%s  %d / 5  %s", label, level, active ? "ACTIVE" : "idle");
+                else ImGui::Text("%s  Off", label);
+                if (active) ImGui::PopStyleColor();
+            };
+            aid("ABS", s.get_abs_level(), s.is_abs_active_any());
+            aid("Traction", s.get_tc_level(), s.is_tc_active());
+            aid("Stability", s.get_stability_level(), s.get_assist_state().stability_active);
+            aid("Steering", s.get_steering_level(), s.is_steering_assist_active());
             ImGui::Text("Throttle %.0f%%   Brake %.0f%%   Steering %.2f", s.get_throttle()*100, s.get_brake()*100, s.get_steering());
             ImGui::Text("Column twist %.2f deg   Handwheel %.1f Nm", s.get_column_twist() * 180.0f / 3.14159265f,
                 s.get_handwheel_torque(::car::Simulation::handwheel_lock_rad));
