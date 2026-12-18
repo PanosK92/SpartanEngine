@@ -298,7 +298,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     }
 
     // phase 3: exact 3rd-order spherical harmonics (sh3) band-limited irradiance conversion
-    float  center_open = center_dist >= (rt_gi_max_trace_dist * 0.99f) ? 1.0f : 0.0f;
+    // The average distance of alternating sky and wall hits is neither.
+    // Integrate their observed sky fraction independently of parallax distance.
+    float  center_open = tex2[atlas_px].r;
     float3 local_d     = float3(dot(dir, basis_t), dot(dir, basis_b), max(dot(dir, probe.normal), 0.0f));
     float  len_ld      = length(local_d);
     local_d            = len_ld > 1e-4f ? (local_d / len_ld) : float3(0.0f, 0.0f, 1.0f);
@@ -393,21 +395,20 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float  r2       = min(dot(disk, disk), 0.9995f);
         float3 n_local  = normalize(float3(disk.x, disk.y, sqrt(max(1.0f - r2, 1e-4f))));
 
-        float3 sh_irr   = rt_gi_sh3_eval_irradiance(n_local);
-        float3 sh_at_n  = rt_gi_sh3_eval_irradiance(float3(0.0f, 0.0f, 1.0f));
-        float  sh_luma  = luminance(sh_at_n);
-        float  ex_luma  = luminance(gs_exact_irrad.rgb);
-        float  match_s  = sh_luma > 1e-4f ? clamp(ex_luma / sh_luma, 0.75f, 1.35f) : 1.0f;
-
-        gs_irrad[local_id.y][local_id.x] = float4(sh_irr * match_s, gs_exact_irrad.a);
+        gs_irrad[local_id.y][local_id.x] = float4(rt_gi_sh3_eval_irradiance(n_local), gs_exact_irrad.a);
     }
 
     GroupMemoryBarrierWithGroupSync();
 
-    // cleanly clamp all border texels from [1..6] x [1..6] so bilinear sampling has zero seam and zero corner bleeding
+    // The probe normal lands between four texels. Match their bilinear RGB
+    // average to the cosine-weighted mean without changing each channel's angular shape.
+    float3 center = (gs_irrad[3][3].rgb + gs_irrad[3][4].rgb + gs_irrad[4][3].rgb + gs_irrad[4][4].rgb) * 0.25f;
+    float3 scale  = clamp(gs_exact_irrad.rgb / max(center, 1e-20f), 0.75f, 1.35f);
+
+    // Clamp border texels to the same corrected values as the interior.
     uint sx = clamp(local_id.x, 1u, 6u);
     uint sy = clamp(local_id.y, 1u, 6u);
-    tex_uav[atlas_px] = validate_output(gs_irrad[sy][sx]);
+    tex_uav[atlas_px] = validate_output(float4(gs_irrad[sy][sx].rgb * scale, gs_exact_irrad.a));
 
     // multi-bounce feedback: smoothly jittered uniform-probe irradiance write into the world radiance cache so all
     // visible 0.25m floor/wall/ceiling cells converge cleanly from 3-pass filtered probes instead of noisy 1-spp rays

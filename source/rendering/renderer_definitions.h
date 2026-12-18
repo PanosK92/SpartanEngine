@@ -668,6 +668,8 @@ namespace spartan
         // ray traced global illumination
         rt_gi_probe_radiance,
         rt_gi_probe_radiance_prev,
+        rt_gi_probe_coverage,
+        rt_gi_probe_coverage_prev,
         rt_gi_probe_radiance_filtered,
         rt_gi_probe_irradiance,
         rt_gi_raw,

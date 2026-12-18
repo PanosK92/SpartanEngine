@@ -828,6 +828,8 @@ namespace spartan
 
         RHI_Texture* tex_rad_0        = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance);
         RHI_Texture* tex_rad_1        = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance_prev);
+        RHI_Texture* tex_coverage_0   = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_coverage);
+        RHI_Texture* tex_coverage_1   = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_coverage_prev);
         RHI_Texture* tex_rad_filtered = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance_filtered);
         RHI_Texture* tex_irradiance   = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_irradiance);
         RHI_Texture* tex_raw          = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
@@ -837,7 +839,8 @@ namespace spartan
         RHI_Texture* tex_sky_sh       = GetRenderTarget(Renderer_RenderTarget::sky_sh);
         RHI_Texture* tex_depth_prev   = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth_previous);
         RHI_Texture* tex_norm_prev    = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous);
-        if (!tex_rad_0 || !tex_rad_1 || !tex_rad_filtered || !tex_irradiance || !tex_raw || !tex_hist_0 || !tex_hist_1 || !tex_skysphere)
+        if (!tex_rad_0 || !tex_rad_1 || !tex_coverage_0 || !tex_coverage_1 || !tex_rad_filtered || !tex_irradiance ||
+            !tex_raw || !tex_hist_0 || !tex_hist_1 || !tex_skysphere)
             return;
 
         // Sequencer playback and captures use the full probe grid. Both the probe
@@ -853,6 +856,8 @@ namespace spartan
         const bool          write_slot_0      = m_pass_state.rt_gi_history.Write() == 0;
         RHI_Texture*        tex_radiance      = write_slot_0 ? tex_rad_0 : tex_rad_1;
         RHI_Texture*        tex_radiance_prev = write_slot_0 ? tex_rad_1 : tex_rad_0;
+        RHI_Texture*        tex_coverage      = write_slot_0 ? tex_coverage_0 : tex_coverage_1;
+        RHI_Texture*        tex_coverage_prev = write_slot_0 ? tex_coverage_1 : tex_coverage_0;
         const Renderer_Buffer buf_probes_curr = write_slot_0 ? Renderer_Buffer::RtGiProbeData : Renderer_Buffer::RtGiProbeDataPrev;
         const Renderer_Buffer buf_probes_prev = write_slot_0 ? Renderer_Buffer::RtGiProbeDataPrev : Renderer_Buffer::RtGiProbeData;
         const bool          probe_hist_valid  = m_pass_state.rt_gi_history.valid && !m_pass_state.sky.state_changed_this_frame;
@@ -914,7 +919,7 @@ namespace spartan
             pass.Dispatch((grid_w * 2u + 7u) / 8u, (grid_h * 2u + 7u) / 8u, 1u);
         }
 
-        // 2. hardware rt probe tracing + lumen-style probe-space temporal reprojection & filtering (8x8x2 stratified rays per probe)
+        // 2. Reproject radiance, hit distance and sky/emitter coverage on the same 8x8 directional grid.
         {
             RenderPass pass("rt_gi_probe_trace", shader_trace);
             pass.CommonTextures();
@@ -926,8 +931,10 @@ namespace spartan
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Bind(Renderer_BindingsSrv::tex, tex_skysphere);
             pass.Bind(Renderer_BindingsSrv::tex2, tex_radiance_prev);
+            pass.Bind(Renderer_BindingsSrv::tex3, tex_coverage_prev);
             pass.Bind(Renderer_BindingsSrv::tex6, Renderer_RenderTarget::cloud_shadow);
             pass.Bind(Renderer_BindingsUav::tex, tex_radiance);
+            pass.Bind(Renderer_BindingsUav::tex2, tex_coverage);
             pass.Set(pass_rt_gi::tile_size, tile_size);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
@@ -954,6 +961,7 @@ namespace spartan
                 pass.Bind("rt_gi_probes", buf_probes_curr);
                 pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
                 pass.Bind(Renderer_BindingsSrv::tex, filter_inputs[phase]);
+                pass.Bind(Renderer_BindingsSrv::tex2, tex_coverage);
                 pass.Bind(Renderer_BindingsUav::tex, filter_outputs[phase]);
                 pass.Set(pass_rt_gi::tile_size, tile_size);
                 pass.Set(pass_rt_gi::grid_width, grid_w);

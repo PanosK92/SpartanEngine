@@ -384,6 +384,34 @@ float2 ray_concentric_disk(float2 u)
     return r * float2(cos(theta), sin(theta));
 }
 
+// Match the primary shadow ray's allowance for the fixture. A wide panel
+// must still see blockers a few centimetres from the receiver.
+float ray_area_shadow_safety(LightParameters light)
+{
+    return min(min(light.area_width, light.area_height) * 0.5f, 0.08f) + 0.01f;
+}
+
+// Aim at the middle of the panel's height interval above the receiver plane.
+// This moves continuously off the centre as the horizon clips the rectangle.
+float3 ray_area_shadow_vector(LightParameters light, float3 to_center, float3 normal)
+{
+    float2 half_size = 0.5f * float2(light.area_width, light.area_height);
+    float2 slope = half_size * float2(dot(normal, light.direction_right), dot(normal, light.area_up));
+    float2 span = abs(slope);
+    float extent = span.x + span.y;
+    float height = dot(normal, to_center);
+    if (height >= extent || height <= -extent)
+        return to_center;
+
+    // Project onto the desired height in panel coordinates. If one axis
+    // reaches its edge, the other must supply the remaining height.
+    float rise = 0.5f * (extent - height);
+    float2 projected = span * (rise / max(dot(span, span), 1e-16f));
+    float2 minimum = (rise - span.yx) / max(span, 1e-8f);
+    float2 offset = half_size * sign(slope) * saturate(max(projected, minimum));
+    return to_center + light.direction_right * offset.x + light.area_up * offset.y;
+}
+
 // one inline ray traced visibility sample for any light type at a ray hit, returns 0..1
 float ray_trace_shadow(LightParameters light_p, float3 hit_position, float3 hit_normal, float2 pixel_xy, bool deterministic_shadow = false)
 {
@@ -395,7 +423,7 @@ float ray_trace_shadow(LightParameters light_p, float3 hit_position, float3 hit_
     float3 origin = hit_position + hit_normal * bias;
 
     // per pixel rotation of the source sample, the denoiser integrates the penumbra over frames;
-    // undenoised forward glass reflections pass deterministic_shadow=true to trace the exact center ray without 1-spp sparkle
+    // undenoised forward glass reflections pass deterministic_shadow=true to avoid 1-spp sparkle
     float rot_angle = frac(ray_spatial_hash_unit(pixel_xy) + (float)buffer_frame.frame * 0.618034f) * PI2;
     float2 u        = float2(0.5f, 0.333333f) * 2.0f - 1.0f;
     float2 disk     = ray_concentric_disk(u);
@@ -422,14 +450,15 @@ float ray_trace_shadow(LightParameters light_p, float3 hit_position, float3 hit_
         // a point on the rectangle from the light's authored right vector
         float3 area_right   = light_p.direction_right;
         float3 area_up      = light_p.area_up;
-        float  safety       = min(light_p.area_width, light_p.area_height) * 0.5f + 0.005f;
-        float3 sample_point = light_p.position.xyz + area_right * disk_r.x * (light_p.area_width * 0.5f) + area_up * disk_r.y * (light_p.area_height * 0.5f);
-        float3 to_light     = sample_point - origin;
+        float  safety       = ray_area_shadow_safety(light_p);
+        float3 to_light     = to_light_center + area_right * disk_r.x * (light_p.area_width * 0.5f) + area_up * disk_r.y * (light_p.area_height * 0.5f);
+        if (deterministic_shadow || dot(hit_normal, to_light) <= 0.0f)
+            to_light = ray_area_shadow_vector(light_p, to_light_center, hit_normal);
         float  dist         = length(to_light);
-        if (dist < 0.0001f)
+        if (dist <= safety + 0.001f)
             return 1.0f;
         direction = to_light / dist;
-        t_max     = max(dist - safety, bias);
+        t_max     = dist - safety;
     }
     else
     {
@@ -479,6 +508,21 @@ float ray_trace_sky_visibility(float3 hit_position, float3 hit_normal, float3 tr
     return rt_trace_occluder(ray.Origin, ray.Direction, ray.TMin, ray.TMax) < 0.0f ? 1.0f : 0.0f;
 }
 
+// Bound a panel by its half diagonal. Light::Build handles the exact
+// closest-point range and receiver horizon using the entire rectangle.
+bool ray_light_may_reach(LightParameters light, float3 position, float3 normal)
+{
+    if ((light.flags & 1u) != 0u)
+        return dot(normal, -light.direction) > 0.0f;
+
+    bool is_area = (light.flags & (1u << 6)) != 0u;
+    float3 to_light = light.position - position;
+    float range = light.range + (is_area ? light.area_radius + 0.001f : 0.0f);
+    if (light.range <= 0.0f || dot(to_light, to_light) > range * range)
+        return false;
+    return is_area ? dot(light.direction, -to_light) > 0.0f : dot(normal, to_light) > 0.0f;
+}
+
 // radiance an analytic light delivers to a lambert surface at a hit, unshadowed
 float3 ray_light_irradiance(uint light_index, float3 position, float3 normal)
 {
@@ -486,7 +530,7 @@ float3 ray_light_irradiance(uint light_index, float3 position, float3 normal)
     hit_surface.position = position;
     hit_surface.normal   = normal;
     Light light;
-    light.Build(light_index, hit_surface);
+    light.Build(light_index, hit_surface, true);
     return light.radiance;
 }
 
@@ -496,30 +540,36 @@ float3 ray_sky_ambient(Texture2D sky, float sky_mip_count, float3 normal)
     return sky.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(normal), sky_mip_count - 1.0f).rgb * 0.3f;
 }
 
-// deterministic center-of-light shadow test for diffuse secondary bounces (zero penumbra boiling)
+// One stable shadow ray per selected light for diffuse secondary bounces.
 float ray_trace_shadow_deterministic(LightParameters light_p, float3 hit_position, float3 hit_normal)
 {
     bool is_directional = (light_p.flags & uint(1U << 0)) != 0;
     bool is_area        = (light_p.flags & uint(1U << 6)) != 0;
 
-    float  bias            = 0.005f;
-    float3 origin          = hit_position + hit_normal * bias;
-    float3 to_light_center = light_p.position.xyz - origin;
-    float  center_dist     = length(to_light_center);
-    float3 direction       = is_directional ? normalize(-light_p.direction.xyz) : (center_dist > 0.0001f ? to_light_center / center_dist : float3(0.0f, 1.0f, 0.0f));
+    float  bias      = 0.005f;
+    float3 origin    = hit_position + hit_normal * bias;
+    float  t_max     = 10000.0f;
+    float3 direction;
+    if (is_directional)
+    {
+        direction = normalize(-light_p.direction);
+    }
+    else
+    {
+        float3 to_light = light_p.position - origin;
+        if (is_area)
+            to_light = ray_area_shadow_vector(light_p, to_light, hit_normal);
+        float distance = length(to_light);
+        float safety   = is_area ? ray_area_shadow_safety(light_p) : bias * 2.0f;
+        if (distance <= (is_area ? safety + 0.001f : 0.0001f))
+            return 1.0f;
+        direction = to_light / distance;
+        t_max     = is_area ? distance - safety : max(distance - safety, bias);
+    }
     if (dot(hit_normal, direction) <= 0.0f)
         return 1.0f;
 
-    float t_max = 10000.0f;
-    if (!is_directional)
-    {
-        if (center_dist < 0.0001f)
-            return 1.0f;
-        float safety = is_area ? (min(light_p.area_width, light_p.area_height) * 0.5f + 0.005f) : (bias * 2.0f);
-        t_max        = max(center_dist - safety, bias);
-    }
-
-    float visibility = rt_trace_occluder(origin, direction, 0.001f, max(t_max, 0.001f)) < 0.0f ? 1.0f : 0.0f;
+    float visibility = rt_trace_occluder(origin, direction, 0.001f, t_max) < 0.0f ? 1.0f : 0.0f;
     if (is_directional && visibility > 0.0f)
     {
         visibility *= cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), hit_position, direction, get_camera_position());
@@ -560,11 +610,7 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
             LightParameters light_p = light_parameters[i];
             if ((light_p.flags & (1u << 7)) != 0u)
                 continue;
-            bool   is_directional = (light_p.flags & 1u) != 0u;
-            float3 to_light       = is_directional ? -light_p.direction : light_p.position - position;
-            if (!is_directional && (light_p.range <= 0.0f || dot(to_light, to_light) > light_p.range * light_p.range))
-                continue;
-            if (dot(normal, to_light) <= 0.0f)
+            if (!ray_light_may_reach(light_p, position, normal))
                 continue;
 
             float3 incoming = ray_light_irradiance(i, position, normal);
@@ -659,11 +705,7 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
             LightParameters light_p = light_parameters[i];
             if ((light_p.flags & (1u << 7)) != 0u)
                 continue;
-            bool is_directional     = (light_p.flags & 1u) != 0u;
-            float3 to_light         = is_directional ? -light_p.direction : light_p.position - position;
-            if (!is_directional && (light_p.range <= 0.0f || dot(to_light, to_light) > light_p.range * light_p.range))
-                continue;
-            if (dot(normal, to_light) <= 0.0f)
+            if (!ray_light_may_reach(light_p, position, normal))
                 continue;
 
             // a light too faint to show at the hit is not a candidate, its shadow ray would resolve nothing visible

@@ -950,6 +950,8 @@ namespace spartan
             {
                 at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)          = nullptr;
                 at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_prev)     = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage)          = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage_prev)     = nullptr;
                 at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered) = nullptr;
                 at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)        = nullptr;
                 at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                 = nullptr;
@@ -976,6 +978,8 @@ namespace spartan
                 {
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_prev)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance_prev");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16_Float, flags, "rt_gi_probe_coverage");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage_prev)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16_Float, flags, "rt_gi_probe_coverage_prev");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance_filtered");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_irradiance");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_raw");
@@ -1080,6 +1084,8 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::ray_traced_shadows_local)       = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)           = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_prev)      = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage)           = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage_prev)      = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered)  = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)         = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                      = nullptr;

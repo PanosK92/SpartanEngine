@@ -161,16 +161,14 @@ void reflections_stream_light(inout LightCandidate selected, inout float total, 
 // feeds the radiance cache cell under a surface point, one cosine distributed bounce from it, its far end shaded
 // with the sun, one local light and whatever the cache already knows there, so bounces compound over frames,
 // and the light the sun and one sampled local light deliver to the point itself, each behind its shadow ray
-void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout uint seed, float mip_count, uint light_count)
+void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout uint seed, float mip_count, uint light_count, bool refresh_converged)
 {
     float  cache_conf;
     float  cache_open;
     float3 cache_direct;
     radiance_cache_lookup(position, normal, 0.0f, cache_conf, cache_open, cache_direct);
 
-    // once a cell has converged, throttle writes to 1-in-8 pixels per frame so hundreds of parallel reflection
-    // threads do not thrash the same 0.25m cell with 1-spp random bounce variance
-    if (cache_conf >= 0.85f && ((pixel.x * 7u + pixel.y * 13u + buffer_frame.frame) & 7u) != 0u)
+    if (cache_conf >= 0.85f && !refresh_converged)
         return;
 
     float3 direct = ray_direct_light_diffuse(position, normal, float2(pixel), light_count);
@@ -245,7 +243,18 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     bool  rt_gi_active = is_ray_traced_gi_enabled();
     uint  shift        = rt_gi_active ? 3u : 2u;
     uint  mask         = (1u << shift) - 1u;
-    uint2 feed_id      = (thread_id.xy << shift) + (uint2(buffer_frame.frame, buffer_frame.frame >> shift) & mask);
+    uint  frame        = buffer_frame.frame;
+    uint  cycle        = frame >> 6u;
+    uint  phase        = frame;
+    uint2 feed_id      = thread_id.xy << shift;
+    if (rt_gi_active && all(feed_id < active_resolution))
+    {
+        // Visit every packed offset once per 64 frames. Flip the frame parity
+        // of each visit on alternate cycles to cover both checkerboard pixels.
+        phase ^= pcg_hash(thread_id.x | (thread_id.y << 16u));
+        phase ^= checkerboard ? (cycle & 1u) : 0u;
+    }
+    feed_id += uint2(phase, phase >> shift) & mask;
     uint2 feed_pixel   = checkerboard ? reflections_checkerboard_pixel(feed_id) : feed_id;
     if (all(feed_pixel < active_resolution))
     {
@@ -262,7 +271,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         {
             float3 feed_position = own_cell ? get_position(feed_uv) : hit.xyz;
             float3 feed_normal   = own_cell ? get_normal(feed_uv) : tex2[feed_id].xyz;
-            reflections_feed_cache(feed_position, feed_normal, feed_pixel, seed, mip_count, light_count);
+            bool refresh_converged;
+            if (rt_gi_active)
+            {
+                // Gate 8x4 blocks independently of the pixel offset to keep lanes
+                // together. Both layouts refresh each screen pixel once in 512 frames.
+                uint block_phase = (thread_id.x >> 3u) + 3u * (thread_id.y >> 2u);
+                uint gate        = frame + block_phase + (checkerboard ? (cycle >> 1u) : cycle);
+                refresh_converged = (gate & (checkerboard ? 3u : 7u)) == 0u;
+            }
+            else
+            {
+                refresh_converged = ((feed_pixel.x * 7u + feed_pixel.y * 13u + frame) & 7u) == 0u;
+            }
+            reflections_feed_cache(feed_position, feed_normal, feed_pixel, seed, mip_count, light_count, refresh_converged);
         }
     }
 
