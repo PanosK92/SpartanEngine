@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "widgets/Console.h"
 #include "widgets/AssetBrowser.h"
 #include "widgets/Sequencer.h"
+#include "widgets/VideoRecorder.h"
 #include "widgets/Profiler.h"
 #include "widgets/MemoryViewer.h"
 #include "widgets/ResourceViewer.h"
@@ -45,6 +46,9 @@ void Editor::RegisterWidgets()
     AddWidget<Console>();
     AddWidget<AssetBrowser>();
     AddWidget<Sequencer>();
+#if defined(_WIN32)
+    AddWidget<VideoRecorder>();
+#endif
     AddWidget<Profiler>();
     AddWidget<MemoryViewer>();
     AddWidget<ResourceViewer>();

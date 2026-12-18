@@ -62,6 +62,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../error_handling/Breadcrumbs.h"
 #include "../memory/FrameAllocator.h"
 #include "../xr/Xr.h"
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+#include "../io/Video.h"
+#endif
 //==============================================
 
 //= NAMESPACES ===============
@@ -826,6 +829,53 @@ namespace spartan
         screenshot_request secondary_capture;
         shared_ptr<RHI_Texture> screenshot_ui_target;
         shared_ptr<RHI_Texture> screenshot_ui_hdr_target;
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+        atomic<bool> video_ready = false;
+
+        struct VideoReadback
+        {
+            shared_ptr<RHI_Buffer> buffer;
+            uint32_t width = 0;
+            uint32_t height = 0;
+            uint64_t timestamp = 0;
+            bool pending = false;
+        };
+
+        struct VideoCapture
+        {
+            array<VideoReadback, renderer_draw_data_buffer_count> slots;
+            shared_ptr<RHI_Texture> ui;
+            shared_ptr<RHI_Texture> output;
+            RHI_Texture* sdr_frame = nullptr;
+            bool requested = false;
+            bool include_hud = false;
+        } video;
+
+        // RotateFrameBuffers has already waited for this slot's graphics submission,
+        // including the HUD. Only copy the completed frame, never wait on the new one.
+        void prepare_video_frame(uint32_t index, bool render_world)
+        {
+            VideoReadback& slot = video.slots[index];
+            if (slot.pending)
+            {
+                Video::SubmitFrame(static_cast<const uint8_t*>(slot.buffer->GetMappedData()), slot.width, slot.height, slot.timestamp);
+                slot.pending = false;
+            }
+
+            video.sdr_frame = nullptr;
+            video.requested = false;
+            if (!Video::IsRecording())
+            {
+                slot.buffer.reset();
+                video.ui.reset();
+                video.output.reset();
+                return;
+            }
+
+            video.requested = render_world && !Xr::IsSessionRunning() && Video::RequestFrame(slot.width, slot.height, slot.timestamp);
+            video.include_hud = !Engine::IsFlagSet(EngineMode::EditorVisible) && !Renderer::m_present_in_renderer;
+        }
+#endif
         uint32_t screenshot_index = 0;
         atomic<uint32_t> screenshot_saves_in_flight = 0;
         atomic<uint32_t> screenshot_save_failures   = 0;
@@ -1759,6 +1809,10 @@ namespace spartan
             secondary_root_id = 0;
             screenshot_ui_target.reset();
             screenshot_ui_hdr_target.reset();
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+            video = {};
+            video_ready = false;
+#endif
             secondary_camera_request = nullptr;
             secondary_render_root_request = nullptr;
             secondary_render_root_active = nullptr;
@@ -1909,6 +1963,9 @@ namespace spartan
         if (can_render)
         {
             RotateFrameBuffers();
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+            prepare_video_frame(m_frame_resource_index, render_world);
+#endif
         }
         else if (m_frame_num > 0)
         {
@@ -2220,6 +2277,16 @@ namespace spartan
         if (render_world)
         {
             ProduceFrame();
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+            // A cold start can clear the output to black until the first scene
+            // pipelines finish. Later background compiles need not interrupt a clip.
+            if (!video_ready && m_frame_packet.scene_recorded && !m_pass_state.skip_rt_trace && RHI_Device::GetPipelineCompilingCount() == 0)
+                video_ready = true;
+
+            // With the editor visible, take just the camera image before any floating panels.
+            if (video.requested && !video.include_hud)
+                RecordVideoFrame(nullptr);
+#endif
 
             // lighting through post is recorded, hand it to the gpu now, otherwise it waits for the
             // editor ui and the swapchain acquire, the final list only blits, draws the ui and presents
@@ -8517,6 +8584,42 @@ namespace spartan
         return target->GetRhiResource() != nullptr;
     }
 
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+    bool Renderer::CanRecordVideo()
+    {
+        return video_ready && !World::IsLoadingFromFile() && !Xr::IsSessionRunning();
+    }
+
+    RHI_Texture* Renderer::GetVideoUiTarget(uint32_t width, uint32_t height)
+    {
+        if (!video.requested || !video.include_hud)
+            return nullptr;
+
+        return ensure_ui_target(video.ui, width, height, RHI_Format::R8G8B8A8_Unorm, "video_ui") ? video.ui.get() : nullptr;
+    }
+
+    void Renderer::RecordVideoFrame(RHI_Texture* composited)
+    {
+        video.requested = false;
+        RHI_Texture* source = composited ? composited : (video.sdr_frame ? video.sdr_frame : GetRenderTarget(Renderer_RenderTarget::frame_output));
+        VideoReadback& slot = video.slots[m_frame_resource_index];
+        if (!source || !source->GetRhiResource() ||
+            !ensure_ui_target(video.output, slot.width, slot.height, RHI_Format::B8R8G8A8_Unorm, "video_bgra"))
+            return;
+
+        const size_t bytes = static_cast<size_t>(slot.width) * slot.height * 4;
+        if (!slot.buffer || slot.buffer->GetObjectSize() < bytes)
+            slot.buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Readback, bytes, 1, nullptr, true, "video_readback");
+        if (!slot.buffer->GetRhiResource() || !slot.buffer->GetMappedData())
+            return;
+
+        // Scale and pack to the encoder's top-down BGRA layout on the graphics queue.
+        RHI_CommandList::Blit(source, video.output.get(), false);
+        RHI_CommandList::CopyTextureToBuffer(video.output.get(), slot.buffer.get());
+        slot.pending = true;
+    }
+#endif
+
     RHI_Texture* Renderer::GetUiScreenshotTarget(uint32_t width, uint32_t height)
     {
         lock_guard<mutex> lock(screenshot_mutex);
@@ -8622,32 +8725,33 @@ namespace spartan
 
     void Renderer::Pass_Screenshot(RHI_Texture* tex_pre_tonemap)
     {
+        if (secondary_render_root_active || !tex_pre_tonemap)
+            return;
+
         // a whole window capture is the editor's to record, but an hdr frame is display encoded, so it gets the
         // sdr tonemap of the frame here for the editor to show in its place
+        const bool hdr = Renderer::view().frame.hdr_enabled != 0.0f;
+        bool capture_screenshot = false;
         bool ui_capture = false;
         {
             lock_guard<mutex> lock(screenshot_mutex);
-            if (
-                !screenshot.pending ||
-                screenshot.ready ||
-                secondary_render_root_active ||
-                !tex_pre_tonemap
-            )
-            {
-                return;
-            }
-            if (screenshot.restir_radiance)
+            if (screenshot.pending && screenshot.restir_radiance)
             {
                 screenshot.pending = false;
                 screenshot.ready = true;
-                return;
             }
             ui_capture = screenshot.ui;
-            if (ui_capture && Renderer::view().frame.hdr_enabled == 0.0f)
-            {
-                return;
-            }
+            capture_screenshot = screenshot.pending && !screenshot.ready && (!ui_capture || hdr);
         }
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+        // An SDR display already has the correct frame. HDR recording shares the
+        // screenshot's SDR tonemap, before the desktop's PQ or scRGB encoding.
+        const bool capture_video = video.requested && hdr;
+#else
+        constexpr bool capture_video = false;
+#endif
+        if (!capture_screenshot && !capture_video)
+            return;
 
         RHI_Texture* tex_sdr =
             GetRenderTarget(
@@ -8690,6 +8794,13 @@ namespace spartan
         }
         RHI_CommandList::EndMarker();
 
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+        if (capture_video)
+            video.sdr_frame = tex_sdr;
+#endif
+        if (!capture_screenshot)
+            return;
+
         lock_guard<mutex> lock(screenshot_mutex);
         if (screenshot.pending)
         {
@@ -8714,6 +8825,10 @@ namespace spartan
 
     RHI_Texture* Renderer::GetScreenshotSdrFrame()
     {
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+        if (video.requested && video.sdr_frame)
+            return video.sdr_frame;
+#endif
         // the tonemap is only needed in place of an hdr frame, an sdr frame is shown as it is
         lock_guard<mutex> lock(screenshot_mutex);
         if (!screenshot.sdr_frame_rendered || screenshot.hdr_white_nits <= 0.0f)

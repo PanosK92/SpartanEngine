@@ -605,6 +605,9 @@ license.)";
             { "Ctrl+Shift+Z", "Redo"                     },
             { "Alt+Enter",    "Toggle fullscreen"        },
             { "F7",           "Toggle performance overlay" },
+#if defined(_WIN32)
+            { "F9",           "Start or stop video recording" },
+#endif
             { "F",            "Focus on entity"          }
         };
 

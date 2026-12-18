@@ -41,10 +41,15 @@ namespace spartan
         // VK_BUFFER_USAGE_TRANSFER_DST_BIT          -> vkCmdUpdateBuffer()
         // VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT -> RHI_Device::GetBufferDeviceAddress(void* buffer)
 
-        if (m_type == RHI_Buffer_Type::Vertex || m_type == RHI_Buffer_Type::Index || m_type == RHI_Buffer_Type::Instance)
+        // Immutable storage data (e.g. car rain geometry) needs the same staging
+        // path as vertex data. Device-local allocations cannot be mapped directly.
+        if (m_type == RHI_Buffer_Type::Vertex || m_type == RHI_Buffer_Type::Index || m_type == RHI_Buffer_Type::Instance || m_type == RHI_Buffer_Type::Storage)
         {
-            bool vertex                     = m_type == RHI_Buffer_Type::Vertex || m_type == RHI_Buffer_Type::Instance;
-            VkBufferUsageFlags flags_usage  = vertex ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+            VkBufferUsageFlags flags_usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+            if (m_type == RHI_Buffer_Type::Storage)
+                flags_usage = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+            else if (m_type == RHI_Buffer_Type::Index)
+                flags_usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
 
             // vertex pulling: allow vertex, instance, and index buffers to be bound as storage buffers
             flags_usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -98,19 +103,6 @@ namespace spartan
             {
                 m_device_address = RHI_Device::GetBufferDeviceAddress(m_rhi_resource);
             }
-        }
-        else if (m_type == RHI_Buffer_Type::Storage)
-        {
-            // minStorageBufferOffsetAlignment applies to binding offsets, not element stride, padding here breaks the std430 layout
-
-            // create
-            VkMemoryPropertyFlags flags_memory = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-            if (m_mappable)
-            {
-                flags_memory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-            }
-            VkBufferUsageFlags flags_usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-            RHI_Device::MemoryBufferCreate(m_rhi_resource, m_object_size, flags_usage, flags_memory, data, m_object_name.c_str());
         }
         else if (m_type == RHI_Buffer_Type::Upload)
         {

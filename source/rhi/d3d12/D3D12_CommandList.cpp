@@ -4074,6 +4074,25 @@ namespace spartan
         UINT64 total_bytes = 0;
         RHI_Context::device->GetCopyableFootprints(&src_desc, 0, subres_count, 0, footprints.data(), num_rows.data(), row_sizes.data(), &total_bytes);
 
+        // Video frames have one subresource and an aligned stride. Copy straight
+        // into mapped memory instead of allocating scratch and repacking every row.
+        if (subres_count == 1 && destination->GetType() == RHI_Buffer_Type::Readback &&
+            footprints[0].Footprint.RowPitch == row_sizes[0] && total_bytes <= destination->GetObjectSize())
+        {
+            cmd_state::push_transition(b, src, D3D12_BARRIER_LAYOUT_COPY_SOURCE);
+            cmd_state::flush(cmd_list, b);
+
+            D3D12_TEXTURE_COPY_LOCATION src_loc = {};
+            src_loc.pResource = src;
+            src_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            D3D12_TEXTURE_COPY_LOCATION dst_loc = {};
+            dst_loc.pResource = dst;
+            dst_loc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            dst_loc.PlacedFootprint = footprints[0];
+            cmd_list->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, nullptr);
+            return;
+        }
+
         // The RHI exposes tightly packed pixels. D3D12 texture copies require 256-byte rows
         // and 512-byte subresource offsets, so pack from a temporary GPU buffer afterward.
         UINT64 packed_bytes = 0;

@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "GameBuilder.h"
 #include "Documentation.h"
 #include "Viewport.h"
+#include "VideoRecorder.h"
 #include "Style.h"
 #include "../Editor.h"
 #include "../EditorLayout.h"
@@ -547,10 +548,18 @@ namespace
             return icon_group_width(2.0f + static_cast<float>(visible_widget_count) + (show_overflow ? 1.0f : 0.0f));
         }
 
+        float capture_group_width()
+        {
+#if defined(_WIN32)
+            return icon_group_width(3);
+#else
+            return icon_group_width(2);
+#endif
+        }
+
         float get_right_toolbar_width(size_t visible_widget_count = widgets.size(), bool show_overflow = false)
         {
-            const float capture_buttons = 2.0f;
-            return snap_group_width() + icon_group_width(capture_buttons) + panel_group_width(visible_widget_count, show_overflow) + group_gap() * 2.0f;
+            return snap_group_width() + capture_group_width() + panel_group_width(visible_widget_count, show_overflow) + group_gap() * 2.0f;
         }
 
         float get_right_toolbar_start(float menubar_width, size_t visible_widget_count = widgets.size(), bool show_overflow = false)
@@ -933,13 +942,18 @@ namespace
             }
 
             {
-                float width = icon_group_width(2.0f);
+                float width = capture_group_width();
                 draw_title_separator(group_x - group_gap() * 0.5f, menubar_height);
 
                 static auto screenshot_visible = [](Widget*) { return false; };
                 static auto screenshot_press   = [](Widget*) { spartan::Renderer::Screenshot(); };
                 toolbar_button(spartan::IconType::Screenshot, "Screenshot", screenshot_visible, screenshot_press, nullptr, group_x + group_padding_x());
 
+#if defined(_WIN32)
+                ImGui::SameLine(0, button_gap());
+                toolbar_button(spartan::IconType::Camera, "Video Recorder (F9 to start or stop)", [](Widget* w) { return w->GetVisible(); },
+                    [](Widget* w) { w->SetVisible(!w->GetVisible()); }, editor->GetWidget<VideoRecorder>());
+#endif
                 ImGui::SameLine(0, button_gap());
 
                 static auto renderdoc_visible = [](Widget*)
@@ -1026,6 +1040,9 @@ namespace
                 ImGui::Separator();
                 if (ImGui::MenuItem("Screenshot"))
                     spartan::Renderer::Screenshot();
+#if defined(_WIN32)
+                menu_entry(editor->GetWidget<VideoRecorder>());
+#endif
                 if (ImGui::MenuItem(spartan::RenderDoc::GetCaptureName(), nullptr, false, spartan::cvar_debug_renderdoc.GetValue()))
                     spartan::RenderDoc::FrameCapture();
                 ImGui::EndPopup();
@@ -1319,9 +1336,16 @@ void MenuBar::Tick()
 
             float left_content_end_x = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
 
-            // world name
+            // Temporary capture status takes the same space as the world name.
             {
+                const bool loading = spartan::ProgressTracker::IsLoading();
+                ImVec4 signal = loading ? ImGui::Style::color_warning : ImGui::Style::color_accent_1;
+#if defined(_WIN32)
+                const string status = VideoRecorder::Status(signal);
+                const string& world_name = status.empty() ? spartan::World::GetName() : status;
+#else
                 const string& world_name = spartan::World::GetName();
+#endif
                 if (!world_name.empty())
                 {
                     float separator_gap     = 14.0f * dpi;
@@ -1349,8 +1373,6 @@ void MenuBar::Tick()
                         ImDrawList* draw    = ImGui::GetWindowDrawList();
                         float text_y        = min_pos.y + (chip_height - text_height) * 0.5f;
                         float rounding      = chip_height * 0.5f;
-                        const bool loading  = spartan::ProgressTracker::IsLoading();
-                        const ImVec4 signal = loading ? ImGui::Style::color_warning : ImGui::Style::color_accent_1;
                         const float pulse   = loading ? 0.5f + 0.5f * sinf(static_cast<float>(ImGui::GetTime()) * 5.0f) : 1.0f;
 
                         // the world name sits in an accent pill, it turns amber and breathes while loading

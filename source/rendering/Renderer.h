@@ -333,6 +333,12 @@ namespace spartan
         // the sdr tonemap of the frame a pending screenshot captured, srgb encoded, the editor shows it in place of an hdr frame
         // when it replays its ui for the capture, null when the frame on screen is sdr already
         RHI_Texture* GetScreenshotSdrFrame();
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+        // The game HUD is drawn by ImGui after the scene. Replay it only on frames due for recording.
+        bool CanRecordVideo();
+        RHI_Texture* GetVideoUiTarget(uint32_t width, uint32_t height);
+        void RecordVideoFrame(RHI_Texture* composited);
+#endif
 
         // returns the entry index, or uint32_max when the frame budget is full, a null render writes an identity uv transform
         // is_ui grants access to reserved entries so scene/outline draws cannot starve presentation

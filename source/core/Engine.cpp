@@ -29,6 +29,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../commands/console/ConsoleCommands.h"
 #ifndef SP_RUNTIME
 #include "../mcp/McpServer.h"
+#ifdef _WIN32
+#include "../io/Video.h"
+#endif
 #endif
 #include "../steam/Steam.h"
 #include "../network/Network.h"
@@ -230,6 +233,9 @@ namespace spartan
         Steam::Shutdown();
 #ifndef SP_RUNTIME
         McpServer::Shutdown();
+#ifdef _WIN32
+        Video::Shutdown();
+#endif
 #endif
         Profiler::Shutdown();
 
@@ -293,6 +299,20 @@ namespace spartan
         {
             Renderer::Screenshot();
         }
+
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+        if (!GameManifest::IsPackaged())
+        {
+            if (Input::GetKeyDownUnblocked(KeyCode::F9))
+            {
+                if (Video::IsRecording())
+                    Video::Stop();
+                else
+                    Video::Start(Video::game_audio, Video::microphone);
+            }
+            Video::Tick();
+        }
+#endif
 
         // tick
         Window::Tick();

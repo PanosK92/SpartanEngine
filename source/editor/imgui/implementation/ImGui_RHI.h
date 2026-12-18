@@ -785,6 +785,13 @@ namespace ImGui::RHI
         }
     }
 
+    // The recording indicator belongs on the live display only. Retain the list
+    // index in snapshots so replay never touches the main thread's ImGui data.
+    inline bool is_recording_indicator(const ImDrawList* list)
+    {
+        return list->_OwnerName && strcmp(list->_OwnerName, "##video_recording_indicator") == 0;
+    }
+
     struct MainWindowSnapshotCmd
     {
         uint32_t list_index   = 0;
@@ -801,6 +808,7 @@ namespace ImGui::RHI
         bool clear                      = true;
         bool has_user_callbacks         = false;
         uint32_t cmd_lists_count        = 0;
+        uint32_t recording_indicator    = UINT32_MAX;
         uint32_t total_vtx_count        = 0;
         uint32_t total_idx_count        = 0;
         ImVec2 display_pos              = ImVec2(0, 0);
@@ -829,6 +837,7 @@ namespace ImGui::RHI
     {
         g_main_window_snapshot.valid              = false;
         g_main_window_snapshot.has_user_callbacks = false;
+        g_main_window_snapshot.recording_indicator = UINT32_MAX;
         g_main_window_snapshot.cmds.clear();
         g_main_window_snapshot.glass_segments.clear();
 
@@ -1234,6 +1243,8 @@ namespace ImGui::RHI
         for (int i = 0; i < draw_data->CmdListsCount; i++)
         {
             const ImDrawList* cmd_list_imgui = draw_data->CmdLists[i];
+            if (is_recording_indicator(cmd_list_imgui))
+                g_main_window_snapshot.recording_indicator = static_cast<uint32_t>(i);
             for (int cmd_i = 0; cmd_i < cmd_list_imgui->CmdBuffer.Size; cmd_i++)
             {
                 const ImDrawCmd& pcmd = cmd_list_imgui->CmdBuffer[cmd_i];
@@ -1302,6 +1313,14 @@ namespace ImGui::RHI
     {
         const uint32_t width  = swapchain->GetWidth();
         const uint32_t height = swapchain->GetHeight();
+#if defined(_WIN32) && !defined(SP_RUNTIME)
+        if (RHI_Texture* target = Renderer::GetVideoUiTarget(width, height))
+        {
+            RHI_CommandList::ClearTexture(target, Color::standard_black);
+            // Keep the scene when the UI replay pipeline is still compiling.
+            Renderer::RecordVideoFrame(replay("imgui_video", target, true) ? target : nullptr);
+        }
+#endif
         if (RHI_Texture* window = Renderer::GetUiScreenshotTarget(width, height))
         {
             RHI_CommandList::ClearTexture(window, Color::standard_black);
@@ -1484,6 +1503,8 @@ namespace ImGui::RHI
                 while (cmd_cursor < snap.cmds.size() && snap.cmds[cmd_cursor].list_index == i)
                 {
                     const MainWindowSnapshotCmd& pcmd = snap.cmds[cmd_cursor++];
+                    if (!gpu_timing && i == snap.recording_indicator)
+                        continue;
                     if (glass)
                     {
                         glass_dirty.Add(ImRect(pcmd.clip_rect.x, pcmd.clip_rect.y, pcmd.clip_rect.z, pcmd.clip_rect.w));
@@ -2196,6 +2217,7 @@ namespace ImGui::RHI
                 ImDrawList* cmd_list_imgui = draw_data->CmdLists[i];
 
                 // everything drawn so far is what the pane floats over, blur it and lay it down before the pane draws
+                const bool skip_indicator = !run_callbacks && is_recording_indicator(cmd_list_imgui);
                 const bool draw_glass_steps = glass && draw_index != numeric_limits<uint32_t>::max();
                 while (glass_cursor < glass_segments.size() && glass_segments[glass_cursor].list == i && !glass_segments[glass_cursor].after_list)
                 {
@@ -2206,7 +2228,7 @@ namespace ImGui::RHI
                     glass_cursor++;
                 }
 
-                for (uint32_t cmd_i = 0; cmd_i < static_cast<uint32_t>(cmd_list_imgui->CmdBuffer.Size); cmd_i++)
+                for (uint32_t cmd_i = 0; !skip_indicator && cmd_i < static_cast<uint32_t>(cmd_list_imgui->CmdBuffer.Size); cmd_i++)
                 {
                     const ImDrawCmd* pcmd = &cmd_list_imgui->CmdBuffer[cmd_i];
                     if (glass && pcmd->UserCallback == nullptr)

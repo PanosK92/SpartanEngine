@@ -25,6 +25,7 @@ All panels dock and are listed under **View**. They are registered in [`EditorWi
 | **Visual Script** | Node graph editor for [visual scripts](visual_scripting.md); open it with **Edit graph** on a Script component |
 | **Terrain** | Create terrain, sculpt with brush tips, paint material layers and place vegetation (see [Terrain](terrain.md)) |
 | **Sequencer** | Cinematic timeline (see [Engine systems](systems.md#cinematics)) |
+| **Video Recorder** | [Record a walkthrough and review clips](#video-recorder) on Windows |
 | **Asset Viewer** | Inspect and edit a single asset in isolation |
 | **Tree Creator** | Procedural tree species |
 | **Build Game** | The game builder |
@@ -53,6 +54,16 @@ Click **Fix project** to apply the listed fixes. The tool restores native files 
 
 The scan follows saved paths, material and model dependencies, known engine conventions, and paths in scripts and available engine sources. Scripts can construct paths at runtime that a static scan cannot predict. Active worlds' generated caches are excluded from the indexed size and cleanup.
 
+## Video Recorder
+
+Open the camera button beside **Screenshot** or choose **View > Widgets > Video Recorder**. On Windows, both DirectX 12 and Vulkan record the viewport. When the editor is hidden, the clip includes the game HUD. The recording timer stays out of the clip.
+
+1. Turn on **Microphone** to narrate using the default input device. It starts off each session. **Game audio** is independent and gets quieter in the recording when you enable the microphone.
+2. Press **F9** to start and again to stop, even with the panel closed. Wait for **Video saved** before sharing the file.
+3. Select a clip to play it. Pause or drag the timeline to review a moment. **Open folder** shows the files beside your screenshots in the active project folder.
+
+Each recording is a timestamped MP4 with H.264 video and optional AAC audio. The recorder keeps the viewport aspect ratio, targets 30 fps at up to 1920 × 1080, and converts HDR output to SDR for sharing.
+
 ## Shortcuts
 
 **Ctrl+P** shows the full list in the editor.
@@ -71,6 +82,7 @@ The scan follows saved paths, material and model dependencies, known engine conv
 | **Z** | Cycle the gizmo pivot (median, active, individual) |
 | **Ctrl+Shift+B** | Build Game |
 | **Alt+Enter** | Fullscreen |
+| **F9** | Start or stop a video recording on Windows |
 | **F12** | Save a gameplay screenshot as one Ultra HDR JPEG (<code>_hdr.jpg</code>) during HDR output or a PNG during SDR output |
 | **Ctrl+0** | Toggle VR |
 | **Ctrl+F** | Filter in most panels |

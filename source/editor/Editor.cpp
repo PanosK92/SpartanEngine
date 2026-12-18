@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "widgets/MenuBar.h"
 #include "widgets/ProjectHealthWidget.h"
 #include "widgets/TextureViewer.h"
+#include "widgets/VideoRecorder.h"
 #include "core/Engine.h"
 #include "core/GameManifest.h"
 #include "core/Stopwatch.h"
@@ -266,7 +267,12 @@ void Editor::Tick()
         spartan::Renderer::SetPresentInRenderer(false);
         editor_imgui::begin_frame();
         if (!render_editor)
+        {
             spartan::Input::SetBlockedByUi(false);
+#if defined(_WIN32)
+            VideoRecorder::DrawGameIndicator();
+#endif
+        }
 
         if (spartan::RenderThread::IsEnabled())
         {

@@ -162,6 +162,9 @@ end
 
 local function link_windows_libraries(configs, suffix)
     filter { "system:windows", "configurations:" .. configs }
+        -- Media Foundation is optional on Windows N. Only load it on record or playback.
+        links { "mfplat", "mfuuid", "mfreadwrite" }
+        linkoptions { "/DELAYLOAD:mfplat.dll", "/DELAYLOAD:mfreadwrite.dll" }
         -- webgpu has no vendor upscalers or denoisers, it compiles hlsl through dxc to spir-v and links dawn
         if ARG_API_GRAPHICS == "webgpu" then
             links { "dxcompiler", "dxguid", "steam_api64", "delayimp", "webgpu_dawn" }

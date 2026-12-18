@@ -37,6 +37,7 @@
 /project_recovery/
 /worlds_backup/
 /screenshot_*.jpg
+/recording_*.mp4
 /sequencer_renders/
 /temporal_captures/
 /project.7z
