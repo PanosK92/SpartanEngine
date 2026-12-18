@@ -1173,6 +1173,7 @@ namespace spartan
         {
             // waves only run while the game simulates, a new play session starts on a calm sea
             const bool simulating = Engine::IsFlagSet(EngineMode::Playing);
+            const bool paused     = Engine::IsFlagSet(EngineMode::Paused);
             const Water* water    = m_pass_state.ocean;
             if ((simulating && !state.was_simulating) || !OceanWake::IsEnabled() || !water)
             {
@@ -1180,7 +1181,15 @@ namespace spartan
             }
             state.was_simulating = simulating;
 
-            if (water && simulating && !Engine::IsFlagSet(EngineMode::Paused))
+            // Enclosed water can be well above the sea, or in a world with no ocean at all.
+            const bool pool_active = simulating && OceanWake::IsEnabled() && state.pool_basin.w > 0.0f;
+            if (!pool_active || !paused)
+            {
+                state.pool_pending |= OceanWake::TickPool(static_cast<float>(Timer::GetDeltaTimeSec()),
+                    pool_active ? state.pool_basin : Vector4::Zero, state.pool_depth, state.pool_texels, state.pool_mapping);
+            }
+
+            if (water && simulating && !paused)
             {
                 const Vector3 focus = m_frame_packet.valid ? m_frame_packet.camera_position : Renderer::view().frame.camera_position;
                 SP_PROFILE_CPU_START("ocean_wake_tick");
@@ -1201,11 +1210,33 @@ namespace spartan
         const bool ready = IsOceanWakeReady();
         Renderer::view().frame.ocean_wake          = ready ? state.mapping : Vector4::Zero;
         Renderer::view().frame.ocean_wake_previous = ready ? state.mapping_previous : Vector4::Zero;
+        const bool pool_ready = state.pool_texture && state.pool_texture->GetResourceState() == ResourceState::PreparedForGpu && state.pool_texture->GetRhiSrv();
+        Renderer::view().frame.pool_wake = pool_ready ? state.pool_mapping : Vector4::Zero;
     }
 
     void Renderer::Pass_OceanWake()
     {
         auto& state = m_pass_state.ocean_wake;
+        if (state.pool_pending)
+        {
+            constexpr uint32_t side = OceanWake::pool_resolution;
+            if (!state.pool_texture)
+            {
+                vector<RHI_Texture_Slice> slices(1);
+                slices[0].mips.resize(1);
+                slices[0].mips[0].bytes.resize(side * side * 4 * sizeof(uint16_t));
+                state.pool_texture = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, side, side, 1, 1,
+                    RHI_Format::R16G16B16A16_Float, RHI_Texture_Srv, "pool_wake", move(slices));
+            }
+            if (state.pool_texture->GetResourceState() == ResourceState::PreparedForGpu && state.pool_texture->GetRhiSrv())
+            {
+                if (state.pool_texture->HasData())
+                    state.pool_texture->ClearData();
+                RenderPass pass("pool_wake");
+                state.pool_texture->UpdateRegion(0, 0, side, side, state.pool_texels.data(), true);
+                state.pool_pending = false;
+            }
+        }
         if (!state.textures[0])
         {
             // a texture only gets an image once it has data, a calm sea is all zeros

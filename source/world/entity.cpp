@@ -9,10 +9,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include <cstdio>
 #include <bit>
-#include <charconv>
 #include <sstream>
 #include "entity.h"
 #include "prefab.h"
+#include "transform_io.h"
 #include "components/audio_source.h"
 #include "components/camera.h"
 #include "components/light.h"
@@ -83,33 +83,6 @@ namespace spartan
             node.append_attribute("position") = position_text;
             node.append_attribute("rotation") = rotation_text;
             node.append_attribute("scale")    = scale_text;
-        }
-
-        // Parse the space-separated values emitted by save_transform directly
-        // from the XML buffer. Preserve stream parsing for legacy formats and
-        // platforms without floating-point from_chars.
-        template<typename... Values>
-        void read_transform(const char* text, Values&... values)
-        {
-            if (!*text) return;
-            const char* cursor = text;
-            const char* end = text + strlen(text);
-            auto read = [&](auto& value)
-            {
-                if constexpr (requires { std::from_chars(cursor, end, value); })
-                {
-                    while (cursor != end && *cursor == ' ') ++cursor;
-                    const auto result = std::from_chars(cursor, end, value);
-                    cursor = result.ptr;
-                    return result.ec == errc{} && std::isfinite(value);
-                }
-                return false;
-            };
-            if (!(read(values) && ...))
-            {
-                istringstream stream(text);
-                (stream >> ... >> values);
-            }
         }
 
         void load_transform_override(Entity* entity, pugi::xml_node& node)
@@ -987,9 +960,14 @@ namespace spartan
         m_local_matrix_dirty = true;
     }
 
+    uint64_t Entity::GetTransformHistoryEpoch()
+    {
+        return transform_history_epoch.load(memory_order_relaxed);
+    }
+
     const Matrix& Entity::GetMatrixPrevious() const
     {
-        return m_transform_history_epoch == transform_history_epoch.load(memory_order_relaxed)
+        return m_transform_history_epoch == GetTransformHistoryEpoch()
             ? m_matrix_previous : m_matrix;
     }
 
@@ -1020,7 +998,7 @@ namespace spartan
         }
         // Capture once per rendered frame, before the first local or inherited
         // change. Repeated edits retain the last rendered pose, including off-screen.
-        const uint64_t history_epoch = transform_history_epoch.load(memory_order_relaxed);
+        const uint64_t history_epoch = GetTransformHistoryEpoch();
         if (m_transform_history_epoch != history_epoch)
         {
             m_matrix_previous = m_matrix;

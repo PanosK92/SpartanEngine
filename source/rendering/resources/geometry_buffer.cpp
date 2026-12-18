@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../geometry/geometry_processing.h"
 #include "../../geometry/mesh.h"
 #include "../../core/thread_pool.h"
+#include "../../world/entity.h"
 #include "../../world/world.h"
 #include "../../rhi/command_list.h"
 #include "../../rhi/buffer.h"
@@ -527,7 +528,7 @@ namespace spartan
             }
 
             // Multiple animation/IK updates before a render must retain the last displayed pose.
-            const uint64_t frame = Renderer::GetFrameNumber();
+            const uint64_t frame = Entity::GetTransformHistoryEpoch();
             if (history.frame != frame)
             {
                 if (history.gpu_initialized && offset + count <= vertices.committed && history.offset + count <= vertices.committed)
@@ -571,7 +572,7 @@ namespace spartan
         // Static geometry is appended before the deforming instances. Reject
         // that entire prefix without a mutex or an ordered-map traversal.
         if (offset < first_history_vertex.load(memory_order_acquire)) return 0;
-        if (history_snapshot_frame.load(memory_order_acquire) == Renderer::GetFrameNumber())
+        if (history_snapshot_frame.load(memory_order_acquire) == Entity::GetTransformHistoryEpoch())
         {
             auto it = upper_bound(history_snapshot.begin(), history_snapshot.end(), offset, [](uint32_t value, const HistoryRange& range) { return value < range.first; });
             if (it == history_snapshot.begin()) return 0;
@@ -584,14 +585,14 @@ namespace spartan
         --it;
         const VertexHistory& history = it->second;
         // A paused or throttled animator must not replay its last motion vector.
-        if (offset - it->first >= history.count || history.frame != Renderer::GetFrameNumber()) return 0;
+        if (offset - it->first >= history.count || history.frame != Entity::GetTransformHistoryEpoch()) return 0;
         return history.offset - it->first;
     }
 
     void GeometryBuffer::SnapshotVertexHistory()
     {
         lock_guard<mutex> lock(buffer_mutex);
-        const uint64_t frame = Renderer::GetFrameNumber();
+        const uint64_t frame = Entity::GetTransformHistoryEpoch();
         history_snapshot.clear();
         for (const auto& [first, history] : vertex_history)
         {

@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ====================
 #include "common.hlsl"
+#include "ray_traced_shadows_sampling.hlsl"
 #include "nrd/NRD.hlsli"
 //===============================
 
@@ -28,7 +29,9 @@ float3 sigma_visibility(uint2 pixel)
 // and silhouettes sharp by rejecting other receivers and large visibility jumps.
 float3 filter_sun_visibility(uint2 pixel, uint2 extent, float2 resolution, float depth, float3 center)
 {
-    float2 uv         = (float2(pixel) + 0.5f) / resolution;
+    float2 uv         = rt_shadow_receiver_uv(pixel, resolution);
+    uint receiver     = get_material_index(uv);
+    bool grass        = (material_parameters[receiver].flags & (1u << 11)) != 0u;
     float3 normal     = get_geometric_normal(uv);
     float view_z      = linearize_depth(depth);
     float depth_scale = 50.0f / view_z; // reject a 2% depth jump
@@ -46,14 +49,25 @@ float3 filter_sun_visibility(uint2 pixel, uint2 extent, float2 resolution, float
             }
 
             uint2 tap     = uint2(clamp(int2(pixel) + int2(x, y), 0, int2(extent) - 1));
-            float2 tap_uv = (float2(tap) + 0.5f) / resolution;
+            float2 tap_uv = rt_shadow_receiver_uv(tap, resolution);
             float z       = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), tap_uv, 0).r;
             float3 value  = sigma_visibility(tap);
             float3 delta  = value - center;
             float weight  = (x == 0 || y == 0) ? 2.0f : 1.0f;
-            weight *= saturate(10.0f * dot(normal, get_geometric_normal(tap_uv)) - 9.0f);
-            weight *= saturate(1.0f - depth_scale * abs(linearize_depth(z) - view_z));
-            weight *= exp2(-2.0f * dot(delta, delta));
+            // Adjacent blades face unrelated directions while receiving the same canopy
+            // shadow. Share only among blades of the same material in this depth band.
+            float depth_delta = abs(linearize_depth(z) - view_z);
+            if (grass)
+            {
+                weight *= get_material_index(tap_uv) == receiver ? 1.0f : 0.0f;
+                weight *= saturate(1.0f - depth_delta / (0.10f + view_z * 0.025f));
+            }
+            else
+            {
+                weight *= saturate(10.0f * dot(normal, get_geometric_normal(tap_uv)) - 9.0f);
+                weight *= saturate(1.0f - depth_scale * depth_delta);
+            }
+            weight *= exp2((grass ? -0.75f : -2.0f) * dot(delta, delta));
             sum += value * weight;
             weight_sum += weight;
         }
@@ -119,7 +133,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    const float2 uv = (thread_id.xy + 0.5f) / float2(resolution);
+    const float2 uv = rt_shadow_receiver_uv(thread_id.xy, float2(resolution));
     float depth = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r;
     const uint  local_slice = pass_uint(pass_nrd_shadows::local_slice);
     const bool  is_local    = pass_bool(pass_nrd_shadows::is_local);

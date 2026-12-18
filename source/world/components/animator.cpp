@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "render.h"
 #include "../entity.h"
 #include "../environment/environment.h"
+#include "../environment/ocean_wake.h"
 #include "../world.h"
 #include "../../animation/animation_clip.h"
 #include "../../animation/animation_evaluate.h"
@@ -310,9 +311,8 @@ namespace spartan
                 GeometryBuffer::UpdateVertices(vertices.data(), base_offset, static_cast<uint32_t>(vertices.size()), true);
             }
             animator->MarkBlasNeedsRefit(job.mesh.get());
-            animator->PublishPoseBounds(job.mesh.get());
-            if (!animator->m_defer_strand_hair)
-                animator->StepStrandHair();
+            if (!animator->m_late_placement)
+                animator->FinalizePlacement();
         }
         skinning_jobs.clear();
         SP_PROFILE_CPU_END();
@@ -848,6 +848,7 @@ namespace spartan
 
         // no ground, nothing to adapt to, let the clip through
         const float plant_target = leg.ground_hit ? plant : 0.0f;
+        const bool had_sole = leg.has_smooth;
 
         if (!leg.has_smooth)
         {
@@ -888,6 +889,9 @@ namespace spartan
 
         // sampled before the pelvis moves, the foot must end up here no matter what the pelvis does
         leg.target_model = foot_model + Vector3::Up * lift;
+        const Vector3 sole = model_to_world * (leg.target_model - Vector3::Up * leg.ankle_height);
+        OceanWake::DisplaceFoot(had_sole ? leg.previous_sole : sole + Vector3::Up, sole);
+        leg.previous_sole = sole;
     }
 
     bool Animator::SolveFootIkLeg(
@@ -2007,6 +2011,12 @@ namespace spartan
         }
     }
 
+    void Animator::FinalizePlacement()
+    {
+        PublishPoseBounds(m_mesh);
+        StepStrandHair();
+    }
+
     void Animator::PublishPoseBounds(Mesh* mesh)
     {
         if (!mesh || m_global_matrices.empty())
@@ -2197,7 +2207,7 @@ namespace spartan
         // The cinematic camera can cut straight to the player after a seat or
         // location change. Publish the pose while the actor is still offscreen.
         if (!m_skin_published || m_skin_renders_mesh != mesh ||
-            (m_defer_strand_hair && World::GetActiveCameraOverride()))
+            (m_late_placement && World::GetActiveCameraOverride()))
         {
             return true;
         }
@@ -2232,7 +2242,9 @@ namespace spartan
         }
 
         uint32_t interval = 1;
-        if (!visible)
+        // For a late-placed body the camera has moved, but the last pose box is
+        // still at the previous seat. It cannot decide whether to skip nearby IK.
+        if (!visible && !m_late_placement)
         {
             // Skip CPU skinning completely for offscreen characters past 10 m once their initial pose is published.
             if (distance_squared > 10.0f * 10.0f)
@@ -2820,9 +2832,8 @@ namespace spartan
             }
 
             MarkBlasNeedsRefit(mesh);
-            PublishPoseBounds(mesh);
-            if (!m_defer_strand_hair)
-                StepStrandHair();
+            if (!m_late_placement)
+                FinalizePlacement();
         }
         SP_PROFILE_CPU_END();
     }
@@ -5069,7 +5080,7 @@ namespace spartan
         bool run_foot_ik = is_playing_mode && m_foot_ik_enabled;
         // Match IsSkinDue during cinematic pre-roll. The player may have
         // already changed locations while the camera is still on the last shot.
-        if (run_foot_ik && !(m_defer_strand_hair && World::GetActiveCameraOverride()))
+        if (run_foot_ik && !(m_late_placement && World::GetActiveCameraOverride()))
         {
             if (Camera* camera = World::GetCamera())
             {

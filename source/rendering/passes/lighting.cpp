@@ -984,7 +984,6 @@ namespace spartan
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Bind(Renderer_BindingsSrv::tex, tex_irradiance);
             pass.Bind(Renderer_BindingsSrv::tex2, tex_sky_sh ? tex_sky_sh : GetStandardTexture(Renderer_StandardTexture::Black));
-            pass.Bind(Renderer_BindingsSrv::tex3, tex_rad_filtered);
             pass.Bind(Renderer_BindingsUav::tex, tex_raw);
             pass.Set(pass_rt_gi::tile_size, tile_size);
             pass.Set(pass_rt_gi::grid_width, grid_w);

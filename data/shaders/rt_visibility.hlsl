@@ -186,15 +186,22 @@ float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max
         float3 position = origin + direction * distance;
         GeometryInfo geo = geometry_infos[instance];
         MaterialParameters material = material_parameters[geo.material_index];
-        if (material.is_alpha_tested() && !rt_candidate_opaque_loaded(geo, material, primitive, query.CandidateTriangleBarycentrics(), position))
+        if (material.is_foliage() && material.subsurface_scattering > 0.0f)
         {
-            continue;
-        }
-        const bool hit_is_foliage = (material.flags & ((1u << 11) | (1u << 12) | (1u << 21))) != 0u;
-        if (hit_is_foliage && material.subsurface_scattering > 0.0f)
-        {
-            // Attenuate deterministically per translucent leaf sheet (zero per-frame flicker for SIGMA)
-            optical_depth    += lerp(0.95f, 0.52f, saturate(material.subsurface_scattering));
+            // A filtered cutout at the edge of a leaf covers only part of the solar disc.
+            // Keep the authored cutoff as the midpoint. Broaden the transition as the
+            // projected disc grows to roughly the width of a small leaf (4 cm).
+            float coverage = 1.0f;
+            if (material.is_alpha_tested() && rt_has_albedo_texture(geo, material))
+            {
+                float alpha = rt_candidate_albedo(geo, primitive, query.CandidateTriangleBarycentrics(), position).a;
+                float cutoff = material.alpha_cutoff;
+                float width = lerp(0.04f, 0.4f, saturate(2.0f * 0.00465f * distance / 0.04f));
+                coverage = smoothstep(max(0.0f, cutoff - width), min(1.0f, cutoff + width), alpha);
+                if (coverage <= 0.0f)
+                    continue;
+            }
+            optical_depth    += coverage * lerp(0.95f, 0.52f, saturate(material.subsurface_scattering));
             nearest_foliage_t = min(nearest_foliage_t, distance);
             hit_foliage       = true;
             if (optical_depth >= 2.6f)
@@ -204,6 +211,8 @@ float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max
             }
             continue;
         }
+        if (material.is_alpha_tested() && !rt_candidate_opaque_loaded(geo, material, primitive, query.CandidateTriangleBarycentrics(), position))
+            continue;
         query.CommitNonOpaqueTriangleHit();
     }
 

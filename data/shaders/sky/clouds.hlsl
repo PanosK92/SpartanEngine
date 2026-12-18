@@ -784,7 +784,9 @@ void cloud_march_cumulus(
         // interval or let it extend through geometry/the shell boundary.
         step_size = min(step_size, t_max - t);
         if (step_size <= 0.0) break;
-        float sample_offset = frac(jitter + float(march_i) * 0.6180339887);
+        // A skipped coarse interval can hide an entire wisp. Keep the probe
+        // centred and stratify only the fine integration inside the cloud.
+        float sample_offset = probing ? 0.5 : frac(jitter + float(march_i) * 0.6180339887);
         float t_s = t + step_size * sample_offset;
         float3 pos = cam_pos + view_dir * t_s;
         
@@ -1056,8 +1058,8 @@ float2 cloud_depth_uv(float2 uv, float2 jitter)
 float3 cloud_view_direction(float2 uv)
 {
     float2 depth_uv = cloud_depth_uv(uv, buffer_frame.taa_jitter_current);
-    float3 far_pos  = get_position(0.0001, depth_uv);
-    return normalize(far_pos - get_camera_position());
+    float4 view = mul(float4(uv_to_ndc(depth_uv), 1.0, 1.0), get_projection_inverted());
+    return normalize(mul(float4(view.xyz, 0.0), get_view_inverted()).xyz);
 }
 
 // farthest scene distance under a cloud pixel, which covers 2x2 render pixels. the march has to
@@ -1148,8 +1150,10 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 
     float3 sun_dir = normalize(-light_parameters[0].direction);
 
-    uint hash    = hash_mix(pixel.x + hash_mix(pixel.y + hash_mix(buffer_frame.frame)));
-    float jitter = float(hash) / 4294967295.0;
+    // The four phases revisit the same rays. Keep integration samples fixed
+    // on each ray while the density field advects through them. Neighbouring
+    // rays still cover different parts of the interval.
+    float jitter = frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715))));
     float3 radiance;
     float transmittance;
     float representative_distance;
@@ -1266,9 +1270,14 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     if (history_valid)
     {
         history          = tex3.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), previous_uv, 0);
-        history_distance = tex4.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), previous_uv, 0).r;
+        // Filter the first distance moment with exactly the same weights as
+        // opacity. A clear tap has no distance, not a cloud at the camera.
+        float history_opacity = saturate(1.0 - history.a);
+        float moment = tex4.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), previous_uv, 0).r;
+        history_distance = history_opacity > 1e-3 ? moment / history_opacity : 0.0;
         float expected_distance = length(world_position - buffer_frame.camera_position_previous);
-        bool distance_valid = current_distance <= 0.0 || (history_distance > 0.0 && abs(history_distance - expected_distance) <= max(500.0, expected_distance * 0.2));
+        bool distance_valid = current_distance <= 0.0 || history_opacity < 0.05 || current.a > 0.95 ||
+            abs(history_distance - expected_distance) <= max(500.0, expected_distance * 0.2);
 
         float2 current_depth_uv = saturate(cloud_depth_uv(uv, buffer_frame.taa_jitter_current));
         // cloud uvs are screen uvs, the scene depths only fill the scaled render subrect
@@ -1300,12 +1309,17 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         float4 clamp_margin = neighborhood_range * lerp(0.25, 1.0, distance_stability);
         if (has_samples)
         {
-            history = clamp(history, neighborhood_min - clamp_margin, neighborhood_max + clamp_margin);
+            // Sparse phases can miss a thin edge completely. Ease outliers
+            // towards the local range instead of erasing the edge in one frame.
+            float4 clipped = clamp(history, neighborhood_min - clamp_margin, neighborhood_max + clamp_margin);
+            history = lerp(history, clipped, lerp(0.12, 1.0, motion));
         }
         float current_weight = lerp(lerp(0.06, 0.025, distance_stability), lerp(0.35, 0.12, distance_stability), motion);
         current_weight *= current_sample_valid ? 1.0 : lerp(0.35, 0.15, distance_stability);
+        float old_weight = history_distance > 0.0 ? (1.0 - current_weight) * saturate(1.0 - history.a) : 0.0;
+        float new_weight = current_distance > 0.0 ? current_weight * saturate(1.0 - current.a) : 0.0;
+        current_distance = (history_distance * old_weight + current_distance * new_weight) / max(old_weight + new_weight, 1e-7);
         current = lerp(history, current, current_weight);
-        current_distance = lerp(history_distance, current_distance, current_weight);
     }
     // Neighborhood margins can extend beyond physically valid radiance/transmittance.
     current.rgb = max(current.rgb, 0.0);
@@ -1316,7 +1330,8 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     }
 
     tex_uav[tid.xy]  = current;
-    tex_uav2[tid.xy] = float4(current_distance, 0.0, 0.0, 0.0);
+    // Match the transmittance stored in the half-precision colour history.
+    tex_uav2[tid.xy] = float4(current_distance * (1.0 - f16tof32(f32tof16(current.a))), 0.0, 0.0, 0.0);
 }
 #endif
 
@@ -1364,7 +1379,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         {
             int2 cloud_pixel = clamp(cloud_base + int2(x, y), int2(0, 0), int2(cloud_width - 1, cloud_height - 1));
             float4 cloud_value = tex2.Load(int3(cloud_pixel, 0));
-            float cloud_distance = tex3.Load(int3(cloud_pixel, 0)).r;
+            float cloud_distance = tex3.Load(int3(cloud_pixel, 0)).r / max(1.0 - cloud_value.a, 1e-5);
             float2 tap_uv = (float2(cloud_pixel) + 0.5) / float2(cloud_width, cloud_height);
             float2 bilinear_axis = lerp(1.0 - cloud_fraction, cloud_fraction, float2(x, y));
             float bilinear_weight = bilinear_axis.x * bilinear_axis.y;

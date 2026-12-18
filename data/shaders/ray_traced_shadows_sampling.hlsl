@@ -5,6 +5,17 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+// At half resolution the centre of the trace pixel falls on a corner of four G-buffer
+// texels. Resolve that tie once, so depth, integer normals, motion and material all
+// describe the same receiver, including when a grass blade covers just one texel.
+float2 rt_shadow_receiver_uv(uint2 pixel, float2 resolution)
+{
+    uint2 size;
+    tex_depth.GetDimensions(size.x, size.y);
+    float2 texel = floor((float2(pixel) + 0.5f) * (float2(size) / resolution));
+    return (texel + 0.5f) / float2(size);
+}
+
 // Both checkerboard passes use the same antipodal pair. Its centroid stays on the
 // sun axis, so straight penumbra edges do not wander as the trace phase changes.
 float3 rt_sun_disk_offset(uint2 pixel, float3 light_dir)

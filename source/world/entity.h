@@ -207,6 +207,8 @@ namespace spartan
         const math::Matrix& GetMatrix() const              { return m_matrix; }
         const math::Matrix& GetLocalMatrix() const         { return m_matrix_local; }
         const math::Matrix& GetMatrixPrevious() const;
+        // Simulation can overlap presentation. Deformed vertices and transforms share this clock.
+        static uint64_t GetTransformHistoryEpoch();
         // Commit only after the primary view has consumed this frame's transforms.
         static void CommitTransformHistory();
         float GetTimeSinceLastTransform() const;

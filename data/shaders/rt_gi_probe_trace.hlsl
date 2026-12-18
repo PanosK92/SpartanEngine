@@ -93,7 +93,8 @@ float4 rt_gi_trace_single_ray(
                 cache_conf, cache_open, cache_direct, direct_conf);
             // A recent shadow is valid black. Fade to the filtered estimate only
             // when its direct samples are fresh. Never write it back as new light.
-            float reuse = feed_cache ? 0.0f : smoothstep(8.0f, 12.0f, hit_dist) * smoothstep(0.5f, 0.85f, direct_conf);
+            float reuse = (feed_cache || light_count == 0u) ? 0.0f :
+                smoothstep(8.0f, 12.0f, hit_dist) * smoothstep(0.5f, 0.85f, direct_conf);
             float3 direct_at_hit = cache_direct;
             [branch]
             if (reuse < 1.0f)
@@ -439,8 +440,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     // Advance the R2 sequence once per cycle inside the 2x4 stratum.
     uint   scramble    = pcg_hash(probe.screen_packed ^ (cell_idx * 0x9e3779b9u));
-    float2 jitter      = rt_gi_r2(scramble + (buffer_frame.frame >> 3u)) - 0.5f;
-    float2 sub_uv      = k_stratified_sub[phase8 & 3u][phase8 >> 2u] + jitter * float2(0.5f, 0.25f);
+    float2 jitter      = rt_gi_r2(scramble + (buffer_frame.frame >> 3u));
+    float2 stratum     = k_stratified_sub[phase8 & 3u][phase8 >> 2u];
     float2 ray_seed_px = float2(probe_px) + float2(local_id.xy) * float2(13.0f, 29.0f);
 
     // A small panel shares its directional cell with a much darker background.
@@ -465,8 +466,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     [loop]
     for (uint i = 0u; i < sample_count; ++i)
     {
-        // Complementary quadrants, with only the original ray allowed to feed the cache.
+        // Offset within the stratum as well as between quadrants, otherwise
+        // the four rays repeat the same eight directions over a full cycle.
         float2 offset = float2(i & 1u, i >> 1u) * 0.5f;
+        float2 sub_uv = stratum + (frac(jitter + offset) - 0.5f) * float2(0.5f, 0.25f);
         float2 uv01   = (float2(local_id.xy) + frac(sub_uv + offset)) / float(rt_gi_oct_res);
         float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
         float2 ray_coverage;

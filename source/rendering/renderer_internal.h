@@ -364,6 +364,12 @@ namespace spartan
                 uint32_t upload_row_count = 0;
                 bool upload_pending       = false;
                 bool was_simulating       = false;
+                std::shared_ptr<RHI_Texture> pool_texture;
+                std::vector<uint16_t> pool_texels;
+                math::Vector4 pool_basin;
+                math::Vector4 pool_mapping;
+                float pool_depth = 0.0f;
+                bool pool_pending = false;
             } ocean_wake;
 
             bool          terrain_enabled = false;

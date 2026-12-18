@@ -981,11 +981,43 @@ void apply_tree_wind(bool foliage, float4x4 transform, bool previous, float time
     bend_around_buildings(position_world);
 }
 
+// Cantilever bend shared by blades and flowering stems. Pressure progressively
+// replaces wind and the resting arch with the direction of the tire track.
+float3x3 stem_rotation(grass_bend bend, float3 up, float3 press, float h, float taper, float rest)
+{
+    float wind = clamp(bend.wind_angle * taper, -bend.max_allowed_angle, bend.max_allowed_angle);
+    float3 rotation = bend.wind_axis * wind + bend.rest_axis * (bend.rest_angle * rest * bend.rest_scale);
+    float theta = length(rotation);
+    float3 axis = theta > 1e-6f ? rotation / theta : up;
+    theta = min(theta, bend.max_allowed_angle);
+    if (press.z > 0.0001f)
+    {
+        float3 direction = float3(press.x, 0.0f, press.y);
+        direction -= up * dot(direction, up);
+        float3 press_axis = cross(up, direction);
+        press_axis *= rsqrt(max(dot(press_axis, press_axis), 1e-6f));
+        float press_angle = (86.0f * DEG_TO_RAD) * pow(h, 0.35f);
+        rotation = axis * theta * (1.0f - press.z) + press_axis * press_angle * press.z;
+        theta = length(rotation);
+        axis = theta > 1e-6f ? rotation / theta : up;
+    }
+    return rotation_matrix(axis, theta);
+}
+
+float3 flower_stem(float3 stem, float3 root, float3 up, float h, float time_offset, Surface surface, out float3x3 rot)
+{
+    grass_bend bend = grass_bend_compute(false, root, up, 0.0f, 1.0f, time_offset, 0u);
+    float taper = h * sqrt(h);
+    rot = stem_rotation(bend, up, grass_root_pressure(surface, root, time_offset), h, taper, h);
+    float3 bent = mul(rot, stem);
+    apply_vegetation_interaction(root.xz, 0.0f, up, taper, time_offset, bent);
+    return bent;
+}
+
 struct vertex_processing
 {
-    static void process_world_space(Surface surface, inout float3 position_world, inout gbuffer_vertex vertex, float3 position_local, float4x4 transform, uint instance_id, float time_offset, out float3 flower_delta)
+    static void process_world_space(Surface surface, inout float3 position_world, inout gbuffer_vertex vertex, float4x4 transform, uint instance_id, float time_offset)
     {
-        flower_delta = 0.0f;
         float3 instance_up   = normalize(transform[1].xyz);
         float3 instance_pos  = float3(transform[3].x, transform[3].y, transform[3].z);
 
@@ -1108,78 +1140,27 @@ struct vertex_processing
 #endif
         }
 
-        // grass and flower wind
-        if (surface.is_grass_blade() || surface.is_flower())
+        if (surface.is_grass_blade())
         {
             // the blade shares everything but its height, a mesh shader computes that once per blade, see grass_mesh.hlsl
 #if defined(GRASS_BEND_PRECOMPUTED)
             grass_bend bend = grass_bend_precomputed[time_offset < 0.0f ? 1 : 0];
 #else
-            grass_bend bend = grass_bend_compute(surface.is_grass_blade(), instance_pos, instance_up, transform[2].xyz, length(transform[1].xyz), time_offset, instance_id);
+            grass_bend bend = grass_bend_compute(true, instance_pos, instance_up, transform[2].xyz, length(transform[1].xyz), time_offset, instance_id);
 #endif
 
-            // height fraction along the blade, base = 0, tip = 1
-            // Keep the calyx, petals and pollen disc together at the tip of
-            // the stem. Their different heights must not flex the blossom.
-            float h = saturate(vertex.uv_misc.z * (surface.is_flower() ? 1.25f : 1.0f));
-            float h_cantilever = h * sqrt(h); // stiffer at the base than a linear taper
-
-            // never let the blade rotate below horizontal
-            float angle = bend.wind_angle * h_cantilever;
-            angle       = sign(angle) * min(abs(angle), bend.max_allowed_angle);
-            float3 axis = bend.wind_axis;
-
-            if (surface.is_grass_blade() || surface.is_flower())
-            {
-                float rest_profile = surface.is_grass_blade() ? lerp(h, h_cantilever, 0.35f) : h;
-                float rest_angle = bend.rest_angle * rest_profile;
-                rest_angle *= bend.rest_scale;
-                float3 rotation_vector = axis * angle + bend.rest_axis * rest_angle;
-                float rotation_length = length(rotation_vector);
-                axis = rotation_length > 1e-6f ? rotation_vector / rotation_length : instance_up;
-                // Wind adds to the resting curve, while the existing slope limit keeps it
-                // above the ground. Tire pressure below replaces this relaxed pose entirely.
-                angle = min(rotation_length, bend.max_allowed_angle);
-            }
-
-            if (grass_press.z > 0.0001f)
-            {
-                float3 direction = float3(grass_press.x, 0.0f, grass_press.y);
-                direction -= instance_up * dot(direction, instance_up);
-                float3 press_axis = cross(instance_up, direction);
-                press_axis *= rsqrt(max(dot(press_axis, press_axis), 0.000001f));
-                // A short curved root, with the rest of the blade laid almost flat on the
-                // terrain plane. Fade wind out as pressure takes over so tire marks stay put.
-                float press_angle = (86.0f * DEG_TO_RAD) * pow(h, 0.35f);
-                float3 rotation_vector = axis * angle * (1.0f - grass_press.z) +
-                    press_axis * press_angle * grass_press.z;
-                angle = length(rotation_vector);
-                axis = angle > 1e-6f ? rotation_vector / angle : instance_up;
-            }
-
-            // each vertex rotates by angle * h^1.5, so the base stays put and the tip sweeps the full angle
-            // produces the cantilever silhouette without per-vertex pivot bookkeeping
-            float3x3 rot   = rotation_matrix(axis, angle);
+            float h = saturate(vertex.uv_misc.z);
+            float h_cantilever = h * sqrt(h);
+            float3x3 rot = stem_rotation(bend, instance_up, grass_press, h, h_cantilever, lerp(h, h_cantilever, 0.35f));
 #ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
             vertex.normal   = normalize(mul(rot, vertex.normal));
             vertex.tangent  = normalize(mul(rot, vertex.tangent));
 #endif
-            if (surface.is_flower())
-            {
-                // Resolve sub-millimetre petal motion about the root before
-                // adding kilometre-scale coordinates, including for history.
-                float3 stem = mul(position_local, (float3x3)transform);
-                float3 bent = mul(rot, stem);
-                apply_vegetation_interaction(instance_pos.xz, 0.0f, instance_up, h_cantilever, time_offset, bent);
-                flower_delta = bent - stem;
-                position_world = instance_pos + bent;
-                return;
-            }
             float3 offset = position_world - instance_pos;
             position_world = instance_pos + mul(rot, offset);
 #if defined(GRASS_INSTANCED)
             float4 body = pass_float4(pass_grass_draw::body);
-            if (surface.is_grass_blade() && body.x > 0.5f)
+            if (body.x > 0.5f)
             {
                 MaterialParameters grass_material = GetMaterial();
                 float blade_reach = grass_material.local_height * length(transform[1].xyz)
@@ -1894,15 +1875,41 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
     // kilometre-scale world translation. This keeps small ripples stable.
     vertex.ocean_world_xz = surface.is_pool() ? mul(position_local.xyz, (float3x3)transform).xz : position.xz;
 
-    float3 flower_delta = 0.0f;
-    float3 flower_delta_previous = 0.0f;
+    if (surface.is_flower() && (_draw.flags & draw_flag_impostor) == 0u)
+    {
+        // Keep the calyx, petals and pollen disc together at the tip. Form
+        // both bent offsets before translating into camera space. Even a
+        // small change to the root changes the seeded resting pose.
+        float h = saturate(vertex.uv_misc.z * 1.25f);
+        float3x3 rot;
+        float3 local = mul(position_local.xyz, (float3x3)transform);
+        float3 current = flower_stem(local, transform[3].xyz, normalize(transform[1].xyz), h, 0.0f, surface, rot);
+        position_world = transform[3].xyz + current;
+        position_relative = (transform[3].xyz - buffer_frame.camera_position) + current;
+#ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
+        vertex.normal = normalize(mul(rot, vertex.normal));
+        vertex.tangent = normalize(mul(rot, vertex.tangent));
+#ifdef GRASS_INSTANCED
+        // A scatter instance has one stationary root for both evaluations.
+        matrix prior_root = transform;
+#else
+        matrix prior_root = transform_previous;
+#endif
+        float3 prior_local = mul(position_local_previous, (float3x3)prior_root);
+        float3 prior = flower_stem(prior_local, prior_root[3].xyz, normalize(prior_root[1].xyz), h, -buffer_frame.delta_time, surface, rot);
+        position_world_previous = prior_root[3].xyz + prior;
+        position_relative_previous = (prior_root[3].xyz - buffer_frame.camera_position_previous) + prior;
+#endif
+        return vertex;
+    }
+
     // Impostors replace the animated position below; do not evaluate discarded wind.
     if ((_draw.flags & draw_flag_impostor) == 0u)
     {
         // apply wind animation and other world-space effects
         // note: we need to save and restore vertex.normal/tangent because process_world_space modifies them
         // the second call is only for computing position_previous, we don't want to double-transform normals
-        vertex_processing::process_world_space(surface, position, vertex, position_local.xyz, transform, instance_id, 0.0f, flower_delta);
+        vertex_processing::process_world_space(surface, position, vertex, transform, instance_id, 0.0f);
 
 #ifndef CACHE_MESH_TREE_WIND_CURRENT_ONLY
         // save the correctly transformed normals before computing previous position
@@ -1910,7 +1917,7 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
         float3 saved_tangent = vertex.tangent;
 
         // compute previous position (this will incorrectly modify vertex.normal/tangent, but we'll restore them)
-        vertex_processing::process_world_space(surface, position_previous, vertex, position_local_previous, transform_previous, instance_id, -buffer_frame.delta_time, flower_delta_previous);
+        vertex_processing::process_world_space(surface, position_previous, vertex, transform_previous, instance_id, -buffer_frame.delta_time);
 
         // restore the correct normals from the current frame
         vertex.normal  = saved_normal;
@@ -1959,9 +1966,8 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
 #endif
 
     // wind and water displacement are small offsets, carry them over without touching the precise part
-    bool flower = surface.is_flower() && (_draw.flags & draw_flag_impostor) == 0u;
-    position_relative          += flower ? flower_delta : position - position_unmodified;
-    position_relative_previous += flower ? flower_delta_previous : position_previous - position_unmodified_previous;
+    position_relative          += position - position_unmodified;
+    position_relative_previous += position_previous - position_unmodified_previous;
 
     position_world          = position;
     position_world_previous = position_previous;

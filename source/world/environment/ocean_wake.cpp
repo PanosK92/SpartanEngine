@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../core/thread_pool.h"
 #include "../../rhi/vertex.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -716,11 +717,11 @@ namespace spartan
             return h < 0.0f ? -capped : capped;
         }
 
-        void ensure_cells(State& s)
+        void ensure_cells(State& s, int32_t side = res)
         {
             if (s.height.empty())
             {
-                const size_t count = static_cast<size_t>(res) * res;
+                const size_t count = static_cast<size_t>(side) * side;
                 s.height.assign(count, 0.0f);
                 s.height_next.assign(count, 0.0f);
                 s.eta_eff.assign(count, 0.0f);
@@ -1125,15 +1126,40 @@ namespace spartan
             }
         }
 
+        // Keep the offshore SIMD kernels specialised for their fixed row pitch and timestep.
+        // Smaller domains use the same scalar pressure, flux and surface passes.
+        template<int32_t side, int32_t hz>
+        struct WaveGrid
+        {
+            static_assert(std::has_single_bit(static_cast<uint32_t>(side)) && side >= tile_size && side <= static_cast<int32_t>(OceanWake::resolution));
+            static constexpr int32_t res            = side;
+            static constexpr int32_t mask           = res - 1;
+            static constexpr int32_t tile_res       = res >> tile_shift;
+            static constexpr int32_t tile_res_shift = std::countr_zero(static_cast<uint32_t>(tile_res));
+            static constexpr int32_t tile_mask      = tile_res - 1;
+            static constexpr int32_t tile_count     = tile_res * tile_res;
+            static constexpr float step_dt          = 1.0f / hz;
+            static constexpr bool offshore          = side == static_cast<int32_t>(OceanWake::resolution);
+            const float cell_size;
+            const float inv_cell = 1.0f / cell_size;
+
+            void splat_gaussian_volume(State& s, float x, float z, float signed_volume, float radius) const;
+            float step(State& s) const;
+        };
+        constexpr WaveGrid<res, 45> ocean_grid{cell_size};
+        static_assert(ocean_grid.step_dt == step_dt);
+        using PoolGrid = WaveGrid<OceanWake::pool_resolution, 90>;
+
         // band-limited Gaussian volume footprint: exact volume conservation with zero grid-aliasing spikes
-        void splat_gaussian_volume(State& s, float x, float z, float signed_volume, float radius)
+        template<int32_t side, int32_t hz>
+        void WaveGrid<side, hz>::splat_gaussian_volume(State& s, float x, float z, float signed_volume, float radius) const
         {
             if (fabsf(signed_volume) < 1e-6f || !isfinite(x) || !isfinite(z) || !isfinite(signed_volume))
             {
                 return;
             }
 
-            const float sigma       = clamp(radius * 0.95f, 0.38f, 2.2f);
+            const float sigma       = offshore ? clamp(radius * 0.95f, 0.38f, 2.2f) : max(radius * 0.95f, 1.5f * cell_size);
             const float sigma2      = sigma * sigma;
             const float inv_2sigma2 = 0.5f / sigma2;
             const float amp         = signed_volume / (two_pi * sigma2); // integral over dA == signed_volume
@@ -1160,7 +1186,7 @@ namespace spartan
                 const float dz2 = dz * dz;
                 for (int32_t cx = cx_lo; cx <= cx_hi; cx++)
                 {
-                    const size_t i = cell_index(cx, cz);
+                    const size_t i = static_cast<size_t>(cz & mask) * res + static_cast<size_t>(cx & mask);
                     if (s.obstacle[i])
                     {
                         continue;
@@ -1180,7 +1206,10 @@ namespace spartan
             }
             if (touched)
             {
-                mark_rect_tiles_active(s, cx_lo, cx_hi, cz_lo, cz_hi);
+                if constexpr (offshore)
+                    mark_rect_tiles_active(s, cx_lo, cx_hi, cz_lo, cz_hi);
+                else
+                    memset(s.tile_active, 1u, tile_count);
                 s.needs_upload = true;
             }
         }
@@ -1428,11 +1457,11 @@ namespace spartan
                             {
                                 if (v1 > 1e-5f)
                                 {
-                                    splat_gaussian_volume(s, x1, z1,  v1 * dv_scale, r1);
+                                    ocean_grid.splat_gaussian_volume(s, x1, z1,  v1 * dv_scale, r1);
                                 }
                                 if (v0 > 1e-5f)
                                 {
-                                    splat_gaussian_volume(s, x0, z0, -v0 * dv_scale, r0);
+                                    ocean_grid.splat_gaussian_volume(s, x0, z0, -v0 * dv_scale, r0);
                                 }
                             }
                         }
@@ -1476,7 +1505,7 @@ namespace spartan
                             cx -= clamp(curr.vx * back, -2.5f, 2.5f);
                             cz -= clamp(curr.vz * back, -2.5f, 2.5f);
                         }
-                        splat_gaussian_volume(s, cx, cz, curr.volume * dv_scale, curr.radius);
+                        ocean_grid.splat_gaussian_volume(s, cx, cz, curr.volume * dv_scale, curr.radius);
 
                         bk.cx           += cx * curr.volume;
                         bk.cz           += cz * curr.volume;
@@ -1495,7 +1524,7 @@ namespace spartan
                         {
                             if (prev.volume > 1e-5f)
                             {
-                                splat_gaussian_volume(s, prev.x, prev.z, -prev.volume * dv_scale, prev.radius);
+                                ocean_grid.splat_gaussian_volume(s, prev.x, prev.z, -prev.volume * dv_scale, prev.radius);
                             }
                         }
                     }
@@ -1584,7 +1613,8 @@ namespace spartan
         // Neumann reflection on obstacles, and two-timescale turbulent foam/bubble transport.
         // Uses 32x32 active tiles, a separate aeration mask (skipping foam/bubble/turbulence work on ~85% wave-only tiles),
         // zero-copyback O(1) buffer swaps, and AVX2+FMA interior SIMD kernels.
-        float step(State& s)
+        template<int32_t side, int32_t hz>
+        float WaveGrid<side, hz>::step(State& s) const
         {
             // dilate active wave tiles and active aeration tiles by Chebyshev radius 1
             uint16_t work_tiles[tile_count];
@@ -1664,7 +1694,7 @@ namespace spartan
                     if (tx > 0 && tx < tile_res - 1 && tz > 0 && tz < tile_res - 1 && !s.tile_has_obstacle[t])
                     {
 #if defined(SP_OCEAN_WAKE_X64_SIMD)
-                        if (g_has_avx2_f16c)
+                        if (offshore && g_has_avx2_f16c)
                         {
                             avx2_pass1_tile(height_in, eta_buf, x0, z0);
                             continue;
@@ -1726,7 +1756,7 @@ namespace spartan
                     if (tx > 0 && tx < tile_res - 1 && tz > 0 && tz < tile_res - 1 && !s.tile_has_obstacle[t] && tx != seam_tx && tz != seam_tz)
                     {
 #if defined(SP_OCEAN_WAKE_X64_SIMD)
-                        if (g_has_avx2_f16c)
+                        if (offshore && g_has_avx2_f16c)
                         {
                             avx2_pass2_tile(eta_buf, flux_x_buf, flux_z_buf, speed2_in, s.sponge_x, s.sponge_z, flux_x_out, flux_z_out, damping, dt_dx, x0, z0);
                             continue;
@@ -1832,7 +1862,7 @@ namespace spartan
                     if (tx > 0 && tx < tile_res - 1 && tz > 0 && tz < tile_res - 1 && !s.tile_has_obstacle[t])
                     {
 #if defined(SP_OCEAN_WAKE_X64_SIMD)
-                        if (g_has_avx2_f16c)
+                        if (offshore && g_has_avx2_f16c)
                         {
                             if (do_aer)
                             {
@@ -2236,6 +2266,125 @@ namespace spartan
             s.needs_upload  = false;
             s.active        = false;
         }
+
+        struct PoolState : State
+        {
+            Vector4 basin; // centre, radius
+            float depth = 0.0f;
+
+            // Leave at least one dry cell around the rim for reflecting boundary conditions.
+            float width() const { return max(2.0f, 2.0f * basin.w * PoolGrid::res / (PoolGrid::res - 2)); }
+
+            void prepare(const PoolGrid& grid)
+            {
+                ensure_cells(*this, PoolGrid::res);
+                // CFL^2 < 0.5 even for basins deeper than the shallow-water model resolves.
+                const float c_max = 0.65f * grid.cell_size / grid.step_dt;
+                const float c2 = min(gravity * depth, c_max * c_max);
+                for (int32_t z = 0; z < grid.res; ++z)
+                {
+                    const float dz = (z + 0.5f - grid.res / 2) * grid.cell_size;
+                    for (int32_t x = 0; x < grid.res; ++x)
+                    {
+                        const float dx = (x + 0.5f - grid.res / 2) * grid.cell_size;
+                        const int32_t i = z * grid.res + x;
+                        obstacle[i] = dx * dx + dz * dz >= basin.w * basin.w;
+                        speed2[i]   = obstacle[i] ? 0.0f : c2;
+                    }
+                }
+                // Rough stone absorbs returned waves much faster than the open sea.
+                fill_n(sponge_x, grid.res, 1.35f);
+                memset(tile_has_obstacle, 1u, grid.tile_count);
+                active = true;
+            }
+        };
+
+        PoolState& pool_state()
+        {
+            static PoolState pool;
+            return pool;
+        }
+    }
+
+    void OceanWake::DisplaceFoot(const Vector3& previous, const Vector3& sole)
+    {
+        PoolState& pool = pool_state();
+        lock_guard<mutex> guard(pool.lock);
+        const Vector4& basin = pool.basin;
+        if (basin.w <= 0.0f || (previous.y >= basin.y && sole.y >= basin.y) || previous == sole)
+            return;
+
+        // Move the wetted volume with each sole. A planted foot displaces nothing further.
+        const PoolGrid grid{pool.width() / pool_resolution};
+        const auto displace = [&](const Vector3& foot, float sign)
+        {
+            const float x = foot.x - basin.x;
+            const float z = foot.z - basin.z;
+            const float immersion = basin.y - foot.y;
+            if (immersion <= 0.0f || immersion > pool.depth + 0.12f || x * x + z * z >= basin.w * basin.w)
+                return;
+
+            if (!pool.active)
+                pool.prepare(grid);
+
+            // A boot and lower leg have a wetted cross-section of about 150 cm².
+            const float volume = sign * 0.015f * min(immersion, min(pool.depth, 0.35f));
+            const float offset = 0.5f * pool.width();
+            grid.splat_gaussian_volume(pool, x + offset, z + offset, 0.65f * volume * max(cvar_strength.GetValue(), 0.0f), 0.09f);
+        };
+        displace(previous, -1.0f);
+        displace(sole,      1.0f);
+    }
+
+    bool OceanWake::TickPool(float dt, const Vector4& basin, float depth, vector<uint16_t>& texels, Vector4& mapping)
+    {
+        PoolState& pool = pool_state();
+        lock_guard<mutex> guard(pool.lock);
+        if (pool.basin != basin || pool.depth != depth)
+        {
+            clear_locked(pool);
+            pool.basin = basin;
+            pool.depth = depth;
+        }
+        mapping = Vector4::Zero;
+        if (!pool.active)
+            return false;
+
+        const PoolGrid grid{pool.width() / pool_resolution};
+        pool.accumulator = min(pool.accumulator + dt, 6.0f * grid.step_dt);
+        while (pool.accumulator >= grid.step_dt)
+        {
+            pool.accumulator -= grid.step_dt;
+            grid.step(pool);
+        }
+        if (none_of(pool.tile_active, pool.tile_active + grid.tile_count, [](uint8_t active) { return active != 0; }))
+        {
+            clear_locked(pool);
+            return false;
+        }
+
+        mapping = Vector4(basin.x, basin.y, basin.z, 1.0f / pool.width());
+        if (!pool.needs_upload)
+            return false;
+
+        // A compact slope and curvature map gives the pool the same continuous normals as the
+        // ocean's four-tap query, including the zero normal derivative across a solid boundary.
+        texels.resize(grid.res * grid.res * 4);
+        for (int32_t i = 0; i < grid.res * grid.res; ++i)
+        {
+            const float h = pool.height[i];
+            const auto neighbour = [&](int32_t offset) { return pool.obstacle[i] || pool.obstacle[i + offset] ? h : pool.height[i + offset]; };
+            const float l = neighbour(-1);
+            const float r = neighbour(1);
+            const float d = neighbour(-grid.res);
+            const float u = neighbour(grid.res);
+            texels[i * 4 + 0] = vertex_pack::float_to_half((r - l) * (0.5f * grid.inv_cell));
+            texels[i * 4 + 1] = vertex_pack::float_to_half((u - d) * (0.5f * grid.inv_cell));
+            texels[i * 4 + 2] = vertex_pack::float_to_half((4.0f * h - l - r - d - u) * grid.inv_cell * grid.inv_cell);
+            texels[i * 4 + 3] = vertex_pack::float_to_half(pool.foam[i]);
+        }
+        pool.needs_upload = false;
+        return true;
     }
 
     float OceanWake::SurfaceInfluence(float water_above_top, float footprint)
@@ -2373,7 +2522,7 @@ namespace spartan
             {
                 s.accumulator -= step_dt;
                 inject_bodies_substep(s, k, substeps, sim_dt);
-                peak = max(peak, step(s));
+                peak = max(peak, ocean_grid.step(s));
             }
 
             // only advance previous snapshots after substeps actually consumed the motion delta

@@ -385,7 +385,7 @@ float2 ray_concentric_disk(float2 u)
 }
 
 // Match the primary shadow ray's allowance for the fixture. A wide panel
-// must still see blockers a few centimetres from the receiver.
+// must still see blockers close to its emitting surface.
 float ray_area_shadow_safety(LightParameters light)
 {
     return min(min(light.area_width, light.area_height) * 0.5f, 0.08f) + 0.01f;

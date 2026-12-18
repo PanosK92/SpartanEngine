@@ -200,7 +200,7 @@ void ray_gen()
     {
         return;
     }
-    float2 uv = (pixel + 0.5f) / resolution;
+    float2 uv = rt_shadow_receiver_uv(pixel, float2(resolution));
 
     [unroll]
     for (uint clear_slice = 0; clear_slice < nrd_local_shadow_max; clear_slice++)
@@ -265,6 +265,9 @@ void ray_gen()
         }
         else
         {
+            // Procedural grass is absent from the TLAS. Offset along the ray so a rotating
+            // two-sided blade cannot shift the canopy sample sideways by twice the bias.
+            float3 sun_normal = receiver.is_grass_blade() ? light_dir : offset_normal;
             float3 transmission = 0.0f;
             float blocker = SHADOW_RAY_MAX_DISTANCE;
             bool blocked = false;
@@ -273,9 +276,9 @@ void ray_gen()
             [unroll] for (uint i = 0; i < sun_samples; ++i)
             {
                 float3 sample_dir  = normalize(light_dir + (i == 0u ? disk_offset : -disk_offset));
-                float normal_sign  = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
+                float normal_sign  = thin_foliage && dot(sun_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
                 float sample_offset = max(base_offset, rt_lod_offset(camera_distance));
-                float3 origin      = shadow_ray_origin(pos_relative, offset_normal, sample_offset * normal_sign);
+                float3 origin      = shadow_ray_origin(pos_relative, sun_normal, sample_offset * normal_sign);
                 // Keep the ray queries inside distinct branches. A select may run all three.
                 float2 vis;
                 [branch] if (camera_distance > 35.0f)

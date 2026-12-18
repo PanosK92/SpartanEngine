@@ -15,7 +15,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 // tex     = rt_gi_probe_irradiance
 // tex2    = sky_sh
-// tex3    = rt_gi_probe_radiance_filtered (used by debug mode 4)
 // tex_uav = rt_gi_raw (rgb = indirect diffuse irradiance E/PI, a = probe confidence)
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
@@ -384,19 +383,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (best_probe != rt_gi_probe_invalid)
         {
             uint2 origin = rt_gi_probe_atlas_origin(best_probe, atlas_probes_x);
-            float ss_cnt = 0.0f, rt_cnt = 0.0f, sky_cnt = 0.0f;
-            for (uint y = 0u; y < 8u; y++)
-            {
-                for (uint x = 0u; x < 8u; x++)
-                {
-                    float d = tex3[origin + uint2(x, y)].a;
-                    if (d < 0.0f) ss_cnt += 1.0f;
-                    else if (d >= rt_gi_max_trace_dist * 0.99f) sky_cnt += 1.0f;
-                    else if (d > 0.0f) rt_cnt += 1.0f;
-                }
-            }
-            float tot = max(ss_cnt + rt_cnt + sky_cnt, 1.0f);
-            col = (ss_cnt * float3(0.1f, 0.9f, 0.2f) + rt_cnt * float3(1.0f, 0.45f, 0.05f) + sky_cnt * float3(0.15f, 0.45f, 1.0f)) / tot;
+            // The irradiance tile carries the same sky fraction as the world cache.
+            col = lerp(float3(1.0f, 0.45f, 0.05f), float3(0.15f, 0.45f, 1.0f), tex[origin].a);
         }
         tex_uav[thread_id.xy] = float4(col, 1.0f);
         return;

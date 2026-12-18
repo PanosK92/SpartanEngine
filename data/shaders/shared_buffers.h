@@ -297,6 +297,7 @@ struct FrameBufferData
     // xy = world xz of the window min, z = 1 / window size, w = 1 while waves are running
     SHARED_FLOAT4 ocean_wake;
     SHARED_FLOAT4 ocean_wake_previous;
+    SHARED_FLOAT4 pool_wake; // xyz = active basin centre, w = inverse field width, zero at rest
     SHARED_MATRIX ocean_hull[OCEAN_HULL_COUNT];
     SHARED_MATRIX ocean_hull_previous[OCEAN_HULL_COUNT];
     SHARED_UINT ocean_hull_count;

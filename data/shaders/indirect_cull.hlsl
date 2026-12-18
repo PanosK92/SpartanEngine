@@ -201,7 +201,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThread
                     bool drawn_early = instance_drawn_early && (skip_hiz || !history_hiz || sphere_hiz_visible_history(tex2, center_world, radius_world, max_mip_level, depth_bias));
                     is_visible       = is_visible && !drawn_early && (skip_hiz || sphere_hiz_visible(tex, center_world, radius_world, max_mip_level, depth_bias));
                 }
-                else if (is_visible && !skip_hiz && history_hiz)
+                // Phase A does not schedule a late retry for a single meshlet
+                // that passed its instance test. Keep that result on disocclusion.
+                else if (is_visible && !skip_hiz && history_hiz && meshlet_count > 1u)
                 {
                     is_visible = sphere_hiz_visible_history(tex, center_world, radius_world, max_mip_level, depth_bias);
                 }

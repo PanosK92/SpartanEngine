@@ -4918,6 +4918,7 @@ namespace spartan
         ResetOceanHeightReadback();
         ocean_shore::reset();
         OceanWake::Clear();
+        m_pass_state.ocean_wake.pool_basin = Vector4::Zero;
     }
 
     bool Renderer::IsOceanEnabled()
@@ -6397,6 +6398,15 @@ namespace spartan
         frame.ocean_hull_count = 0;
         Camera* vis_camera = GetViewCamera();
         const Terrain* terrain = m_pass_state.ocean ? Terrain::FindActive() : nullptr;
+        // Keep the nearest basin while looking away so walking into it still leaves a wake.
+        auto& wake = m_pass_state.ocean_wake;
+        float pool_distance_sq = 12.0f * 12.0f;
+        if (!is_secondary_view && wake.pool_basin.w > 0.0f)
+        {
+            const Vector4& b = wake.pool_basin;
+            if (Vector3::DistanceSquared(cull_camera_position, Vector3(b.x, b.y, b.z)) > pool_distance_sq)
+                wake.pool_basin = Vector4::Zero;
+        }
         auto add_water_box = [&](const BoundingBox& box)
         {
             if (vis_camera && !vis_camera->IsInViewFrustum(box))
@@ -6423,6 +6433,20 @@ namespace spartan
                 if (m_non_ocean_water_present)
                     break;
                 Entity* water_entity = water_render->GetEntity();
+                const float depth = water_render->GetMaterial()->GetProperty(MaterialProperty::Thickness);
+                if (!is_secondary_view && water_entity && depth > 0.0f && !water_render->HasInstancing())
+                {
+                    const Vector3 centre = water_entity->GetPosition();
+                    const float d2 = Vector3::DistanceSquared(cull_camera_position, centre);
+                    if (d2 < pool_distance_sq)
+                    {
+                        // As in pool_slope(), the mesh pivot is the centre. A world AABB grows with rotation.
+                        const Vector3 extent = water_render->GetBoundingBoxMesh().GetExtents() * water_entity->GetScale().Abs();
+                        wake.pool_basin = Vector4(centre, min(extent.x, extent.z));
+                        wake.pool_depth = depth;
+                        pool_distance_sq = d2;
+                    }
+                }
                 if (terrain && water_entity)
                 {
                     const auto bounds = terrain->GetRiverBounds(water_entity->GetObjectId());
@@ -9248,6 +9272,7 @@ namespace spartan
             const bool wake_ready = IsOceanWakeReady();
             RHI_CommandList::SetTexture("tex_ocean_wake", wake_ready ? wake.textures[wake.current].get() : black);
             RHI_CommandList::SetTexture("tex_ocean_wake_previous", wake_ready ? wake.textures[1 - wake.current].get() : black);
+            RHI_CommandList::SetTexture("tex_pool_wake", view().frame.pool_wake.w > 0.0f ? wake.pool_texture.get() : black);
         }
 
         // the occupied car's water, read by the g-buffer

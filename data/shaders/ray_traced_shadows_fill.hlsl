@@ -42,7 +42,7 @@ float2 fill_trace_fast_opaque_shadow(float3 origin, float3 direction, float t_ma
 }
 
 // Inline exact sun shadow ray for the ~1-2% boundary/silhouette pixels where the 4 checkerboard neighbours disagree
-float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_ws, float3 light_dir, bool thin_foliage)
+float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_ws, float3 light_dir, bool thin_foliage, bool grass)
 {
     float3 to_camera      = get_camera_position() - pos_ws;
     float camera_distance = length(to_camera);
@@ -57,6 +57,8 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
         offset_normal = -offset_normal;
     }
 
+    if (grass)
+        offset_normal = light_dir;
     const uint sun_samples = 2u;
     float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir);
     float  sample_off      = max(base_offset, rt_lod_offset(camera_distance));
@@ -303,7 +305,8 @@ float4 fill_sun_mask(uint2 pixel, float2 uv, float3 pos_ws, float3 normal, float
     }
 
     if (need_edge_trace && depth < fill_shadow_ray_max)
-        return fill_trace_sun_edge(pixel, uv, pos_ws, normal, light_dir, has_scattering && material.is_foliage());
+        return fill_trace_sun_edge(pixel, uv, pos_ws, normal, light_dir, has_scattering && material.is_foliage(),
+                                   (material.flags & (1u << 11)) != 0u);
 
     return fill_signal(samples, weights, tie_threshold);
 }

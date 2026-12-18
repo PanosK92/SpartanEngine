@@ -9,7 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../../profiling/world_work.h"
 #include <cstring>
-#include <sstream>
+#include "../transform_io.h"
 #include "render.h"
 #include "camera.h"
 #include "physics.h"
@@ -390,22 +390,14 @@ namespace spartan
         {
             for (pugi::xml_node t_node : instances_node.children("Transform"))
             {
-                std::stringstream ss(t_node.attribute("matrix").as_string());
                 math::Matrix matrix;
-                float m[16];
-                for (int i = 0; i < 16; ++i)
+                if (read_transform(t_node.attribute("matrix").as_string(),
+                    matrix.m00, matrix.m01, matrix.m02, matrix.m03,
+                    matrix.m10, matrix.m11, matrix.m12, matrix.m13,
+                    matrix.m20, matrix.m21, matrix.m22, matrix.m23,
+                    matrix.m30, matrix.m31, matrix.m32, matrix.m33))
                 {
-                    ss >> m[i];
-                }
-                if (!ss.fail())
-                {
-                    matrix = math::Matrix(m[0], m[1], m[2], m[3],
-                        m[4], m[5], m[6], m[7],
-                        m[8], m[9], m[10], m[11],
-                        m[12], m[13], m[14], m[15]);
-                    Instance instance;
-                    instance.SetMatrix(matrix);
-                    loaded_instances.emplace_back(instance);
+                    loaded_instances.emplace_back().SetMatrix(matrix);
                 }
             }
         }
@@ -419,7 +411,7 @@ namespace spartan
         // update instance buffer and bounding boxes
         if (!loaded_instances.empty() || HasInstancing() || m_global_instance_offset != 0)
         {
-            SetInstances(loaded_instances);
+            TakeInstances(move(loaded_instances));
         }
         if (m_scene->instances.empty() && m_scene->mesh)
         {

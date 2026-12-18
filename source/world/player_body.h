@@ -458,7 +458,7 @@ namespace spartan::player_body
 
             // The shirt stays visible in first person. Keep the same cloth simulation as the example.
             animator->SetStrandHairEnabled(false);
-            animator->SetDeferStrandHair(true);
+            animator->SetLatePlacement(true);
             animator->SetProceduralEyesEnabled(false);
             animator->SetBoneEntitiesEnabled(false);
 
@@ -1297,9 +1297,7 @@ namespace spartan::player_body
         {
             tick_on_foot(camera_entity, dt);
         }
-        // The body compensates for animated head lean here, after world skinning.
-        // Even a single frame of lag can put the eyebrow ribbons under the skin.
-        if (portrait)
-            state.animator->StepStrandHair();
+        // Seat motion and head lean move the root even when the local pose was reused.
+        state.animator->FinalizePlacement();
     }
 }

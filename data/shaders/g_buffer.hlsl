@@ -857,6 +857,9 @@ void shade_meadow_scan(gbuffer_vertex vertex, MaterialParameters material, bool 
         return;
 
     float2 uv = origin + size * inset + scale * local_uv;
+    // A tilted petal can be several texels deep along one axis but still
+    // magnified across its veins. Preserve that detail in all five samples.
+    const uint scan_sampler = blade ? sampler_bilinear_wrap : sampler_anisotropic_wrap;
     float3 t = normalize(vertex.tangent - normal * dot(vertex.tangent, normal));
     float3 b = cross(normal, t);
     // A short, bounded height search only for close-ups. At most 2 px across
@@ -870,15 +873,15 @@ void shade_meadow_scan(gbuffer_vertex vertex, MaterialParameters material, bool 
         ray *= scale * float2(1.0f, blade || part == 0.0f ? 0.07f : 0.80f);
         // Intersect the ray with the line between the two measured heights.
         // Continuous interpolation avoids snapping between discrete UV steps.
-        float h0 = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv + ray * 0.5f, dx, dy).a;
-        float h1 = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv - ray * 0.5f, dx, dy).a;
+        float h0 = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(scan_sampler), uv + ray * 0.5f, dx, dy).a;
+        float h1 = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(scan_sampler), uv - ray * 0.5f, dx, dy).a;
         float hit = (1.0f - h0) / max(1.0f - h0 + h1, 1e-4f);
         uv += ray * (0.5f - hit);
     }
 
-    float3 pigment = GET_TEXTURE(material_texture_index_albedo).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv, dx, dy).rgb;
-    float2 xy = GET_TEXTURE(material_texture_index_normal).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv, dx, dy).xy * 2.0f - 1.0f;
-    float4 orm = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), uv, dx, dy);
+    float3 pigment = GET_TEXTURE(material_texture_index_albedo).SampleGrad(GET_SAMPLER(scan_sampler), uv, dx, dy).rgb;
+    float2 xy = GET_TEXTURE(material_texture_index_normal).SampleGrad(GET_SAMPLER(scan_sampler), uv, dx, dy).xy * 2.0f - 1.0f;
+    float4 orm = GET_TEXTURE(material_texture_index_packed).SampleGrad(GET_SAMPLER(scan_sampler), uv, dx, dy);
     if (material.is_albedo_srgb())
         pigment = srgb_to_linear(pigment);
     // The scan carries relative pigment around 1/3 linear. Preserve the
@@ -2137,7 +2140,20 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     else if (surface.is_pool())
     {
         float bubbles, curvature;
-        float2 slope = pool_slope(vertex.ocean_world_xz, max(length(dpdx_world), length(dpdy_world)), bubbles, curvature);
+        float pixel_size = max(length(dpdx_world), length(dpdy_world));
+        float2 slope = pool_slope(vertex.ocean_world_xz, pixel_size, bubbles, curvature);
+        // The mesh pivot drives the steady jet, while the solver follows the feet in world space.
+        float4 basin = buffer_frame.pool_wake;
+        if (basin.w > 0.0f && abs(position_world.y - basin.y) < 0.02f &&
+            all(abs(position_world.xz - vertex.ocean_world_xz - basin.xz) < 0.02f))
+        {
+            float2 uv = 0.5f + vertex.ocean_world_xz * basin.w;
+            float4 wake = tex_pool_wake.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0.0f);
+            float fade = 1.0f - smoothstep(0.03f, 0.12f, pixel_size);
+            slope += wake.xy * fade;
+            curvature += wake.z * fade;
+            bubbles = max(bubbles, wake.w * fade);
+        }
         normal = normalize(normal - float3(slope.x, 0.0f, slope.y) * material.normal);
         albedo.r = bubbles * saturate(material.normal);
         // Small-angle change in ray density at the floor, centred on

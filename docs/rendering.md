@@ -126,19 +126,19 @@ flowchart TD
 
 1. **Choose a screen location.** [Probe placement](../data/shaders/rt_gi_probe_place.hlsl) starts with one sample per 16×16 tile of the render image. Near a silhouette, the nearest probes might all land on the background. Aether checks 8×8 subtiles and adds probes where the existing ones miss a surface.
 2. **Find the surface in 3D.** The depth buffer gives the distance needed to reconstruct the visible point. The geometric normal tells the probe which way to face. A floor probe looks up, a ceiling probe looks down and a wall probe looks into the room.
-3. **Gather incoming light.** [Probe tracing](../data/shaders/rt_gi_probe_trace.hlsl) sends one hardware ray through each of 64 direction cells over the outward hemisphere. More rays point near the surface normal, where light contributes most to diffuse shading. The sample moves within each cell over time, giving narrow lights more chances to be seen. Rays can hit geometry outside the camera view.
+3. **Gather incoming light.** [Probe tracing](../data/shaders/rt_gi_probe_trace.hlsl) divides the outward hemisphere into 64 direction cells. More rays point near the surface normal, where light contributes most to diffuse shading. Each updated cell normally traces one ray. Where earlier rays alternated between a small emitter and its surroundings, Aether samples multiple parts of the cell and averages them. Rays can hit geometry outside the camera view.
 
 #### What gets saved
 
 | | Screen probes | World-space radiance cache |
 | --- | --- | --- |
 | Where | Points on currently visible surfaces, indexed by screen tile | Cells keyed by world position, distance level and dominant normal direction |
-| What | Directional incoming light, hit distances and a filtered irradiance texture | Average bounced RGB lighting, direct lighting, sky openness, sample count and last update |
+| What | Directional incoming light, hit distances, sky and emitter coverage, and filtered irradiance | Average bounced RGB lighting, direct lighting, sky openness, sample count and last update |
 | How it is used | Nearby pixels evaluate lighting for their own normals | Later rays reuse light at their hits, including off-screen hits. The cache also helps fill gaps between probes |
 
 [Probe filtering](../data/shaders/rt_gi_probe_filter.hlsl) combines measurements from nearby probes with compatible geometry. Nine spherical harmonic coefficients summarize how the light varies by direction. The shader evaluates them into a small texture so that two pixels with different normal-map directions can receive different lighting from the same probe.
 
-The [world cache](../data/shaders/common_radiance_cache.hlsl) stores a simpler average for the surface orientation. Nearby cells are 25 cm across and grow with camera distance. When you turn away from the red wall, its screen probes can disappear while its cached lighting remains available. Entries can age out or be replaced.
+The [world cache](../data/shaders/common_radiance_cache.hlsl) stores a simpler average for the surface orientation. Nearby cells are 25 cm across and grow with camera distance. When you turn away from the red wall, its screen probes can disappear while its cached lighting remains available. Entries can age out or be replaced. At a window edge, a direction that sees sky half the time contributes 50% sky visibility even if the other rays hit a nearby wall.
 
 #### How another bounce reaches the block
 

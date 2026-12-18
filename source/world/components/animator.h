@@ -152,9 +152,9 @@ namespace spartan
             m_strand_hair.SetEnabled(enabled);
         }
         bool GetStrandHairEnabled() const { return m_strand_hair.IsEnabled(); }
-        // Bodies positioned after skinning must finish the groom after their root moves.
-        void SetDeferStrandHair(bool defer) { m_defer_strand_hair = defer; }
-        void StepStrandHair();
+        // Bodies placed after skinning must publish world bounds and the groom at their final transform.
+        void SetLatePlacement(bool late) { m_late_placement = late; }
+        void FinalizePlacement();
         void SetHairGravity(float scale) { m_strand_hair.SetGravityScale(scale); }
         float GetHairGravity() const { return m_strand_hair.GetGravityScale(); }
         void SetHairWindResponse(float response) { m_strand_hair.SetWindResponse(response); }
@@ -193,6 +193,7 @@ namespace spartan
             float bend_correction = 0.0f;
             float previous_bend = 0.0f;
             math::Vector3 previous_ankle = math::Vector3::Zero;
+            math::Vector3 previous_sole = math::Vector3::Zero;
             // 0..1, how planted the clip has this foot, read off its height not off a ray
             float smooth_plant = 0.0f;
             // world space, converted to model space per frame so turning never tilts the sole
@@ -256,6 +257,7 @@ namespace spartan
         void EnsureDynamicBlas(Mesh* mesh);
         void MarkBlasNeedsRefit(Mesh* mesh);
         void PublishPoseBounds(Mesh* mesh);
+        void StepStrandHair();
         const std::vector<Render*>& ResolveSkinRenders(Mesh* mesh);
         bool IsSkinDue(Mesh* mesh);
         void ApplyHierarchy(
@@ -572,6 +574,6 @@ namespace spartan
         float m_emotion_intensity = 1.0f;
         bool m_talking_enabled = false;
         StrandHair m_strand_hair;
-        bool m_defer_strand_hair = false;
+        bool m_late_placement = false;
     };
 }

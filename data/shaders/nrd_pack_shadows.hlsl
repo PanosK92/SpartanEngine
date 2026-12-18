@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ====================
 #include "common.hlsl"
+#include "ray_traced_shadows_sampling.hlsl"
 #include "nrd/NRD.hlsli"
 //===============================
 
@@ -33,7 +34,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    const float2 uv = (thread_id.xy + 0.5f) / float2(resolution);
+    const float2 uv = rt_shadow_receiver_uv(thread_id.xy, float2(resolution));
     // point-sample full-res gbuffer depth so half-res sigma never blends foreground and background depths across thin silhouettes
     float depth  = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r;
     float view_z = depth > 0.0f ? linearize_depth(depth) : buffer_frame.camera_far * 2.0f;

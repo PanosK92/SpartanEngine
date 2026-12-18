@@ -69,6 +69,12 @@ namespace spartan
         // recenters the toroidal window on the focus and steps the dispersive fluid solver once per frame
         static void Tick(float dt, const math::Vector3& focus, float sea_level);
 
+        // A small enclosed surface uses the same solver at boot scale, with its own bed and reflecting rim.
+        // basin.xyz is the surface centre and basin.w the inside radius, in metres.
+        static constexpr uint32_t pool_resolution = 64;
+        static void DisplaceFoot(const math::Vector3& previous, const math::Vector3& sole);
+        static bool TickPool(float dt, const math::Vector4& basin, float depth, std::vector<uint16_t>& texels, math::Vector4& mapping);
+
         // metres the interactive fluid lifts the ocean surface at world xz, bilinear like the gpu
         static float SampleHeight(float world_x, float world_z);
         // xz holds count pairs of world x and z

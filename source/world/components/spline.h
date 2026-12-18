@@ -287,6 +287,7 @@ namespace spartan
 
         // whether the current settings add an embankment skirt to the cross-section
         bool UsesEmbankment() const;
+        void FitEmbankments(std::vector<SplineFrame>& frames) const;
 
         // keep the finished deck in world space so the terrain can grade itself to it
         void CacheCarveSamples(const std::vector<SplineFrame>& frames);

@@ -2354,8 +2354,9 @@ namespace spartan
         }
         if (selected != m_pose_offset)
         {
-            if (m_pose_changed_frame != Renderer::GetFrameNumber()) m_previous_pose_offset = GetRenderVertexOffset();
-            m_pose_changed_frame = Renderer::GetFrameNumber();
+            const uint64_t frame = Entity::GetTransformHistoryEpoch();
+            if (m_pose_changed_frame != frame) m_previous_pose_offset = GetRenderVertexOffset();
+            m_pose_changed_frame = frame;
             m_pose_offset = selected;
         }
         return selected != UINT32_MAX;
@@ -2363,7 +2364,7 @@ namespace spartan
 
     uint32_t Mesh::GetRenderPreviousDelta(uint32_t vertex_offset) const
     {
-        if (m_crowd_clip && m_pose_changed_frame == Renderer::GetFrameNumber())
+        if (m_crowd_clip && m_pose_changed_frame == Entity::GetTransformHistoryEpoch())
             return m_previous_pose_offset - GetRenderVertexOffset();
         return m_pose_offset != UINT32_MAX ? 0u : GeometryBuffer::GetPreviousVertexOffset(vertex_offset);
     }

@@ -1810,7 +1810,7 @@ namespace spartan
 
     void Spline::JunctionSolve::HashNetwork()
     {
-        network_hash.Add(uint32_t(5)); // per-connected-network junction solver and border generator version
+        network_hash.Add(uint32_t(6)); // junctions include terrain-fitted banks
         cache_network = !roads.empty();
         for (const Road& road : roads)
         {
@@ -1829,7 +1829,8 @@ namespace spartan
             for (float value : {spline->m_road_width, spline->m_road_width_end, spline->m_smoothing_length,
                 spline->m_max_grade_degrees, spline->m_grade_smoothing, spline->m_max_cut,
                 spline->m_sidewalk_width, spline->m_sidewalk_ramp_t, spline->m_curb_height,
-                spline->m_embankment_slope_degrees, spline->m_embankment_max_height, spline->m_terrain_offset}) network_hash.Add(value);
+                spline->m_embankment_slope_degrees, spline->m_embankment_max_height, spline->m_terrain_offset,
+                spline->m_carve_bed_drop}) network_hash.Add(value);
         }
         for (const auto& [name, members] : nodes)
         {
@@ -2307,6 +2308,7 @@ namespace spartan
                 frame.tangent = (road.frames[next].position - road.frames[previous].position).Normalized();
                 frame.up = frame.right.Cross(frame.tangent).Normalized();
             }
+            spline->FitEmbankments(road.frames);
             spline->CacheCarveSamples(road.frames);
             for (const auto& [j, cut] : cuts_by_road[r])
             {
@@ -2314,6 +2316,112 @@ namespace spartan
                 for (size_t i = cut.lo; i <= cut.hi && i < spline->m_carve_samples.size(); i++)
                     spline->m_carve_samples[i].half_width = max(spline->m_carve_samples[i].half_width, junctions[j].radius);
             }
+        }
+    }
+
+    // Fade the gravel shelf onto the straight bank at the end of each approach.
+    static vector<float> shelf_blends(const vector<SplineFrame>& frames, const vector<uint8_t>& junctions)
+    {
+        vector<float> blend(frames.size());
+        for (size_t i = 1; i < frames.size(); ++i)
+            if (i - 1 >= junctions.size() || !junctions[i - 1])
+                blend[i] = blend[i - 1] + (frames[i].distance - frames[i - 1].distance);
+        blend.back() = 0.0f;
+        for (size_t i = frames.size() - 1; i > 0; --i)
+            blend[i - 1] = i - 1 < junctions.size() && junctions[i - 1] ? 0.0f :
+                min(blend[i - 1], blend[i] + (frames[i].distance - frames[i - 1].distance));
+        for (float& value : blend)
+        {
+            const float t = clamp(value / 8.0f, 0.0f, 1.0f);
+            value = t * t * (3.0f - 2.0f * t);
+        }
+        return blend;
+    }
+
+    static float shelf_width(float d, float blend, const Vector3& right, float side, float& hollow)
+    {
+        const float end_width = .85f + .08f * sinf(d * .047f) + .035f * sinf(d * .119f);
+        const float phase = side * 1.8f + right.x * 4.3f + right.z * 2.7f;
+        hollow = sinf(d * .19f + phase);
+        const float width = 1.35f + .13f * sinf(d * .063f + phase) + .09f * hollow + .045f * sinf(d * .63f - phase);
+        return end_width + (width - end_width) * blend;
+    }
+
+    // Measure at the actual toe, beyond both the sidewalk and the gravel shelf.
+    // The sculpted seed stays stable across rebuilds. Leave an overlap for the
+    // fine terrain triangles, and allow for the road bed cutting into the seed.
+    static float bank_gap(const Terrain* terrain, const Vector3& toe, float bed_y)
+    {
+        float ground;
+        if (!terrain || !terrain->SampleHeightBase(toe.x, toe.z, ground)) return 0.0f;
+        return max(0.0f, toe.y - min(ground, bed_y) + 0.18f);
+    }
+
+    void Spline::FitEmbankments(vector<SplineFrame>& frames) const
+    {
+        if (!UsesEmbankment() || frames.size() < 2) return;
+        const Terrain* terrain = Terrain::FindActive();
+        if (!terrain) return;
+
+        const Matrix matrix = m_entity_ptr->GetMatrix();
+        const bool gravel = road_surface::Enabled(m_entity_ptr);
+        const auto blends = gravel ? shelf_blends(frames, m_junction_segments) : vector<float>();
+        const float minimum = applied_terrain_offset(m_terrain_offset);
+        const float maximum = max(minimum, m_embankment_max_height);
+        const float run = 1.0f / tanf(clamp(m_embankment_slope_degrees, 5.0f, 89.0f) * deg_to_rad);
+        struct Bank { Vector3 start, direction; float depth, bed, gap; };
+        vector<Bank> banks(frames.size());
+        for (float side : {-1.0f, 1.0f})
+        {
+            for (size_t i = 0; i < frames.size(); ++i)
+            {
+                const SplineFrame& f = frames[i];
+                const float width = m_road_width + (m_road_width_end - m_road_width) * f.t;
+                float hollow;
+                const float shelf = gravel ? shelf_width(f.distance, blends[i], frames.front().right, side, hollow) : 0.0f;
+                const float offset = width * 0.5f + GetSidewalkWidthAt(f.t) + shelf;
+                Bank& bank = banks[i];
+                bank.start = matrix * (f.position + f.right * (offset * side));
+                bank.direction = matrix * (f.right * (run * side) - f.up) - matrix * Vector3::Zero;
+                bank.depth = clamp(side < 0 ? f.fill_left : f.fill_right, minimum, maximum);
+                bank.bed = CarvesTerrain() ? (matrix * f.position).y - m_carve_bed_drop : numeric_limits<float>::max();
+            }
+
+            // Deepening a bank moves its toe farther downhill. Recheck the new
+            // footprint and both ends of any chord that spans a depression.
+            for (int pass = 0; pass < 8; ++pass)
+            {
+                Vector3 previous;
+                for (size_t i = 0; i < banks.size(); ++i)
+                {
+                    Bank& b = banks[i];
+                    const Vector3 toe = b.start + b.direction * b.depth;
+                    b.gap = bank_gap(terrain, toe, b.bed);
+                    if (i && !IsJunctionSegment(i - 1))
+                    {
+                        Bank& a = banks[i - 1];
+                        const uint32_t steps = max(1u, static_cast<uint32_t>(ceilf(previous.Distance(toe))));
+                        for (uint32_t k = 1; k < steps; ++k)
+                        {
+                            const float t = static_cast<float>(k) / steps;
+                            const float gap = bank_gap(terrain, previous + (toe - previous) * t, a.bed + (b.bed - a.bed) * t);
+                            a.gap = max(a.gap, gap);
+                            b.gap = max(b.gap, gap);
+                        }
+                    }
+                    previous = toe;
+                }
+                bool changed = false;
+                for (Bank& b : banks)
+                {
+                    if (b.gap < 0.005f || b.depth >= maximum) continue;
+                    b.depth = min(maximum, b.depth + b.gap / max(-b.direction.y, 0.1f));
+                    changed = true;
+                }
+                if (!changed) break;
+            }
+            for (size_t i = 0; i < frames.size(); ++i)
+                (side < 0 ? frames[i].fill_left : frames[i].fill_right) = banks[i].depth;
         }
     }
 
@@ -2351,7 +2459,10 @@ namespace spartan
                         depth = clamp(left ? frame.fill_left : frame.fill_right, minimum, max(minimum, spline->m_embankment_max_height));
                         run = depth / tanf(clamp(spline->m_embankment_slope_degrees, 5.0f, 89.0f) * deg_to_rad);
                         if (road_surface::Enabled(spline->m_entity_ptr))
-                            run += .85f + .08f * sinf(frame.distance * .047f) + .035f * sinf(frame.distance * .119f);
+                        {
+                            float hollow;
+                            run += shelf_width(frame.distance, 0.0f, frame.right, sign, hollow);
+                        }
                     }
                     const Matrix matrix = spline->m_entity_ptr->GetMatrix();
                     const Vector3 edge = frame.position + frame.right * (sign * width * .5f);
@@ -2408,6 +2519,14 @@ namespace spartan
                         section = {edge, edge + Vector3::Up * height,
                             edge + outward * width + Vector3::Up * height,
                             edge + outward * (width + reach) - Vector3::Up * depth};
+                        if (depth > 0.0f)
+                        {
+                            const Spline* a = roads[border.a.road].spline;
+                            const Spline* b = roads[border.b.road].spline;
+                            const float maximum = a->m_embankment_max_height * (1 - t) + b->m_embankment_max_height * t;
+                            const float bed = edge.y - (a->m_carve_bed_drop * (1 - t) + b->m_carve_bed_drop * t);
+                            section[3].y -= min(max(0.0f, maximum - depth), bank_gap(ground.terrain, section[3], bed));
+                        }
                     }
                     for (size_t side = 0; side < 3; side++)
                     {
@@ -2811,6 +2930,7 @@ namespace spartan
         // resolve the profile and extrude it along the spline
         vector<Vector2> profile_points = GetProfilePoints();
         bool close_profile             = IsProfileClosed();
+        FitEmbankments(frames);
         GenerateMesh(frames, profile_points, close_profile);
 
         CacheCarveSamples(frames);
@@ -3801,9 +3921,7 @@ namespace spartan
             frame.t        = sample_ts[i];
             frame.distance = accumulated_distance;
 
-            // the skirt always reaches down to the untouched ground, the terrain carve fills most of
-            // that volume and swallows it, what stays visible is wherever the terrain grid was too
-            // coarse to follow the road, which is exactly where a gap would otherwise show
+            // Initial depth at the pavement. Fit the outer bank after junction grading.
             if (m_conform_to_terrain)
             {
                 frame.fill_left  = max(world_positions[i].y - edge_ground_left[i], 0.0f);
@@ -4294,21 +4412,8 @@ namespace spartan
         vector<Vector2> previous_profile;
         vector<float> previous_u;
 
-        // Fade the shelf into the junction skirt over metres, independent of
-        // how densely the curve was sampled on each side of a junction.
         const bool gravel_shelf = layered_finish && embankment;
-        vector<float> border_distance;
-        if (gravel_shelf)
-        {
-            border_distance.resize(frames.size());
-            for (uint32_t i = 1; i <= total_samples; ++i)
-                if (i-1 >= m_junction_segments.size() || !m_junction_segments[i-1])
-                    border_distance[i] = border_distance[i-1] + (frames[i].distance - frames[i-1].distance);
-            border_distance.back() = 0.0f;
-            for (uint32_t i = total_samples; i > 0; --i)
-                border_distance[i-1] = i-1 < m_junction_segments.size() && m_junction_segments[i-1] ? 0.0f :
-                    min(border_distance[i-1], border_distance[i] + (frames[i].distance - frames[i-1].distance));
-        }
+        const auto blends = gravel_shelf ? shelf_blends(frames, m_junction_segments) : vector<float>();
 
         for (uint32_t i = 0; i < frames.size(); i++)
         {
@@ -4347,19 +4452,15 @@ namespace spartan
                 // Carry gravel under the posts at 0.8 m before dropping to the
                 // bank. At a trimmed end split the original skirt on its line
                 // so the adjoining junction border still shares both endpoints.
-                const float t = clamp(border_distance[i] / 8.0f, 0.0f, 1.0f);
-                const float blend = t * t * (3.0f - 2.0f * t);
+                const float blend = blends[i];
                 const float d = frame.distance;
                 // Match the skirt built by JunctionSolve at a cut. Farther out,
                 // each side follows its own eroded margin. The paved cross
                 // section, line positions and the room under posts stay fixed.
-                const float end_width = .85f + .08f * sinf(d * .047f) + .035f * sinf(d * .119f);
                 auto shelf = [&](Vector2& toe, const Vector2& edge, float side)
                 {
-                    const float phase = side * 1.8f + frames.front().right.x * 4.3f + frames.front().right.z * 2.7f;
-                    const float hollow = sinf(d * .19f + phase);
-                    const float width = 1.35f + .13f * sinf(d * .063f + phase) + .09f * hollow + .045f * sinf(d * .63f - phase);
-                    const float verge = end_width + (width - end_width) * blend;
+                    float hollow;
+                    const float verge = shelf_width(d, blend, frames.front().right, side, hollow);
                     toe.x += side * verge;
                     // A 4 to 7 percent crossfall sheds water onto the bank.
                     // Limit the fall on shallow fills so the skirt never folds.

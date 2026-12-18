@@ -64,6 +64,7 @@ Texture2D<float4> tex_ocean_shore : register(t78);
 // interactive ocean wake and its previous frame, r = metres above the fft surface, g = surface foam, b = subsurface bubbles, a = turbulence, toroidal so it is sampled with wrap, see sample_ocean_wake
 Texture2D<float4> tex_ocean_wake          : register(t73);
 Texture2D<float4> tex_ocean_wake_previous : register(t74);
+Texture2D<float4> tex_pool_wake           : register(t47); // slope xz, curvature, foam
 
 // Unified air/water transport, shared by scene composition and transparency.
 Texture3D<float4> tex_fog_extinction    : register(t35); // r = air extinction, g = water fraction of the cell
