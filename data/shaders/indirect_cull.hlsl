@@ -162,6 +162,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThread
                         float branch = (2.4f + 2.5f * gust) * DEG_TO_RAD * (length(offset - up * height) + radius_world);
                         center_world = world[3].xyz + mul(rotation_matrix(axis_drive.xyz, angle), offset);
                         padding = trunk + tree_wind_response() * (branch + 0.06f) + 0.005f;
+                        padding += vegetation_blocker_padding(center_world, radius_world + padding);
                     }
                     radius_world += padding;
                 }

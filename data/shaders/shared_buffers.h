@@ -95,6 +95,16 @@ struct LensDrop
     SHARED_FLOAT  padding2;
 };
 
+// Static tree contacts are independent of the moving, ground-level spring field.
+#define VEGETATION_BLOCKER_COUNT 8
+struct VegetationBlocker
+{
+    SHARED_FLOAT4 center;  // xyz world centre, w distance fade
+    SHARED_FLOAT4 right;   // unit axes, w half extent in metres
+    SHARED_FLOAT4 up;
+    SHARED_FLOAT4 forward;
+};
+
 #define OCEAN_HULL_COUNT 4
 struct FrameBufferData
 {
@@ -308,6 +318,12 @@ struct FrameBufferData
 
     // quantized camera anchor for proximity-weighted emissive triangle importance sampling (xyz = anchor, w = inv_radius_sq)
     SHARED_FLOAT4 restir_emissive_anchor;
+
+    SHARED_FLOAT3 vegetation_blocker_min;
+    SHARED_UINT   vegetation_blocker_count;
+    SHARED_FLOAT3 vegetation_blocker_max;
+    SHARED_UINT   vegetation_blocker_pad;
+    VegetationBlocker vegetation_blockers[VEGETATION_BLOCKER_COUNT];
 
 #ifdef __cplusplus
     void set_bit(const bool set, const uint32_t bit)

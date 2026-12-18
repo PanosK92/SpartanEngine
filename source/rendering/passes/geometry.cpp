@@ -3417,6 +3417,14 @@ namespace spartan
 
     void Renderer::UpdateFrameCb_VegetationInteraction()
     {
+        // Buildings also deflect branches in the editor and in worlds without vehicles.
+        const auto& interaction = GetSurfaceInteraction();
+        auto& frame = Renderer::view().frame;
+        frame.vegetation_blocker_count = interaction.blocker_count;
+        frame.vegetation_blocker_min   = interaction.blocker_min;
+        frame.vegetation_blocker_max   = interaction.blocker_max;
+        copy_n(interaction.blockers.begin(), interaction.blocker_count, frame.vegetation_blockers);
+
         // the field belongs to the primary view, a preview keeps sampling the last one
         auto& state = m_pass_state.vegetation_interaction;
         if (IsSecondaryViewActive())
@@ -3427,7 +3435,6 @@ namespace spartan
         }
 
         state.dispatch = false;
-        const auto& interaction = GetSurfaceInteraction();
         const bool simulating = Engine::IsFlagSet(EngineMode::Playing);
         RHI_Shader* shader = GetShader(Renderer_Shader::vegetation_interaction_c);
         if (!simulating || !interaction.id || !shader || !shader->IsCompiled())

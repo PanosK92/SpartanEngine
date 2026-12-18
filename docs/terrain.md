@@ -79,6 +79,12 @@ The default layers include pines, olives, scrub, limestone, grass, flowers and p
 
 Every tile carries a physics heightfield, so characters and cars stand on what is sculpted. Tires deform soft terrain (`terrain.deformation*` cvars, see [Console variables](console_variables.md)) and vehicles push vegetation aside.
 
+## Keeping branches outside buildings
+
+Add a Volume to a child entity of the building and give the child the tag `vegetation_blocker`. Fit its local box to the walls and roof, with the base at ground level. Use separate boxes for wings of different heights. The boxes follow the building's position, rotation and scale. They leave doorways open to players and cars.
+
+Wind-animated branches and leaves bend around the sides or over the top in both the editor and Play mode. The renderer uses up to eight nearby boxes at full strength within 120 metres and fades contact out by 160 metres. Use `terrain_no_scatter` on the foundation to prevent new plants from taking root indoors.
+
 ## From tools
 
 The [MCP bridge](mcp.md) can do the same work without the editor: `terrain_create` builds a flat terrain, `terrain_get` reports its state, `terrain_sculpt` applies a brush at world positions, and `terrain_scatter_get` and `terrain_scatter_set` read and edit the scatter layers.

@@ -6,6 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #pragma once
+#include "../resources/buffers.h"
 #include "../../math/vector3.h"
 #include "../../math/vector4.h"
 #include <array>
@@ -56,5 +57,8 @@ namespace spartan
         std::array<SurfaceContact, surface_contact_max> contacts{};
         std::array<SurfaceInteractor, surface_interactor_max> interactors{};
         uint32_t interactor_count = 0;
+        std::array<VegetationBlocker, VEGETATION_BLOCKER_COUNT> blockers{};
+        uint32_t blocker_count = 0;
+        math::Vector3 blocker_min, blocker_max;
     };
 }

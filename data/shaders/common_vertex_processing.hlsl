@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #define SPARTAN_COMMON_VERTEX_PROCESSING
 
 #include "common.hlsl"
+#include "common_vegetation.hlsl"
 #include "terrain_deformation.hlsl"
 #if defined(GRASS_INSTANCED)
 #include "grass_body.hlsl"
@@ -904,6 +905,7 @@ void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, flo
             tangent_world = normalize(mul(bend, tangent_world));
 #endif
             apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up, h * flex, time_offset, position_world);
+            bend_around_buildings(position_world);
             return;
         }
         float root_weight = smoothstep(0.0f, 0.4f, height);
@@ -957,6 +959,7 @@ void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, flo
 
     apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up,
         vegetation_flex(position_rest - instance_pos, instance_up), time_offset, position_world);
+    bend_around_buildings(position_world);
 }
 
 struct vertex_processing

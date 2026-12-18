@@ -16,9 +16,11 @@
 #include "../entity.h"
 #include "../components/camera.h"
 #include "../components/physics.h"
+#include "../components/volume.h"
 #include "terrain_deformation.h"
 #include "../../rendering/materials/surface_interaction.h"
 #include <algorithm>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -137,6 +139,71 @@ namespace spartan::vegetation_interaction
         return shape.velocity.IsFinite() && shape.center.IsFinite();
     }
 
+    // Use the world's volume list, not the full scene or the streamed physics grid. A
+    // building can use several local boxes, all following the building's transform.
+    inline void GatherBlockers(SurfaceInteraction& result, const Vector3& camera)
+    {
+        struct Candidate
+        {
+            float distance;
+            Entity* entity;
+            BoundingBox bounds;
+        };
+        static const std::string tag = "vegetation_blocker";
+        static std::vector<Candidate> nearby;
+        constexpr float reach = 160.0f;
+        constexpr float fade_distance = 40.0f;
+        nearby.clear();
+        for (Entity* entity : World::GetEntitiesWithVolume())
+        {
+            if (!entity->GetActive() || !entity->HasTag(tag))
+                continue;
+            const Volume* volume = entity->GetComponent<Volume>();
+            if (!volume)
+                continue;
+            const BoundingBox bounds = volume->GetBoundingBox() * entity->GetMatrix();
+            const float distance = Vector3::Distance(camera, bounds.GetClosestPoint(camera));
+            if (distance < reach)
+                nearby.push_back({distance, entity, bounds});
+        }
+
+        // Only select by distance when over budget. Keep the contact order stable
+        // when the camera moves between overlapping boxes.
+        if (nearby.size() > result.blockers.size())
+        {
+            std::partial_sort(nearby.begin(), nearby.begin() + result.blockers.size(), nearby.end(),
+                [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
+            nearby.resize(result.blockers.size());
+        }
+        std::sort(nearby.begin(), nearby.end(), [](const Candidate& a, const Candidate& b) {
+            return a.entity->GetObjectId() < b.entity->GetObjectId();
+        });
+
+        BoundingBox combined;
+        result.blocker_count = 0;
+        for (const Candidate& candidate : nearby)
+        {
+            Entity* entity = candidate.entity;
+            const BoundingBox& box = entity->GetComponent<Volume>()->GetBoundingBox();
+            const Vector3 extent = box.GetExtents() * entity->GetScale().Abs();
+            if (!extent.IsFinite() || std::min({extent.x, extent.y, extent.z}) <= 0.0f)
+                continue;
+            combined.Merge(candidate.bounds);
+            const float fade = std::min(1.0f, (reach - candidate.distance) / fade_distance);
+            result.blockers[result.blocker_count++] = {
+                Vector4(entity->GetMatrix() * box.GetCenter(), fade),
+                Vector4(entity->GetRight(), extent.x),
+                Vector4(entity->GetUp(), extent.y),
+                Vector4(entity->GetForward(), extent.z)
+            };
+        }
+        if (result.blocker_count)
+        {
+            result.blocker_min = combined.GetMin();
+            result.blocker_max = combined.GetMax();
+        }
+    }
+
     // fills the interactor list, the field centre and the footstep contacts of the frame
     inline void Gather(SurfaceInteraction& result, Car* nearest_car)
     {
@@ -145,6 +212,8 @@ namespace spartan::vegetation_interaction
         Camera* camera = World::GetCamera();
         if (!camera)
             return;
+
+        GatherBlockers(result, camera->GetEntity()->GetPosition());
 
         const bool paused = Engine::IsFlagSet(EngineMode::Paused);
         const float dt    = paused ? 0.0f : static_cast<float>(Timer::GetDeltaTimeSec());

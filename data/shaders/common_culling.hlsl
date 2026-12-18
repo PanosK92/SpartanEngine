@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #ifndef SPARTAN_COMMON_CULLING
 #define SPARTAN_COMMON_CULLING
+#include "common_vegetation.hlsl"
 
 // Spread a large mesh across multiple workgroups when there are few instance batches.
 static const uint meshlet_cull_group_size = 32u;
@@ -20,7 +21,8 @@ static const uint survivor_split_draw = 0x80000000u;
 // centimetre leaf detail. Includes distance from the root for canopy-only bounds.
 float tree_wind_cull_padding(float3 center, float radius, float3 root)
 {
-    return (length(center - root) + radius) * 0.16f + 0.05f;
+    float sway = (length(center - root) + radius) * 0.16f + 0.05f;
+    return sway + vegetation_blocker_padding(center, radius + sway);
 }
 
 // extracts the four side planes of the camera frustum from view_projection in world space
