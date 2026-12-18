@@ -9,20 +9,18 @@ Commercial use requires written permission and negotiated payment terms.
 
 #if defined(_WIN32)
 #include "video.h"
+#include "video_media.h"
+#include "video_edit.h"
 #include "../core/window.h"
 #include "../audio/audio_capture.h"
+#include "../world/entity.h"
+#include "../world/components/camera.h"
 #include "../rendering/renderer.h"
 #include "../rendering/render_thread.h"
 #include "../rhi/texture.h"
 #include <thread>
 
 SP_WARNINGS_OFF
-#include <Windows.h>
-#include <mfapi.h>
-#include <mferror.h>
-#include <mfidl.h>
-#include <mfreadwrite.h>
-#include <wrl/client.h>
 #include <SDL3/SDL.h>
 SP_WARNINGS_ON
 
@@ -33,6 +31,10 @@ namespace spartan::Video
 {
     namespace
     {
+        using media::check;
+        using media::MediaSession;
+        using media::media_type;
+
         // Media Foundation timestamps are in 100 ns units. Capture time, not the
         // time a GPU fence completes, is what must line up with the microphone.
         constexpr int64_t second = 10'000'000;
@@ -58,37 +60,6 @@ namespace spartan::Video
             error_until = now() + 4 * second;
         }
 
-        void check(HRESULT result)
-        {
-            if (FAILED(result))
-                throw result;
-        }
-
-        struct MediaSession
-        {
-            MediaSession()
-            {
-                static const HMODULE platform = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-                static const HMODULE codecs = LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-                if (!platform || !codecs)
-                    throw runtime_error("Install the Windows Media Feature Pack to use video.");
-
-                check(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
-                const HRESULT result = MFStartup(MF_VERSION);
-                if (FAILED(result))
-                {
-                    CoUninitialize();
-                    check(result);
-                }
-            }
-
-            ~MediaSession()
-            {
-                MFShutdown();
-                CoUninitialize();
-            }
-        };
-
         template<typename F>
         bool with_media(const char* action, F work)
         {
@@ -109,15 +80,6 @@ namespace spartan::Video
                 fail(error.what());
             }
             return false;
-        }
-
-        ComPtr<IMFMediaType> media_type(const GUID& major, const GUID& subtype)
-        {
-            ComPtr<IMFMediaType> type;
-            check(MFCreateMediaType(&type));
-            check(type->SetGUID(MF_MT_MAJOR_TYPE, major));
-            check(type->SetGUID(MF_MT_SUBTYPE, subtype));
-            return type;
         }
 
         ComPtr<IMFMediaType> audio_type(bool compressed)
@@ -146,8 +108,22 @@ namespace spartan::Video
             mutex queue_mutex;
             deque<Frame> frames;
             uint32_t width = 0, height = 0;
-            atomic<int64_t> start = 0, stop = 0;
+            int64_t start = 0, stop = 0, paused_at = 0, paused_time = 0;
             int64_t last_request = -1, last_received = -1;
+            bool mic = false;
+            atomic<float> mic_level = 0.0f;
+            AudioCapture capture;
+            AudioCapture::Mix mix = {};
+            vector<Marker> markers;
+            int64_t marker_until = 0;
+
+            // Under queue_mutex, all media, UI and marker times use the same clock.
+            // Keep stop as a wall timestamp for the GPU readback timeout.
+            int64_t elapsed() const
+            {
+                const int64_t end = paused_at ? paused_at : (stop ? stop : now());
+                return start ? max<int64_t>(0, end - start - paused_time) : 0;
+            }
         } recorder;
 
         struct Encoder
@@ -219,30 +195,46 @@ namespace spartan::Video
         {
             Encoder encoder;
             encoder.open(path, game || mic);
-            AudioCapture capture;
+            AudioCapture& capture = recorder.capture;
             string error;
             if (!capture.Start(game, mic, error))
                 throw runtime_error(error);
 
-            const int64_t origin = now();
-            recorder.start = origin;
+            {
+                lock_guard lock(recorder.queue_mutex);
+                recorder.start = now();
+                if (recorder.paused_at)
+                {
+                    recorder.paused_at = recorder.start;
+                    if (!capture.Pause(true))
+                        throw runtime_error("Could not pause microphone capture.");
+                }
+            }
             const DWORD video_size = recorder.width * recorder.height * 3 / 2;
-            int64_t samples = 0;
+            int64_t samples = 0, elapsed = 0;
             Frame pending;
             while (true)
             {
-                const int64_t end = recorder.stop;
-                const int64_t elapsed = max<int64_t>(0, (end ? end : now()) - origin);
+                int64_t end;
+                bool paused;
+                AudioCapture::Mix mix;
+                {
+                    lock_guard lock(recorder.queue_mutex);
+                    end = recorder.stop;
+                    elapsed = recorder.elapsed();
+                    paused = recorder.paused_at != 0;
+                    mix = recorder.mix;
+                }
                 if (game || mic)
                 {
                     // Keep audio running through slow or missed renders.
                     constexpr int64_t block = rate / 50;
                     const int64_t target = elapsed * rate / second;
-                    while (target - samples >= (end ? 1 : block))
+                    while (target - samples >= (end || paused ? 1 : block))
                     {
                         int16_t pcm[block * AudioCapture::channels];
                         const auto count = static_cast<uint32_t>(min(block, target - samples));
-                        capture.Read(pcm, count);
+                        recorder.mic_level = capture.Read(pcm, count, mix);
                         const int64_t time = samples * second / rate;
                         samples += count;
                         encoder.write(encoder.audio, pcm, count * pcm_stride, time, samples * second / rate - time);
@@ -282,15 +274,33 @@ namespace spartan::Video
                 throw runtime_error("No frames were captured. Keep the game visible while recording.");
 
             encoder.write(encoder.video, pending.pixels.data(), video_size, pending.time,
-                max<int64_t>(1, recorder.stop.load() - origin - pending.time));
+                max<int64_t>(1, elapsed - pending.time));
             check(encoder.writer->Finalize());
         }
 
         void record(filesystem::path path, bool game, bool mic)
         {
-            if (with_media("record", [&] { encode(path, game, mic); }))
+            const bool saved_video = with_media("record", [&] { encode(path, game, mic); });
+            // An encoder failure can bypass Stop. Exclude further pause requests
+            // before destroying the worker's streams in that case too.
             {
-                SP_LOG_INFO("Saved video: %s", path.string().c_str());
+                lock_guard lock(recorder.queue_mutex);
+                recorder.state = Recorder::State::saving;
+            }
+            recorder.capture.Stop();
+            if (saved_video)
+            {
+                const string saved = Path();
+                SP_LOG_INFO("Saved video: %s", saved.c_str());
+                // The clip is already finalized. A notes error must not discard the video.
+                try
+                {
+                    SaveCapture(saved, recorder.markers, mic);
+                }
+                catch (const exception& error)
+                {
+                    fail(string("Video saved, but feedback could not be saved. ") + error.what());
+                }
             }
             else
             {
@@ -308,9 +318,10 @@ namespace spartan::Video
         {
             thread worker;
             atomic<bool> active = false, paused = false;
+            atomic<float> speed = 1.0f;
             atomic<int64_t> seek = -1, position = 0, duration = 0;
             mutex preview_mutex;
-            vector<uint8_t> pixels;
+            vector<uint8_t> pixels, displayed;
             uint32_t width = 0, height = 0;
             shared_ptr<RHI_Texture> preview;
         } player;
@@ -327,12 +338,13 @@ namespace spartan::Video
             vector<uint8_t> rgba;
             bool video_done = false, audio_done = false;
 
-            void open(const filesystem::path& path)
+            int64_t open_video(const string& path)
             {
-                check(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader));
+                const filesystem::path file = u8string(path.begin(), path.end());
+                check(MFCreateSourceReaderFromURL(file.c_str(), nullptr, &reader));
                 PROPVARIANT duration = {};
                 check(reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &duration));
-                player.duration = duration.uhVal.QuadPart;
+                const int64_t length = duration.uhVal.QuadPart;
                 PropVariantClear(&duration);
 
                 auto video = media_type(MFMediaType_Video, MFVideoFormat_NV12);
@@ -343,7 +355,11 @@ namespace spartan::Video
                 if (width < 2 || height < 2 || width > 4096 || height > 4096 || ((width | height) & 1))
                     throw runtime_error("Unsupported recording dimensions.");
                 coded_height = height;
+                return length;
+            }
 
+            void open_audio()
+            {
                 ComPtr<IMFMediaType> sound;
                 if (SUCCEEDED(reader->GetNativeMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, &sound)))
                 {
@@ -358,7 +374,7 @@ namespace spartan::Video
             ComPtr<IMFSample> read(DWORD stream, int64_t& time)
             {
                 ComPtr<IMFSample> sample;
-                while (player.active && !sample)
+                while (!sample)
                 {
                     DWORD flags = 0;
                     check(reader->ReadSample(stream, 0, nullptr, &flags, &time, &sample));
@@ -383,7 +399,7 @@ namespace spartan::Video
 
             void queue_audio(int64_t position)
             {
-                while (output && !audio_done && audio_until < position + second / 8)
+                while (output && !audio_done && player.active && player.seek < 0 && audio_until < position + second / 8)
                 {
                     int64_t time = 0;
                     auto sample = read(MF_SOURCE_READER_FIRST_AUDIO_STREAM, time);
@@ -406,7 +422,7 @@ namespace spartan::Video
                 }
             }
 
-            void show(IMFSample* sample)
+            void convert(IMFSample* sample)
             {
                 ComPtr<IMFMediaBuffer> buffer;
                 check(sample->ConvertToContiguousBuffer(&buffer));
@@ -420,11 +436,6 @@ namespace spartan::Video
                 buffer->Unlock();
                 if (!ok)
                     throw runtime_error("Could not convert the decoded frame.");
-
-                lock_guard lock(player.preview_mutex);
-                player.width = width;
-                player.height = height;
-                player.pixels.swap(rgba);
             }
 
             void run()
@@ -432,11 +443,15 @@ namespace spartan::Video
                 ComPtr<IMFSample> next;
                 int64_t frame_time = 0;
                 int64_t origin = now();
+                int64_t offset = 0;
+                float speed = 1.0f;
                 bool paused = false;
                 bool prime = true;
                 while (player.active)
                 {
-                    const int64_t target = player.seek.exchange(-1);
+                    // The editor can jump straight to a marker before open_video
+                    // has returned a duration. Clamp on this thread once known.
+                    const int64_t target = min(player.seek.exchange(-1), player.duration.load());
                     if (target >= 0)
                     {
                         PROPVARIANT value = {};
@@ -454,18 +469,31 @@ namespace spartan::Video
                         next.Reset();
                         prime = true;
                     }
-                    if (paused != player.paused)
+                    const float requested_speed = player.speed;
+                    const bool requested_pause = player.paused;
+                    if (paused != requested_pause || speed != requested_speed)
                     {
-                        paused = player.paused;
+                        paused = requested_pause;
+                        speed = requested_speed;
+                        // Rebase on the current media timestamp so a rate change
+                        // never rescales time already played. SDL uses the same
+                        // ratio on queued and future samples, including after seek.
+                        offset = player.position;
+                        origin = now();
                         if (output)
-                            SDL_PauseAudioStreamDevice(output.get());
-                        origin = now() - player.position;
-                        if (!paused && !prime && output)
-                            SDL_ResumeAudioStreamDevice(output.get());
+                        {
+                            if (!SDL_SetAudioStreamFrequencyRatio(output.get(), speed))
+                                throw runtime_error(SDL_GetError());
+                            if (paused)
+                                SDL_PauseAudioStreamDevice(output.get());
+                            else if (!prime)
+                                SDL_ResumeAudioStreamDevice(output.get());
+                        }
                     }
                     if (!paused || prime)
                     {
-                        const int64_t position = prime ? player.position.load() : min(now() - origin, player.duration.load());
+                        const int64_t elapsed = static_cast<int64_t>(static_cast<double>(now() - origin) * speed);
+                        const int64_t position = prime ? player.position.load() : min(offset + elapsed, player.duration.load());
                         player.position = position;
                         queue_audio(position);
                         ComPtr<IMFSample> due;
@@ -483,10 +511,17 @@ namespace spartan::Video
                             due = move(next);
                         }
                         if (due)
-                            show(due.Get());
+                        {
+                            convert(due.Get());
+                            lock_guard lock(player.preview_mutex);
+                            player.width = width;
+                            player.height = height;
+                            player.pixels.swap(rgba);
+                        }
                         if (prime)
                         {
-                            origin = now() - position;
+                            offset = position;
+                            origin = now();
                             if (!paused && output)
                                 SDL_ResumeAudioStreamDevice(output.get());
                             prime = false;
@@ -502,37 +537,91 @@ namespace spartan::Video
 
     bool IsRecording() { return recorder.state == Recorder::State::recording; }
     bool IsSaving()    { return recorder.state == Recorder::State::saving; }
-    string Directory() { return filesystem::current_path().string(); }
     string Path()      { lock_guard lock(status_mutex); return recording_path; }
     string Error()     { lock_guard lock(status_mutex); return last_error; }
     bool HasRecentError() { return error_until && now() < error_until; }
 
-    vector<Clip> ListRecordings()
-    {
-        vector<Clip> clips;
-        const filesystem::path active = IsRecording() || IsSaving() ? Path() : "";
-        error_code ec;
-        for (filesystem::directory_iterator it(Directory(), ec), end; !ec && it != end; it.increment(ec))
-        {
-            const auto& path = it->path();
-            if (path == active || path.extension() != ".mp4" || !path.filename().native().starts_with(L"recording_"))
-                continue;
-
-            error_code file_error;
-            const auto bytes = it->file_size(file_error);
-            if (!file_error && bytes != 0)
-                clips.push_back({path.string(), path.filename().string(), bytes});
-        }
-        // The timestamp in each file name sorts newest first.
-        sort(clips.begin(), clips.end(), [](const Clip& a, const Clip& b) { return a.name > b.name; });
-        return clips;
-    }
-
     double Elapsed()
     {
-        const int64_t start = recorder.start;
-        const int64_t end = recorder.stop;
-        return start ? max(0.0, static_cast<double>((end ? end : now()) - start) / second) : 0;
+        lock_guard lock(recorder.queue_mutex);
+        return static_cast<double>(recorder.elapsed()) / second;
+    }
+
+    bool IsMicrophoneActive()
+    {
+        lock_guard lock(recorder.queue_mutex);
+        return IsRecording() && recorder.mic && recorder.start && !recorder.paused_at;
+    }
+
+    float MicLevel()
+    {
+        return IsMicrophoneActive() ? recorder.mic_level.load() : 0.0f;
+    }
+
+    bool IsRecordingPaused()
+    {
+        lock_guard lock(recorder.queue_mutex);
+        return IsRecording() && recorder.paused_at;
+    }
+
+    void PauseRecording(bool paused)
+    {
+        lock_guard lock(recorder.queue_mutex);
+        if (!IsRecording() || paused == (recorder.paused_at != 0))
+            return;
+
+        if (recorder.start && !recorder.capture.Pause(paused))
+        {
+            recorder.stop = now();
+            recorder.state = Recorder::State::saving;
+            fail("Could not change the microphone state. Stopping the recording.");
+            return;
+        }
+        if (paused)
+        {
+            recorder.paused_at = now();
+        }
+        else
+        {
+            if (recorder.start)
+                recorder.paused_time += now() - recorder.paused_at;
+            recorder.paused_at = 0;
+            recorder.mic_level = 0.0f;
+        }
+    }
+
+    void AddMarker()
+    {
+        lock_guard lock(recorder.queue_mutex);
+        if (!IsRecording() || recorder.paused_at)
+            return;
+
+        Marker& marker = recorder.markers.emplace_back();
+        marker.seconds = static_cast<double>(recorder.elapsed()) / second;
+        marker.text = "Moment " + to_string(recorder.markers.size());
+        if (!World::IsLoadingFromFile())
+        {
+            marker.world = World::GetFilePath();
+            if (Camera* camera = World::GetCamera(); camera && camera->GetEntity())
+            {
+                marker.camera   = true;
+                marker.position = camera->GetEntity()->GetPosition();
+                marker.rotation = camera->GetEntity()->GetRotation();
+            }
+        }
+        recorder.marker_until = now() + second;
+    }
+
+    unsigned MarkerCount()
+    {
+        lock_guard lock(recorder.queue_mutex);
+        return static_cast<unsigned>(recorder.markers.size());
+    }
+
+    bool HasRecentMarker()
+    {
+        lock_guard lock(recorder.queue_mutex);
+        return IsRecording() && now() < recorder.marker_until;
     }
 
     bool Start(bool game, bool mic)
@@ -550,16 +639,30 @@ namespace spartan::Video
             return false;
         }
 
-        const time_t stamp = time(nullptr);
-        tm local = {};
-        localtime_s(&local, &stamp);
-        char stem[64];
-        strftime(stem, sizeof(stem), "recording_%Y-%m-%d_%H-%M-%S", &local);
-        filesystem::path path = filesystem::current_path() / (string(stem) + ".mp4");
-        // Reserve the name before handing it to the writer. Two editor instances
-        // can start a recording in the same project in the same second.
-        for (int i = 1; ; i++)
+        const string directory = Directory();
+        const filesystem::path folder = u8string(directory.begin(), directory.end());
+        error_code ec;
+        filesystem::create_directories(folder, ec);
+        if (ec)
         {
+            fail("Could not create the recordings folder. " + ec.message());
+            return false;
+        }
+        const string stem = RecordingStem();
+        filesystem::path path;
+        // Reserve the name before handing it to the writer. Two editor instances
+        // can start in the same second. Preserve orphaned notes as well.
+        for (int i = 0; ; i++)
+        {
+            const string filename = stem + (i ? "_" + to_string(i) : "") + ".mp4";
+            path = folder / u8string(filename.begin(), filename.end());
+            if (filesystem::exists(path.native() + L".notes.xml", ec))
+                continue;
+            if (ec)
+            {
+                fail("Could not check the recordings folder. " + ec.message());
+                return false;
+            }
             HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (file != INVALID_HANDLE_VALUE)
             {
@@ -568,16 +671,16 @@ namespace spartan::Video
             }
             if (GetLastError() != ERROR_FILE_EXISTS)
             {
-                fail("Could not create a recording in the project folder.");
+                fail("Could not create a video in the recordings folder.");
                 return false;
             }
-            path = filesystem::current_path() / (string(stem) + "_" + to_string(i) + ".mp4");
         }
         {
             lock_guard lock(status_mutex);
             last_error.clear();
             error_until = 0;
-            recording_path = path.string();
+            const auto utf8 = path.u8string();
+            recording_path.assign(utf8.begin(), utf8.end());
         }
 
         lock_guard lock(recorder.queue_mutex);
@@ -586,7 +689,12 @@ namespace spartan::Video
         recorder.width  = max(64u, static_cast<uint32_t>(size.x * scale) / 64 * 64);
         recorder.height = max(2u, static_cast<uint32_t>(round(size.y * recorder.width / size.x / 2)) * 2);
         recorder.last_request = recorder.last_received = -1;
-        recorder.start = recorder.stop = 0;
+        recorder.start = recorder.stop = recorder.paused_at = recorder.paused_time = 0;
+        recorder.markers.clear();
+        recorder.marker_until = 0;
+        recorder.mic = mic;
+        recorder.mic_level = 0.0f;
+        recorder.mix = { game_volume, microphone_volume, duck_game_audio };
         recorder.state = Recorder::State::recording;
         recorder.worker = thread(record, path, game, mic);
         return true;
@@ -599,6 +707,8 @@ namespace spartan::Video
         {
             recorder.stop = now();
             recorder.state = Recorder::State::saving;
+            if (recorder.start && !recorder.paused_at)
+                recorder.capture.Pause(true);
         }
     }
 
@@ -608,14 +718,14 @@ namespace spartan::Video
             return false;
 
         lock_guard lock(recorder.queue_mutex);
-        const int64_t start = recorder.start;
-        const int64_t time = now();
-        if (!start || !IsRecording() || recorder.frames.size() >= 3 ||
-            (time - start) * fps / second == recorder.last_request)
+        const int64_t elapsed = recorder.elapsed();
+        if (!recorder.start || !IsRecording() || recorder.paused_at || recorder.frames.size() >= 3 ||
+            elapsed * fps / second == recorder.last_request)
             return false;
 
-        recorder.last_request = (time - start) * fps / second;
-        timestamp = static_cast<uint64_t>(time);
+        // Bake pauses into the source timestamp. Readback can arrive after a resume.
+        recorder.last_request = elapsed * fps / second;
+        timestamp = static_cast<uint64_t>(recorder.start + elapsed);
         width = recorder.width;
         height = recorder.height;
         return true;
@@ -633,6 +743,50 @@ namespace spartan::Video
         recorder.last_received = elapsed * fps / second;
         if (recorder.frames.size() < 3)
             recorder.frames.push_back({ elapsed, vector<uint8_t>(bgra, bgra + width * height * 4) });
+    }
+
+    bool ReadThumbnail(const string& path, double& duration, vector<uint8_t>& rgba, uint32_t& width, uint32_t& height)
+    {
+        try
+        {
+            // No audio device, playback state or editor error popup for library scans.
+            MediaSession session;
+            Decoder decoder;
+            duration = static_cast<double>(decoder.open_video(path)) / second;
+            int64_t time = 0;
+            auto sample = decoder.read(MF_SOURCE_READER_FIRST_VIDEO_STREAM, time);
+            if (!sample)
+                return false;
+            // Avoid blank startup frames in older recordings. Bound the decode
+            // cost even for imported high-frame-rate videos.
+            for (int i = 0; i < 8 && time < min(0.25, duration * 0.25) * second; ++i)
+            {
+                auto next = decoder.read(MF_SOURCE_READER_FIRST_VIDEO_STREAM, time);
+                if (!next)
+                    break;
+                sample = move(next);
+            }
+            decoder.convert(sample.Get());
+
+            using Surface = unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+            Surface frame(SDL_CreateSurfaceFrom(decoder.width, decoder.height, SDL_PIXELFORMAT_RGBA32,
+                decoder.rgba.data(), decoder.width * 4), SDL_DestroySurface);
+            if (!frame)
+                return false;
+            const float scale = min({1.0f, 160.0f / decoder.width, 90.0f / decoder.height});
+            width  = max(1u, static_cast<uint32_t>(round(decoder.width * scale)));
+            height = max(1u, static_cast<uint32_t>(round(decoder.height * scale)));
+            Surface thumb(SDL_ScaleSurface(frame.get(), width, height, SDL_SCALEMODE_LINEAR), SDL_DestroySurface);
+            if (!thumb)
+                return false;
+            rgba.resize(width * height * 4);
+            for (uint32_t y = 0; y < height; ++y)
+                memcpy(rgba.data() + y * width * 4, static_cast<const uint8_t*>(thumb->pixels) + y * thumb->pitch, width * 4);
+            return true;
+        }
+        catch (HRESULT) {}
+        catch (const exception&) {}
+        return false;
     }
 
     void Play(const string& path)
@@ -654,7 +808,8 @@ namespace spartan::Video
             with_media("play", [&]
             {
                 Decoder decoder;
-                decoder.open(path);
+                player.duration = decoder.open_video(path);
+                decoder.open_audio();
                 decoder.run();
             });
             player.active = false;
@@ -666,12 +821,13 @@ namespace spartan::Video
         player.active = false;
         if (player.worker.joinable())
             player.worker.join();
-        player.pixels.clear();
+        vector<uint8_t>().swap(player.pixels);
+        vector<uint8_t>().swap(player.displayed);
     }
 
     void Pause(bool paused)
     {
-        if (!paused && player.position >= player.duration)
+        if (!paused && player.duration > 0 && player.position >= player.duration && player.seek < 0)
             Seek(0);
         player.paused = paused;
     }
@@ -680,15 +836,38 @@ namespace spartan::Video
     bool IsPlaying()       { return player.active; }
     double Position()      { return static_cast<double>(player.position) / second; }
     double Duration()      { return static_cast<double>(player.duration) / second; }
-    RHI_Texture* Preview() { return player.preview.get(); }
+    RHI_Texture* Preview() { return player.displayed.empty() ? nullptr : player.preview.get(); }
+    float PlaybackSpeed()  { return player.speed; }
+
+    void SetPlaybackSpeed(float speed)
+    {
+        player.speed = isfinite(speed) ? clamp(speed, 0.5f, 2.0f) : 1.0f;
+    }
+
+    bool CopyPreview(uint32_t& width, uint32_t& height, vector<uint8_t>& rgba)
+    {
+        if (!Preview())
+            return false;
+        width = player.preview->GetWidth();
+        height = player.preview->GetHeight();
+        rgba.assign(player.displayed.data(), player.displayed.data() + width * height * 4);
+        return true;
+    }
 
     void Seek(double seconds)
     {
-        player.seek = static_cast<int64_t>(clamp(seconds, 0.0, Duration()) * second);
+        if (isfinite(seconds))
+            player.seek = static_cast<int64_t>(clamp(seconds, 0.0, static_cast<double>(INT64_MAX / second)) * second);
     }
 
     void Tick()
     {
+        TickLibrary();
+        if (IsRecording())
+        {
+            lock_guard lock(recorder.queue_mutex);
+            recorder.mix = { game_volume, microphone_volume, duck_game_audio };
+        }
         if (!player.active)
         {
             if (player.preview)
@@ -710,6 +889,8 @@ namespace spartan::Video
                 RHI_Texture_Srv | RHI_Texture_Rtv, "video_preview");
         }
         Renderer::QueueTextureRegionUpload(player.preview, 0, 0, w, h, player.pixels.data());
+        // Keep exactly what the user can see, not a newer frame from the decoder.
+        player.displayed.swap(player.pixels);
         player.pixels.clear();
     }
 
@@ -720,6 +901,7 @@ namespace spartan::Video
             recorder.worker.join();
         Close();
         player.preview.reset();
+        ShutdownLibrary();
     }
 }
 #endif

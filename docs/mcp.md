@@ -60,9 +60,9 @@ For a terrain brush stroke, pass `points` as alternating world X and Z coordinat
 
 ### Record a walkthrough
 
-On Windows, call `engine_command` with `{"command":"video_recording","args":{"action":"start"}}`. The engine uses the same audio settings as F9. Microphone capture defaults to off and requires local opt-in each session. The command cannot change that setting.
+On Windows, call `engine_command` with `{"command":"video_recording","args":{"action":"start"}}`. Automated recordings use the editor's game audio setting and leave the microphone off. Starting a recording locally with the recorder button or **F9** uses both audio settings, which default to on.
 
-Use `stop` to finish and poll `status` until both `recording` and `saving` are false. Check `error` before using the returned MP4 `path`. The recorder panel can stay closed throughout.
+Use `stop` to finish and poll `status` until both `recording` and `saving` are false. The response includes `paused`, the number of `markers` and `elapsed` seconds excluding pauses. Check `error` before using the returned MP4 `path` in the project's `recordings/` folder. The recorder panel can stay closed throughout.
 
 ### Inspect a slow frame
 

@@ -301,13 +301,27 @@ namespace spartan
         }
 
 #ifdef _WIN32
-        // Packaged games can use the engine API without inheriting the development shortcut.
-        if (!GameManifest::IsPackaged() && Input::GetKeyDownUnblocked(KeyCode::F9))
+        // Keep the development shortcuts available in fullscreen and out of packaged games.
+        if (!GameManifest::IsPackaged())
         {
-            if (Video::IsRecording())
-                Video::Stop();
-            else
-                Video::Start(Video::game_audio, Video::microphone);
+            if (Input::GetKeyDownUnblocked(KeyCode::F9))
+            {
+                if (Video::IsRecording())
+                    Video::Stop();
+                else
+                {
+                    // Injected input follows the same microphone rule as video_recording.
+                    float remaining;
+                    Video::Start(Video::game_audio, Video::microphone && !Input::GetInjectedKey(KeyCode::F9, remaining));
+                }
+            }
+            else if (Video::IsRecording())
+            {
+                if (Input::GetKeyDownUnblocked(KeyCode::F10))
+                    Video::PauseRecording(!Video::IsRecordingPaused());
+                if (Input::GetKeyDownUnblocked(KeyCode::F8))
+                    Video::AddMarker();
+            }
         }
         Video::Tick();
 #endif

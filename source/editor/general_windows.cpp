@@ -606,7 +606,9 @@ license.)";
             { "Alt+Enter",    "Toggle fullscreen"        },
             { "F7",           "Toggle performance overlay" },
 #if defined(_WIN32)
+            { "F8",           "Mark the current moment while recording" },
             { "F9",           "Start or stop video recording" },
+            { "F10",          "Pause or resume video recording" },
 #endif
             { "F",            "Focus on entity"          }
         };

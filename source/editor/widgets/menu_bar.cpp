@@ -951,7 +951,7 @@ namespace
 
 #if defined(_WIN32)
                 ImGui::SameLine(0, button_gap());
-                toolbar_button(spartan::IconType::Camera, "Video Recorder (F9 to start or stop)", [](Widget* w) { return w->GetVisible(); },
+                toolbar_button(spartan::IconType::Camera, "Video Recorder\nF9  Start or stop\nF10  Pause or resume\nF8  Mark moment", [](Widget* w) { return w->GetVisible(); },
                     [](Widget* w) { w->SetVisible(!w->GetVisible()); }, editor->GetWidget<VideoRecorder>());
 #endif
                 ImGui::SameLine(0, button_gap());

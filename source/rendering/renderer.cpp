@@ -876,7 +876,9 @@ namespace spartan
                 return;
             }
 
-            video.requested = render_world && !Xr::IsSessionRunning() && Video::RequestFrame(slot.width, slot.height, slot.timestamp);
+            video.requested = render_world && !Xr::IsSessionRunning() &&
+                RHI_CommandList::PrepareColorBlit(RHI_Format::B8R8G8A8_Unorm) &&
+                Video::RequestFrame(slot.width, slot.height, slot.timestamp);
             video.include_hud = !Engine::IsFlagSet(EngineMode::EditorVisible) && !Renderer::m_present_in_renderer;
         }
 #endif

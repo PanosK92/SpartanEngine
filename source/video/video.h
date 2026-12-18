@@ -7,9 +7,11 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "../math/quaternion.h"
 
 namespace spartan
 {
@@ -19,25 +21,43 @@ namespace spartan
     {
         // Session preferences. Never open an input device until the user starts recording.
         inline bool game_audio = true;
-        inline bool microphone = false;
+        inline bool microphone = true;
+        inline bool duck_game_audio = true;
+        inline float game_volume = 1.0f;
+        inline float microphone_volume = 1.0f;
+        inline std::atomic<bool> auto_transcribe = true;
 
         bool Start(bool game_audio, bool microphone);
         void Stop();
         bool IsRecording();
         bool IsSaving();
+        bool IsMicrophoneActive();
+        float MicLevel();
+        void PauseRecording(bool paused);
+        bool IsRecordingPaused();
+        void AddMarker();
+        unsigned MarkerCount();
+        bool HasRecentMarker();
         double Elapsed();
         std::string Error();
         bool HasRecentError();
         std::string Directory();
         std::string Path();
 
-        struct Clip
+        struct Marker
         {
-            std::string path;
-            std::string name;
-            std::uintmax_t bytes;
+            double seconds = 0;
+            std::string text, world;
+            bool camera = false;
+            math::Vector3 position;
+            math::Quaternion rotation;
         };
-        std::vector<Clip> ListRecordings();
+
+        std::string RecordingStem();
+        void SaveCapture(const std::string& path, const std::vector<Marker>& markers, bool mic);
+        bool ReadThumbnail(const std::string& path, double& duration, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
+        void TickLibrary();
+        void ShutdownLibrary();
 
         void Play(const std::string& path);
         void Close();

@@ -300,6 +300,13 @@ namespace spartan
         static void Dispatch(RHI_Texture* texture, float resolution_scale = 1.0f);
         static void DispatchIndirect(RHI_Buffer* args_buffer, const uint32_t args_offset = 0);
         static void TraceRays(const uint32_t width, const uint32_t height);
+        // D3D12 builds a format-specific blit pipeline asynchronously. Readbacks
+        // must not consume the untouched destination while it is compiling.
+#if defined(API_GRAPHICS_D3D12)
+        static bool PrepareColorBlit(RHI_Format format);
+#else
+        static bool PrepareColorBlit(RHI_Format) { return true; }
+#endif
         static void Blit(RHI_Texture* source, RHI_Texture* destination, const bool blit_mips, const float source_scaling = 1.0f);
         static void Blit(RHI_Texture* source, RHI_SwapChain* destination);
         static void BlitToArrayLayer(RHI_Texture* source, RHI_Texture* destination, uint32_t dst_layer);

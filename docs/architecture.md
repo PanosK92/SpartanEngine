@@ -19,7 +19,7 @@ Engine directories and files use lowercase snake_case. Keep the original spellin
 | [`geometry`](../source/geometry) | `Mesh`, procedural geometry, tree generator, generated cache |
 | [`animation`](../source/animation) | Skeletons, clips, pose evaluation, IK and [animation file formats](../source/animation/io) |
 | [`audio`](../source/audio) | Audio mixer groups and capture of game audio and microphone input |
-| [`video`](../source/video) | [Video recording, playback and clip discovery](../source/video/video.h) on Windows |
+| [`video`](../source/video) | Video capture, playback, editing, clip management and offline transcription on Windows |
 | [`navigation`](../source/navigation) | Recast/Detour streamed navigation mesh |
 | [`network`](../source/network) | UDP client/server sessions, messages and transform replication |
 | [`input`](../source/input) | Keyboard, mouse, gamepad, steering wheel, input injection |
@@ -45,7 +45,7 @@ The [unity build files](../source/build/unity) list their members with relative 
 
 HLSL shaders are in [`data/shaders`](../data/shaders), shared with C++ through `shared_buffers.h`.
 
-On Windows, `spartan::Video` handles encoding, playback and clip discovery. The renderer captures frames and calls back into the UI to draw the HUD when needed. The [recorder panel](editor.md#video-recorder), F9 shortcut and [agent bridge](mcp.md#record-a-walkthrough) use the same engine service.
+On Windows, the [recorder panel](editor.md#video-recorder), keyboard shortcuts and [agent bridge](mcp.md#record-a-walkthrough) share [`spartan::Video`](../source/video/video.h). The renderer captures frames and calls back into the UI to draw the HUD when needed. The encoder timestamps audio, video and feedback markers on one clock that excludes pauses. The [library](../source/video/video_library.h) manages MP4s and their notes, [editing](../source/video/video_edit.h) exports clips and stills, and [transcription](../source/video/video_transcription.h) runs locally on a worker.
 
 ## Engine lifecycle
 

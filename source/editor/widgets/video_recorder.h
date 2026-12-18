@@ -9,7 +9,9 @@ Commercial use requires written permission and negotiated payment terms.
 
 #if defined(_WIN32)
 #include "widget.h"
-#include "video/video.h"
+#include "video/video_library.h"
+#include "video/video_edit.h"
+#include <unordered_set>
 
 class VideoRecorder : public Widget
 {
@@ -23,12 +25,31 @@ public:
     static void DrawGameIndicator();
 
 private:
+    void DrawCapture();
     void DrawLibrary(bool busy);
+    void DrawClip(const spartan::Video::Clip& clip);
     void DrawPlayer();
+    void DrawFrame(const ImVec2& box);
+    void DrawNotes();
+    void DrawTrim();
+    void DrawMarkup();
+    void OpenClip(const spartan::Video::Clip& clip, bool review);
+    void Notify(const std::string& message);
+    void SaveNotes();
+    void Seek(double seconds);
 
     std::vector<spartan::Video::Clip> m_clips;
-    std::string m_playing;
+    std::unordered_set<std::string> m_selected;
+    std::string m_playing, m_name, m_renaming, m_new_name, m_message;
+    double m_show_until = 0;
+    uint64_t m_revision = 0;
+    bool m_select = false, m_focus_name = false, m_dragging = false;
     bool m_refresh = true;
-    float m_seek = -1.0f;
+    bool m_speech = false, m_waiting_for_speech = false, m_circle = false, m_dirty = false;
+    float m_seek = -1.0f, m_in = 0.0f, m_out = -1.0f;
+    enum class Tool { Feedback, Trim, Annotate };
+    Tool m_tool = Tool::Feedback;
+    spartan::Video::Notes m_notes;
+    std::vector<spartan::Video::Annotation> m_marks;
 };
 #endif

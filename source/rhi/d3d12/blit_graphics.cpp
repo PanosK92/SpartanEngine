@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES =========================
 #include "pch.h"
 #include "../compiler.h"
+#include "../command_list.h"
 #include "../implementation.h"
 #include "../texture.h"
 #include "../directx_shader_compiler.h"
@@ -363,4 +364,9 @@ float main_ps_depth(VsOut v) : SV_Depth
 
         cmd_list->DrawInstanced(3, 1, 0, 0);
     }
+}
+
+bool spartan::RHI_CommandList::PrepareColorBlit(RHI_Format format)
+{
+    return d3d12_blit::get_or_create_pso(d3d12_format[rhi_format_to_index(format)], false) != nullptr;
 }

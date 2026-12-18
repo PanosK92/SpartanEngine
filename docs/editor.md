@@ -58,11 +58,33 @@ The scan follows saved paths, material and model dependencies, known engine conv
 
 Open the camera button beside **Screenshot** or choose **View > Widgets > Video Recorder**. On Windows, both DirectX 12 and Vulkan record the viewport. When the editor is hidden, the clip includes the game HUD. The recording timer stays out of the clip.
 
-1. Turn on **Microphone** to narrate using the default input device. It starts off each session. **Game audio** is independent and gets quieter in the recording when you enable the microphone.
-2. Press **F9** to start and again to stop, even with the panel closed. Wait for **Video saved** before sharing the file.
-3. Select a clip to play it. Pause or drag the timeline to review a moment. **Open folder** shows the files beside your screenshots in the active project folder.
+### Record a walkthrough
 
-Each recording is a timestamped MP4 with H.264 video and optional AAC audio. The recorder keeps the viewport aspect ratio, targets 30 fps at up to 1920 × 1080, and converts HDR output to SDR for sharing.
+1. **Game audio** and **Microphone** start checked each session. The default microphone opens when recording starts. Use the gear to adjust the two recording levels independently, lower game audio while speaking or turn off automatic transcription. These settings leave live game volume unchanged.
+2. Press **F9** to start, even with the panel closed. Check the mic meter in the panel as you speak. **F10** pauses and resumes recording without leaving a gap in the clip.
+3. Press **F8** as you describe each issue. A marker captures the time and, when available, the world and camera pose.
+4. Press **F9** again and wait for **Video saved**. The new MP4 has the world name and recording date in its filename. The recorder preserves the viewport aspect ratio, targets 30 fps at up to 1920 × 1080, and converts HDR to SDR. Video uses H.264 and optional audio uses AAC.
+
+### Manage recordings
+
+The library lists the newest clips first. The folder button opens `recordings/` in the current project. Older `recording_*.mp4` files in the project root still appear in the library.
+
+- Click a thumbnail to play, or click the flag to review feedback with the clip paused. Drag the timeline or change playback speed from 0.5× to 2×.
+- Click the pencil, type a name without the extension and press **Enter** to rename. Renaming an older clip moves it into `recordings/`.
+- Click the copy icon and paste into an app that accepts files, or drag a clip directly into the app.
+- Click the trash bin for one clip or use **Select** for several. **Undo** cancels the move to the Windows Recycle Bin for eight seconds. If the file is still being transcribed or exported, Spartan finishes the rename or deletion once the file is free. Closing the editor completes pending deletions.
+
+### Review and share
+
+**Feedback** lists editable markers and transcript lines. Click a timestamp to seek. To revisit a recorded camera pose, stop Play, open the same saved world, exit any camera override and click the marker's camera icon. Markers added during playback capture only the timestamp.
+
+Narrated recordings use local Windows speech recognition on the mixed audio. Install a Windows desktop speech recognition language if needed. **Transcript > Transcribe** can process an existing clip or retry a failed transcription. English phrases such as “please fix” and “too bright” suggest tasks. Correct the text and check the lines you want to share. **Copy feedback** copies the markers and checked lines in time order.
+
+Spartan stores feedback beside each clip in `<video>.mp4.notes.xml`. The library keeps it with the video on rename or deletion. Copying or dragging the MP4 shares the video alone.
+
+In **Trim**, seek to each boundary and choose **Set in** and **Set out**. **Save clip** exports a new MP4 with the selected range and adjusts the timestamps of notes in that range. The original stays intact.
+
+Choose **Save PNG** for a still, or open **Draw** and drag arrows or circles on the paused frame first. Save the PNG before changing frames or tools, which clears the drawing.
 
 ## Shortcuts
 
@@ -82,7 +104,9 @@ Each recording is a timestamped MP4 with H.264 video and optional AAC audio. The
 | **Z** | Cycle the gizmo pivot (median, active, individual) |
 | **Ctrl+Shift+B** | Build Game |
 | **Alt+Enter** | Fullscreen |
+| **F8** | Mark a moment and camera position while recording on Windows |
 | **F9** | Start or stop a video recording on Windows |
+| **F10** | Pause or resume a video recording on Windows |
 | **F12** | Save a gameplay screenshot as one Ultra HDR JPEG (<code>_hdr.jpg</code>) during HDR output or a PNG during SDR output |
 | **Ctrl+0** | Toggle VR |
 | **Ctrl+F** | Filter in most panels |

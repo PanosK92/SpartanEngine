@@ -48,6 +48,9 @@ namespace spartan
     bool AudioCapture::Start(bool game_audio, bool microphone, string& error)
     {
         Stop();
+        m_mic_peak = 0.0f;
+        m_duck_gain = 1.0f;
+        m_speech_hold = 0;
         error.clear();
         if (game_audio)
         {
@@ -65,7 +68,7 @@ namespace spartan
             m_microphone = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &capture_format, limit_queue, nullptr);
             if (!m_microphone || !SDL_ResumeAudioStreamDevice(m_microphone))
             {
-                error = string("Could not open the default microphone. ") + SDL_GetError();
+                error = string("Could not open the default microphone. Check your device or uncheck Microphone. ") + SDL_GetError();
                 Stop();
                 return false;
             }
@@ -75,6 +78,20 @@ namespace spartan
         {
             lock_guard<mutex> lock(tap_mutex);
             game_tap = m_game;
+        }
+        return true;
+    }
+
+    bool AudioCapture::Pause(bool paused)
+    {
+        // Suspend the sources immediately, preserving the last samples leading up
+        // to the pause even if the writer is still busy compressing a frame.
+        if (m_microphone && !(paused ? SDL_PauseAudioStreamDevice(m_microphone) : SDL_ResumeAudioStreamDevice(m_microphone)))
+            return false;
+        if (m_game)
+        {
+            lock_guard lock(tap_mutex);
+            game_tap = paused ? nullptr : m_game;
         }
         return true;
     }
@@ -99,10 +116,8 @@ namespace spartan
         SDL_PutAudioStreamData(game_tap, samples, bytes);
     }
 
-    void AudioCapture::Read(int16_t* samples, uint32_t frames)
+    float AudioCapture::Read(int16_t* samples, uint32_t frames, const Mix& mix)
     {
-        // Leave room for spoken commentary in the recording without changing live playback.
-        const float game_gain = m_microphone ? 0.32f : 1.0f;
         while (frames)
         {
             const uint32_t count        = min(frames, 512u);
@@ -114,13 +129,41 @@ namespace spartan
             if (m_microphone)
                 SDL_GetAudioStreamData(m_microphone, voice, bytes);
 
-            for (uint32_t i = 0; i < count * channels; i++)
+            // Detect speech on the mic alone. Hold across gaps between syllables and
+            // ramp both channels together so the mix doesn't click or pan.
+            float energy = 0.0f;
+            float peak = 0.0f;
+            for (uint32_t i = 0; i < count * channels; ++i)
             {
-                const float mixed = game[i] * game_gain + voice[i];
-                *samples++ = isfinite(mixed) ? static_cast<int16_t>(clamp(mixed, -1.0f, 1.0f) * 32767.0f) : 0;
+                voice[i] *= mix.microphone_volume;
+                energy += voice[i] * voice[i];
+                peak = max(peak, abs(voice[i]));
+            }
+            const float seconds = static_cast<float>(count) / sample_rate;
+            m_mic_peak = max(min(peak, 1.0f), m_mic_peak * expf(-seconds / 0.25f));
+            if (!mix.duck_game_audio || mix.microphone_volume == 0.0f)
+                m_speech_hold = 0;
+            else if (energy > count * channels * 0.015f * 0.015f) // about -36 dBFS RMS
+                m_speech_hold = sample_rate / 5;
+            else
+                m_speech_hold -= min(m_speech_hold, count);
+
+            const float target = m_speech_hold ? 0.32f : 1.0f;
+            const float ramp = target < m_duck_gain ? 0.006f : 0.25f;
+            const float step = (target - m_duck_gain) * (1.0f - expf(-seconds / ramp)) / count;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                m_duck_gain += step;
+                for (uint32_t c = 0; c < channels; ++c)
+                {
+                    const uint32_t j = i * channels + c;
+                    const float mixed = game[j] * mix.game_volume * m_duck_gain + voice[j];
+                    *samples++ = isfinite(mixed) ? static_cast<int16_t>(clamp(mixed, -1.0f, 1.0f) * 32767.0f) : 0;
+                }
             }
             frames -= count;
         }
+        return m_mic_peak;
     }
 
     void AudioCapture::Stop()

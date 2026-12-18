@@ -38,6 +38,8 @@
 /worlds_backup/
 /screenshot_*.jpg
 /recording_*.mp4
+/recording_*.mp4.notes.xml
+/recordings/
 /sequencer_renders/
 /temporal_captures/
 /project.7z

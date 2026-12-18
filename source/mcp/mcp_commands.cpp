@@ -1276,8 +1276,8 @@ namespace spartan
             {
                 if (Video::IsRecording() || Video::IsSaving())
                     return json_error("A recording is already in progress or being saved.");
-                // Match F9. Only the local user can opt into microphone capture.
-                if (!Video::Start(Video::game_audio, Video::microphone))
+                // Local recording defaults to narration. Automation must never open the mic.
+                if (!Video::Start(Video::game_audio, false))
                     return json_error(Video::Error());
             }
             else if (action == "stop")
@@ -1289,6 +1289,8 @@ namespace spartan
 
             std::string json = "{\"ok\":true";
             json += ",\"recording\":" + json_bool(Video::IsRecording());
+            json += ",\"paused\":" + json_bool(Video::IsRecordingPaused());
+            json += ",\"markers\":" + std::to_string(Video::MarkerCount());
             json += ",\"saving\":" + json_bool(Video::IsSaving());
             json += ",\"elapsed\":" + std::to_string(Video::Elapsed());
             json += ",\"path\":" + json_string(Video::Path());
