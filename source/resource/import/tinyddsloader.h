@@ -8,7 +8,7 @@
 
 // iosfwd is sufficient for the std::istream& parameter declaration below
 // the full <fstream> is only pulled in by the single TU that defines
-// TINYDDSLOADER_IMPLEMENTATION (see ImageImporter.cpp)
+// TINYDDSLOADER_IMPLEMENTATION (see image_importer.cpp)
 #include <iosfwd>
 #include <vector>
 

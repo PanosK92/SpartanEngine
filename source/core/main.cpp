@@ -6,12 +6,12 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "pch.h"
-#include "../error_handling/CrashHandler.h"
-#include "../geometry/Mesh.h"
+#include "../error_handling/crash_handler.h"
+#include "../geometry/mesh.h"
 #ifdef SP_RUNTIME
-#include "runtime/Runtime.h"
+#include "runtime/runtime.h"
 #else
-#include "editor/Editor.h"
+#include "editor/editor.h"
 #endif
 #include <vector>
 #include <string>

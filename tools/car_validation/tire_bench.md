@@ -10,7 +10,7 @@ The C++ rig uses a separate 205/55 R17 brush tire at 2.4 bar based on [Bühler�
 
 ## Peak lateral friction
 
-`lateral_speed.csv` gives peak lateral force at each vertical load and speed. Divide by vertical load to obtain the peak friction coefficient. The [reference values](README.md#component-checks) are approximate readings from the measurement panels of J. de Hoogh (2005).
+`lateral_speed.csv` gives peak lateral force at each vertical load and speed. Divide by vertical load to obtain the peak friction coefficient. The [reference values](readme.md#component-checks) are approximate readings from the measurement panels of J. de Hoogh (2005).
 
 * `lateral_speed.calibration` compares the Vredestein and Continental tires from [Figs. E.12 and E.13](https://pure.tue.nl/ws/files/72688199/598150.pdf#page=90). These supplied the model's speed slope.
 * `lateral_speed.held_out` compares the Michelin from [Fig. 4.14](https://pure.tue.nl/ws/files/72688199/598150.pdf#page=45). For each tire at 2 and 6 kN, divide the 30 and 90 km/h coefficients by the same tire's 60 km/h coefficient at that load. The root mean square error uses the four endpoint ratios per tire. Multiply by 100 for percentage points. Constant grip predicts 1 at every endpoint.
@@ -57,7 +57,7 @@ Vector error is the root mean square of the force-error magnitude as a percentag
 
 This historical test used speed-independent rolling resistance. Use `-ConstantRolling` with each contact-law build to reproduce it. For the subsequent change see [road load and straight-line comparisons](road_load.md).
 
-This [contact-law experiment](README.md#swap-the-tire-force-law) used the local presets, 200 Hz, dry asphalt, 20 °C, zero wind, fallback chassis, and no payload or pressure overrides. Production and ConstantSlide ran on 26 cars. The TMsimple variant ran on the 20 cars with references before the km77 addition. The following means use identical cars across the three columns. Each row is an absolute error against the corresponding road measurements in [references.json](references.json). The F40's suspected brake fault excludes its 70 mph stop. Distances at 200 km/h start at pedal application in a fresh run.
+This [contact-law experiment](readme.md#swap-the-tire-force-law) used the local presets, 200 Hz, dry asphalt, 20 °C, zero wind, fallback chassis, and no payload or pressure overrides. Production and ConstantSlide ran on 26 cars. The TMsimple variant ran on the 20 cars with references before the km77 addition. The following means use identical cars across the three columns. Each row is an absolute error against the corresponding road measurements in [references.json](references.json). The F40's suspected brake fault excludes its 70 mph stop. Distances at 200 km/h start at pedal application in a fresh run.
 
 | Test | Cars | ConstantSlide | Production | TMsimple variant |
 | --- | ---: | ---: | ---: | ---: |

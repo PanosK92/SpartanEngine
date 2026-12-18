@@ -1,0 +1,190 @@
+/*
+Copyright(c) 2015-2026 Panos Karabelas
+Licensed under the Spartan Engine License. See license.md in the repository root.
+https://github.com/PanosK92/SpartanEngine/blob/master/license.md
+Commercial use requires written permission and negotiated payment terms.
+*/
+
+//= INCLUDES =====================
+#include "pch.h"
+#include "../device.h"
+#include "../sync_primitive.h"
+#include "../implementation.h"
+#include "../../error_handling/breadcrumbs.h"
+//================================
+
+namespace spartan
+{
+    namespace fence
+    {
+        void create(void*& resource)
+        {
+            VkFenceCreateInfo fence_info = {};
+            fence_info.sType             = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+
+            SP_ASSERT_VK(vkCreateFence(RHI_Context::device, &fence_info, nullptr, reinterpret_cast<VkFence*>(&resource)));
+        }
+
+        bool is_signaled(void*& resource)
+        {
+            return vkGetFenceStatus(RHI_Context::device, reinterpret_cast<VkFence>(resource)) == VK_SUCCESS;
+        }
+
+        void wait(uint64_t timeout, void*& resource)
+        {
+            VkResult result = vkWaitForFences(RHI_Context::device, 1, reinterpret_cast<VkFence*>(&resource), true, timeout);
+            check_vulkan_result(result, "Wait for GPU fence");
+        }
+
+        void reset(void*& resource)
+        {
+            SP_ASSERT_VK(vkResetFences(RHI_Context::device, 1, reinterpret_cast<VkFence*>(&resource)));
+        }
+    }
+
+    namespace semaphore
+    { 
+        void create(const RHI_SyncPrimitive_Type type, void*& resource)
+        {
+            SP_ASSERT(resource == nullptr);
+
+            VkSemaphoreTypeCreateInfo semaphore_type_create_info = {};
+            semaphore_type_create_info.sType                     = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+            semaphore_type_create_info.pNext                     = nullptr;
+            semaphore_type_create_info.semaphoreType             = VK_SEMAPHORE_TYPE_TIMELINE;
+            semaphore_type_create_info.initialValue              = 0;
+
+            VkSemaphoreCreateInfo semaphore_create_info = {};
+            semaphore_create_info.sType                 = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            semaphore_create_info.pNext                 = type == RHI_SyncPrimitive_Type::SemaphoreTimeline ? &semaphore_type_create_info : nullptr;
+            semaphore_create_info.flags                 = 0;
+
+            SP_ASSERT_VK(vkCreateSemaphore(RHI_Context::device, &semaphore_create_info, nullptr, reinterpret_cast<VkSemaphore*>(&resource)));
+        }
+
+        void wait(const uint64_t value, const uint64_t timeout, void*& resource)
+        {
+            VkSemaphoreWaitInfo semaphore_wait_info = {};
+            semaphore_wait_info.sType               = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+            semaphore_wait_info.pNext               = nullptr;
+            semaphore_wait_info.flags               = 0;
+            semaphore_wait_info.semaphoreCount      = 1;
+            semaphore_wait_info.pSemaphores         = reinterpret_cast<VkSemaphore*>(&resource);
+            semaphore_wait_info.pValues             = &value;
+
+            VkResult result = vkWaitSemaphores(RHI_Context::device, &semaphore_wait_info, timeout);
+            check_vulkan_result(result == VK_ERROR_DEVICE_LOST ? result : VK_SUCCESS, "Wait for GPU synchronization");
+            if (result == VK_TIMEOUT)
+            {
+                // full hmd frames can exceed the wait without a hard device loss, dump breadcrumbs then fail soft
+                Log::SetLogToFile(true);
+                SP_LOG_ERROR("VK_TIMEOUT waiting on timeline semaphore (value %llu)", static_cast<unsigned long long>(value));
+                if (cvar_debug_breadcrumbs.GetValue())
+                {
+                    Breadcrumbs::Report();
+                }
+                RHI_Device::SetDeviceLost();
+                return;
+            }
+            SP_ASSERT_VK(result);
+        }
+
+        void signal(const uint64_t value, void*& resource)
+        {
+            VkSemaphoreSignalInfo semaphore_signal_info = {};
+            semaphore_signal_info.sType                 = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+            semaphore_signal_info.pNext                 = nullptr;
+            semaphore_signal_info.semaphore             = static_cast<VkSemaphore>(resource);
+            semaphore_signal_info.value                 = value;
+
+            SP_ASSERT_VK(vkSignalSemaphore(RHI_Context::device, &semaphore_signal_info));
+        }
+
+        uint64_t get_value(void*& resource)
+        {
+            uint64_t value = 0;
+            SP_ASSERT_VK(vkGetSemaphoreCounterValue(RHI_Context::device, static_cast<VkSemaphore>(resource), &value));
+
+            return value;
+        }
+    }
+
+    RHI_SyncPrimitive::RHI_SyncPrimitive(const RHI_SyncPrimitive_Type type, const char* name)
+    {
+        m_type        = type;
+        m_object_name = name;
+
+        if (m_type == RHI_SyncPrimitive_Type::Fence)
+        {
+            fence::create(m_rhi_resource);
+            RHI_Device::SetResourceName(m_rhi_resource, RHI_Resource_Type::Fence, name);
+        }
+        else
+        { 
+            semaphore::create(type, m_rhi_resource);
+            RHI_Device::SetResourceName(m_rhi_resource, RHI_Resource_Type::Semaphore, name);
+        }
+    }
+
+    RHI_SyncPrimitive::~RHI_SyncPrimitive()
+    {
+        if (!m_rhi_resource)
+        {
+            return;
+        }
+
+        RHI_Device::DeletionQueueAdd(m_type == RHI_SyncPrimitive_Type::Fence ? RHI_Resource_Type::Fence : RHI_Resource_Type::Semaphore, m_rhi_resource);
+
+        m_rhi_resource = nullptr;
+    }
+
+    void RHI_SyncPrimitive::Wait(const uint64_t timeout_nanoseconds)
+    {
+        Wait(timeout_nanoseconds, GetValue());
+    }
+
+    void RHI_SyncPrimitive::Wait(const uint64_t timeout_nanoseconds, const uint64_t value)
+    {
+        SP_ASSERT(m_type == RHI_SyncPrimitive_Type::Fence || m_type == RHI_SyncPrimitive_Type::SemaphoreTimeline);
+
+        if (m_type == RHI_SyncPrimitive_Type::Fence)
+        {
+            fence::wait(timeout_nanoseconds, m_rhi_resource);
+        }
+        else
+        { 
+            semaphore::wait(value, timeout_nanoseconds, m_rhi_resource);
+        }
+    }
+
+    void RHI_SyncPrimitive::Signal(const uint64_t value)
+    {
+        SP_ASSERT(m_type == RHI_SyncPrimitive_Type::SemaphoreTimeline);
+
+        semaphore::signal(value, m_rhi_resource);
+    }
+
+    bool RHI_SyncPrimitive::IsSignaled()
+    {
+        return IsSignaled(GetValue());
+    }
+
+    bool RHI_SyncPrimitive::IsSignaled(uint64_t value)
+    {
+        SP_ASSERT(m_type != RHI_SyncPrimitive_Type::Semaphore);
+
+        if (m_type == RHI_SyncPrimitive_Type::Fence)
+        {
+            return fence::is_signaled(m_rhi_resource);
+        }
+
+        return semaphore::get_value(m_rhi_resource) >= value;
+    }
+
+    void RHI_SyncPrimitive::Reset()
+    {
+        SP_ASSERT(m_type == RHI_SyncPrimitive_Type::Fence);
+
+        fence::reset(m_rhi_resource);
+    }
+}

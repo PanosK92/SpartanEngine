@@ -14,7 +14,7 @@
 #include <numeric>
 #include <bit>
 #include <map>
-#include "logging/Log.h"
+#include "logging/log.h"
 #undef SP_LOG_INFO
 #undef SP_LOG_WARNING
 #undef SP_LOG_ERROR

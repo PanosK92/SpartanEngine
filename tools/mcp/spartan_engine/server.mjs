@@ -1731,7 +1731,7 @@ register_local_tool("get_capability_details", {
 
 register_local_tool("advice_to_maintainers_read", {
   title: "Advice To Maintainers Read",
-  description: "Read ADVICE_TO_MAINTAINERS.md, the list of engine and MCP bugs and UX improvements that agents have asked the maintainers to fix. Read it before reporting so the same item is not added twice. It is not agent memory and holds no how-tos.",
+  description: "Read advice_to_maintainers.md, the list of engine and MCP bugs and UX improvements that agents have asked the maintainers to fix. Read it before reporting so the same item is not added twice. It is not agent memory and holds no how-tos.",
   inputSchema: {},
   outputSchema: output_schemas.advice_to_maintainers,
   annotations: read_only,
@@ -1769,7 +1769,7 @@ register_local_tool("advice_to_maintainers_append", {
 
 register_local_tool("advice_to_maintainers_resolve", {
   title: "Advice To Maintainers Resolve",
-  description: "Remove one item from ADVICE_TO_MAINTAINERS.md once it is fixed and you have verified the fix. match is text that appears in exactly one item.",
+  description: "Remove one item from advice_to_maintainers.md once it is fixed and you have verified the fix. match is text that appears in exactly one item.",
   inputSchema: {
     match: z.string(),
   },

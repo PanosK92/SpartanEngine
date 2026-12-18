@@ -3,7 +3,7 @@
 Spartan can be driven from outside while it runs: AI agents, scripts and tools load worlds, create and edit entities, take screenshots, drive cars and read the profiler. Two pieces make this work:
 
 1. A **TCP command bridge inside the engine** ([`source/mcp`](../source/mcp)).
-2. A **Node MCP server** ([`tools/mcp/spartan_engine`](../tools/mcp/spartan_engine)) that exposes the bridge as Model Context Protocol tools for Cursor, Claude and other MCP clients. Its [README](../tools/mcp/spartan_engine/README.md) is the full reference.
+2. A **Node MCP server** ([`tools/mcp/spartan_engine`](../tools/mcp/spartan_engine)) that exposes the bridge as Model Context Protocol tools for Cursor, Claude and other MCP clients. Its [README](../tools/mcp/spartan_engine/readme.md) is the full reference.
 
 ## Starting the bridge
 
@@ -56,7 +56,7 @@ Run `npm install` in `tools/mcp/spartan_engine` once. Server options: `--host`, 
 
 For a terrain brush stroke, pass `points` as alternating world X and Z coordinates. Choose `tip` from `round`, `ring` and `ridge`, or pass `stamp` with an image file path. `rotation` is in degrees. Use `step_height` with terrace and `feature_size` with noise. Paint and erase take a zero-based `layer` index and `opacity` from 0 to 1. For example, `{"mode":"paint","layer":3,"points":[0,-110,2,-108],"radius":4,"opacity":0.8}` extends the terrain example's dirt trail. Use `terrain_surface_sample` to check the dominant layer and vegetation masks, then `world_save` to keep the edit.
 
-`search_capabilities` finds the right tool for a task. Bugs and UX improvements that agents want fixed are collected in [`ADVICE_TO_MAINTAINERS.md`](../tools/mcp/spartan_engine/ADVICE_TO_MAINTAINERS.md) (`advice_to_maintainers_read`, `advice_to_maintainers_append`, `advice_to_maintainers_resolve`).
+`search_capabilities` finds the right tool for a task. Bugs and UX improvements that agents want fixed are collected in [`advice_to_maintainers.md`](../tools/mcp/spartan_engine/advice_to_maintainers.md) (`advice_to_maintainers_read`, `advice_to_maintainers_append`, `advice_to_maintainers_resolve`).
 
 ### Record a walkthrough
 
@@ -73,7 +73,7 @@ The editor and MCP share one profiler history. `profiler_snapshot` is read-only 
 3. To compare with a typical frame, call `profiler_control` with `{"action":"pin","frame":1234}`, substituting a frame number from history. Read the snapshot again for the largest comparable increases in `passes[].delta_ms`.
 4. When finished, use `unpin`, `configure` with `spike_ms` set to zero, `stop` and `resume` to remove the baseline, disarm the trigger, release continuous sampling and return to live history.
 
-While live, the selected frame normally trails the newest capture by one frame. Pass `frame` as `"latest"` or an engine frame number to read a different capture without moving the selection. Frozen history also freezes `"latest"`. The [bridge reference](../tools/mcp/spartan_engine/README.md#profiler) explains filtering, pagination and timing confidence.
+While live, the selected frame normally trails the newest capture by one frame. Pass `frame` as `"latest"` or an engine frame number to read a different capture without moving the selection. Frozen history also freezes `"latest"`. The [bridge reference](../tools/mcp/spartan_engine/readme.md#profiler) explains filtering, pagination and timing confidence.
 
 ### Working rules for agents
 
@@ -93,13 +93,13 @@ world_load path=C%3A%2Fspartan%2Fworlds%2Fempty_example.world request_id=7
 {"ok":true,...,"request_id":"7"}
 ```
 
-Arguments are `key=value` pairs, URL-encoded. Requests are queued and executed on the engine's main thread between frames ([`McpQueue`](../source/mcp/McpQueue.h)), so handlers can touch the world and renderer directly. Errors return `{"ok":false,"error":"..."}`.
+Arguments are `key=value` pairs, URL-encoded. Requests are queued and executed on the engine's main thread between frames ([`McpQueue`](../source/mcp/mcp_queue.h)), so handlers can touch the world and renderer directly. Errors return `{"ok":false,"error":"..."}`.
 
 ## Adding a command
 
 Handlers are `std::string handler(const McpRequest& request)` returning JSON.
 
-- **Engine commands**: add a function to [`McpCommands.cpp`](../source/mcp/McpCommands.cpp) and an entry in the table in `ExecuteMcpCommand`, or, for a separate module, call `RegisterMcpCommand("name", handler)` from a `Register()` function like `mcp_diagnostics::Register()` in [`McpCommandsDiagnostics.cpp`](../source/mcp/McpCommandsDiagnostics.cpp).
+- **Engine commands**: add a function to [`mcp_commands.cpp`](../source/mcp/mcp_commands.cpp) and an entry in the table in `ExecuteMcpCommand`, or, for a separate module, call `RegisterMcpCommand("name", handler)` from a `Register()` function like `mcp_diagnostics::Register()` in [`mcp_commands_diagnostics.cpp`](../source/mcp/mcp_commands_diagnostics.cpp).
 - **Editor commands** (panels, asset viewer, sequencer, game build): use `editor_mcp::add("name", handler)` in [`source/editor/mcp`](../source/editor/mcp), since the engine must not depend on the editor.
 
 A new command is callable immediately through `engine_command`. To give it a dedicated tool with a schema, register it in [`server.mjs`](../tools/mcp/spartan_engine/server.mjs) and restart the MCP server.

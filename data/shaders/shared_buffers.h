@@ -61,7 +61,7 @@ Commercial use requires written permission and negotiated payment terms.
 // constant buffer - updates once per frame
 // rain occlusion grid cells per side, the cpu fills it with downward physics rays around the camera
 #define RAIN_OCCLUSION_RESOLUTION 128
-// drops on the camera lens (CarLens.h, lens_drops.hlsl), simulated on the gpu
+// drops on the camera lens (car_lens.h, lens_drops.hlsl), simulated on the gpu
 // lens_drops holds two halves, the live drops the frame shows and the work half a step writes into
 // lens_state holds the counters, the merge grid's list heads, the list links, the merge targets and the lights
 #define LENS_DROPS_MAX          2048
@@ -256,7 +256,7 @@ struct FrameBufferData
     SHARED_FLOAT4 rain_car_atlas;
     SHARED_FLOAT4 rain_car_micro;
     SHARED_FLOAT4 rain_car_faces[6];
-    // the dirt on the same car, in the same atlas (CarDirt.h), x = the dirt clock in seconds, y = 1 while it is shown
+    // the dirt on the same car, in the same atlas (car_dirt.h), x = the dirt clock in seconds, y = 1 while it is shown
     SHARED_FLOAT4 car_dirt;
 
     // clip transforms for positions relative to camera_position (current) and camera_position_previous (previous)
@@ -277,13 +277,13 @@ struct FrameBufferData
     SHARED_FLOAT4 vegetation_field;
     SHARED_FLOAT4 vegetation_field_previous;
 
-    // tire ruts, a toroidal field around the camera, see TerrainDeformation.h
+    // tire ruts, a toroidal field around the camera, see terrain_deformation.h
     // field xy = world xz of the window min, z = 1 / window size, w = 1 when anything is pressed in
     // bounds xy = min xz, zw = max xz of the pressed cells
     SHARED_FLOAT4 terrain_deformation;
     SHARED_FLOAT4 terrain_deformation_bounds;
 
-    // interactive ocean wake, a toroidal field around the camera, see OceanWake.h
+    // interactive ocean wake, a toroidal field around the camera, see ocean_wake.h
     // xy = world xz of the window min, z = 1 / window size, w = 1 while waves are running
     SHARED_FLOAT4 ocean_wake;
     SHARED_FLOAT4 ocean_wake_previous;
@@ -295,7 +295,7 @@ struct FrameBufferData
     SHARED_UINT ocean_hull_pad2;
 
     // the water on the front element of the camera that follows the car, simulated drop by drop on the gpu (lens_drops.hlsl)
-    // what the glass feels comes from the cpu (CarLens.h), all in the camera's frame, x right, y up, z where it looks
+    // what the glass feels comes from the cpu (car_lens.h), all in the camera's frame, x right, y up, z where it looks
     // lens units put the frame's height at -1 to 1 and its width at -aspect to aspect
     // lens_rain x = 0 off, 1 running, 2 wipe the glass first, y = circle of confusion in lens units, z = metres of glass the half height spans, w = aspect
     // lens_air xyz = the air over the glass, wind minus the camera's velocity, m/s, w = seconds this step
@@ -1026,7 +1026,7 @@ struct MaterialParameters
     bool is_hair()               { return (flags & (1u << 26)) != 0; }
     bool has_skin_layers()       { return (flags & (1u << 30)) != 0; }
 
-    // terrain_flags bits, see TerrainLayer.h
+    // terrain_flags bits, see terrain_layer.h
     bool terrain_layer_biplanar() { return (terrain_flags & (1 << 0)) != 0; }
     bool terrain_layer_pom()      { return (terrain_flags & (1 << 1)) != 0; }
     bool terrain_layer_snow()     { return (terrain_flags & (1 << 2)) != 0; }
@@ -1416,7 +1416,7 @@ struct MeshletBounds
 #define MESHLET_VERT_COUNT_SHIFT   MESHLET_FIRST_VERTEX_BITS
 #define MESHLET_VERT_COUNT_MASK    0x7Fu
 
-// must mirror meshlet_max_triangles in GeometryProcessing.h, 124 triangles -> 372 indices
+// must mirror meshlet_max_triangles in geometry_processing.h, 124 triangles -> 372 indices
 #define MESHLET_MAX_TRIANGLES 124
 #define MESHLET_MAX_INDICES   (MESHLET_MAX_TRIANGLES * 3)
 #define MESHLET_MAX_VERTICES  64

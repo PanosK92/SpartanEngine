@@ -13,7 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 // cpu gives every point its signed distance to the coast, the shoreward direction and the beach slope
 // swell trains travel down that field, slow and shorten as the bed rises, steepen and lean forward,
 // break once they are taller than the water is deep and run up the sand as a thin sheet
-// ocean_shore::evaluate in Renderer_Passes_Ocean.cpp mirrors this for buoyancy, keep the two in sync
+// ocean_shore::evaluate in ocean.cpp mirrors this for buoyancy, keep the two in sync
 
 static const float ocean_shore_g          = 9.81f;
 static const float ocean_shore_breaker    = 0.78f; // breaking height over depth

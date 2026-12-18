@@ -2,26 +2,27 @@
 
 The GPU-driven, bindless renderer supports hybrid deferred lighting, ReSTIR PT and a reference path tracer. It is written once in HLSL and C++ against the RHI, which has DirectX 12, Vulkan and Metal backends.
 
-The public API is the `spartan::Renderer` static class in [`Renderer.h`](../source/rendering/Renderer.h). The whole frame is readable top to bottom in `Renderer::ProduceFrame()` in [`Renderer.cpp`](../source/rendering/Renderer.cpp).
+The public API is the `spartan::Renderer` static class in [`renderer.h`](../source/rendering/renderer.h). The whole frame is readable top to bottom in `Renderer::ProduceFrame()` in [`renderer.cpp`](../source/rendering/renderer.cpp).
 
 ## Files
 
 | File | Contents |
 | ---- | -------- |
-| `Renderer.cpp` | `Initialize`, `Tick`, `ProduceFrame`, draw call building, material and light upload, acceleration structure updates |
-| `Renderer_Definitions.h` | `Renderer_Shader`, `Renderer_RenderTarget`, `Renderer_Buffer` enums, budgets and tonemapper/upscaler enums |
-| `Renderer_Resources.cpp` | Creation of every shader, render target, buffer and sampler. New shaders are registered here |
-| `Renderer_ConsoleVariables.cpp` | The `r.*` [console variables](console_variables.md) |
-| `Renderer_Passes_Geometry.cpp` | Culling, visibility pass, Hi-Z, material resolve (G-buffer), shadows, meshlets, grass |
-| `Renderer_Passes_Lighting.cpp` | Light clustering, deferred lighting, IBL, fog, flares, ReSTIR |
-| `Renderer_Passes_Sky.cpp` | Sky, atmosphere and cloud LUTs, volumetric clouds |
-| `Renderer_Passes_Ocean.cpp` | FFT ocean |
-| `Renderer_Passes_Post.cpp` | SSAO, anti-aliasing and upscaling, the post-processing chain |
-| `Renderer_Passes_Editor.cpp` | Grid, gizmo lines, selection outline, icons, text |
-| `GeometryBuffer.cpp` | The global vertex, index, meshlet and instance buffers |
-| `Material.cpp` | Material properties and XML |
-| `IesProfile.cpp` | IES LM-63 photometric profiles |
-| `Decals.md` | [Design notes](../source/rendering/Decals.md) for decals, vehicle dirt and paint scratches |
+| `renderer.cpp` | `Initialize`, `Tick`, `ProduceFrame`, draw call building, material and light upload, acceleration structure updates |
+| `renderer_definitions.h` | `Renderer_Shader`, `Renderer_RenderTarget`, `Renderer_Buffer` enums, budgets and tonemapper/upscaler enums |
+| `resources/renderer_resources.cpp` | Creation of every shader, render target, buffer and sampler. New shaders are registered here |
+| `renderer_console_variables.cpp` | The `r.*` [console variables](console_variables.md) |
+| `passes/geometry.cpp` | Culling, visibility pass, Hi-Z, material resolve (G-buffer), shadows, meshlets, grass |
+| `passes/lighting.cpp` | Light clustering, deferred lighting, IBL, fog, flares, ReSTIR |
+| `passes/sky.cpp` | Sky, atmosphere and cloud LUTs, volumetric clouds |
+| `passes/ocean.cpp` | FFT ocean |
+| `passes/terrain_deformation.cpp` | Dynamic terrain deformation |
+| `passes/post.cpp` | SSAO, anti-aliasing and upscaling, the post-processing chain |
+| `passes/editor.cpp` | Grid, gizmo lines, selection outline, icons, text |
+| `resources/geometry_buffer.cpp` | The global vertex, index, meshlet and instance buffers |
+| `materials/material.cpp` | Material properties and XML |
+| `materials/ies_profile.cpp` | IES LM-63 photometric profiles |
+| `decals.md` | [Design notes](../source/rendering/decals.md) for decals, vehicle dirt and paint scratches |
 
 ## The frame
 
@@ -57,11 +58,11 @@ The CPU does not loop over draws. It uploads data once and issues one indirect d
 - **Visibility buffer and material resolve**: when `r.visibility_buffer` is active on the mesh-shader path, geometry is rasterized once in `Pass_Visibility` into `gbuffer_depth` and a 32-bit `R32_Uint` `visibility_buffer`. `Pass_Material_Resolve` then runs an 8×8 tile classifier (`visibility_classify.hlsl`) and three indirect compute resolve passes (`visibility_resolve.hlsl` for opaque, alpha-tested and impostor tiles) that compute homogeneous adjoint barycentrics and analytic UV/world/normal derivatives directly from `GeometryBuffer`, sharing `evaluate_gbuffer()` in `g_buffer.hlsl` with zero 2×2 pixel-quad overshading and no duplicate geometry pass.
 - **Layouts**: CPU and GPU share structure definitions through [`data/shaders/shared_buffers.h`](../data/shaders/shared_buffers.h). Bindless register spaces are declared in `common_resources_bindless.hlsl`.
 
-To add a pass: declare it in `Renderer.h`, register its shader in `Renderer::CreateShaders()` and any render targets in `CreateRenderTargets()`, implement it in the relevant `Renderer_Passes_*.cpp` using the existing `Pass_*` functions as templates, and call it from `ProduceFrame`.
+To add a pass, declare it in `renderer.h`, register its shader in `Renderer::CreateShaders()` and any render targets in `CreateRenderTargets()`. Implement it alongside related `Pass_*` functions in [`passes/`](../source/rendering/passes) and call it from `ProduceFrame`.
 
 ## RHI
 
-[`source/rhi`](../source/rhi) abstracts the graphics API. The shared interface is `RHI_Device` (with plain POD capabilities via `RHI_Device::Caps()`), `RHI_Queue`, `RHI_CommandList` (pass setters, `CopyBuffer`, barriers and draw/dispatch), `RHI_Buffer`, `RHI_Texture`, `RHI_Shader`, `RHI_PipelineState` (with value enums `RHI_BlendMode`, `RHI_DepthMode`, `RHI_RasterizerMode`), `RHI_SwapChain`, `RHI_AccelerationStructure`, `RHI_Sampler` and sync types. Vulkan-only descriptor set caching lives in `rhi/vulkan/`. Typed renderer slot binding helpers (`Renderer::BindTexture`, `BindBuffer`, `BindConstantBuffer`, `BindAccelerationStructure`) live in `Renderer_Internal.h` so `source/rhi` stays independent of renderer enums. Each backend implements the RHI in its own folder:
+[`source/rhi`](../source/rhi) abstracts the graphics API. The shared interface is `RHI_Device` (with plain POD capabilities via `RHI_Device::Caps()`), `RHI_Queue`, `RHI_CommandList` (pass setters, `CopyBuffer`, barriers and draw/dispatch), `RHI_Buffer`, `RHI_Texture`, `RHI_Shader`, `RHI_PipelineState` (with value enums `RHI_BlendMode`, `RHI_DepthMode`, `RHI_RasterizerMode`), `RHI_SwapChain`, `RHI_AccelerationStructure`, `RHI_Sampler` and sync types. Vulkan-only descriptor set caching lives in `rhi/vulkan/`. Typed renderer slot binding helpers (`Renderer::BindTexture`, `BindBuffer`, `BindConstantBuffer`, `BindAccelerationStructure`) live in `renderer_internal.h` so `source/rhi` stays independent of renderer enums. Each backend implements the RHI in its own folder:
 
 | Backend | Folder | Shader path |
 | ------- | ------ | ----------- |
@@ -70,7 +71,7 @@ To add a pass: declare it in `Renderer.h`, register its shader in `Renderer::Cre
 | Metal 4 | `metal/` | HLSL through DXC and the Metal Shader Converter |
 | WebGPU | `webgpu/` | HLSL to SPIR-V with DXC, then WGSL with Tint; the browser reads a prebuilt WGSL cache, see [WebGPU and the web](webgpu.md) |
 
-The backend is chosen at build time by the `API_GRAPHICS_*` define; [`RHI_Implementation.h`](../source/rhi/RHI_Implementation.h) maps it to backend headers. Only the selected backend folder is compiled.
+The backend is chosen at build time by the `API_GRAPHICS_*` define; [`implementation.h`](../source/rhi/implementation.h) maps it to backend headers. Only the selected backend folder is compiled.
 
 Also in the RHI: `RHI_TextureStreaming` (mip residency within a memory budget), `RHI_VendorTechnology` (DLSS, XeSS), `RHI_Fsr` (FSR upscaling), `RHI_FrameGeneration` (FSR 3.1 frame generation), `RHI_Nrd` (NVIDIA Real-time Denoisers for ReSTIR).
 
@@ -94,7 +95,7 @@ The engine reads shaders from `data/shaders/` beside the executable. Edits in a 
 
 ## Lights
 
-[`Light`](../source/world/components/Light.h) supports **directional**, **point**, **spot** and **area** lights.
+[`Light`](../source/world/components/light.h) supports **directional**, **point**, **spot** and **area** lights.
 
 - **Physical units**: intensity in lux (directional) or lumens (point, spot, area), color from temperature in kelvin. Presets (`LightIntensity`) cover common bulbs through to stadium lights.
 - **IES profiles**: spot lights can use an LM-63 profile for a measured beam, sampled from a shared atlas (up to 16 profiles) in direct lighting, volumetric fog and path tracing.
@@ -171,7 +172,7 @@ Use the fins on the left to compare shadow edges and the spheres on the right to
 
 ## From light to display
 
-[`Light`](../source/world/components/Light.cpp) converts the authored intensity before the renderer uploads it. Distances are in metres. The table shows the quantities before the common storage scale.
+[`Light`](../source/world/components/light.cpp) converts the authored intensity before the renderer uploads it. Distances are in metres. The table shows the quantities before the common storage scale.
 
 | Source | Authored quantity | Quantity used in shading |
 | --- | --- | --- |
@@ -186,7 +187,7 @@ Lighting, emissive materials, reflections and bloom use linear Rec.709 RGB. Spar
 
 ## Camera
 
-The [manual camera](../source/world/components/Camera.cpp) uses `EV100 = log2(f_number² / shutter_seconds × 100 / ISO)`. The [automatic meter](../data/shaders/auto_exposure.hlsl) selects the centre-weighted 50th–90th percentile band, downweights sky and uses its geometric mean luminance L in nits. Its reflected-light calibration is `EV100 = log2(L × 100 / 12.5)`. Both use [the same saturation exposure](../data/shaders/shared_lighting.h), `1 / (1.2 × 2^EV100)`. A uniform 128-nit field meters at EV100 10, equivalent to f/4, 1/64 s, ISO 100. Automatic mode limits the meter to 20,000 nits and the maximum multiplier to 0.30 before compensation. Adding one stop doubles the target multiplier. Adaptation interpolates in stops.
+The [manual camera](../source/world/components/camera.cpp) uses `EV100 = log2(f_number² / shutter_seconds × 100 / ISO)`. The [automatic meter](../data/shaders/auto_exposure.hlsl) selects the centre-weighted 50th–90th percentile band, downweights sky and uses its geometric mean luminance L in nits. Its reflected-light calibration is `EV100 = log2(L × 100 / 12.5)`. Both use [the same saturation exposure](../data/shaders/shared_lighting.h), `1 / (1.2 × 2^EV100)`. A uniform 128-nit field meters at EV100 10, equivalent to f/4, 1/64 s, ISO 100. Automatic mode limits the meter to 20,000 nits and the maximum multiplier to 0.30 before compensation. Adding one stop doubles the target multiplier. Adaptation interpolates in stops.
 
 The output pass applies camera exposure and the scene grade once. For the default [GT7 ICtCp operator](https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp), relative white maps to 2.5 linear Rec.2020 framebuffer units (250 nits at 100 nits per unit). Highlights can exceed this input reference white.
 
@@ -197,7 +198,7 @@ Finite light ranges, approximate specular lobes, the compressed visible solar di
 
 ## Materials
 
-Materials are XML files ([`Material.cpp`](../source/rendering/Material.cpp)): a `<Material>` root, one child element per property, and a `<textures>` block.
+Materials are XML files ([`material.cpp`](../source/rendering/materials/material.cpp)): a `<Material>` root, one child element per property, and a `<textures>` block.
 
 - **Core PBR**: color, roughness, metalness, normal, height (with optional tessellation), occlusion, emission, alpha cutoff and blending.
 - **Extended**: clearcoat, anisotropy, sheen, subsurface scattering, index of refraction, absorption and thickness for transmissive and thin-walled surfaces.

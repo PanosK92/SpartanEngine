@@ -11,7 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 // A decoded, moderately worn NTSC VHS recording. Work in a virtual 720 x 480
 // signal raster and a 59.94 Hz field clock, independent of output resolution/fps.
 // This is a real-time baseband approximation, not an RF/head/tape simulation.
-// References and validation: tools/vhs_tests/README.md.
+// References and validation: tools/vhs_tests/readme.md.
 static const float2 vhs_raster = float2(720.0f, 480.0f);
 static const float vhs_field_rate = 60000.0f / 1001.0f;
 

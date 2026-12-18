@@ -6,7 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 // the water on the front element of the camera that follows the car, one thread per drop
-// the cpu only says what the glass feels (CarLens.h), every step runs here, in this order:
+// the cpu only says what the glass feels (car_lens.h), every step runs here, in this order:
 // CLEAR    empties the merge grid and the work half, wipes the glass when asked
 // SIMULATE moves the live drops under gravity, the camera's acceleration and the air, writes the survivors to the work half
 // SPAWN    adds this step's rain and tyre mist impacts to the work half

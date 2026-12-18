@@ -342,7 +342,7 @@ def engine_sources():
     excluded_dirs = [
         source / "runtime",
         source / "rhi" / "d3d12", source / "rhi" / "vulkan", source / "rhi" / "metal",
-        source / "unity_build" / "d3d12", source / "unity_build" / "vulkan", source / "unity_build" / "metal",
+        source / "build" / "unity" / "d3d12", source / "build" / "unity" / "vulkan", source / "build" / "unity" / "metal",
     ]
     sources = []
     for path in sorted(source.rglob("*.cpp")):
@@ -359,11 +359,11 @@ def engine_sources():
     sources = [path for path in sources if path.resolve() not in batched]
     def compile_priority(path):
         rel = path.relative_to(source).as_posix()
-        if rel.startswith("scripting/Scripting"):
+        if rel.startswith("scripting/scripting"):
             return (0, rel)
-        if rel == "rendering/Renderer.cpp" or rel.startswith("mcp/McpCommands") or rel.startswith("editor/mcp/McpAssistant"):
+        if rel == "rendering/renderer.cpp" or rel.startswith("mcp/mcp_commands") or rel.startswith("editor/mcp/mcp_assistant"):
             return (1, rel)
-        if rel.startswith("world/") or rel.startswith("editor/widgets/Properties") or rel.startswith("editor/imgui/source/imgui"):
+        if rel.startswith("world/") or rel.startswith("editor/widgets/properties") or rel.startswith("editor/imgui/source/imgui"):
             return (2, rel)
         return (3, rel)
     sources.sort(key=compile_priority)
@@ -532,7 +532,7 @@ def stage_data(world, shader_cache, game):
 
 
 MODEL_EXTENSIONS = {".gltf", ".glb", ".obj", ".fbx", ".dae", ".blend"}
-# Same project asset roots as source/resource/ProjectPaths.h.
+# Same project asset roots as source/resource/project_paths.h.
 CONTENT_FOLDERS = {
     "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps", "locations", "materials",
     "meshes", "models", "music", "particles", "prefabs", "previews", "resources", "scripts", "surfaces",

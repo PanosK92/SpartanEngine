@@ -78,7 +78,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 
 #elif defined(CAR_DEPOSIT)
 
-// One group per vehicle-local command. See SurfaceDirtCommand in SurfaceWater.h.
+// One group per vehicle-local command. See SurfaceDirtCommand in surface_water.h.
 struct DirtCommand
 {
     float4 position;

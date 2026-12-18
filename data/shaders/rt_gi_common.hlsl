@@ -59,7 +59,7 @@ float rt_gi_surface_stability(float motion_px, float depth, float previous_z)
     return (1.0f - smoothstep(1.0f, 3.0f, motion_px)) * (1.0f - smoothstep(0.005f, 0.02f, depth_change));
 }
 
-// 32 bytes (8 uints/floats), matches EnsureBufferCapacity stride in Renderer_Resources.cpp
+// 32 bytes (8 uints/floats), matches EnsureBufferCapacity stride in renderer_resources.cpp
 struct RtGiProbe
 {
     float3 position;

@@ -14,7 +14,7 @@ python tools/ci_smoke_test.py spartan_d3d12.exe
 .\spartan_d3d12_development.exe --headless -ci_test --ci-exit
 ```
 
-`-ci_test` runs the suite in [`source/testing/SmokeTest.cpp`](../source/testing/SmokeTest.cpp) once the first frame has rendered: RHI resource creation, shader compilation, rendering and reading back a test scene, and play/stop state restoration. `--ci-exit` closes the engine when it finishes; results go to the log. The MCP tool `headless_smoke_test` runs the same suite in a separate hidden instance.
+`-ci_test` runs the suite in [`source/testing/smoke_test.cpp`](../source/testing/smoke_test.cpp) once the first frame has rendered: RHI resource creation, shader compilation, rendering and reading back a test scene, and play/stop state restoration. `--ci-exit` closes the engine when it finishes; results go to the log. The MCP tool `headless_smoke_test` runs the same suite in a separate hidden instance.
 
 ## GitHub Actions
 

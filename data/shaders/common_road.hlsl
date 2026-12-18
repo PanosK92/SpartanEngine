@@ -661,7 +661,7 @@ void road_apply_aaa_detail(
             float2 gy = float2(dot(dxz_dy, across), dot(dxz_dy, along)) / 2.25f;
             float3 sample_rgb = material_textures[NonUniformResourceIndex(gravel_index)].SampleGrad(
                 GET_SAMPLER(sampler_anisotropic_wrap), gravel_uv, gx, gy).rgb;
-            // Same mineral tint as the gravel material in RoadSurfaceLayers.h.
+            // Same mineral tint as the gravel material in road_surface_layers.h.
             albedo = lerp(albedo, srgb_to_linear(sample_rgb) * float3(0.43f, 0.68f, 0.98f), gravel);
             roughness = lerp(roughness, 0.96f, gravel);
             occlusion = lerp(occlusion, 0.945f, gravel);

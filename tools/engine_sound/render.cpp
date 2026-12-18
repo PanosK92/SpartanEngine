@@ -8,7 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 // offline renderer for the procedural engine sound, drives the synthesizer with scripted controls
 // derived from a .car file and writes the audio plus the control track the synthesizer saw
 
-#include "../../source/car/CarEngineSoundSynthesis.h"
+#include "../../source/car/car_engine_sound_synthesis.h"
 
 #include <algorithm>
 #include <cmath>

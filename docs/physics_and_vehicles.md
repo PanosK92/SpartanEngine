@@ -2,7 +2,7 @@
 
 ## Physics
 
-Spartan uses **PhysX** ([`source/physics/PhysicsWorld.cpp`](../source/physics/PhysicsWorld.cpp)) with the TGS solver and continuous collision detection.
+Spartan uses **PhysX** ([`source/physics/physics_world.cpp`](../source/physics/physics_world.cpp)) with the TGS solver and continuous collision detection.
 
 ### Fixed timestep
 
@@ -22,7 +22,7 @@ Code that must run once per physics step (vehicles, buoyancy, kinematic bodies) 
 
 ### The Physics component
 
-[`Physics`](../source/world/components/Physics.h) turns an entity into a body. `BodyType` selects the shape:
+[`Physics`](../source/world/components/physics.h) turns an entity into a body. `BodyType` selects the shape:
 
 | Body type | Use |
 | --------- | --- |
@@ -87,7 +87,7 @@ From Lua, `Physics` has `Get/Set` pairs for `ClothStiffness`, `ClothBending`, `C
 
 ### Destruction
 
-The [`Destructible`](../source/world/components/Destructible.h) component turns any entity with a `Render` mesh and a `Physics` body into a real-time 3D Voronoi destructible backed by [`MeshFracture`](../source/geometry/MeshFracture.h).
+The [`Destructible`](../source/world/components/destructible.h) component turns any entity with a `Render` mesh and a `Physics` body into a real-time 3D Voronoi destructible backed by [`MeshFracture`](../source/geometry/mesh_fracture.h).
 
 | Property | Meaning |
 | -------- | ------- |
@@ -105,7 +105,7 @@ The [`Destructible`](../source/world/components/Destructible.h) component turns 
 | `interior_uv_scale` | Triplanar UV tiling for freshly exposed Voronoi interior fracture faces |
 | `seed` | Deterministic Voronoi seed (0 derives a stable seed from the entity id) |
 
-**How it works.** On fracture, [`MeshFracture`](../source/geometry/MeshFracture.h) clips the source mesh triangles in parallel against sorted Voronoi bisector half-spaces (with a bounding-sphere early-out), caps each newly cut interior plane with watertight triangles and triplanar UVs, and packs all cells into a single shared resident `Mesh` submesh list. Each cell's PhysX convex hull is cooked in parallel via `Physics::CookConvexMeshFromPoints` with a 4% inward hull inset so tightly packed neighbors never interpenetrate on spawn, and transient debris rigid bodies cap `maxDepenetrationVelocity` at 2.2 m/s while skipping expensive swept CCD.
+**How it works.** On fracture, [`MeshFracture`](../source/geometry/mesh_fracture.h) clips the source mesh triangles in parallel against sorted Voronoi bisector half-spaces (with a bounding-sphere early-out), caps each newly cut interior plane with watertight triangles and triplanar UVs, and packs all cells into a single shared resident `Mesh` submesh list. Each cell's PhysX convex hull is cooked in parallel via `Physics::CookConvexMeshFromPoints` with a 4% inward hull inset so tightly packed neighbors never interpenetrate on spawn, and transient debris rigid bodies cap `maxDepenetrationVelocity` at 2.2 m/s while skipping expensive swept CCD.
 
 **Localized chipping vs. gravity collapse vs. explosions.**
 - **Kinetic impacts** (`is_explosion = false`): on `support_anchored` entities, cells within `damage_radius` chip off locally with forward momentum transfer along the impact direction; remaining cells stay static. A connectivity pass (`mesh_fracture::FindUnsupportedCells`) checks whether every anchored cell still has a path to the ground; any cantilevered or upper piece cut off from support detaches cleanly under pure gravity with zero outward blast. `HasTopSupport()` and `GetStructuralIntegrity()` let scripts query whether a column or pier still carries load from base to top.
@@ -129,21 +129,21 @@ The [`Destructible`](../source/world/components/Destructible.h) component turns 
 
 - `PhysicsWorld::RaycastStatic`, `BoxCastStatic` and `SphereCast` for C++; `World.Raycast` for Lua.
 - Contacts from the last step are available through `PhysicsWorld::GetFrameContacts()`. Vehicles install a contact observer for chassis impacts.
-- [`PhysicsCollisionPolicy.cpp`](../source/physics/PhysicsCollisionPolicy.cpp) defines which groups (characters, vehicles, pedestrians, ragdolls) collide and report contacts.
-- Large worlds rebase the PhysX origin around the camera ([`PhysicsSceneOrigin.h`](../source/physics/PhysicsSceneOrigin.h)).
+- [`physics_collision_policy.cpp`](../source/physics/physics_collision_policy.cpp) defines which groups (characters, vehicles, pedestrians, ragdolls) collide and report contacts.
+- Large worlds rebase the PhysX origin around the camera ([`physics_scene_origin.h`](../source/physics/physics_scene_origin.h)).
 
 ## Vehicles
 
-A vehicle is an entity with a `Physics` component of type `Custom`, backed by [`CarPhysics`](../source/car/CarPhysics.h), plus the [`Car`](../source/car/Car.h) object that owns the entity hierarchy, player control, cameras, audio and effects. The model runs inside the 200 Hz physics step.
+A vehicle is an entity with a `Physics` component of type `Custom`, backed by [`CarPhysics`](../source/car/car_physics.h), plus the [`Car`](../source/car/car.h) object that owns the entity hierarchy, player control, cameras, audio and effects. The model runs inside the 200 Hz physics step.
 
 ### Simulation step
 
-[`car::Simulation::tick`](../source/car/CarSimulation.cpp) runs once per physics step:
+[`car::Simulation::tick`](../source/car/car_simulation.cpp) runs once per physics step:
 
 1. **Input**: smoothed throttle, brake, steering and handbrake; assists.
 2. **Suspension**: tread contact by convex sweeps, spring-damper, anti-roll bars, bump stops, bump steer, camber and toe.
 3. **Drivetrain**: engine torque curve, turbo, clutch, gearbox (manual or automatic with rev-match), differentials (open, locked, limited-slip, AWD split with a centre coupling, `center_diff_coupling`, that drags torque from the faster axle to the slower one).
-4. **Tires**: a physical brush model by default, Pacejka MF 5.2 with combined slip as the alternative ([`CarPacejka.h`](../source/car/CarPacejka.h)), sub-stepped. Cornering stiffness comes from tread stiffness and patch geometry and bends over with load through carcass twist (`tire_carcass_twist`). Tread rubber softens as it warms, so a cold tire is stiffer but grips less. The relaxation length follows the same load curve as the cornering stiffness. The pneumatic trail is the exact brush result, so the steering goes light before the grip peak.
+4. **Tires**: a physical brush model by default, Pacejka MF 5.2 with combined slip as the alternative ([`car_pacejka.h`](../source/car/car_pacejka.h)), sub-stepped. Cornering stiffness comes from tread stiffness and patch geometry and bends over with load through carcass twist (`tire_carcass_twist`). Tread rubber softens as it warms, so a cold tire is stiffer but grips less. The relaxation length follows the same load curve as the cornering stiffness. The pneumatic trail is the exact brush result, so the steering goes light before the grip peak.
 5. **Chassis**: self-aligning torque, aerodynamic drag and downforce, ground effect, DRS, rolling resistance.
 6. **Assists**: ABS, traction control, stability control.
 7. **Condition**: tire and brake temperatures, tire wear and pressure, brake fade, oil and chassis condition.
@@ -153,7 +153,7 @@ PhysX then integrates the chassis. Traffic uses a cheaper mode (`VehicleSimMode:
 
 ### Defining a car
 
-Cars are `.car` XML files, loaded by `car::load_car_file` in [`CarPresets.cpp`](../source/car/CarPresets.cpp) and validated by `validate_preset`. Every car owns a folder, `models/cars/<car>/`, holding `<car>.car` and, when the car has one, its body model (part of the downloaded project, not in Git). A `.car` file describes:
+Cars are `.car` XML files, loaded by `car::load_car_file` in [`car_presets.cpp`](../source/car/car_presets.cpp) and validated by `validate_preset`. Every car owns a folder, `models/cars/<car>/`, holding `<car>.car` and, when the car has one, its body model (part of the downloaded project, not in Git). A `.car` file describes:
 
 - `body`: the model, scale, orientation and parts to hide.
 - `wheels`: wheel meshes and materials.
@@ -179,11 +179,11 @@ The marked pane receives finer impacts for the same rainfall rate. Each bead def
 
 ### Driving and cameras
 
-The player enters and exits cars in play mode; `CarReset` returns the player car to its spawn point. Cameras (`CarView`): chase (GT7-inspired, speed-dependent), hood and wheel. The driving HUD and telemetry panels are in [`CarHud.cpp`](../source/car/CarHud.cpp); **F3** (or the gamepad touchpad) toggles the telemetry HUD.
+The player enters and exits cars in play mode; `CarReset` returns the player car to its spawn point. Cameras (`CarView`): chase (GT7-inspired, speed-dependent), hood and wheel. The driving HUD and telemetry panels are in [`car_hud.cpp`](../source/car/car_hud.cpp); **F3** (or the gamepad touchpad) toggles the telemetry HUD.
 
 Hot brake rotors glow. `Car::TickBrakeGlow` gives each wheel its own copy of the rotor material and sets its emission from that wheel's simulated brake temperature, using the blackbody output of oxidised cast iron: nothing below 500 °C, a dull red around 650 °C (about 1 nit at 700 °C) and orange-red past 850 °C (about 75 nits at 900 °C). At physical brightness the glow is clear at dusk and night and faint in daylight. `car.brake_glow` scales it, 0 turns it off. Repeated hard stops rarely get past 450 °C; holding the brakes against full throttle does.
 
-Engine sound is synthesized procedurally ([`CarEngineSoundSynthesis.cpp`](../source/car/CarEngineSoundSynthesis.cpp)), as is tire squeal. Rain beads on the paint, dirt and scratches accumulate on the body, and the camera lens gets wet ([`CarRain.cpp`](../source/car/CarRain.cpp), [`CarDirt.cpp`](../source/car/CarDirt.cpp), [`CarLens.cpp`](../source/car/CarLens.cpp)). Wet roads feed tire grip.
+Engine sound is synthesized procedurally ([`car_engine_sound_synthesis.cpp`](../source/car/car_engine_sound_synthesis.cpp)), as is tire squeal. Rain beads on the paint, dirt and scratches accumulate on the body, and the camera lens gets wet ([`car_rain.cpp`](../source/car/car_rain.cpp), [`car_dirt.cpp`](../source/car/car_dirt.cpp), [`car_lens.cpp`](../source/car/car_lens.cpp)). Wet roads feed tire grip.
 
 ### Road races
 
@@ -199,11 +199,11 @@ A race meet is a drive-up entry point. Each course under the meet uses ordered a
 
 | Component | Behavior |
 | --------- | -------- |
-| `RaceDriver` | Spawns a grid of AI cars that race a closed spline circuit using a sampled racing line ([`RacingLine.cpp`](../source/car/RacingLine.cpp)) |
+| `RaceDriver` | Spawns a grid of AI cars that race a closed spline circuit using a sampled racing line ([`racing_line.cpp`](../source/car/racing_line.cpp)) |
 | `RouteDriver` | Drives from a start to an end point over the road network |
 | `Traffic` | Populates the road network with ambient traffic |
 
-AI driving is [`AiDriver`](../source/car/AiDriver.cpp): racing line following, skill, overtaking and following.
+AI driving is [`AiDriver`](../source/car/ai_driver.cpp): racing line following, skill, overtaking and following.
 
 ### Tuning from Lua
 
@@ -217,7 +217,7 @@ The `CarTuning` table and the vehicle methods on `Physics` expose parts, setup, 
 
 ## Input
 
-[`Input`](../source/input/Input.h) unifies keyboard, mouse, gamepads and steering wheels:
+[`Input`](../source/input/input.h) unifies keyboard, mouse, gamepads and steering wheels:
 
 - `GetKey`, `GetKeyDown`, `GetKeyUp` with `KeyCode` covering keyboard, mouse buttons and gamepad buttons.
 - Mouse position, delta and wheel; gamepad sticks and triggers; steering wheel steering, throttle and brake axes.

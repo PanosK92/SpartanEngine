@@ -168,7 +168,7 @@ On Linux and macOS, `tools/linux_dependencies.sh` and `tools/macos_dependencies.
 
 The repository tracks `worlds/*.world`. Example assets are distributed separately as `project.7z`. Place the matching archive beside the editor and install it in the **World Launcher**. The launcher verifies the archive against `data/project_package.xml` using SHA-256. When the local archive is absent, the launcher downloads it from the URL in the manifest. Missing world files come from GitHub.
 
-The seven folders at the root of a layout 2 archive are `audio/`, `models/`, `previews/`, `resources/`, `scripts/`, `surfaces/` and `timelines/`. See [World authoring](../worlds/README.md) for asset conventions.
+The seven folders at the root of a layout 2 archive are `audio/`, `models/`, `previews/`, `resources/`, `scripts/`, `surfaces/` and `timelines/`. See [World authoring](../worlds/readme.md) for asset conventions.
 
 ---
 
@@ -207,7 +207,7 @@ To open the bundled physics scene at startup, append `--world worlds/physics_exa
 
 ### Shipping a game
 
-A packaged game is the same executable placed next to a `game.xml` manifest ([`source/core/GameManifest.h`](../source/core/GameManifest.h)). When `game.xml` is present, the editor and MCP bridge are disabled and the start world loads and plays directly. Open **Build Game** (**Ctrl+Shift+B**) in the editor to produce a distributable package; see [Editor](editor.md#game-builder).
+A packaged game is the same executable placed next to a `game.xml` manifest ([`source/core/game_manifest.h`](../source/core/game_manifest.h)). When `game.xml` is present, the editor and MCP bridge are disabled and the start world loads and plays directly. Open **Build Game** (**Ctrl+Shift+B**) in the editor to produce a distributable package; see [Editor](editor.md#game-builder).
 
 ---
 

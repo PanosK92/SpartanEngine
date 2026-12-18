@@ -4,7 +4,7 @@ The editor is the same executable as the game. It is an ImGui interface over the
 
 ## Panels
 
-All panels dock and are listed under **View**. They are registered in [`EditorWidgets.cpp`](../source/editor/EditorWidgets.cpp).
+All panels dock and are listed under **View**. They are registered in [`editor_widgets.cpp`](../source/editor/editor_widgets.cpp).
 
 | Panel | Purpose |
 | ----- | ------- |
@@ -32,7 +32,7 @@ All panels dock and are listed under **View**. They are registered in [`EditorWi
 | **Spartan AI** | In-editor assistant over the [MCP bridge](mcp.md) |
 | **Documentation** | These docs inside the editor (**F1** or **Help > Documentation**): search, links between pages, back and forward |
 
-The **Documentation** panel reads the markdown in the repository's `docs/` folder, starting at `docs/README.md` and following its links, plus the root `readme.md`. The sidebar lists the pages and the open page's sections. The search box (**Ctrl+F**) matches every word typed across all pages, lists each paragraph it finds and highlights the words on the page. Links to other markdown files open in the panel, `#anchor` links scroll to the heading, web links open in the browser, and links to source files open them with the system's default program. **Alt+Left** / **Alt+Right** or the mouse side buttons go back and forward, **Reload** picks up edits to the files, and code blocks have a **Copy** button. If local documentation is missing, the panel downloads the docs from GitHub in the background into `cache/docs/`, keeping the repository layout so links work the same. The saved copy opens instantly next time and is refreshed once per session (or with **Reload**). Pages linked from outside `docs/` download when opened, and links to source files open on GitHub.
+The **Documentation** panel reads the markdown in the repository's `docs/` folder, starting at `docs/readme.md` and following its links, plus the root `readme.md`. The sidebar lists the pages and the open page's sections. The search box (**Ctrl+F**) matches every word typed across all pages, lists each paragraph it finds and highlights the words on the page. Links to other markdown files open in the panel, `#anchor` links scroll to the heading, web links open in the browser, and links to source files open them with the system's default program. **Alt+Left** / **Alt+Right** or the mouse side buttons go back and forward, **Reload** picks up edits to the files, and code blocks have a **Copy** button. If local documentation is missing, the panel downloads the docs from GitHub in the background into `cache/docs/`, keeping the repository layout so links work the same. The saved copy opens instantly next time and is refreshed once per session (or with **Reload**). Pages linked from outside `docs/` download when opened, and links to source files open on GitHub.
 
 The **World Launcher** lists every `.world` in `worlds/`. Double-click a card or press Enter to open a world. Use F2 to rename it, Del to delete it and right-click for more actions. **Documentation (F1)** opens these pages inside the engine. For a new installation, the launcher installs [example assets](getting_started.md#world-assets) from a matching `project.7z` and fetches missing world files from GitHub.
 
@@ -95,11 +95,11 @@ In play mode, the physics toys sit behind **Alt** so a plain click stays free fo
 
 ## Undo and redo
 
-Every edit is a `Command` with `OnApply` and `OnRevert` pushed onto the [`CommandStack`](../source/commands/CommandStack.h) (128 steps). Transform drags, entity deletion, component and material edits, terrain sculpting, material paint strokes and sequencer edits are all undoable. New editor features should record their edits through the scopes in [`EditorHistory.h`](../source/editor/EditorHistory.h).
+Every edit is a `Command` with `OnApply` and `OnRevert` pushed onto the [`CommandStack`](../source/commands/command_stack.h) (128 steps). Transform drags, entity deletion, component and material edits, terrain sculpting, material paint strokes and sequencer edits are all undoable. New editor features should record their edits through the scopes in [`editor_history.h`](../source/editor/editor_history.h).
 
 ## Game builder
 
-**Build Game** ([`GameBuild.cpp`](../source/editor/GameBuild.cpp)) packages one or more worlds into a standalone game:
+**Build Game** ([`game_build.cpp`](../source/editor/game_build.cpp)) packages one or more worlds into a standalone game:
 
 1. Collects the executable, runtime libraries, `data/` from the installed engine, the selected worlds and the assets they reference. **All project assets** includes each project asset folder, useful when scripts construct paths at runtime. Both modes exclude the engine source and SDKs.
 2. Writes `game.xml` with the name, version, start world, window mode and Steam settings.

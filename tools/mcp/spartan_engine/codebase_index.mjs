@@ -9,7 +9,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 const source_extensions = new Set([".h", ".hpp", ".cpp", ".c", ".mjs", ".js", ".lua", ".cs", ".md"]);
-const skipped_directories = new Set([".git", ".vs", "build", "node_modules", "third_party"]);
+// The index starts at source/ and tools/mcp/spartan_engine/. The unity files in
+// source/build/ are inputs, while generated project files live in the root build/.
+const skipped_directories = new Set([".git", ".vs", "node_modules", "third_party"]);
 
 function tokenize(text) {
   return String(text ?? "")
@@ -129,7 +131,7 @@ export class CodebaseIndex {
         if (skipped_directories.has(entry.name)) {
           continue;
         }
-        if (full_path.replaceAll("\\", "/").endsWith("source/editor/ImGui/Source")) {
+        if (full_path.replaceAll("\\", "/").endsWith("source/editor/imgui/source")) {
           continue;
         }
         files.push(...await this.collect_files(full_path));
@@ -146,7 +148,7 @@ export class CodebaseIndex {
     return (normalized.startsWith("source/") || normalized.startsWith("tools/mcp/spartan_engine/")) &&
       source_extensions.has(path.extname(normalized).toLowerCase()) &&
       !normalized.split("/").some((part) => skipped_directories.has(part)) &&
-      !normalized.includes("source/editor/ImGui/Source/");
+      !normalized.includes("source/editor/imgui/source/");
   }
 
   async refresh_changed() {

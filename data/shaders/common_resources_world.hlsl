@@ -82,7 +82,7 @@ Texture3D<float>  tex_fog_sky_visibility : register(t40); // coarse grid, r = sk
 Texture2DArray<float4> tex_rt_shadows_local : register(t32);
 [[vk::image_format("unknown")]] RWTexture2DArray<float4> tex_uav_rt_shadows_local : register(u26);
 
-// ies profiles, square candela / peak tiles stacked vertically, see IesProfile.h
+// ies profiles, square candela / peak tiles stacked vertically, see ies_profile.h
 Texture2D<float> tex_ies : register(t77);
 
 // geometry info buffer for ray tracing (per-blas-instance offsets)

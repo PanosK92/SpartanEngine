@@ -105,7 +105,7 @@ static const float terrain_clearing_takeover = 0.64f;
 // one, the taller texels of each layer win the interface so stones stand through soil instead of fading into it
 static const float terrain_height_blend_gain = 6.0f;
 
-// debug views, must match TerrainDebugView in TerrainLayer.h
+// debug views, must match TerrainDebugView in terrain_layer.h
 static const uint terrain_debug_off        = 0;
 static const uint terrain_debug_weights    = 1;
 static const uint terrain_debug_dominant   = 2;

@@ -294,7 +294,7 @@ function spartan_project_configuration()
         removefiles { SOURCE_DIR .. "/runtime/**" }
         -- Small, related implementations share a compiler invocation. The batch
         -- itself lists its members so every generator compiles each file once.
-        for _, batch in ipairs(os.matchfiles(SOURCE_DIR .. "/unity_build/**.unity.cpp")) do
+        for _, batch in ipairs(os.matchfiles(SOURCE_DIR .. "/build/unity/**.unity.cpp")) do
             for line in io.lines(batch) do
                 local member = line:match('^#include "([^"]+%.cpp)"')
                 if member then
@@ -304,6 +304,7 @@ function spartan_project_configuration()
             end
         end
         filter {}
+        files { "../third_party/pugixml/**.hpp" }
         files(lzma_sdk.sources())
         -- Recast bakes tiles, Detour queries them, DetourCrowd handles pedestrian avoidance.
         includedirs {
@@ -344,13 +345,13 @@ function spartan_project_configuration()
         filter {}
 
         if ARG_API_GRAPHICS == "d3d12" then
-            removefiles { SOURCE_DIR .. "/rhi/vulkan/**", SOURCE_DIR .. "/rhi/metal/**", SOURCE_DIR .. "/rhi/webgpu/**", SOURCE_DIR .. "/unity_build/vulkan/**", SOURCE_DIR .. "/unity_build/metal/**", SOURCE_DIR .. "/unity_build/webgpu/**" }
+            removefiles { SOURCE_DIR .. "/rhi/vulkan/**", SOURCE_DIR .. "/rhi/metal/**", SOURCE_DIR .. "/rhi/webgpu/**", SOURCE_DIR .. "/build/unity/vulkan/**", SOURCE_DIR .. "/build/unity/metal/**", SOURCE_DIR .. "/build/unity/webgpu/**" }
         elseif ARG_API_GRAPHICS == "vulkan" then
-            removefiles { SOURCE_DIR .. "/rhi/d3d12/**", SOURCE_DIR .. "/rhi/metal/**", SOURCE_DIR .. "/rhi/webgpu/**", SOURCE_DIR .. "/unity_build/d3d12/**", SOURCE_DIR .. "/unity_build/metal/**", SOURCE_DIR .. "/unity_build/webgpu/**" }
+            removefiles { SOURCE_DIR .. "/rhi/d3d12/**", SOURCE_DIR .. "/rhi/metal/**", SOURCE_DIR .. "/rhi/webgpu/**", SOURCE_DIR .. "/build/unity/d3d12/**", SOURCE_DIR .. "/build/unity/metal/**", SOURCE_DIR .. "/build/unity/webgpu/**" }
         elseif ARG_API_GRAPHICS == "metal" then
-            removefiles { SOURCE_DIR .. "/rhi/d3d12/**", SOURCE_DIR .. "/rhi/vulkan/**", SOURCE_DIR .. "/rhi/webgpu/**", SOURCE_DIR .. "/unity_build/d3d12/**", SOURCE_DIR .. "/unity_build/vulkan/**", SOURCE_DIR .. "/unity_build/webgpu/**" }
+            removefiles { SOURCE_DIR .. "/rhi/d3d12/**", SOURCE_DIR .. "/rhi/vulkan/**", SOURCE_DIR .. "/rhi/webgpu/**", SOURCE_DIR .. "/build/unity/d3d12/**", SOURCE_DIR .. "/build/unity/vulkan/**", SOURCE_DIR .. "/build/unity/webgpu/**" }
         elseif ARG_API_GRAPHICS == "webgpu" then
-            removefiles { SOURCE_DIR .. "/rhi/d3d12/**", SOURCE_DIR .. "/rhi/vulkan/**", SOURCE_DIR .. "/rhi/metal/**", SOURCE_DIR .. "/unity_build/d3d12/**", SOURCE_DIR .. "/unity_build/vulkan/**", SOURCE_DIR .. "/unity_build/metal/**" }
+            removefiles { SOURCE_DIR .. "/rhi/d3d12/**", SOURCE_DIR .. "/rhi/vulkan/**", SOURCE_DIR .. "/rhi/metal/**", SOURCE_DIR .. "/build/unity/d3d12/**", SOURCE_DIR .. "/build/unity/vulkan/**", SOURCE_DIR .. "/build/unity/metal/**" }
         end
 
         pchheader "pch.h"
@@ -379,7 +380,7 @@ function spartan_project_configuration()
 
         -- keep whole-program LTCG for hot engine runtime code; compile cold editor/mcp/scripting/testing/import/setup/io/ui/archive units
         -- at full /O2 across all /MP threads instead of serializing through link.exe's 8-thread LTCG pass
-        filter { "configurations:release", "system:windows", "files:**/source/editor/**.cpp or **/source/mcp/**.cpp or **/source/scripting/**.cpp or **/source/testing/**.cpp or **/source/commands/**.cpp or **/source/error_handling/**.cpp or **/source/resource/import/**.cpp or **/source/resource/animation/**.cpp or **/source/geometry/Mesh.cpp or **/source/car/CarVisualization.cpp or **/source/world/WorldHelpers.cpp or **/source/world/WorldPreparation.cpp or **/source/world/Prefab.cpp or **/source/rendering/Renderer_Resources.cpp or **/source/rendering/Renderer_ConsoleVariables.cpp or **/source/ui/**.cpp or **/source/profiling/**.cpp or **/source/steam/**.cpp or **/source/network/**.cpp or **/source/file_system/**.cpp or **/source/display/**.cpp or **/source/unity_build/Editor*.unity.cpp or **/source/unity_build/AssetViewer.unity.cpp or **/source/unity_build/Sequencer.unity.cpp or **/source/unity_build/McpCore.unity.cpp or **/source/unity_build/ScriptingCore.unity.cpp or **/source/unity_build/VisualScripting.unity.cpp or **/source/unity_build/Commands.unity.cpp or **/source/unity_build/ErrorHandling.unity.cpp or **/source/unity_build/Importers.unity.cpp or **/source/unity_build/AnimationIO.unity.cpp or **/source/unity_build/Tree.unity.cpp or **/source/unity_build/GeometryCore.unity.cpp or **/source/unity_build/CarSetup.unity.cpp or **/source/unity_build/WorldResources.unity.cpp or **/source/unity_build/ComponentsTerrain.unity.cpp or **/source/unity_build/d3d12/D3D12_Core.unity.cpp or **/source/unity_build/RHI_Assets.unity.cpp or **/source/unity_build/Ui.unity.cpp or **/source/unity_build/Profiling.unity.cpp" }
+        filter { "configurations:release", "system:windows", "files:**/source/editor/**.cpp or **/source/mcp/**.cpp or **/source/scripting/**.cpp or **/source/testing/**.cpp or **/source/commands/**.cpp or **/source/error_handling/**.cpp or **/source/resource/import/**.cpp or **/source/animation/io/**.cpp or **/source/geometry/mesh.cpp or **/source/car/car_visualization.cpp or **/source/world/world_helpers.cpp or **/source/world/world_preparation.cpp or **/source/world/prefab.cpp or **/source/rendering/resources/renderer_resources.cpp or **/source/rendering/renderer_console_variables.cpp or **/source/ui/**.cpp or **/source/profiling/**.cpp or **/source/steam/**.cpp or **/source/network/**.cpp or **/source/file_system/**.cpp or **/source/display/**.cpp or **/source/build/unity/editor*.unity.cpp or **/source/build/unity/asset_viewer.unity.cpp or **/source/build/unity/sequencer.unity.cpp or **/source/build/unity/mcp_core.unity.cpp or **/source/build/unity/scripting_core.unity.cpp or **/source/build/unity/visual_scripting.unity.cpp or **/source/build/unity/commands.unity.cpp or **/source/build/unity/error_handling.unity.cpp or **/source/build/unity/importers.unity.cpp or **/source/build/unity/animation_io.unity.cpp or **/source/build/unity/tree.unity.cpp or **/source/build/unity/geometry_core.unity.cpp or **/source/build/unity/car_setup.unity.cpp or **/source/build/unity/world_resources.unity.cpp or **/source/build/unity/components_terrain.unity.cpp or **/source/build/unity/d3d12/d3d12_core.unity.cpp or **/source/build/unity/rhi_assets.unity.cpp or **/source/build/unity/ui.unity.cpp or **/source/build/unity/profiling.unity.cpp" }
             buildoptions { "/GL-", "/wd4652" }
 
         filter { "configurations:release", "system:windows", "files:**/lzma_sdk/**.cpp or **.c" }
@@ -535,8 +536,8 @@ if generation_actions[_ACTION] then
         local function compile_priority(relpath)
             local p = relpath:gsub("\\", "/")
             if p:find("/pch%.cpp$") then return 0 end
-            if p:find("/scripting/Scripting") then return 1 end
-            if p:find("%.unity%.cpp$") or p:find("/rendering/Renderer%.cpp$") or p:find("/mcp/McpCommands") or p:find("/editor/mcp/McpAssistant") or p:find("/editor/widgets/Properties") then return 2 end
+            if p:find("/scripting/scripting") then return 1 end
+            if p:find("%.unity%.cpp$") or p:find("/rendering/renderer%.cpp$") or p:find("/mcp/mcp_commands") or p:find("/editor/mcp/mcp_assistant") or p:find("/editor/widgets/properties") then return 2 end
             if p:find("/world/") or p:find("/car/") or p:find("/editor/imgui/source/imgui") then return 3 end
             if p:find("/physics/") or p:find("/rendering/") or p:find("/rhi/") or p:find("/editor/") then return 4 end
             return 5

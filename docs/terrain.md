@@ -1,6 +1,6 @@
 # Terrain
 
-The [`Terrain`](../source/world/components/Terrain.h) component is a heightfield with a hand sculpt layer, collision, eight rule driven ground materials and scattered vegetation and rocks. The **Terrain** editor panel is where all of it is authored. It opens from the Terrain button in the toolbar or from View > Widgets > Terrain.
+The [`Terrain`](../source/world/components/terrain.h) component is a heightfield with a hand sculpt layer, collision, eight rule driven ground materials and scattered vegetation and rocks. The **Terrain** editor panel is where all of it is authored. It opens from the Terrain button in the toolbar or from View > Widgets > Terrain.
 
 The fastest way to learn it is [`worlds/terrain_example.world`](../worlds/terrain_example.world): an island sculpted from a flat square, with signs that explain every step. Spawn faces **Brush Tips** and **Layer Paint**. Walk the center aisle to **Import a Stamp** and **Pick and Erase**, then **Terrace and Noise** and **Flatten and Restore**. Each box gives a short exercise to try on the surrounding ground.
 
@@ -34,7 +34,7 @@ The brush settings:
 - **The new ground is not visible.** A flat terrain is centered on the world origin at height 0. A floor at that height covers it, delete the floor.
 - **The brush does nothing.** Check that the Sculpt button reads **Sculpting**, that the engine is in edit mode and that the mouse is over the ground. A brush smaller than one terrain cell moves nothing, the panel warns when the radius is too small.
 - **The ground is bare.** Grass, flowers and trees only grow above sea level, each layer has its own minimum altitude. Flat ground at height 0 stays bare, raise it a meter or more.
-- **There is no water.** The ocean is a separate entity with a [`Water`](../source/world/components/Water.h) component. It fills everything below sea level, ponds dug with Lower included.
+- **There is no water.** The ocean is a separate entity with a [`Water`](../source/world/components/water.h) component. It fills everything below sea level, ponds dug with Lower included.
 
 ## The panel
 
@@ -85,7 +85,7 @@ The [MCP bridge](mcp.md) can do the same work without the editor: `terrain_creat
 
 ## Source
 
-- [`source/world/components/Terrain.h`](../source/world/components/Terrain.h): the component, brush, sculpt layer, ground rules and scatter layers.
-- [`source/world/TerrainSystem.cpp`](../source/world/TerrainSystem.cpp): heightfield generation, meshing and the brush math.
-- [`source/world/TerrainDeformation.cpp`](../source/world/TerrainDeformation.cpp): tire ruts.
-- [`source/editor/widgets/TerrainEditor.cpp`](../source/editor/widgets/TerrainEditor.cpp): the panel.
+- [`source/world/components/terrain.h`](../source/world/components/terrain.h): the component, brush, sculpt layer, ground rules and scatter layers.
+- [`source/world/terrain/terrain_system.cpp`](../source/world/terrain/terrain_system.cpp): heightfield generation, meshing and the brush math.
+- [`source/world/terrain/terrain_deformation.cpp`](../source/world/terrain/terrain_deformation.cpp): tire ruts.
+- [`source/editor/widgets/terrain_editor.cpp`](../source/editor/widgets/terrain_editor.cpp): the panel.

@@ -2,7 +2,7 @@
 
 A **world** is a tree of **entities**. An entity has a transform, children and at most one component of each type. Components hold all behavior and data. Worlds are saved as XML `.world` files in `worlds/`, with the main `game.world` using project-root asset folders and other worlds using `resources/<world>/`.
 
-Key files: [`World.h`](../source/world/World.h), [`Entity.h`](../source/world/Entity.h), [`components/Component.h`](../source/world/components/Component.h).
+Key files: [`world.h`](../source/world/world.h), [`entity.h`](../source/world/entity.h), [`components/component.h`](../source/world/components/component.h).
 
 ## World
 
@@ -81,7 +81,7 @@ Every component derives from `Component` and overrides only the hooks it needs:
 | `Remove()` | When removed by id |
 | `Save(xml)` / `Load(xml)` | World and prefab serialization |
 
-Editable fields are registered as **attributes** (`SP_REGISTER_ATTRIBUTE_*` macros), which drive the inspector, cloning and undo. The component list is a single X-macro, `SP_ENGINE_COMPONENT_LIST` in `Component.h`; adding a component means adding it there and implementing the class in `source/world/components/`.
+Editable fields are registered as **attributes** (`SP_REGISTER_ATTRIBUTE_*` macros), which drive the inspector, cloning and undo. The component list is a single X-macro, `SP_ENGINE_COMPONENT_LIST` in `component.h`; adding a component means adding it there and implementing the class in `source/world/components/`.
 
 | Component | XML tag | Purpose |
 | --------- | ------- | ------- |
@@ -102,8 +102,8 @@ Editable fields are registered as **attributes** (`SP_REGISTER_ATTRIBUTE_*` macr
 | `Volume` | `volume` | Box region that overrides cvars and reverb while the camera is inside |
 | `Text3D` | `text_3d` | World-space text |
 | `SpawnPoint` | `spawn_point` | Player spawn location |
-| `Navigation` | `navigation` | Streamed navigation mesh and crowd ([README](../source/navigation/README.md)) |
-| `NetworkSync` | `network_sync` | Replicates the entity's transform in a multiplayer session ([README](../source/network/README.md)) |
+| `Navigation` | `navigation` | Streamed navigation mesh and crowd ([README](../source/navigation/readme.md)) |
+| `NetworkSync` | `network_sync` | Replicates the entity's transform in a multiplayer session ([README](../source/network/readme.md)) |
 | `Pedestrians` | `pedestrians` | Ambient walkers |
 | `Traffic` | `traffic` | Ambient road traffic |
 | `RaceDriver` | `race_driver` | AI racers on a closed circuit |
@@ -166,7 +166,7 @@ These features are off by default. Ambient wildlife requires explicit population
 
 ## Prefabs
 
-[`source/world/Prefab.h`](../source/world/Prefab.h) supports two kinds:
+[`source/world/prefab.h`](../source/world/prefab.h) supports two kinds:
 
 - **File prefabs** (`.prefab`): an entity subtree saved with `Prefab::SaveToFile` and instanced with `<prefab file="models/cars/ferrari_laferrari/ferrari_laferrari.prefab" .../>`. Attributes on the instance node become overrides, and components or children added to an instance are saved as `prefab_override` entries. Ids are regenerated on load.
 - **Code prefabs**: a type name registered with `Prefab::Register(name, create_fn)` and instanced with `<prefab type="car" .../>`.
@@ -175,7 +175,7 @@ A car's prefab lives in its own folder next to its physics preset and model, `mo
 
 ## Resources
 
-[`ResourceCache`](../source/resource/ResourceCache.h) loads and deduplicates resources by path:
+[`ResourceCache`](../source/resource/resource_cache.h) loads and deduplicates resources by path:
 
 ```cpp
 std::shared_ptr<Material> material = ResourceCache::Load<Material>("resources/my_world/brick.xml");
@@ -183,13 +183,13 @@ std::shared_ptr<Material> material = ResourceCache::Load<Material>("resources/my
 
 | Type | Class | Source formats |
 | ---- | ----- | -------------- |
-| Mesh | `Mesh` ([`geometry/Mesh.h`](../source/geometry/Mesh.h)) | 40+ formats through Assimp (`ModelImporter`), including skeletons and animations; native `.mesh` |
+| Mesh | `Mesh` ([`geometry/mesh.h`](../source/geometry/mesh.h)) | 40+ formats through Assimp (`ModelImporter`), including skeletons and animations; native `.mesh` |
 | Texture | `RHI_Texture` | 30+ formats through FreeImage (`ImageImporter`); compressed and mipmapped on the GPU at load; native `.texture` |
 | Material | `Material` | XML; see [Rendering](rendering.md#materials) |
 | Font | `Font` | 10+ formats through FreeType |
 | Animation | `Animation`, `AnimationClip` | From model import or native clip files |
-| Audio | Clip cache in `AudioSource.cpp` | WAV and other formats through SDL3 |
+| Audio | Clip cache in `audio_source.cpp` | WAV and other formats through SDL3 |
 
 Importing a model creates an entity hierarchy with `Render` components and, if the file has a skeleton, an `Animator`. Resources that are generated at runtime are marked non-persistent and skipped on save.
 
-Asset paths are relative to the project root. The engine reads `data/` beside its executable. See [world authoring conventions](../worlds/README.md).
+Asset paths are relative to the project root. The engine reads `data/` beside its executable. See [world authoring conventions](../worlds/readme.md).

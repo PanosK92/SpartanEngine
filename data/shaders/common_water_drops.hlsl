@@ -5,7 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-// the physics of a water drop sitting on a surface, the gpu side of WaterDrops.h, the two must agree
+// the physics of a water drop sitting on a surface, the gpu side of water_drops.h, the two must agree
 // a drop is held by contact angle hysteresis and pushed by gravity, the surface's acceleration and the airflow over it,
 // when the push wins it slides at the speed viscous dissipation allows, and it evaporates by diffusion, faster in moving air
 

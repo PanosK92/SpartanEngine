@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/PanosK92/SpartanEngine/releases"><img src="https://img.shields.io/badge/Download-2f81f7?style=for-the-badge&logo=github&logoColor=white" height="34" alt="Download"></a>&nbsp;
-  <a href="docs/README.md"><img src="https://img.shields.io/badge/Documentation-21262d?style=for-the-badge" height="34" alt="Documentation"></a>&nbsp;
+  <a href="docs/readme.md"><img src="https://img.shields.io/badge/Documentation-21262d?style=for-the-badge" height="34" alt="Documentation"></a>&nbsp;
   <a href="https://github.com/PanosK92/SpartanEngine/wiki"><img src="https://img.shields.io/badge/Wiki-21262d?style=for-the-badge" height="34" alt="Wiki"></a>&nbsp;
   <a href="https://discord.gg/TG5r2BS"><img src="https://img.shields.io/badge/Discord-21262d?style=for-the-badge&logo=discord&logoColor=white" height="34" alt="Discord"></a>&nbsp;
   <a href="https://x.com/panoskarabelas"><img src="https://img.shields.io/badge/X-21262d?style=for-the-badge&logo=x&logoColor=white" height="34" alt="X"></a>&nbsp;
@@ -67,10 +67,10 @@ The editor includes tools for building and shipping games.
   </tr>
 </table>
 
-The [example worlds](worlds/README.md) include a driving playground, path-traced interiors, a car showroom and a real-time character study. Spartan’s rendering technology ships in **Godot Engine** and **S.T.A.L.K.E.R. Anomaly**, it features in a **published programming book**, and more than **600 engineers** follow its development on Discord.
+The [example worlds](worlds/readme.md) include a driving playground, path-traced interiors, a car showroom and a real-time character study. Spartan’s rendering technology ships in **Godot Engine** and **S.T.A.L.K.E.R. Anomaly**, it features in a **published programming book**, and more than **600 engineers** follow its development on Discord.
 
 > [!IMPORTANT]
-> **Built for veterans.** Spartan is one engineer's engine, so there is no support queue and no one-to-one help. There is [documentation](docs/README.md), a [Lua scripting guide](docs/scripting.md) and a codebase written to be read. If you are a high-agency engineer who can take it from there, you can ship with it.
+> **Built for veterans.** Spartan is one engineer's engine, so there is no support queue and no one-to-one help. There is [documentation](docs/readme.md), a [Lua scripting guide](docs/scripting.md) and a codebase written to be read. If you are a high-agency engineer who can take it from there, you can ship with it.
 
 ## I’m building a game with Spartan
 
@@ -317,7 +317,7 @@ tools/premake5.exe --file=tools/premake.lua --skip-setup vs2026 d3d12
 tools/premake5 --file=tools/premake.lua --skip-setup xcode4 metal
 ```
 
-**Engine and world boundary.** There is no game layer in C++. `source/world/WorldSystems.cpp` installs the world lifecycle hooks: camera controls, vehicle render submissions, breakable trees and the optional world systems (ambient wildlife, ambient atmosphere, road details, layered road surfaces). Vehicle physics and state live under `source/car`, vehicle MCP commands in `source/mcp/McpCommandsCar.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are regular components in `source/world/components`. The optional world systems are off by default; a world turns them on through the `WorldSystems` Lua table from its companion script, the `.lua` with the same name in the world's resource folder (`resources/physics_example/scripts/physics_example.lua` for `physics_example.world`), which runs on every load before the roads are built. Worker model imports publish their entity hierarchy through `World::EntityBatch::Commit()` after construction succeeds.
+**Engine and world boundary.** There is no game layer in C++. `source/world/world_systems.cpp` installs the world lifecycle hooks: camera controls, vehicle render submissions, breakable trees and the optional world systems (ambient wildlife, ambient atmosphere, road details, layered road surfaces). Vehicle physics and state live under `source/car`, vehicle MCP commands in `source/mcp/mcp_commands_car.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are regular components in `source/world/components`. The optional world systems are off by default; a world turns them on through the `WorldSystems` Lua table from its companion script, the `.lua` with the same name in the world's resource folder (`resources/physics_example/scripts/physics_example.lua` for `physics_example.world`), which runs on every load before the roads are built. Worker model imports publish their entity hierarchy through `World::EntityBatch::Commit()` after construction succeeds.
 
 **Physics.** Scene stepping and contact observation use game-independent callbacks; the game installs vehicle contact handling. Vehicle state is opaque to engine consumers, while the existing `Physics` authoring and Lua API remains compatible.
 

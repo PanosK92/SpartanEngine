@@ -4,7 +4,7 @@ Console variables (cvars) are the engine's settings: renderer features, debug vi
 
 ## Declaring
 
-A cvar is a static `TConsoleVar<T>` in a `.cpp` file ([`ConsoleCommands.h`](../source/commands/console/ConsoleCommands.h)); construction registers it. `T` is `int32_t`, `float`, `bool` or `std::string`.
+A cvar is a static `TConsoleVar<T>` in a `.cpp` file ([`console_commands.h`](../source/commands/console/console_commands.h)); construction registers it. `T` is `int32_t`, `float`, `bool` or `std::string`.
 
 ```cpp
 TConsoleVar<float> cvar_bloom("r.bloom", 0.04f, "bloom intensity", on_bloom_change);
@@ -44,7 +44,7 @@ Some cvars belong to the world rather than the user, and are reset on every worl
 
 Grouped by subsystem. Each cvar's description string, shown in the console and the Renderer Options panel, is the authoritative documentation.
 
-### Debug (`source/core/Settings.cpp`)
+### Debug (`source/core/settings.cpp`)
 
 | Cvar | Default | Purpose |
 | ---- | ------- | ------- |
@@ -108,14 +108,14 @@ Hover over the full performance overlay and click **%** to toggle CPU and GPU sa
 
 | Cvar | Defined in |
 | ---- | ---------- |
-| `world.spatial_render` | `world/World.cpp` |
-| `physics.threaded`, `physics.assist` | `physics/PhysicsWorld.cpp` |
-| `terrain.deformation`, `terrain.deformation_softness`, `terrain.deformation_resistance`, `terrain.deformation_debug` | `world/TerrainDeformation.cpp` |
-| `ocean.wake`, `ocean.wake_strength`, `ocean.wake_damping`, `ocean.wake_depth` | `world/OceanWake.cpp` |
-| `audio.ambience_volume` | `world/components/AudioSource.cpp` |
-| `car.dirt`, `car.dirt_moisture`, `car.dirt_airspeed`, `car.scratch` | `car/CarDirt.cpp`, `car/CarWeather.cpp` |
-| `car.brake_glow` | `car/Car.cpp` |
-| `game.tree_respawn_distance`, `game.tree_strength_scale` | `world/BreakableTrees.h` |
-| `showroom.turntable_speed` | `car/CarHud.cpp` |
+| `world.spatial_render` | `world/world.cpp` |
+| `physics.threaded`, `physics.assist` | `physics/physics_world.cpp` |
+| `terrain.deformation`, `terrain.deformation_softness`, `terrain.deformation_resistance`, `terrain.deformation_debug` | `world/terrain/terrain_deformation.cpp` |
+| `ocean.wake`, `ocean.wake_strength`, `ocean.wake_damping`, `ocean.wake_depth` | `world/environment/ocean_wake.cpp` |
+| `audio.ambience_volume` | `world/components/audio_source.cpp` |
+| `car.dirt`, `car.dirt_moisture`, `car.dirt_airspeed`, `car.scratch` | `car/car_dirt.cpp`, `car/car_weather.cpp` |
+| `car.brake_glow` | `car/car.cpp` |
+| `game.tree_respawn_distance`, `game.tree_strength_scale` | `world/environment/breakable_trees.h` |
+| `showroom.turntable_speed` | `car/car_hud.cpp` |
 
 To list every registered cvar with its current value, use the MCP `cvar_list` command or search the source for `TConsoleVar`.

@@ -11,7 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #ifdef __cplusplus
 
 // memory
-#include "../memory/MemoryOverrides.h"
+#include "../memory/memory_overrides.h"
 
 // std (lean, ubiquitous-only)
 #include <string>
@@ -52,31 +52,31 @@ Commercial use requires written permission and negotiated payment terms.
 //===========================
 
 // common
-#include "Portability.h"
-#include "Definitions.h"
-#include "Engine.h"
-#include "Event.h"
-#include "Settings.h"
-#include "Timer.h"
-#include "../file_system/FileSystem.h"
-#include "Stopwatch.h"
-#include "../logging/Log.h"
+#include "portability.h"
+#include "core/definitions.h"
+#include "engine.h"
+#include "event.h"
+#include "settings.h"
+#include "timer.h"
+#include "../file_system/file_system.h"
+#include "stopwatch.h"
+#include "../logging/log.h"
 SP_WARNINGS_OFF
-#include "../io/pugixml.hpp"
+#include "../../third_party/pugixml/pugixml.hpp"
 SP_WARNINGS_ON
 
 // math
-#include "../math/Vector2.h"
-#include "../math/Vector3.h"
-#include "../math/Vector4.h"
-#include "../math/Quaternion.h"
-#include "../math/Ray.h"
-#include "../math/RayHitResult.h"
-#include "../math/Rectangle.h"
-#include "../math/BoundingBox.h"
-#include "../math/Matrix.h"
-#include "../math/Frustum.h"
-#include "../math/Plane.h"
-#include "../math/Helper.h"
+#include "../math/vector2.h"
+#include "../math/vector3.h"
+#include "../math/vector4.h"
+#include "../math/quaternion.h"
+#include "../math/ray.h"
+#include "../math/ray_hit_result.h"
+#include "../math/rectangle.h"
+#include "../math/bounding_box.h"
+#include "../math/matrix.h"
+#include "../math/frustum.h"
+#include "../math/plane.h"
+#include "../math/helper.h"
 
 #endif // __cplusplus

@@ -108,11 +108,11 @@ The [MCP bridge](mcp.md) can build and edit graphs in a running editor through `
 
 | Path | Contents |
 | ---- | -------- |
-| [`source/scripting/visual/VisualGraph.*`](../source/scripting/visual) | The graph model and its XML format |
-| [`source/scripting/visual/VisualApi*`](../source/scripting/visual) | Reflection of the Lua bindings: every binding records its C++ signature |
-| [`source/scripting/visual/VisualNodes.*`](../source/scripting/visual) | Node definitions, built from the reflected Lua API |
-| [`source/scripting/visual/VisualCompiler.*`](../source/scripting/visual) | Graph to Lua compilation and diagnostics |
-| [`source/scripting/visual/VisualEdit.*`](../source/scripting/visual) | Graph edits shared by the editor and the MCP bridge |
-| [`source/scripting/visual/VisualScript.*`](../source/scripting/visual) | Reading and writing visual script files |
-| [`source/editor/widgets/VisualScriptEditor.*`](../source/editor/widgets/VisualScriptEditor.cpp) | The editor window |
-| [`source/editor/mcp/McpVisualScriptCommands.cpp`](../source/editor/mcp/McpVisualScriptCommands.cpp) | The bridge commands |
+| [`source/scripting/visual/visual_graph.*`](../source/scripting/visual) | The graph model and its XML format |
+| [`source/scripting/visual/visual_api*`](../source/scripting/visual) | Reflection of the Lua bindings: every binding records its C++ signature |
+| [`source/scripting/visual/visual_nodes.*`](../source/scripting/visual) | Node definitions, built from the reflected Lua API |
+| [`source/scripting/visual/visual_compiler.*`](../source/scripting/visual) | Graph to Lua compilation and diagnostics |
+| [`source/scripting/visual/visual_edit.*`](../source/scripting/visual) | Graph edits shared by the editor and the MCP bridge |
+| [`source/scripting/visual/visual_script.*`](../source/scripting/visual) | Reading and writing visual script files |
+| [`source/editor/widgets/visual_script_editor.*`](../source/editor/widgets/visual_script_editor.cpp) | The editor window |
+| [`source/editor/mcp/mcp_visual_script_commands.cpp`](../source/editor/mcp/mcp_visual_script_commands.cpp) | The bridge commands |

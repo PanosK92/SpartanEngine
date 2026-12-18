@@ -1,0 +1,261 @@
+/*
+Copyright(c) 2015-2026 Panos Karabelas
+Licensed under the Spartan Engine License. See license.md in the repository root.
+https://github.com/PanosK92/SpartanEngine/blob/master/license.md
+Commercial use requires written permission and negotiated payment terms.
+*/
+
+#pragma once
+
+//= INCLUDES ======================
+#include "component.h"
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <vector>
+#include "../../rhi/viewport.h"
+#include "../../math/matrix.h"
+#include "../../math/ray.h"
+#include "../../math/frustum.h"
+#include "../../math/vector2.h"
+#include "../../math/rectangle.h"
+//=================================
+
+namespace spartan
+{
+    class Entity;
+    class Render;
+    class Physics;
+
+    enum ProjectionType
+    {
+        Projection_Perspective,
+        Projection_Orthographic,
+    };
+
+    enum class CameraPreset
+    {
+        custom,
+        daylight,
+        overcast,
+        golden_hour,
+        interior,
+        night,
+        cinematic
+    };
+
+    enum class CameraExposureMode
+    {
+        manual,
+        automatic
+    };
+
+    enum CameraFlags : uint32_t
+    {
+        // fps camera controls
+        // x-axis movement: w, a, s, d
+        // y-axis movement: q, e
+        // mouse look: hold right click to enable
+        CanBeControlled       = 1U << 0,
+        IsControlled          = 1U << 1,
+        WantsCursorHidden     = 1U << 2,
+        IsDirty               = 1U << 3,
+        PhysicalBodyAnimation = 1U << 4, // head bob for walking, breathing etc.
+        Flashlight            = 1U << 5, // flashlight on/off
+    };
+
+    struct CameraSettings
+    {
+        uint32_t flags = 0;
+        CameraPreset preset = CameraPreset::custom;
+        CameraExposureMode exposure_mode = CameraExposureMode::automatic;
+        float auto_exposure_adaptation_speed = 1.0f;
+        float auto_exposure_compensation = 0.0f;
+        float aperture = 5.6f;
+        float shutter_speed = 1.0f / 125.0f;
+        float iso = 200.0f;
+        float fov_horizontal_rad = 90.0f * math::deg_to_rad;
+        float aspect_ratio_override = 0.0f;
+        float near_plane = 0.1f;
+        float far_plane = 100'000.0f;
+        ProjectionType projection_type = Projection_Perspective;
+        float mouse_sensitivity = 0.2f;
+        float mouse_smoothing = 0.5f;
+    };
+
+    class Camera : public Component
+    {
+    public:
+        CameraSettings GetSettings() const;
+        void ApplySettings(const CameraSettings& settings);
+        void CopyFrom(const Component& source) override;
+        Camera(Entity* entity);
+        ~Camera() = default;
+
+        // component
+        void Initialize() override;
+        void Tick() override;
+        void Save(pugi::xml_node& node) override;
+        void Load(pugi::xml_node& node) override;
+
+        // re-derives the matrices after the entity was moved outside the entity tick, e.g. by a timeline after physics
+        void RefreshMatrices();
+
+        // matrices
+        const math::Matrix& GetViewMatrix() const           { return m_view; }
+        const math::Matrix& GetProjectionMatrix() const     { return m_projection; }
+        const math::Matrix& GetViewProjectionMatrix() const { return m_view_projection; }
+
+        math::Ray ComputeRay(const math::Vector2& screen_position) const;
+
+        // converts a world point to a screen point
+        void WorldToScreenCoordinates(const math::Vector3& position_world, math::Vector2& position_screen) const;
+
+        // converts a world bounding box to a screen rectangle
+        math::Rectangle WorldToScreenCoordinates(const math::BoundingBox& bounding_box) const;
+
+        // converts a screen point to a world point. Z can be 0.0f to 1.0f and it will lerp between the near and far plane
+        math::Vector3 ScreenToWorldCoordinates(const math::Vector2& position_screen, const float z) const;
+
+        // aperture
+        float GetAperture() const { return m_aperture; }
+        void SetAperture(const float aperture)
+        {
+            if (!std::isfinite(aperture))
+                return;
+            const float aperture_new = std::max(aperture, 0.01f);
+            if (m_aperture != aperture_new)
+            {
+                m_preset = CameraPreset::custom;
+            }
+            m_aperture = aperture_new;
+        }
+
+        // shutter speed
+        float GetShutterSpeed() const { return m_shutter_speed; }
+        void SetShutterSpeed(const float shutter_speed)
+        {
+            if (!std::isfinite(shutter_speed))
+                return;
+            const float shutter_speed_new = std::max(shutter_speed, 0.0001f);
+            if (m_shutter_speed != shutter_speed_new)
+            {
+                m_preset = CameraPreset::custom;
+            }
+            m_shutter_speed = shutter_speed_new;
+        }
+
+        // iso
+        float GetIso() const { return m_iso; }
+        void SetIso(const float iso)
+        {
+            if (!std::isfinite(iso))
+                return;
+            const float iso_new = std::max(iso, 1.0f);
+            if (m_iso != iso_new)
+            {
+                m_preset = CameraPreset::custom;
+            }
+            m_iso = iso_new;
+        }
+
+        // preset
+        void SetPreset(const CameraPreset preset);
+        CameraPreset GetPreset() const { return m_preset; }
+
+        // exposure
+        CameraExposureMode GetExposureMode() const { return m_exposure_mode; }
+        void SetExposureMode(const CameraExposureMode mode)
+        {
+            m_exposure_mode =
+                mode == CameraExposureMode::automatic ?
+                CameraExposureMode::automatic :
+                CameraExposureMode::manual;
+        }
+        float GetAutoExposureAdaptationSpeed() const
+        {
+            return m_auto_exposure_adaptation_speed;
+        }
+        void SetAutoExposureAdaptationSpeed(const float speed)
+        {
+            if (std::isfinite(speed))
+            {
+                m_auto_exposure_adaptation_speed =
+                    std::clamp(speed, 0.0f, 10.0f);
+            }
+        }
+        float GetAutoExposureCompensation() const
+        {
+            return m_auto_exposure_compensation;
+        }
+        void SetAutoExposureCompensation(const float compensation)
+        {
+            if (std::isfinite(compensation))
+            {
+                m_auto_exposure_compensation =
+                    std::clamp(compensation, -10.0f, 10.0f);
+            }
+        }
+
+        float GetExposure() const;
+
+        // planes/projection
+        void SetProjection(ProjectionType projection);
+        float GetNearPlane()               const { return m_near_plane; }
+        float GetFarPlane()                const { return m_far_plane; }
+        ProjectionType GetProjectionType() const { return m_projection_type; }
+
+        // fov
+        float GetFovHorizontalRad() const { return m_fov_horizontal_rad; }
+        float GetFovVerticalRad()   const;
+        float GetFovHorizontalDeg() const;
+        void SetFovHorizontalDeg(float fov);
+        float GetAspectRatio() const;
+        void SetAspectRatioOverride(float aspect_ratio)
+        {
+            m_aspect_ratio_override = aspect_ratio;
+            SetFlag(CameraFlags::IsDirty, true);
+        }
+  
+        // frustum
+        bool IsInViewFrustum(const math::BoundingBox& bounding_box) const;
+        bool IsInViewFrustum(std::shared_ptr<Render> render) const;
+        const math::Frustum& GetFrustum() const { return m_frustum; }
+
+        // flags
+        bool GetFlag(const CameraFlags flag) { return m_flags & flag; }
+        void SetFlag(const CameraFlags flag, const bool enable = true);
+
+        math::Matrix UpdateViewMatrix() const;
+        math::Matrix ComputeProjection(const float near_plane, const float far_plane);
+        float GetMouseSensitivity() const { return m_mouse_sensitivity; }
+
+    private:
+        void ComputeMatrices();
+
+        uint32_t m_flags                             = 0;
+        CameraPreset m_preset                        = CameraPreset::custom;
+        CameraExposureMode m_exposure_mode           = CameraExposureMode::automatic;
+        float m_auto_exposure_adaptation_speed       = 1.0f;
+        float m_auto_exposure_compensation           = 0.0f;
+        float m_aperture                             = 5.6f;          // aperture value in f-stop. Controls the amount of light, depth of field and chromatic aberration
+        float m_shutter_speed                        = 1.0f / 125.0f; // length of time for which the camera shutter is open (sec). Also controls the amount of motion blur
+        float m_iso                                  = 200.0f;        // sensitivity to light
+        float m_fov_horizontal_rad                   = 90.0f * math::deg_to_rad;
+        float m_aspect_ratio_override                = 0.0f;
+        float m_near_plane                           = 0.1f;
+        // reverse-z float depth keeps precision near the camera, 100 km covers a tdu-scale island
+        float m_far_plane                            = 100'000.0f;
+        ProjectionType m_projection_type             = Projection_Perspective;
+        math::Matrix m_view                          = math::Matrix::Identity;
+        math::Matrix m_projection                    = math::Matrix::Identity;
+        math::Matrix m_projection_non_reverse_z      = math::Matrix::Identity;
+        math::Matrix m_view_projection               = math::Matrix::Identity;
+        math::Matrix m_view_projection_non_reverse_z = math::Matrix::Identity;
+        math::Matrix m_matrix_previous               = math::Matrix::Identity;
+        float m_mouse_sensitivity = 0.2f;
+        float m_mouse_smoothing = 0.5f;
+        RHI_Viewport m_last_known_viewport;
+        math::Frustum m_frustum;
+    };
+}

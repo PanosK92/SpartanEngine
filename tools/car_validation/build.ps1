@@ -23,8 +23,8 @@ try {
     if ($ContactLaw -eq "TMsimple") { $options += "/DSPARTAN_VALIDATION_CONTACT=2" }
     & cl.exe /nologo /EHsc /std:c++20 /O2 /arch:AVX2 /Gy /MT /MP /DNOMINMAX /DWIN32_LEAN_AND_MEAN /utf-8 /bigobj @options `
         "/I$PSScriptRoot" "/I$root\source" "/I$root\third_party\physx" "/I$root\third_party\physx\physx" `
-        "$PSScriptRoot\car_validation.cpp" "$root\source\car\CarSimulation.cpp" `
-        "$root\source\car\CarSimulation_Telemetry.cpp" "$root\source\car\CarPresets.cpp" `
+        "$PSScriptRoot\car_validation.cpp" "$root\source\car\car_simulation.cpp" `
+        "$root\source\car\car_simulation_telemetry.cpp" "$root\source\car\car_presets.cpp" `
         /link /OPT:REF "/LIBPATH:$root\third_party\libraries" assimp.lib PhysX_static_64.lib `
         PhysXExtensions_static_64.lib PhysXCommon_static_64.lib PhysXFoundation_static_64.lib PhysXPvdSDK_static_64.lib ws2_32.lib
     if ($LASTEXITCODE) { throw "Vehicle validation build failed" }

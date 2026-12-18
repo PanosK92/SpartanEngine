@@ -5,7 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-// the water on the front element of the camera (CarLens.h), seen from behind the glass
+// the water on the front element of the camera (car_lens.h), seen from behind the glass
 // every drop is a spherical cap meeting the glass at the coating's contact angle, the caps add up to one height field of water,
 // so drops that touch flow into one surface
 // a ray from the camera crosses the flat glass into the water and leaves through the curved surface, snell bends it

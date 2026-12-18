@@ -10,12 +10,12 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "common_resources.hlsl"
 
-// tire ruts, see TerrainDeformation.h, the field holds the signed ground offset in metres, negative in a
+// tire ruts, see terrain_deformation.h, the field holds the signed ground offset in metres, negative in a
 // rut and positive on the soil pushed up beside it, physics reads the same numbers on the cpu
 static const float terrain_deformation_cell = 0.0625f;
 // the ruts are drawn deeper than the physics pressed them, a few centimetres of real sinkage barely reads on screen
 static const float terrain_deformation_visual_scale = 3.5f;
-// deepest rut and highest berm the field can hold, see depth_max and berm_high in TerrainDeformation.cpp
+// deepest rut and highest berm the field can hold, see depth_max and berm_high in terrain_deformation.cpp
 static const float terrain_deformation_depth_max = 0.25f;
 static const float terrain_deformation_berm_max  = 0.12f;
 

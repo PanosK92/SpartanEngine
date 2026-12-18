@@ -4,19 +4,22 @@ Spartan is a single C++20 executable. Everything lives in `namespace spartan`, m
 
 ## Source layout
 
+Engine directories and files use lowercase snake_case. Keep the original spelling of third-party files and external tool entry points.
+
 | Folder | Responsibility |
 | ------ | -------------- |
 | [`core`](../source/core) | `Engine`, `Window`, `Timer`, `Event`, `Settings`, `ThreadPool`, `ProgressTracker`, `GameManifest`, process entry |
-| [`world`](../source/world) | `World`, `Entity`, all components, prefabs, terrain, weather, roads and world systems |
-| [`rendering`](../source/rendering) | The renderer: passes, materials, the global geometry buffer, lights, IES profiles |
+| [`world`](../source/world) | World lifecycle, entities, prefabs and the `components/`, `environment/`, `roads/`, `terrain/`, `traffic/` and `wildlife/` subsystems |
+| [`rendering`](../source/rendering) | Frame scheduling, [passes](../source/rendering/passes), [materials](../source/rendering/materials) and [GPU resources](../source/rendering/resources) |
 | [`rhi`](../source/rhi) | Render hardware interface with `d3d12/`, `vulkan/`, `metal/` and `webgpu/` backends, shader compilation, texture streaming, upscalers |
 | [`physics`](../source/physics) | PhysX world, fixed-step scheduling, queries, contact reporting |
 | [`car`](../source/car) | Vehicle simulation, AI drivers, car audio, HUD, telemetry, car weather effects |
 | [`scripting`](../source/scripting) | Lua 5.4 state and all bindings (sol2) |
-| [`resource`](../source/resource) | `ResourceCache`, model/image/font importers, animation I/O |
+| [`resource`](../source/resource) | `ResourceCache`, project paths and model, image and font importers |
 | [`geometry`](../source/geometry) | `Mesh`, procedural geometry, tree generator, generated cache |
-| [`animation`](../source/animation) | Skeletons, clips, pose evaluation, IK |
+| [`animation`](../source/animation) | Skeletons, clips, pose evaluation, IK and [animation file formats](../source/animation/io) |
 | [`audio`](../source/audio) | Audio mixer groups and capture of game audio and microphone input |
+| [`video`](../source/video) | [Video recording, playback and clip discovery](../source/video/video.h) on Windows |
 | [`navigation`](../source/navigation) | Recast/Detour streamed navigation mesh |
 | [`network`](../source/network) | UDP client/server sessions, messages and transform replication |
 | [`input`](../source/input) | Keyboard, mouse, gamepad, steering wheel, input injection |
@@ -32,11 +35,13 @@ Spartan is a single C++20 executable. Everything lives in `namespace spartan`, m
 | [`display`](../source/display) | Display modes and HDR output |
 | [`font`](../source/font) | Font atlas generation |
 | [`file_system`](../source/file_system) | Paths, file I/O, downloads |
-| [`io`](../source/io) | Vendored pugixml and the Windows [video recording and playback API](../source/io/Video.h) |
+| [`build/unity`](../source/build/unity) | Groups of C++ files compiled together for faster builds |
 | [`steam`](../source/steam) | Steamworks wrapper |
 | [`xr`](../source/xr) | OpenXR session |
 | [`testing`](../source/testing) | Smoke tests |
 | [`runtime`](../source/runtime) | Minimal game loop (`RunRuntime`, compiled with `SP_RUNTIME`). Not part of the generated project |
+
+The [unity build files](../source/build/unity) list their members with relative `#include` paths. Premake and the web builder read those paths so each implementation compiles once. XML headers live in [`third_party/pugixml`](../third_party/pugixml).
 
 HLSL shaders are in [`data/shaders`](../data/shaders), shared with C++ through `shared_buffers.h`.
 
@@ -44,11 +49,11 @@ On Windows, `spartan::Video` handles encoding, playback and clip discovery. The 
 
 ## Engine lifecycle
 
-[`source/core/main.cpp`](../source/core/main.cpp) installs the crash handler, sets the working directory to the executable's folder, creates `settings/`, `logs/` and `cache/`, then constructs the `Editor` ([`source/editor/Editor.cpp`](../source/editor/Editor.cpp)), which calls `Engine::Initialize` and runs the loop.
+[`source/core/main.cpp`](../source/core/main.cpp) installs the crash handler, sets the working directory to the executable's folder, creates `settings/`, `logs/` and `cache/`, then constructs the `Editor` ([`source/editor/editor.cpp`](../source/editor/editor.cpp)), which calls `Engine::Initialize` and runs the loop.
 
 ### Initialize
 
-`Engine::Initialize(args)` in [`Engine.cpp`](../source/core/Engine.cpp), in order:
+`Engine::Initialize(args)` in [`engine.cpp`](../source/core/engine.cpp), in order:
 
 1. Load `game.xml` if present; set the engine mode flags.
 2. `Log`, then `Settings::LoadPreInitSettings()` so persisted cvars apply before the GPU exists.
@@ -96,7 +101,7 @@ Reverse dependency order: network, Steam, MCP, profiler, flush the thread pool, 
 
 ## Engine modes
 
-`EngineMode` flags in [`Engine.h`](../source/core/Engine.h):
+`EngineMode` flags in [`engine.h`](../source/core/engine.h):
 
 | Flag | Meaning |
 | ---- | ------- |
@@ -108,7 +113,7 @@ Query with `Engine::IsFlagSet(EngineMode::Playing)`; change with `SetFlag`/`Togg
 
 ## Events
 
-[`source/core/Event.h`](../source/core/Event.h) is a synchronous, thread-safe event bus.
+[`source/core/event.h`](../source/core/event.h) is a synchronous, thread-safe event bus.
 
 ```cpp
 SP_SUBSCRIBE_TO_EVENT(EventType::WorldLoaded, SP_EVENT_HANDLER_STATIC(on_world_loaded));
@@ -131,7 +136,7 @@ SP_FIRE_EVENT_DATA(EventType::EntityRemoving, entity);
 
 ## Threading
 
-[`ThreadPool`](../source/core/ThreadPool.h) sizes itself to the hardware.
+[`ThreadPool`](../source/core/thread_pool.h) sizes itself to the hardware.
 
 ```cpp
 std::future<void> done = ThreadPool::AddTask([]() { /* work */ });
@@ -148,7 +153,7 @@ The main thread owns the world, the renderer and the Lua state. Bridge commands 
 
 ## Timing
 
-[`Timer`](../source/core/Timer.h): `GetDeltaTimeSec()`, `GetTimeSec()`, smoothed deltas, `SetTimeScale()` (slow motion also scales physics steps), `SetFpsLimit()`. Physics runs on its own fixed step regardless of frame rate.
+[`Timer`](../source/core/timer.h): `GetDeltaTimeSec()`, `GetTimeSec()`, smoothed deltas, `SetTimeScale()` (slow motion also scales physics steps), `SetFpsLimit()`. Physics runs on its own fixed step regardless of frame rate.
 
 ## Settings
 
@@ -180,11 +185,11 @@ GPU timings are recorded by the RHI command lists around each pass. The **Profil
 
 ## Memory
 
-[`source/memory/Allocator.cpp`](../source/memory/Allocator.cpp) wraps mimalloc and tags allocations by subsystem; global `new`/`delete` route through it. Hot types use `PooledObject` ([`core/PooledObject.h`](../source/core/PooledObject.h)).
+[`source/memory/allocator.cpp`](../source/memory/allocator.cpp) wraps mimalloc and tags allocations by subsystem; global `new`/`delete` route through it. Hot types use `PooledObject` ([`core/pooled_object.h`](../source/core/pooled_object.h)).
 
 ## Crashes and fatal errors
 
-On Windows, [`CrashHandler`](../source/error_handling/CrashHandler.cpp) starts a second copy of the executable (`--spartan-crash-report`). A native crash produces a local dump and text file in `crashes/` beside the executable, with a temporary directory as fallback. `ErrorHandler::Fatal` uses the existing log or `error_report.txt` for a graphics, memory or internal error. The helper releases the failed process before showing the [report window](editor.md#windows-crash-reports). Headless and smoke-test runs stay silent.
+On Windows, [`CrashHandler`](../source/error_handling/crash_handler.cpp) starts a second copy of the executable (`--spartan-crash-report`). A native crash produces a local dump and text file in `crashes/` beside the executable, with a temporary directory as fallback. `ErrorHandler::Fatal` uses the existing log or `error_report.txt` for a graphics, memory or internal error. The helper releases the failed process before showing the [report window](editor.md#windows-crash-reports). Headless and smoke-test runs stay silent.
 
 For interactive native failures the helper also writes a matching `.small.dmp` with thread stacks and modules for a player-reviewed email. For a lost graphics device or graphics API failure, the helper uses the log path from the failed process. A player can request one diagnostic run. The next interactive launch consumes `settings/gpu_diagnostics.once` before device creation and applies `debug.validation_layer`, `debug.breadcrumbs` and `debug.log_to_file` for that session only.
 
@@ -192,7 +197,7 @@ On Windows x64 the compact stack line contains the PE timestamp, image size and 
 
 ## Engine and world boundary
 
-- [`source/world/WorldSystems.cpp`](../source/world/WorldSystems.cpp) installs the `WorldCallbacks` hooks (load, prepare, tick, stop play) that connect cars, camera control, terrain preparation and the optional world systems to the generic `World`.
-- Vehicle physics lives in `source/car`, the vehicle MCP commands in `source/mcp/McpCommandsCar.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are ordinary components in `source/world/components`.
+- [`source/world/world_systems.cpp`](../source/world/world_systems.cpp) installs the `WorldCallbacks` hooks (load, prepare, tick, stop play) that connect cars, camera control, terrain preparation and the optional world systems to the generic `World`.
+- Vehicle physics lives in `source/car`, the vehicle MCP commands in `source/mcp/mcp_commands_car.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are ordinary components in `source/world/components`.
 - Physics stepping and contacts use game-independent callbacks; the car code registers its own.
 - Component attributes exposed for editing go through the component's setters; derived fields are read-only.

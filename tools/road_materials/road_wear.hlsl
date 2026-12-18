@@ -41,7 +41,7 @@ float road_noise_soft(float2 p)
 // Metres per asphalt texture repeat, must match layered_road_surface::asphalt_repeat.
 static const float road_asphalt_repeat=1.5;
 
-// Island asphalt u is lateral metres / repeat from the road centre (Spline.cpp finish_uv) and
+// Island asphalt u is lateral metres / repeat from the road centre (spline.cpp finish_uv) and
 // both island widths put lane centres at +-1.75 and +-5.25 m, so a 3.5 m period finds the
 // lane without knowing the width.
 float road_lane_offset(float2 uv)
@@ -80,7 +80,7 @@ float road_blobs(float2 p,float density,float2 radius,float2 seed)
 }
 
 // Half the asphalt width, the renderer packs it in quarter metres into flags bits 26-31
-// (Renderer.cpp, MaterialProperty::RoadHalfWidth). 0 where it is unknown.
+// (renderer.cpp, MaterialProperty::RoadHalfWidth). 0 where it is unknown.
 float road_half_width(uint flags)
 {
     return float((flags>>26)&63u)*.25;

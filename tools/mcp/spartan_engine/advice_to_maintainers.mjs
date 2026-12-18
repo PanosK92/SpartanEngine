@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-export const advice_path = path.join(__dirname, "ADVICE_TO_MAINTAINERS.md");
+export const advice_path = path.join(__dirname, "advice_to_maintainers.md");
 export const advice_note_max_chars = 600;
 // the kind an agent passes and the section its item lands in
 export const advice_kinds = {

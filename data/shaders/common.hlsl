@@ -227,7 +227,7 @@ float2 ocean_terrain_uv(float2 world_xz, out float valid)
     return normalized;
 }
 
-static const uint terrain_detail_chunk_cells     = 8;  // TerrainDetail.cpp detail_chunk_cells
+static const uint terrain_detail_chunk_cells     = 8;  // terrain_detail.cpp detail_chunk_cells
 static const uint terrain_detail_blocks_per_row = 16; // Terrain::UploadDetailTextures
 
 // world y of the detail page under this xz, the surface a pad or road graded into the coarse cell,
@@ -341,7 +341,7 @@ float ocean_cascade_depth_scale(float depth, float wavelength)
 
 #include "common_ocean_shore.hlsl"
 
-// the interactive fluid dynamics field on top of the fft ocean, see OceanWake.h
+// the interactive fluid dynamics field on top of the fft ocean, see ocean_wake.h
 // r = height (m), g = surface whitewater foam, b = subsurface aerated bubbles, a = wake turbulence
 // fast 1-tap bilinear lookup with immediate AABB early-out (0 taps outside the 128 m active wake window)
 float4 sample_ocean_wake_fast(float2 world_xz, bool previous = false)

@@ -16,7 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 // which the volumetric march reads next to its own froxel grid. past the faces of the box the particles
 // carry the trail on alone, and the weight below is the crossfade between the two.
 
-// keep in sync with renderer_particle_fluid_width, height and depth in Renderer_Definitions.h
+// keep in sync with renderer_particle_fluid_width, height and depth in renderer_definitions.h
 static const uint3 fluid_resolution = uint3(144u, 48u, 144u);
 // metres over which the grid hands the smoke back to the particles on its way out of a side or the top,
 // the top is the short one, a plume is tall long before it is wide and a slow fade there reads as a ceiling

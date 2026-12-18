@@ -1,14 +1,14 @@
 // Standalone fixture for the production vehicle_validate command.
 #include "pch.h"
-#include "car/CarSimulation.h"
-#include "car/CarThermal.h"
-#include "car/CarInertia.h"
-#include "car/CarChassisCollision.h"
+#include "car/car_simulation.h"
+#include "car/car_thermal.h"
+#include "car/car_inertia.h"
+#include "car/car_chassis_collision.h"
 #include <charconv>
-#include "file_system/FileSystem.h"
+#include "file_system/file_system.h"
 #include <physx/PxPhysicsAPI.h>
-#include "physics/PhysicsSceneConfig.h"
-#include "physics/PhysicsSceneOrigin.h"
+#include "physics/physics_scene_config.h"
+#include "physics/physics_scene_origin.h"
 #include <deque>
 #include <filesystem>
 #include <fstream>

@@ -19,7 +19,7 @@ $obj = Join-Path $bin $Name
 New-Item -ItemType Directory -Force $obj | Out-Null
 if (-not $Synth)
 {
-    $Synth = Join-Path $root "..\..\source\car\CarEngineSoundSynthesis.cpp"
+    $Synth = Join-Path $root "..\..\source\car\car_engine_sound_synthesis.cpp"
 }
 $Synth = Resolve-Path $Synth
 $include = Resolve-Path (Join-Path $root "..\..\source\car")

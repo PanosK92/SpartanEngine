@@ -600,7 +600,7 @@ export async function run_vehicle_validation(project_root, {
       limitations: ["A missing crossing or unusable window is recorded as -1.",
         "Road-test tires, launch procedure, payload and atmosphere can differ. Exported geometry reflects the vehicle at export time.",
         "Cornering windows estimate grip. The steering reversal is a diagnostic with a fixed amplitude.",
-        "See tools/car_validation/README.md for protocols and interpretation."]
+        "See tools/car_validation/readme.md for protocols and interpretation."]
     };
     if (car) report.steering_lock = compare_steering_lock(report.steering_geometry, reference);
     await fs.writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2) + "\n");
