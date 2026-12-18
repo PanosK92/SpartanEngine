@@ -3473,14 +3473,34 @@ namespace spartan
                 brake = 1.0f;
             }
 
-            steering = is_gamepad_connected ? Input::GetGamepadThumbStickLeft().x : 0.0f;
             const bool wheel = Input::IsSteeringWheelConnected();
-            const bool direct_rack = wheel && steering == 0.0f && !Input::GetKey(KeyCode::Arrow_Left) && !Input::GetKey(KeyCode::Arrow_Right);
+            const float wheel_axis = wheel ? Input::GetSteeringWheelSteering() : 0.0f;
+            if (!is_gamepad_connected || !wheel) m_pad_steering = false;
+            steering = 0.0f;
+            if (is_gamepad_connected)
+            {
+                // Only use the wider UI dead zone to take control from a
+                // wheel. Passing through centre while countersteering must
+                // not briefly send an unattended wheel's angle to the rack.
+                if (wheel && Input::GetGamepadThumbStickLeft().x != 0.0f)
+                    m_pad_steering = true;
+                if (!wheel || m_pad_steering)
+                {
+                    constexpr float deadzone = 0.08f;
+                    const float x = Input::GetGamepadThumbStickLeftRaw().x;
+                    steering = std::copysign(std::max(0.0f, std::abs(x) - deadzone) / (1.0f - deadzone), x);
+                    if (steering != 0.0f)
+                        m_wheel_at_pad_input = wheel_axis;
+                    else if (std::abs(wheel_axis - m_wheel_at_pad_input) > 0.01f)
+                        m_pad_steering = false;
+                }
+            }
+            const bool direct_rack = wheel && !m_pad_steering && !Input::GetKey(KeyCode::Arrow_Left) && !Input::GetKey(KeyCode::Arrow_Right);
             if (wheel)
             {
                 throttle = std::max(throttle, Input::GetSteeringWheelAccelerator());
                 brake = std::max(brake, Input::GetSteeringWheelBrake());
-                if (direct_rack) steering = Input::GetSteeringWheelSteering();
+                if (direct_rack) steering = wheel_axis;
             }
             if (Input::GetKey(KeyCode::Arrow_Left))
             {

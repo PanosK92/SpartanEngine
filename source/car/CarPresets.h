@@ -72,6 +72,7 @@ namespace car
         float steering_speed_reference = 50.0f;
         float abs_level = 1.0f;
         float traction_control_level = 1.0f;
+        float stability_level = 1.0f;
     };
 
     struct validation_targets
@@ -581,6 +582,9 @@ namespace car
         int   drivetrain_type;
         float torque_split_front;   // awd only: 0.0 = full rear, 1.0 = full front
         float center_diff_coupling; // awd only: N m per rad/s of axle speed difference, 0 = open centre diff, thousands = locked transfer case
+        bool  center_release_on_handbrake; // active centre clutch, preserves the open differential split
+        bool  part_time_4wd; // rear drive until the driver engages the front axle
+        bool  rear_spool;    // permanent mechanical lock, independent of the front differential
 
         // differential (0 = open, 1 = locked, 2 = lsd)
         float lsd_preload; // breakaway difference between output torques (Nm)

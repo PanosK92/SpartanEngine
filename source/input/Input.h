@@ -152,6 +152,8 @@ namespace spartan
         // gamepad
         static bool IsGamepadConnected();
         static const math::Vector2& GetGamepadThumbStickLeft();
+        // Same sample normalized to [-1, 1] before the general stick dead zone.
+        static const math::Vector2& GetGamepadThumbStickLeftRaw();
         static const math::Vector2& GetGamepadThumbStickRight();
         static float GetGamepadTriggerLeft();
         static float GetGamepadTriggerRight();

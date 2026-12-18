@@ -462,9 +462,22 @@ namespace car
     { return i == rear_left || i == rear_right; }
 
 
+    bool Simulation::set_four_wheel_drive(bool engaged)
+    {
+        if (!spec.part_time_4wd || !body || body->getLinearVelocity().magnitudeSquared() > 0.25f)
+            return false;
+        for (const auto& w : wheels)
+            if (fabsf(w.angular_velocity * w.effective_radius) > 0.5f) return false;
+
+        four_wheel_drive = engaged;
+        previous_axle_dt = 0;
+        center_slip_rad_s = center_transfer_nm = 0;
+        return true;
+    }
+
     bool Simulation::is_driven(int i)
     {
-            if (spec.drivetrain_type == 0)
+            if (active_drivetrain() == 0)
             {
                 return is_rear(i);
             }
@@ -490,6 +503,7 @@ namespace car
 
     void Simulation::clear_abs_state()
     {
+            split_brake_time = 0;
             for (int i = 0; i < wheel_count; i++)
             {
                 abs_active[i] = false;
@@ -539,6 +553,7 @@ namespace car
 
     void Simulation::update_steering(float dt)
     {
+        steering_assist_active = false;
         const float raw = input_target.steering;
         if (input_target.direct_rack)
         {
@@ -570,7 +585,8 @@ namespace car
         float target = stick * limit;
         float rate = spec.steering_rate * (input.steering * (target - input.steering) < 0.0f ? 1.0f : limit);
 
-        if (limit < 1.0f && body && wheels[front_left].grounded && wheels[front_right].grounded)
+        if (limit < 1.0f && input_target.handbrake <= spec.input_deadzone &&
+            body && wheels[front_left].grounded && wheels[front_right].grounded)
         {
             // A position-controlled rack cannot unwind under caster like a loose
             // steering wheel. During oversteer allow the driver to reach the rolling
@@ -579,9 +595,18 @@ namespace car
             const PxVec3 front = (wheel_offsets[front_left] + wheel_offsets[front_right]) * 0.5f;
             const PxVec3 velocity = pose.q.rotateInv(actor_point_velocity(body, pose.transform(front)));
             const float yaw = pose.q.rotateInv(body->getAngularVelocity()).y;
-            if (velocity.z > 2.0f && velocity.x * yaw < 0.0f)
+            if (velocity.z > 2.0f)
             {
                 const float heading = atan2f(velocity.x, velocity.z);
+                // Heading of the velocity vector rotates at a_perp / speed.
+                // Its difference from chassis yaw tells us whether body slip
+                // is building or recovering, even in a steady, tight corner.
+                const auto v = pose.q.rotateInv(body->getLinearVelocity());
+                const float course_rate = (v.z * lateral_accel - v.x * longitudinal_accel)
+                    / PxMax(v.z * v.z + v.x * v.x, 25.0f);
+                const float side = copysignf(1.0f, yaw);
+                const float lead = PxClamp((yaw - course_rate) * 0.16f, -0.09f, 0.09f);
+                const float predicted = -side * PxMax(0.0f, side * (lead - heading));
                 // A rear breakaway can precede visible slip at the steering
                 // axle. Use the rear contact velocity to bring the rack back
                 // toward the rolling direction before running out of lock.
@@ -589,22 +614,34 @@ namespace car
                 const float rear_excess = PxMax(fabsf(rear_heading) - 0.12f, 0.0f);
                 const float slide = PxClamp(PxMax(fabsf(heading) - 0.025f, rear_excess) / 0.12f, 0.0f, 1.0f);
                 const float yaw_weight = PxClamp(fabsf(yaw) / 0.12f, 0.0f, 1.0f);
-                const float assist = slide * yaw_weight * PxClamp((1.0f - limit) / 0.45f, 0.0f, 1.0f);
+                // Fade through zero front slip. The rear axle can still be
+                // sliding here, so a sign test would drop the correction in
+                // one tick and then reapply it as the car oscillated.
+                const float onset = PxClamp(0.5f - side * heading / 0.10f, 0.0f, 1.0f);
+                const float engagement = onset * onset * (3.0f - 2.0f * onset) * slide * yaw_weight;
                 // Limit the extra lock to a few degrees past the rolling direction.
                 // Handing back full lock on a small slide causes a second snap
                 // as the rear tires regain grip. Blend back toward the
                 // driver's request as they steer into the turn. At full
                 // stick the driver retains the entire speed-limited lock.
-                const bool countering = stick * heading > 0.0f;
-                const float catch_angle = heading + (countering ? stick * 0.08f : 0.0f);
+                const bool countering = stick * side < 0.0f;
+                const float catch_angle = predicted + (countering ? stick * 0.08f : 0.0f);
                 const float rack = rack_from_road_angle(catch_angle);
                 const float aligned = copysignf(powf(fabsf(rack), 1.0f / spec.steering_linearity), rack);
                 const float correction = countering ? copysignf(PxMax(fabsf(target), fabsf(aligned)), stick)
                                                     : lerp(aligned, target, fabsf(stick));
-                target = lerp(target, correction, assist);
-                rate = lerp(rate, spec.steering_rate * 3.0f, assist);
+                // The speed limiter reserves part of the steering range for
+                // self-alignment. Use that share for ordinary corrections.
+                // When alignment needs more travel, use the requested lock
+                // up to the selected aid level. Keep the full unwind rate.
+                const float reserved = 1.0f - limit;
+                const float strength = PxMin(reserved / 0.75f, 1.0f);
+                const float alignment = PxClamp(fabsf(aligned), reserved, strength);
+                target = lerp(target, correction, engagement * alignment);
+                rate = lerp(rate, spec.steering_rate * 3.0f, engagement * strength);
             }
         }
+        steering_assist_active = fabsf(target - stick) > 0.001f;
         input.steering += PxClamp(target - input.steering, -rate * dt, rate * dt);
     }
 
@@ -613,7 +650,8 @@ namespace car
     {
             assisted_actuators = assist_command();
             tc_active = false;
-            if (traction_requested && !burnout_active && spec.tc_enabled && spec.assists.traction_control_level > 0.0f)
+            const float tc = spec.tc_enabled ? spec.assists.traction_control_level : 0.0f;
+            if (traction_requested && !burnout_active && tc > 0.0f)
             {
                 float excess_slip = 0.0f;
                 for (int i = 0; i < wheel_count; i++)
@@ -621,29 +659,37 @@ namespace car
                     if (is_driven(i) && wheels[i].grounded)
                     {
                         const float threshold = traction_slip_limit(i, &assisted_actuators.traction_force[i]);
-                        excess_slip = PxMax(excess_slip, wheels[i].slip_ratio - threshold);
+                        // The speed sensor leads carcass relaxation. Near rest
+                        // use the relaxed signal to avoid a singular slip ratio.
+                        const auto& w = wheels[i];
+                        const float rolling = PxClamp(fabsf(w.angular_velocity * w.effective_radius) / 3.0f, 0.0f, 1.0f);
+                        const float slip = lerp(w.slip_ratio, w.wheel_speed_slip, rolling * tc);
+                        excess_slip = PxMax(excess_slip, slip - threshold);
                     }
                 }
-                float target_reduction = 0.0f;
-                if (excess_slip > 0.0f)
-                {
-                    tc_active = true;
-                    float reduction_limit = spec.tc_power_reduction * spec.assists.traction_control_level;
-                    // a soft gain let the rears settle far past the threshold where lateral grip is already gone
-                    target_reduction = PxClamp(excess_slip * 20.0f, 0.0f, reduction_limit);
-                }
+                // A small intervention at level one still needs to catch
+                // sustained wheelspin at road speed. Increase feedback
+                // authority only well beyond the slip target, keeping light
+                // settings permissive during low-speed manoeuvres.
+                const float speed = body ? body->getLinearVelocity().magnitude() : 0.0f;
+                const float runaway = PxClamp((excess_slip - 0.06f) * 5.0f, 0.0f, 1.0f)
+                    * PxClamp((speed - 4.0f) / 5.0f, 0.0f, 1.0f);
+                const float reduction_limit = spec.tc_power_reduction * lerp(tc, 1.0f, runaway);
+                const float target_reduction = PxMin(excess_slip * lerp(4.0f, 20.0f, tc), reduction_limit);
                 // cut fast, restore slowly, the reverse let the slip spike again the moment torque came back
-                float rate = target_reduction > tc_reduction ? spec.tc_response_rate * 2.0f : spec.tc_response_rate * 0.5f;
-                tc_reduction = lerp(tc_reduction, target_reduction, exp_decay(rate, dt));
+                const float rate = spec.tc_response_rate * (target_reduction > tc_feedback ? 1.0f + tc : 1.0f - 0.5f * tc);
+                tc_feedback = lerp(tc_feedback, target_reduction, exp_decay(rate, dt));
             }
             else
             {
-                tc_reduction = lerp(tc_reduction, 0.0f, exp_decay(spec.tc_response_rate, dt));
+                tc_feedback = 0.0f;
             }
-            assisted_actuators.engine_torque_scale = 1.0f - tc_reduction;
-            update_stability_controller();
+            tc_reduction = tc_feedback;
+            tc_active = tc_feedback > 0.001f;
+            assisted_actuators.engine_torque_scale = 1.0f - tc_feedback;
+            update_stability_controller(dt);
 
-            if (!braking_requested)
+            if (!braking_requested || !get_abs_level())
             {
                 clear_abs_state();
                 return;
@@ -663,7 +709,7 @@ namespace car
                 const float slip = -travel_sign * wheels[i].wheel_speed_slip;
                 const float previous_slip = abs_slip[i];
                 abs_slip[i] = slip;
-                if (!spec.abs_enabled || spec.assists.abs_level <= 0.0f || !wheels[i].grounded)
+                if (!wheels[i].grounded)
                 {
                     abs_pressure[i] = 1.0f;
                     abs_lock_pressure[i] = 1.0f;
@@ -672,9 +718,12 @@ namespace car
                 }
                 float load_factor = PxClamp(wheels[i].tire_load / PxMax(spec.load_reference, 1000.0f), 0.6f, 1.6f);
                 float threshold = spec.abs_slip_threshold * (1.0f - spec.abs_load_sensitivity * (load_factor - 1.0f));
-                // Stay on the rising side of the tire curve. Past the peak the force falls as the slip
-                // grows and the wheel runs away to lock faster than the valves can follow.
-                threshold = PxMax(PxMin(threshold, 0.9f * get_peak_slip_ratio(i, true)), 0.01f);
+                // Low settings tolerate a short excursion past peak grip.
+                // Stronger settings keep more lateral capacity for steering.
+                const float strength = spec.assists.abs_level;
+                const float lateral = PxClamp(fabsf(wheels[i].lateral_force) / PxMax(wheels[i].peak_force_lat, 1.0f), 0.0f, 1.0f);
+                const float reserve = 1.0f - 0.45f * strength * lateral * lateral;
+                threshold = PxMax(PxMin(threshold, get_peak_slip_ratio(i, true)) * lerp(1.2f, 0.8f, strength) * reserve, 0.01f);
                 const float over = slip / threshold - 1.0f;
                 if (over > 0.0f)
                 {
@@ -687,7 +736,7 @@ namespace car
                     // and hold as soon as it is spinning back up
                     if (slip >= previous_slip)
                     {
-                        const float release_factor = lerp(1.0f, spec.abs_release_rate, spec.assists.abs_level);
+                        const float release_factor = lerp(1.0f, spec.abs_release_rate, 0.5f + 0.5f * strength);
                         const float steps = 2.0f * spec.abs_pulse_frequency * dt * (1.0f + 4.0f * over);
                         abs_pressure[i] = PxMax(abs_pressure[i] * powf(release_factor, steps), 0.02f);
                     }
@@ -703,6 +752,42 @@ namespace car
                 abs_active[i] = abs_pressure[i] < 0.995f;
                 assisted_actuators.brake_torque_scale[i] = abs_pressure[i];
             }
+
+            // Split friction. Independent valves alone can make the high-grip
+            // side pull the car around before the driver can countersteer.
+            // Compare contact conditions at a common speed. Load sensitivity
+            // during hard cornering should never trigger this by itself.
+            const float speed = body ? body->getLinearVelocity().magnitude() : 0.0f;
+            bool split = false;
+            for (int left : {front_left, rear_left})
+            {
+                const int right = left + 1;
+                const auto& a = wheels[left];
+                const auto& b = wheels[right];
+                if (!a.grounded || !b.grounded || PxMin(a.tire_load, b.tire_load) < 200 ||
+                    (!abs_active[left] && !abs_active[right])) continue;
+                const float ma = contact_grip(left, speed);
+                const float mb = contact_grip(right, speed);
+                if (PxMin(ma, mb) >= 0.92f * PxMax(ma, mb)) continue;
+                split = true;
+                const int high = ma > mb ? left : right;
+                const int low = high == left ? right : left;
+                // Select low at the rear. Delay the front pressure difference,
+                // then build it up progressively to recover stopping power.
+                const float allowance = is_front(left) ?
+                    (0.015f + 0.075f * split_brake_time) * (1.2f - spec.assists.abs_level) : 0.0f;
+                // With a tight differential similar wheel speeds can mask a
+                // large force imbalance. Back off the high side when the car
+                // turns toward it faster than the steering input requests.
+                const float yaw = body->getGlobalPose().q.rotateInv(body->getAngularVelocity()).y;
+                const float request = travel_sign * speed * tanf(road_angle_from_rack(get_rack_fraction())) / cfg.wheelbase;
+                const float pull = (yaw - request) * travel_sign * (high == right ? 1.0f : -1.0f);
+                const float relief = PxClamp(pull, 0.0f, 0.6f) * (1.0f + 3.0f * spec.assists.abs_level);
+                auto& pressure = assisted_actuators.brake_torque_scale[high];
+                pressure = PxMin(pressure, PxMax(abs_pressure[low] + allowance - relief, 0.0f));
+                abs_active[high] = pressure < 0.995f;
+            }
+            split_brake_time = split ? split_brake_time + dt : 0;
     }
 
 
@@ -711,15 +796,19 @@ namespace car
         // The brush reaches its peak at less slip on a low-mu
         // surface. An asphalt-only threshold spends the lateral
         // friction budget before TC intervenes on dirt.
-        const float surface = wheels[i].surface_grip > 0 ? wheels[i].surface_grip : get_surface_friction(wheels[i].contact_surface);
+        const float surface = wheels[i].surface_grip > 0 ? wheels[i].surface_grip : get_surface_friction(wheels[i].road_surface);
         const float configured_limit = spec.tc_slip_threshold * PxClamp(surface, 0.25f, 1.0f);
+        // Gear selection also uses this helper, independently of driver aids.
+        const float strength = spec.tc_enabled ? spec.assists.traction_control_level : 0.0f;
+        const float target = strength > 0 ? configured_limit * lerp(1.8f, 0.5f, strength) : configured_limit;
         // The tire's maximum forward force is not a stability
         // target: reaching it can consume the lateral grip needed
         // to correct a small yaw disturbance. Peak tracking may
         // lower the driver's slip limit, never override it upward.
-        if (!spec.tc_use_tire_peak && !force_limit) return configured_limit;
-        const float peak = get_peak_slip_ratio(i, false, configured_limit, force_limit);
-        return spec.tc_use_tire_peak ? peak : configured_limit;
+        if (!spec.tc_use_tire_peak && !force_limit) return target;
+        const float peak = get_peak_slip_ratio(i, false, target, force_limit);
+        // At the lowest settings allow some wheelspin past the force peak.
+        return spec.tc_use_tire_peak ? lerp(target, peak, strength) : target;
     }
 
     // Both the controllers and the contact solver must use the same force law.
@@ -737,16 +826,21 @@ namespace car
 #endif
     }
 
+    float Simulation::contact_grip(int i, float speed)
+    {
+        const auto& w = wheels[i];
+        const float surface = w.surface_grip > 0 ? w.surface_grip : get_surface_friction(w.road_surface);
+        return surface * w.condition_grip * water_grip(spec, speed, w.pressure_bar, w.water_depth, w.wear_at(w.tread_phase));
+    }
+
     float Simulation::get_peak_slip_ratio(int i, bool braking, float max_slip, float* force_limit)
     {
         const wheel& w = wheels[i];
-        const float surface = w.surface_grip > 0 ? w.surface_grip : get_surface_friction(w.contact_surface);
         PxVec3 relative_velocity = tire_road_velocity(i);
         relative_velocity -= w.contact_normal * relative_velocity.dot(w.contact_normal);
         const float road_speed = relative_velocity.magnitude();
-        const float peak = spec.tire_friction * load_sensitive_grip(w.tire_load) * surface
-            * (is_rear(i) ? spec.rear_grip_ratio : 1.0f) * w.condition_grip
-            * water_grip(spec, road_speed, w.pressure_bar, w.water_depth, w.wear_at(w.tread_phase));
+        const float peak = spec.tire_friction * load_sensitive_grip(w.tire_load) * contact_grip(i, road_speed)
+            * (is_rear(i) ? spec.rear_grip_ratio : 1.0f);
         const float peak_long = peak * fabsf(spec.long_D);
         const float speed_scale = lateral_speed_factor(road_speed);
         const float peak_lat = peak * fabsf(spec.lat_D) * get_camber_grip_factor(w.dynamic_camber) * speed_scale;
@@ -766,7 +860,7 @@ namespace car
             const auto force = spec.tire_model_type == static_cast<int>(tire_model::brush)
                 ? evaluate_brush_contact(spec, brush, slip, angle, w.dynamic_camber, w.tire_load, peak_long, peak_lat,
                     (i == front_left || i == rear_left) ? -1.0f : 1.0f, saturation, 1, 0, 0, 0,
-                    longitudinal_slide_factor(slip_speed, w.contact_surface, w.water_depth), longitudinal_speed)
+                    longitudinal_slide_factor(slip_speed, w.road_surface, w.water_depth), longitudinal_speed)
                 : evaluate_magic_formula(spec, slip, angle, w.dynamic_camber, w.tire_load, peak_long, peak_lat,
                     w.condition_stiffness, (i == front_left || i == rear_left) ? -1.0f : 1.0f, 1.0f, speed_scale);
             const float magnitude = fabsf(force.longitudinal);
@@ -777,56 +871,91 @@ namespace car
         return best_slip;
     }
 
-    void Simulation::update_stability_controller()
+    void Simulation::update_stability_controller(float dt)
     {
-        // Service-brake yaw release remains in apply_service_brakes. This is
-        // the missing power-on/coast intervention, through real tire/caliper
-        // forces and the powertrain torque request, never a chassis yaw lock.
-        if (!body || !spec.yaw_control_enabled || burnout_active || input.handbrake > 0.1f || parked)
-            return;
-        const PxTransform pose = body->getGlobalPose();
-        const PxVec3 velocity = pose.q.rotateInv(body->getLinearVelocity());
-        if (velocity.z <= 5.0f || pose.q.rotate(PxVec3(0, 1, 0)).y < 0.5f) return;
-        int contacts = 0;
-        float friction_load = 0, load = 0;
-        for (const auto& w : wheels)
+        // Allow the driver to rotate on the handbrake, then restore authority
+        // gradually. A single yaw request serves both braking and acceleration.
+        if (!body || !get_stability_level() || burnout_active || input.handbrake > spec.input_deadzone || parked)
         {
+            stability_authority = stability_target_yaw = 0;
+            return;
+        }
+        const auto pose = body->getGlobalPose();
+        const auto velocity = pose.q.rotateInv(body->getLinearVelocity());
+        float friction_load = 0;
+        int contacts = 0;
+        const float speed = velocity.magnitude();
+        for (int i = 0; i < wheel_count; ++i)
+        {
+            const auto& w = wheels[i];
             if (!w.grounded || w.tire_load <= 0) continue;
             ++contacts;
-            load += w.tire_load;
-            friction_load += w.tire_load * w.surface_grip * w.condition_grip * spec.tire_friction;
+            friction_load += w.tire_load * contact_grip(i, speed) * spec.tire_friction;
         }
-        if (contacts < 3 || load <= 0) return;
-        const float curved = copysignf(powf(fabsf(input.steering), spec.steering_linearity), input.steering);
-        const float steer = road_angle_from_rack(curved);
-        const float yaw_limit = friction_load / load * 9.81f / velocity.z;
-        const float target_yaw = PxClamp(velocity.z * tanf(steer) / PxMax(cfg.wheelbase, 0.1f), -yaw_limit, yaw_limit);
-        assisted_actuators.target_yaw_rate = target_yaw;
+        if (velocity.z <= 5.0f || pose.q.getBasisVector1().y < 0.5f || contacts < 3)
+        {
+            stability_authority = stability_target_yaw = 0;
+            return;
+        }
+
+        const float strength = spec.assists.stability_level;
         const float yaw = pose.q.rotateInv(body->getAngularVelocity()).y;
         const float beta = atan2f(velocity.x, velocity.z);
-        const float yaw_error = yaw - target_yaw;
-        const float slip_error = copysignf(PxMax(fabsf(beta) - 0.06f, 0.0f), beta);
-        const float rate_error = copysignf(PxMax(fabsf(yaw_error) - 0.08f, 0.0f), yaw_error);
-        // Allow ordinary cornering slip and deliberate handbrake turns. Act
-        // when yaw exceeds the requested turn or the rear is stepping out.
-        if (rate_error * yaw <= 0 && slip_error * yaw >= 0) return;
-        float correction = -rate_error + 2.0f * slip_error;
+        const float steer = road_angle_from_rack(get_rack_fraction());
+        const float yaw_limit = friction_load / (cfg.mass * velocity.z);
+        const float request = PxClamp(velocity.z * tanf(steer) / cfg.wheelbase, -yaw_limit, yaw_limit);
+        // Allow for the finite response of the tires and chassis on turn-in.
+        stability_target_yaw = lerp(stability_target_yaw, request, exp_decay(9.0f, dt));
+        stability_authority = PxMin(stability_authority + dt * 3.0f, 1.0f);
+        assisted_actuators.target_yaw_rate = stability_target_yaw;
+
+        auto outside_band = [](float value, float width)
+        {
+            return copysignf(PxMax(fabsf(value) - width, 0.0f), value);
+        };
+        const float rate_error = outside_band(stability_target_yaw - yaw, lerp(0.24f, 0.055f, strength));
+        const float slip_error = outside_band(beta, lerp(0.21f, 0.045f, strength));
+        const bool tail_out = slip_error * yaw < 0;
+        const bool understeer = !tail_out && rate_error * stability_target_yaw > 0 && yaw * stability_target_yaw >= 0;
+        // A sliding rear axle takes priority over a request for more turn.
+        float correction = tail_out ? 3.0f * slip_error : 0.0f;
+        if (!tail_out || rate_error * slip_error > 0) correction += rate_error;
         if (fabsf(correction) < 0.01f) return;
-        const float inertia = assembled_yaw_inertia;
-        const float moment = spec.yaw_control_gain * inertia * correction;
-        const int i = moment < 0 ? front_left : front_right;
+
+        const float authority = strength * stability_authority;
+        const float moment = spec.yaw_control_gain * assembled_yaw_inertia * correction * authority;
+        // For +Z travel, a right-side brake (+X) produces positive yaw.
+        // Reduce drive torque and use the outside front for oversteer,
+        // or the inside rear to help a saturated front axle turn.
+        const int i = understeer ? (moment < 0 ? rear_left : rear_right) : (moment < 0 ? front_left : front_right);
         const auto& w = wheels[i];
+        if (moment == 0) return;
+        const float cut = PxMin(fabsf(correction) * authority, 0.8f);
+        assisted_actuators.engine_torque_scale *= 1.0f - cut;
+        assisted_actuators.stability_active = input.throttle > spec.input_deadzone && cut > 0.001f;
+        if (input.brake > 0.05f)
+        {
+            // Negative commands relieve existing pedal pressure. Never add
+            // torque to a caliper already being released by the ABS valves.
+            for (int j = 0; j < wheel_count; ++j)
+            {
+                const float arm = wheel_offsets[j].x - spec.center_of_mass_x;
+                if (arm * moment < 0)
+                    assisted_actuators.stability_brake_torque[j] = -0.5f * fabsf(moment) * cfg.wheel_radius_for(j) / PxMax(fabsf(arm), 0.1f);
+            }
+            return;
+        }
         if (!w.grounded || w.tire_load < 200) return;
-        assisted_actuators.engine_torque_scale *= 1.0f - PxClamp(fabsf(slip_error) * 4.0f + fabsf(rate_error) * 0.5f, 0.0f, 0.8f);
-        assisted_actuators.stability_active = true;
-        // During service braking, release the destabilizing side instead of
-        // adding to an already saturated brake demand. ABS may always release.
-        if (input.brake > 0.05f || (spec.abs_enabled && -w.slip_ratio > spec.abs_slip_threshold)) return;
         const float radius = cfg.wheel_radius_for(i);
         const float lever = PxMax(fabsf(wheel_offsets[i].x - spec.center_of_mass_x), 0.1f);
-        const float available = w.tire_load * w.surface_grip * w.condition_grip * spec.tire_friction * radius * 0.7f;
-        const float capacity = spec.brake_force * spec.brake_bias_front * 0.5f * radius * w.brake_efficiency;
-        assisted_actuators.stability_brake_torque[i] = PxMin(fabsf(moment) * radius / lever, PxMin(available, capacity));
+        const float available = w.tire_load * contact_grip(i, speed) * spec.tire_friction * radius * 0.7f;
+        const float bias = is_front(i) ? spec.brake_bias_front : 1.0f - spec.brake_bias_front;
+        const float capacity = spec.brake_force * bias * 0.5f * radius * w.brake_efficiency;
+        // A selective brake request has its own lock protection even when
+        // the driver has disabled ABS on the service pedal.
+        const float limit = PxMax(get_peak_slip_ratio(i, true), 0.01f);
+        const float release = PxClamp(2.0f * (1.0f + w.wheel_speed_slip / limit), 0.0f, 1.0f);
+        assisted_actuators.stability_brake_torque[i] = release * PxMin(fabsf(moment) * radius / lever, PxMin(available, capacity));
     }
 
     void Simulation::update_burnout(float forward_speed_ms)
@@ -835,7 +964,7 @@ namespace car
             // Pinning both pedals is the line lock request, the front circuit takes all the pressure and
             // traction control steps aside so the driven wheels can actually break traction, the pedal
             // bar is high so a part pressed brake cannot ask for a hold it has no grip to deliver
-            bool pedals_held = spec.drivetrain_type == 0 && input.throttle > 0.8f
+            bool pedals_held = active_drivetrain() == 0 && input.throttle > 0.8f
                 && input.brake > 0.8f
                 && is_in_forward_gear()
                 && !is_shifting;
@@ -880,10 +1009,11 @@ namespace car
 
     float Simulation::get_tire_temp_grip_factor(float temperature)
     {
-            // A smooth operating window keeps the broad peak and the cold
-            // and hot limits without a sudden change in slope at the edge.
+            // A bounded response with half the maximum loss at one range.
+            // The old fourth-power curve was almost flat at room temperature,
+            // then recovered much of the grip in a narrow interval.
             const float norm = (temperature - spec.tire_optimal_temp) / PxMax(spec.tire_temp_range, 1.0f);
-            const float penalty = (1.0f - expf(-PxSqr(norm * norm))) * spec.tire_grip_temp_factor;
+            const float penalty = (1.0f - 1.0f / (1.0f + norm * norm)) * spec.tire_grip_temp_factor;
             // a preset factor above one would otherwise drive grip to zero or negative
             return PxClamp(1.0f - penalty, 0.1f, 1.0f);
     }
@@ -1748,7 +1878,7 @@ namespace car
             const float arms = mechanism == suspension_mechanism::multi_link ? 4.0f * 0.5f :
                                mechanism == suspension_mechanism::double_wishbone ? 2.0f / 3.0f : 1.0f / 3.0f;
             const float links = (arms + 0.5f) * spec.suspension_link_mass;
-            const float shaft = is_driven(i) ? 0.5f * PxMax(spec.halfshaft_mass, 0.5f) : 0.0f;
+            const float shaft = (spec.part_time_4wd || is_driven(i)) ? 0.5f * PxMax(spec.halfshaft_mass, 0.5f) : 0.0f;
             const float rod = PxMax(spec.coilover_mass * 0.45f, 0.4f);
             return PxMax(design_corner_mass(i) - cfg.wheel_mass - spec.upright_mass - links - shaft - rod, 1.0f);
     }
@@ -1959,9 +2089,10 @@ namespace car
             // without this physx integrates angular velocity as if the inertia were a sphere, so steering or
             // cambering a spinning wheel returns no precession torque into the upright and the rack
             corner.wheel_body->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_GYROSCOPIC_FORCES, true);
-            // Resolve fast rim strikes in the same solver pass as the suspension
-            // joints, before deep penetration can drive the linkage over centre.
-            corner.wheel_body->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_SPECULATIVE_CCD, true);
+            // Sweep the rim guard for impacts. Speculative CCD extrapolates
+            // each rotating facet along its tangent and can hit a flat road
+            // through an intact tire at high rpm, unloading the suspension.
+            corner.wheel_body->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_CCD, true);
             // guard recovery is capped so deep contacts cannot launch the chassis
             corner.wheel_body->setMaxDepenetrationVelocity(2.0f);
             PxVec3 rim_points[32];
@@ -2209,8 +2340,9 @@ namespace car
                 return false;
             }
 
-            // both hubs share local +x, positive ratio keeps them co-rotating
-            differential->setGearRatio(1.0f);
+            // The gear constraint sums the two angular rates. Both hinges
+            // point along local +X, so a spool needs equal signs of rotation.
+            differential->setGearRatio(-1.0f);
             register_multibody_joint(differential);
             return true;
     }
@@ -2951,10 +3083,10 @@ namespace car
                     return false;
                 }
             }
-            if (spec.diff_type == 1)
+            if (spec.diff_type == 1 || spec.rear_spool)
             {
-                bool lock_front = spec.drivetrain_type == 1 || spec.drivetrain_type == 2;
-                bool lock_rear = spec.drivetrain_type == 0 || spec.drivetrain_type == 2;
+                const bool lock_front = spec.diff_type == 1 && spec.drivetrain_type != 0;
+                const bool lock_rear = spec.drivetrain_type != 1;
                 if ((lock_front && !create_locked_differential(front_left, front_right)) || (lock_rear && !create_locked_differential(rear_left, rear_right)))
                 {
                     destroy_multibody();
@@ -3624,7 +3756,7 @@ namespace car
                 w.mixed_surface = false;
                 if (water_resolver)
                 {
-                    w.water_depth = 0.0f;
+                    w.set_contact_surface(w.road_surface, 0.0f);
                 }
                 w.tire_load = 0.0f;
                 w.contact_actor = nullptr;
@@ -3768,6 +3900,7 @@ namespace car
                 }
                 w.surface_grip /= load_sum;
                 w.surface_rolling /= load_sum;
+                surface_type road = w.road_surface;
                 if (surface_resolver)
                 {
                     int dominant = 0, loaded_surfaces = 0;
@@ -3776,19 +3909,12 @@ namespace car
                         if (surface_load[surface] > 0.0f) ++loaded_surfaces;
                         if (surface_load[surface] > surface_load[dominant]) dominant = surface;
                     }
-                    w.contact_surface = static_cast<surface_type>(dominant);
+                    road = static_cast<surface_type>(dominant);
                     w.mixed_surface = loaded_surfaces > 1;
                 }
-                if (water_resolver)
-                {
-                    w.water_depth = PxMax(water_resolver(aggregate_point, w.contact_surface), 0.0f);
-                    // sealed ground under a visible film reads as wet for sound, skid marks and the hud,
-                    // the grip loss itself comes from water_grip() so the name alone changes nothing
-                    if (w.water_depth > 0.0002f && (w.contact_surface == surface_asphalt || w.contact_surface == surface_concrete))
-                    {
-                        w.contact_surface = surface_wet_asphalt;
-                    }
-                }
+                // A film changes the display label. Keep the material for the
+                // continuous wet friction law and the next water sample.
+                w.set_contact_surface(road, water_resolver ? water_resolver(aggregate_point, road) : w.water_depth);
                 w.contact_point = aggregate_point;
                 w.contact_normal = aggregate_normal;
                 w.tire_load = PxMax(total_force.dot(aggregate_normal), 0.0f);
@@ -3830,11 +3956,11 @@ namespace car
     float Simulation::get_driven_wheel_radius()
     {
             float raw_radius = cfg.rear_wheel_radius;
-            if (spec.drivetrain_type == 1)
+            if (active_drivetrain() == 1)
             {
                 raw_radius = cfg.front_wheel_radius;
             }
-            else if (spec.drivetrain_type == 2)
+            else if (active_drivetrain() == 2)
             {
                 // The centre shaft sees a weighted sum of wheel speeds, hence
                 // a weighted harmonic radius for equal linear road speeds.
@@ -3853,9 +3979,9 @@ namespace car
             const float b = wheels[right].angular_velocity;
             return 0.5f * (absolute ? fabsf(a) + fabsf(b) : a + b);
         };
-        if (count) *count = spec.drivetrain_type == 2 ? 4 : 2;
-        if (spec.drivetrain_type == 0) return axle_speed(rear_left, rear_right);
-        if (spec.drivetrain_type == 1) return axle_speed(front_left, front_right);
+        if (count) *count = active_drivetrain() == 2 ? 4 : 2;
+        if (active_drivetrain() == 0) return axle_speed(rear_left, rear_right);
+        if (active_drivetrain() == 1) return axle_speed(front_left, front_right);
 
         // Match apply_drive_torque so shaft power equals the sum of the two
         // axle powers before the centre coupling dissipates relative motion.
@@ -4262,7 +4388,13 @@ namespace car
                 // limiter together. An rpm-only upshift must still carry the
                 // car above the new gear's lugging threshold after regrip.
                 // The road speed schedule remains authoritative for wide ratios.
-                const bool rpm_trigger = (launching ? coupled_engine_rpm : shift_rpm) >= spec.shift_up_rpm &&
+                // The engine samples redline several times per gearbox tick.
+                // It can cut fuel and fall back below the shift point before
+                // this sample. Keep the limiter signal while the clutch is
+                // coupled, but ignore a free-revving engine during launch.
+                const bool at_shift_point = (launching ? coupled_engine_rpm : shift_rpm) >= spec.shift_up_rpm ||
+                    (!launching && clutch >= 0.95f && rev_limiter_active);
+                const bool rpm_trigger = at_shift_point &&
                     current_gear + 1 < spec.gear_count && straight > 0 && forward_speed > 0 &&
                     wheel_rpm_to_engine_rpm(angular_velocity_to_rpm(forward_speed / get_driven_wheel_radius()), current_gear + 1)
                         >= downshift_threshold_rpm(current_gear + 1);
@@ -4440,7 +4572,7 @@ namespace car
 
     void Simulation::apply_drive_torque(float total_torque, float dt)
     {
-            if (spec.drivetrain_type == 2)
+            if (active_drivetrain() == 2)
             {
                 // awd - center diff torque split
                 float front_torque = total_torque * spec.torque_split_front;
@@ -4464,7 +4596,11 @@ namespace car
                 const float inverse = 0.25f * (
                     PxSqr(front_ratio) * (inverse_inertia(front_left) + inverse_inertia(front_right)) +
                     PxSqr(rear_ratio)  * (inverse_inertia(rear_left)  + inverse_inertia(rear_right)));
-                const float transfer = delta * exp_decay(spec.center_diff_coupling * inverse, dt) / (inverse * dt);
+                // Opening the active centre clutch leaves the bevel gear
+                // differential free. A passive viscous unit stays coupled.
+                const bool released = spec.center_release_on_handbrake && input.handbrake > spec.input_deadzone &&
+                    body->getLinearVelocity().magnitudeSquared() > PxSqr(5.0f / 3.6f);
+                const float transfer = released ? 0.0f : delta * exp_decay(spec.center_diff_coupling * inverse, dt) / (inverse * dt);
                 center_slip_rad_s = delta;
                 center_transfer_nm = transfer;
                 // Transpose the speed mapping for torque. Coupling power at
@@ -4476,7 +4612,7 @@ namespace car
                 split_axle_torque(front_left, front_right, front_torque);
                 split_axle_torque(rear_left,  rear_right,  rear_torque);
             }
-            else if (spec.drivetrain_type == 1)
+            else if (active_drivetrain() == 1)
             {
                 // fwd
                 split_axle_torque(front_left, front_right, total_torque);
@@ -4584,7 +4720,7 @@ namespace car
         const float wheel_speed = get_average_driven_angular_velocity(false);
         // Project wheel inertia through the same differential weights used
         // for shaft speed and axle torque, including a non-centred AWD split.
-        const float front = spec.drivetrain_type == 2 ? spec.torque_split_front : (spec.drivetrain_type == 1 ? 1.0f : 0.0f);
+        const float front = active_drivetrain() == 2 ? spec.torque_split_front : (active_drivetrain() == 1 ? 1.0f : 0.0f);
         float inverse = 0;
         for (int i = 0; i < wheel_count; ++i)
         {
@@ -4640,6 +4776,9 @@ namespace car
         // driven contacts can support. Feed forward the available traction
         // before the slower engine torque controller has to cut combustion.
         float launch_capacity = spec.clutch_max_torque;
+        // At the highest settings keep a margin for lateral disturbances.
+        // This is a torque budget at the driven patches, not an engine derate.
+        const float tc_margin = 1.0f - 0.22f * PxSqr(PxMax(0.0f, (spec.assists.traction_control_level - 0.5f) * 2.0f));
         if (launching && spec.tc_enabled && spec.assists.traction_control_level > 0 && !burnout_active)
         {
             float available = 0;
@@ -4666,7 +4805,7 @@ namespace car
                 // Raw wheel speed leads the relaxed tire force. Ease pressure
                 // before the tire runs past its peak and the engine cut arrives.
                 const float reserve = PxClamp((slip_fraction - 0.5f) * 0.25f, 0.0f, 1.0f);
-                const float target = (1.0f - reserve) * lerp(0.8f, 1.0f, rolling) * available;
+                const float target = tc_margin * (1.0f - reserve) * lerp(0.8f, 1.0f, rolling) * available;
                 // Dampen the winding mode at the slipping plates. Feeding the
                 // delayed engine cut straight back into clutch pressure used
                 // to unload the shaft completely on each TC intervention.
@@ -4693,9 +4832,13 @@ namespace car
             const float critical = 2.0f * sqrtf(spec.driveshaft_stiffness * rotor * load / (rotor + load));
             const float winding = gearbox_input_angular_velocity / ratio - wheel_speed;
             const float trim = PxMax(critical - spec.driveshaft_damping, 0.0f) * winding / (ratio * efficiency);
-            // During clutch take-up on a manual box, budget the flywheel
-            // impulse over one selector stroke in addition to engine torque.
-            const float transfer = power_shift ? 0.0f : ie * (engine_speed - gearbox_input_angular_velocity) / PxMax(spec.shift_time, dt);
+            // Allow the plates to transmit the crank's angular momentum as
+            // revs fall. Limiting a power shift to the new steady torque
+            // forced an unnecessary ignition cut during synchronization.
+            // Fade the extra plate pressure on light-pedal automatic shifts.
+            // The shaft solve still applies equal and opposite clutch impulses.
+            const float impulse = ie * (engine_speed - gearbox_input_angular_velocity);
+            const float transfer = (power_shift ? demand : 1.0f) * impulse / PxMax(spec.shift_time, dt);
             plate_limit = PxClamp(target + transfer - trim, 0.0f, plate_limit);
         }
 
@@ -4722,12 +4865,14 @@ namespace car
                 const auto& w = wheels[i];
                 if (!is_driven(i) || !w.grounded || w.peak_force_lat <= 0) continue;
                 const float reserve = sqrtf(PxMax(1.0f - PxSqr(w.lateral_force / w.peak_force_lat), 0.0f));
-                const float longitudinal = PxMin(assisted_actuators.traction_force[i], w.peak_force_long * reserve);
+                const float longitudinal = tc_margin * PxMin(assisted_actuators.traction_force[i], w.peak_force_long * reserve);
                 contact_torque += longitudinal * w.effective_radius;
                 force += longitudinal;
                 driven_inertia += wheel_moi[i];
             }
-            if (force > 0)
+            // With loaded driven tires, zero longitudinal reserve is a
+            // valid limit. Only skip prediction when there is no contact.
+            if (driven_inertia > 0)
             {
                 const float alpha = force / (cfg.mass * get_driven_wheel_radius());
                 // The motor acts at gearbox output. Use its last delivered torque.
@@ -4742,7 +4887,7 @@ namespace car
         }
         const float nitrous_flow = nitrous_requested ? effects.nitrous_flow : 0.0f;
         float shaft_sum = 0, combustion_sum = 0, net_sum = 0, demand_sum = 0;
-        float drag_sum = 0, pumping_sum = 0, exhaust_sum = 0;
+        float drag_sum = 0, pumping_sum = 0, exhaust_sum = 0, tc_cut_sum = 0;
         float initial_engine_speed = engine_speed, initial_gearbox_speed = gearbox_input_angular_velocity;
         for (int j = 0; j < steps; ++j)
         {
@@ -4784,7 +4929,9 @@ namespace car
                 const float load = PxMin(clutch * spec.clutch_max_torque, launch_capacity);
                 const float budget = load + drag + pumping + (launch_target - engine_speed) * ie * spec.engine_rpm_smoothing;
                 const float gross = full_load * charge * assisted_actuators.engine_torque_scale;
+                const float requested = step_demand;
                 step_demand = PxMin(step_demand, PxMax(budget, 0.0f) / PxMax(gross + pumping, 1.0f));
+                if (load == launch_capacity) tc_cut_sum += requested - step_demand;
             }
             if (matching_downshift)
             {
@@ -4801,10 +4948,10 @@ namespace car
                 const float limit = (traction_limit + drag + pumping) / PxMax(gross + pumping, 1.0f);
                 // Feedback and prediction share the driver's maximum TC authority.
                 const float level = PxClamp(spec.assists.traction_control_level, 0.0f, 1.0f);
-                const float remaining = PxClamp((spec.tc_power_reduction * level - tc_reduction) / PxMax(scale, 0.001f), 0.0f, 1.0f);
+                const float remaining = PxClamp((spec.tc_power_reduction * level - tc_feedback) / PxMax(1.0f - tc_feedback, 0.001f), 0.0f, 1.0f);
                 const float cut = PxMin(level * PxMax(step_demand - limit, 0.0f), step_demand * remaining);
                 step_demand -= cut;
-                if (cut > 0) tc_active = true;
+                tc_cut_sum += cut;
             }
             if (!matching_upshift && torque_trim > 0)
             {
@@ -4894,6 +5041,18 @@ namespace car
                     const float sync = PxClamp((engine_speed - gearbox_input_angular_velocity) / idle, 0.0f, 1.0f);
                     const float sustainable = PxMax(0.0f, combustion - losses + ie * spec.engine_rpm_smoothing * (engine_speed - floor_speed));
                     capacity = lerp(capacity, PxMin(capacity, sustainable), sync * relief);
+#ifndef SPARTAN_VALIDATION_LEGACY_LAUNCH_CLUTCH
+                    // At full pedal after staging, easing the clutch only
+                    // after revs fall loses boost before the driver reacts.
+                    // Feed forward the net torque and allow the flywheel to
+                    // give up excess speed over roughly 80 ms. The clutch
+                    // still has to dissipate the slip energy until lockup.
+                    if (!burnout_active && spec.turbo_enabled && spec.forced_induction == 0 && demand > 0.8f)
+                    {
+                        const float limit = combustion - losses + 12.0f * ie * (engine_speed - floor_speed);
+                        capacity = PxMin(capacity, PxMax(0.0f, limit));
+                    }
+#endif
                 }
             }
             float shaft_torque = 0;
@@ -4955,6 +5114,10 @@ namespace car
         }
         engine_rpm = engine_speed * 60 / PxTwoPi;
 
+        // Report both sensor feedback and predictive throttle intervention.
+        // Only feedback carries over to the next controller sample.
+        tc_reduction = tc_feedback + (1.0f - tc_feedback) * tc_cut_sum / PxMax(demand_sum + tc_cut_sum, 0.001f);
+        tc_active = tc_reduction > 0.001f;
         engine_demand = demand_sum / steps;
         engine_output_torque = combustion_sum / steps;
         engine_net_output_torque = net_sum / steps;
@@ -4978,7 +5141,7 @@ namespace car
             const float rear_demand = cfg.rear_wheel_radius * spec.rear_brake_pressure(input.brake) * (1 - spec.brake_bias_front);
             // The first axle to exhaust its requested brake torque caps
             // regeneration. The mechanical centre split also applies on lift.
-            const float front_share = spec.drivetrain_type == 2 ? spec.torque_split_front : (spec.drivetrain_type == 1 ? 1.0f : 0.0f);
+            const float front_share = active_drivetrain() == 2 ? spec.torque_split_front : (active_drivetrain() == 1 ? 1.0f : 0.0f);
             float demand_axle = front_demand + rear_demand;
             if (front_share > 0) demand_axle = PxMin(demand_axle, front_demand / front_share);
             if (front_share < 1) demand_axle = PxMin(demand_axle, rear_demand / (1 - front_share));
@@ -5008,7 +5171,7 @@ namespace car
         apply_drive_torque(axle_drive_torque, dt);
         // Staggered centre gearing also reacts against the transfer case.
         float reaction = -axle_drive_torque;
-        if (spec.drivetrain_type == 2)
+        if (active_drivetrain() == 2)
         {
             reaction = 0;
             for (const auto& wheel : wheels) reaction -= wheel.drive_torque;
@@ -5094,30 +5257,8 @@ namespace car
                 t *= brake_efficiency * assisted_actuators.brake_torque_scale[i];
                 if (is_driven(i))
                 {
-                    const float share = spec.drivetrain_type == 2 ? (is_front(i) ? spec.torque_split_front : 1 - spec.torque_split_front) : 1.0f;
+                    const float share = active_drivetrain() == 2 ? (is_front(i) ? spec.torque_split_front : 1 - spec.torque_split_front) : 1.0f;
                     t = PxMax(t - regen_axle_torque * share * 0.5f, 0.0f);
-                }
-                // Yaw stability control acts through the calipers. During split
-                // friction braking it releases the wheel whose brake moment
-                // drives the yaw error; it never injects a chassis yaw torque.
-                if (spec.yaw_control_enabled && fabsf(forward_speed_ms) > 5.0f && input.brake > 0.05f)
-                {
-                    // the driver's request, measured toe also carries bump and roll steer
-                    float curved = copysignf(powf(fabsf(input.steering), spec.steering_linearity), input.steering);
-                    float steer = road_angle_from_rack(curved);
-                    float target_yaw = forward_speed_ms * tanf(steer) / PxMax(cfg.wheelbase, 0.1f);
-                    float yaw_limit = 1.2f * 9.81f / fabsf(forward_speed_ms);
-                    target_yaw = PxClamp(target_yaw, -yaw_limit, yaw_limit);
-                    float error = body->getAngularVelocity().dot(body->getGlobalPose().q.rotate(PxVec3(0, 1, 0))) - target_yaw;
-                    float brake_moment_sign = wheel_offsets[i].x * copysignf(1.0f, forward_speed_ms);
-                    if (error * brake_moment_sign > 0)
-                    {
-                        float inertia_y = assembled_yaw_inertia;
-                        float release = fabsf(error) * spec.yaw_control_gain * inertia_y * cfg.wheel_radius_for(i) / PxMax(fabsf(wheel_offsets[i].x) * 2, 0.1f);
-                        // a release of a few newton metres is sensor noise on a straight stop, not an intervention worth a lamp
-                        if (release > 0.02f * t && t > 0.0f) assisted_actuators.stability_active = true;
-                        t = PxMax(t - release, 0.0f);
-                    }
                 }
                 wheels[i].brake_torque = t;
 
@@ -5203,7 +5344,9 @@ namespace car
             apply_service_brakes(forward_speed_ms, dt);
             for (int i = 0; i < wheel_count; ++i)
             {
-                const float torque = assisted_actuators.stability_brake_torque[i];
+                float& torque = assisted_actuators.stability_brake_torque[i];
+                torque = PxMax(torque * assisted_actuators.brake_torque_scale[i], -wheels[i].brake_torque);
+                if (fabsf(torque) > 0.01f) assisted_actuators.stability_active = true;
                 wheels[i].brake_torque += torque;
                 wheels[i].net_torque += brake_torque_sign(i) * torque;
             }
@@ -5486,7 +5629,7 @@ namespace car
                 float camber_factor  = get_camber_grip_factor(t.dyn_camb);
                 float surface_factor = 0, contact_load = 0;
                 for (int r = 0; r < w.row_count; ++r) { surface_factor += w.contacts[r].load * w.contacts[r].friction_scale; contact_load += w.contacts[r].load; }
-                surface_factor = contact_load > 0 ? surface_factor / contact_load : get_surface_friction(w.contact_surface);
+                surface_factor = contact_load > 0 ? surface_factor / contact_load : get_surface_friction(w.road_surface);
                 // rear grip ratio represents compound differences between axles
                 float axle_grip_scale = is_rear(i) ? spec.rear_grip_ratio : 1.0f;
                 // camber modifies lateral grip only
@@ -5660,7 +5803,7 @@ namespace car
                         dynamic_force = evaluate_brush_contact(spec, t.brush, w.slip_ratio, curve_slip_angle, t.dyn_camb, w.tire_load,
                             t.peak_force_long, t.peak_force_lat, t.camber_thrust_sign, saturation, t.rolling_direction, slide_long, slide_lat,
                             t.pressure_shift * rolling * t.rolling_direction,
-                            longitudinal_slide_factor(wheel_speed - t.vx, w.contact_surface, w.water_depth), fabsf(t.vx));
+                            longitudinal_slide_factor(wheel_speed - t.vx, w.road_surface, w.water_depth), fabsf(t.vx));
                         w.longitudinal_fraction = dynamic_force.longitudinal_fraction;
                     }
                     else
@@ -5710,7 +5853,7 @@ namespace car
                 {
                     for (int left : {front_left, rear_left})
                     {
-                        if (!is_driven(left)) continue;
+                        if (!is_driven(left) || (left == rear_left && spec.rear_spool)) continue;
                         const int right = left + 1;
                         auto& a = tires[left];
                         auto& b = tires[right];
@@ -5933,24 +6076,24 @@ namespace car
                 {
                     // Drive, brake, bearing and rolling moments; patch force already spins the wheel down
                     // through its contact offset so adding long_f times radius here counted it twice
-                    // Solve caliper friction on the actual wheel bearing.
-                    // A zero-speed drive transfers at most the available
-                    // caliper torque and reacts against the moving upright.
+                    // Seals, bearing friction and the caliper all resist the
+                    // same wheel-to-upright motion. Solve their combined dry
+                    // friction on the hinge, including stiction through zero.
+                    // The substep estimates above only predict slip and heat.
                     auto* hinge = multibody.corners[i].wheel_joint;
                     if (hinge)
                     {
-                        const bool braking = w.brake_torque > 0.0f;
-                        if (braking && hinge->getDriveForceLimit() != w.brake_torque)
-                            hinge->setDriveForceLimit(w.brake_torque);
-                        if (hinge->getRevoluteJointFlags().isSet(PxRevoluteJointFlag::eDRIVE_ENABLED) != braking)
-                            hinge->setRevoluteJointFlag(PxRevoluteJointFlag::eDRIVE_ENABLED, braking);
+                        const float limit = w.brake_torque + (t.loaded ? t.bearing_moment : spec.hub_seal_torque);
+                        if (limit > 0 && hinge->getDriveForceLimit() != limit)
+                            hinge->setDriveForceLimit(limit);
+                        if (hinge->getRevoluteJointFlags().isSet(PxRevoluteJointFlag::eDRIVE_ENABLED) != (limit > 0))
+                            hinge->setRevoluteJointFlag(PxRevoluteJointFlag::eDRIVE_ENABLED, limit > 0);
                     }
-                    const float explicit_brake = hinge ? 0.0f : mean_brake;
-                    safe_add_torque(t.wheel_actor, t.wheel_axis * (drive_torque + explicit_brake + t.sum_bearing * substep_inverse + mean_rolling));
-                    if (multibody.corners[i].upright)
+                    const float explicit_drag = hinge ? 0.0f : mean_brake + t.sum_bearing * substep_inverse;
+                    safe_add_torque(t.wheel_actor, t.wheel_axis * (drive_torque + explicit_drag + mean_rolling));
+                    if (!hinge && multibody.corners[i].upright)
                     {
-                        // caliper on upright only, irs drive reaction must not pitch the knuckle
-                        safe_add_torque(multibody.corners[i].upright, t.wheel_axis * (-explicit_brake - t.sum_bearing * substep_inverse));
+                        safe_add_torque(multibody.corners[i].upright, -t.wheel_axis * explicit_drag);
                     }
                 }
 
@@ -6382,7 +6525,10 @@ namespace car
             driveshaft_twist = 0.0f;
             driveshaft_torque = 0.0f;
             gearbox_input_angular_velocity = 0.0f;
-            tc_reduction = 0.0f;
+            tc_feedback = tc_reduction = 0.0f;
+            assisted_actuators = {};
+            stability_target_yaw = stability_authority = 0.0f;
+            steering_assist_active = false;
             tc_active = false;
             burnout_active = false;
             reverse_request_timer = 0.0f;
@@ -6444,6 +6590,7 @@ namespace car
             upgrades = {};
             effects = {};
             profile = {};
+            four_wheel_drive = false;
             condition = vehicle_condition{};
             oil_wear_pending = chassis_wear_pending = 0.0;
             reset_drivetrain_transients();
@@ -6788,6 +6935,7 @@ namespace car
         // Driver overrides survive a parts change. Removing a replacement differential restores the original.
         spec.abs_enabled = previous.abs_enabled;
         spec.tc_enabled = previous.tc_enabled;
+        spec.yaw_control_enabled = previous.yaw_control_enabled;
         spec.drs_enabled = previous.drs_enabled;
         spec.assists = previous.assists;
         spec.abs_slip_threshold = previous.abs_slip_threshold;
@@ -6983,18 +7131,18 @@ namespace car
                 return;
             }
 
-            // pedals smooth application but release immediately
-            input.throttle = (input_target.throttle < input.throttle) ? input_target.throttle
-                : lerp(input.throttle, input_target.throttle, exp_decay(spec.throttle_smoothing, dt));
-            // Limit master-cylinder pressure rise before the individual
-            // ABS valves. A constant pedal stroke reaches full pressure in
-            // finite time. Preserve throttle smoothing in automatic reverse.
-            if (input_target.brake <= input.brake)
-                input.brake = input_target.brake;
-            else if (is_brake_reverse_throttle())
-                input.brake = lerp(input.brake, input_target.brake, exp_decay(spec.brake_smoothing, dt));
-            else
-                input.brake = PxMin(input_target.brake, input.brake + spec.brake_smoothing * dt);
+            // Limit the opening rate by the remaining pedal travel. A small
+            // squeeze can reach the requested position without the long tail
+            // of a full stroke. Full application and immediate lift are unchanged.
+            const float opening = exp_decay(spec.throttle_smoothing, dt);
+            input.throttle = PxMin(input_target.throttle, lerp(input.throttle, 1.0f, opening));
+
+            // Automatic reverse maps the other pedal to the same throttle.
+            // When braking, limit master-cylinder pressure rise before ABS.
+            const float available = is_brake_reverse_throttle()
+                ? lerp(input.brake, 1.0f, opening)
+                : input.brake + spec.brake_smoothing * dt;
+            input.brake = PxMin(input_target.brake, available);
 
             input.handbrake = input_target.handbrake;
     }
@@ -7662,12 +7810,65 @@ namespace car
     }
 
 
-    void Simulation::set_abs_enabled(bool enabled)
-    { spec.abs_enabled = enabled; }
+    // Existing XML and scripts use normalized strengths plus an enable
+    // switch. Keep the last nonzero strength when temporarily switching off.
+    static int assist_level(bool enabled, float strength)
+    {
+        return enabled && strength > 0 ? PxClamp(int(strength * 5.0f + 0.5f), 1, 5) : 0;
+    }
 
+    void Simulation::set_abs_level(int level)
+    {
+        if (level > 0) spec.assists.abs_level = PxMin(level, 5) / 5.0f;
+        set_abs_enabled(level > 0);
+    }
+
+    int Simulation::get_abs_level() const
+    { return assist_level(spec.abs_enabled, spec.assists.abs_level); }
+
+    void Simulation::set_tc_level(int level)
+    {
+        if (level > 0) spec.assists.traction_control_level = PxMin(level, 5) / 5.0f;
+        set_tc_enabled(level > 0);
+    }
+
+    int Simulation::get_tc_level() const
+    { return assist_level(spec.tc_enabled, spec.assists.traction_control_level); }
+
+    void Simulation::set_stability_level(int level)
+    {
+        if (level > 0) spec.assists.stability_level = PxMin(level, 5) / 5.0f;
+        spec.yaw_control_enabled = level > 0;
+        if (!spec.yaw_control_enabled)
+        {
+            stability_target_yaw = stability_authority = 0;
+            assisted_actuators.stability_active = false;
+            assisted_actuators.target_yaw_rate = 0;
+            for (auto& t : assisted_actuators.stability_brake_torque) t = 0;
+        }
+    }
+
+    int Simulation::get_stability_level() const
+    { return assist_level(spec.yaw_control_enabled, spec.assists.stability_level); }
+
+    void Simulation::set_steering_level(int level)
+    {
+        spec.assists.steering_speed_reduction = PxClamp(level, 0, 5) * 0.15f;
+        if (level <= 0) steering_assist_active = false;
+    }
+
+    int Simulation::get_steering_level() const
+    { return assist_level(true, spec.assists.steering_speed_reduction / 0.75f); }
+
+    void Simulation::set_abs_enabled(bool enabled)
+    {
+        spec.abs_enabled = enabled;
+        if (enabled && spec.assists.abs_level <= 0) spec.assists.abs_level = 1;
+        if (!enabled) clear_abs_state();
+    }
 
     bool Simulation::get_abs_enabled()
-    { return spec.abs_enabled; }
+    { return get_abs_level() > 0; }
 
 
     bool Simulation::is_abs_active(int i)
@@ -7692,11 +7893,19 @@ namespace car
 
 
     void Simulation::set_tc_enabled(bool enabled)
-    { spec.tc_enabled = enabled; }
-
+    {
+        spec.tc_enabled = enabled;
+        if (enabled && spec.assists.traction_control_level <= 0) spec.assists.traction_control_level = 1;
+        if (!enabled)
+        {
+            tc_active = false;
+            tc_feedback = tc_reduction = 0;
+            launch_control_active = false;
+        }
+    }
 
     bool Simulation::get_tc_enabled()
-    { return spec.tc_enabled; }
+    { return get_tc_level() > 0; }
 
 
     bool Simulation::is_tc_active()
@@ -7936,7 +8145,7 @@ namespace car
     {
             if (is_valid_wheel(i))
             {
-                wheels[i].contact_surface = surface;
+                wheels[i].set_contact_surface(surface, wheels[i].water_depth);
             }
     }
 

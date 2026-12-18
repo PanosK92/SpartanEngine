@@ -163,6 +163,7 @@ namespace car
         float           spring_force[wheel_count] = {};
         float           sweep_distance[wheel_count] = {};
         float           abs_phase               = 0.0f;
+        float           split_brake_time        = 0.0f;
         bool            abs_active[wheel_count] = {};
         // per wheel modulator state: the share of the pedal pressure let through, the pressure that last
         // broke the tire loose, the braking slip of the previous step and whether a release is under way
@@ -171,7 +172,11 @@ namespace car
         float           abs_slip[wheel_count]          = {};
         bool            abs_releasing[wheel_count]     = {};
         float           tc_reduction            = 0.0f;
+        float           tc_feedback             = 0.0f;
         bool            tc_active               = false;
+        bool            steering_assist_active  = false;
+        float           stability_target_yaw    = 0.0f;
+        float           stability_authority     = 0.0f;
         bool            burnout_active          = false;
         float           reverse_request_timer   = 0.0f;
         bool            braking_to_stop         = false;
@@ -205,6 +210,7 @@ namespace car
         double          gearbox_loss_j = 0;
         float           previous_axle_speed = 0;
         float           previous_axle_dt = 0;
+        bool            four_wheel_drive = false;
 #ifdef SPARTAN_VALIDATION_SHAFT_WORK
         double          shaft_output_work = 0;
         double          shaft_output_impulse = 0;
@@ -373,6 +379,8 @@ namespace car
         bool is_front(int i) const;
         bool is_rear(int i);
         bool is_driven(int i);
+        int active_drivetrain() const { return spec.part_time_4wd && !four_wheel_drive ? 0 : spec.drivetrain_type; }
+        bool set_four_wheel_drive(bool engaged);
         float lerp(float a, float b, float t);
         float exp_decay(float rate, float dt);
         bool is_valid_wheel(int i);
@@ -382,10 +390,11 @@ namespace car
         static constexpr float handwheel_lock_rad = handwheel_lock_degrees * PxPi / 180.0f;
         float get_steering_speed_limit();
         void update_steering(float dt);
-        void update_stability_controller();
+        void update_stability_controller(float dt);
         const assist_command& get_assist_state() const { return assisted_actuators; }
         void update_assist_controller(bool traction_requested, bool braking_requested, float dt);
         float traction_slip_limit(int i, float* force_limit = nullptr);
+        float contact_grip(int i, float speed);
         float get_peak_slip_ratio(int wheel_index, bool braking, float max_slip = 1.0f, float* force_limit = nullptr);
         void update_burnout(float forward_speed_ms);
 
@@ -642,6 +651,15 @@ namespace car
         float get_tire_pressure_optimal();
         float get_chassis_visual_offset_y();
         void set_abs_enabled(bool enabled);
+        void set_abs_level(int level);
+        int get_abs_level() const;
+        void set_tc_level(int level);
+        int get_tc_level() const;
+        void set_stability_level(int level);
+        int get_stability_level() const;
+        void set_steering_level(int level);
+        int get_steering_level() const;
+        bool is_steering_assist_active() const { return steering_assist_active; }
         bool get_abs_enabled();
         bool is_abs_active(int i);
         bool is_abs_active_any();

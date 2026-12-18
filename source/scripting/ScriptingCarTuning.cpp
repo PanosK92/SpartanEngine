@@ -74,6 +74,7 @@ namespace spartan::scripting
             TUNABLE(clutch_max_torque), TUNABLE(clutch_engagement_rate), TUNABLE(driveline_inertia),
             TUNABLE(driveshaft_mass), TUNABLE(driveshaft_stiffness), TUNABLE(final_drive), TUNABLE(shift_time),
             TUNABLE(lsd_lock_ratio_accel), TUNABLE(lsd_lock_ratio_decel), TUNABLE(lsd_preload), TUNABLE(torque_split_front),
+            TUNABLE(yaw_control_gain),
             TUNABLE(tire_friction), TUNABLE(tire_optimal_temp), TUNABLE(tire_temp_range),
             TUNABLE(tire_wear_rate), TUNABLE(tire_vertical_stiffness), TUNABLE(tire_hydroplaning_speed),
             TUNABLE(brake_force), TUNABLE(brake_bias_front), TUNABLE(brake_cooling_airflow), TUNABLE(abs_load_sensitivity),
@@ -475,6 +476,7 @@ namespace spartan::scripting
             stats["lift_rear"]         = spec.lift_coeff_rear;
             stats["drag"]              = spec.drag_coeff;
             stats["yaw_control"]       = spec.yaw_control_enabled;
+            stats["yaw_control_gain"]  = spec.yaw_control_gain;
             stats["electric"]          = spec.electric_enabled;
             const auto& condition = simulation.get_condition();
             stats["oil_quality"] = condition.oil_quality;

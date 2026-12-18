@@ -51,8 +51,9 @@ namespace spartan::car_hud::telemetry
         float drag = 0, front_downforce = 0, rear_downforce = 0, ride_height = 0;
         float optimal_temp = 80, temp_range = 30, tc_reduction = 0;
         double distance = 0;
-        bool abs_enabled = false, tc_enabled = false, tc_active = false;
-        bool stability_enabled = false, stability_active = false, steering_enabled = false, automatic = false;
+        int abs_level = 0, tc_level = 0, stability_level = 0, steering_level = 0;
+        bool abs_active = false, tc_active = false, stability_active = false, steering_active = false;
+        bool automatic = false;
         bool drs_enabled = false, drs_active = false, turbo = false, hybrid = false;
         bool shifting = false, limiter = false, engine_running = false, aero_valid = false;
         bool full_simulation = true;
@@ -514,7 +515,10 @@ namespace spartan::car_hud::telemetry
         p.text(164, 218, 12, muted, "BRK");
         p.bar(199, 221, 119, 6, s.brake, red);
         p.label(0, 241, 13, muted, "Steer %+.0f%%", s.steering * 100);
-        p.label(101, 241, 13, s.tc_active ? amber : muted, "TC cut %.0f%%", s.tc_reduction * 100);
+        if (s.tc_level)
+            p.label(101, 241, 13, s.tc_active ? green : muted, "TC %d  cut %.0f%%", s.tc_level, s.tc_reduction * 100);
+        else
+            p.text(101, 241, 13, muted, "TC Off");
         p.label(211, 241, 13, muted, "%.2f km", s.distance * 0.001);
     }
 

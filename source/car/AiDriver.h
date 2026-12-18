@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <unordered_map>
 #include <vector>
 #include "../math/Vector3.h"
+#include "CarPresets.h"
 
 namespace spartan
 {
@@ -202,7 +203,7 @@ namespace spartan
             bool tc                        = true;
             bool yaw_control               = true;
             bool drs_active                = false;
-            float steering_speed_reduction = 0.0f;
+            car::assist_settings assists;
         };
 
         // Tracked rival/traffic car state

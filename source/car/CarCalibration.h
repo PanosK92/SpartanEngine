@@ -184,12 +184,13 @@ namespace car
     }
 
     // Radial tire rolling resistance, speed in km/h (see the road-load
-    // tests). Keep the preset as the low-speed intercept. Do not extrapolate
-    // the empirical speed terms beyond the coastdown reference range.
+    // tests). Keep the preset as the low-speed intercept. Rolling losses
+    // continue rising above the coastdown test range. Bound the radial
+    // approximation at 210 km/h pending high-speed construction data.
     inline float rolling_coefficient(float base, float rolling_speed_mps, float pressure_ratio)
     {
         if (!(base > 0.0f)) return 0.0f;
-        const float speed = physx::PxMin(fabsf(rolling_speed_mps) * 3.6f, 115.0f);
+        const float speed = physx::PxMin(fabsf(rolling_speed_mps) * 3.6f, 210.0f);
         const float coefficient = base + speed * (5e-7f + 2e-7f * speed);
         return coefficient * physx::PxMax(1.0f + (1.0f - pressure_ratio) * 0.3f, 0.0f);
     }
