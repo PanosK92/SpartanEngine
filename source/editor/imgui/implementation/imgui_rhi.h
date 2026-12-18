@@ -1370,7 +1370,7 @@ namespace ImGui::RHI
                 0.0f, 0.0f, 0.5f, 0.5f,
                 0.0f, 0.0f, 0.0f, 1.0f
             );
-            const uint32_t draw_index = Renderer::WriteDrawData(projection, Matrix::Identity, 0, 0, nullptr, true);
+            const uint32_t draw_index = Renderer::WriteDrawData(projection, Matrix::Identity, 0, nullptr, true);
             rhi_resources->push_constant_buffer_pass.draw_index = draw_index;
             RHI_CommandList::PushConstants(0, sizeof(Pcb_Pass), &rhi_resources->push_constant_buffer_pass);
 
@@ -2090,7 +2090,7 @@ namespace ImGui::RHI
                 0.0f, 0.0f, 0.5f, 0.5f,
                 0.0f, 0.0f, 0.0f, 1.0f
             );
-            const uint32_t draw_index = Renderer::WriteDrawData(projection, Matrix::Identity, 0, 0, nullptr, true);
+            const uint32_t draw_index = Renderer::WriteDrawData(projection, Matrix::Identity, 0, nullptr, true);
             rhi_resources->push_constant_buffer_pass.draw_index = draw_index;
             RHI_CommandList::PushConstants(0, sizeof(Pcb_Pass), &rhi_resources->push_constant_buffer_pass);
 

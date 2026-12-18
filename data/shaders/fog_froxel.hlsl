@@ -945,7 +945,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (!is_sky && buffer_frame.ocean_enabled > 0.5f && get_camera_position().y >= buffer_frame.ocean_sea_level)
     {
         uint material_index = gbuffer_unpack_material_index(tex_normal[thread_id.xy].x, tex_material[thread_id.xy]);
-        ocean_surface = (material_parameters[material_index].flags & (1u << 13u)) != 0u;
+        ocean_surface = material_is_open_water(material_parameters[material_index]);
     }
     FogTransport volume;
     [branch] if (ocean_surface)

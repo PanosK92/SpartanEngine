@@ -151,16 +151,20 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThread
                         (material_parameters[draw.material_index].flags & ((1u << 11) | (1u << 12))) == 0u)
                     {
                         // Above the interaction zone, rotate the sphere by the midpoint of the
-                        // slow sway range. Bound the remaining angle about the root, then
+                        // slow sway range. Bound the remaining angle about the crown pivot, then
                         // the branch angle about its pivot, plus up to 6 cm of leaf flutter.
                         float h1 = height + radius_world;
-                        float slow_min = h / (h + 5.0f);
-                        float slow_max = h1 / (h1 + 5.0f);
+                        float tree_height = draw.wind_height * length(world[1].xyz);
+                        float pivot = tree_wind_pivot(tree_height);
+                        float3 arm = offset - up * pivot;
+                        float flex_max = tree_wind_flex(h1, pivot, tree_height);
+                        float slow_min = tree_wind_flex(h, pivot, tree_height) * h / (h + 5.0f);
+                        float slow_max = flex_max * h1 / (h1 + 5.0f);
                         float angle = axis_drive.w * (slow_min + slow_max) * 0.5f;
                         float fast = tree_wind_response() * (2.4f + 4.8f * gust) * DEG_TO_RAD / (1.0f + 0.4f * h);
-                        float trunk = (0.5f * abs(axis_drive.w) * (slow_max - slow_min) + fast) * (length(offset) + radius_world);
-                        float branch = (2.4f + 2.5f * gust) * DEG_TO_RAD * (length(offset - up * height) + radius_world);
-                        center_world = world[3].xyz + mul(rotation_matrix(axis_drive.xyz, angle), offset);
+                        float trunk = (0.5f * abs(axis_drive.w) * (slow_max - slow_min) + flex_max * fast) * (length(arm) + radius_world);
+                        float branch = flex_max * (2.4f + 2.5f * gust) * DEG_TO_RAD * (length(offset - up * height) + radius_world);
+                        center_world += mul(rotation_matrix(axis_drive.xyz, angle), arm) - arm;
                         padding = trunk + tree_wind_response() * (branch + 0.06f) + 0.005f;
                         padding += vegetation_blocker_padding(center_world, radius_world + padding);
                     }

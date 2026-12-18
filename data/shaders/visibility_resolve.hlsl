@@ -161,11 +161,11 @@ VisTriVertex transform_vis_vertex(
         world_xz              = pos_world.xz;
         float3 pos_unmod      = pos_world;
         float3 pos_unmod_prev = pos_world_prev;
-        bool   has_alpha_mask = surface.has_texture_alpha_mask();
-        apply_tree_wind(has_alpha_mask, xform, false, 0.0f, pos_world, normal_world, tangent_world);
+        bool   foliage = surface.is_foliage() || surface.has_texture_alpha_mask();
+        apply_tree_wind(foliage, xform, false, 0.0f, pos_world, normal_world, tangent_world);
         float3 dummy_n = normal_world;
         float3 dummy_t = tangent_world;
-        apply_tree_wind(has_alpha_mask, xform_prev, true, -buffer_frame.delta_time, pos_world_prev, dummy_n, dummy_t);
+        apply_tree_wind(foliage, xform_prev, true, -buffer_frame.delta_time, pos_world_prev, dummy_n, dummy_t);
         pos_rel      += pos_world - pos_unmod;
         pos_rel_prev += pos_world_prev - pos_unmod_prev;
     }

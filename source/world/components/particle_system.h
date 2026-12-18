@@ -65,6 +65,7 @@ namespace spartan
         LeafLitter, // surface-seeded leaves, lifted by wind into the leaf simulation
         Vapor,      // soft, evolving wisps for thin exhaust
         GrassClipping, // short, tumbling blades with finite ballistic lifetimes
+        WaterJet,   // droplets break into spray on returning to the emitter's water level
         Count
     };
 

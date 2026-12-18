@@ -890,6 +890,40 @@ void shade_meadow_scan(gbuffer_vertex vertex, MaterialParameters material, bool 
     normal = normalize(normal + (t * xy.x + b * xy.y) * (weight * saturate(material.normal)));
 }
 
+// Gravity-capillary waves from a small impact area around the mesh pivot.
+// Stagger the origins within the spray and filter each band by pixel size.
+float2 pool_slope(float2 p, float footprint, out float bubbles, out float curvature)
+{
+    const float4 waves[4] = // source xz (m), angular wavenumber (rad/m), peak slope
+    {
+        float4( 0.021f, -0.013f,  39.0f, 0.117f),
+        float4(-0.056f,  0.044f,  66.0f, 0.087f),
+        float4( 0.078f,  0.068f, 118.0f, 0.056f),
+        float4(-0.042f, -0.093f, 202.0f, 0.040f)
+    };
+    float time = (float)buffer_frame.time;
+    float2 slope = 0.0f;
+    curvature = 0.0f;
+    [unroll] for (uint i = 0u; i < 4u; ++i)
+    {
+        float2 radial = p - waves[i].xy;
+        float r = length(radial);
+        float k = waves[i].z;
+        float omega = sqrt(k * (9.81f + 0.000072f * k * k));
+        float phase = k * r - omega * time;
+        float response = waves[i].w * (1.0f - smoothstep(0.9f, PI, k * footprint)) * rsqrt(1.0f + 4.0f * r);
+        slope += radial / max(r, 0.012f) * (response * cos(phase));
+        // The shortest bands are blurred out by the finite solar disk.
+        curvature += k * response * sin(phase) / (1.0f + 0.00010f * k * k);
+    }
+    // Broad return waves break the symmetry of the outgoing rings.
+    float2 echo = cos(float2(dot(p, float2(22,-17)), dot(p, float2(9,40))) + time * float2(16.5f,20.1f));
+    slope += (float2(0.79,-0.61) * echo.x + float2(0.22,0.98) * echo.y) * (0.014f * saturate(1.0f - footprint * 16.0f));
+    float impact = 1.0f - smoothstep(0.10f, 0.24f, length(p));
+    bubbles = impact * (0.055f + 0.45f * smoothstep(0.12f, 0.23f, length(slope)));
+    return slope;
+}
+
 #ifdef VISIBILITY_RESOLVE
 gbuffer evaluate_gbuffer(gbuffer_vertex vertex, bool is_front_face, float3 dpdx_world, float3 dpdy_world, float3 face_normal_in, float3 dndx_normal, float3 dndy_normal)
 {
@@ -936,6 +970,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 #else
     surface.flags               = material.flags;
 #endif
+    surface.thickness = material.thickness;
 
     // two sided surfaces render with cull none, so the back of the shell is rasterized
     // when the camera is on the other side. the geometric normal still points outward,
@@ -2099,6 +2134,17 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         albedo.r = fade * (0.48f * bank + 0.65f * rapids) * smoothstep(0.52f, 0.96f,
             0.52f * streak + 0.30f * ripple + 0.18f * chop);
     }
+    else if (surface.is_pool())
+    {
+        float bubbles, curvature;
+        float2 slope = pool_slope(vertex.ocean_world_xz, max(length(dpdx_world), length(dpdy_world)), bubbles, curvature);
+        normal = normalize(normal - float3(slope.x, 0.0f, slope.y) * material.normal);
+        albedo.r = bubbles * saturate(material.normal);
+        // Small-angle change in ray density at the floor, centred on
+        // unity and stored at half scale beside the bubble coverage.
+        albedo.g = clamp(0.5f + 0.125f * curvature * material.normal * material.thickness, 0.28f, 0.90f);
+        roughness += 0.32f * albedo.r;
+    }
     // fft ocean shading, normal from the displaced surface so lighting follows the swell
     else if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
     {
@@ -2463,7 +2509,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float kernel    = min(2.0f * variance, SPECULAR_AA_KAPPA);
         // FFT water already transfers unresolved slope variance to roughness.
         // Counting the resolved slopes again blurs the middle distance.
-        if (!surface.is_water() || buffer_frame.ocean_enabled <= 0.5f)
+        if (!surface.is_water() || surface.is_pool() || buffer_frame.ocean_enabled <= 0.5f)
             roughness = fast_sqrt(saturate(roughness * roughness + kernel));
     }
 

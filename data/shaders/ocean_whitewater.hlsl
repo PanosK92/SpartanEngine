@@ -118,7 +118,7 @@ void ocean_whitewater(Surface surface, out float foam, out float foam_churn)
     foam = 0.0f;
     foam_churn = 0.0f;
 
-    if (surface.is_river())
+    if (surface.is_river() || surface.is_pool())
     {
         foam = surface.albedo.r;
         foam_churn = foam;

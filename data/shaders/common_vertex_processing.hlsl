@@ -860,14 +860,37 @@ float grass_camera_bias(float3 instance_pos, float3 instance_up, float3 blade_no
 static float4 grass_root_precomputed[2]; // pressure.xyz and camera bias angle
 #endif
 
+// Keep the lower two thirds of a tree aligned with its rest-pose ray tracing
+// geometry. Short shrubs still flex from ground level. Use the same pivot in
+// meshlet culling, shadow maps, visibility reconstruction and motion vectors.
+float tree_wind_pivot(float tree_height)
+{
+    return tree_height * (2.0f / 3.0f) * smoothstep(1.0f, 2.0f, tree_height);
+}
+
+float tree_wind_flex(float height, float pivot, float tree_height)
+{
+    return smoothstep(pivot, max(0.4f, tree_height), height);
+}
+
 // The raster and visibility paths must reconstruct the same tree silhouette, including
 // contact with the interaction field when the wind is still.
-void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, float time_offset,
+void apply_tree_wind(bool foliage, float4x4 transform, bool previous, float time_offset,
     inout float3 position_world, inout float3 normal_world, inout float3 tangent_world)
 {
     float3 instance_up   = normalize(transform[1].xyz);
     float3 instance_pos  = transform[3].xyz;
     float3 position_rest = position_world;
+    float3 offset        = position_rest - instance_pos;
+    float  height        = max(0.0f, dot(offset, instance_up));
+    float  tree_height   = _draw.wind_height * length(transform[1].xyz);
+    float  pivot         = tree_wind_pivot(tree_height);
+    float  flex          = tree_wind_flex(height, pivot, tree_height);
+    if (!foliage && height <= pivot && pivot > 0.0f)
+    {
+        bend_around_buildings(position_world);
+        return;
+    }
     float  response      = tree_wind_response();
     if (response > 0.0f)
     {
@@ -884,8 +907,6 @@ void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, flo
         wind_sample ws = state.wind;
         float2 inst = state.phase_freq;
         float3 axis = state.axis;
-        float3 offset = position_world - instance_pos;
-        float height = max(0.0f, dot(offset, instance_up));
         MaterialParameters plant = GetMaterial();
         if (plant.has_stem_wind())
         {
@@ -908,9 +929,7 @@ void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, flo
             bend_around_buildings(position_world);
             return;
         }
-        float root_weight = smoothstep(0.0f, 0.4f, height);
-
-        // Two bends about the root: a slow sway that grows with height (trunks) and a
+        // Two bends about the pivot: a slow sway that grows with height and a
         // faster shake that fades with height, so shrubs and saplings visibly move
         // while tall trunks only pick up a little of it.
         float slow_weight = height / (height + 5.0f);
@@ -918,23 +937,23 @@ void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, flo
         float fast_wave = sin(time * (3.2f + inst.y * 0.21f) + inst.x) * 0.6f
                         + sin(time * (5.3f + inst.y * 0.17f) + inst.x * 1.7f) * 0.4f;
         float fast_drive = response * (0.6f + 1.2f * ws.gust) * fast_wave * 4.0f * DEG_TO_RAD;
-        float trunk_angle = (state.trunk_drive * slow_weight + fast_drive * fast_weight) * root_weight;
+        float trunk_angle = (state.trunk_drive * slow_weight + fast_drive * fast_weight) * flex;
         float3x3 trunk_rotation = rotation_matrix(axis, trunk_angle);
 
         // Smooth spatial branch modes avoid hard sectors or random per-vertex
         // phases, which tear leaf cards. Outer branches flex more than the core.
         float3 radial = offset - instance_up * dot(offset, instance_up);
         float radius = length(radial);
-        float branch_weight = smoothstep(0.1f, 2.0f, radius) * root_weight;
+        float branch_weight = smoothstep(0.1f, 2.0f, radius);
         float branch_phase = inst.x + dot(offset, float3(0.37f, 0.19f, 0.29f));
         float branch_wave = sin(time * (1.15f + inst.y * 0.14f) + branch_phase) * 0.65f
                           + sin(time * (1.83f + inst.y * 0.11f) + branch_phase * 0.83f) * 0.35f;
-        float branch_angle = response * branch_weight
+        float branch_angle = response * branch_weight * flex
                            * (1.2f + 2.5f * ws.gust + branch_wave * 1.2f)
                            * DEG_TO_RAD;
-        float3 branch_pivot = instance_up * dot(offset, instance_up);
+        float3 branch_pivot = instance_up * (height - pivot);
 
-        if (has_alpha_mask)
+        if (foliage)
         {
             // Centimetre-scale detail, never the old wind-independent canopy bob.
             // Fade high frequencies continuously with distance to avoid shimmer.
@@ -943,7 +962,7 @@ void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, flo
             float detail = 1.0f - smoothstep(25.0f, 90.0f, length(camera - instance_pos));
             float flutter = sin(time * 8.3f + branch_phase * 2.0f)
                           * sin(time * 3.7f + branch_phase);
-            float flutter_angle = response * branch_weight * detail
+            float flutter_angle = response * branch_weight * detail * smoothstep(0.0f, 0.4f, height)
                                 * (0.35f + ws.gust * 0.65f)
                                 * (flutter + ws.micro * 0.3f) * 0.045f / max(radius, 1.0f);
             branch_angle += flutter_angle;
@@ -952,7 +971,7 @@ void apply_tree_wind(bool has_alpha_mask, float4x4 transform, bool previous, flo
         // The trunk, branch and leaf all rotate about the same axis. Their
         // angles add; only the trunk acts on the branch pivot itself.
         float3x3 combined = rotation_matrix(axis, trunk_angle + branch_angle);
-        position_world = instance_pos + mul(trunk_rotation, branch_pivot) + mul(combined, offset - branch_pivot);
+        position_world += (mul(trunk_rotation, branch_pivot) - branch_pivot) + (mul(combined, radial) - radial);
         normal_world = normalize(mul(combined, normal_world));
         tangent_world = normalize(mul(combined, tangent_world));
     }
@@ -977,7 +996,7 @@ struct vertex_processing
 #endif
 
         // fft ocean, displace the camera-centered clipmap by the summed cascade displacement
-        if (surface.is_water() && !surface.is_river() && buffer_frame.ocean_enabled > 0.5f)
+        if (surface.is_water() && !surface.is_river() && !surface.is_pool() && buffer_frame.ocean_enabled > 0.5f)
         {
             float2 world_xz = position_world.xz;
             float depth     = get_ocean_water_depth(world_xz);
@@ -1179,7 +1198,7 @@ struct vertex_processing
         }
         else if (surface.has_wind_animation())
         {
-            apply_tree_wind(surface.has_texture_alpha_mask(), transform, time_offset < 0.0f, time_offset,
+            apply_tree_wind(surface.is_foliage() || surface.has_texture_alpha_mask(), transform, time_offset < 0.0f, time_offset,
                 position_world, vertex.normal, vertex.tangent);
         }
     }
@@ -1636,6 +1655,7 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
 #else
     surface.flags = material.flags;
 #endif
+    surface.thickness = material.thickness;
 
     gbuffer_vertex vertex;
     vertex.uv_misc.w = instance_id;
@@ -1870,7 +1890,9 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
 #endif
 
     // capture the undisplaced world xz before the ocean displacement shifts it, the fft normal and foam are indexed in this domain
-    vertex.ocean_world_xz = position.xz;
+    // For a bounded surface, measure metres from its pivot without adding a
+    // kilometre-scale world translation. This keeps small ripples stable.
+    vertex.ocean_world_xz = surface.is_pool() ? mul(position_local.xyz, (float3x3)transform).xz : position.xz;
 
     float3 flower_delta = 0.0f;
     float3 flower_delta_previous = 0.0f;

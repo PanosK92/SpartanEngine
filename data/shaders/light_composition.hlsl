@@ -66,7 +66,9 @@ float3 compose_traced_ocean(Surface surface, float3 radiance)
     float end_distance = bed_depth > 0.0f ? length(get_position(bed_depth, uv) - get_camera_position()) : fog_far;
     float incidence = saturate(abs(dot(surface.normal, surface.camera_to_pixel)));
     float transmission = (1.0f - surface.F0.x) * (1.0f - pow5(1.0f - incidence));
-    if (get_camera_position().y >= buffer_frame.ocean_sea_level)
+    if (surface.is_pool())
+        radiance *= lerp(1.0f, 2.0f * surface.albedo.g, transmission);
+    if (!surface.is_pool() && get_camera_position().y >= buffer_frame.ocean_sea_level)
         radiance += transmission * fog_transmit_water_segment(0.0f, uv, surface.camera_to_pixel_length, end_distance);
 
     float foam, churn;
@@ -79,8 +81,13 @@ float3 compose_traced_ocean(Surface surface, float3 radiance)
             + get_sun_radiance() * saturate(dot(surface.normal, -light_parameters[0].direction));
         float3 whitewater = max(irradiance, 0.0f) * INV_PI;
         float bubbles = ocean_bubble_fraction(churn, foam) * transmission;
-        radiance = lerp(radiance, whitewater * 0.80f * exp(-get_ocean_extinction() * 0.35f), bubbles);
-        foam *= saturate(ocean_shore_coverage(surface, uv) * 2.5f);
+        float3 bubble_return = whitewater * 0.80f;
+        if (!surface.is_pool())
+        {
+            bubble_return *= exp(-get_ocean_extinction() * 0.35f);
+            foam *= saturate(ocean_shore_coverage(surface, uv) * 2.5f);
+        }
+        radiance = lerp(radiance, bubble_return, bubbles);
         radiance = lerp(radiance, whitewater * ocean_foam_albedo(foam), saturate(foam));
     }
     return radiance;
@@ -138,7 +145,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
         if (surface.has_subsurface_profile() && surface.is_opaque())
             light_diffuse = tex6.SampleLevel(samplers[sampler_point_clamp], surface.uv, 0).rgb;
-        if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
+        if (surface.is_water() && (surface.is_pool() || buffer_frame.ocean_enabled > 0.5f))
             light_specular = compose_traced_ocean(surface, light_specular);
         light_emissive = surface.emissive;
         alpha = surface.alpha;

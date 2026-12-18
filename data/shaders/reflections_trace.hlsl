@@ -121,8 +121,7 @@ void ray_gen()
     // the sea mostly reflects sky, and misses already sample it prefiltered by roughness, a jittered lobe only adds sparkle noise
     // the sea surface is not in the tlas either, a wave slope reflecting below the horizon would pass through it and return the seabed
     // on real water that ray meets the next wave and mirrors the sky above it, so fold it back over the horizon
-    bool is_water = (mat.flags & (1u << 13)) != 0;
-    if (is_water && buffer_frame.ocean_enabled > 0.5f)
+    if (material_is_open_water(mat) && buffer_frame.ocean_enabled > 0.5f)
     {
         R   = reflect(-V, normal_ws);
         R.y = max(abs(R.y), 0.01f);

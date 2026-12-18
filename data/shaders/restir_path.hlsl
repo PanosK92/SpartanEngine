@@ -41,7 +41,7 @@ float3 restir_medium_transmittance(RestirMediumState medium, float distance)
     uint material = restir_medium_material(medium.slots.x);
     if (material == RESTIR_NO_MEDIUM || distance <= 0.0f) return 1.0f;
     MaterialParameters mat = material_parameters[material];
-    if (buffer_frame.ocean_enabled > 0.5f && (mat.flags & (1u << 13u)) != 0u)
+    if (buffer_frame.ocean_enabled > 0.5f && material_is_open_water(mat))
         return exp(-get_ocean_extinction() * distance);
     // The engine authors Beer-Lambert density in units of 1/50 metre.
     float exponent = max(mat.absorption, 0.0f) * distance * 50.0f;
@@ -260,16 +260,6 @@ bool restir_sample_coverage(PathSurface surface, inout uint seed)
     return false;
 }
 
-bool restir_medium_is_ocean(RestirMediumState medium)
-{
-    uint material = restir_medium_material(medium.slots.x);
-    if (material == RESTIR_NO_MEDIUM || buffer_frame.ocean_enabled <= 0.5f)
-    {
-        return false;
-    }
-    return (material_parameters[material].flags & (1u << 13u)) != 0u;
-}
-
 bool restir_is_smooth_dielectric_primary(PathSurface surface)
 {
     return restir_surface_is_dielectric(surface) && restir_dielectric_alpha(surface.roughness) == 0.0f;
@@ -464,9 +454,19 @@ PathSample trace_path_from_primary(PathSurface camera_hit, float3 view, float3 c
         if (depth == RESTIR_MAX_PATH_LENGTH)
             break;
 
-        bool ocean_medium = restir_medium_is_ocean(medium);
+        // A bounded pool admits direct light independently of the global
+        // ocean. Only the open water column uses sea-level attenuation.
+        uint medium_index = restir_medium_material(medium.slots.x);
+        bool water_medium = false;
+        bool ocean_medium = false;
+        if (medium_index != RESTIR_NO_MEDIUM)
+        {
+            MaterialParameters water = material_parameters[medium_index];
+            ocean_medium = buffer_frame.ocean_enabled > 0.5f && material_is_open_water(water);
+            water_medium = ocean_medium || ((water.flags & (1u << 13u)) != 0u && water.thickness > 0.0f);
+        }
         RestirLightSample light = sample_direct_lighting_at_vertex(current, -dir, seed,
-            replay, depth, dielectric, eta, medium.slots.x == 0u || ocean_medium, restir_surface_transmission_tint(current), incoming_delta && depth <= 3u);
+            replay, depth, dielectric, eta, medium.slots.x == 0u || water_medium, restir_surface_transmission_tint(current), incoming_delta && depth <= 3u);
         float3 ocean_sun_attenuation = 1.0f;
         if (ocean_medium && light.direction.y > 0.0f)
         {
@@ -545,7 +545,7 @@ PathSample trace_path_from_primary(PathSurface camera_hit, float3 view, float3 c
             break;
         // The ocean surface is not in the TLAS, so a wave slope reflecting below the horizon would hit the seabed instead of sky.
         if (at_camera_hit && !scatter.transmission && buffer_frame.ocean_enabled > 0.5f &&
-            current.material_index != 0xffffffffu && (material_parameters[current.material_index].flags & (1u << 13u)) != 0u)
+            current.material_index != 0xffffffffu && material_is_open_water(material_parameters[current.material_index]))
         {
             scatter.direction.y = max(abs(scatter.direction.y), 0.01f);
             scatter.direction = normalize(scatter.direction);

@@ -8,6 +8,13 @@ Commercial use requires written permission and negotiated payment terms.
 #ifndef SPARTAN_COMMON_STRUCT
 #define SPARTAN_COMMON_STRUCT
 
+// A water material with a finite column depth is a mesh-bounded pool.
+// Zero depth retains the global water medium used by seas and rivers.
+bool material_is_open_water(MaterialParameters material)
+{
+    return (material.flags & (1u << 13u)) != 0u && material.thickness <= 0.0f;
+}
+
 struct Surface
 {
     // properties
@@ -72,6 +79,7 @@ struct Surface
     bool is_flower()                     { return flags & uint(1U << 12); }
     bool is_river()                      { return flags & uint(1U << 28); }
     bool is_water()                      { return flags & uint(1U << 13); }
+    bool is_pool()                       { return is_water() && thickness > 0.0f; }
     bool is_tessellated()                { return flags & uint(1U << 14); }
     bool is_motion_blur_radial()         { return flags & uint(1U << 19); }
     bool is_skid_mark()                  { return flags & uint(1U << 20); }

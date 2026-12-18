@@ -5323,14 +5323,34 @@ namespace spartan
             }
         }
 
+        // Use the whole model in its rest pose. A canopy material can be shared by
+        // several tree heights and a clustered draw only knows its own bounds.
+        float tree_wind_height(const Render* render)
+        {
+            if (!render || !render->GetMaterial() || render->GetMaterial()->GetProperty(MaterialProperty::WindAnimation) != 1.0f)
+                return 0.0f;
+
+            float height = 0.0f;
+            if (const Mesh* mesh = render->GetMesh())
+            {
+                for (uint32_t i = 0; i < mesh->GetSubMeshCount(); ++i)
+                {
+                    const SubMesh& part = mesh->GetSubMesh(i);
+                    if (part.HasGeometry())
+                        height = max(height, part.root.aabb.GetMax().y);
+                }
+            }
+            return height;
+        }
+
         // Reads only once the render's decal range is staged, so scene draws can be filled on worker threads.
-        void fill_draw_data(Sb_DrawData& entry, const math::Matrix& transform, const math::Matrix& transform_previous, uint32_t material_index, uint32_t is_transparent, const Render* render)
+        void fill_draw_data(Sb_DrawData& entry, const math::Matrix& transform, const math::Matrix& transform_previous, uint32_t material_index, const Render* render)
         {
             entry.transform          = transform;
             entry.transform_previous = transform_previous;
             entry.motion_blur_id     = render ? render->GetMotionBlurId() | (render->GetMotionBlurGroup() ? 0x80000000u : 0u) : 0;
             entry.material_index     = material_index;
-            entry.is_transparent     = is_transparent;
+            entry.wind_height        = tree_wind_height(render);
             entry.aabb_index         = 0;
             entry.geometry_first_index    = 0;
             entry.flags              = render && render->ExcludesTerrainBlend() ? (1u << 6) : 0u;
@@ -5347,7 +5367,7 @@ namespace spartan
         }
     }
 
-    uint32_t Renderer::WriteDrawData(const math::Matrix& transform, const math::Matrix& transform_previous, uint32_t material_index, uint32_t is_transparent, const Render* render, bool is_ui)
+    uint32_t Renderer::WriteDrawData(const math::Matrix& transform, const math::Matrix& transform_previous, uint32_t material_index, const Render* render, bool is_ui)
     {
         // A full scene must still leave room for the UI projection. Otherwise
         // ImGui clears the back buffer and then drops every draw, presenting black.
@@ -5367,7 +5387,7 @@ namespace spartan
         uint32_t index = m_draw_data_count++;
 
         Sb_DrawData& entry = m_draw_data_cpu[index];
-        fill_draw_data(entry, transform, transform_previous, material_index, is_transparent, render);
+        fill_draw_data(entry, transform, transform_previous, material_index, render);
 
         // the draw data buffer is a single large allocation partitioned into per-frame regions;
         // each frame writes to its own region so there is no write-after-read race with the gpu
@@ -6558,7 +6578,7 @@ namespace spartan
                 const uint32_t motion = accepted_motion[i] != motion_id_ungrouped ? accepted_motion[i] : motion_group_count + 1 + i;
                 render->SetMotionBlurId(motion <= motion_id_max ? motion : 0);
 
-                fill_draw_data(m_draw_data_cpu[data_index], entity->GetMatrix(), matrix_previous_for_velocity(entity), material->GetIndex(), material->IsTransparent() ? 1 : 0, render);
+                fill_draw_data(m_draw_data_cpu[data_index], entity->GetMatrix(), matrix_previous_for_velocity(entity), material->GetIndex(), render);
                 if (!part_dirt.empty())
                 {
                     if (auto it = part_dirt.find(entity->GetObjectId()); it != part_dirt.end())

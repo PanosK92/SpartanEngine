@@ -1192,7 +1192,7 @@ struct DrawData
     SHARED_UINT decal_count SHARED_DEFAULT(0);
     SHARED_UINT   motion_blur_id    SHARED_DEFAULT(0);
     SHARED_UINT   material_index    SHARED_DEFAULT(0);
-    SHARED_UINT   is_transparent    SHARED_DEFAULT(0);
+    SHARED_FLOAT  wind_height       SHARED_DEFAULT(0.0f); // root to crown, shared across all wood and leaf submeshes
     SHARED_UINT   aabb_index        SHARED_DEFAULT(0);
     SHARED_UINT   geometry_first_index   SHARED_DEFAULT(0); // global first index into the geometry index buffer for this lod
     SHARED_UINT   flags             SHARED_DEFAULT(0);

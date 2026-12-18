@@ -27,6 +27,7 @@ static const uint particle_lighting_lit        = 0u;
 static const uint particle_lighting_unlit      = 1u;
 static const uint particle_lighting_emissive   = 2u;
 static const uint particle_grass_clipping      = 7u; // ParticleRenderMode::GrassClipping
+static const uint particle_water_jet           = 8u; // ParticleRenderMode::WaterJet
 // how much of the skylight a billboard collects, kept in step with volume_sky_fill so the billboard
 // and volumetric paths do not disagree on smoke color when an emitter switches between them
 static const float particle_sky_fill           = 0.48f;
@@ -264,6 +265,16 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     float r_size  = 0.6 + 0.8 * rng(seed + 9001u);
     float r_life  = 0.7 + 0.6 * rng(seed + 33u);
     float r_speed = 0.5 + 1.0 * rng(seed + 7u);
+    if (emitter.render_mode == particle_water_jet)
+    {
+        // A pressurised stream leaves a flat nozzle at nearly uniform
+        // speed. Keep a coherent core inside the wider cone of spray.
+        offset.y = 0.0;
+        r_speed = lerp(0.92, 1.08, rng(seed + 7u));
+        r_life = 1.0;
+        float spread = rng(seed + 8191u);
+        dir = safe_normalize(lerp(emitter.emission_direction, dir, 0.1 + 0.9 * spread * spread), dir);
+    }
 
     Particle p = (Particle)0;
     // Distribute births over this frame's travelled segment instead of leaving
@@ -1454,6 +1465,11 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         return;
     }
 
+    const bool jet = emitter.render_mode == particle_water_jet;
+    // Stagger births within this step to avoid beads separated by a frame
+    // of travel. The subsequent trajectory integrates from that instant.
+    if (jet && p.lifetime == p.max_lifetime)
+        dt *= rng(index * 8963u + emitter.frame);
     const bool ballistic = dot(p.ground_plane.xyz, p.ground_plane.xyz) > 0.5;
     const bool clipping = emitter.render_mode == particle_grass_clipping;
     const bool is_nozzle_flame = emitter.lighting_mode == particle_lighting_emissive && emitter.blend_mode == particle_blend_additive && p.max_lifetime < 0.30;
@@ -1505,7 +1521,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     //
     // a shrinking authored ramp is a spark or a flame tapering out, not a gas entraining air, so that
     // keeps the plain interpolation and nothing here touches it
-    bool entrains = !clipping && p.end_size > p.start_size;
+    bool entrains = !clipping && !jet && p.end_size > p.start_size;
     if (entrains)
     {
         // the air the parcel moves through, the solved one where it is carried by it, so a parcel riding
@@ -1563,7 +1579,34 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         }
     }
 
-    if (ballistic)
+    if (jet)
+    {
+        // The waterline is the emitter height at birth. Integrate gravity
+        // at mid-step and split the flight at contact, even off screen.
+        new_pos.y -= 0.5 * emitter.gravity_modifier * 9.81 * dt * dt;
+        if (new_pos.y < p.wake_origin.y && p.velocity.y < 0.0)
+        {
+            uint seed = index * 7919u + emitter.frame * 104729u;
+            float speed = -p.velocity.y;
+            // Most drops merge immediately. Reuse a fraction of the slots
+            // for smaller, low-energy secondary drops at the impact point.
+            if (speed < emitter.start_speed * 0.5 || rng(seed) > 0.46)
+            {
+                write_dead(p, index);
+                return;
+            }
+            float fraction = saturate((p.position.y - p.wake_origin.y) / max(p.position.y - new_pos.y, 1e-5));
+            float remaining = (1.0 - fraction) * dt;
+            float3 splash = random_in_cone(seed + 71u, float3(0,1,0), 1.12);
+            p.velocity = splash * (speed * lerp(0.19, 0.38, rng(seed + 79u)));
+            new_pos = lerp(p.position, new_pos, fraction) + p.velocity * remaining;
+            new_pos.y += 0.5 * emitter.gravity_modifier * 9.81 * remaining * remaining;
+            p.velocity.y += emitter.gravity_modifier * 9.81 * remaining;
+            p.start_size *= 0.68;
+            p.end_size *= 0.68;
+        }
+    }
+    else if (ballistic)
     {
         bool  is_spark    = emitter.lighting_mode == particle_lighting_emissive && emitter.blend_mode == particle_blend_additive;
         float plane_dist  = dot(float4(new_pos, 1.0), p.ground_plane);
@@ -1629,7 +1672,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     // Tire smoke is born against the road. A lifetime-relative grace period can
     // leave it without collision for a full second, allowing the wake to bury it.
     bool collision_ready = (clipping || emitter.render_mode == 1u || p.birth_effect.z > 0.0) ? age_seconds > 0.03 : age_for_collision > 0.18;
-    if (!ballistic && emitter.rain_occluded == 0u && collision_ready && tracer_zone < 0.5 && distance(p.position, emitter.position) > emitter.collision_clearance)
+    if (!jet && !ballistic && emitter.rain_occluded == 0u && collision_ready && tracer_zone < 0.5 && distance(p.position, emitter.position) > emitter.collision_clearance)
     {
     #ifdef RAY_TRACING_ENABLED
         bool run_traced = emitter.collision_traced != 0u && distance(p.position, get_camera_position()) < 28.0 && (((emitter.frame + index) & 1u) == 0u);
@@ -1758,6 +1801,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     Particle p = particle_buffer_a[index];
     bool leaf = is_leaf_mode(emitter.render_mode);
     bool clipping = emitter.render_mode == particle_grass_clipping;
+    bool jet = emitter.render_mode == particle_water_jet;
 
     // skip dead, invisible or foreign emitter particles
     if (p.lifetime <= 0.0 || p.max_lifetime <= 0.0 || p.color.a <= 0.0 || p.emitter_index != emitter_index ||
@@ -1779,7 +1823,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     {
         return o;
     }
-    if (emitter.render_mode >= 2u)
+    if (emitter.render_mode >= 2u && !jet)
     {
         float max_dist = emitter.render_mode == 5u ? 60.0 : 160.0;
         if (camera_distance >= max_dist || (leaf && camera_distance <= 0.3) || (!leaf && camera_distance <= 0.45))
@@ -1862,7 +1906,8 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         float projected_flow_length = length(velocity_axis);
         velocity_axis = safe_normalize(velocity_axis, right);
         float stretch = saturate(velocity_len * (spark ? 0.16 : 0.08)) * emitter.velocity_stretch;
-        alignment = (flame || spark) ? 1.0 : saturate(stretch);
+        if (jet) stretch *= projected_flow_length;
+        alignment = (flame || spark || jet) ? 1.0 : saturate(stretch);
         right = safe_normalize(lerp(right, velocity_axis, alignment), right);
         up    = safe_normalize(cross(buffer_frame.camera_forward, right), up);
         float half_size_x = p.size * (spark ? (0.5 + stretch * 3.8) : (0.5 + stretch * 1.5));
@@ -1936,10 +1981,14 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     o.nature_shape.y = max(p.max_lifetime - p.lifetime, 0.0);
     // negative marks a leaf drawn in its own plane, minus two when the camera sees its underside
     if (leaf) o.nature_shape.y = dot(p.wake_axis.xyz, get_camera_position() - p.position) < 0.0 ? -2.0 : -1.0;
-    float fade_in  = saturate(age_t / (luminous || clipping || emitter.render_mode == 6u ? 0.04 : 0.2));
+    float fade_in  = saturate(age_t / (luminous || clipping || jet || emitter.render_mode == 6u ? 0.04 : 0.2));
     if (leaf) fade_in = saturate(p.ground_plane.w / 0.75);
     float alpha = p.color.a * fade_in * streak_share;
-    if (emitter.render_mode >= 2u)
+    // Individual drops become visible as the stream breaks up, while
+    // the dense rising column retains a translucent centre.
+    if (jet)
+        alpha *= lerp(1.45, 0.90, smoothstep(0.0, 0.75, p.velocity.y / max(emitter.start_speed, 0.01)));
+    if (emitter.render_mode >= 2u && !jet)
     {
         // Airborne details dissolve near the lens, keeping cockpit/road views clear.
         if (!leaf) alpha *= smoothstep(0.45, 1.4, camera_distance);
@@ -2158,7 +2207,7 @@ float3 evaluate_particle_light(uint light_index, uint2 pixel, Surface surface, b
     AngularInfo angular_info;
     angular_info.Build(light, surface);
 
-    if (translucency > 0.0)
+    if (translucency > 0.0 || surface.is_water())
     {
         float3 specular = BRDF_Specular_Isotropic(surface, angular_info);
         return (BRDF_Diffuse(surface, angular_info) * surface.diffuse_energy + specular) * light.radiance;
@@ -2310,6 +2359,13 @@ particle_output main_ps(ps_input input)
         leaf_blade = true;
         leaf_height = 0.014 * rib;
         base_color *= lerp(0.70, 1.12, t) * (1.0 + rib * rib * 0.24);
+    }
+    else if (nature == particle_water_jet)
+    {
+        // A translucent centre and a sharper reflecting rim, feathered
+        // over the outer pixel as the drop shrinks into the distance.
+        float edge = clamp(fwidth(dist), 0.06, 0.7);
+        falloff = (1.0 - smoothstep(1.0 - edge, 1.0, dist)) * (0.39 + 0.50 * dist * dist);
     }
     else if (nature == 6u)
     {
@@ -2506,6 +2562,15 @@ particle_output main_ps(ps_input input)
     if (lighting_mode == particle_lighting_lit)
     {
         Surface surface = build_particle_surface(input.position_world, base_color, uint2(pixel), input.local);
+        if (nature == particle_water_jet)
+        {
+            surface.flags = 1u << 13;
+            surface.ior = 1.333;
+            surface.F0 = 0.02037;
+            surface.albedo *= 0.57;
+            surface.roughness = 0.23;
+            surface.roughness_alpha = surface.roughness * surface.roughness;
+        }
         if (dot(input.contact_normal, input.contact_normal) > 0.5)
         {
             surface.normal = input.contact_normal;

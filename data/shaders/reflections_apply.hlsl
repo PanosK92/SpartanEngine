@@ -465,7 +465,49 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         }
         else
         {
-            if (surface.is_water())
+            if (surface.is_pool())
+            {
+                // Project the refracted ray onto the floor. The visible wall
+                // can shorten this column, but terrain below cannot deepen it.
+                float vertical = max(-refracted_dir.y, 0.1f);
+                float path = surface.thickness / vertical;
+                float bed_raw = tex4.SampleLevel(samplers[sampler_point_clamp], render_uv_to_screen_uv(uv), 0.0f).r;
+                if (bed_raw > 0.0f)
+                    path = clamp(surface.position.y - get_position(bed_raw, render_uv_to_screen_uv(uv)).y, 0.0f, surface.thickness) / vertical;
+                float3 origin = world_to_view(surface.position);
+                float3 ray = world_to_view(refracted_dir, false);
+                // Where the near rim hides the projected floor, find the
+                // last visible sample. Fixed halvings visibly repeat the
+                // same strip of floor along the rim at grazing angles.
+                float2 receiver = uv;
+                float lo = 0.0f, hi = 1.0f;
+                float column = path;
+                [loop] for (uint i = 0u; i < 7u; ++i)
+                {
+                    float t = i == 0u ? 1.0f : 0.5f * (lo + hi);
+                    float2 sample_uv = view_to_uv(origin + ray * (t * path));
+                    float raw = tex4.SampleLevel(samplers[sampler_point_clamp], sample_uv, 0.0f).r;
+                    if (is_valid_uv(sample_uv) && raw > 0.0f && raw < surface.depth)
+                    {
+                        float below = surface.position.y - get_position(raw, sample_uv).y;
+                        if (below > 0.0f)
+                        {
+                            lo = t;
+                            receiver = screen_uv_to_render_uv(sample_uv);
+                            column = min(path, below / vertical);
+                            if (i == 0u) break;
+                            continue;
+                        }
+                    }
+                    hi = t;
+                }
+                receiver = lerp(uv, receiver, smoothstep(0.0f, 1.0f, lo));
+                refraction = tex2.SampleLevel(samplers[sampler_bilinear_clamp], receiver, 0.0f).rgb;
+                // Same Beer-Lambert density units as the path tracer.
+                float focus = lerp(1.0f, 2.0f * surface.albedo.g, saturate(column * vertical / surface.thickness));
+                refraction *= focus * pow(max(saturate(mat.color.rgb), 1e-4f), max(mat.absorption, 0.0f) * column * 50.0f);
+            }
+            else if (surface.is_water())
             {
                 // point sample, bilinear blends silhouette depths into values that land anywhere
                 float2 base_screen_uv   = render_uv_to_screen_uv(uv);
@@ -632,7 +674,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     float3 F0_brdf       = (surface.is_water() || surface.is_glass()) ? F0_dielectric : F0_opaque;
 
     float3 reflectance = (F0_brdf * brdf.x + brdf.y) * compute_multiscatter_energy_split_sum(F0_brdf, brdf);
-    if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
+    if (material_is_open_water(mat) && buffer_frame.ocean_enabled > 0.5f)
     {
         // The split-sum fit clamps to a constant at grazing angles. Once
         // unresolved ripples widen the lobe this can erase whole wave faces.
@@ -677,12 +719,14 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         float3 whitewater_light = 0.0f;
         if (bubble_fraction > 0.0f || foam > 0.0f)
             whitewater_light = ocean_whitewater_light(surface, thread_id.xy);
-        float3 bubble_return = whitewater_light * 0.80f * exp(-get_ocean_extinction() * 0.35f);
+        float3 bubble_return = whitewater_light * 0.80f;
+        if (!surface.is_pool())
+            bubble_return *= exp(-get_ocean_extinction() * 0.35f);
         float3 surface_color = specular_reflection + kT * lerp(refraction, bubble_return, bubble_fraction);
 
         // the swash sheet thins to nothing at its front, cut by the terrain facets it would end in straight
         // edges, so its last centimetres fade into the wet sand behind a lobed outline
-        float coverage = ocean_shore_coverage(surface, render_uv_to_screen_uv(surface.uv));
+        float coverage = surface.is_pool() ? 1.0f : ocean_shore_coverage(surface, render_uv_to_screen_uv(surface.uv));
         foam           *= saturate(coverage * 2.5f);
 
         float3 water = tex_uav[thread_id.xy].rgb + surface_color;
