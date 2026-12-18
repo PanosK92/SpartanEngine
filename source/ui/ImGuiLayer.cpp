@@ -162,12 +162,20 @@ void spartan::gui::prepare_render()
 bool spartan::gui::snapshot_for_render_thread()
 {
     // detached multi-viewport OS windows must update/render on the main thread (SDL/Win32 HWNDs)
-    if ((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) && ImGui::GetPlatformIO().Viewports.Size > 1)
+    const bool viewports_enabled = (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0;
+    if (viewports_enabled && ImGui::GetPlatformIO().Viewports.Size > 1)
     {
         return false;
     }
 
-    return ImGui::RHI::prepare_main_window(ImGui::GetDrawData(), true);
+    const bool ready = ImGui::RHI::prepare_main_window(ImGui::GetDrawData(), true);
+    // ImGui requires one update even with only the main viewport. The sync fallback handles failed snapshots.
+    if (ready && viewports_enabled)
+    {
+        ImGui::UpdatePlatformWindows();
+    }
+
+    return ready;
 }
 
 void spartan::gui::execute_render_on_render_thread()
