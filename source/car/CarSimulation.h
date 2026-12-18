@@ -593,6 +593,7 @@ namespace car
         float get_brake();
         float get_steering();
         float get_column_twist() const { return multibody.rack_joint ? column_twist : 0.0f; }
+        bool is_direct_steering() const { return input_target.direct_rack; }
         float get_handwheel_fraction() const
         {
             return multibody.rack_joint ? get_rack_fraction() + column_twist / handwheel_lock_rad : input.steering;

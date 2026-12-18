@@ -5425,8 +5425,24 @@ namespace car
                 const auto lengths = brush_relaxation(brush, brush.lateral_length, saturation, w.longitudinal_fraction,
                     w.slip_ratio * w.slip_angle, scale_ratio, speed_length);
                 w.lateral_response_m = lengths.lateral;
-                lengths.advance(rolling_speed * dt, raw_slip_ratio - w.slip_ratio, raw_slip_angle - w.slip_angle,
-                    w.slip_ratio, w.slip_angle);
+                // Relax the two slip velocities in the same units. The
+                // ratio uses max(|vx|, |tread|), the tangent uses |vx|. In
+                // drive their conversion is 1 - k, in braking it is unity.
+                // Dividing both by the same speed preserves the brush's
+                // radial direction without dividing by a locked wheel's speed.
+                const float direction = fabsf(forward_speed) > 0.01f ? copysignf(1.0f, forward_speed) : copysignf(1.0f, surface_speed);
+                // Match the slip angle's speed floor at standstill.
+                const float min_scale = slip_angle_speed_floor / PxMax(PxMax(fabsf(forward_speed), roll), slip_angle_speed_floor);
+                const auto lateral_scale = [&](float ratio)
+                {
+                    return PxClamp(1.0f - direction * ratio, min_scale, 1.0f);
+                };
+                float lateral = tanf(w.slip_angle) * lateral_scale(w.slip_ratio);
+                const float target = tanf(raw_slip_angle) * lateral_scale(raw_slip_ratio);
+                lengths.advance(rolling_speed * dt, raw_slip_ratio - w.slip_ratio, target - lateral,
+                    w.slip_ratio, lateral);
+                w.slip_ratio = PxClamp(w.slip_ratio, -1.0f, 1.0f);
+                w.slip_angle = atan2f(lateral, lateral_scale(w.slip_ratio));
             }
             else
             {

@@ -1752,6 +1752,48 @@ struct fixture
                 throw std::runtime_error("Combined-slip relaxation depends on wheel-axis orientation");
         }
 
+        // Increasing slip along a fixed direction cannot rotate the
+        // force of an isotropic brush. Exercise both ways of rolling,
+        // both sides of the car, traction and braking.
+        auto tire = vehicle.get_spec();
+        tire.camber_thrust_coeff = tire.tire_cross_scrub_loss = 0;
+        tire.tire_slide_friction_ratio = 1;
+        car::brush_tire_params patch;
+        patch.stiffness_long = patch.stiffness_lat = 60000;
+        patch.patch_half_length = 0.08f;
+        patch.carcass_length = 0.5f;
+        patch.lateral_length = patch.carcass_length + patch.patch_half_length;
+        for (float direction : {-1.0f, 1.0f})
+        for (float side : {-1.0f, 1.0f})
+        for (float sign : {-1.0f, 1.0f})
+        {
+            car::wheel w{};
+            w.peak_force_long = w.peak_force_lat = 4000;
+            const auto angle = [=](float k) { return side * atanf(k / (1.0f - PxMax(sign * k, 0.0f))); };
+            w.slip_ratio = direction * sign * 0.2f;
+            w.slip_angle = angle(0.2f);
+            float saturation = 0;
+            const auto check_force = [&]()
+            {
+                const auto force = car::evaluate_brush_model(tire, patch, w.slip_ratio, w.slip_angle, 0,
+                    4000, 4000, 4000, 1, saturation, direction);
+                w.longitudinal_fraction = force.longitudinal_fraction;
+                const float heading = atan2f(-side * force.lateral, direction * sign * force.longitudinal);
+                if (!(fabsf(heading - PxPi * 0.25f) < 1e-5f))
+                    throw std::runtime_error("Radial slip step rotated the tire force");
+            };
+            check_force();
+            for (int step = 0; step < 8; ++step)
+            {
+                const float k = step < 4 ? 0.3f : 0.2f;
+                const float road = 20 * (1 - PxMax(sign * k, 0.0f));
+                const float tread = 20 * (1 + PxMin(sign * k, 0.0f));
+                vehicle.relax_tire_slip(w, direction * sign * k, angle(k), road / cosf(angle(k)),
+                    direction * tread, 0.004f, direction * road, patch, saturation);
+                check_force();
+            }
+        }
+
         // At full lateral saturation the relaxation length is the half
         // patch. A spinning tire must shed stale lateral slip even with
         // zero hub speed. One patch length reduces it by a factor of e.
@@ -1762,7 +1804,10 @@ struct fixture
             wheel.longitudinal_fraction = 0;
             vehicle.relax_tire_slip(wheel, copysignf(1, tread), 0, 0, tread,
                 brush.patch_half_length / fabsf(tread), 0, brush, 1);
-            if (!(fabsf(wheel.slip_angle - 0.3f * expf(-1.0f)) < 1e-5f))
+            // As the tread accelerates the angle alone no longer measures
+            // lateral slip. Recover its component in the shared coordinates.
+            const float lateral = tanf(wheel.slip_angle) * (1.0f - fabsf(wheel.slip_ratio));
+            if (!(fabsf(lateral - tanf(0.3f) * expf(-1.0f)) < 1e-5f))
                 throw std::runtime_error("Spinning tread retained stale lateral deformation");
         }
     }
@@ -3008,6 +3053,7 @@ struct fixture
             float peak_beta = 0, peak_yaw = 0, residual1 = 0, residual2 = 0;
             int steps = 0, contacts = 0, tc_ticks = 0, abs_ticks = 0, esc_ticks = 0;
             float peak_rack = 0, steering_time = 0, split_time = 0, toggle_time = -1;
+            float previous_command = 0;
             bool paused = false;
             const float duration = launch ? 4.0f : turn ? end + 1.75f : 20.0f;
             while (reached && steps * dt < duration && (!stop || speed > 0.1f / 3.6f))
@@ -3057,10 +3103,16 @@ struct fixture
                 }
                 if (turn && test != trial::stick)
                 {
-                    const float input = vehicle.get_steering();
-                    const float drive = copysignf(powf(fabsf(input), preset.steering_linearity), input);
-                    if (fabsf(drive - command) > 0.001f)
+                    // Check the actual PhysX drive and the column from the
+                    // last completed step, independently of the stick curve.
+                    const auto& rack = vehicle.get_multibody_state();
+                    if (!rack.rack_joint || !vehicle.is_direct_steering())
+                        throw std::runtime_error("Missing direct steering rack for " + id);
+                    const float drive = rack.rack_direction * rack.rack_joint->getDrivePosition().p.x / rack.rack_travel;
+                    if (!(fabsf(drive - command) < 0.001f &&
+                          fabsf(vehicle.get_handwheel_fraction() - previous_command) < 0.001f))
                         throw std::runtime_error("Steering wheel command altered for " + id);
+                    previous_command = command;
                 }
                 peak_rack = PxMax(peak_rack, fabsf(vehicle.get_rack_fraction()));
                 if (split && vehicle.get_wheel_state(car::front_left).water_depth > 0 &&

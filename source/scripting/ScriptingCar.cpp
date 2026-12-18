@@ -71,7 +71,15 @@ namespace spartan::scripting
         type["GetVehicleRearLampLevel"] = [](Physics& self) { return CarPhysics::Get(self).GetCar() ? CarPhysics::Get(self).GetCar()->GetRearLampLevel() : 0.0f; };
         type["GetVehicleStopLamp"] = [](Physics& self) { return CarPhysics::Get(self).GetCar() ? CarPhysics::Get(self).GetCar()->GetStopLamp() : 0.0f; };
         type["GetVehicleSteering"] = vehicle_method(&CarPhysics::GetVehicleSteering);
-        // the measured counterparts of the inputs: where the rack really is (-1 to 1) and how engaged the clutch is (0 to 1)
+        // The handwheel follows the physical column, including torsion.
+        // Keep the legacy rack accessor in input units for existing scripts.
+        type["GetVehicleHandwheelState"] = [](Physics& self) -> std::tuple<float, bool>
+        {
+            const auto* simulation = CarPhysics::Get(self).GetVehicleSimulation();
+            if (!simulation)
+                return {};
+            return { simulation->get_handwheel_fraction(), simulation->is_direct_steering() };
+        };
         type["GetVehicleSteeringRack"] = [](Physics& self) { ::car::Simulation* simulation = CarPhysics::Get(self).GetVehicleSimulation(); return simulation ? simulation->get_steering_rack() : 0.0f; };
         type["GetVehicleClutch"] = [](Physics& self) { ::car::Simulation* simulation = CarPhysics::Get(self).GetVehicleSimulation(); return simulation ? simulation->get_clutch() : 1.0f; };
         type["GetVehicleHandbrake"] = vehicle_method(&CarPhysics::GetVehicleHandbrake);
