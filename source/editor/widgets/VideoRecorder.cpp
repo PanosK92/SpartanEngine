@@ -11,7 +11,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "VideoRecorder.h"
 #include "../imgui/ImGui_Extension.h"
 #include "file_system/FileSystem.h"
-#include "io/Video.h"
 #include <filesystem>
 
 using namespace std;
@@ -108,26 +107,9 @@ void VideoRecorder::OnTick()
     // Closing through the toolbar bypasses the window's own close button.
     if (!m_visible && Video::IsPlaying())
         Video::Close();
-}
-
-void VideoRecorder::Refresh()
-{
-    m_refresh = false;
-    m_clips.clear();
-    error_code ec;
-    for (filesystem::directory_iterator it(Video::Directory(), ec), end; !ec && it != end; it.increment(ec))
-    {
-        const auto& path = it->path();
-        if (path.extension() != ".mp4" || !path.filename().native().starts_with(L"recording_"))
-            continue;
-
-        error_code file_error;
-        const auto bytes = it->file_size(file_error);
-        if (!file_error && bytes != 0)
-            m_clips.push_back({path.string(), path.filename().string(), bytes});
-    }
-    // The timestamp in each file name sorts newest first.
-    sort(m_clips.begin(), m_clips.end(), [](const Clip& a, const Clip& b) { return a.name > b.name; });
+    // F9 can start and finish a recording while the panel is behind another tab.
+    if (Video::IsRecording() || Video::IsSaving())
+        m_refresh = true;
 }
 
 void VideoRecorder::OnTickVisible()
@@ -164,8 +146,6 @@ void VideoRecorder::OnTickVisible()
         ImGui::PopStyleColor();
     }
 
-    if (busy)
-        m_refresh = true;
     if (Video::IsPlaying())
         DrawPlayer();
     else
@@ -198,7 +178,10 @@ void VideoRecorder::DrawLibrary(bool busy)
         ImGui::SetTooltip("%s", Video::Directory().c_str());
 
     if (!busy && m_refresh)
-        Refresh();
+    {
+        m_clips = Video::ListRecordings();
+        m_refresh = false;
+    }
 
     ImGui::BeginChild("##clips");
     if (m_clips.empty())
@@ -210,7 +193,7 @@ void VideoRecorder::DrawLibrary(bool busy)
         ImGui::TextDisabled("%s", hint);
     }
     ImGui::BeginDisabled(busy);
-    for (const Clip& clip : m_clips)
+    for (const Video::Clip& clip : m_clips)
     {
         ImGui::PushID(clip.name.c_str());
         const float height = ImGui::GetFrameHeight();

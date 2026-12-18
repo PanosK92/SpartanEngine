@@ -16,7 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../Entity.h"
 #include "../World.h"
 #include "../../core/Engine.h"
-#if defined(_WIN32) && !defined(SP_RUNTIME)
+#ifdef _WIN32
 #include "../../audio/AudioCapture.h"
 #endif
 #include "../../commands/console/ConsoleCommands.h"
@@ -191,7 +191,7 @@ namespace audio_device
             }
         }
 
-#if defined(_WIN32) && !defined(SP_RUNTIME)
+#ifdef _WIN32
         spartan::AudioCapture::SubmitGameAudio(*mix_spec, buffer, buffer_bytes);
 #endif
     }

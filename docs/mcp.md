@@ -58,6 +58,12 @@ For a terrain brush stroke, pass `points` as alternating world X and Z coordinat
 
 `search_capabilities` finds the right tool for a task. Bugs and UX improvements that agents want fixed are collected in [`ADVICE_TO_MAINTAINERS.md`](../tools/mcp/spartan_engine/ADVICE_TO_MAINTAINERS.md) (`advice_to_maintainers_read`, `advice_to_maintainers_append`, `advice_to_maintainers_resolve`).
 
+### Record a walkthrough
+
+On Windows, call `engine_command` with `{"command":"video_recording","args":{"action":"start"}}`. The engine uses the same audio settings as F9. Microphone capture defaults to off and requires local opt-in each session. The command cannot change that setting.
+
+Use `stop` to finish and poll `status` until both `recording` and `saving` are false. Check `error` before using the returned MP4 `path`. The recorder panel can stay closed throughout.
+
 ### Inspect a slow frame
 
 The editor and MCP share one profiler history. `profiler_snapshot` is read-only and works in headless sessions. `profiler_control` changes the shared selection and sampling settings. Pausing the profiler leaves the simulation running.

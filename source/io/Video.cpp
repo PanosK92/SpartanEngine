@@ -7,7 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 
-#if defined(_WIN32) && !defined(SP_RUNTIME)
+#if defined(_WIN32)
 #include "Video.h"
 #include "../core/Window.h"
 #include "../audio/AudioCapture.h"
@@ -506,6 +506,27 @@ namespace spartan::Video
     string Path()      { lock_guard lock(status_mutex); return recording_path; }
     string Error()     { lock_guard lock(status_mutex); return last_error; }
     bool HasRecentError() { return error_until && now() < error_until; }
+
+    vector<Clip> ListRecordings()
+    {
+        vector<Clip> clips;
+        const filesystem::path active = IsRecording() || IsSaving() ? Path() : "";
+        error_code ec;
+        for (filesystem::directory_iterator it(Directory(), ec), end; !ec && it != end; it.increment(ec))
+        {
+            const auto& path = it->path();
+            if (path == active || path.extension() != ".mp4" || !path.filename().native().starts_with(L"recording_"))
+                continue;
+
+            error_code file_error;
+            const auto bytes = it->file_size(file_error);
+            if (!file_error && bytes != 0)
+                clips.push_back({path.string(), path.filename().string(), bytes});
+        }
+        // The timestamp in each file name sorts newest first.
+        sort(clips.begin(), clips.end(), [](const Clip& a, const Clip& b) { return a.name > b.name; });
+        return clips;
+    }
 
     double Elapsed()
     {

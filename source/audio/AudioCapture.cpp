@@ -6,7 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "pch.h"
-#if defined(_WIN32) && !defined(SP_RUNTIME)
+#ifdef _WIN32
 #include "AudioCapture.h"
 SP_WARNINGS_OFF
 #include <SDL3/SDL_audio.h>

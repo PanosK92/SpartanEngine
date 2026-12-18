@@ -47,6 +47,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/WorldHelpers.h"
 #include "../scripting/Scripting.h"
 #include "../io/pugixml.hpp"
+#ifdef _WIN32
+#include "../io/Video.h"
+#endif
 #include "../world/components/RaceDriver.h"
 #include "../resource/ResourceCache.h"
 #include "../resource/import/ImageImporter.h"
@@ -1264,6 +1267,35 @@ namespace spartan
             json += "}";
             return json;
         }
+
+#ifdef _WIN32
+        std::string command_video_recording(const McpRequest& request)
+        {
+            const std::string action = get_argument(request, "action").value_or("status");
+            if (action == "start")
+            {
+                if (Video::IsRecording() || Video::IsSaving())
+                    return json_error("A recording is already in progress or being saved.");
+                // Match F9. Only the local user can opt into microphone capture.
+                if (!Video::Start(Video::game_audio, Video::microphone))
+                    return json_error(Video::Error());
+            }
+            else if (action == "stop")
+            {
+                Video::Stop();
+            }
+            else if (action != "status")
+                return json_error("Expected start, stop or status.");
+
+            std::string json = "{\"ok\":true";
+            json += ",\"recording\":" + json_bool(Video::IsRecording());
+            json += ",\"saving\":" + json_bool(Video::IsSaving());
+            json += ",\"elapsed\":" + std::to_string(Video::Elapsed());
+            json += ",\"path\":" + json_string(Video::Path());
+            json += ",\"error\":" + json_string(Video::Error());
+            return json + "}";
+        }
+#endif
 
         std::string command_screenshot_take(const McpRequest& request)
         {
@@ -8217,6 +8249,9 @@ namespace spartan
             { "input_inject",                  command_input_inject },
             { "engine_quit",                   command_engine_quit },
             { "screenshot_take",               command_screenshot_take },
+#ifdef _WIN32
+            { "video_recording",               command_video_recording },
+#endif
             { "entity_resolve",                command_entity_resolve },
             { "primitive_types",               [](const McpRequest&) { return command_primitive_types(); } },
             { "entity_create_empty",           command_entity_create_empty },

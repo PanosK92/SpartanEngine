@@ -21,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/TerrainLayer.h"
 #include <array>
 #include <atomic>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
@@ -333,11 +334,11 @@ namespace spartan
         // the sdr tonemap of the frame a pending screenshot captured, srgb encoded, the editor shows it in place of an hdr frame
         // when it replays its ui for the capture, null when the frame on screen is sdr already
         RHI_Texture* GetScreenshotSdrFrame();
-#if defined(_WIN32) && !defined(SP_RUNTIME)
-        // The game HUD is drawn by ImGui after the scene. Replay it only on frames due for recording.
+        // The UI supplies only a draw callback. The renderer owns capture requests and targets.
+        using UiReplay = std::function<bool(const char* name, RHI_Texture* target, bool sdr)>;
+        void CaptureUi(uint32_t width, uint32_t height, const math::Rectangle& frame_rect, const UiReplay& replay);
+#ifdef _WIN32
         bool CanRecordVideo();
-        RHI_Texture* GetVideoUiTarget(uint32_t width, uint32_t height);
-        void RecordVideoFrame(RHI_Texture* composited);
 #endif
 
         // returns the entry index, or uint32_max when the frame budget is full, a null render writes an identity uv transform

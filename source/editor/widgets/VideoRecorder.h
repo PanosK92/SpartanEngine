@@ -9,9 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #if defined(_WIN32)
 #include "Widget.h"
-#include <cstdint>
-#include <string>
-#include <vector>
+#include "io/Video.h"
 
 class VideoRecorder : public Widget
 {
@@ -25,17 +23,10 @@ public:
     static void DrawGameIndicator();
 
 private:
-    void Refresh();
     void DrawLibrary(bool busy);
     void DrawPlayer();
 
-    struct Clip
-    {
-        std::string path;
-        std::string name;
-        std::uintmax_t bytes;
-    };
-    std::vector<Clip> m_clips;
+    std::vector<spartan::Video::Clip> m_clips;
     std::string m_playing;
     bool m_refresh = true;
     float m_seek = -1.0f;

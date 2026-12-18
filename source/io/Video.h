@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace spartan
 {
@@ -29,6 +30,14 @@ namespace spartan
         bool HasRecentError();
         std::string Directory();
         std::string Path();
+
+        struct Clip
+        {
+            std::string path;
+            std::string name;
+            std::uintmax_t bytes;
+        };
+        std::vector<Clip> ListRecordings();
 
         void Play(const std::string& path);
         void Close();

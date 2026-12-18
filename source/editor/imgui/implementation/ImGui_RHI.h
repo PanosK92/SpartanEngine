@@ -1306,49 +1306,6 @@ namespace ImGui::RHI
         return true;
     }
 
-    // Both render paths replay the same draw lists without callbacks. An Ultra HDR
-    // JPEG needs the HUD in both images or the gain map will undo it on HDR displays.
-    template<typename Replay>
-    void capture_screenshot(RHI_SwapChain* swapchain, const math::Rectangle& frame_rect, Replay replay)
-    {
-        const uint32_t width  = swapchain->GetWidth();
-        const uint32_t height = swapchain->GetHeight();
-#if defined(_WIN32) && !defined(SP_RUNTIME)
-        if (RHI_Texture* target = Renderer::GetVideoUiTarget(width, height))
-        {
-            RHI_CommandList::ClearTexture(target, Color::standard_black);
-            // Keep the scene when the UI replay pipeline is still compiling.
-            Renderer::RecordVideoFrame(replay("imgui_video", target, true) ? target : nullptr);
-        }
-#endif
-        if (RHI_Texture* window = Renderer::GetUiScreenshotTarget(width, height))
-        {
-            RHI_CommandList::ClearTexture(window, Color::standard_black);
-            if (replay("imgui_screenshot", window, true))
-                Renderer::SetUiScreenshotRecorded();
-            return;
-        }
-
-        if (frame_rect.width <= 0.0f || frame_rect.height <= 0.0f)
-            return;
-
-        RHI_Texture* hdr = nullptr;
-        if (RHI_Texture* sdr = Renderer::GetViewportUiScreenshotTarget(width, height, hdr))
-        {
-            RHI_CommandList::ClearTexture(sdr, Color::standard_black);
-            if (!replay("imgui_screenshot_viewport", sdr, true))
-                return;
-
-            if (hdr)
-            {
-                RHI_CommandList::ClearTexture(hdr, Color::standard_black);
-                if (!replay("imgui_screenshot_viewport_hdr", hdr, false))
-                    return;
-            }
-            Renderer::SetViewportUiScreenshotRecorded(frame_rect);
-        }
-    }
-
     // executes the previously snapshotted main-window ui on the render thread (zero GImGui access)
     inline bool execute_main_window()
     {
@@ -1648,7 +1605,7 @@ namespace ImGui::RHI
             RHI_FrameGeneration::SetHudlessRecorded();
         }
 
-        capture_screenshot(swapchain, frame_rect, [&](const char* name, RHI_Texture* capture, bool sdr)
+        Renderer::CaptureUi(swapchain->GetWidth(), swapchain->GetHeight(), frame_rect, [&](const char* name, RHI_Texture* capture, bool sdr)
         {
             return draw_pass(name, false, sdr, false, capture, rhi_color_load, snap.glass_target ? capture : nullptr);
         });
@@ -2425,7 +2382,7 @@ namespace ImGui::RHI
                 RHI_FrameGeneration::SetHudlessRecorded();
             }
 
-            capture_screenshot(swapchain, frame_rect, [&](const char* name, RHI_Texture* capture, bool sdr)
+            Renderer::CaptureUi(swapchain->GetWidth(), swapchain->GetHeight(), frame_rect, [&](const char* name, RHI_Texture* capture, bool sdr)
             {
                 return draw_pass(name, false, false, sdr, false, capture, rhi_color_load, glass_target ? capture : nullptr);
             });

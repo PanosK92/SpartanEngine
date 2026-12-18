@@ -16,7 +16,7 @@ Spartan is a single C++20 executable. Everything lives in `namespace spartan`, m
 | [`resource`](../source/resource) | `ResourceCache`, model/image/font importers, animation I/O |
 | [`geometry`](../source/geometry) | `Mesh`, procedural geometry, tree generator, generated cache |
 | [`animation`](../source/animation) | Skeletons, clips, pose evaluation, IK |
-| [`audio`](../source/audio) | Audio mixer groups (playback lives in the `AudioSource` component) |
+| [`audio`](../source/audio) | Audio mixer groups and capture of game audio and microphone input |
 | [`navigation`](../source/navigation) | Recast/Detour streamed navigation mesh |
 | [`network`](../source/network) | UDP client/server sessions, messages and transform replication |
 | [`input`](../source/input) | Keyboard, mouse, gamepad, steering wheel, input injection |
@@ -32,13 +32,15 @@ Spartan is a single C++20 executable. Everything lives in `namespace spartan`, m
 | [`display`](../source/display) | Display modes and HDR output |
 | [`font`](../source/font) | Font atlas generation |
 | [`file_system`](../source/file_system) | Paths, file I/O, downloads |
-| [`io`](../source/io) | Vendored pugixml |
+| [`io`](../source/io) | Vendored pugixml and the Windows [video recording and playback API](../source/io/Video.h) |
 | [`steam`](../source/steam) | Steamworks wrapper |
 | [`xr`](../source/xr) | OpenXR session |
 | [`testing`](../source/testing) | Smoke tests |
 | [`runtime`](../source/runtime) | Minimal game loop (`RunRuntime`, compiled with `SP_RUNTIME`). Not part of the generated project |
 
 HLSL shaders are in [`data/shaders`](../data/shaders), shared with C++ through `shared_buffers.h`.
+
+On Windows, `spartan::Video` handles encoding, playback and clip discovery. The renderer captures frames and calls back into the UI to draw the HUD when needed. The [recorder panel](editor.md#video-recorder), F9 shortcut and [agent bridge](mcp.md#record-a-walkthrough) use the same engine service.
 
 ## Engine lifecycle
 
