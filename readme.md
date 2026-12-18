@@ -216,7 +216,7 @@ A full vehicle dynamics model running inside the PhysX fixed-timestep loop. Not 
 </details>
 
 <details>
-<summary><b>Engine systems</b> &nbsp;·&nbsp; <sub>physics, animation, particles, weather, roads, Lua, audio, editor, profiler, VR</sub></summary>
+<summary><b>Engine systems</b> &nbsp;·&nbsp; <sub>physics, animation, particles, weather, roads, Lua, audio, video, editor, profiler, VR</sub></summary>
 
 <br/>
 
@@ -231,6 +231,7 @@ A full vehicle dynamics model running inside the PhysX fixed-timestep loop. Not 
 | **Scripting**        | Lua 5.4 via Sol2 with the full engine API and lifecycle callbacks                                 |
 | **Visual scripting** | Node graph editor that compiles to Lua, with every engine API function as a node and a tutorial world |
 | **Audio**            | 3D positional audio, streaming, reverb and procedural engine synthesis via SDL3                   |
+| **[Video](docs/systems.md#video-encoding-and-decoding)** | H.264 video encoding and decoding on Windows. Record and play back MP4s with game audio, microphone narration or both |
 | **Cinematics**       | Camera cut sequencer with entity tracking, spline-driven movement and exact cut timing            |
 | **Entity system**    | Component-based with transform hierarchies, prefabs and XML serialization                         |
 | **Threading**        | Hardware-aware thread pool with parallel loops and nested parallelism detection                   |
@@ -341,7 +342,7 @@ tools/premake5 --file=tools/premake.lua --skip-setup xcode4 metal
   <tr>
     <td valign="top"><b><a href="docs/rendering.md">Rendering</a></b><br/><sub>Frame pass order, bindless GPU-driven design, RHI, shaders, materials</sub></td>
     <td valign="top"><b><a href="docs/physics_and_vehicles.md">Physics and vehicles</a></b><br/><sub>PhysX, cloth, the 200 Hz car model, <code>.car</code> files, AI, input</sub></td>
-    <td valign="top"><b><a href="docs/systems.md">Engine systems</a></b><br/><sub>Animation, audio, navigation, networking, terrain, weather, cinematics, XR, Steam</sub></td>
+    <td valign="top"><b><a href="docs/systems.md">Engine systems</a></b><br/><sub>Animation, audio, video, navigation, networking, terrain, weather, cinematics, XR, Steam</sub></td>
     <td valign="top"><b><a href="docs/console_variables.md">Console variables</a></b><br/><sub>The cvar system and every registered cvar</sub></td>
   </tr>
   <tr>

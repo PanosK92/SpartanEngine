@@ -25,6 +25,23 @@ Audio runs on SDL3. Playback is the [`AudioSource`](../source/world/components/a
 
 [`worlds/audio_example.world`](../worlds/audio_example.world) is a sound garden: a looping 3D fountain, a drone that flies past with Doppler, the same bell outside and inside a reverb `Volume`, and a 2D birdsong bed.
 
+## Video encoding and decoding
+
+On Windows, [`spartan::Video`](../source/video/video.h) uses Media Foundation to encode and decode MP4 recordings. The renderer captures the viewport on DirectX 12 and Vulkan. The [encoder](../source/video/video.cpp) targets 30 fps at up to 1920 × 1080 with H.264 video and optional 48 kHz stereo AAC audio.
+
+Include `video/video.h` and call `spartan::Video::Start(game_audio, microphone)` once the viewport is rendering. Enable the default microphone only when the user opts in.
+
+| Call in `spartan::Video` | Sound in the recording |
+| --- | --- |
+| `Start(true, false)` | Game audio only |
+| `Start(false, true)` | Microphone only |
+| `Start(true, true)` | [`AudioCapture`](../source/audio/audio_capture.cpp) mixes both into one track, lowering the game volume only in the recording |
+| `Start(false, false)` | No audio track |
+
+If `Start` returns `false`, check `Error()` and whether a recording is already active or saving. To finish, call `Stop()` once. The engine reserves the filename at startup, so wait across frames until both `IsRecording()` and `IsSaving()` are false. Check that `Error()` is empty before using `Path()`. `ListRecordings()` finds saved clips in the project working directory.
+
+To play a saved clip, call `Play(path)` once. The decoder sends audio to the default playback device. Draw the texture returned by `Preview()` when it becomes available. Use `Pause(true)` to pause, `Seek(12.5)` to jump to 12.5 seconds and `Pause(false)` to resume. `Position()` and `Duration()` report seconds. Call `Close()` when finished.
+
 ## Navigation
 
 A streamed Recast/Detour navigation mesh around the camera: 64 m tiles in an 11×11 window, built from terrain and static geometry, with DetourCrowd for pedestrian avoidance. Add a `Navigation` component; `Pedestrians` can use it. `Refresh()` rebuilds installed tiles in place after static geometry moves, such as a door opening. Lua scripts can query paths and drive crowd agents, see [`navigation_example.world`](../worlds/navigation_example.world). Details in [`source/navigation/readme.md`](../source/navigation/readme.md).
