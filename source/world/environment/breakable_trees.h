@@ -63,12 +63,27 @@ namespace spartan::breakable_trees
         world_systems::TreeWood wood;
         bool indexed = false;
         bool single  = false;
-        BoundingBox detection_bounds;
-        uint64_t bounds_revision = 0;
-        bool has_bounds = false;
         // a placed tree authored without collision gets a trunk, it leaves the scene when the tree falls
         physx::PxRigidStatic* collider = nullptr;
         float collider_length          = 0.0f;
+    };
+
+    // Sweep in the same order as stands, keeping the bounds together for the next car.
+    // Only stand storage is stable across frames. Streaming can move or replace render slots.
+    struct SweepStand
+    {
+        Stand* stand;
+        size_t first_part;
+        size_t end_part;
+        BoundingBox bounds;
+        uint64_t revision = 0;
+        bool valid = false;
+    };
+
+    struct SweepPart
+    {
+        uint64_t id;
+        size_t slot;
     };
 
     // a tree that moves, falling over or swaying back after a hit it survived
@@ -95,6 +110,8 @@ namespace spartan::breakable_trees
     };
 
     inline std::unordered_map<uint64_t, Stand> stands;
+    inline std::vector<SweepStand> sweep_stands;
+    inline std::vector<SweepPart> sweep_parts;
     inline std::vector<Motion> motions;
     // per mesh, at breast height, mesh units, with the count of bark vertices that agree on it
     struct TrunkSection
@@ -206,12 +223,14 @@ namespace spartan::breakable_trees
     // a placed tree opts in with the breakable_tree tag on its root
     inline void Scan()
     {
+        sweep_stands.clear();
+        sweep_parts.clear();
         const std::vector<Entity*>& entities = World::GetEntities();
         scanned_entity_count = entities.size();
         std::unordered_set<uint64_t> alive;
         for (Entity* entity : entities)
         {
-            if (!entity || (!entity->HasTag("terrain_tree") && !entity->HasTag("breakable_tree")))
+            if (!entity || entity->GetTags().empty() || (!entity->HasTag("terrain_tree") && !entity->HasTag("breakable_tree")))
                 continue;
             const uint64_t id = entity->GetObjectId();
             alive.insert(id);
@@ -259,6 +278,34 @@ namespace spartan::breakable_trees
             it = stands.erase(it);
         }
         motions.erase(std::remove_if(motions.begin(), motions.end(), [](const Motion& motion) { return !stands.count(motion.stand_id); }), motions.end());
+
+        if (stands.empty())
+            return;
+
+        // Only scattered trees have enough parts to warrant a slot table.
+        const auto& scene = World::GetRenderSceneData();
+        std::unordered_map<uint64_t, size_t> slots;
+        slots.reserve(stands.size());
+        for (size_t i = 0; i < scene.size(); ++i)
+        {
+            const RenderSceneData* part = scene[i];
+            if (part && part->entity && !part->instances.empty())
+                slots.emplace(part->entity->GetObjectId(), i);
+        }
+        sweep_stands.reserve(stands.size());
+        for (auto& [id, stand] : stands)
+        {
+            const size_t first = sweep_parts.size();
+            if (!stand.single)
+            {
+                for (uint64_t part_id : stand.part_ids)
+                {
+                    auto slot = slots.find(part_id);
+                    sweep_parts.push_back({part_id, slot != slots.end() ? slot->second : SIZE_MAX});
+                }
+            }
+            sweep_stands.push_back({&stand, first, sweep_parts.size()});
+        }
     }
 
     inline bool stand_bounds(const Stand& stand, BoundingBox& bounds)
@@ -271,6 +318,25 @@ namespace spartan::breakable_trees
             any = true;
         });
         return any;
+    }
+
+    inline bool sweep_bounds(SweepStand& group, const std::vector<const RenderSceneData*>& scene)
+    {
+        // Read live bounds, including instance motion, without locking the world for every part.
+        // Use the original lookup for placed trees and after scene edits until the next scan.
+        if (group.first_part == group.end_part)
+            return stand_bounds(*group.stand, group.bounds);
+
+        group.bounds = BoundingBox(Vector3::Infinity, Vector3::InfinityNeg);
+        for (size_t i = group.first_part; i < group.end_part; ++i)
+        {
+            const SweepPart& part = sweep_parts[i];
+            const RenderSceneData* data = part.slot < scene.size() ? scene[part.slot] : nullptr;
+            if (!data || !data->entity || data->entity->GetObjectId() != part.id || data->instances.empty())
+                return stand_bounds(*group.stand, group.bounds);
+            group.bounds.Merge(data->bounding_box);
+        }
+        return true;
     }
 
     // the trunk radius of a mesh at breast height, from the vertices of the band around it
@@ -794,24 +860,28 @@ namespace spartan::breakable_trees
         const float bottom = shape.center.y - shape.extents.y - shape.radius;
         const float top    = shape.center.y + shape.extents.y + shape.radius;
 
-        for (auto& [stand_id, stand] : stands)
+        if (sweep_stands.empty())
+            return;
+        const auto& scene = World::GetRenderSceneData();
+        const int32_t x0 = tree_cell(sweep_min.x);
+        const int32_t x1 = tree_cell(sweep_max.x);
+        const int32_t z0 = tree_cell(sweep_min.z);
+        const int32_t z1 = tree_cell(sweep_max.z);
+        for (SweepStand& group : sweep_stands)
         {
-            if (stand.bounds_revision != detection_revision)
+            if (group.revision != detection_revision)
             {
-                stand.has_bounds = stand_bounds(stand, stand.detection_bounds);
-                stand.bounds_revision = detection_revision;
+                group.valid = sweep_bounds(group, scene);
+                group.revision = detection_revision;
             }
-            if (!stand.has_bounds || stand.detection_bounds.Intersects(sweep) == Intersection::Outside)
+            if (!group.valid || group.bounds.Intersects(sweep) == Intersection::Outside)
                 continue;
+            Stand& stand = *group.stand;
             if (!stand.indexed)
                 Index(stand);
             if (stand.trees.empty())
                 continue;
 
-            const int32_t x0 = static_cast<int32_t>(std::floor(sweep_min.x / index_cell));
-            const int32_t x1 = static_cast<int32_t>(std::floor(sweep_max.x / index_cell));
-            const int32_t z0 = static_cast<int32_t>(std::floor(sweep_min.z / index_cell));
-            const int32_t z1 = static_cast<int32_t>(std::floor(sweep_max.z / index_cell));
             for (int32_t x = x0; x <= x1; ++x)
             for (int32_t z = z0; z <= z1; ++z)
             {
@@ -842,7 +912,7 @@ namespace spartan::breakable_trees
                         continue;
 
                     const Vector3 direction = (velocity / speed * 0.7f + to_trunk * 0.3f).Normalized();
-                    impact(stand_id, stand, i, body, direction, approach);
+                    impact(stand.root_id, stand, i, body, direction, approach);
                     ++detection_revision;
                 }
             }
@@ -959,6 +1029,8 @@ namespace spartan::breakable_trees
         motions.clear();
         for (auto& [id, stand] : stands)
             collider_release(stand);
+        sweep_stands.clear();
+        sweep_parts.clear();
         stands.clear();
         if (bark)
         {

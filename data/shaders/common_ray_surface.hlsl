@@ -328,14 +328,14 @@ RaySurface ray_surface_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF
         GeometryInfo geo = geometry_infos[query.CandidateInstanceIndex()];
         MaterialParameters mat = material_parameters[geo.material_index];
         float3 position = ray.Origin + ray.Direction * query.CandidateTriangleRayT();
-        if (!mat.is_alpha_tested() || rt_candidate_opaque_loaded(geo, mat, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), position))
+        if (!mat.is_alpha_tested() || rt_candidate_opaque_loaded(geo, mat, RT_CANDIDATE_PRIMITIVE(query), query.CandidateTriangleBarycentrics(), position))
             query.CommitNonOpaqueTriangleHit();
     }
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
         return (RaySurface)0;
 
     float2 b = query.CommittedTriangleBarycentrics();
-    return ray_surface_reconstruct(query.CommittedRayT(), query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex(), float3(1.0f - b.x - b.y, b.x, b.y), ray, cone);
+    return ray_surface_reconstruct(query.CommittedRayT(), query.CommittedInstanceIndex(), RT_COMMITTED_PRIMITIVE(query), float3(1.0f - b.x - b.y, b.x, b.y), ray, cone);
 }
 
 // karis 2014 analytic split sum environment brdf, avoids binding the brdf lut in ray passes

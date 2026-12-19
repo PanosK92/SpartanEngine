@@ -16,7 +16,7 @@ namespace spartan
     class Window
     {
     public:
-        static void Initialize();
+        static void Initialize(const std::vector<std::string>& args);
         static void Shutdown();
         static void Tick();
 

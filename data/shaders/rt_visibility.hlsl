@@ -24,6 +24,17 @@ Commercial use requires written permission and negotiated payment terms.
     #define RT_TRIANGLE_FLAGS RAY_FLAG_NONE
 #endif
 
+// Each cluster spans consecutive triangles in the submesh's index buffer.
+// The build stores the first triangle in GeometryIndex. A regular submesh
+// BLAS has a single geometry, so its base is zero.
+#if defined(RT_CLUSTER_GEOMETRY)
+    #define RT_CANDIDATE_PRIMITIVE(q) (q.CandidateGeometryIndex() + q.CandidatePrimitiveIndex())
+    #define RT_COMMITTED_PRIMITIVE(q) (q.CommittedGeometryIndex() + q.CommittedPrimitiveIndex())
+#else
+    #define RT_CANDIDATE_PRIMITIVE(q) q.CandidatePrimitiveIndex()
+    #define RT_COMMITTED_PRIMITIVE(q) q.CommittedPrimitiveIndex()
+#endif
+
 // albedo texture at a candidate hit, the mip grows with the distance to the camera
 float4 rt_candidate_albedo(GeometryInfo geo, uint primitive_index, float2 barycentrics, float3 hit_position)
 {
@@ -105,7 +116,7 @@ float rt_trace_occluder(float3 origin, float3 direction, float t_min, float t_ma
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
         {
             float3 hit_position = origin + direction * query.CandidateTriangleRayT();
-            if (rt_candidate_opaque(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), hit_position))
+            if (rt_candidate_opaque(query.CandidateInstanceIndex(), RT_CANDIDATE_PRIMITIVE(query), query.CandidateTriangleBarycentrics(), hit_position))
             {
                 query.CommitNonOpaqueTriangleHit();
             }
@@ -142,7 +153,7 @@ float rt_trace_foliage_shadow(float3 origin, float3 direction, float t_max)
             continue;
         }
         uint instance = query.CandidateInstanceIndex();
-        uint primitive = query.CandidatePrimitiveIndex();
+        uint primitive = RT_CANDIDATE_PRIMITIVE(query);
         float distance = query.CandidateTriangleRayT();
         float3 position = origin + direction * distance;
         GeometryInfo geo = geometry_infos[instance];
@@ -181,7 +192,7 @@ float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max
             continue;
         }
         uint instance = query.CandidateInstanceIndex();
-        uint primitive = query.CandidatePrimitiveIndex();
+        uint primitive = RT_CANDIDATE_PRIMITIVE(query);
         float distance = query.CandidateTriangleRayT();
         float3 position = origin + direction * distance;
         GeometryInfo geo = geometry_infos[instance];
@@ -269,7 +280,7 @@ RtTransmittance rt_trace_transmittance(float3 origin, float3 direction, float t_
     while (query.Proceed())
     {
         uint instance               = query.CandidateInstanceIndex();
-        uint primitive              = query.CandidatePrimitiveIndex();
+        uint primitive              = RT_CANDIDATE_PRIMITIVE(query);
         float3 position             = origin + direction * query.CandidateTriangleRayT();
         GeometryInfo geo            = geometry_infos[instance];
         MaterialParameters material = material_parameters[geo.material_index];
@@ -356,7 +367,7 @@ float rt_trace_subsurface_exit(float3 origin, float3 direction, float t_min, flo
         }
 
         uint   instance  = query.CandidateInstanceIndex();
-        uint   primitive = query.CandidatePrimitiveIndex();
+        uint   primitive = RT_CANDIDATE_PRIMITIVE(query);
         float  hit_t     = query.CandidateTriangleRayT();
         float2 bary      = query.CandidateTriangleBarycentrics();
         float3 hit_pos   = origin + direction * hit_t;

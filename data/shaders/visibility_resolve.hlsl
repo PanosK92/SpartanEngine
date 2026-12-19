@@ -207,7 +207,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
 
     const uint vis_id = tex_visibility[pixel];
     // A mixed tile runs once per bin. Reject unrelated pixels before fetching any geometry.
-    if ((vis_id >> VIS_CATEGORY_SHIFT) != category + 1u)
+    if (visibility_category(vis_id) != category)
     {
         return;
     }
@@ -311,7 +311,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     write_gbuffer_outputs(pixel, out_gb);
 #else
     const uint meshlet_half = pass_uint(pass_visibility::meshlet_half_capacity);
-    const uint mi_relative  = (vis_id >> VIS_TRI_BITS) & VIS_MESHLET_MASK;
+    const uint mi_relative  = visibility_meshlet(vis_id);
     if (mi_relative >= meshlet_half)
     {
         return;

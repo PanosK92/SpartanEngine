@@ -47,12 +47,26 @@ namespace spartan
         uint64_t device_address                              = 0;
     };
 
+    // Static triangle runs in the same order as the material's shading index buffer.
+    struct RHI_ClusterGeometry
+    {
+        struct Cluster
+        {
+            uint32_t first_triangle, triangle_count;
+            uint32_t first_vertex, vertex_count;
+        };
+        std::vector<Cluster> clusters;
+        std::vector<float> positions; // xyz, contiguous per cluster
+        std::vector<uint8_t> indices; // local to each run
+    };
+
     struct RHI_BlasBuildItem
     {
         class RHI_AccelerationStructure* target    = nullptr;
         RHI_AccelerationStructureGeometry geometry = {};
         uint32_t primitive_count                   = 0;
         bool allow_update                          = false;
+        std::shared_ptr<const RHI_ClusterGeometry> clusters;
     };
 
     class RHI_AccelerationStructure : public SpartanObject
@@ -60,6 +74,8 @@ namespace spartan
     public:
         RHI_AccelerationStructure(const RHI_AccelerationStructureType type, const char* name);
         ~RHI_AccelerationStructure();
+
+        static bool InitializeClusters();
 
         void BuildBottomLevel(const std::vector<RHI_AccelerationStructureGeometry>& geometries, const std::vector<uint32_t>& primitive_counts, bool allow_update = false);
         void BuildBottomLevel(RHI_CommandList* cmd_list, const std::vector<RHI_AccelerationStructureGeometry>& geometries, const std::vector<uint32_t>& primitive_counts, bool allow_update = false);
@@ -84,6 +100,7 @@ namespace spartan
         // misc
         uint64_t GetDeviceAddress();
         void* GetRhiResource() const                  { return m_rhi_resource; }
+        bool HasTopLevelInstances() const             { return m_tlas_instance_count != 0; }
         RHI_AccelerationStructureType GetType() const { return m_type; }
         bool CanRefit() const                         { return m_allow_update && m_rhi_resource; }
 
@@ -114,6 +131,7 @@ namespace spartan
         // rhi
         void* m_rhi_resource         = nullptr;
         void* m_rhi_resource_results = nullptr;
+        void* m_cluster_storage      = nullptr;
 
         // one instance upload per frame in flight, the renderer runs up to renderer_draw_data_buffer_count (4)
         // frames ahead of the gpu, with fewer copies the cpu overwrites the transforms of a frame the gpu has not

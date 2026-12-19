@@ -165,7 +165,8 @@ void ray_gen()
     if (geometry_infos[0].vertex_offset == 0xFFFFFFFF)
         return;
 
-    TraceRay(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF, 0, 1, 0, ray, hit_record);
+    // All geometries share one hit group. Cluster triangle bases must not offset the shader table.
+    TraceRay(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF, 0, 0, 0, ray, hit_record);
 
 #if DEBUG_RAY_TRACING == 1
     tex_uav[launch_id] = hit_record.hit_distance >= 0.0f ? float4(0, 1, 0, 1) : float4(1, 0, 0, 1);

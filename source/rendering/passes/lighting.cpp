@@ -454,6 +454,18 @@ namespace spartan
         }
         
         RHI_Shader* shader_rgen = GetShader(Renderer_Shader::shadows_ray_generation_r);
+        Renderer_Shader fill_id = Renderer_Shader::ray_traced_shadows_fill_c;
+#if defined(API_GRAPHICS_D3D12)
+        // Keep local shadows running while the distant variant compiles.
+        const auto& distant = state().distant_shadows;
+        RHI_Shader* distant_rgen = distant.tlas && distant.buffer ? GetShader(Renderer_Shader::shadows_ray_generation_distant_r) : nullptr;
+        const bool trace_distant = distant_rgen && distant_rgen->IsCompiled();
+        if (trace_distant)
+        {
+            shader_rgen = distant_rgen;
+            fill_id     = Renderer_Shader::ray_traced_shadows_fill_distant_c;
+        }
+#endif
         RHI_Shader* shader_miss = GetShader(Renderer_Shader::ray_miss_r);
         RHI_Shader* shader_hit  = GetShader(Renderer_Shader::ray_hit_r);
         if (!shader_rgen || !shader_miss || !shader_hit)
@@ -477,14 +489,25 @@ namespace spartan
         }
 
         RenderPass pass("ray_traced_shadows");
+        auto bind_shadow_scene = [&]()
+        {
+            pass.Bind(Renderer_BindingsSrv::tlas, tlas);
+            pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
+#if defined(API_GRAPHICS_D3D12)
+            if (trace_distant)
+            {
+                pass.Bind(Renderer_BindingsSrv::distant_shadow_tlas, distant.tlas.get());
+                pass.Bind(Renderer_BindingsUav::distant_shadow_geometry, distant.buffer.get());
+                pass.Set(pass_ray_traced_shadows::distant_start, distant.start);
+            }
+#endif
+        };
         bool checkerboard = false;
         RHI_CommandList::BeginMarker("trace");
         {
             pass.CommonTextures();
             pass.Shaders(shader_rgen, shader_miss, shader_hit);
-            pass.Bind(Renderer_BindingsSrv::tlas, tlas);
-            // the raygen runs inline queries and alpha tests foliage through the hit records
-            pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
+            bind_shadow_scene();
             pass.Bind(Renderer_BindingsUav::tex, tex_shadows);
             if (tex_shadows_local)
             {
@@ -511,7 +534,7 @@ namespace spartan
 
             // the ray generation shader detects checkerboard from a launch narrower than its active rect.
             // when shadows already run at half-res (e.g. 4K -> 1080p), trace full-rate and skip checkerboard fill.
-            RHI_Shader* shader_fill = GetShader(Renderer_Shader::ray_traced_shadows_fill_c);
+            RHI_Shader* shader_fill = GetShader(fill_id);
             const bool is_half_res  = tex_shadows->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
             checkerboard            = !is_half_res && cvar_ray_traced_shadows_checkerboard.GetValueAs<bool>() && tex_shadows_local && shader_fill && shader_fill->IsCompiled();
             uint32_t width          = GetScaledDimension(tex_shadows->GetWidth());
@@ -525,12 +548,9 @@ namespace spartan
         {
             RHI_CommandList::BeginMarker("checkerboard_fill");
             {
-                pass.Shader(Renderer_Shader::ray_traced_shadows_fill_c, "ray_traced_shadows_fill");
+                pass.Shader(fill_id, "ray_traced_shadows_fill");
                 pass.CommonTextures();
-                // bind TLAS + geometry info so the ~1-2% shadow-edge pixels where the 4 checkerboard neighbours disagree
-                // trace an exact full-resolution inline ray, eliminating 2x2 staircases on moving car shadows
-                pass.Bind(Renderer_BindingsSrv::tlas, tlas);
-                pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
+                bind_shadow_scene();
                 // pass keeps the slot table constants from the trace stage and re-pushes them automatically
                 pass.Bind(Renderer_BindingsUav::tex, tex_shadows);
                 pass.Bind(Renderer_BindingsUav::rt_shadows_local, tex_shadows_local);

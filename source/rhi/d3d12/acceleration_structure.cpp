@@ -20,6 +20,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <unordered_map>
 #include <mutex>
 #include <algorithm>
+#include "cluster_blas.h"
 //================================
 
 //= NAMESPACES =====
@@ -701,6 +702,11 @@ namespace spartan
     uint64_t RHI_AccelerationStructure::s_blas_bytes            = 0;
     uint64_t RHI_AccelerationStructure::s_compaction_generation = 0;
 
+    bool RHI_AccelerationStructure::InitializeClusters()
+    {
+        return cluster_blas::supported();
+    }
+
     void RHI_AccelerationStructure::CancelCompaction()
     {
         // caller holds compaction::sync_mutex
@@ -871,6 +877,13 @@ namespace spartan
             {
                 lock_guard<mutex> lock(compaction::sync_mutex);
                 CancelCompaction();
+                if (m_cluster_storage)
+                {
+                    // Cluster BLAS owns both resources, independent of the compacted BLAS pool.
+                    RHI_Device::DeletionQueueAdd(RHI_Resource_Type::Buffer, m_rhi_resource_results);
+                    RHI_Device::DeletionQueueAdd(RHI_Resource_Type::Buffer, m_cluster_storage);
+                    m_cluster_storage = nullptr;
+                }
                 auto it = blas_pool::slices.find(this);
                 if (it != blas_pool::slices.end())
                 {
@@ -1159,9 +1172,35 @@ namespace spartan
         // clear any prior storage on targets before parallel prep (no-op for fresh BLAS objects)
         for (uint32_t i = 0; i < item_count; ++i)
         {
-            if (items[i].target)
+            const RHI_BlasBuildItem& item = items[i];
+            RHI_AccelerationStructure* target = item.target;
+            if (target)
             {
-                items[i].target->Destroy();
+                target->Destroy();
+                if (item.clusters && !item.allow_update && RHI_Device::Caps().ray_tracing_clusters &&
+                    target->m_type == RHI_AccelerationStructureType::Bottom)
+                {
+                    ID3D12Resource* blas = nullptr;
+                    ID3D12Resource* clas = nullptr;
+                    uint64_t bytes = 0;
+                    if (cluster_blas::build(cmd7, *item.clusters, item.geometry.transparent, blas, clas, bytes))
+                    {
+                        target->m_rhi_resource         = blas;
+                        target->m_rhi_resource_results = blas;
+                        target->m_cluster_storage      = clas;
+                        target->m_device_address       = blas->GetGPUVirtualAddress();
+                        target->m_size                 = bytes;
+                        target->m_allow_update         = false;
+                        lock_guard<mutex> lock(compaction::sync_mutex);
+                        s_blas_bytes += bytes;
+                        SP_LOG_INFO("RTX Mega Geometry: %s, %u triangles, %zu clusters, %.2f MiB", target->m_object_name.c_str(),
+                            item.primitive_count, item.clusters->clusters.size(), double(bytes) / (1024 * 1024));
+                    }
+                    else
+                    {
+                        SP_LOG_WARNING("Cluster build failed for %s, using standard DXR", target->m_object_name.c_str());
+                    }
+                }
             }
         }
 
@@ -1178,7 +1217,7 @@ namespace spartan
             for (uint32_t i = first; i < last; ++i)
             {
                 const RHI_BlasBuildItem& item = items[i];
-                if (!item.target || item.target->m_type != RHI_AccelerationStructureType::Bottom || item.primitive_count == 0)
+                if (!item.target || item.target->m_cluster_storage || item.target->m_type != RHI_AccelerationStructureType::Bottom || item.primitive_count == 0)
                 {
                     continue;
                 }

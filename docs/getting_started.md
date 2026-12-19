@@ -187,10 +187,13 @@ By default, the executable's directory is the project root. To edit another game
 | `--project-root=<directory>` | Opens a project containing `worlds/`. Relative project paths are resolved from the directory where the command was run. |
 | `-game` | Starts with editor panels hidden (editor code stays in the binary) |
 | `--headless`, `-headless` | Hidden window, no editor UI, no Steam, does not overwrite `spartan.xml`, logs to `logs/log_headless.txt` |
+| `--headless-size=2560x1440` | Sets the hidden window size for captures. Accepts widths of 320–8192 and heights of 180–8192. Requires `--headless`. |
+| `--trace-streaming` | Logs changes to the camera's selection of detailed instances, including the placement file, active count and first root index. |
 | `--mcp-control` | Starts the [MCP bridge](mcp.md) on `127.0.0.1` |
 | `--mcp-port=<n>` | Sets the MCP bridge port (default `47777`) |
 | `--mcp-hidden` | Combined with `--mcp-control`, runs headless |
 | `--no-steam` | Skips Steamworks initialization |
+| `--mega-geometry` | D3D12 on supported NVIDIA GPUs. Enables clustered ray tracing for static meshes marked `RenderFlags::ClusteredRayTracing`. Other meshes keep conventional acceleration structures. Without the switch or driver support, marked meshes still trace their finest detail using standard DXR. |
 | `--bake-shaders` | Compiles all renderer shaders headless and exits without rendering a frame (populates shader caches, including WebGPU WGSL) |
 | `--software-gpu` | WebGPU only: forces Dawn onto Windows WARP software rasterization |
 | `--ci-smoke-test` | CPU-only startup test: no window or GPU, ten idle ticks, then exit (see [Testing and CI](testing_and_ci.md)) |

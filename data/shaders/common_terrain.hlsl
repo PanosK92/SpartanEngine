@@ -261,7 +261,8 @@ float terrain_layer_weight(
     float3             position_world,
     float3             normal_world,
     float              slope_radians,
-    float              jitter
+    float              jitter,
+    inout float        woodland
 )
 {
     float slope_jittered = slope_radians + jitter * terrain_slope_jitter;
@@ -321,9 +322,14 @@ float terrain_layer_weight(
 
     if ((layer.terrain_flags & 192u) != 0u)
     {
-        float woodland = habitat_woodland(position_world.x, position_world.z,
-            position_world.y - surface.terrain_sea_level, slope_radians * 57.2957795f,
-            analysis.insolation, analysis.deposition);
+        // The habitat field is identical for all layers at this point. Evaluate it on first use.
+        [branch]
+        if (woodland < 0.0f)
+        {
+            woodland = habitat_woodland(position_world.x, position_world.z,
+                position_world.y - surface.terrain_sea_level, slope_radians * 57.2957795f,
+                analysis.insolation, analysis.deposition);
+        }
         if ((layer.terrain_flags & 64u) != 0u) weight *= woodland;
         if ((layer.terrain_flags & 128u) != 0u) weight *= 1.0f - woodland * 0.8f;
     }
@@ -526,6 +532,7 @@ TerrainLayerPick terrain_pick_layers(
     // Keep the sorted winners as each score is produced. Constant-index slots
     // avoid repeatedly scanning and dynamically indexing the full score array.
     float rejected = 0.0f;
+    float woodland = -1.0f;
     [loop]
     for (uint i = 0; i < layer_count; i++)
     {
@@ -545,7 +552,8 @@ TerrainLayerPick terrain_pick_layers(
             position_world,
             normal_world,
             slope_radians,
-            jitter
+            jitter,
+            woodland
         );
 
         // Sparse grass exposes litter in woodland. The woodland score already
@@ -1006,6 +1014,8 @@ float terrain_parallax_height(TerrainParallax parallax, float4 origin, float2 of
         height += parallax.share[0] * material_textures[NonUniformResourceIndex(parallax.texture_index[0])]
             .SampleGrad(GET_SAMPLER(sampler_bilinear_wrap), origin.xy + offset * parallax.tiling[0], duvdx * parallax.tiling[0], duvdy * parallax.tiling[0]).a;
     }
+    // Keep the optional second texture lookup inside the branch throughout the height march.
+    [branch]
     if (parallax.share[1] > terrain_parallax_share_min)
     {
         height += parallax.share[1] * material_textures[NonUniformResourceIndex(parallax.texture_index[1])]
@@ -1996,6 +2006,7 @@ TerrainBlend terrain_coating_evaluate(
         pick.weight[clear] = 0.0f;
     }
     float rejected = 0.0f;
+    float woodland = -1.0f;
     // Use the ledge slope for accumulation, but local altitude, moisture, shade and erosion for
     // biome choice. Exposed bedrock/gravel cannot become a grass substitute when cover is absent.
     [loop] for (uint i = 0; i < min(ground.terrain_layer_count, terrain_layer_max_shader); ++i)
@@ -2005,7 +2016,9 @@ TerrainBlend terrain_coating_evaluate(
         if (!layer.terrain_layer_cover() || layer.terrain_weight_bias <= 0.0f)
             continue;
         float score = terrain_layer_weight(layer, ground, analysis, ground_position,
-            geometric_normal, acos(saturate(geometric_normal.y)), jitter);
+            geometric_normal, acos(saturate(geometric_normal.y)), jitter, woodland);
+        if (score <= 0.0f)
+            continue;
         score *= lerp(0.75f, 1.25f, saturate(terrain_jitter(position_world, 3.1f + i * 2.3f) * 0.5f + 0.5f));
         if (score > pick.weight[0])
         {

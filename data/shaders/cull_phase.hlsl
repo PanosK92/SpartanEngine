@@ -21,6 +21,19 @@ void write_grid(uint slot, uint groups)
     triangle_dispatch_args[slot].group_count_z = 1u;
 }
 
+void write_draw_grid(uint slot, uint groups, bool split)
+{
+    if (split)
+    {
+        // DispatchMesh limits the product of all dimensions. The first grid
+        // ends on a row boundary, so padding can only affect the final grid.
+        uint first = min(groups, MESH_GRID_MAX_GROUPS);
+        write_grid(MESH_SECOND_GRID_ARGS_SLOT + (slot - MESH_GRID_ARGS_SLOT), groups - first);
+        groups = first;
+    }
+    write_grid(slot, groups);
+}
+
 // Both meshlet categories and batched impostors follow the same append protocol.
 // The full grid is also used for G-buffer and debug draws after both culls.
 void prepare_draw(bool late, uint args, uint late_args, uint grid, uint late_grid, uint batch_size,
@@ -33,11 +46,12 @@ void prepare_draw(bool late, uint args, uint late_args, uint grid, uint late_gri
     cull_phase[total_slot] = total;
     cull_phase[count_slot] = count;
 
-    write_grid(grid, (total + batch_size - 1u) / batch_size);
+    bool split = batch_size == 1u && pass_bool(pass_cull_phase::split_grids);
+    write_draw_grid(grid, (total + batch_size - 1u) / batch_size, split);
     triangle_dispatch_args[late_args].group_count_x = late ? count : 0u;
     if (late)
     {
-        write_grid(late_grid, (count + batch_size - 1u) / batch_size);
+        write_draw_grid(late_grid, (count + batch_size - 1u) / batch_size, split);
     }
 }
 
@@ -45,6 +59,16 @@ void prepare_draw(bool late, uint args, uint late_args, uint grid, uint late_gri
 void main_cs()
 {
     uint mode = pass_uint(pass_cull_phase::mode);
+
+    // The vertex fallback needs its first grid before the triangle counts
+    // can be snapshotted. The late grid is already written by prepare_draw.
+    if (mode == CULL_PHASE_MODE_EARLY_MESHLETS)
+    {
+        uint count = triangle_dispatch_args[0].group_count_x;
+        cull_phase[CULL_PHASE_MESHLET_DRAW_COUNT] = count;
+        write_grid(MESH_GRID_ARGS_SLOT, count);
+        return;
+    }
 
     // Slots 0 and 1 already include the late additions. Only the vertex path
     // fills the indirect draw counts, only the mesh path emits batched quads.

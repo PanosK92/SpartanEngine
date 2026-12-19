@@ -47,7 +47,7 @@ namespace spartan
 
         // append instances to the global instance buffer, returns the base instance offset
         // index 0 is reserved for the identity instance used by non-instanced draws
-        static uint32_t AppendInstances(const Instance* data, uint32_t count);
+        static uint32_t AppendInstances(const Instance* data, uint32_t count, uint32_t capacity = 0);
 
 
         // overwrite instances in-place inside a range a previous append returned, false when the range is invalid

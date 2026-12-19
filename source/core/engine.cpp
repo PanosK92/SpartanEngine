@@ -121,7 +121,7 @@ namespace spartan
             FontImporter::Initialize();
             ImageImporter::Initialize();
             LogStartupStep("importers");
-            Window::Initialize();
+            Window::Initialize(args);
             LogStartupStep("window");
             Display::Initialize();
             Timer::Initialize();

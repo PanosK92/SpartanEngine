@@ -53,7 +53,7 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupI
             rw_visibility[pixel] = 0u;
         }
 
-        uint category = (vis_id >> VIS_CATEGORY_SHIFT) - 1u;
+        uint category = visibility_category(vis_id);
         if (category >= VIS_CATEGORY_COUNT)
         {
             if (clear_gbuffer)

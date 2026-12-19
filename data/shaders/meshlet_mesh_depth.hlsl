@@ -50,7 +50,7 @@ void main_ms(
     const uint tid = thread_id.x;
     // The final grid row may contain padding groups.
     const uint category   = want_alpha ? 1u : 0u;
-    const uint mesh_group = group_id.x + group_id.y * MESH_GRID_WIDTH;
+    const uint mesh_group = pass_uint(pass_visible_triangles::meshlet_base) + group_id.x + group_id.y * MESH_GRID_WIDTH;
     const uint mesh_count = cull_phase[CULL_PHASE_MESHLET_DRAW_COUNT + category];
     const uint phase_base = cull_phase[CULL_PHASE_MESHLET_BASE_OPAQUE + category];
     const uint list_base  = meshlet_list_base(want_alpha) + phase_base;
@@ -74,7 +74,11 @@ void main_ms(
     cache_mesh_instance(draw, mi.instance_index, meshlet_instance_wind_slot(mi, draw.instance_offset));
 #ifdef DEPTH_ALPHA
     float lod_fade = 2.0f;
-    if ((draw.flags & draw_flag_impostor) == 0u && draw.impostor_uv_scale.x > 0.0f)
+    if (draw.instance_lod_distance != 0.0f)
+    {
+        lod_fade = stream_lod_coverage(draw.instance_lod_distance, mesh_transform[3].xyz);
+    }
+    else if ((draw.flags & draw_flag_impostor) == 0u && draw.impostor_uv_scale.x > 0.0f)
     {
         float f = compute_tree_impostor_fade(draw.impostor_center, draw.impostor_radius, draw.impostor_uv_scale.x, mesh_transform);
         lod_fade = (f > 0.0f && f < 1.0f) ? f : 2.0f;
@@ -117,7 +121,10 @@ void main_ms(
     // The material is uniform across the meshlet. Resolve its bin here to avoid chasing draw
     // and material pointers in both the full-screen classifier and every mixed-tile dispatch.
     const uint bin = want_alpha ? VIS_CATEGORY_ALPHA : material_resolve_bin(material_parameters[draw.material_index]);
-    const uint vis_base = VIS_CATEGORY_TAG(bin) | ((phase_base + mesh_group) << VIS_TRI_BITS);
+    // A late draw can cross the block boundary even in its first dispatch.
+    const uint relative = phase_base + mesh_group;
+    const uint tag = relative < MESH_GRID_MAX_GROUPS ? VIS_CATEGORY_TAG(bin) : ((VIS_SECOND_BLOCK_TAG + category) << VIS_CATEGORY_SHIFT);
+    const uint vis_base = tag | ((relative & VIS_MESHLET_MASK) << VIS_TRI_BITS);
 #endif
 
     [loop]

@@ -156,7 +156,7 @@ uint sphere_project_ndc_vp(bool occlusion, matrix vp, float3 center_world, float
     if (cw - rw <= 0.0f)
         return SPHERE_PROJECT_STRADDLE;
 
-    // each ndc extreme is one of four (numerator extreme) * (1 / denominator extreme), enumerate and reduce
+    // Both denominators are positive after the near-plane test.
     float inv_w_close = 1.0f / (cw - rw);
     float inv_w_far   = 1.0f / (cw + rw);
 
@@ -183,8 +183,10 @@ uint sphere_project_ndc_vp(bool occlusion, matrix vp, float3 center_world, float
     float yhc = (cy + ry) * inv_w_close;
     float yhf = (cy + ry) * inv_w_far;
 
-    min_ndc = float2(min(min(xlc, xlf), min(xhc, xhf)), min(min(ylc, ylf), min(yhc, yhf)));
-    max_ndc = float2(max(max(xlc, xlf), max(xhc, xhf)), max(max(ylc, ylf), max(yhc, yhf)));
+    // Only the low numerator can give the minimum at either depth. The high
+    // numerator likewise gives the maximum, including across the view axis.
+    min_ndc = float2(min(xlc, xlf), min(ylc, ylf));
+    max_ndc = float2(max(xhc, xhf), max(yhc, yhf));
 
     // closest sphere depth in reverse-z is max numerator over min positive denominator
     closest_z = (cz + rz) * inv_w_close;

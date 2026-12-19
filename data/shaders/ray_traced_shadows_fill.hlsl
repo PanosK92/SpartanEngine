@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common.hlsl"
 #include "rt_visibility.hlsl"
 #include "ray_traced_shadows_sampling.hlsl"
+#include "distant_shadows.hlsl"
 //===========================
 
 static const float fill_depth_edge       = 0.05f;   // relative depth spread of the four neighbours that counts as an edge
@@ -64,7 +65,8 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
     float  sample_off      = max(base_offset, rt_lod_offset(camera_distance));
 
     float3 transmission = 0.0f;
-    float  blocker      = fill_shadow_ray_max;
+    float  sun_range    = directional_ray_range(fill_shadow_ray_max);
+    float  blocker      = sun_range;
     bool   blocked      = false;
     [unroll] for (uint i = 0; i < sun_samples; ++i)
     {
@@ -75,18 +77,19 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
         float2 vis;
         if (camera_distance > 35.0f)
         {
-            vis = fill_trace_fast_opaque_shadow(origin, sample_dir, fill_shadow_ray_max);
+            vis = fill_trace_fast_opaque_shadow(origin, sample_dir, sun_range);
         }
         else if (thin_foliage)
         {
-            vis = rt_trace_canopy_transmission(origin, sample_dir, fill_shadow_ray_max);
+            vis = rt_trace_canopy_transmission(origin, sample_dir, sun_range);
         }
         else
         {
-            float hit_d = rt_trace_foliage_shadow(origin, sample_dir, fill_shadow_ray_max);
+            float hit_d = rt_trace_foliage_shadow(origin, sample_dir, sun_range);
             vis         = hit_d >= 0.0f ? float2(0.0f, hit_d) : float2(1.0f, 0.0f);
         }
 
+        vis = distant_shadow(vis, pos_ws, sample_dir, camera_distance, thin_foliage, fill_shadow_ray_max);
         float3 ray_trans = vis.x.xxx;
         float  ray_dist  = vis.x < 0.99f ? vis.y : 0.0f;
         if (vis.x > 0.0f && camera_distance < 12.0f)

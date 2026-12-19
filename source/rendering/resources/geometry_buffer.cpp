@@ -458,7 +458,7 @@ namespace spartan
         return base_offset;
     }
 
-    uint32_t GeometryBuffer::AppendInstances(const Instance* data, uint32_t count)
+    uint32_t GeometryBuffer::AppendInstances(const Instance* data, uint32_t count, uint32_t capacity)
     {
         lock_guard<mutex> lock(buffer_mutex);
 
@@ -486,6 +486,10 @@ namespace spartan
             if (World::IsPreparing() && instances.tail.empty() && instance_reserve > instances.committed)
                 instances.tail.reserve(min<size_t>(instance_reserve - instances.committed, 256ull * 1024 * 1024 / sizeof(Instance)));
             instances.tail.insert(instances.tail.end(), data, data + count);
+            // A streaming slot owns room for its largest cell, including after a
+            // trip through an empty cell. Only the live prefix is ever drawn.
+            if (capacity > count)
+                instances.tail.resize(instances.tail.size() + capacity - count);
             dirty = true;
         }
 

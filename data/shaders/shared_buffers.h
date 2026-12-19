@@ -370,6 +370,7 @@ namespace pass_visible_triangles
 {
     static const SHARED_UINT region_base = 0; // uint, 0 for the opaque half, the half capacity for the alpha half
     static const SHARED_UINT late        = 2; // bool, draw only what the late cull appended
+    static const SHARED_UINT meshlet_base = 3; // uint, offset within the current mesh dispatch range
 }
 
 namespace pass_meshlet_visualize
@@ -489,6 +490,7 @@ namespace pass_cull_phase
 {
     static const SHARED_UINT mode = 0; // uint, CULL_PHASE_MODE_*
     static const SHARED_UINT finish_stats = 1; // bool, final cull of a sampled frame
+    static const SHARED_UINT split_grids = 2; // bool, mesh draws can span two dispatches
 }
 
 // visibility_classify.hlsl / visibility_resolve.hlsl, tile classification and compute material resolve
@@ -560,6 +562,7 @@ namespace pass_ray_traced_shadows
 {
     static const SHARED_UINT light_culling       = 0; // bool
     static const SHARED_UINT local_shadow_lights = 1; // uint x nrd_local_shadow_max, light index per sigma slot, 0 is empty
+    static const SHARED_UINT distant_start       = local_shadow_lights + nrd_local_shadow_max; // float, camera distance in metres
 }
 
 // nrd_pack_shadows.hlsl and nrd_unpack_shadows.hlsl
@@ -1223,6 +1226,8 @@ struct DrawData
     // this is critical for consolidated world-spanning entities (forest trees, rocks) where the per-entity cpu check always passes and the
     // gpu would otherwise burn cull task and survivor budget on instances far beyond the artist-set max render distance
     SHARED_FLOAT  max_render_distance_squared   SHARED_DEFAULT(0.0f);
+    // Positive for the near draw, negative for its distant counterpart. Zero disables crossfading.
+    SHARED_FLOAT  instance_lod_distance         SHARED_DEFAULT(0.0f);
     SHARED_UINT   previous_vertex_offset SHARED_DEFAULT(0); // relative arena offset, zero means unchanged pose
 
     SHARED_FLOAT3 cluster_center SHARED_DEFAULT(spartan::math::Vector3::Zero);
@@ -1284,18 +1289,21 @@ struct SurvivingInstance
 #define CULL_PHASE_MODE_SNAPSHOT        0u
 #define CULL_PHASE_MODE_LATE_MESHLETS   1u
 #define CULL_PHASE_MODE_LATE_TRIANGLES  2u
+#define CULL_PHASE_MODE_EARLY_MESHLETS  3u
 
 // a dispatch dimension is capped at 65535 groups, so mesh draws lay their meshlets out in rows of this many groups
 // triangle_dispatch_args slots 4 to 7 hold the grids of slots 0 to 3, a power of two keeps every grid within 2^22 groups
 // slots 8 and 9 hold early/total and late impostor counts, slots 10 and 11 hold their 16-quad-per-group mesh grids
 #define MESH_GRID_WIDTH                 256u
+#define MESH_GRID_MAX_GROUPS            (1u << 22u)
 #define MESH_GRID_ARGS_SLOT             4u
 #define IMPOSTOR_BATCH_SIZE             16u
 #define IMPOSTOR_ARGS_SLOT              8u
 #define IMPOSTOR_GRID_ARGS_SLOT         10u
 
 // A visibility ID stores (category + 1) in the top three bits. Zero is sky.
-// Meshlet payloads use 22 bits relative to the opaque or alpha half and 7 for the triangle.
+// Meshlet payloads use 22 bits relative to the dispatch-sized block and 7 for the triangle.
+// Tags 6 and 7 address the second block in the full opaque and alpha resolve kernels.
 // Impostors use all 29 payload bits for the quad index.
 #define VIS_CATEGORY_SHIFT              29u
 #define VIS_CATEGORY_TAG(category)      (((category) + 1u) << VIS_CATEGORY_SHIFT)
@@ -1311,14 +1319,30 @@ struct SurvivingInstance
 #define VIS_CATEGORY_OPAQUE_STANDARD    3u
 #define VIS_CATEGORY_OPAQUE_TERRAIN     4u
 #define VIS_CATEGORY_COUNT              5u
+#define VIS_SECOND_BLOCK_TAG            6u
+
+inline SHARED_UINT visibility_category(SHARED_UINT id)
+{
+    const SHARED_UINT tag = id >> VIS_CATEGORY_SHIFT;
+    return tag >= VIS_SECOND_BLOCK_TAG ? tag - VIS_SECOND_BLOCK_TAG : tag - 1u;
+}
+
+inline SHARED_UINT visibility_meshlet(SHARED_UINT id)
+{
+    const SHARED_UINT block = (id >> VIS_CATEGORY_SHIFT) >= VIS_SECOND_BLOCK_TAG ? MESH_GRID_MAX_GROUPS : 0u;
+    return block | ((id >> VIS_TRI_BITS) & VIS_MESHLET_MASK);
+}
 // material flags behind the heavy g-buffer paths
 #define VIS_MATERIAL_FLAG_HEIGHT        (1u << 0)
 #define VIS_MATERIAL_FLAG_TERRAIN       (1u << 8)
 // water, road, road paint, car paint, these always need the full resolve
 #define VIS_MATERIAL_FULL_FLAGS         ((1u << 13) | (1u << 22) | (1u << 23) | (1u << 25))
-// The last slot is never dispatched. It holds surviving instances, meshlets and submitted triangles.
+// Statistics and the exact early/late survivor counts are never dispatched.
+// Keep the counts separate from the rounded grids used for indirect dispatch.
 #define GEOMETRY_STATS_SLOT             12u
-#define TRIANGLE_DISPATCH_ARGS_COUNT    (GEOMETRY_STATS_SLOT + 1u)
+#define INSTANCE_COUNT_SLOT             13u
+#define MESH_SECOND_GRID_ARGS_SLOT      (INSTANCE_COUNT_SLOT + 2u) // same order as slots 4 to 7
+#define TRIANGLE_DISPATCH_ARGS_COUNT    (MESH_SECOND_GRID_ARGS_SLOT + 4u)
 
 // gpu-driven shadow maps, one record per shadow casting draw, culled per (atlas slice, instance) by shadow_cull.hlsl
 // the lod geometry is stored twice because directional cascades bias the lod one step coarser than local lights

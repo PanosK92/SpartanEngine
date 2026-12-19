@@ -28,6 +28,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../profiling/profiler.h"
 #include "../../xr/xr.h"
 #include "../../core/thread_pool.h"
+#include "../../core/engine.h"
 #include "../../core/timer.h"
 #include <fstream>
 #ifdef _MSC_VER
@@ -188,7 +189,8 @@ namespace spartan
         FrameResource& frame = m_frame_resources[m_frame_resource_index];
         const bool reduced = cvar_debug_renderdoc.GetValue() || m_frame_resource_index >= renderer_draw_data_buffer_count;
         const uint32_t max_instances = reduced ? 2 * 1024 * 1024 : renderer_max_instance_cull_entries;
-        const uint32_t max_meshlets = reduced ? 1024 * 1024 : renderer_max_meshlet_instances;
+        const uint32_t max_meshlets = reduced ? 1024 * 1024 :
+            (RHI_Device::Caps().mesh_shaders ? renderer_max_meshlet_instances : 4u * 1024u * 1024u);
         // Dense scatter can double the draw list when the first nearby clusters
         // refine. Reserve that headroom before driving reaches those clusters,
         // avoiding four consecutive mapped buffer allocations on the render path.
@@ -1517,7 +1519,7 @@ namespace spartan
             bool async             = true,
             RHI_Vertex_Type vtype  = RHI_Vertex_Type::Max,
             const char* define     = nullptr,
-            const char* define_ext = nullptr,
+            bool ray_tracing       = false,
             const char* define2    = nullptr
         )
         {
@@ -1527,9 +1529,11 @@ namespace spartan
             {
                 slot->AddDefine(define);
             }
-            if (define_ext)
+            if (ray_tracing)
             {
-                slot->AddDefine(define_ext);
+                slot->AddDefine("RAY_TRACING_ENABLED");
+                if (RHI_Device::Caps().ray_tracing_clusters)
+                    slot->AddDefine("RT_CLUSTER_GEOMETRY");
             }
             if (define2)
             {
@@ -1537,6 +1541,33 @@ namespace spartan
             }
             slot->Compile(type, path, async, vtype);
         }
+
+        struct DistantShadowShader
+        {
+            Renderer_Shader id;
+            RHI_Shader_Type stage;
+            const char* file;
+        };
+
+        constexpr DistantShadowShader distant_shadow_shaders[] =
+        {
+            { Renderer_Shader::shadows_ray_generation_distant_r,  RHI_Shader_Type::RayGeneration, "ray_traced_shadows.hlsl" },
+            { Renderer_Shader::ray_traced_shadows_fill_distant_c, RHI_Shader_Type::Compute,       "ray_traced_shadows_fill.hlsl" },
+        };
+    }
+
+    // Request the extra ray query only for scenes that use a second shadow TLAS.
+    // Start compiling while the initial set of bottom-level structures is built.
+    void Renderer::RequestDistantShadowShaders()
+    {
+#if defined(API_GRAPHICS_D3D12)
+        if (GetShader(distant_shadow_shaders[0].id))
+            return;
+
+        const string dir = ResourceCache::GetResourceDirectory(ResourceDirectory::Shaders) + "/";
+        for (const auto& e : distant_shadow_shaders)
+            compile_shader(e.id, e.stage, dir + e.file, true, RHI_Vertex_Type::Max, "RT_DISTANT_SHADOWS", true);
+#endif
     }
 
     void Renderer::CreateShaders()
@@ -1592,7 +1623,7 @@ namespace spartan
 
             // light
             { Renderer_Shader::light_integration_c,                   RHI_Shader_Type::Compute, "light_integration.hlsl"                                                    },
-            { Renderer_Shader::light_c,                               RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, rt ? "RAY_TRACING_ENABLED" : nullptr },
+            { Renderer_Shader::light_c,                               RHI_Shader_Type::Compute, "light.hlsl"                                                                  },
             { Renderer_Shader::light_standard_c,                      RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_STANDARD" },
             { Renderer_Shader::light_standard_lean_c,                 RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_FRAME_LEAN", true, true },
             { Renderer_Shader::light_standard_masked_c,               RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "LIGHT_FRAME_LEAN", true, true, "LIGHT_MASKS_ONLY" },
@@ -1794,7 +1825,7 @@ namespace spartan
             { Renderer_Shader::texture_compress_bc7_c,                RHI_Shader_Type::Compute, "texture_compress_bc7.hlsl",                  RHI_Vertex_Type::Max, nullptr,                         true },
         };
 
-        static_assert(size(table) == static_cast<size_t>(Renderer_Shader::max));
+        static_assert(size(table) + size(distant_shadow_shaders) == static_cast<size_t>(Renderer_Shader::max));
 
         for (const ShaderEntry& e : table)
         {
@@ -1827,12 +1858,16 @@ namespace spartan
                 e.id == Renderer_Shader::particle_volume_composite_c ||
                 e.id == Renderer_Shader::fog_sky_visibility_c ||
                 e.id == Renderer_Shader::fog_inject_c ||
+                e.id == Renderer_Shader::light_c ||
                 e.id == Renderer_Shader::light_standard_c ||
                 e.id == Renderer_Shader::reflections_apply_c ||
                 e.id == Renderer_Shader::transparent_p;
-            const char* define_ext = (rt && needs_ray_tracing_define) ? "RAY_TRACING_ENABLED" : nullptr;
-            compile_shader(e.id, e.stage, sd + e.file, e.async, e.vtype, e.define, define_ext, e.define2);
+            compile_shader(e.id, e.stage, sd + e.file, e.async, e.vtype, e.define, rt && needs_ray_tracing_define, e.define2);
         }
+#if defined(API_GRAPHICS_D3D12)
+        if (rt && Engine::HasArgument("--bake-shaders"))
+            RequestDistantShadowShaders();
+#endif
     }
 
     void Renderer::CreateFonts()
@@ -2384,21 +2419,46 @@ namespace spartan
             if (fr.geometry_pending)
             {
                 const auto* counts = static_cast<const Sb_IndirectDispatchArgs*>(fr.geometry_readback->GetMappedData());
-                GeometryStats& stats = state().geometry_stats;
-                stats = {};
-                if (counts && fr.geometry_candidates && counts->group_count_x <= fr.geometry_candidates)
+                if (counts && fr.meshlet_limit)
                 {
-                    stats.instances = counts->group_count_x;
-                    stats.meshlets = counts->group_count_y;
-                    stats.triangles = counts->group_count_z;
-                    stats.culled_percent = 100.0f * (fr.geometry_candidates - stats.instances) / fr.geometry_candidates;
-                    stats.valid = true;
-                    state().last_geometry_result_sec = Timer::GetTimeSec();
+                    const uint32_t used = max(counts[0].group_count_x, counts[1].group_count_x);
+                    static bool warned = false;
+                    if (used >= fr.meshlet_limit && !warned)
+                    {
+                        SP_LOG_WARNING("Meshlet cull reached %u entries in a region. Later geometry may be dropped.", fr.meshlet_limit);
+                        warned = true;
+                    }
+                    static const bool trace = Engine::HasArgument("--trace-culling");
+                    if (trace)
+                    {
+                        static uint32_t peak = 0;
+                        const uint32_t tests = max(counts[INSTANCE_COUNT_SLOT].group_count_x, counts[INSTANCE_COUNT_SLOT + 1].group_count_x);
+                        if (used > peak)
+                        {
+                            peak = used;
+                            SP_LOG_INFO("Cull peak: %u/%u meshlets in busiest region, %u instances in busiest pass", used, fr.meshlet_limit, tests);
+                        }
+                    }
+                }
+                if (fr.geometry_candidates)
+                {
+                    GeometryStats& stats = state().geometry_stats;
+                    stats = {};
+                    if (counts && counts[GEOMETRY_STATS_SLOT].group_count_x <= fr.geometry_candidates)
+                    {
+                        stats.instances = counts[GEOMETRY_STATS_SLOT].group_count_x;
+                        stats.meshlets = counts[GEOMETRY_STATS_SLOT].group_count_y;
+                        stats.triangles = counts[GEOMETRY_STATS_SLOT].group_count_z;
+                        stats.culled_percent = 100.0f * (fr.geometry_candidates - stats.instances) / fr.geometry_candidates;
+                        stats.valid = true;
+                        state().last_geometry_result_sec = Timer::GetTimeSec();
+                    }
                 }
             }
         }
         fr.retired_taau_history.reset();
         fr.geometry_candidates = 0;
+        fr.meshlet_limit = 0;
         fr.geometry_pending = false;
 
         // the secondary slot of the same ring position completes with this frame

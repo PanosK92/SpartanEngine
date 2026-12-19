@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common.hlsl"
 #include "rt_visibility.hlsl"
 #include "ray_traced_shadows_sampling.hlsl"
+#include "distant_shadows.hlsl"
 //==========================
 
 // blockers beyond this distance are treated as non occluding, prunes traversal through the far tlas
@@ -269,7 +270,8 @@ void ray_gen()
             // two-sided blade cannot shift the canopy sample sideways by twice the bias.
             float3 sun_normal = receiver.is_grass_blade() ? light_dir : offset_normal;
             float3 transmission = 0.0f;
-            float blocker = SHADOW_RAY_MAX_DISTANCE;
+            const float sun_range = directional_ray_range(SHADOW_RAY_MAX_DISTANCE);
+            float blocker = sun_range;
             bool blocked = false;
             const uint sun_samples = 2u;
             float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir);
@@ -282,11 +284,12 @@ void ray_gen()
                 // Keep the ray queries inside distinct branches. A select may run all three.
                 float2 vis;
                 [branch] if (camera_distance > 35.0f)
-                    vis = trace_fast_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE);
+                    vis = trace_fast_opaque_shadow(origin, sample_dir, sun_range);
                 else if (thin_foliage)
-                    vis = rt_trace_canopy_transmission(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE);
+                    vis = rt_trace_canopy_transmission(origin, sample_dir, sun_range);
                 else
-                    vis = trace_opaque_shadow(origin, sample_dir, SHADOW_RAY_MAX_DISTANCE);
+                    vis = trace_opaque_shadow(origin, sample_dir, sun_range);
+                vis = distant_shadow(vis, pos_ws, sample_dir, camera_distance, thin_foliage, SHADOW_RAY_MAX_DISTANCE);
                 float4 glass = float4(vis.x.xxx, -1.0f);
                 [branch] if (vis.x > 0.0f && camera_distance < 12.0f)
                     glass = trace_glass_shadow(vis.x, origin, sample_dir, min(SHADOW_RAY_MAX_DISTANCE, 12.0f));

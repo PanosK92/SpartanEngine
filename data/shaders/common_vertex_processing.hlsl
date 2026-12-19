@@ -1245,6 +1245,17 @@ uint impostor_texel_address(uint table, uint2 coord, uint resolution, uint layer
     return _draw.impostor_texel_offset + offset + (local.y * impostor_tile_size + local.x) * layers * 2u;
 }
 
+// The instance culler submits both representations in this band. Both draws
+// evaluate the same root distance, even for submeshes with different bounds.
+static const float STREAM_LOD_BEGIN = 0.80f;
+float stream_lod_coverage(float split, float3 root)
+{
+    float f = 1.0f - smoothstep(STREAM_LOD_BEGIN, 1.0f, distance(root, buffer_frame.camera_position) / abs(split));
+    // Regular prepass vertices use 2. Negative values encode the far draw
+    // and its complementary threshold without another interpolator.
+    return split < 0.0f ? -1.0f - f : (f >= 1.0f ? 2.0f : f);
+}
+
 static const float TREE_IMPOSTOR_FADE_BAND = 1.65f;
 
 // Returns t in [0, 1]: 0 = 100% impostor, 1 = 100% 3D geometry, (0, 1) = dithered crossfade band.

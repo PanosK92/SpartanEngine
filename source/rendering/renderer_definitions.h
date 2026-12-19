@@ -90,8 +90,12 @@ namespace spartan
     // Preserve the old instance budget, plus one partial batch per possible draw.
     const uint32_t renderer_max_instance_cull_entries = 8 * 1024 * 1024;
     const uint32_t renderer_max_cull_tasks = renderer_max_instance_cull_entries / 64 + renderer_max_indirect_draws;
-    // meshlet cull survivors, bounded by the visible meshlets of the instance cull survivors
+    // Per region. D3D12 can issue a second mesh dispatch for dense views.
+#if defined(API_GRAPHICS_D3D12)
+    const uint32_t renderer_max_meshlet_instances  = 8 * 1024 * 1024;
+#else
     const uint32_t renderer_max_meshlet_instances  = 4 * 1024 * 1024;
+#endif
     // triangle cull survivors, packed (meshlet_instance, triangle), overflow silently drops late triangles
     const uint32_t renderer_max_visible_triangles  = 16 * 1024 * 1024;
     // opaque survivors grow from 0 and alpha tested from here, so the prepass can draw the opaque half with no pixel shader
@@ -233,6 +237,7 @@ namespace spartan
 
         // ray-tracing
         tlas = 5,
+        distant_shadow_tlas = 26,
 
         // other
         ssao = 6,
@@ -308,6 +313,7 @@ namespace spartan
         ocean_normal       = 13, // assembled slope + foam
         tex5          = 14,
         geometry_info = 20, // ray tracing geometry info buffer
+        distant_shadow_geometry = 96, // one read-only geometry record per distant caster group
         // restir reservoir uav bindings
         reservoir0    = 21,
         reservoir1    = 22,
@@ -471,6 +477,8 @@ namespace spartan
         // ray traced shadows
         shadows_ray_generation_r,
         ray_traced_shadows_fill_c,
+        shadows_ray_generation_distant_r,
+        ray_traced_shadows_fill_distant_c,
         nrd_pack_shadows_c,
         nrd_unpack_shadows_c,
         path_tracing_c,

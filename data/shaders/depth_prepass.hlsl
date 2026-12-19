@@ -17,6 +17,8 @@ gbuffer_vertex main_vs(uint vertex_id : SV_VertexID, uint view_id : SV_ViewID)
     gbuffer_vertex vertex = transform_draw_vertex(input, mi.instance_index, view_id);
 
     vertex.uv_misc.w = 2.0f;
+    if (_draw.instance_lod_distance != 0.0f)
+        vertex.uv_misc.w = stream_lod_coverage(_draw.instance_lod_distance, mul(input.instance_transform, _draw.transform)[3].xyz);
     if ((_draw.flags & draw_flag_impostor) != 0u)
     {
         vertex.uv_misc.z = -1.0f - (float)meshlet_instance_draw_index(mi);
@@ -38,22 +40,24 @@ void test_cutout(uint material_index, float4 uv_misc, float4 position)
 
     MaterialParameters material = GetMaterial();
     const bool is_impostor = uv_misc.z < -0.5f;
-    if (!material.is_alpha_tested() && !is_impostor)
+    const bool distant = uv_misc.w < 0.0f;
+    // Opposite sides of the same noise threshold keep the overlap hole-free.
+    // Opaque bark also participates before returning from the cutout path.
+    // Normal cutouts use 2 and fully faded-in crowns use -1. Neither needs a noise fetch.
+    [branch] if (distant ? uv_misc.w < -1.0f : uv_misc.w < 1.5f)
     {
-        return;
-    }
-
-    // complementary screen-door dither across the 3D-tree <-> impostor transition band
-    if (uv_misc.w < 1.5f)
-    {
+        float coverage = distant ? -uv_misc.w - 1.0f : uv_misc.w;
         float d = noise_blue(position.xy, false);
-        if (is_impostor ? (d < uv_misc.w) : (d >= uv_misc.w))
+        if ((is_impostor || distant) ? (d < coverage) : (d >= coverage))
             discard;
     }
+    if (!material.is_alpha_tested() && !is_impostor)
+        return;
 
-    const float alpha_threshold = material.is_hair()
-        ? get_hair_alpha_threshold(position.xy, material.alpha_cutoff, is_taa_enabled())
-        : ((linearize_depth(position.z) >= 4000.0f) ? 0.0f : saturate(material.alpha_cutoff));
+    // Preserve alpha coverage even when viewing a crown atlas edge-on or beyond 4 km.
+    float alpha_threshold = (!distant && linearize_depth(position.z) >= 4000.0f) ? 0.0f : saturate(material.alpha_cutoff);
+    [branch] if (material.is_hair())
+        alpha_threshold = get_hair_alpha_threshold(position.xy, material.alpha_cutoff, is_taa_enabled());
 
     // impostor cards carry -(draw index + 1) in z so the texel lookup can reach their draw record,
     // opaque sub-meshes (bark) still need the cutout, their card is empty outside the baked silhouette
@@ -65,7 +69,17 @@ void test_cutout(uint material_index, float4 uv_misc, float4 position)
         return;
     }
 
-    float a = GET_TEXTURE(material_texture_index_albedo).Sample(samplers[sampler_bilinear_wrap], uv_misc.xy).a;
+#if defined(API_WEBGPU)
+    // WebGPU expands the fixed sampler array into separate bindings.
+    float a = distant
+        ? GET_TEXTURE(material_texture_index_albedo).Sample(samplers[sampler_anisotropic_wrap], uv_misc.xy).a
+        : GET_TEXTURE(material_texture_index_albedo).Sample(samplers[sampler_bilinear_wrap], uv_misc.xy).a;
+#else
+    // Select a single sampler before the implicit-derivative fetch. Selecting
+    // between two sampled values can issue an anisotropic fetch for every leaf.
+    uint filter_index = distant ? sampler_anisotropic_wrap : sampler_bilinear_wrap;
+    float a = GET_TEXTURE(material_texture_index_albedo).Sample(samplers[NonUniformResourceIndex(filter_index)], uv_misc.xy).a;
+#endif
     if (a <= alpha_threshold)
         discard;
 }

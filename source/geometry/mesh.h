@@ -28,6 +28,7 @@ namespace spartan
     class RHI_Buffer;
     class RHI_AccelerationStructure;
     struct RHI_BlasBuildItem;
+    struct RHI_ClusterGeometry;
     class RHI_CommandList;
     struct Skeleton;
 
@@ -219,6 +220,7 @@ namespace spartan
             uint32_t sub_mesh_index,
             bool allow_update,
             bool finest,
+            bool clustered,
             uint64_t vertex_buffer_address,
             uint32_t vertex_stride,
             uint64_t index_buffer_address,
@@ -355,15 +357,17 @@ namespace spartan
             GeometryRange range{};
             bool built = false;
             bool failed = false;
+            std::shared_ptr<const RHI_ClusterGeometry> clusters;
             struct Decoded
             {
                 std::vector<RHI_Vertex_PosTexNorTan> vertices;
                 std::vector<uint32_t> indices;
+                std::shared_ptr<const RHI_ClusterGeometry> clusters;
             };
             std::future<Decoded> pending;
         };
         bool NeedsReferenceGeometry(uint32_t index) const;
-        bool PrepareReferenceGeometry(uint32_t index);
+        bool PrepareReferenceGeometry(uint32_t index, bool clustered = false);
         std::vector<ReferenceGeometry> m_reference_geometry;
 
         // acceleration structures

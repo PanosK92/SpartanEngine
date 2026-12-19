@@ -601,6 +601,10 @@ GrassGround grass_ground_evaluate(float3 position_world, float3 normal_world, fl
         uint channel  = (uint)gate.w;
         float grass_w = channel == 0u ? mask.r : (channel == 1u ? mask.g : mask.b);
         biome         = saturate((grass_w - gate.x) / grass_biome_gain);
+        // Both density and clearing are zero outside the biome. Skip the patch noise there.
+        [branch]
+        if (biome == 0.0f)
+            return ground;
         if (channel == 0u)
             biome *= grass_understory(position_world.xz, mask.g);
     }
@@ -1487,22 +1491,37 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             float  shrub_atten  = 1.0f - smoothstep(2.20f, 8.00f, terrain_footprint);
 
             // Scale 1 (~0.7m): fine grass tuft texture + analytic slope gradient
-            float  tuft_c       = grass_value_noise(p_xz * 1.45f, 0x71bu) * 0.5f + 0.5f;
-            float  tuft_x       = grass_value_noise((p_xz + float2(0.28f, 0.0f)) * 1.45f, 0x71bu) * 0.5f + 0.5f;
-            float  tuft_z       = grass_value_noise((p_xz + float2(0.0f, 0.28f)) * 1.45f, 0x71bu) * 0.5f + 0.5f;
+            float tuft_c = 0.5f, tuft_x = 0.5f, tuft_z = 0.5f;
+            [branch]
+            if (fine_atten != 0.0f)
+            {
+                tuft_c = grass_value_noise(p_xz * 1.45f, 0x71bu) * 0.5f + 0.5f;
+                tuft_x = grass_value_noise((p_xz + float2(0.28f, 0.0f)) * 1.45f, 0x71bu) * 0.5f + 0.5f;
+                tuft_z = grass_value_noise((p_xz + float2(0.0f, 0.28f)) * 1.45f, 0x71bu) * 0.5f + 0.5f;
+            }
             float  far_tuft     = lerp(0.5f, tuft_c, fine_atten);
 
             // Scale 2 (~3.0m): rolling meadow hummocks & tall grass waves (matches growth_field)
-            float  clump_c      = grass_value_noise(p_xz * 0.34f, 0x94du) * 0.5f + 0.5f;
-            float  clump_x      = grass_value_noise((p_xz + float2(0.9f, 0.0f)) * 0.34f, 0x94du) * 0.5f + 0.5f;
-            float  clump_z      = grass_value_noise((p_xz + float2(0.0f, 0.9f)) * 0.34f, 0x94du) * 0.5f + 0.5f;
+            float clump_c = 0.5f, clump_x = 0.5f, clump_z = 0.5f;
+            [branch]
+            if (clump_atten != 0.0f)
+            {
+                clump_c = grass_value_noise(p_xz * 0.34f, 0x94du) * 0.5f + 0.5f;
+                clump_x = grass_value_noise((p_xz + float2(0.9f, 0.0f)) * 0.34f, 0x94du) * 0.5f + 0.5f;
+                clump_z = grass_value_noise((p_xz + float2(0.0f, 0.9f)) * 0.34f, 0x94du) * 0.5f + 0.5f;
+            }
             float  far_clump    = lerp(0.5f, clump_c, clump_atten);
 
             // Scale 3 (~8.5m): distant low evergreen scrub / fern / garrigue cushions visible out to kilometres
             float  scrub_n      = grass_value_noise(p_xz * 0.12f, 0x4e9u) * 0.5f + 0.5f;
-            float  scrub_nx     = grass_value_noise((p_xz + float2(2.2f, 0.0f)) * 0.12f, 0x4e9u) * 0.5f + 0.5f;
-            float  scrub_nz     = grass_value_noise((p_xz + float2(0.0f, 2.2f)) * 0.12f, 0x4e9u) * 0.5f + 0.5f;
             float  scrub_mask   = smoothstep(0.58f, 0.84f, scrub_n) * grass_ring * lerp(0.35f, 1.0f, smoothstep(40.0f, 180.0f, distance));
+            float scrub_nx = scrub_n, scrub_nz = scrub_n;
+            [branch]
+            if (scrub_mask != 0.0f && shrub_atten != 0.0f)
+            {
+                scrub_nx = grass_value_noise((p_xz + float2(2.2f, 0.0f)) * 0.12f, 0x4e9u) * 0.5f + 0.5f;
+                scrub_nz = grass_value_noise((p_xz + float2(0.0f, 2.2f)) * 0.12f, 0x4e9u) * 0.5f + 0.5f;
+            }
 
             // Analytic canopy normal relief (tuft roughness + hummock rolls + rounded scrub cushions)
             float2 grad_xz      = float2(tuft_x - tuft_c, tuft_z - tuft_c) * (1.15f * fine_atten)
@@ -1519,7 +1538,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             // Subtle mid-to-far wildflower drift flecks inside lush meadows so blooms hand off softly past the flower rings
             float  flower_band  = smoothstep(30.0f, 100.0f, distance) * (1.0f - smoothstep(260.0f, 650.0f, distance));
             float  flower_core  = smoothstep(0.52f, 0.85f, grass_ground.density) * flower_band * (1.0f - scrub_mask);
-            if (flower_core > 0.01f)
+            if (flower_core > 0.01f && fine_atten != 0.0f)
             {
                 float fl_drift  = grass_value_noise(p_xz * 0.11f, 0x2b3u) * 0.5f + 0.5f;
                 float fl_fleck  = grass_value_noise(p_xz * 0.92f, 0x617u) * 0.5f + 0.5f;

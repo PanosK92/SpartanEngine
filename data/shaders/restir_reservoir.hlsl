@@ -2429,7 +2429,7 @@ float3 trace_shift_transmittance(PathSample src, float3 dst_pos, float3 dst_norm
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            rt_candidate_opaque(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(),
+            rt_candidate_opaque(query.CandidateInstanceIndex(), RT_CANDIDATE_PRIMITIVE(query),
                 query.CandidateTriangleBarycentrics(), ray.Origin + ray.Direction * query.CandidateTriangleRayT()))
             query.CommitNonOpaqueTriangleHit();
     }

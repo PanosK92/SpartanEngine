@@ -39,7 +39,7 @@ int4 unpack_cone_axis_cutoff(uint packed)
 [numthreads(meshlet_cull_group_size, 1, 1)]
 void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThreadID)
 {
-    uint surv_index = group_id.x;
+    uint surv_index = group_id.x + group_id.z * MESH_GRID_WIDTH;
     uint lid        = group_thread_id.x;
 
     float max_mip_level         = pass_float(pass_indirect_cull::max_hiz_mip);
@@ -50,6 +50,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThread
     bool  late                  = pass_bool(pass_indirect_cull::late);
     bool  history_hiz           = pass_bool(pass_indirect_cull::history_hiz);
     float depth_bias            = pass_float(pass_indirect_cull::hiz_depth_bias);
+
+    // The last grid row can be partial. Check before fetching a survivor.
+    if (surv_index >= triangle_dispatch_args[INSTANCE_COUNT_SLOT + (late ? 1u : 0u)].group_count_x)
+        return;
 
     // wave-uniform, the compiler scalarizes the plane extraction across the wave
     float4 plane_l, plane_r, plane_b, plane_t;
@@ -195,11 +199,18 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThread
                     }
                 }
 
-                // draws marked to bypass the hi-z are drawn whole by the early cull
+                // Skip both pyramid walks for rejected meshlets. A surviving
+                // meshlet already emitted by the early pass needs no retry.
                 if (late)
                 {
-                    bool drawn_early = instance_drawn_early && (skip_hiz || !history_hiz || sphere_hiz_visible_history(tex2, center_world, radius_world, max_mip_level, depth_bias));
-                    is_visible       = is_visible && !drawn_early && (skip_hiz || sphere_hiz_visible(tex, center_world, radius_world, max_mip_level, depth_bias));
+                    [branch] if (is_visible && instance_drawn_early)
+                    {
+                        is_visible = history_hiz && !skip_hiz;
+                        if (is_visible)
+                            is_visible = !sphere_hiz_visible_history(tex2, center_world, radius_world, max_mip_level, depth_bias);
+                    }
+                    [branch] if (is_visible && !skip_hiz)
+                        is_visible = sphere_hiz_visible(tex, center_world, radius_world, max_mip_level, depth_bias);
                 }
                 // Phase A does not schedule a late retry for a single meshlet
                 // that passed its instance test. Keep that result on disocclusion.
@@ -214,21 +225,17 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThread
         uint wave_count = WaveActiveCountBits(is_visible);
         uint lane_off   = WavePrefixCountBits(is_visible);
         uint wave_base  = 0u;
-        uint overflow_u = 0u;
         uint args_slot  = (split_opaque_alpha && is_alpha) ? 1u : 0u;
         uint write_base = (split_opaque_alpha && is_alpha) ? region_cap : 0u;
         uint half_cap   = split_opaque_alpha ? region_cap : max_meshlet_instances;
         if (WaveIsFirstLane() && wave_count > 0u)
         {
             InterlockedAdd(triangle_dispatch_args[args_slot].group_count_x, wave_count, wave_base);
-            overflow_u = (wave_base + wave_count) > half_cap ? 1u : 0u;
+            // Only the lane reserving this range needs to clamp the counter.
+            if (wave_base + wave_count > half_cap)
+                InterlockedMin(triangle_dispatch_args[args_slot].group_count_x, half_cap);
         }
         wave_base  = WaveReadLaneFirst(wave_base);
-        overflow_u = WaveReadLaneFirst(overflow_u);
-
-        // clamp group_count_x to the survivor cap, the triangle pass guards on mi_idx but a runaway dispatch can still hit the hw ceiling
-        if (overflow_u != 0u && WaveIsFirstLane())
-            InterlockedMin(triangle_dispatch_args[args_slot].group_count_x, half_cap);
 
         // Mesh shaders emit these triangles directly. The vertex path has its own
         // triangle cull and reports its final indirect draw counts instead.

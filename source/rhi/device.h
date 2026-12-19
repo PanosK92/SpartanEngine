@@ -53,6 +53,7 @@ namespace spartan
         bool     dlss                                     = false;
         bool     metalfx                                  = false;
         bool     ray_tracing                              = false;
+        bool     ray_tracing_clusters                     = false;
         bool     mesh_shaders                             = false;
         bool     tessellation                             = true;
         // whether a vertex shader can recover firstInstance from an indirect draw

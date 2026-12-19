@@ -48,7 +48,7 @@ void main_ms(
     const uint list_base  = pass_uint(pass_visible_triangles::region_base);
     const bool want_alpha = list_base != 0u;
     const uint category   = want_alpha ? 1u : 0u;
-    const uint mesh_group = group_id.x + group_id.y * MESH_GRID_WIDTH;
+    const uint mesh_group = pass_uint(pass_visible_triangles::meshlet_base) + group_id.x + group_id.y * MESH_GRID_WIDTH;
     const uint mesh_count = cull_phase[CULL_PHASE_MESHLET_COUNT + category];
     const uint mi_idx     = list_base + mesh_group;
 

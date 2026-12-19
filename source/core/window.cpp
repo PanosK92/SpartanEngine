@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "window.h"
 #include "game_manifest.h"
+#include <charconv>
 #include "progress_tracker.h"
 #include "../input/input.h"
 #include "../display/display.h"
@@ -420,7 +421,7 @@ namespace spartan
         }
     }
 
-    void Window::Initialize()
+    void Window::Initialize(const vector<string>& args)
     {
         // set the process to be per monitor DPI aware - Windows 10 v1607+ (Creators Update)
         #ifdef _WIN32
@@ -504,6 +505,30 @@ namespace spartan
         {
             width  = max(game.window_width, 640u);
             height = max(game.window_height, 360u);
+        }
+
+        // Choose a capture size independently of the desktop and the user's saved settings.
+        if (headless)
+        {
+            constexpr string_view prefix = "--headless-size=";
+            for (const auto& arg : args)
+            {
+                if (!arg.starts_with(prefix)) continue;
+                const char* end = arg.data() + arg.size();
+                uint32_t w = 0, h = 0;
+                const auto x = from_chars(arg.data() + prefix.size(), end, w);
+                if (x.ec == errc{} && x.ptr < end && *x.ptr == 'x')
+                {
+                    const auto y = from_chars(x.ptr + 1, end, h);
+                    if (y.ec == errc{} && y.ptr == end && w >= 320 && h >= 180 && w <= 8192 && h <= 8192)
+                    {
+                        width = w;
+                        height = h;
+                        break;
+                    }
+                }
+                SP_LOG_WARNING("Invalid headless capture size '%s'", arg.c_str());
+            }
         }
 
         // Creating a visible maximized window can cover the banner before Hide()

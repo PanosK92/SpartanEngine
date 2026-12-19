@@ -1338,6 +1338,7 @@ namespace spartan
             if (!io.geometry_upload_bytes)
             {
                 world_progress.SetStep("Uploading world geometry");
+                Render::UpdateInstanceStreams(GetRenderSceneData(), GetCamera());
                 GeometryBuffer::SaveWorldLoadCapacity(GetResourceDirectory());
                 io.geometry_upload_bytes = max<uint64_t>(GeometryBuffer::GetPendingUploadBytes(), 1);
             #if defined(__EMSCRIPTEN__)
@@ -1495,6 +1496,7 @@ namespace spartan
             Animator::BeginSkinningBatch();
             SP_PROFILE_CPU_START("world_render_tick");
             const auto& all_render_entries = GetRenderSceneData();
+            Render::UpdateInstanceStreams(all_render_entries, GetCamera());
             SP_PROFILE_CPU_START("world_spatial_update");
             static vector<Render*> changed;
             {

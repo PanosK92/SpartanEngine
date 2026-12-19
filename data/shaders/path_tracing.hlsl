@@ -53,7 +53,7 @@ RaySurface pt_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF)
             continue;
         // only cutouts discard by texture alpha, opaque materials ignore it and blending is resolved per hit
         MaterialParameters mat = material_parameters[geometry_infos[query.CandidateInstanceIndex()].material_index];
-        if (!mat.is_alpha_tested() || rt_candidate_opaque(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(),
+        if (!mat.is_alpha_tested() || rt_candidate_opaque(query.CandidateInstanceIndex(), RT_CANDIDATE_PRIMITIVE(query),
                 query.CandidateTriangleBarycentrics(), ray.Origin + ray.Direction * query.CandidateTriangleRayT()))
             query.CommitNonOpaqueTriangleHit();
     }
@@ -61,7 +61,7 @@ RaySurface pt_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF)
         return (RaySurface)0;
     float2 b = query.CommittedTriangleBarycentrics();
     return ray_surface_reconstruct(query.CommittedRayT(), query.CommittedInstanceIndex(),
-        query.CommittedPrimitiveIndex(), float3(1.0f - b.x - b.y, b), ray, cone, instance_mask == 0x8Fu);
+        RT_COMMITTED_PRIMITIVE(query), float3(1.0f - b.x - b.y, b), ray, cone, instance_mask == 0x8Fu);
 #endif
 }
 

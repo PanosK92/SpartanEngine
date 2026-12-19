@@ -50,10 +50,29 @@ namespace spartan
 
     namespace Renderer
     {
-        // One hit record per TLAS instance. Reference captures include an
-        // extended scatter range and can request more slots during a rebuild.
-        inline constexpr uint32_t geometry_info_capacity = rhi_max_array_size * 4u;
+        // One hit record per TLAS instance. ReSTIR's remap matches the initial allocation.
+        // Hybrid and reference builds can grow the table to 38 MiB at 152 bytes per record.
+        inline constexpr uint32_t geometry_info_capacity     = rhi_max_array_size * 4u;
+        inline constexpr uint32_t geometry_info_max_capacity = geometry_info_capacity * 4u;
         RHI_Buffer* ResizeGeometryInfoBuffer(uint32_t capacity);
+        void RequestDistantShadowShaders();
+
+        // Static shadow casters share a hit record per instanced render. The camera
+        // and sun direction affect only the rays, never membership of this TLAS.
+        struct DistantShadowState
+        {
+            struct Source
+            {
+                uint64_t render_id, transform_revision, instance_revision, blas_address;
+                uint32_t count, mask, flags;
+                bool operator==(const Source&) const = default;
+            };
+            std::vector<Source> sources;
+            std::vector<Sb_GeometryInfo> geometry;
+            std::unique_ptr<RHI_AccelerationStructure> tlas;
+            std::unique_ptr<RHI_Buffer> buffer;
+            float start = 0.0f;
+        };
 
         // materials whose property values alone moved in the scan HaveMaterialsChangedThisFrame last ran, they keep
         // their slot and their textures, so the upload rewrites their entries instead of repacking every material
@@ -84,6 +103,7 @@ namespace spartan
             std::shared_ptr<RHI_Buffer> geometry_readback;
             std::shared_ptr<RHI_Texture> retired_taau_history;
             uint32_t geometry_candidates = 0;
+            uint32_t meshlet_limit = 0;
             bool geometry_pending = false;
             RHI_SyncPrimitive* completion_timeline = nullptr;
             uint64_t completion_value = 0;
@@ -640,6 +660,7 @@ namespace spartan
             uint32_t m_count_shading_lights;
             uint32_t m_volumetric_light_count;
             std::unique_ptr<RHI_AccelerationStructure> m_tlas;
+            DistantShadowState distant_shadows;
             math::Vector2                 m_resolution_render;
             math::Vector2                 m_resolution_output;
             RHI_Viewport                  m_viewport;

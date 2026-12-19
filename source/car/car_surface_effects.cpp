@@ -26,6 +26,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../math/ray.h"
 #include "../physics/physics_world.h"
 #include <atomic>
+#include <bit>
 #include <map>
 #include <array>
 
@@ -173,6 +174,34 @@ namespace spartan
         struct Triangle { Vector3 a, b, c; };
         struct Node { BoundingBox box; uint32_t first = 0, count = 0, left = 0, right = 0; };
 
+        // Spray traces many short segments against the same car pose. Test four
+        // boxes at once and visit the surviving parts in their original order.
+        struct alignas(16) BoxPacket
+        {
+            float min_x[4], min_y[4], min_z[4], max_x[4], max_y[4], max_z[4];
+
+            void Set(size_t lane, const BoundingBox& box)
+            {
+                const auto& lo = box.GetMin();
+                const auto& hi = box.GetMax();
+                min_x[lane] = lo.x; min_y[lane] = lo.y; min_z[lane] = lo.z;
+                max_x[lane] = hi.x; max_y[lane] = hi.y; max_z[lane] = hi.z;
+            }
+
+            uint32_t Overlap(const Vector3& lo, const Vector3& hi) const
+            {
+                const auto outside = [](const float* lower, const float* upper, float a, float b)
+                {
+                    return _mm_or_ps(_mm_cmpgt_ps(_mm_load_ps(lower), _mm_set1_ps(b)),
+                                     _mm_cmplt_ps(_mm_load_ps(upper), _mm_set1_ps(a)));
+                };
+                const __m128 x = outside(min_x, max_x, lo.x, hi.x);
+                const __m128 y = outside(min_y, max_y, lo.y, hi.y);
+                const __m128 z = outside(min_z, max_z, lo.z, hi.z);
+                return 15u ^ _mm_movemask_ps(_mm_or_ps(_mm_or_ps(x, y), z));
+            }
+        };
+
         // A segment in the receiver's mesh space. Both sides of a thin panel
         // stop spray. Ray::HitDistance culls the back face of each winding.
         struct Segment
@@ -300,6 +329,7 @@ namespace spartan
             int wheel = -1;
             std::shared_ptr<CollisionMesh> collision;
             std::vector<Node> tire_meshlets;
+            std::vector<BoxPacket> tire_bounds;
 
             // The cage writes live vertices every physics step. Keep only
             // conservative meshlet bounds and index ranges for these surfaces,
@@ -312,6 +342,7 @@ namespace spartan
                 // Same 6 cm world-space envelope as CarPhysics::update_tire_bounds.
                 const Vector3 margin = transform.Inverted().Transposed().GetScale().Abs() * 0.06f;
                 tire_meshlets.reserve(range.meshlet_count);
+                tire_bounds.resize((range.meshlet_count + 3) / 4);
                 for (uint32_t i = 0; i < range.meshlet_count; ++i)
                 {
                     const auto& m = meshlets[range.meshlet_offset + i];
@@ -320,6 +351,7 @@ namespace spartan
                     const Vector3 radius = margin + extent.Length() * float(m.center_z_radius >> 16);
                     tire_meshlets.push_back({ BoundingBox(center - radius, center + radius),
                         m.first_index_tri_count & MESHLET_FIRST_INDEX_MASK, 3u * (m.first_index_tri_count >> MESHLET_TRI_COUNT_SHIFT) });
+                    tire_bounds[i / 4].Set(i % 4, tire_meshlets.back().box);
                 }
             }
         };
@@ -341,11 +373,33 @@ namespace spartan
                     receiver->collision->Trace(0, segment);
                     return;
                 }
-                for (const Node& batch : receiver->tire_meshlets)
+                // The deformed tread is live. Cull its conservative meshlets,
+                // then test the actual vertices, including the original winding.
+                const Vector3& start = segment.ray.GetStart();
+                const Vector3 end = start + segment.ray.GetDirection() * segment.distance;
+                const Vector3 pad = (Vector3::Max(start.Abs(), end.Abs()) + Vector3(1.0f)) * 1e-5f;
+                const Vector3 lo = Vector3::Min(start, end) - pad;
+                const Vector3 hi = Vector3::Max(start, end) + pad;
+                for (size_t p = 0; p < receiver->tire_bounds.size(); ++p)
                 {
-                    if (segment.ray.HitDistance(batch.box) >= segment.distance) continue;
-                    for (uint32_t i = batch.first; i < batch.first + batch.count; i += 3)
-                        segment.Test(vertices[indices[i]].get_position(), vertices[indices[i + 1]].get_position(), vertices[indices[i + 2]].get_position(), indices + i);
+                    for (uint32_t mask = receiver->tire_bounds[p].Overlap(lo, hi); mask; mask &= mask - 1)
+                    {
+                        const size_t index = p * 4 + std::countr_zero(mask);
+                        if (index >= receiver->tire_meshlets.size()) break;
+                        const Node& batch = receiver->tire_meshlets[index];
+                        if (segment.ray.HitDistance(batch.box) >= segment.distance) continue;
+                        for (uint32_t i = batch.first; i < batch.first + batch.count; i += 3)
+                        {
+                            const Vector3 a = vertices[indices[i]].get_position();
+                            const Vector3 b = vertices[indices[i + 1]].get_position();
+                            const Vector3 c = vertices[indices[i + 2]].get_position();
+                            const __m128 lower = _mm_min_ps(a.Simd(), _mm_min_ps(b.Simd(), c.Simd()));
+                            const __m128 upper = _mm_max_ps(a.Simd(), _mm_max_ps(b.Simd(), c.Simd()));
+                            const __m128 outside = _mm_or_ps(_mm_cmpgt_ps(lower, hi.Simd()), _mm_cmplt_ps(upper, lo.Simd()));
+                            if ((_mm_movemask_ps(outside) & 7) == 0)
+                                segment.Test(a, b, c, indices + i);
+                        }
+                    }
                 }
             }
         };
@@ -412,6 +466,7 @@ namespace spartan
         std::vector<Receiver> receivers;
         std::array<uint64_t, 5> root_ids = {};
         std::vector<Pose> poses;
+        std::vector<BoxPacket> pose_bounds;
         bool prepared = false;
         Vector3 previous_position, air, specific;
         bool active = false;
@@ -541,6 +596,9 @@ namespace spartan
                     pose.bounds = BoundingBox(bounds.GetMin() - Vector3(0.06f), bounds.GetMax() + Vector3(0.06f));
                 }
             }
+            pose_bounds.resize((poses.size() + 3) / 4);
+            for (size_t i = 0; i < poses.size(); ++i)
+                pose_bounds[i / 4].Set(i % 4, poses[i].bounds);
             // Use the same relative wind and gravity minus acceleration as
             // the droplets on the glass, in the rendered car's orientation.
             SurfaceWater water;
@@ -556,13 +614,17 @@ namespace spartan
         bool Trace(const Vector3& start, const Vector3& step, Hit* hit, int ignore_wheel = -1, int only_wheel = -1) const
         {
             const Vector3 end = start + step;
-            const BoundingBox path(Vector3::Min(start, end), Vector3::Max(start, end));
+            const Vector3 lo = Vector3::Min(start, end);
+            const Vector3 hi = Vector3::Max(start, end);
             float fraction = 1.0f;
-            for (const Pose& pose : poses)
+            for (size_t p = 0; p < pose_bounds.size(); ++p)
+            for (uint32_t mask = pose_bounds[p].Overlap(lo, hi); mask; mask &= mask - 1)
             {
+                const size_t index = p * 4 + std::countr_zero(mask);
+                if (index >= poses.size()) break;
+                const Pose& pose = poses[index];
                 const int wheel = pose.receiver->wheel;
                 if ((ignore_wheel >= 0 && wheel == ignore_wheel) || (only_wheel >= 0 && wheel != only_wheel)) continue;
-                if (path.Intersects(pose.bounds) == Intersection::Outside) continue;
                 const Vector3 delta = pose.inverse * Vector4(step, 0.0f);
                 const float length = delta.Length();
                 if (length <= 1e-8f) continue;

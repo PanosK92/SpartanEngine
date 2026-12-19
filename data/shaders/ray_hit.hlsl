@@ -13,7 +13,11 @@ void closest_hit(inout HitPayload payload : SV_RayPayload, in BuiltInTriangleInt
 {
     payload.hit_distance        = RayTCurrent();
     payload.instance_index      = InstanceIndex();
+#if defined(RT_CLUSTER_GEOMETRY)
+    payload.primitive_index     = GeometryIndex() + PrimitiveIndex(); // Cluster base is zero for a regular BLAS.
+#else
     payload.primitive_index     = PrimitiveIndex();
+#endif
     payload.barycentrics_packed = pack_hit_barycentrics(attribs.barycentrics);
 }
 

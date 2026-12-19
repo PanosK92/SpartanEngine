@@ -3324,7 +3324,45 @@ namespace spartan
         return range;
     }
 
-    bool Mesh::PrepareReferenceGeometry(uint32_t index)
+    // Split by surface area to avoid tracing through overlapping, unrelated branches.
+    // Reorder only the dedicated ray indices. A hit resolves to the matching shading
+    // triangle through GeometryIndex + PrimitiveIndex, with no extra GPU lookup.
+    static shared_ptr<const RHI_ClusterGeometry> pack_ray_clusters(span<const RHI_Vertex_PosTexNorTan> vertices, span<uint32_t> indices)
+    {
+        if (vertices.empty() || indices.empty() || indices.size() % 3 || indices.size() / 3 > (1u << 24) ||
+            any_of(indices.begin(), indices.end(), [&](uint32_t v) { return v >= vertices.size(); }))
+            return {};
+
+        constexpr size_t max_vertices = 128, min_triangles = 32, max_triangles = 64;
+        vector<meshopt_Meshlet> runs(meshopt_buildMeshletsBound(indices.size(), max_vertices, min_triangles));
+        vector<uint32_t> remap(indices.size());
+        auto result = make_shared<RHI_ClusterGeometry>();
+        result->indices.resize(indices.size());
+        const size_t count = meshopt_buildMeshletsSpatial(runs.data(), remap.data(), result->indices.data(),
+            indices.data(), indices.size(), vertices.front().pos, vertices.size(), sizeof(RHI_Vertex_PosTexNorTan),
+            max_vertices, min_triangles, max_triangles, 0.5f);
+
+        result->clusters.reserve(count);
+        result->positions.reserve(vertices.size() * 3);
+        for (size_t i = 0; i < count; ++i)
+        {
+            const meshopt_Meshlet& run = runs[i];
+            result->clusters.push_back({run.triangle_offset / 3, run.triangle_count, run.vertex_offset, run.vertex_count});
+            for (uint32_t j = 0; j < run.vertex_count; ++j)
+            {
+                const float* p = vertices[remap[run.vertex_offset + j]].pos;
+                result->positions.insert(result->positions.end(), p, p + 3);
+            }
+            for (uint32_t j = 0; j < run.triangle_count * 3; ++j)
+            {
+                const uint32_t corner = run.triangle_offset + j;
+                indices[corner] = remap[run.vertex_offset + result->indices[corner]];
+            }
+        }
+        return result;
+    }
+
+    bool Mesh::PrepareReferenceGeometry(uint32_t index, bool clustered)
     {
         m_reference_geometry.resize(m_sub_meshes.size());
         auto& detail = m_reference_geometry[index];
@@ -3352,12 +3390,14 @@ namespace spartan
             if (reads_started >= (World::IsWarmingUp() ? 256u : 32u)) return false;
             ++reads_started;
             auto owner = weak_from_this();
-            auto decode = make_shared<packaged_task<ReferenceGeometry::Decoded()>>([owner, index]()
+            auto decode = make_shared<packaged_task<ReferenceGeometry::Decoded()>>([owner, index, clustered]()
             {
                 ReferenceGeometry::Decoded result;
                 auto mesh = static_pointer_cast<Mesh>(owner.lock());
                 if (!mesh || !mesh->ReadGeometry(index, &result.indices, &result.vertices))
                     return ReferenceGeometry::Decoded{};
+                if (clustered)
+                    result.clusters = pack_ray_clusters(result.vertices, result.indices);
                 return result;
             });
             detail.pending = decode->get_future();
@@ -3384,6 +3424,7 @@ namespace spartan
             return false;
         }
         auto& range = detail.range;
+        detail.clusters = move(result.clusters);
         bytes_appended += result.vertices.size() * sizeof(RHI_Vertex_PosTexNorTan) + result.indices.size() * sizeof(uint32_t);
         range.vertex_count = static_cast<uint32_t>(result.vertices.size());
         range.index_count = static_cast<uint32_t>(result.indices.size());
@@ -3489,6 +3530,7 @@ namespace spartan
         uint32_t sub_mesh_index,
         bool allow_update,
         bool finest,
+        bool clustered,
         uint64_t vertex_buffer_address,
         uint32_t vertex_stride,
         uint64_t index_buffer_address,
@@ -3523,9 +3565,10 @@ namespace spartan
             return false;
         }
 
-        const bool use_detail = finest && !allow_update && NeedsReferenceGeometry(sub_mesh_index) &&
+        clustered = clustered && !allow_update && !m_dynamic && !IsSkinned() && RHI_Device::Caps().ray_tracing_clusters;
+        const bool use_detail = (clustered || (finest && !allow_update && NeedsReferenceGeometry(sub_mesh_index))) &&
             (sub_mesh_index >= m_reference_geometry.size() || !m_reference_geometry[sub_mesh_index].failed);
-        if (use_detail && !PrepareReferenceGeometry(sub_mesh_index))
+        if (use_detail && !PrepareReferenceGeometry(sub_mesh_index, clustered))
         {
             return false;
         }
@@ -3560,6 +3603,10 @@ namespace spartan
         out_item.geometry        = geo;
         out_item.primitive_count = range.index_count / 3;
         out_item.allow_update    = allow_update;
+        if (clustered && use_detail)
+        {
+            out_item.clusters = move(m_reference_geometry[sub_mesh_index].clusters);
+        }
         out_used_detail          = use_detail;
         return true;
     }

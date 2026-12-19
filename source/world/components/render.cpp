@@ -8,9 +8,13 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ================================
 #include "pch.h"
 #include "../../profiling/world_work.h"
+#include "../../profiling/profiler.h"
+#include "../../core/engine.h"
+#include <map>
 #include <cstring>
 #include "../transform_io.h"
 #include "render.h"
+#include "instance_stream.h"
 #include "camera.h"
 #include "physics.h"
 #include "../entity.h"
@@ -158,7 +162,15 @@ namespace spartan
         m_scene->flags = other.m_scene->flags;
         SetMaxRenderDistance(other.GetMaxRenderDistance());
         SetMaxShadowDistance(other.GetMaxShadowDistance());
-        SetInstances(other.m_scene->instances.Get());
+        m_stream.reset();
+        m_scene->instance_lod_distance = other.m_scene->instance_lod_distance;
+        if (const auto& stream = other.m_stream)
+            m_stream = make_unique<InstanceStream>(stream->path, stream->grid, stream->slot, stream->GetDetail(), stream->lod_distance);
+        if (m_stream)
+            SetInstances(vector<Instance>{});
+        else
+            SetInstances(other.m_scene->instances.Get());
+        SetEntityActive(GetEntity()->GetActive());
         ClearDecals();
         m_previous_lights = 0;
         m_transform_previous = GetEntity()->GetMatrix();
@@ -223,11 +235,34 @@ namespace spartan
         node.append_attribute("max_shadow_distance") = m_scene->max_distance_shadow;
 
         // instances
-        if (!m_scene->instances.empty())
+        pugi::xml_node instances_node;
+        const auto* authored = &m_scene->instances.Get();
+        if (m_stream)
         {
-            pugi::xml_node instances_node = node.append_child("Instances");
+            auto stream = node.append_child("InstanceStream");
+            stream.append_attribute("path") = m_stream->path.c_str();
+            stream.append_attribute("grid") = m_stream->grid;
+            stream.append_attribute("slot") = m_stream->slot;
+            if (m_stream->lod_distance != 0)
+                stream.append_attribute("lod_distance") = m_stream->lod_distance;
+            if (const auto& detail = m_stream->GetDetail())
+            {
+                instances_node = stream.append_child("Detail");
+                instances_node.append_attribute("group") = detail->group;
+                instances_node.append_attribute("limit") = detail->limit;
+                instances_node.append_attribute("cost") = detail->cost;
+                instances_node.append_attribute("budget") = detail->budget;
+                instances_node.append_attribute("radius") = detail->radius;
+                instances_node.append_attribute("height") = detail->height;
+                authored = &detail->parts;
+            }
+        }
+        else if (!m_scene->instances.empty())
+            instances_node = node.append_child("Instances");
+        if (instances_node)
+        {
             char matrix_text[320];
-            for (const auto& instance : m_scene->instances.Get())
+            for (const auto& instance : *authored)
             {
                 pugi::xml_node t_node = instances_node.append_child("Transform");
                 const math::Matrix matrix = instance.GetMatrix();
@@ -385,7 +420,10 @@ namespace spartan
 
         // instances
         vector<Instance> loaded_instances;
-        pugi::xml_node instances_node = node.child("Instances");
+        const auto stream = node.child("InstanceStream");
+        pugi::xml_node instances_node = stream ? stream.child("Detail") : node.child("Instances");
+        m_stream.reset();
+        m_scene->instance_lod_distance = 0.0f;
         if (instances_node)
         {
             for (pugi::xml_node t_node : instances_node.children("Transform"))
@@ -400,6 +438,27 @@ namespace spartan
                     loaded_instances.emplace_back().SetMatrix(matrix);
                 }
             }
+        }
+
+        if (stream)
+        {
+            shared_ptr<InstanceStream::Detail> detail;
+            if (instances_node)
+            {
+                detail = make_shared<InstanceStream::Detail>();
+                detail->group = instances_node.attribute("group").as_uint();
+                detail->limit = instances_node.attribute("limit").as_uint();
+                detail->cost = instances_node.attribute("cost").as_uint(1);
+                detail->budget = instances_node.attribute("budget").as_uint(detail->limit);
+                detail->radius = instances_node.attribute("radius").as_float();
+                detail->height = instances_node.attribute("height").as_float();
+                detail->parts.swap(loaded_instances);
+            }
+            m_stream = make_unique<InstanceStream>(stream.attribute("path").as_string(),
+                stream.attribute("grid").as_uint(), stream.attribute("slot").as_uint(), move(detail), stream.attribute("lod_distance").as_float());
+            m_scene->instance_lod_distance = m_stream->lod_distance;
+            if (!m_stream->Valid())
+                SP_LOG_ERROR("Invalid instance stream or grid slot: %s", m_stream->path.c_str());
         }
 
         // use the resident geometry bounds, copying every vertex here used to dominate entity load time
@@ -417,6 +476,7 @@ namespace spartan
         {
             Tick();
         }
+        SetEntityActive(GetEntity()->GetActive());
     }
 
     void Render::InvalidateSpatialBounds()
@@ -757,6 +817,7 @@ namespace spartan
             m_scene->sub_mesh_index,
             m_allow_blas_update,
             finest,
+            HasFlag(RenderFlags::ClusteredRayTracing),
             vertex_buffer_address,
             vertex_stride,
             index_buffer_address,
@@ -823,8 +884,61 @@ namespace spartan
     void Render::AppendInstanceRange()
     {
         const uint32_t count = static_cast<uint32_t>(m_scene->instances.size());
-        m_global_instance_offset = GeometryBuffer::AppendInstances(m_scene->instances.data(), count);
-        m_instance_range = make_shared<InstanceRange>(m_global_instance_offset, count);
+        const uint32_t capacity = m_stream ? max(count, m_stream->Capacity()) : count;
+        m_global_instance_offset = GeometryBuffer::AppendInstances(m_scene->instances.data(), count, capacity);
+        m_instance_range = make_shared<InstanceRange>(m_global_instance_offset, capacity);
+    }
+
+    void Render::UpdateInstanceStreams(const vector<const RenderSceneData*>& entries, Camera* camera)
+    {
+        if (!camera || !InstanceStream::live_slots.load(memory_order_relaxed)) return;
+        SP_PROFILE_CPU_START("instance_stream");
+        const Vector3 position = camera->GetEntity()->GetPosition();
+        // All parts of a placement stream share their parent's space. Resolve the
+        // winners before publishing any draws so both representations switch together.
+        using Key = pair<Entity*, const void*>;
+        map<Key, InstanceStream::Selection> selections;
+        for (const auto* data : entries)
+        {
+            auto* stream = data->render->m_stream.get();
+            if (!stream || !stream->GetDetail()) continue;
+            auto& selection = selections[{data->entity->GetParent(), stream->SourceKey()}];
+            if (!selection.source) selection.source = stream;
+            if (!stream->Valid() || !data->entity->GetActive() || !data->mesh || !data->material || !data->render->HasGeometry())
+                selection.complete = false;
+        }
+        vector<InstanceStream::Candidate> candidates;
+        for (auto& [key, selection] : selections)
+        {
+            if (!selection.complete) continue;
+            const Vector3 local = key.first ? position * key.first->GetMatrix().Inverted() : position;
+            selection.source->Gather(local, selection, candidates);
+        }
+        InstanceStream::Choose(candidates);
+        for (auto& [key, selection] : selections)
+            sort(selection.roots.begin(), selection.roots.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+
+        static const bool trace = Engine::HasArgument("--trace-streaming");
+        vector<Instance> values;
+        for (const auto* data : entries)
+        {
+            Render* render = data->render;
+            if (!render->m_stream || !data->entity->GetActive()) continue;
+            const Vector3 local = position * data->entity->GetMatrix().Inverted();
+            auto& stream = *render->m_stream;
+            const auto it = selections.find({data->entity->GetParent(), stream.SourceKey()});
+            const auto* selection = it == selections.end() ? nullptr : &it->second;
+            if (!stream.Fetch(local, values, selection)) continue;
+            if (trace && selection && selection->source == &stream)
+                SP_LOG_INFO("Instance detail: %s roots=%zu first=%u camera=%.1f,%.1f,%.1f",
+                    stream.path.c_str(), selection->roots.size(), selection->roots.empty() ? UINT32_MAX : selection->roots.front().id,
+                    position.x, position.y, position.z);
+            if (values.empty() && data->instances.empty()) continue;
+            // The world refreshes changed bounds in parallel immediately after this pass.
+            render->SetInstances(values, false);
+            render->SetEntityActive(true);
+        }
+        SP_PROFILE_CPU_END();
     }
 
     void Render::TakeInstances(vector<Instance>&& instances, bool refresh_bounds)

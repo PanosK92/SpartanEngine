@@ -190,6 +190,7 @@ namespace spartan
             {
                 { "reflections_trace",  Renderer_Shader::reflections_ray_generation_r },
                 { "ray_traced_shadows", Renderer_Shader::shadows_ray_generation_r     },
+                { "ray_traced_shadows", Renderer_Shader::shadows_ray_generation_distant_r },
                 { "restir_pt",          Renderer_Shader::restir_pt_ray_generation_r   },
             };
 
@@ -1054,6 +1055,7 @@ namespace spartan
         vector<Render*> ray_tracing_renders;
         vector<Render*> ray_tracing_build_work;
         vector<Render*> ray_tracing_instanced_renders;
+        vector<Render*> distant_shadow_renders;
         double ray_tracing_prepared_at = -1.0;
         bool ray_tracing_pending_blas = false;
         bool ray_tracing_membership_dirty = false;
@@ -1066,7 +1068,7 @@ namespace spartan
             // A detailed raster receiver inside its coarse ray proxy shadows itself.
             // ReSTIR PT and screen-probe RT GI trace bounces and visibility from the detailed raster G-buffer,
             // so clustered opaque meshes (e.g. concave arches/vaults) need their finest BLAS too.
-            if (reference || cvar_restir_pt.GetValueAs<bool>()) return true;
+            if (reference || cvar_restir_pt.GetValueAs<bool>() || render->HasFlag(RenderFlags::ClusteredRayTracing)) return true;
             return cvar_ray_traced_gi.GetValueAs<bool>() &&
                 !(render->HasFlag(RenderFlags::ResidentRayProxy) && cvar_rt_resident_scenery.GetValueAs<bool>());
         }
@@ -1080,9 +1082,15 @@ namespace spartan
             ray_tracing_renders.clear();
             ray_tracing_build_work.clear();
             ray_tracing_instanced_renders.clear();
+            distant_shadow_renders.clear();
             ray_tracing_pending_blas = false;
             const bool reference = Renderer::IsPathTracingActive();
             const bool full_transport = reference || (cvar_restir_pt.GetValueAs<bool>() && !Renderer::IsStereoView());
+#if defined(API_GRAPHICS_D3D12)
+            const bool distant_enabled = !full_transport && !Renderer::IsStereoView() && cvar_ray_traced_shadows.GetValueAs<bool>();
+#else
+            constexpr bool distant_enabled = false;
+#endif
             const bool show_text_3d = cvar_text_3d.GetValueAs<bool>();
             const Entity* ocean_entity = Renderer::m_pass_state.ocean ? Renderer::m_pass_state.ocean->GetEntity() : nullptr;
             Camera* camera = Renderer::GetViewCamera();
@@ -1097,13 +1105,14 @@ namespace spartan
                 cull_center = camera_position;
 
             const auto& entries = render_scene_data();
-            struct Candidates { vector<Render*> renders; vector<Render*> builds; vector<Render*> instanced; bool missing = false; };
+            struct Candidates { vector<Render*> renders, builds, instanced, distant; bool missing = false; };
             static array<Candidates, 32> batches;
             for (auto& batch : batches)
             {
                 batch.renders.clear();
                 batch.builds.clear();
                 batch.instanced.clear();
+                batch.distant.clear();
                 batch.missing = false;
             }
             const uint32_t jobs = entries.size() >= 256 ? static_cast<uint32_t>(batches.size()) : 1u;
@@ -1115,7 +1124,20 @@ namespace spartan
                 {
                     prefetch_scene_data(entries, i + 8, end);
                     const RenderSceneData& data = *entries[i];
-                    if (!data.active.load(memory_order_relaxed) || (!full_transport && (data.flags & RenderFlags::ExcludeFromRayTracing))) continue;
+                    const bool active = data.active.load(memory_order_relaxed);
+                    // A distant stream is a substitute for the main geometry. Only
+                    // the dedicated sun query can see its shadow-casting copy.
+                    const bool distant = data.instance_lod_distance < 0.0f;
+                    if (distant)
+                    {
+                        if (!distant_enabled || !(data.flags & RenderFlags::CastsShadows) ||
+                            !active || data.instances.empty() || !data.mesh || !data.material) continue;
+                    }
+                    else if (!full_transport && (data.flags & RenderFlags::ExcludeFromRayTracing)) continue;
+                    // Prepare reusable detail BLAS before the first nearby placement.
+                    // Empty streams must never add a phantom instance at the origin.
+                    if (!active && (!(data.flags & RenderFlags::ClusteredRayTracing) ||
+                        !data.render->IsInstanceStream() || !data.mesh || !data.material || !data.entity->GetActive())) continue;
                     if (!show_text_3d && (data.flags & RenderFlags::IsText3D)) continue;
                     Render* render = data.render;
                     // the fft ocean mesh is flat in object space and displaced on the gpu; raster-primary
@@ -1133,6 +1155,12 @@ namespace spartan
                     const bool missing = !render->HasAccelerationStructure(needs_finest_blas(reference, render));
                     batch.missing |= missing;
                     if (missing) batch.builds.push_back(render);
+                    if (!active) continue;
+                    if (distant)
+                    {
+                        batch.distant.push_back(render);
+                        continue;
+                    }
                     // Keep the same off-screen shadow/reflection visibility budget.
                     if (camera && data.instances.empty() && !full_transport)
                     {
@@ -1160,6 +1188,7 @@ namespace spartan
                 ray_tracing_renders.insert(ray_tracing_renders.end(), batch.renders.begin(), batch.renders.end());
                 ray_tracing_build_work.insert(ray_tracing_build_work.end(), batch.builds.begin(), batch.builds.end());
                 ray_tracing_instanced_renders.insert(ray_tracing_instanced_renders.end(), batch.instanced.begin(), batch.instanced.end());
+                distant_shadow_renders.insert(distant_shadow_renders.end(), batch.distant.begin(), batch.distant.end());
                 ray_tracing_pending_blas |= batch.missing;
             }
             ray_tracing_membership_dirty |= ray_tracing_renders != previous_renders;
@@ -1807,6 +1836,7 @@ namespace spartan
             ocean_shore::shutdown();
             RHI_Device::DestroySwapChain();
             m_tlas                = nullptr;
+            state().distant_shadows = {};
             secondary_view_output.reset();
             ReleaseSecondaryRenderTargets();
             preview_view = {};
@@ -3877,6 +3907,8 @@ namespace spartan
         {
             if (ray_tracing_prepared_at != Timer::GetTimeMs()) prepare_ray_tracing_renders();
             pending_blas = ray_tracing_pending_blas;
+            if (!distant_shadow_renders.empty())
+                RequestDistantShadowShaders();
         }
 
         // Background imports also set ProgressTracker::IsLoading(). Once a TLAS
@@ -6615,7 +6647,8 @@ namespace spartan
                 draw_call.render             = render;
                 draw_call.material_id        = material->GetObjectId();
                 draw_call.is_transparent     = material->IsTransparent();
-                draw_call.is_alpha_tested    = material->IsAlphaTested();
+                // A trunk and its leaves must both run the depth pass coverage test during the fade.
+                draw_call.is_alpha_tested    = material->IsAlphaTested() || render->GetInstanceLodDistance() != 0.0f;
                 // Off-screen casters no longer receive a per-frame visibility tick.
                 draw_call.distance_squared   = Vector3::DistanceSquared(cull_camera_position,
                     render->GetBoundingBox().GetClosestPoint(cull_camera_position));
@@ -6815,6 +6848,7 @@ namespace spartan
                 draw.cluster_radius = draw.geometry_bounds_diag * 0.5f;
                 const float distance = render->GetMaxRenderDistance();
                 draw.max_render_distance_squared = distance > 0.0f && distance < numeric_limits<float>::max() * 0.5f ? distance * distance : 0.0f;
+                draw.instance_lod_distance = instanced ? render->GetInstanceLodDistance() : 0.0f;
                 const bool has_cluster_lod = sub_mesh.parent_page != nullptr || !sub_mesh.clusters.empty();
                 if (!has_cluster_lod || SelectObjectParent(render, draw, camera, view_position, view_forward, focal_pixels))
                 {
@@ -6926,29 +6960,28 @@ namespace spartan
         }
         SP_PROFILE_CPU_END();
 
-        // Each expanded cluster range contributes its own set of instance tests.
-        // Sample at overlay cadence, keeping the denominator with the matching frame slot.
-        if (!secondary_render_root_active && expected_instances_worst_case && cvar_performance_metrics.GetValue() == 1.0f &&
-            Timer::GetTimeSec() >= state().next_geometry_sample_sec && (!Engine::IsHeadless() || Engine::HasArgument("--headless-ui")))
-        {
-            m_frame_resources[m_frame_resource_index].geometry_candidates = static_cast<uint32_t>(expected_instances_worst_case);
-            state().next_geometry_sample_sec = Timer::GetTimeSec() + 0.25;
-        }
-
-        // Report the conservative pre-cull meshlet bound once per session.
         EnsureCullingBufferCapacity(m_indirect_draw_count, expected_instances_worst_case, expected_survivors_worst_case, expected_impostors_worst_case);
-        const uint32_t meshlet_instance_capacity = GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount();
-        static bool s_logged_survivor_overflow   = false;
-        if (!s_logged_survivor_overflow && expected_survivors_worst_case > meshlet_instance_capacity)
+        // Share the overlay's readback cadence. The worst case can exceed the
+        // buffer on every frame even when very few meshlets survive culling.
+        if (!secondary_render_root_active && expected_instances_worst_case)
         {
-            SP_LOG_WARNING(
-                "meshlet cull survivor buffer is too small, worst case %llu > capacity %u, distant or later-submitted geometry may be silently dropped",
-                static_cast<unsigned long long>(expected_survivors_worst_case),
-                meshlet_instance_capacity
-            );
-            s_logged_survivor_overflow = true;
+            static const bool trace = Engine::HasArgument("--trace-culling");
+            auto& frame = m_frame_resources[m_frame_resource_index];
+            const double now = Timer::GetTimeSec();
+            const bool sample = now >= state().next_geometry_sample_sec;
+            if (sample)
+            {
+                if (cvar_performance_metrics.GetValue() == 1.0f && (!Engine::IsHeadless() || Engine::HasArgument("--headless-ui")))
+                    frame.geometry_candidates = static_cast<uint32_t>(expected_instances_worst_case);
+                state().next_geometry_sample_sec = now + 0.25;
+            }
+            if (sample || trace)
+            {
+                const uint32_t capacity = GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount();
+                if (expected_survivors_worst_case >= capacity / 2)
+                    frame.meshlet_limit = capacity;
+            }
         }
-
     }
 
     void Renderer::UpdateDrawCalls(future<void>* rt_candidates)
@@ -7086,12 +7119,17 @@ namespace spartan
         fill_uv_draw_fields_from_render(geometry_info, render);
     }
 
-    static void set_tlas_transform(const Matrix& m, RHI_AccelerationStructureInstance& instance, Sb_GeometryInfo& geometry_info)
+    static void set_instance_transform(const Matrix& m, RHI_AccelerationStructureInstance& instance)
     {
         // row-major 3x4 transform (transpose 3x3 because vulkan uses column vectors)
         instance.transform[0]  = m.m00; instance.transform[1]  = m.m10; instance.transform[2]  = m.m20; instance.transform[3]  = m.m30;
         instance.transform[4]  = m.m01; instance.transform[5]  = m.m11; instance.transform[6]  = m.m21; instance.transform[7]  = m.m31;
         instance.transform[8]  = m.m02; instance.transform[9]  = m.m12; instance.transform[10] = m.m22; instance.transform[11] = m.m32;
+    }
+
+    static void set_tlas_transform(const Matrix& m, RHI_AccelerationStructureInstance& instance, Sb_GeometryInfo& geometry_info)
+    {
+        set_instance_transform(m, instance);
         const Matrix inverse = m.Inverted();
         geometry_info.object_to_world_0 = Vector4(m.m00, m.m01, m.m02, m.m30);
         geometry_info.object_to_world_1 = Vector4(m.m10, m.m11, m.m12, m.m31);
@@ -7113,6 +7151,109 @@ namespace spartan
         init_tlas_instance(render, material, blas_address, instance, geometry_info);
         set_tlas_transform(world, instance, geometry_info);
     }
+
+#if defined(API_GRAPHICS_D3D12)
+    static void update_distant_shadows()
+    {
+        auto& cache = Renderer::state().distant_shadows;
+        const size_t groups = distant_shadow_renders.size();
+        if (!groups)
+        {
+            if (cache.tlas) cache = {};
+            return;
+        }
+
+        // Compare the small set of source renders after BLAS compaction. A
+        // material slot or UV change needs only a new table, never a new tree.
+        bool rebuild = !cache.tlas || cache.sources.size() != groups;
+        bool upload = !cache.buffer || cache.geometry.size() != groups;
+        cache.sources.resize(groups);
+        cache.geometry.resize(groups);
+        uint64_t count = 0;
+        float start = numeric_limits<float>::max();
+        for (size_t i = 0; i < groups; ++i)
+        {
+            Render* render = distant_shadow_renders[i];
+            Material* material = render->GetMaterial();
+            const uint64_t address = render->GetAccelerationStructureDeviceAddress();
+            count += render->GetInstanceCount();
+            if (!address || !material || count > (1u << 24))
+            {
+                // A pending or invalidated BLAS cannot be referenced even for one frame.
+                cache = {};
+                return;
+            }
+
+            Sb_GeometryInfo geometry;
+            RHI_AccelerationStructureInstance instance;
+            init_tlas_instance(render, material, address, instance, geometry);
+            const Renderer::DistantShadowState::Source source = {
+                render->GetObjectId(), render->GetEntity()->GetTransformRevision(), render->GetInstanceRevision(),
+                address, render->GetInstanceCount(), instance.mask, instance.flags
+            };
+            if (cache.sources[i] != source)
+            {
+                cache.sources[i] = source;
+                rebuild = true;
+            }
+            if (memcmp(&cache.geometry[i], &geometry, sizeof(geometry)) != 0)
+            {
+                cache.geometry[i] = geometry;
+                upload = true;
+            }
+            const float distance = render->GetMaxShadowDistance();
+            if (isfinite(distance)) start = min(start, max(0.0f, distance));
+        }
+        cache.start = start == numeric_limits<float>::max() ? 0.0f : start;
+        if (rebuild)
+        {
+            // DXR InstanceID selects the shared hit record. Only the TLAS needs
+            // the individual transforms for the alpha-tested shadow query.
+            vector<RHI_AccelerationStructureInstance> instances;
+            instances.reserve(static_cast<size_t>(count));
+            for (uint32_t i = 0; i < groups; ++i)
+            {
+                const auto& source = cache.sources[i];
+                Render* render = distant_shadow_renders[i];
+                RHI_AccelerationStructureInstance instance;
+                instance.instance_custom_index = i;
+                instance.mask = source.mask;
+                instance.flags = source.flags;
+                instance.device_address = source.blas_address;
+                for (uint32_t j = 0; j < source.count; ++j)
+                {
+                    const Matrix world = render->GetInstance(j, true);
+                    if (is_transform_traceable(world))
+                        set_instance_transform(world, instances.emplace_back(instance));
+                }
+            }
+            if (instances.empty())
+            {
+                cache = {};
+                return;
+            }
+            RHI_CommandList::BeginMarker("distant_shadow_tlas");
+            auto tlas = make_unique<RHI_AccelerationStructure>(RHI_AccelerationStructureType::Top, "distant_shadow_tlas");
+            tlas->BuildTopLevel(instances);
+            RHI_CommandList::EndMarker();
+            if (!tlas->HasTopLevelInstances())
+            {
+                cache = {};
+                return;
+            }
+            cache.tlas = move(tlas);
+            SP_LOG_INFO("Distant shadows: %zu instances in %zu groups, starting at %.1f m", instances.size(), groups, cache.start);
+        }
+        if (upload)
+        {
+            if (!cache.buffer || cache.buffer->GetElementCount() != groups)
+                cache.buffer = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(Sb_GeometryInfo),
+                    static_cast<uint32_t>(groups), nullptr, true, "distant_shadow_geometry");
+            cache.buffer->ResetOffset();
+            cache.buffer->Update(cache.geometry.data(), static_cast<uint32_t>(groups * sizeof(Sb_GeometryInfo)));
+        }
+    }
+#endif
 
     // instanced renders (terrain scatter) enter the tlas one instance each, culled around the
     // camera so a forest does not become hundreds of thousands of tlas entries. the culled set
@@ -7159,7 +7300,6 @@ namespace spartan
     static vector<uint32_t> tlas_output_offsets;
     static vector<uint32_t> tlas_output_counts;
     static bool tlas_layout_valid = false;
-    static bool tlas_reference_mode = false;
 
 
     // scatter beyond its shadow distance casts nothing in either path, the margin lets the
@@ -7300,29 +7440,44 @@ namespace spartan
         SP_PROFILE_CPU();
 
         static vector<InstancedTlasGroupWork> group_work;
-        const bool reference = IsPathTracingActive();
-        if (!secondary_render_root_active && reference != tlas_reference_mode)
+        enum class TlasMode : uint8_t { Disabled, Hybrid, Restir, Reference };
+        static TlasMode previous_mode = TlasMode::Disabled;
+        const bool restir_requested = cvar_restir_pt.GetValueAs<bool>();
+        TlasMode mode = TlasMode::Disabled;
+        if (IsPathTracingActive())
+            mode = TlasMode::Reference;
+        else if (restir_requested && !IsStereoView())
+            mode = TlasMode::Restir;
+        else if (restir_requested || cvar_ray_traced_reflections.GetValueAs<bool>() || cvar_ray_traced_shadows.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>())
+            mode = TlasMode::Hybrid;
+
+        // ReSTIR must fit its fixed history remap. Hybrid and reference rays read the hit table directly.
+        const bool reference          = mode == TlasMode::Reference;
+        const bool track_restir_slots = mode == TlasMode::Restir;
+        const uint32_t geometry_limit = reference || mode == TlasMode::Hybrid ? geometry_info_max_capacity : geometry_info_capacity;
+        if (!secondary_render_root_active && mode != previous_mode)
         {
             // A group may have been truncated at the previous mode's limit even
             // when its culling radius has not changed. Recollect and rebind all slots.
-            tlas_reference_mode = reference;
+            previous_mode = mode;
             tlas_layout_valid = false;
             ray_tracing_membership_dirty = true;
             instanced_tlas_caches.clear();
+            state().distant_shadows = {};
+            m_pass_state.restir.history_invalid      = true;
+            m_pass_state.restir.instance_remap_count = 0;
             RHI_Buffer* info = GetBuffer(Renderer_Buffer::GeometryInfo);
-            if (!reference && info && info->GetElementCount() > geometry_info_capacity)
+            if (info && info->GetElementCount() > geometry_limit)
             {
-                // The TLAS retains its high-water staging and scratch allocations.
-                // Retire those too when leaving a large reference scene.
+                // Retire the TLAS staging and scratch allocations together with the oversized table.
                 m_tlas.reset();
-                ResizeGeometryInfoBuffer(geometry_info_capacity);
+                ResizeGeometryInfoBuffer(geometry_limit);
                 vector<InstancedTlasGroupWork>().swap(group_work);
                 vector<RHI_AccelerationStructureInstance>().swap(tlas_instances);
                 vector<Sb_GeometryInfo>().swap(tlas_geometry_infos);
             }
         }
-        bool ray_tracing_enabled = reference || cvar_ray_traced_reflections.GetValueAs<bool>() || cvar_ray_traced_shadows.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>() || cvar_restir_pt.GetValueAs<bool>();
-        if (!ray_tracing_enabled)
+        if (mode == TlasMode::Disabled)
         {
             s_blas_status = {};
             return;
@@ -7362,7 +7517,7 @@ namespace spartan
         uint32_t frame_blas_built     = 0;
         uint32_t frame_blas_refit     = 0;
         uint32_t frame_blas_remaining = 0;
-        const uint32_t frame_blas_total = static_cast<uint32_t>(ray_tracing_renders.size());
+        const uint32_t frame_blas_total = static_cast<uint32_t>(ray_tracing_renders.size() + distant_shadow_renders.size());
         if (!ray_tracing_build_work.empty())
         {
             SP_PROFILE_CPU_START("rt_blas_update");
@@ -7564,11 +7719,13 @@ namespace spartan
         RHI_CommandList::EndMarker();
         publish_blas_status();
 
+#if defined(API_GRAPHICS_D3D12)
+        if (mode == TlasMode::Hybrid) update_distant_shadows();
+#endif
+
         RHI_Buffer* geometry_info_buffer = GetBuffer(Renderer_Buffer::GeometryInfo);
-        // Collect against the reference limit before sizing the GPU table. Using
-        // the old allocation here could drop whole canopies before they are counted.
-        // The reference ceiling is 38 MiB on D3D12 and 40 MiB on Vulkan.
-        const size_t geometry_capacity = geometry_info_buffer ? (reference ? 4u * geometry_info_capacity : geometry_info_capacity) : 0;
+        // Collect against the mode limit before sizing the GPU table so the old allocation cannot truncate the count.
+        const size_t geometry_capacity = geometry_info_buffer ? geometry_limit : 0;
 
         // static scenes keep a valid tlas, only rebuild when transforms, materials, or blas move
         bool tlas_scene_changed      = false;
@@ -8073,7 +8230,6 @@ namespace spartan
             // primary hit history and reconnection vertices both cache tlas slots, one identity per slot lets
             // the temporal pass follow an instance to its new slot when streaming or culling compacts the list
             // moving transforms preserve identity, geometry replacement does not
-            const bool track_restir_slots = !reference && cvar_restir_pt.GetValueAs<bool>();
             static vector<uint64_t> slot_keys;
             slot_keys.clear();
             auto slot_key = [](uint64_t owner, uint64_t blas_address, uint64_t geometry)
@@ -8139,13 +8295,13 @@ namespace spartan
                 }
                 output_count += take;
             }
-            if (reference && geometry_info_buffer && output_count > geometry_info_buffer->GetElementCount())
+            if (geometry_info_buffer && output_count > geometry_info_buffer->GetElementCount())
             {
                 uint32_t capacity = geometry_info_capacity;
                 while (capacity < output_count)
                     capacity *= 2;
                 geometry_info_buffer = ResizeGeometryInfoBuffer(capacity);
-                SP_LOG_INFO("Path tracing: expanded geometry info for %u instances to %u slots", output_count, capacity);
+                SP_LOG_INFO("Ray tracing: expanded geometry info for %u instances to %u slots", output_count, capacity);
             }
             instances.resize(output_count);
             geometry_infos.resize(output_count);
@@ -8366,6 +8522,9 @@ namespace spartan
         RHI_AccelerationStructure::FreeSharedBlasScratch();
 
         m_tlas = nullptr;
+        state().distant_shadows = {};
+        distant_shadow_renders.clear();
+        ray_tracing_prepared_at = -1.0;
         instanced_tlas_caches.clear();
         single_tlas_caches.clear();
         tlas_instances.clear();

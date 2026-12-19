@@ -722,6 +722,27 @@ namespace spartan
             pass.Set(pass_visible_triangles::region_base, base);
             pass.Set(pass_visible_triangles::late, false);
         }
+
+        bool needs_second_mesh_grid()
+        {
+            return Renderer::GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount() > 2u * MESH_GRID_MAX_GROUPS;
+        }
+
+        void draw_meshlet_grids(RenderPass& pass, const uint32_t slot)
+        {
+            constexpr uint32_t stride = sizeof(Sb_IndirectDispatchArgs);
+            set_mesh_draw_constants(pass, (slot & 1u) != 0u);
+            pass.Set(pass_visible_triangles::meshlet_base, 0u);
+            pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, (MESH_GRID_ARGS_SLOT + slot) * stride);
+            if (needs_second_mesh_grid())
+            {
+                // Retain the first grid's depth and color, including visibility IDs.
+                pass.ClearDepth(rhi_depth_load);
+                pass.ClearColor(rhi_color_load);
+                pass.Set(pass_visible_triangles::meshlet_base, MESH_GRID_MAX_GROUPS);
+                pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, (MESH_SECOND_GRID_ARGS_SLOT + slot) * stride);
+            }
+        }
     }
 
     void Renderer::Pass_ShadowMaps()
@@ -1548,7 +1569,12 @@ namespace spartan
             RHI_CommandList::UpdateBuffer(GetBuffer(Renderer_Buffer::InstanceDispatchArgs), 0, sizeof(instance_dispatch), &instance_dispatch, false);
         }
 
-        // phase a, per-instance distance + side-frustum + hi-z, survivors land in surviving_instances and bump instance_dispatch_args.group_count_x
+        // The meshlet expansion and triangle cull grids must fit the per-axis compute dispatch limit.
+        static_assert(renderer_max_instance_cull_entries <= MESH_GRID_WIDTH * INSTANCE_CULL_DISPATCH_WIDTH);
+        // The compute fallback uses a single region and one grid, with no DispatchMesh product limit.
+        static_assert(renderer_max_meshlet_instances <= MESH_GRID_WIDTH * INSTANCE_CULL_DISPATCH_WIDTH);
+        static_assert(renderer_max_meshlet_instances <= 2u * MESH_GRID_MAX_GROUPS);
+        static_assert(MESH_GRID_MAX_GROUPS % MESH_GRID_WIDTH == 0u);
         {
             RenderPass pass(late ? "instance_cull_late" : "instance_cull", Renderer_Shader::instance_cull_c);
             pass.Bind("instance_visibility", EnsureBufferCapacity(Renderer_Buffer::InstanceVisibility, sizeof(uint32_t), m_cull_task_count * (INSTANCE_CULL_BATCH_SIZE / 16u), "instance_visibility"));
@@ -1640,6 +1666,9 @@ namespace spartan
         // mesh shaders replace this stage, so skip it when they are the active draw path
         if (!use_mesh_shaders())
         {
+            if (!late)
+                Pass_CullPhase(CULL_PHASE_MODE_EARLY_MESHLETS);
+
             // The vertex-pulling fallback needs this storage; the mesh shader path never reads or writes it.
             const bool reduced = cvar_debug_renderdoc.GetValue() || m_frame_resource_index >= renderer_draw_data_buffer_count;
             const uint32_t capacity = reduced ? 8 * 1024 * 1024 : renderer_max_visible_triangles;
@@ -1658,7 +1687,8 @@ namespace spartan
                 pass.Set(pass_indirect_cull_triangle::region_cap, GetBuffer(Renderer_Buffer::VisibleTriangles)->GetElementCount() / 2);
                 pass.Set(pass_indirect_cull_triangle::late, late);
 
-                pass.DispatchIndirect(Renderer_Buffer::TriangleDispatchArgs, late ? 2u * static_cast<uint32_t>(sizeof(Sb_IndirectDispatchArgs)) : 0u);
+                const uint32_t grid = MESH_GRID_ARGS_SLOT + (late ? 2u : 0u);
+                pass.DispatchIndirect(Renderer_Buffer::TriangleDispatchArgs, grid * static_cast<uint32_t>(sizeof(Sb_IndirectDispatchArgs)));
                 if (frame.geometry_candidates && !pass.Ready())
                     frame.geometry_candidates = 0;
             }
@@ -1679,9 +1709,10 @@ namespace spartan
     void Renderer::Pass_CullPhase(uint32_t mode)
     {
         FrameResource& frame = m_frame_resources[m_frame_resource_index];
-        const bool finish_stats = frame.geometry_candidates && (mode == CULL_PHASE_MODE_SNAPSHOT
+        const bool final_phase = mode == CULL_PHASE_MODE_SNAPSHOT
             ? !cvar_hiz_occlusion.GetValueAs<bool>() || m_is_hiz_suppressed
-            : mode == CULL_PHASE_MODE_LATE_TRIANGLES || use_mesh_shaders());
+            : mode == CULL_PHASE_MODE_LATE_TRIANGLES || (mode == CULL_PHASE_MODE_LATE_MESHLETS && use_mesh_shaders());
+        const bool finish_stats = frame.geometry_candidates && final_phase;
 
         RenderPass pass("cull_phase", Renderer_Shader::cull_phase_c);
         pass.Bind(Renderer_BindingsUav::cull_phase, Renderer_Buffer::CullPhase);
@@ -1689,18 +1720,22 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::indirect_draw_args, Renderer_Buffer::IndirectDrawArgs);
         pass.Set(pass_cull_phase::mode, mode);
         pass.Set(pass_cull_phase::finish_stats, finish_stats);
+        pass.Set(pass_cull_phase::split_grids, needs_second_mesh_grid() && use_mesh_shaders());
         pass.Dispatch(1, 1, 1);
 
-        if (frame.geometry_candidates && !pass.Ready())
+        if (!pass.Ready())
             frame.geometry_candidates = 0;
-        else if (finish_stats)
+        else if (final_phase && (finish_stats || frame.meshlet_limit))
         {
             constexpr uint32_t size = sizeof(Sb_IndirectDispatchArgs);
             if (!frame.geometry_readback)
-                frame.geometry_readback = make_shared<RHI_Buffer>(RHI_Buffer_Type::Readback, size, 1, nullptr, true, "geometry_stats");
+                frame.geometry_readback = make_shared<RHI_Buffer>(RHI_Buffer_Type::Readback, size, TRIANGLE_DISPATCH_ARGS_COUNT, nullptr, true, "geometry_stats");
 
-            RHI_CommandList::CopyBufferRegion(frame.triangle_dispatch_args.get(), GEOMETRY_STATS_SLOT * size,
-                frame.geometry_readback.get(), 0, size);
+            // Mesh shaders split the allocation into opaque and alpha regions.
+            // The vertex fallback uses a single counter for the entire range.
+            if (frame.meshlet_limit && use_mesh_shaders()) frame.meshlet_limit /= 2;
+            RHI_CommandList::CopyBufferRegion(frame.triangle_dispatch_args.get(), 0,
+                frame.geometry_readback.get(), 0, size * TRIANGLE_DISPATCH_ARGS_COUNT);
             frame.geometry_pending = true;
         }
     }
@@ -1823,8 +1858,7 @@ namespace spartan
                     if (mesh_path)
                     {
                         bind_mesh_shader_geometry(pass);
-                        set_mesh_draw_constants(pass);
-                        pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, (MESH_GRID_ARGS_SLOT + slot_opaque) * dispatch_stride);
+                        draw_meshlet_grids(pass, slot_opaque);
                     }
                     else
                     {
@@ -1861,9 +1895,7 @@ namespace spartan
                 if (mesh_path)
                 {
                     bind_mesh_shader_geometry(pass);
-                    set_mesh_draw_constants(pass);
-                    // Alpha work is compacted separately, with the original capacity for each category.
-                    pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, (MESH_GRID_ARGS_SLOT + slot_alpha) * dispatch_stride);
+                    draw_meshlet_grids(pass, slot_alpha);
                 }
                 else
                 {
@@ -1973,10 +2005,11 @@ namespace spartan
 
     void Renderer::Pass_Material_Resolve(const bool clear_targets, const bool scatter_cleared)
     {
-        static_assert(renderer_max_meshlet_instances <= VIS_MESHLET_MASK + 1u);
+        static_assert(MESH_GRID_MAX_GROUPS == VIS_MESHLET_MASK + 1u);
         static_assert(renderer_max_instance_cull_entries <= VIS_IMPOSTOR_MASK + 1u);
         static_assert(MESHLET_MAX_TRIANGLES <= VIS_TRI_MASK + 1u);
-        static_assert(VIS_CATEGORY_COUNT < (1u << (32u - VIS_CATEGORY_SHIFT)));
+        static_assert(VIS_CATEGORY_COUNT < VIS_SECOND_BLOCK_TAG);
+        static_assert(VIS_SECOND_BLOCK_TAG + 1u < (1u << (32u - VIS_CATEGORY_SHIFT)));
 
         if (!use_visibility_buffer())
         {
@@ -2157,8 +2190,7 @@ namespace spartan
                 if (mesh_path)
                 {
                     bind_mesh_shader_geometry(pass);
-                    set_mesh_draw_constants(pass);
-                    pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, MESH_GRID_ARGS_SLOT * sizeof(Sb_IndirectDispatchArgs));
+                    draw_meshlet_grids(pass, 0u);
                 }
                 else
                 {
@@ -2196,8 +2228,7 @@ namespace spartan
             if (mesh_path)
             {
                 bind_mesh_shader_geometry(pass);
-                set_mesh_draw_constants(pass, true);
-                pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, (MESH_GRID_ARGS_SLOT + 1) * sizeof(Sb_IndirectDispatchArgs));
+                draw_meshlet_grids(pass, 1u);
             }
             else
             {
@@ -3862,11 +3893,9 @@ namespace spartan
         if (mesh_path)
         {
             bind_mesh_shader_geometry(pass);
-            set_mesh_draw_constants(pass);
-            pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, MESH_GRID_ARGS_SLOT * sizeof(Sb_IndirectDispatchArgs));
+            draw_meshlet_grids(pass, 0u);
             pass.ClearColor(0, rhi_color_load);
-            set_mesh_draw_constants(pass, true);
-            pass.DrawMeshTasksIndirect(Renderer_Buffer::TriangleDispatchArgs, (MESH_GRID_ARGS_SLOT + 1) * sizeof(Sb_IndirectDispatchArgs));
+            draw_meshlet_grids(pass, 1u);
         }
         else
         {

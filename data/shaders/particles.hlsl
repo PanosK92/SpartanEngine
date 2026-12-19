@@ -16,6 +16,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "spherical_harmonics.hlsl"
 #include "shadow_mapping.hlsl"
 #include "light_cluster.hlsl"
+#endif
+#if defined(RENDER) || defined(SIMULATE)
 #include "rt_visibility.hlsl"
 #endif
 //====================
@@ -861,7 +863,7 @@ bool leaf_trace_contact(float3 previous, float3 next, EmitterParams emitter, out
         }
         if (query.CommittedStatus() == COMMITTED_NOTHING) return false;
         GeometryInfo geo = geometry_infos[query.CommittedInstanceIndex()];
-        uint base = geo.index_offset + query.CommittedPrimitiveIndex() * 3u;
+        uint base = geo.index_offset + RT_COMMITTED_PRIMITIVE(query) * 3u;
         float3 a = load_pulled_vertex(geo.vertex_offset + geometry_indices[base]).position;
         float3 b = load_pulled_vertex(geo.vertex_offset + geometry_indices[base + 1u]).position;
         float3 c = load_pulled_vertex(geo.vertex_offset + geometry_indices[base + 2u]).position;

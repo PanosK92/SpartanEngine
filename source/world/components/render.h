@@ -25,6 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 namespace spartan
 {
     class Camera;
+    class InstanceStream;
     class Material;
 
     enum RenderFlags : uint32_t
@@ -37,7 +38,8 @@ namespace spartan
         IsText3D = 1U << 4, // runtime marker for Text3D meshes so r.text_3d can hide them without mutating entity active state
         ExcludeFromPrimaryCamera = 1U << 5, // hidden from primary camera raster/PT rays, still rendered in shadows, reflections, GI and secondary views
         OceanHull = 1U << 6, // open displacement hull, local +Z bow and +Y up, bounds exclude fittings
-        ResidentRayProxy = 1U << 7 // generated scenery suitable for a resident real-time ray tracing proxy
+        ResidentRayProxy = 1U << 7, // generated scenery suitable for a resident real-time ray tracing proxy
+        ClusteredRayTracing = 1U << 8 // trace the finest static mesh, using clusters on supported devices
     };
 
     // per-render uv overrides, each field defaults to nan meaning inherit from the material asset at draw time
@@ -99,6 +101,7 @@ namespace spartan
         Material* material = nullptr;
         RenderInstances instances;
         uint64_t visibility_tick = UINT64_MAX;
+        float instance_lod_distance = 0.0f;
     };
     static_assert(sizeof(RenderSceneData) == 128, "Keep render scene data within two cache lines");
 
@@ -313,6 +316,9 @@ namespace spartan
         void SetInstances(const std::vector<math::Matrix>& transforms);
         // the global geometry buffer was emptied, the owned slot is gone, append the instances again
         void ReuploadInstances();
+        static void UpdateInstanceStreams(const std::vector<const RenderSceneData*>& entries, Camera* camera);
+        bool IsInstanceStream() const { return m_stream != nullptr; }
+        float GetInstanceLodDistance() const { return m_scene->instance_lod_distance; }
         // moves one instance in place, for props that animate one at a time (a tree falling over)
         // bounds only grow, physics actors are left alone, the caller owns collision for it
         void SetInstance(uint32_t index, const Instance& instance);
@@ -366,7 +372,14 @@ namespace spartan
 
     private:
         friend class Entity;
-        void SetEntityActive(bool active) { m_scene->active.store(active, std::memory_order_relaxed); InvalidateSpatialBounds(); }
+        void SetEntityActive(bool active)
+        {
+            // An empty stream is an empty draw. An ordinary empty instance list
+            // instead means one copy of the mesh at its entity transform.
+            m_scene->active.store(active && (!m_stream || !m_scene->instances.empty()), std::memory_order_relaxed);
+            InvalidateSpatialBounds();
+        }
+        std::unique_ptr<InstanceStream> m_stream;
         std::atomic<bool> m_spatial_dirty{true};
         bool m_spatial_dynamic = false;
         std::unique_ptr<RenderSceneData> m_scene;

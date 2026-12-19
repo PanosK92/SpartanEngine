@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../command_list.h"
 #include "../acceleration_structure.h"
 #include "../../memory/gpu_memory.h"
+#include "../../core/engine.h"
 #include "../sampler.h"
 #include <wrl/client.h>
 #include "../queue.h"
@@ -321,7 +322,13 @@ namespace spartan
         vector<uint64_t>       disk_keys;
         vector<uint64_t>       new_keys;
         constexpr uint64_t     cache_version = 3;
-        constexpr const char*  cache_path = "cache/pipeline_cache_d3d12_v3.bin";
+        // The NVAPI traversal option is baked into PSOs but absent from the D3D12 descriptor.
+        const char* cache_path()
+        {
+            return RHI_Device::Caps().ray_tracing_clusters
+                ? "cache/pipeline_cache_d3d12_clusters_v3.bin"
+                : "cache/pipeline_cache_d3d12_v3.bin";
+        }
 
         void save()
         {
@@ -342,7 +349,7 @@ namespace spartan
 
             disk_keys.insert(disk_keys.end(), new_keys.begin(), new_keys.end());
             sort(disk_keys.begin(), disk_keys.end());
-            generated_cache::Save(cache_path, cache_version, disk_keys, blob);
+            generated_cache::Save(cache_path(), cache_version, disk_keys, blob);
         }
     }
 
@@ -839,6 +846,11 @@ namespace spartan
                 if (m_caps.ray_tracing)
                 {
                     SP_LOG_INFO("DXR raytracing tier %d supported", static_cast<int>(options5.RaytracingTier));
+                    if (Engine::HasArgument("--mega-geometry"))
+                    {
+                        m_caps.ray_tracing_clusters = RHI_AccelerationStructure::InitializeClusters();
+                        SP_LOG_INFO("RTX Mega Geometry: %s", m_caps.ray_tracing_clusters ? "cluster builds enabled" : "unsupported, using standard DXR");
+                    }
                 }
             }
 
@@ -2223,8 +2235,8 @@ namespace spartan
             using namespace pipeline_library;
             constexpr size_t max_cache_bytes = 256ull * 1024 * 1024;
             error_code ec;
-            if (filesystem::file_size(cache_path, ec) > max_cache_bytes || ec ||
-                !generated_cache::Load(cache_path, cache_version, disk_keys, cache_bytes) || cache_bytes.empty())
+            if (filesystem::file_size(cache_path(), ec) > max_cache_bytes || ec ||
+                !generated_cache::Load(cache_path(), cache_version, disk_keys, cache_bytes) || cache_bytes.empty())
             {
                 disk_keys.clear();
                 cache_bytes.clear();

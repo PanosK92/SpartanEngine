@@ -129,7 +129,7 @@ uint3 restir_trace_hit(RayDesc ray, out float hit_distance, bool opaque_primary 
                 continue;
             }
         }
-        if (!material.is_alpha_tested() || rt_candidate_opaque(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(),
+        if (!material.is_alpha_tested() || rt_candidate_opaque(query.CandidateInstanceIndex(), RT_CANDIDATE_PRIMITIVE(query),
                 query.CandidateTriangleBarycentrics(), ray.Origin + ray.Direction * query.CandidateTriangleRayT()))
             query.CommitNonOpaqueTriangleHit();
     }
@@ -137,7 +137,7 @@ uint3 restir_trace_hit(RayDesc ray, out float hit_distance, bool opaque_primary 
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
         return 0u;
     hit_distance = query.CommittedRayT();
-    return uint3(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex(),
+    return uint3(query.CommittedInstanceIndex(), RT_COMMITTED_PRIMITIVE(query),
         pack_hit_barycentrics(query.CommittedTriangleBarycentrics()));
 }
 

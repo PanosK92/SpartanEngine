@@ -473,8 +473,195 @@ namespace spartan
                 out_vertices = bind_vertices;
             }
 
-            skin_matrices.resize(global_matrices.size());
+            // A character can have many small clothing and body sections. Share a
+            // single parallel loop across disjoint sections with independent palettes.
+            struct SectionJob
+            {
+                const SkeletalMeshSection* section;
+                size_t bone_limit;
+                bool affine;
+            };
+            SectionJob jobs[16];
+            size_t count = 0;
+            uint32_t total = 0;
+            const size_t bones = global_matrices.size();
 
+            auto skin_vertices = [&](const SkeletalMeshSection& section, const Matrix* matrices,
+                                     size_t bone_limit, bool affine, uint32_t vertex_start, uint32_t vertex_end)
+            {
+                for (
+                    uint32_t local_v = vertex_start;
+                    local_v < vertex_end;
+                    local_v++
+                )
+                {
+                    const uint32_t vertex_index =
+                        section.vertex_input_offset +
+                        local_v;
+                    const SkeletalVertexInfluence& influence =
+                        section.influences[local_v];
+                    const RHI_Vertex_PosTexNorTan& bind_vertex =
+                        bind_vertices[vertex_index];
+                    const Vector3 bind_pos = bind_vertex.get_position();
+                    const Vector3 bind_nor = bind_vertex.get_normal();
+                    const Vector3 bind_tan = bind_vertex.get_tangent();
+
+                    // fast path for single-bone rigid vertices (common on limbs, shoes, garments)
+                    if (affine && influence.bone_weights[0] > 0.0f && influence.bone_weights[1] <= 0.0f && influence.bone_weights[2] <= 0.0f && influence.bone_weights[3] <= 0.0f)
+                    {
+                        const uint16_t bone_index = influence.bone_indices[0];
+                        if (bone_index < bone_limit)
+                        {
+                            const Matrix& skin = matrices[bone_index];
+                            const __m128 c0 = skin.Column(0);
+                            const __m128 c1 = skin.Column(1);
+                            const __m128 c2 = skin.Column(2);
+                            const __m128 c3 = skin.Column(3);
+                            const auto transform = [&](const Vector3& v, __m128 translation)
+                            {
+                                __m128 r = _mm_fmadd_ps(c0, _mm_set1_ps(v.x), translation);
+                                r = _mm_fmadd_ps(c1, _mm_set1_ps(v.y), r);
+                                return Vector3(_mm_fmadd_ps(c2, _mm_set1_ps(v.z), r));
+                            };
+                            const Vector3 skinned = transform(bind_pos, c3);
+                            if (is_finite_vector(skinned) && skinned.LengthSquared() <= 1.0e12f)
+                            {
+                                const Vector3 skinned_nor = transform(bind_nor, _mm_setzero_ps());
+                                const Vector3 skinned_tan = transform(bind_tan, _mm_setzero_ps());
+                                out_vertices[vertex_index].set_position(skinned);
+                                out_vertices[vertex_index].set_normal(skinned_nor.LengthSquared() > 1.0e-12f ? skinned_nor : bind_nor);
+                                out_vertices[vertex_index].set_tangent(skinned_tan.LengthSquared() > 1.0e-12f ? skinned_tan : bind_tan);
+                                continue;
+                            }
+                        }
+                        out_vertices[vertex_index].set_position(bind_pos);
+                        out_vertices[vertex_index].set_normal(bind_nor);
+                        out_vertices[vertex_index].set_tangent(bind_tan);
+                        continue;
+                    }
+
+                    Vector3 skinned = Vector3::Zero;
+                    Vector3 skinned_nor = Vector3::Zero;
+                    Vector3 skinned_tan = Vector3::Zero;
+                    float weight_sum = 0.0f;
+                    __m128 c0 = _mm_setzero_ps(), c1 = c0, c2 = c0, c3 = c0;
+
+                    for (uint32_t w = 0; w < 4; ++w)
+                    {
+                        const float weight =
+                            influence.bone_weights[w];
+                        if (weight <= 0.0f)
+                        {
+                            continue;
+                        }
+
+                        const uint16_t bone_index =
+                            influence.bone_indices[w];
+                        if (bone_index >= bone_limit)
+                        {
+                            continue;
+                        }
+
+                        const Matrix& skin = matrices[bone_index];
+                        if (affine)
+                        {
+                            // Skin the position, normal and tangent with the same blended matrix.
+                            const __m128 w4 = _mm_set1_ps(weight);
+                            c0 = _mm_fmadd_ps(skin.Column(0), w4, c0);
+                            c1 = _mm_fmadd_ps(skin.Column(1), w4, c1);
+                            c2 = _mm_fmadd_ps(skin.Column(2), w4, c2);
+                            c3 = _mm_fmadd_ps(skin.Column(3), w4, c3);
+                        }
+                        else
+                        {
+                            skinned += skin_position(skin, bind_pos) * weight;
+                            skinned_nor += skin_direction(skin, bind_nor) * weight;
+                            skinned_tan += skin_direction(skin, bind_tan) * weight;
+                        }
+                        weight_sum += weight;
+                    }
+
+                    if (affine)
+                    {
+                        const auto transform = [&](const Vector3& v, __m128 translation)
+                        {
+                            __m128 r = _mm_fmadd_ps(c0, _mm_set1_ps(v.x), translation);
+                            r = _mm_fmadd_ps(c1, _mm_set1_ps(v.y), r);
+                            return Vector3(_mm_fmadd_ps(c2, _mm_set1_ps(v.z), r));
+                        };
+                        skinned = transform(bind_pos, c3);
+                        skinned_nor = transform(bind_nor, _mm_setzero_ps());
+                        skinned_tan = transform(bind_tan, _mm_setzero_ps());
+                    }
+
+                    if (
+                        weight_sum <= 0.0f ||
+                        !is_finite_vector(skinned) ||
+                        skinned.LengthSquared() >
+                            1.0e12f
+                    )
+                    {
+                        out_vertices[vertex_index].set_position(bind_pos);
+                        out_vertices[vertex_index].set_normal(bind_nor);
+                        out_vertices[vertex_index].set_tangent(bind_tan);
+                        continue;
+                    }
+
+                    // importers can leave weights summing to less than one, without this the
+                    // vertex is dragged toward the model origin and the mesh shrinks
+                    if (fabsf(weight_sum - 1.0f) > 1.0e-4f)
+                    {
+                        skinned = skinned / weight_sum;
+                    }
+
+                    out_vertices[vertex_index].set_position(skinned);
+
+                    // lighting used bind pose normals before this, so shading never followed a
+                    // rotating limb, the mesh deformed but the light on it did not. Octahedral
+                    // packing normalizes by the L1 norm, so a unit-length intermediate
+                    // would only add two square roots per vertex.
+                    out_vertices[vertex_index].set_normal(
+                        skinned_nor.LengthSquared() > 1.0e-12f
+                            ? skinned_nor
+                            : bind_nor
+                    );
+                    out_vertices[vertex_index].set_tangent(
+                        skinned_tan.LengthSquared() > 1.0e-12f
+                            ? skinned_tan
+                            : bind_tan
+                    );
+                }
+            };
+
+            auto flush = [&]()
+            {
+                if (!total)
+                    return;
+
+                auto run = [&](uint32_t first, uint32_t last)
+                {
+                    uint32_t offset = 0;
+                    for (size_t i = 0; i < count && offset < last; ++i)
+                    {
+                        const SectionJob& job = jobs[i];
+                        const uint32_t end = offset + job.section->vertex_count;
+                        if (first < end)
+                        {
+                            skin_vertices(*job.section, skin_matrices.data() + i * bones, job.bone_limit,
+                                job.affine, max(first, offset) - offset, min(last, end) - offset);
+                        }
+                        offset = end;
+                    }
+                };
+                if (total >= 1024)
+                    ThreadPool::ParallelLoop(move(run), total);
+                else
+                    run(0, total);
+                count = 0;
+                total = 0;
+            };
+
+            uint32_t previous_end = 0;
             const auto& sections = binding.GetSections();
             for (size_t section_index = 0; section_index < sections.size(); ++section_index)
             {
@@ -490,220 +677,35 @@ namespace spartan
                 }
 
                 const uint32_t end = section.vertex_input_offset + section.vertex_count;
-                if (end > bind_vertices.size())
+                if (end < section.vertex_input_offset || end > bind_vertices.size())
                 {
                     continue;
                 }
 
-                // assimp column skin is G * offset * v; our row-vector form is offset * global
-                const bool use_assimp_offset =
-                    section.inverse_bind_matrices.size() >= global_matrices.size();
-                for (
-                    uint32_t bone_index = 0;
-                    bone_index <
-                        static_cast<uint32_t>(
-                            global_matrices.size()
-                        );
-                    bone_index++
-                )
-                {
-                    if (use_assimp_offset)
-                    {
-                        skin_matrices[bone_index] =
-                            section.inverse_bind_matrices[
-                                bone_index
-                            ] *
-                            global_matrices[bone_index];
-                    }
-                    else if (
-                        bone_index <
-                            bind_inverse_global_matrices.size()
-                    )
-                    {
-                        skin_matrices[bone_index] =
-                            global_matrices[bone_index] *
-                            bind_inverse_global_matrices[
-                                bone_index
-                            ];
-                    }
-                }
+                // Preserve write order if imported sections overlap or run backwards.
+                if (count == size(jobs) || section.vertex_input_offset < previous_end)
+                    flush();
+                previous_end = end;
 
+                // Assimp column skin is G * offset * v. Our row-vector form is offset * global.
+                const bool use_assimp_offset = section.inverse_bind_matrices.size() >= bones;
+                const size_t bone_limit = use_assimp_offset ? bones : min(bones, bind_inverse_global_matrices.size());
+                if (skin_matrices.size() < (count + 1) * bones)
+                    skin_matrices.resize((count + 1) * bones);
+                Matrix* matrices = skin_matrices.data() + count * bones;
                 bool affine = true;
-                for (Matrix& skin : skin_matrices)
+                for (size_t i = 0; i < bone_limit; ++i)
                 {
+                    Matrix& skin = matrices[i];
+                    skin = use_assimp_offset ? section.inverse_bind_matrices[i] * global_matrices[i]
+                                             : global_matrices[i] * bind_inverse_global_matrices[i];
                     skin.Transpose();
                     affine = affine && skin.m30 == 0.0f && skin.m31 == 0.0f && skin.m32 == 0.0f && skin.m33 == 1.0f;
                 }
-
-                const size_t bone_limit = use_assimp_offset
-                    ? global_matrices.size()
-                    : min(global_matrices.size(), bind_inverse_global_matrices.size());
-
-                auto skin_vertices =
-                    [&](
-                        const uint32_t vertex_start,
-                        const uint32_t vertex_end
-                    )
-                {
-                    for (
-                        uint32_t local_v = vertex_start;
-                        local_v < vertex_end;
-                        local_v++
-                    )
-                    {
-                        const uint32_t vertex_index =
-                            section.vertex_input_offset +
-                            local_v;
-                        const SkeletalVertexInfluence& influence =
-                            section.influences[local_v];
-                        const RHI_Vertex_PosTexNorTan& bind_vertex =
-                            bind_vertices[vertex_index];
-                        const Vector3 bind_pos = bind_vertex.get_position();
-                        const Vector3 bind_nor = bind_vertex.get_normal();
-                        const Vector3 bind_tan = bind_vertex.get_tangent();
-
-                        // fast path for single-bone rigid vertices (common on limbs, shoes, garments)
-                        if (affine && influence.bone_weights[0] > 0.0f && influence.bone_weights[1] <= 0.0f && influence.bone_weights[2] <= 0.0f && influence.bone_weights[3] <= 0.0f)
-                        {
-                            const uint16_t bone_index = influence.bone_indices[0];
-                            if (bone_index < bone_limit)
-                            {
-                                const Matrix& skin = skin_matrices[bone_index];
-                                const __m128 c0 = skin.Column(0);
-                                const __m128 c1 = skin.Column(1);
-                                const __m128 c2 = skin.Column(2);
-                                const __m128 c3 = skin.Column(3);
-                                const auto transform = [&](const Vector3& v, __m128 translation)
-                                {
-                                    __m128 r = _mm_fmadd_ps(c0, _mm_set1_ps(v.x), translation);
-                                    r = _mm_fmadd_ps(c1, _mm_set1_ps(v.y), r);
-                                    return Vector3(_mm_fmadd_ps(c2, _mm_set1_ps(v.z), r));
-                                };
-                                const Vector3 skinned = transform(bind_pos, c3);
-                                if (is_finite_vector(skinned) && skinned.LengthSquared() <= 1.0e12f)
-                                {
-                                    const Vector3 skinned_nor = transform(bind_nor, _mm_setzero_ps());
-                                    const Vector3 skinned_tan = transform(bind_tan, _mm_setzero_ps());
-                                    out_vertices[vertex_index].set_position(skinned);
-                                    out_vertices[vertex_index].set_normal(skinned_nor.LengthSquared() > 1.0e-12f ? skinned_nor : bind_nor);
-                                    out_vertices[vertex_index].set_tangent(skinned_tan.LengthSquared() > 1.0e-12f ? skinned_tan : bind_tan);
-                                    continue;
-                                }
-                            }
-                            out_vertices[vertex_index].set_position(bind_pos);
-                            out_vertices[vertex_index].set_normal(bind_nor);
-                            out_vertices[vertex_index].set_tangent(bind_tan);
-                            continue;
-                        }
-
-                        Vector3 skinned = Vector3::Zero;
-                        Vector3 skinned_nor = Vector3::Zero;
-                        Vector3 skinned_tan = Vector3::Zero;
-                        float weight_sum = 0.0f;
-                        __m128 c0 = _mm_setzero_ps(), c1 = c0, c2 = c0, c3 = c0;
-
-                        for (uint32_t w = 0; w < 4; ++w)
-                        {
-                            const float weight =
-                                influence.bone_weights[w];
-                            if (weight <= 0.0f)
-                            {
-                                continue;
-                            }
-
-                            const uint16_t bone_index =
-                                influence.bone_indices[w];
-                            if (bone_index >= bone_limit)
-                            {
-                                continue;
-                            }
-
-                            const Matrix& skin = skin_matrices[bone_index];
-                            if (affine)
-                            {
-                                // Skin the position, normal and tangent with the same blended matrix.
-                                const __m128 w4 = _mm_set1_ps(weight);
-                                c0 = _mm_fmadd_ps(skin.Column(0), w4, c0);
-                                c1 = _mm_fmadd_ps(skin.Column(1), w4, c1);
-                                c2 = _mm_fmadd_ps(skin.Column(2), w4, c2);
-                                c3 = _mm_fmadd_ps(skin.Column(3), w4, c3);
-                            }
-                            else
-                            {
-                                skinned += skin_position(skin, bind_pos) * weight;
-                                skinned_nor += skin_direction(skin, bind_nor) * weight;
-                                skinned_tan += skin_direction(skin, bind_tan) * weight;
-                            }
-                            weight_sum += weight;
-                        }
-
-                        if (affine)
-                        {
-                            const auto transform = [&](const Vector3& v, __m128 translation)
-                            {
-                                __m128 r = _mm_fmadd_ps(c0, _mm_set1_ps(v.x), translation);
-                                r = _mm_fmadd_ps(c1, _mm_set1_ps(v.y), r);
-                                return Vector3(_mm_fmadd_ps(c2, _mm_set1_ps(v.z), r));
-                            };
-                            skinned = transform(bind_pos, c3);
-                            skinned_nor = transform(bind_nor, _mm_setzero_ps());
-                            skinned_tan = transform(bind_tan, _mm_setzero_ps());
-                        }
-
-                        if (
-                            weight_sum <= 0.0f ||
-                            !is_finite_vector(skinned) ||
-                            skinned.LengthSquared() >
-                                1.0e12f
-                        )
-                        {
-                            out_vertices[vertex_index].set_position(bind_pos);
-                            out_vertices[vertex_index].set_normal(bind_nor);
-                            out_vertices[vertex_index].set_tangent(bind_tan);
-                            continue;
-                        }
-
-                        // importers can leave weights summing to less than one, without this the
-                        // vertex is dragged toward the model origin and the mesh shrinks
-                        if (fabsf(weight_sum - 1.0f) > 1.0e-4f)
-                        {
-                            skinned = skinned / weight_sum;
-                        }
-
-                        out_vertices[vertex_index].set_position(skinned);
-
-                        // lighting used bind pose normals before this, so shading never followed a
-                        // rotating limb, the mesh deformed but the light on it did not. Octahedral
-                        // packing normalizes by the L1 norm, so a unit-length intermediate
-                        // would only add two square roots per vertex.
-                        out_vertices[vertex_index].set_normal(
-                            skinned_nor.LengthSquared() > 1.0e-12f
-                                ? skinned_nor
-                                : bind_nor
-                        );
-                        out_vertices[vertex_index].set_tangent(
-                            skinned_tan.LengthSquared() > 1.0e-12f
-                                ? skinned_tan
-                                : bind_tan
-                        );
-                    }
-                };
-
-                if (section.vertex_count >= 1024)
-                {
-                    ThreadPool::ParallelLoop(
-                        move(skin_vertices),
-                        section.vertex_count
-                    );
-                }
-                else
-                {
-                    skin_vertices(
-                        0,
-                        section.vertex_count
-                    );
-                }
+                jobs[count++] = { &section, bone_limit, affine };
+                total += section.vertex_count;
             }
+            flush();
 
             return true;
         }

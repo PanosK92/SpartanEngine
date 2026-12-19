@@ -113,9 +113,8 @@ uint meshlet_micro_index_load(uint corner)
 // per-instance cull tasks populated by the cpu
 StructuredBuffer<CullTask> cull_tasks : register(t44);
 
-// gpu-driven two-phase culling, phase a (instance_cull) compacts visible instances into surviving_instances and
-// bumps instance_dispatch_args.group_count_x, phase b (indirect_cull) is a DispatchIndirect over that count, one
-// workgroup per surviving instance expanding its meshlets
+// Phase A compacts visible instances and builds the X/Z dispatch grid for phase B.
+// Y distributes large meshlet ranges across multiple workgroups per instance.
 RWStructuredBuffer<SurvivingInstance>    surviving_instances    : register(u37);
 RWStructuredBuffer<IndirectDispatchArgs> instance_dispatch_args : register(u55);
 

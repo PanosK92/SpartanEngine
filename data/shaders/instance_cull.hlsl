@@ -21,8 +21,7 @@ groupshared uint gs_in_frustum[INSTANCE_CULL_BATCH_SIZE / 32u];
 
 // phase a of the gpu cull, one thread per renderable instance
 // rebuilds the per-instance world transform, runs distance + side-frustum + hi-z on the instance bounds and
-// compacts survivors into surviving_instances while bumping instance_dispatch_args.group_count_x, phase b then
-// does a DispatchIndirect over that count and expands each survivor's meshlets
+// compacts survivors into surviving_instances and builds the indirect grid for meshlet expansion
 // this replaces the old single-phase path that emitted one cull task per (meshlet x instance), the task count
 // now scales with instance count instead of meshlets x instances so dense world-spanning entities stay cheap
 // the early cull tests last frame's hi-z, the late cull this frame's early depth hi-z, both arrive on the tex slot
@@ -101,7 +100,8 @@ void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
     // CommitPlanWithProxyAt copies material, distance and transform from
     // the same render into every cluster and its canopy proxy.
     const bool     wind_animated       = (material_parameters[draw.material_index].flags & (1u << 9)) != 0u;
-    const float    max_dist_base       = draw.max_render_distance_squared > 0.0f ? sqrt(draw.max_render_distance_squared) : 0.0f;
+    const float    split               = draw.instance_lod_distance;
+    const float    max_dist_base       = sqrt(draw.max_render_distance_squared);
     const float    base_draw_scale     = is_per_instance ? max_world_scale(draw.transform) : 1.0f;
     const float    base_local_bound_r  = max(
         length(draw.cluster_center) + draw.cluster_radius,
@@ -151,13 +151,28 @@ void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
                 {
                     coarse_r = coarse_r * 1.16f + 0.05f;
                 }
-                bool coarse_ok = sphere_in_side_planes(inst_pos_w, coarse_r, plane_l, plane_r, plane_b, plane_t);
+                // Most world-spanning scatter is out of range. Check distance
+                // before the four side planes and reuse it across both LOD tests.
+                float3 to_cam = inst_pos_w - buffer_frame.camera_position;
+                float distance_sq = dot(to_cam, to_cam);
+                bool coarse_ok = true;
+                if (split != 0.0f)
+                {
+                    // The prepass crossfades only the overlap. Cull everything
+                    // outside it before the meshlet work is scheduled.
+                    float edge = split < 0.0f ? split * STREAM_LOD_BEGIN : split;
+                    coarse_ok = (distance_sq >= edge * edge) == (split < 0.0f);
+                }
                 if (coarse_ok && max_dist_base > 0.0f)
                 {
-                    float3 to_cam = inst_pos_w - buffer_frame.camera_position;
                     float  max_d  = max_dist_base + coarse_r;
-                    coarse_ok     = dot(to_cam, to_cam) <= (max_d * max_d);
+                    // Stagger the distant cutoff per placement to avoid a moving line of trees.
+                    if (split < 0.0f)
+                        max_d *= lerp(0.78f, 1.0f, hash(inst_pos_w.xz));
+                    coarse_ok     = distance_sq <= (max_d * max_d);
                 }
+                [branch] if (coarse_ok)
+                    coarse_ok = sphere_in_side_planes(inst_pos_w, coarse_r, plane_l, plane_r, plane_b, plane_t);
                 if (!coarse_ok)
                 {
                     skip_late = true;
@@ -291,8 +306,8 @@ void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
             // remaining meshlets. A late lane needs only the current Hi-Z test.
             if (late)
                 survives = sphere_hiz_visible(tex, center_world, radius_world, max_mip_level, depth_bias);
-            else
-                survives = skip_hiz || !history_hiz || sphere_hiz_visible_history(tex, center_world, radius_world, max_mip_level, depth_bias);
+            else if (!skip_hiz && history_hiz)
+                survives = sphere_hiz_visible_history(tex, center_world, radius_world, max_mip_level, depth_bias);
         }
         const bool split_candidate = task_count <= 128u && !is_per_instance;
         needs_late = !late && in_frustum && !survives;
@@ -401,18 +416,23 @@ void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
     uint wave_count = WaveActiveCountBits(regular_survives);
     uint lane_off   = WavePrefixCountBits(regular_survives);
     uint wave_base  = 0u;
-    uint overflow_u = 0u;
     if (WaveIsFirstLane() && wave_count > 0u)
     {
-        InterlockedAdd(instance_dispatch_args[0].group_count_x, wave_count, wave_base);
-        overflow_u = (wave_base + wave_count) > max_instances ? 1u : 0u;
+        uint counter = INSTANCE_COUNT_SLOT + (late ? 1u : 0u);
+        InterlockedAdd(triangle_dispatch_args[counter].group_count_x, wave_count, wave_base);
+        uint end = min(wave_base + wave_count, max_instances);
+        if (wave_base + wave_count > max_instances)
+            InterlockedMin(triangle_dispatch_args[counter].group_count_x, max_instances);
+
+        // Only the first row grows X. Each subsequent row is opened by the
+        // wave that reserves its first slot. Y is reserved for split meshlets.
+        if (wave_base < MESH_GRID_WIDTH)
+            InterlockedMax(instance_dispatch_args[0].group_count_x, min(end, MESH_GRID_WIDTH));
+        uint rows = (end + MESH_GRID_WIDTH - 1u) / MESH_GRID_WIDTH;
+        if (rows > 1u && wave_base <= (rows - 1u) * MESH_GRID_WIDTH)
+            InterlockedMax(instance_dispatch_args[0].group_count_z, rows);
     }
     wave_base  = WaveReadLaneFirst(wave_base);
-    overflow_u = WaveReadLaneFirst(overflow_u);
-
-    // clamp the phase b dispatch size, survivors past the cap drop their writes below
-    if (overflow_u != 0u && WaveIsFirstLane())
-        InterlockedMin(instance_dispatch_args[0].group_count_x, max_instances);
 
     if (!regular_survives)
         return;
