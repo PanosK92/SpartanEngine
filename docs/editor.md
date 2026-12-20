@@ -60,10 +60,19 @@ Open the camera button beside **Screenshot** or choose **View > Widgets > Video 
 
 ### Record a walkthrough
 
-1. **Game audio** and **Microphone** start checked each session. The default microphone opens when recording starts. Use the gear to adjust the two recording levels independently, lower game audio while speaking or turn off automatic transcription. These settings leave live game volume unchanged.
+1. **Game audio** and **Microphone** start checked each session. The default microphone opens when recording starts. Use the gear to adjust the two recording levels independently or turn off automatic transcription. These settings leave live game volume unchanged.
 2. Press **F9** to start, even with the panel closed. Check the mic meter in the panel as you speak. **F10** pauses and resumes recording without leaving a gap in the clip.
 3. Press **F8** as you describe each issue. A marker captures the time and, when available, the world and camera pose.
 4. Press **F9** again and wait for **Video saved**. The new MP4 has the world name and recording date in its filename. The recorder preserves the viewport aspect ratio, targets 30 fps at up to 1920 × 1080, and converts HDR to SDR. Video uses H.264 and optional audio uses AAC.
+
+### Keep commentary audible
+
+Both automatic controls in the gear menu start enabled. Leave the two sliders at 100% for a first take.
+
+- **Level microphone automatically** raises quiet speech and softens louder speech. The Microphone slider applies after leveling, so you can still adjust your voice during a take.
+- **Lower game audio while speaking** aims to keep speech about 8 dB above music and effects. It holds through short pauses between words and brings the game back up smoothly when you stop. **Current reduction** shows the change as you speak. **Maximum reduction** limits how far the game can drop, with a default of 24 dB.
+
+The automatic mix also limits sudden peaks before encoding. Turn off both controls for a manual mix. Changes affect only new audio in the recording. Each MP4 contains one mixed stereo track.
 
 ### Manage recordings
 

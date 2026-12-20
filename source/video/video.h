@@ -23,6 +23,8 @@ namespace spartan
         inline bool game_audio = true;
         inline bool microphone = true;
         inline bool duck_game_audio = true;
+        inline bool level_microphone = true;
+        inline float max_reduction_db = 24.0f;
         inline float game_volume = 1.0f;
         inline float microphone_volume = 1.0f;
         inline std::atomic<bool> auto_transcribe = true;
@@ -33,6 +35,7 @@ namespace spartan
         bool IsSaving();
         bool IsMicrophoneActive();
         float MicLevel();
+        float GameReductionDb();
         void PauseRecording(bool paused);
         bool IsRecordingPaused();
         void AddMarker();

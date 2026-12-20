@@ -26,6 +26,14 @@ namespace spartan
             float game_volume;
             float microphone_volume;
             bool duck_game_audio;
+            float max_reduction_db;
+            bool level_microphone = true;
+        };
+
+        struct Levels
+        {
+            float mic_peak;
+            float reduction_db;
         };
 
         AudioCapture() = default;
@@ -33,9 +41,9 @@ namespace spartan
         AudioCapture& operator=(const AudioCapture&) = delete;
         ~AudioCapture();
 
-        // The recording worker owns the streams. Read fills stereo frames and returns the mic peak.
+        // The recording worker owns the streams. Read fills stereo frames and returns the meter levels.
         bool Start(bool game_audio, bool microphone, std::string& error);
-        float Read(int16_t* samples, uint32_t frames, const Mix& mix);
+        Levels Read(int16_t* samples, uint32_t frames, const Mix& mix);
         void Stop();
 
         // May run alongside Read, but not during stream creation or destruction.
@@ -45,10 +53,26 @@ namespace spartan
         static void SubmitGameAudio(const SDL_AudioSpec& format, const float* samples, int bytes);
 
     private:
+        struct AutoMix
+        {
+            void Update(const float* game, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix);
+
+            float rumble[channels] = {};
+            float bass[channels] = {};
+            float previous[channels] = {};
+            float noise_rms = 0.0004f;
+            float voice_rms = 0.0f;
+            float game_power = 0.0f;
+            float mic_db = 0.0f;
+            float reduction_db = 0.0f;
+            float limiter = 1.0f;
+            uint32_t onset = 0;
+            uint32_t hold = 0;
+        };
+
         SDL_AudioStream* m_game       = nullptr;
         SDL_AudioStream* m_microphone = nullptr;
         float m_mic_peak              = 0.0f;
-        float m_duck_gain             = 1.0f;
-        uint32_t m_speech_hold        = 0;
+        AutoMix m_mix;
     };
 }

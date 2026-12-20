@@ -111,7 +111,7 @@ namespace spartan::Video
             int64_t start = 0, stop = 0, paused_at = 0, paused_time = 0;
             int64_t last_request = -1, last_received = -1;
             bool mic = false;
-            atomic<float> mic_level = 0.0f;
+            atomic<AudioCapture::Levels> levels = {};
             AudioCapture capture;
             AudioCapture::Mix mix = {};
             vector<Marker> markers;
@@ -125,6 +125,11 @@ namespace spartan::Video
                 return start ? max<int64_t>(0, end - start - paused_time) : 0;
             }
         } recorder;
+
+        AudioCapture::Mix recording_mix()
+        {
+            return { game_volume, microphone_volume, duck_game_audio, max_reduction_db, level_microphone };
+        }
 
         struct Encoder
         {
@@ -234,7 +239,7 @@ namespace spartan::Video
                     {
                         int16_t pcm[block * AudioCapture::channels];
                         const auto count = static_cast<uint32_t>(min(block, target - samples));
-                        recorder.mic_level = capture.Read(pcm, count, mix);
+                        recorder.levels = capture.Read(pcm, count, mix);
                         const int64_t time = samples * second / rate;
                         samples += count;
                         encoder.write(encoder.audio, pcm, count * pcm_stride, time, samples * second / rate - time);
@@ -555,7 +560,12 @@ namespace spartan::Video
 
     float MicLevel()
     {
-        return IsMicrophoneActive() ? recorder.mic_level.load() : 0.0f;
+        return IsMicrophoneActive() ? recorder.levels.load().mic_peak : 0.0f;
+    }
+
+    float GameReductionDb()
+    {
+        return IsMicrophoneActive() ? recorder.levels.load().reduction_db : 0.0f;
     }
 
     bool IsRecordingPaused()
@@ -586,7 +596,7 @@ namespace spartan::Video
             if (recorder.start)
                 recorder.paused_time += now() - recorder.paused_at;
             recorder.paused_at = 0;
-            recorder.mic_level = 0.0f;
+            recorder.levels.store({});
         }
     }
 
@@ -693,8 +703,8 @@ namespace spartan::Video
         recorder.markers.clear();
         recorder.marker_until = 0;
         recorder.mic = mic;
-        recorder.mic_level = 0.0f;
-        recorder.mix = { game_volume, microphone_volume, duck_game_audio };
+        recorder.levels.store({});
+        recorder.mix = recording_mix();
         recorder.state = Recorder::State::recording;
         recorder.worker = thread(record, path, game, mic);
         return true;
@@ -866,7 +876,7 @@ namespace spartan::Video
         if (IsRecording())
         {
             lock_guard lock(recorder.queue_mutex);
-            recorder.mix = { game_volume, microphone_volume, duck_game_audio };
+            recorder.mix = recording_mix();
         }
         if (!player.active)
         {

@@ -259,7 +259,18 @@ void VideoRecorder::DrawCapture()
         };
         gain("Game audio", Video::game_volume);
         gain("Microphone", Video::microphone_volume);
+        ImGui::Checkbox("Level microphone automatically", &Video::level_microphone);
+        ImGuiSp::tooltip("Raises quiet speech and softens loud speech before applying the Microphone slider.");
         ImGui::Checkbox("Lower game audio while speaking", &Video::duck_game_audio);
+        ImGuiSp::tooltip("Compares the game with your voice and lowers loud music and effects more than quiet ambience. Only affects the recording.");
+        if (Video::duck_game_audio)
+        {
+            ImGui::SetNextItemWidth(ui::scaled(155));
+            ImGui::SliderFloat("Maximum reduction", &Video::max_reduction_db, 1.0f, 36.0f, "%.0f dB", ImGuiSliderFlags_AlwaysClamp);
+            ImGuiSp::tooltip("Limits how far the game can drop below the Game audio setting. Raise this if music still covers your voice.");
+            if (Video::IsMicrophoneActive())
+                ImGui::TextDisabled("Current reduction  %.1f dB", Video::GameReductionDb());
+        }
         bool automatic = Video::auto_transcribe;
         if (ImGui::Checkbox("Transcribe commentary automatically", &automatic))
             Video::auto_transcribe = automatic;
