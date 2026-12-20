@@ -416,7 +416,7 @@ void evaluate_light(
     bool has_brdf                   = any(light.radiance > 0.0f);
     bool has_sss                    = scattering_fraction > 0.0f && surface.metallic < 1.0f;
     // back lit thin parts measure the solid with rays, without a tlas the shadow slices of a local light stand in for them
-    bool transmission_ray_traced    = is_ray_traced_shadows_enabled();
+    bool transmission_ray_traced    = is_ray_traced_shadow_enabled_for_light(light.is_directional()) && light.has_shadows();
     bool has_transmission           = solid_profile && !is_transparent && !is_eye_surface && (transmission_ray_traced || (light.has_shadows() && !light.is_directional()));
 
     if (!surface.is_sky() && light_can_contribute && (has_brdf || has_sss || has_transmission || has_hair))

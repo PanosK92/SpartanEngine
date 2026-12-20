@@ -3861,7 +3861,7 @@ namespace spartan
                 // Each world opts in to its own watermark through its companion script.
                 cvar_watermark.SetValue(0.0f);
 
-                auto record_restore_value = [&](const string& canonical_name)
+                auto record_restore_value = [&](const string& canonical_name, const bool persist = true)
                 {
                     lock_guard lock(world_cvar_mutex);
                     const bool already_recorded = any_of(
@@ -3876,7 +3876,7 @@ namespace spartan
                             world_console_variable_restore.emplace_back(canonical_name, *previous);
                         }
                     }
-                    if (find(world_console_variables.begin(), world_console_variables.end(), canonical_name) == world_console_variables.end())
+                    if (persist && find(world_console_variables.begin(), world_console_variables.end(), canonical_name) == world_console_variables.end())
                     {
                         world_console_variables.emplace_back(canonical_name);
                     }
@@ -3898,22 +3898,78 @@ namespace spartan
                 }
                 if (pugi::xml_node cvars_node = world_node.child("ConsoleVariables"))
                 {
+                    // Expand the legacy override first. Saving and restoring each group separately
+                    // preserves mixed user settings and gives explicit group overrides precedence.
+                    const char* legacy_shadows = nullptr;
+                    for (pugi::xml_node variable : cvars_node.children("Variable"))
+                    {
+                        if (string_view(variable.attribute("name").as_string()) == "r.ray_traced_shadows")
+                        {
+                            legacy_shadows = variable.attribute("value").as_string();
+                        }
+                    }
+                    if (legacy_shadows)
+                    {
+                        record_restore_value("r.ray_traced_sun_shadows");
+                        record_restore_value("r.ray_traced_local_shadows");
+                        ConsoleRegistry::Get().SetValueFromString("r.ray_traced_shadows", legacy_shadows);
+                    }
+                    const char* previous_reflections = nullptr;
+                    const char* contact_only         = nullptr;
+                    const char* specular             = nullptr;
                     for (pugi::xml_node var_node = cvars_node.child("Variable"); var_node; var_node = var_node.next_sibling("Variable"))
                     {
                         const char* name  = var_node.attribute("name").as_string();
                         const char* value = var_node.attribute("value").as_string();
 
-                        if (string_view(name) == "r.fog.debug")
+                        if (string_view(name) == "r.fog.debug" || string_view(name) == "r.ray_traced_shadows")
+                        {
                             continue;
+                        }
                         if (name && name[0] != '\0')
                         {
                             // Canonicalize legacy fog names; old worlds keep their
                             // exact mist values and save with the human-facing names.
                             const ConsoleVariable* cvar = ConsoleRegistry::Get().Find(name);
                             const string canonical_name = cvar ? string(cvar->m_name) : string(name);
+                            // Capture the complete coupled state before a callback updates a sibling.
+                            if (canonical_name == "r.ray_traced_reflections" || canonical_name.starts_with("r.split_rc."))
+                            {
+                                for (const char* sibling : { "r.split_rc.previous_reflections", "r.split_rc.specular", "r.ray_traced_reflections", "r.split_rc.contact_only", "r.split_rc.contact" })
+                                {
+                                    record_restore_value(sibling, false);
+                                }
+                            }
                             record_restore_value(canonical_name);
-                            ConsoleRegistry::Get().SetValueFromString(name, value);
+                            if (canonical_name == "r.split_rc.previous_reflections")
+                            {
+                                previous_reflections = value;
+                            }
+                            else if (canonical_name == "r.split_rc.contact_only")
+                            {
+                                contact_only = value;
+                            }
+                            else if (canonical_name == "r.split_rc.specular")
+                            {
+                                specular = value;
+                            }
+                            else
+                            {
+                                ConsoleRegistry::Get().SetValueFromString(name, value);
+                            }
                         }
+                    }
+                    if (contact_only)
+                    {
+                        ConsoleRegistry::Get().SetValueFromString("r.split_rc.contact_only", contact_only);
+                    }
+                    if (specular)
+                    {
+                        ConsoleRegistry::Get().SetValueFromString("r.split_rc.specular", specular);
+                    }
+                    if (previous_reflections)
+                    {
+                        ConsoleRegistry::Get().SetValueFromString("r.split_rc.previous_reflections", previous_reflections);
                     }
                 }
 

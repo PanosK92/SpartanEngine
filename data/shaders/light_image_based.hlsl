@@ -91,6 +91,29 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         specular_occlusion = specular_occlusion_bent(surface.bent_normal, surface.occlusion, dominant_specular_direction, n_dot_v, reflection_roughness, reflection_roughness * reflection_roughness);
     }
 
+    // Reflections Off still samples the environment. Both probe solvers
+    // measure sky visibility, including blockers beyond the screen.
+    const bool use_rt_gi     = is_ray_traced_gi_enabled() && pass_is_opaque() && pass_bool(pass_light_image_based::rt_gi_ready);
+    const bool opaque_lobe   = !surface.is_water() && !surface.is_glass();
+    const bool split_diffuse = pass_bool(pass_light_image_based::split_diffuse) && opaque_lobe;
+    float4 split_incident    = 0.0f;
+    if (split_diffuse)
+    {
+        split_incident = tex.Load(int3(thread_id.xy, 0));
+    }
+    if (opaque_lobe && !pass_bool(pass_light_image_based::split_specular) && !is_ray_traced_reflections_enabled())
+    {
+        // Taking the minimum avoids applying local occlusion twice.
+        if (split_diffuse)
+        {
+            specular_occlusion = min(specular_occlusion, saturate(1.0f - split_incident.a));
+        }
+        else if (use_rt_gi)
+        {
+            specular_occlusion = min(specular_occlusion, tex.Load(int3(thread_id.xy, 0)).r);
+        }
+    }
+
     // horizon fade, lagarde 2014, stops sampling the panorama below the surface plane
     float horizon       = saturate(1.0f + dot(dominant_specular_direction, surface.normal));
     specular_occlusion *= horizon * horizon;
@@ -120,7 +143,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 bounce_boost = multi_bounce / ibl_visibility;
 
     // screen-probe ray traced gi replaces diffuse sky-sh ambient on opaque surfaces with true multi-bounce indirect lighting
-    const bool use_rt_gi = is_ray_traced_gi_enabled() && pass_is_opaque() && pass_bool(pass_light_image_based::rt_gi_ready);
     float3 indirect_diffuse_irradiance = diffuse_skysphere * INV_PI * bounce_boost;
     if (use_rt_gi)
     {
@@ -206,6 +228,19 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (is_ray_traced_reflections_enabled())
     {
         specular_ibl = 0.0f;
+    }
+
+    // The cosine gather is already Lambert normalized and includes sky misses.
+    // Replace lobes independently after all environment-specific adjustments.
+    const bool contact = pass_bool(pass_light_image_based::split_contact);
+    if (split_diffuse)
+    {
+        diffuse_ibl = split_incident.rgb * surface.albedo.rgb * diffuse_energy * (contact ? 1.0f : surface.occlusion);
+    }
+    if (pass_bool(pass_light_image_based::split_specular))
+    {
+        float3 incident = tex4.Load(int3(thread_id.xy, 0)).rgb;
+        specular_ibl    = incident * specular_energy * (contact ? 1.0f : specular_occlusion);
     }
 
     // transparents take full ibl, fresnel inside the split sum already governs the reflection split

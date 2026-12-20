@@ -105,6 +105,14 @@ struct VegetationBlocker
     SHARED_FLOAT4 forward;
 };
 
+// Shared by draw collection, the light upload and every pass using the frame constants.
+namespace frame_option
+{
+    static const SHARED_UINT rt_sun_shadows   = 1u << 2;
+    static const SHARED_UINT rt_local_shadows = 1u << 8;
+    static const SHARED_UINT rt_shadows       = rt_sun_shadows | rt_local_shadows;
+}
+
 #define OCEAN_HULL_COUNT 4
 struct FrameBufferData
 {
@@ -648,8 +656,35 @@ namespace pass_fog
     static const SHARED_UINT debug_mode     = 0; // float, composite
 }
 
+namespace pass_split_rc
+{
+    static const SHARED_UINT width         = 0;
+    static const SHARED_UINT height        = 1;
+    static const SHARED_UINT cascade       = 2;
+    static const SHARED_UINT reset         = 3;
+    static const SHARED_UINT rate          = 4;
+    static const SHARED_UINT phase         = 5;
+    static const SHARED_UINT multibounce   = 6;
+    static const SHARED_UINT previous      = 7;
+    static const SHARED_UINT contact       = 8;
+    static const SHARED_UINT visibility    = 9;
+    static const SHARED_UINT falloff       = 10;
+    static const SHARED_UINT cutoff        = 11;
+    static const SHARED_UINT spread        = 12;
+    static const SHARED_UINT instances     = 13;
+    static const SHARED_UINT lights        = 14;
+    static const SHARED_UINT batch_start   = 15;
+    static const SHARED_UINT batch_size    = 16;
+    static const SHARED_UINT mode          = 17;
+    static const SHARED_UINT depth_jitter  = 18; // float2, projection used by rc_depths
+    static const SHARED_UINT force_sdr     = 18; // bool, diagnostic kernel only
+}
+
 namespace pass_light_image_based
 {
+    static const SHARED_UINT split_diffuse         = 3;
+    static const SHARED_UINT split_specular        = 4;
+    static const SHARED_UINT split_contact         = 5;
     static const SHARED_UINT environment_mip_count = 0; // float
     static const SHARED_UINT rt_gi_debug           = 1; // uint, r.ray_traced_gi_debug
     static const SHARED_UINT rt_gi_ready           = 2; // bool, rt_gi history target is populated this frame

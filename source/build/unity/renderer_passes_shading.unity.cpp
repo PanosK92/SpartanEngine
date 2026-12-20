@@ -6,5 +6,6 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "pch.h"
+#include "../../rendering/passes/split_rc.cpp"
 #include "../../rendering/passes/lighting.cpp"
 #include "../../rendering/passes/post.cpp"

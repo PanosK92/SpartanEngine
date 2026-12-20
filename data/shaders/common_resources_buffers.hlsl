@@ -36,12 +36,25 @@ bool is_restir_pt_enabled()
     return false;
 }
 #else
-bool is_ray_traced_shadows_enabled()     { return buffer_frame.options & uint(1U << 2); }
+bool is_ray_traced_shadows_enabled()
+{
+    return (buffer_frame.options & frame_option::rt_shadows) != 0u;
+}
 bool is_restir_pt_enabled()              { return buffer_frame.options & uint(1U << 3); }
 #endif
+bool is_ray_traced_shadow_enabled_for_light(bool directional)
+{
+    uint group_mask = directional ? frame_option::rt_sun_shadows : frame_option::rt_local_shadows;
+    return (buffer_frame.options & group_mask) != 0u;
+}
+
 bool is_ray_traced_gi_enabled()          { return buffer_frame.options & uint(1U << 4); }
 bool is_subsurface_diffusion_enabled()   { return buffer_frame.options & uint(1U << 5); }
 bool is_cloud_motion_enabled()           { return buffer_frame.options & uint(1U << 6); }
+bool is_split_rc_enabled()
+{
+    return (buffer_frame.options & (1u << 7)) != 0u;
+}
 
 // per-draw data is stored in a static so both vertex and pixel shaders can access it
 // vertex shaders populate this from the appropriate buffer (draw_data for cpu-driven, indirect_draw_data via MeshletInstance for gpu-driven)

@@ -97,6 +97,72 @@ namespace spartan
                 cluster_draw_ranges(*render->GetMesh(), render->GetSubMeshIndex(), transform, density, ranges);
         }
 
+        // A direct shadow draw needs index ranges only. Bound the projected error once
+        // per caster and slice before doing any per-cluster transforms or frustum tests.
+        bool shadow_draw_ranges(Render* render, const Matrix& transform, Light* light, uint32_t slice, vector<ClusterDrawRange>& ranges)
+        {
+            ranges.clear();
+            Mesh* mesh = render->GetMesh();
+            if (!mesh || render->HasBoundingBoxOverride())
+            {
+                return false;
+            }
+
+            const SubMesh& sub = mesh->GetSubMesh(render->GetSubMeshIndex());
+            if (!sub.has_refinements)
+            {
+                return false;
+            }
+
+            const Vector3 scale      = transform.GetScale();
+            const float max_scale    = max({scale.x, scale.y, scale.z});
+            const BoundingBox bounds = render->GetGeometryBounds() * transform;
+            const float max_density  = max_scale * shadow_texel_density(light, slice, bounds);
+            if (sub.max_refinement_error * max_density <= 1.0f)
+            {
+                return false;
+            }
+
+            // Sun cascades are orthographic. All clusters of a fully contained
+            // caster see exactly the same texel density, independent of depth.
+            const bool directional = light->GetLightType() == LightType::Directional;
+            bool contained         = false;
+            if (directional)
+            {
+                const BoundingBox clip = bounds * light->GetViewProjectionMatrix(slice);
+                contained = clip.GetMin().x >= -1.0f && clip.GetMax().x <= 1.0f &&
+                            clip.GetMin().y >= -1.0f && clip.GetMax().y <= 1.0f;
+            }
+
+            // Leave unrefined runs in the resident root, including non-refinable clusters.
+            const uint32_t vertices = mesh->GetGlobalVertexOffset() + sub.root.vertex_offset;
+            uint32_t first          = mesh->GetGlobalIndexOffset() + sub.root.index_offset;
+            uint32_t start          = first;
+            for (const GeometryCluster& cluster : sub.clusters)
+            {
+                if (cluster.error * max_density > 1.0f && !cluster.refinements.empty())
+                {
+                    const float density = contained ? max_density : max_scale * shadow_texel_density(light, slice, cluster.bounds * transform);
+                    ResidentGeometryPage page = {};
+                    if (GeometryBuffer::SelectPage(cluster, density, page))
+                    {
+                        if (first != start)
+                        {
+                            ranges.push_back({start, first - start, vertices, {}});
+                        }
+                        ranges.push_back({page.indices, page.index_count, page.vertices, {}});
+                        start = first + cluster.index_count;
+                    }
+                }
+                first += cluster.index_count;
+            }
+            if (!ranges.empty() && first != start)
+            {
+                ranges.push_back({start, first - start, vertices, {}});
+            }
+            return !ranges.empty();
+        }
+
         template<typename LightDensity>
         bool cluster_shadow_ranges(Render* render, LightDensity density, vector<ClusterDrawRange>& ranges)
         {
@@ -871,7 +937,7 @@ namespace spartan
                     }
                     ShadowBatch& batch = slice.batches[it->second];
 
-                    if (cluster_shadow_ranges(render, [&](const BoundingBox& bounds) { return shadow_texel_density(light, array_index, bounds); }, cluster_ranges))
+                    if (!render->HasInstancing() && shadow_draw_ranges(render, render->GetEntity()->GetMatrix(), light, array_index, cluster_ranges))
                     {
                         for (const auto& range : cluster_ranges)
                         {
@@ -1055,8 +1121,7 @@ namespace spartan
                         if (can_refine)
                         {
                             const Matrix world = render->GetSceneData().instances[instance].GetMatrix() * render->GetEntity()->GetMatrix();
-                            if (!cluster_draw_ranges(render, world,
-                                [&](const BoundingBox& box) { return shadow_texel_density(light, slice.array_index, box); }, cluster_ranges))
+                            if (!shadow_draw_ranges(render, world, light, slice.array_index, cluster_ranges))
                                 cluster_ranges.clear(); // use the resident root
                             if (run_count && !std::equal(run_ranges.begin(), run_ranges.end(), cluster_ranges.begin(), cluster_ranges.end(), same_geometry))
                                 flush_run();
@@ -1070,7 +1135,7 @@ namespace spartan
                 else
                 {
                     pass.Set(pass_depth_light::instance_base, base + draw_call.instance_index);
-                    if (cluster_shadow_ranges(render, [&](const BoundingBox& bounds) { return shadow_texel_density(light, slice.array_index, bounds); }, cluster_ranges))
+                    if (!render->HasInstancing() && shadow_draw_ranges(render, render->GetEntity()->GetMatrix(), light, slice.array_index, cluster_ranges))
                     {
                         for (const auto& range : cluster_ranges)
                             pass.DrawIndexed(range.index_count, range.first_index, range.vertex_offset);
@@ -2562,7 +2627,7 @@ namespace spartan
                 {
                     pass.Bind(Renderer_BindingsSrv::tlas, tlas);
                     pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
-                    use_rt_reflections = cvar_ray_traced_reflections.GetValueAs<bool>() && !IsSecondaryViewActive() && !m_pass_state.skip_rt_trace;
+                    use_rt_reflections = (cvar_ray_traced_reflections.GetValue() == 1.0f) && !IsSecondaryViewActive() && !m_pass_state.skip_rt_trace;
                 }
             }
         }

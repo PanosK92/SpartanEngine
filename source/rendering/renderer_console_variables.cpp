@@ -126,31 +126,134 @@ namespace spartan
                 cvar_path_tracing.SetValue(0.0f);
         }
 
+        float bounded_option(const CVarVariant& value, float maximum)
+        {
+            const float option = get<float>(value);
+            return isfinite(option) ? clamp(roundf(option), 0.0f, maximum) : 0.0f;
+        }
+
+        float lighting_option(const CVarVariant& value)
+        {
+            const float mode = bounded_option(value, 2.0f);
+            if (!RHI_Device::Caps().ray_tracing || (mode == 2.0f && !Renderer::SupportsSplitRc()))
+            {
+                return 0.0f;
+            }
+            return mode;
+        }
+
+        // SetValue updates storage directly. Only the initiating console write runs a callback.
         void on_ray_traced_reflections_change(const CVarVariant& value)
         {
-            if (get<float>(value) == 1.0f && !RHI_Device::Caps().ray_tracing)
+            const float mode = lighting_option(value);
+            cvar_ray_traced_reflections.SetValue(mode);
+            if (mode == 2.0f)
             {
-                SP_LOG_WARNING("This GPU doesn't support ray tracing");
-                *ConsoleRegistry::Get().Find("r.ray_traced_reflections")->m_value_ptr = 0.0f;
+                cvar_split_rc_specular.SetValue(max(1.0f, cvar_split_rc_specular.GetValue()));
+            }
+            else
+            {
+                cvar_split_rc_previous_reflections.SetValue(mode);
+                cvar_split_rc_specular.SetValue(0.0f);
             }
         }
 
+        void on_split_rc_specular_change(const CVarVariant& value)
+        {
+            const float mode = Renderer::SupportsSplitRc() ? bounded_option(value, 3.0f) : 0.0f;
+            cvar_split_rc_specular.SetValue(mode);
+            if (mode > 0.0f)
+            {
+                if (cvar_ray_traced_reflections.GetValue() != 2.0f)
+                {
+                    cvar_split_rc_previous_reflections.SetValue(cvar_ray_traced_reflections.GetValue());
+                }
+                cvar_ray_traced_reflections.SetValue(2.0f);
+                if (mode > 1.0f)
+                {
+                    cvar_split_rc_contact_only.SetValue(0.0f);
+                }
+            }
+            else if (cvar_ray_traced_reflections.GetValue() == 2.0f)
+            {
+                cvar_ray_traced_reflections.SetValue(lighting_option(cvar_split_rc_previous_reflections.GetValue()));
+            }
+        }
+
+        void on_split_rc_contact_change(const CVarVariant& value)
+        {
+            cvar_split_rc_contact.SetValue(bounded_option(value, 2.0f));
+            if (cvar_split_rc_contact.GetValue() == 0.0f)
+            {
+                cvar_split_rc_contact_only.SetValue(0.0f);
+            }
+        }
+
+        void on_split_rc_contact_only_change(const CVarVariant& value)
+        {
+            const bool show = cvar_split_rc_contact.GetValue() != 0.0f && bounded_option(value, 1.0f) > 0.0f;
+            cvar_split_rc_contact_only.SetValue(show ? 1.0f : 0.0f);
+            if (show && cvar_split_rc_specular.GetValue() > 1.0f)
+            {
+                cvar_split_rc_specular.SetValue(1.0f);
+            }
+        }
+
+        void on_split_rc_interval_change(const CVarVariant& value)
+        {
+            const float scale = get<float>(value);
+            cvar_split_rc_interval.SetValue(isfinite(scale) ? roundf(clamp(scale, 0.65f, 4.0f) * 20.0f) / 20.0f : 1.0f);
+        }
+
+        float shadow_option(const CVarVariant& value)
+        {
+            return RHI_Device::Caps().ray_tracing ? bounded_option(value, 1.0f) : 0.0f;
+        }
+
+        // Old scripts set both groups together and read whether either group is enabled.
         void on_ray_traced_shadows_change(const CVarVariant& value)
         {
-            if (get<float>(value) == 1.0f && !RHI_Device::Caps().ray_tracing)
-            {
-                SP_LOG_WARNING("This GPU doesn't support ray tracing");
-                *ConsoleRegistry::Get().Find("r.ray_traced_shadows")->m_value_ptr = 0.0f;
-            }
+            const float enabled = shadow_option(value);
+            cvar_ray_traced_sun_shadows.SetValue(enabled);
+            cvar_ray_traced_local_shadows.SetValue(enabled);
+            cvar_ray_traced_shadows.SetValue(enabled);
+        }
+
+        template<TConsoleVar<float>& group>
+        void on_shadow_group_change(const CVarVariant& value)
+        {
+            group.SetValue(shadow_option(value));
+            cvar_ray_traced_shadows.SetValue(max(cvar_ray_traced_sun_shadows.GetValue(), cvar_ray_traced_local_shadows.GetValue()));
         }
 
         void on_ray_traced_gi_change(const CVarVariant& value)
         {
-            if (get<float>(value) != 0.0f && !RHI_Device::Caps().ray_tracing)
-            {
-                SP_LOG_WARNING("This GPU doesn't support ray tracing");
-                *ConsoleRegistry::Get().Find("r.ray_traced_gi")->m_value_ptr = 0.0f;
-            }
+            cvar_ray_traced_gi.SetValue(lighting_option(value));
+        }
+
+        void on_split_rc_enabled_change(const CVarVariant& value)
+        {
+            cvar_split_rc_enabled.SetValue(bounded_option(value, 1.0f));
+        }
+
+        void on_split_rc_ray_rate_change(const CVarVariant& value)
+        {
+            cvar_split_rc_ray_rate.SetValue(bounded_option(value, 3.0f));
+        }
+
+        void on_split_rc_ray_mips_change(const CVarVariant& value)
+        {
+            cvar_split_rc_ray_mips.SetValue(bounded_option(value, 1.0f));
+        }
+
+        void on_split_rc_multibounce_change(const CVarVariant& value)
+        {
+            cvar_split_rc_multibounce.SetValue(bounded_option(value, 2.0f));
+        }
+
+        void on_split_rc_previous_reflections_change(const CVarVariant& value)
+        {
+            cvar_split_rc_previous_reflections.SetValue(bounded_option(value, 1.0f));
         }
 
         void on_mesh_shaders_change(const CVarVariant& value)
@@ -245,9 +348,20 @@ namespace spartan
     TConsoleVar<float> cvar_ssao                           ("r.ssao",                           1.0f,   "screen space ambient occlusion, unavailable while path tracing is enabled");
     TConsoleVar<float> cvar_ssao_half_res                  ("r.ssao_half_res",                  -1.0f,  "half-resolution ssao (-1 = auto above 1440p, 0 = full-res, 1 = half-res)");
     TConsoleVar<float> cvar_subsurface_scattering          ("r.subsurface_scattering",          1.0f,   "screen space subsurface scattering for materials with a subsurface radius (skin, wax, marble), 0 falls back to wrapped diffuse");
-    TConsoleVar<float> cvar_ray_traced_reflections         ("r.ray_traced_reflections",         static_cast<float>(RHI_Device::Caps().ray_tracing), "ray traced reflections", on_ray_traced_reflections_change);
-    TConsoleVar<float> cvar_ray_traced_shadows             ("r.ray_traced_shadows",             static_cast<float>(RHI_Device::Caps().ray_tracing), "ray traced shadows for all lights", on_ray_traced_shadows_change);
-    TConsoleVar<float> cvar_ray_traced_gi                  ("r.ray_traced_gi",                  static_cast<float>(RHI_Device::Caps().ray_tracing), "screen-probe hardware ray traced multi-bounce global illumination", on_ray_traced_gi_change);
+    TConsoleVar<float> cvar_split_rc_enabled                ("r.split_rc.enabled", 1.0f, "Enable the selected Split RC outputs", on_split_rc_enabled_change);
+    TConsoleVar<float> cvar_split_rc_ray_rate               ("r.split_rc.ray_rate", 2.0f, "New GI rays per update (0 Full, 1 Half, 2 Quarter, 3 Double)", on_split_rc_ray_rate_change);
+    TConsoleVar<float> cvar_split_rc_ray_mips               ("r.split_rc.ray_mips", 0.0f, "Filter indirect hit textures by ray footprint", on_split_rc_ray_mips_change);
+    TConsoleVar<float> cvar_split_rc_multibounce            ("r.split_rc.multibounce", 1.0f, "Saved hit refresh (0 Off, 1 per 4x4, 2 Full)", on_split_rc_multibounce_change);
+    TConsoleVar<float> cvar_split_rc_contact                ("r.split_rc.contact", 1.0f, "Directional contact shadows (0 Off, 1 Adaptive, 2 Full)", on_split_rc_contact_change);
+    TConsoleVar<float> cvar_split_rc_contact_only           ("r.split_rc.contact_only", 0.0f, "Show contact visibility", on_split_rc_contact_only_change);
+    TConsoleVar<float> cvar_split_rc_specular               ("r.split_rc.specular", 0.0f, "Split RC reflections (0 Off, 1 On, 2 Specular Only, 3 C3 Radiance)", on_split_rc_specular_change);
+    TConsoleVar<float> cvar_split_rc_interval               ("r.split_rc.interval", 1.0f, "First cutoff multiplier, 0.65 to 4.00", on_split_rc_interval_change);
+    TConsoleVar<float> cvar_split_rc_previous_reflections   ("r.split_rc.previous_reflections", 1.0f, "Deferred reflection choice restored when Specular is turned off", on_split_rc_previous_reflections_change);
+    TConsoleVar<float> cvar_ray_traced_reflections         ("r.ray_traced_reflections",         static_cast<float>(RHI_Device::Caps().ray_tracing), "Reflections (0 Off, 1 Ray Traced, 2 Split RC)", on_ray_traced_reflections_change);
+    TConsoleVar<float> cvar_ray_traced_sun_shadows         ("r.ray_traced_sun_shadows",         static_cast<float>(RHI_Device::Caps().ray_tracing), "Trace sun shadows in deferred lighting and at ray hits", on_shadow_group_change<cvar_ray_traced_sun_shadows>);
+    TConsoleVar<float> cvar_ray_traced_local_shadows       ("r.ray_traced_local_shadows",       static_cast<float>(RHI_Device::Caps().ray_tracing), "Trace point, spot and area light shadows in deferred lighting and at ray hits", on_shadow_group_change<cvar_ray_traced_local_shadows>);
+    TConsoleVar<float> cvar_ray_traced_shadows             ("r.ray_traced_shadows",             static_cast<float>(RHI_Device::Caps().ray_tracing), "Legacy command. Sets both RT shadow options and reads back whether either is enabled", on_ray_traced_shadows_change);
+    TConsoleVar<float> cvar_ray_traced_gi                  ("r.ray_traced_gi",                  static_cast<float>(RHI_Device::Caps().ray_tracing), "Diffuse GI (0 Off, 1 Aether, 2 Split RC)", on_ray_traced_gi_change);
     TConsoleVar<float> cvar_ray_traced_gi_debug            ("r.ray_traced_gi_debug",            0.0f,   "ray traced gi debug view: 0 off, 1 raw irradiance, 2 probe placement & adaptive heatmap, 3 radiance cache, 4 screen-trace vs hwrt hits");
     TConsoleVar<float> cvar_rt_half_res                    ("r.rt_half_res",                    -1.0f,  "half-resolution rt reflections, rt shadows and nrd denoising (-1 = auto above 1440p, 0 = full-res, 1 = half-res)");
     TConsoleVar<float> cvar_path_tracing                   ("r.path_tracing",                   0.0f,   "progressive full-frame path tracing, bypasses raster rendering (requires hardware ray tracing, mono viewport)", on_path_tracing_change);

@@ -99,7 +99,7 @@ namespace spartan
         // diagnostic views are temporary, persisting them poisons the next launch
         bool is_persisted_cvar(string_view name)
         {
-            return name != "r.meshlet_visualize" && name != "r.cluster_visualize" && name != "r.fog.debug" && name != "r.watermark" && !name.starts_with("car.dirt") && name != "car.scratch" && !name.starts_with("showroom.");
+            return name != "r.ray_traced_shadows" && name != "r.meshlet_visualize" && name != "r.cluster_visualize" && name != "r.fog.debug" && name != "r.watermark" && !name.starts_with("car.dirt") && name != "car.scratch" && !name.starts_with("showroom.");
         }
 
         // spartan.xml sections, in file order, a cvar lands in the first section whose name list contains it
@@ -118,7 +118,10 @@ namespace spartan
                 { "DISPLAY - output, resolution, upscaling and tonemapping",
                   { "r.hdr", "r.gamma", "r.vsync", "r.tonemapping", "r.resolution_output_match_viewport", "r.resolution_scale", "r.dynamic_resolution", "r.antialiasing_upsampling", "r.dlss_reactivity", "r.variable_rate_shading" } },
                 { "LIGHTING - ambient occlusion, ray tracing and global illumination",
-                  { "r.ssao", "r.ray_traced_shadows", "r.ray_traced_reflections", "r.ray_traced_gi", "r.rt_light_culling", "r.restir_pt", "r.restir_pt_emissive_pool", "r.restir_pt_scale", "r.restir_pt_reference" } },
+                  { "r.ssao", "r.ray_traced_sun_shadows", "r.ray_traced_local_shadows", "r.ray_traced_reflections", "r.ray_traced_gi", "r.rt_light_culling",
+                    "r.split_rc.enabled", "r.split_rc.ray_rate", "r.split_rc.ray_mips", "r.split_rc.multibounce",
+                    "r.split_rc.contact", "r.split_rc.contact_only", "r.split_rc.specular", "r.split_rc.interval", "r.split_rc.previous_reflections",
+                    "r.restir_pt", "r.restir_pt_emissive_pool", "r.restir_pt_scale", "r.restir_pt_reference" } },
                 { "ATMOSPHERE - haze, mist and clouds",
                   { "r.atmosphere.mist_density", "r.atmosphere.mist_height", "r.atmosphere.ground_mist", "r.atmosphere.mist_variation", "r.atmosphere.cloud_motion" } },
                 { "POST PROCESSING - camera and film effects",
@@ -400,6 +403,11 @@ namespace spartan
                     {
                         continue;
                     }
+                    // Apply coupled values after their selectors, independent of registry iteration order.
+                    if (name == "r.split_rc.specular" || name == "r.split_rc.previous_reflections")
+                    {
+                        continue;
+                    }
                     // Ignore diagnostic views left in settings by older builds.
                     if (name == "r.fog.debug")
                     {
@@ -410,6 +418,12 @@ namespace spartan
                     if (is_persisted_cvar(name) && !is_debug_cvar(name))
                     {
                         pugi::xml_node child = root.child(cvar_name_to_xml(string(name).c_str()).c_str());
+                        // Migrate old profiles per group so an explicit new value always wins.
+                        const bool shadow_group = name == "r.ray_traced_sun_shadows" || name == "r.ray_traced_local_shadows";
+                        if (shadow_group && !child)
+                        {
+                            child = root.child("r_ray_traced_shadows");
+                        }
                         if (child)
                         {
                             if (name == "r.resolution_scale" && dynamic_resolution)
@@ -427,11 +441,16 @@ namespace spartan
                                 }
                             }
                         }
-                        else if (name == "r.ray_traced_reflections" || name == "r.ray_traced_shadows" || name == "r.ray_traced_gi")
+                        else if (name == "r.ray_traced_reflections" || shadow_group || name == "r.ray_traced_gi")
                         {
                             ConsoleRegistry::Get().SetValueFromString(string(name).c_str(), to_string(static_cast<float>(RHI_Device::Caps().ray_tracing)));
                         }
                     }
+                }
+                if (cvar_ray_traced_reflections.GetValue() == 2.0f)
+                {
+                    ConsoleRegistry::Get().SetValueFromString("r.split_rc.previous_reflections", root.child("r_split_rc_previous_reflections").text().as_string("1"));
+                    ConsoleRegistry::Get().SetValueFromString("r.split_rc.specular", root.child("r_split_rc_specular").text().as_string("1"));
                 }
             }
 
@@ -518,6 +537,12 @@ namespace spartan
 
     void Settings::MarkSessionOnly(const string& name)
     {
+        // A temporary legacy write changes both persisted keys. Snapshot their independent values.
+        if (name == "r.ray_traced_shadows")
+        {
+            MarkSessionOnly("r.ray_traced_sun_shadows");
+            MarkSessionOnly("r.ray_traced_local_shadows");
+        }
         ConsoleVariable* cvar = ConsoleRegistry::Get().Find(name);
         if (!cvar)
         {
@@ -530,6 +555,11 @@ namespace spartan
 
     void Settings::ClearSessionOnly(const string& name)
     {
+        if (name == "r.ray_traced_shadows")
+        {
+            ClearSessionOnly("r.ray_traced_sun_shadows");
+            ClearSessionOnly("r.ray_traced_local_shadows");
+        }
         lock_guard<mutex> lock(session_mutex);
         session_values.erase(name);
     }

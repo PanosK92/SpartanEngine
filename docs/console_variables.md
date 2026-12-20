@@ -61,18 +61,36 @@ Grouped by subsystem. Each cvar's description string, shown in the console and t
 
 ### Renderer: lighting and global illumination
 
-**Render Options → Lighting → Global Illumination** maps to these existing variables. Either path tracer takes precedence over the saved Aether setting.
+**Render Options → Lighting → Global Illumination** maps to these existing variables. Either path tracer takes precedence over the saved deferred settings.
 
 | Selection | `r.ray_traced_gi` | `r.restir_pt` | `r.path_tracing` |
 | --- | --- | --- | --- |
 | Off | 0 | 0 | 0 |
 | [Aether](rendering.md#global-illumination) | 1 | 0 | 0 |
+| Split RC (supported Metal devices) | 2 | 0 | 0 |
 | ReSTIR PT | Unchanged | 1 | 0 |
 | Reference Path Tracing | Unchanged | 0 | 1 |
 
 Use `r.ray_traced_gi_debug` to inspect Aether's irradiance (1), probes (2), world cache (3) or ray hits (4). Set it back to 0 to return to normal lighting.
 
-Related controls include `r.ssao`, `r.ray_traced_reflections`, `r.ray_traced_reflections_checkerboard`, `r.ray_traced_shadows`, `r.rt_light_culling`, `r.restir_pt_async`, `r.restir_pt_emissive_pool`, `r.restir_pt_scale`, `r.restir_pt_reference`, `r.path_tracing_bounces` and `r.path_tracing_denoise`.
+Reflections use `r.ray_traced_reflections` (0 Off, 1 Ray Traced, 2 Split RC). Split RC shares one field when selected for both GI and reflections. See the [Split Radiance Cascades reference implementation](https://github.com/entropylost/chandra).
+
+**RT sun shadows** (`r.ray_traced_sun_shadows`) and **RT local shadows** (`r.ray_traced_local_shadows`) are independent in Render Options → Lighting. Both default to 1 on ray-tracing devices. They control direct lighting and shadow visibility at indirect hits, including Split RC primary and multibounce hits. Each light still needs its Shadows flag. Changing either setting refreshes the field.
+
+| Sun | Local | Direct lighting | Shadow rays at Split RC hits |
+| --- | --- | --- | --- |
+| 0 | 0 | Raster shadow maps | None |
+| 1 | 0 | RT sun, unshadowed local lights | Sun |
+| 0 | 1 | Unshadowed sun, RT local lights | Point, spot and area lights |
+| 1 | 1 | RT shadows for both groups | Both groups |
+
+A view uses one shadow technique. Turning off one RT group leaves those lights unshadowed while the other RT group is on. With both off, Split RC samples the same raster shadow atlas as direct lighting at primary and multibounce hits. The usual atlas range and capacity limits apply.
+
+Split RC converts the irradiance from Spartan lights to diffuse radiance at a hit with a single factor of 1/π. Sunlight also uses the cloud transmission map. Emission, sky and cosine-normalized multibounce feedback already carry radiance. The receiver applies its own material response once. For the bright Sponza courtyard, AgX Neutral (`r.tonemapping 5`) preserves more highlight detail at the authored manual exposure.
+
+The path tracers retain their own visibility sampling. The old `r.ray_traced_shadows` command sets both switches and reports 1 if either is on. Profiles and worlds with the old key initialize both groups. An explicit setting for one group takes precedence over that key. New saves use the independent keys.
+
+Related controls include `r.ssao`, `r.ray_traced_reflections_checkerboard`, `r.rt_light_culling`, `r.restir_pt_async`, `r.restir_pt_emissive_pool`, `r.restir_pt_scale`, `r.restir_pt_reference`, `r.path_tracing_bounces` and `r.path_tracing_denoise`.
 
 ### Renderer: atmosphere
 

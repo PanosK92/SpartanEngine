@@ -31,6 +31,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace spartan
 {
+    class RenderPass;
     struct ShadowSlice
     {
         Light* light;
@@ -505,6 +506,7 @@ namespace spartan
             uint32_t frame_resource_index   = 0;
         };
         ViewState& view();
+        void BindSplitRc(RenderPass& pass, bool transparent);
         Camera* GetViewCamera();
         bool IsViewWireframe();
 

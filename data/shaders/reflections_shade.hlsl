@@ -388,7 +388,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
             bool is_directional = (light_p.flags & uint(1U << 0)) != 0;
             bool is_area        = (light_p.flags & uint(1U << 6)) != 0;
-            bool has_shadows    = (light_p.flags & uint(1U << 3)) != 0;
+            bool has_shadows    = ray_light_casts_shadows(light_p);
 
             // Reject lights with zero contribution before constructing area bases,
             // spot trigonometry and attenuation. Area range is measured from the
@@ -532,7 +532,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 indirect       = cached;
     if (shade_hit && cache_confidence < 1.0f)
     {
-        if (cache_confidence < 0.5f)
+        if (!is_split_rc_enabled() && cache_confidence < 0.5f)
         {
             float3 sky_vis_dir = normalize(lerp(normal, reflect_dir, metallic));
             float  raw_sky_vis = ray_trace_sky_visibility(position, normal, sky_vis_dir);
@@ -594,8 +594,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 bool heavy     = max(env_weight.r, max(env_weight.g, env_weight.b)) > k_sky_ray_weight && rough_reflection < 0.15f;
                 sky_visibility = cache_openness;
                 [branch]
-                if (heavy)
+                if (heavy && !is_split_rc_enabled())
+                {
                     sky_visibility = ray_trace_sky_visibility(position, normal, reflect_dir);
+                }
             }
             float spec_mip = env_roughness * env_roughness * (mip_count - 1.0f);
             sky_specular   = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflect_dir), spec_mip).rgb * sky_visibility;

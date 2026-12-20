@@ -772,6 +772,13 @@ namespace spartan
         float atlas_h             = static_cast<float>(Renderer::GetRenderTarget(Renderer_RenderTarget::shadow_atlas)->GetHeight());
         m_atlas_offsets[slice]    = Vector2(rectangle.x / atlas_w, rectangle.y / atlas_h);
         m_atlas_scales[slice]     = Vector2(rectangle.width / atlas_w, rectangle.height / atlas_h);
+
+        // A stationary camera does not trigger a light tick when returning from RT.
+        // Fit the directional cascades once both rectangles have been assigned.
+        if (m_light_type == LightType::Directional && slice + 1 == GetSliceCount())
+        {
+            UpdateMatrices();
+        }
     }
 
     void Light::ClearAtlasRectangles()
@@ -832,23 +839,24 @@ namespace spartan
             m_matrix_view[0]   = Matrix::CreateLookAtLH(position, camera_pos, Vector3::Up);
             m_matrix_view[1]   = m_matrix_view[0];
 
-            // move the light in words units per texel to avoid shimmering
+            // Snap the light in world units per texel to avoid shimmering.
             {
                 // compute shadow extents (both fixed sizes)
                 float extents[2];
                 extents[0] = m_cascade_near_extent; // near cascade: fixed
                 extents[1] = cascade_far_extent;  // far cascade: fixed, bigger than near
 
-                float atlas_width = static_cast<float>(Renderer::GetRenderTarget(Renderer_RenderTarget::shadow_atlas)->GetWidth());
-                for (uint32_t i  = 0; i < 2; i++)
+                for (uint32_t i = 0; i < 2; i++)
                 {
-                    float rect_width           = m_atlas_rectangles[i].width;                // cascade rectangle width in atlas
-                    float atlas_scale          = rect_width / atlas_width;                   // proportion of atlas used by cascade
-                    float effective_resolution = atlas_width * atlas_scale;                  // effective resolution for cascade
-                    float texel_size_world     = (2.0f * extents[i]) / effective_resolution; // world units per texel
-                    m_matrix_view[i].m30       = round(m_matrix_view[i].m30 / texel_size_world) * texel_size_world; // snap x
-                    m_matrix_view[i].m31       = round(m_matrix_view[i].m31 / texel_size_world) * texel_size_world; // snap y
-                    // z-translation (m32) remains unchanged for orthographic projection
+                    // RT views and lights awaiting atlas allocation have no texel grid.
+                    const float width = m_atlas_rectangles[i].width;
+                    if (width <= 0.0f)
+                    {
+                        continue;
+                    }
+                    const float texel_size_world = (2.0f * extents[i]) / width;
+                    m_matrix_view[i].m30         = round(m_matrix_view[i].m30 / texel_size_world) * texel_size_world;
+                    m_matrix_view[i].m31         = round(m_matrix_view[i].m31 / texel_size_world) * texel_size_world;
                 }
             }
         }

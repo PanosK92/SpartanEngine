@@ -541,6 +541,9 @@ namespace spartan
         std::array<RHI_Tracked_Texture_Binding, rhi_max_render_target_count + 2> m_tracked_attachments;
         std::array<RHI_Tracked_Buffer_Binding, m_max_tracked_resource_slots> m_tracked_buffers;
         std::array<RHI_Tracked_Buffer_Binding, 5> m_tracked_buffers_read;
+#if defined(API_GRAPHICS_METAL) && defined(DEBUG)
+        std::array<bool, m_max_tracked_resource_slots> m_tracked_acceleration_structures = {};
+#endif
         std::array<uint64_t, 2> m_tracked_srv_mask = {};
         std::array<uint64_t, 2> m_tracked_uav_mask = {};
         std::array<uint64_t, 2> m_tracked_buf_mask = {};

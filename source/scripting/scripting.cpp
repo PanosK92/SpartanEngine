@@ -237,7 +237,7 @@ namespace spartan::scripting
             graphics["SetAetherProbeSpacing"] = &Renderer::SetGiProbeSpacingOverride;
             graphics["GetAether"] = []()
             {
-                return supports_aether() && cvar_ray_traced_gi.GetValueAs<bool>() &&
+                return supports_aether() && (cvar_ray_traced_gi.GetValue() == 1.0f) &&
                        !cvar_path_tracing.GetValueAs<bool>() && !cvar_restir_pt.GetValueAs<bool>();
             };
             graphics["SetAether"] = [](bool enabled)

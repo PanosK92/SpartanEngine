@@ -1022,6 +1022,9 @@ namespace spartan
         metal_encoder::State& state = get_state(m_rhi_state);
         state.srv[slot]             = { tlas->GetDeviceAddress(), 0, 0 };
         state.srv_table             = 0;
+#ifdef DEBUG
+        m_tracked_acceleration_structures[slot] = state.srv[slot].gpu_address != 0;
+#endif
     }
 
     void RHI_CommandList::blit(RHI_Texture* source, RHI_Texture* destination, const bool blit_mips, const float resolution_scale)
@@ -1231,6 +1234,12 @@ namespace spartan
         const bool read                            = access == RHI_Resource_Access::Read;
         (read ? state.srv : state.uav)[slot]       = metal_bindings::buffer(static_cast<MTL::Buffer*>(buffer->GetRhiResource()), 0, buffer->GetObjectSize());
         (read ? state.srv_table : state.uav_table) = 0;
+#ifdef DEBUG
+        if (read)
+        {
+            m_tracked_acceleration_structures[slot] = false;
+        }
+#endif
     }
 
     void RHI_CommandList::set_texture(const uint32_t slot, RHI_Texture* texture, const uint32_t mip_index, uint32_t mip_range, const bool uav, const uint32_t array_layer)
@@ -1247,6 +1256,12 @@ namespace spartan
         metal_encoder::State& state                                      = get_state(m_rhi_state);
         array<metal_bindings::Descriptor, rhi_max_resource_slots>& table = uav ? state.uav : state.srv;
         (uav ? state.uav_table : state.srv_table)                        = 0;
+#ifdef DEBUG
+        if (!uav)
+        {
+            m_tracked_acceleration_structures[slot] = false;
+        }
+#endif
         if (!texture || !texture->GetRhiResource())
         {
             table[slot] = {};

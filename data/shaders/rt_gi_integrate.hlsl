@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 // tex     = rt_gi_probe_irradiance
 // tex2    = sky_sh
 // tex_uav = rt_gi_raw (rgb = indirect diffuse irradiance E/PI, a = probe confidence)
+// tex_uav2 = sky visibility for the environment reflection
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
@@ -99,9 +100,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     int2   base_tile     = int2(floor(probe_coord));
     float2 frac_tile     = saturate(probe_coord - float2(base_tile));
 
-    float3 irrad_sum     = 0.0f;
+    float4 irrad_sum     = 0.0f;
     float  weight_sum    = 0.0f;
-    float3 fb_irrad_sum  = 0.0f;
+    float4 fb_irrad_sum  = 0.0f;
     float  fb_weight_sum = 0.0f;
     float  adaptive_used = 0.0f;
     uint   best_probe    = rt_gi_probe_invalid;
@@ -133,7 +134,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             if (max(w, relaxed) <= 1e-5f)
                 continue;
 
-            float3 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal).rgb;
+            float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
             irrad_sum     += irr * w;
             weight_sum    += w;
             fb_irrad_sum  += irr * relaxed;
@@ -173,7 +174,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             if (w > 1e-4f)
             {
                 float4 irr    = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
-                irrad_sum    += irr.rgb * w;
+                irrad_sum    += irr * w;
                 weight_sum   += w;
                 adaptive_used += w;
                 if (w > best_weight)
@@ -211,7 +212,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             if (w > 1e-4f)
             {
                 float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
-                irrad_sum  += irr.rgb * w;
+                irrad_sum  += irr * w;
                 weight_sum += w;
                 if (w > best_weight)
                 {
@@ -226,8 +227,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // constant when a leaf crosses between strict and relaxed probe coverage.
     float fb_scale = 0.5f * (1.0f - smoothstep(0.0f, 0.02f, weight_sum));
     float support = weight_sum + fb_weight_sum * fb_scale;
-    float3 irradiance = (irrad_sum + fb_irrad_sum * fb_scale) / max(support, 1e-6f);
-    float confidence = saturate(support * 16.0f);
+    // Irradiance tiles store the sky fraction in alpha. Use the same surface weights for both.
+    float4 integrated     = (irrad_sum + fb_irrad_sum * fb_scale) / max(support, 1e-6f);
+    float3 irradiance     = integrated.rgb;
+    float  sky_visibility = integrated.a;
+    float  confidence     = saturate(support * 16.0f);
 
     // Release the probe-selection data before the cache lookup and contact rays.
     // optional debug visualizations (r.ray_traced_gi_debug)
@@ -273,7 +277,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 cache_direct;
         float3 cache_bounced = radiance_cache_lookup_filtered(pos, sample_n, 0.0f, cache_conf, cache_open, cache_direct);
 
-        float3 near_irrad = 0.0f;
+        float4 near_irrad = 0.0f;
         float  near_wsum  = 0.0f;
         if (cache_conf < 1.0f)
         {
@@ -296,7 +300,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                     if (wn > 0.02f)
                     {
                         float3 eval_n = dot(sample_n, p.normal) > 0.15f ? sample_n : p.normal;
-                        near_irrad += rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_n).rgb * wn;
+                        near_irrad += rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_n) * wn;
                         near_wsum  += wn;
                     }
                 }
@@ -304,9 +308,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
 
         float3 fallback;
+        float fallback_open = lerp(1.0f, cache_open, cache_conf);
         if (near_wsum > 1e-4f)
         {
-            fallback = lerp(near_irrad / near_wsum, cache_bounced, cache_conf);
+            fallback      = lerp(near_irrad.rgb / near_wsum, cache_bounced, cache_conf);
+            fallback_open = lerp(near_irrad.a / near_wsum, cache_open, cache_conf);
         }
         else if (cache_conf >= 1.0f)
         {
@@ -316,11 +322,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         {
             float3 sky_sh[9];
             sh_load_l2(tex2, sky_sh);
-            float3 sky_fallback = sh_irradiance_l2(sample_n, sky_sh, max(ao, 0.1f)) * INV_PI * lerp(1.0f, cache_open, cache_conf);
+            float3 sky_fallback = sh_irradiance_l2(sample_n, sky_sh, max(ao, 0.1f)) * INV_PI * fallback_open;
             fallback            = lerp(sky_fallback, cache_bounced, cache_conf);
         }
         fallback   = rt_gi_compress_radiance(max(fallback, 0.0f), 16.0f, 32.0f);
-        irradiance = lerp(fallback, irradiance, confidence);
+        irradiance     = lerp(fallback, irradiance, confidence);
+        sky_visibility = lerp(fallback_open, sky_visibility, confidence);
     }
 
     // 4. probe-invariant short-range stratified RT contact visibility (1.6m radius):
@@ -339,7 +346,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         ao_factor = lerp(1.0f, ao_factor, smoothstep(12.0f, 30.0f, cam_dist));
     bool rt_vis_applied = false;
 #ifdef RAY_TRACING_ENABLED
-    if (debug_mode <= 1u && cam_dist < 30.0f && ((!leaf && pass_uint(pass_rt_gi::phase) == 0u) || !is_ssao_enabled()))
+    // When Split RC owns reflections, reuse the AO estimate below without extra visibility rays.
+    if (!is_split_rc_enabled() && debug_mode <= 1u && cam_dist < 30.0f && ((!leaf && pass_uint(pass_rt_gi::phase) == 0u) || !is_ssao_enabled()))
     {
         float3 ref_t, ref_b;
         rt_gi_build_basis(guide_n, ref_t, ref_b);
@@ -392,5 +400,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         irradiance *= ao_factor;
     }
 
-    tex_uav[thread_id.xy] = validate_output(float4(max(irradiance, 0.0f), confidence));
+    tex_uav[thread_id.xy]  = validate_output(float4(max(irradiance, 0.0f), confidence));
+    tex_uav2[thread_id.xy] = saturate(sky_visibility).xxxx;
 }

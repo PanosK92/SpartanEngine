@@ -16,6 +16,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_radiance_cache.hlsl"
 #include "rt_visibility.hlsl"
 #include "sky/cloud_shadow.hlsl"
+#ifdef RAY_SHADOW_ATLAS
+#include "shadow_mapping.hlsl"
+#endif
 //================================
 
 // surfaces met by reflection, bounce and refraction rays, reconstructed from the hit triangle with
@@ -97,7 +100,12 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     if (dot(normal_world, geometric) < 0.0f)
         normal_world = -normal_world;
 
+#if defined(RC_TRACE) || defined(RC_TRACE_SECONDARY)
+    float3 hit_pos  = mul(v0.position * bary.x + v1.position * bary.y + v2.position * bary.z, obj_to_world);
+    hit_pos        += float3(geo.object_to_world_0.w, geo.object_to_world_1.w, geo.object_to_world_2.w);
+#else
     float3 hit_pos  = ray.Origin + ray.Direction * ray_t;
+#endif
     float2 uv_scale = abs(geo.uv_tiling);
     float  density; // texture area per world area
     if (mat.is_terrain())
@@ -132,6 +140,11 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     float footprint = max(ray_cone_propagate(cone, ray_t).x, 1e-4f);
     float cosine    = max(abs(dot(geometric, ray.Direction)), 0.1f);
     float cone_lod  = 0.5f * log2(max(density, 1e-12f)) + log2(footprint / cosine);
+
+#if defined(RC_TRACE) || defined(RC_TRACE_SECONDARY)
+    cone_lod = cone.y == 0.0f ? -64.0f : 0.5f * log2(max(density, 1e-12f)) +
+        log2(max(cone.y * ray_t, 1e-6f) / max(abs(dot(geometric, ray.Direction)), 1e-3f));
+#endif
 
     // terrain layers resolve their own textures, 2k is what they are authored at
     bool terrain_shaded    = mat.is_terrain() && mat.terrain_layer_count > 0;
@@ -388,6 +401,31 @@ float2 ray_concentric_disk(float2 u)
     return r * float2(cos(theta), sin(theta));
 }
 
+// The per-light flag also selects raster casters when both RT groups are off.
+bool ray_light_casts_shadows(LightParameters light)
+{
+    bool directional = (light.flags & 1u) != 0u;
+    return (light.flags & (1u << 3)) != 0u && is_ray_traced_shadow_enabled_for_light(directional);
+}
+
+#ifdef RAY_SHADOW_ATLAS
+// Both RT groups off selects raster shadows. An unchecked group in RT mode stays unshadowed.
+float ray_atlas_visibility(uint index, LightParameters light, float3 position, float3 normal)
+{
+    if (is_ray_traced_shadows_enabled() || (light.flags & (1u << 3)) == 0u)
+    {
+        return 1.0f;
+    }
+
+    Surface receiver  = (Surface)0;
+    receiver.position = position;
+    receiver.normal   = normal;
+    Light caster;
+    caster.Load(index);
+    return compute_shadow(receiver, caster);
+}
+#endif
+
 // Match the primary shadow ray's allowance for the fixture. A wide panel
 // must still see blockers close to its emitting surface.
 float ray_area_shadow_safety(LightParameters light)
@@ -595,7 +633,17 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
         float3 incoming = sun.color.rgb * sun.intensity * saturate(dot(normal, -sun.direction));
         if (any(incoming > 0.0f))
         {
-            incoming *= ray_trace_shadow_deterministic(light_parameters[0], position, normal);
+            if (ray_light_casts_shadows(sun))
+            {
+                incoming *= ray_trace_shadow_deterministic(sun, position, normal);
+            }
+#ifdef RAY_SHADOW_ATLAS
+            else
+            {
+                incoming *= ray_atlas_visibility(0u, sun, position, normal);
+                incoming *= cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), position, -sun.direction, get_camera_position());
+            }
+#endif
         }
         direct     += incoming;
         first_local = 1u;
@@ -622,8 +670,11 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
             if (weight <= 0.0f || !light_energy_is_visible(incoming))
                 continue;
 
-            if ((light_p.flags & (1u << 3)) == 0u)
+            if (!ray_light_casts_shadows(light_p))
             {
+#ifdef RAY_SHADOW_ATLAS
+                incoming *= ray_atlas_visibility(i, light_p, position, normal);
+#endif
                 direct += incoming;
                 continue;
             }
@@ -681,7 +732,7 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
     if (light_count > 0u && (light_parameters[0].flags & 1u) != 0u)
     {
         float3 incoming = ray_light_irradiance(0u, position, normal);
-        if (any(incoming > 0.0f))
+        if (ray_light_casts_shadows(light_parameters[0]) && any(incoming > 0.0f))
         {
             incoming *= ray_trace_shadow(light_parameters[0], position, normal, pixel, deterministic_shadow);
         }
@@ -718,7 +769,7 @@ float3 ray_direct_light(float3 position, float3 normal, float2 pixel, uint light
             if (weight <= 0.0f || !light_energy_is_visible(incoming))
                 continue;
 
-            if ((light_p.flags & (1u << 3)) == 0u)
+            if (!ray_light_casts_shadows(light_p))
             {
                 direct += incoming;
                 continue;
@@ -816,7 +867,7 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
     }
 
     float3 open_sky   = ray_sky_ambient(sky, sky_mip_count, s.normal);
-    if (confidence < 0.5f)
+    if (!is_split_rc_enabled() && confidence < 0.5f)
     {
         open_sky *= ray_trace_sky_visibility(s.position, s.normal, s.normal);
     }
@@ -859,8 +910,10 @@ float3 ray_surface_shade_secondary_gi(RaySurface s, float3 view_dir, Texture2D s
     {
         float sky_vis = cell_openness;
         [branch]
-        if (confidence <= 0.05f)
+        if (!is_split_rc_enabled() && confidence <= 0.05f)
+        {
             sky_vis = ray_trace_sky_visibility(s.position, s.normal, s.normal);
+        }
         open_sky     *= sky_vis;
     }
     float3 indirect     = lerp(open_sky, cached, cache_weight);
